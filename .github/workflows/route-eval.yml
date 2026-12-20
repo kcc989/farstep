@@ -1,0 +1,59 @@
+name: Routing eval
+
+# Scores the project chat's routing (new thread, follow-up, answer, splits,
+# thread-to-thread messages) on the labeled cases in scripts/route-eval/.
+# Manual only: it calls a real model. Uses the Claude sign-in in the
+# CLAUDE_CODE_OAUTH_TOKEN secret (from `claude setup-token`), or OpenRouter
+# when the backend input says so. One Linux job, about 2 minutes.
+on:
+  workflow_dispatch:
+    inputs:
+      backend:
+        description: claude (Claude sign-in) or openrouter
+        type: choice
+        default: claude
+        options: [claude, openrouter]
+      model:
+        description: Model (claude backend - sonnet, opus, haiku; openrouter - anthropic/claude-sonnet-5.5)
+        default: sonnet
+      repeat:
+        description: Runs per case
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: route-eval
+  cancel-in-progress: true
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ hashFiles('bun.lock') }}
+      - run: bun install --frozen-lockfile
+      - if: inputs.backend == 'claude'
+        run: npm install -g @anthropic-ai/claude-code
+      - name: Run
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          OPENROUTER_API_KEY: ${{ inputs.backend == 'openrouter' && secrets.OPENROUTER_API_KEY || '' }}
+          BACKEND: ${{ inputs.backend }}
+          MODEL: ${{ inputs.model }}
+          REPEAT: ${{ inputs.repeat }}
+        run: |
+          bun scripts/route-eval.ts --backend "$BACKEND" --model "$MODEL" --repeat "$REPEAT" \
+            --out route-eval.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: route-eval
+          path: route-eval.json

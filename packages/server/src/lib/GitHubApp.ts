@@ -1,0 +1,388 @@
+import type { GitHubAppInfo, GitHubInstallation } from "@farstep/contract/GitHub";
+import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
+import * as Hex from "effect/encoding/Hex";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+/**
+ * The GitHub App side of the GitHub integration: the manifest that makes the App,
+ * the code exchange, App JWTs, installation tokens, webhook signatures, and which
+ * GitHub requests write. Plain fetch and WebCrypto: it runs in the Api Worker.
+ */
+
+export class GitHubError extends Schema.TaggedError<GitHubError>()("GitHubError", {
+  message: Schema.String,
+}) {}
+
+const API = "https://api.github.com";
+const USER_AGENT = "farstep";
+
+/** Paths under the Api that GitHub reaches. Access lets /github/* through. */
+export const PATHS = {
+  /** GET: the page that posts the manifest to GitHub. */
+  start: "/github/new",
+  /** GET: GitHub's redirect after the App is made (manifest redirect_url). */
+  created: "/github/created",
+  /** GET: GitHub's redirect after an install (setup_url). */
+  installed: "/github/installed",
+  /** POST: webhook deliveries. */
+  webhook: "/github/webhook",
+} as const;
+
+/** Hosts where an installation token works, and how each takes it. */
+const TOKEN_HOSTS = new Map<string, "basic" | "bearer">([
+  ["github.com", "basic"],
+  ["api.github.com", "bearer"],
+  ["uploads.github.com", "bearer"],
+]);
+
+export const isTokenHost = (host: string) => TOKEN_HOSTS.has(host);
+
+/** The Authorization header value for a token on a host. */
+export const authorization = (host: string, token: string) =>
+  TOKEN_HOSTS.get(host) === "basic"
+    ? `Basic ${Base64.encode(new TextEncoder().encode(`x-access-token:${token}`))}`
+    : `Bearer ${token}`;
+
+/**
+ * What agents need: code, pull requests, issues and comments to write; CI to read.
+ * workflows lets an agent change files under .github/workflows.
+ */
+export const PERMISSIONS = {
+  contents: "write",
+  pull_requests: "write",
+  issues: "write",
+  workflows: "write",
+  checks: "read",
+  actions: "read",
+  statuses: "read",
+  metadata: "read",
+} as const;
+
+/** Events for later features (mention a thread from an issue); installs arrive anyway. */
+export const EVENTS = [
+  "issues",
+  "issue_comment",
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+] as const;
+
+export type Manifest = ReturnType<typeof manifest>;
+
+export const manifest = (options: {
+  readonly name: string;
+  readonly apiUrl: string;
+  readonly homepage: string;
+}) => ({
+  name: options.name.trim(),
+  url: options.homepage,
+  description: "Lets Farstep agents clone, push, open pull requests and work on issues.",
+  public: false,
+  redirect_url: `${options.apiUrl}${PATHS.created}`,
+  setup_url: `${options.apiUrl}${PATHS.installed}`,
+  setup_on_update: true,
+  hook_attributes: { url: `${options.apiUrl}${PATHS.webhook}`, active: true },
+  default_permissions: PERMISSIONS,
+  default_events: EVENTS,
+});
+
+/** Where the manifest is posted: the owner's account, or an organization they admin. */
+export const newAppUrl = (organization: string | null, state: string) =>
+  organization === null
+    ? `https://github.com/settings/apps/new?state=${encodeURIComponent(state)}`
+    : `https://github.com/organizations/${encodeURIComponent(organization)}/settings/apps/new?state=${encodeURIComponent(state)}`;
+
+const escapeAttr = (text: string) =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+
+/** A page that posts the manifest to GitHub as soon as it loads (GitHub takes a form post only). */
+export const manifestPage = (action: string, body: Manifest) =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Create the GitHub App</title><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 1.5rem;line-height:1.5"><form id="f" method="post" action="${escapeAttr(action)}"><input type="hidden" name="manifest" value="${escapeAttr(JSON.stringify(body))}"><p>Sending you to GitHub to create the App.</p><button type="submit">Continue to GitHub</button></form><script>document.getElementById("f").submit()</script>`;
+
+const githubFetch = (path: string, init: RequestInit & { readonly bearer?: string }) =>
+  Effect.tryPromise({
+    try: async () => {
+      const headers = new Headers(init.headers);
+
+      headers.set("accept", "application/vnd.github+json");
+      headers.set("user-agent", USER_AGENT);
+      headers.set("x-github-api-version", "2022-11-28");
+
+      if (init.bearer !== undefined) headers.set("authorization", `Bearer ${init.bearer}`);
+
+      const response = await fetch(`${API}${path}`, { ...init, headers });
+      const text = await response.text();
+
+      return { status: response.status, text };
+    },
+    catch: (cause) => new GitHubError({ message: `GitHub: ${String(cause)}` }),
+  }).pipe(
+    Effect.flatMap(({ status, text }) =>
+      status >= 200 && status < 300
+        ? Effect.succeed(text)
+        : Effect.fail(new GitHubError({ message: `GitHub ${status}: ${text.slice(0, 300)}` })),
+    ),
+  );
+
+const decodeJson = <S extends Schema.Top>(schema: S) =>
+  Effect.flatMap((text: string) =>
+    Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(text).pipe(
+      Effect.mapError(() => new GitHubError({ message: "GitHub sent an answer we cannot read." })),
+    ),
+  );
+
+const Conversion = Schema.Struct({
+  id: Schema.Number,
+  slug: Schema.String,
+  name: Schema.String,
+  html_url: Schema.String,
+  owner: Schema.Struct({ login: Schema.String }),
+  pem: Schema.String,
+  webhook_secret: Schema.NullOr(Schema.String),
+  client_id: Schema.String,
+  client_secret: Schema.String,
+});
+
+export interface CreatedApp {
+  readonly info: GitHubAppInfo;
+  readonly pem: string;
+  readonly webhookSecret: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+
+/** Trade the manifest flow's one-time code for the new App and its keys. */
+export const convert = (code: string) =>
+  githubFetch(`/app-manifests/${encodeURIComponent(code)}/conversions`, { method: "POST" }).pipe(
+    decodeJson(Conversion),
+    Effect.map((app): CreatedApp => ({
+      info: {
+        appId: app.id,
+        slug: app.slug,
+        name: app.name,
+        htmlUrl: app.html_url,
+        owner: app.owner.login,
+        createdAt: Date.now(),
+      },
+      pem: app.pem,
+      webhookSecret: app.webhook_secret ?? "",
+      clientId: app.client_id,
+      clientSecret: app.client_secret,
+    })),
+  );
+
+/* ---------- App JWT ---------- */
+
+const derLength = (length: number): Array<number> => {
+  if (length < 0x80) return [length];
+
+  const bytes: Array<number> = [];
+
+  for (let rest = length; rest > 0; rest >>= 8) bytes.unshift(rest & 0xff);
+
+  return [0x80 | bytes.length, ...bytes];
+};
+
+const der = (tag: number, body: Uint8Array): Uint8Array =>
+  Uint8Array.from([tag, ...derLength(body.length), ...body]);
+
+/** rsaEncryption AlgorithmIdentifier: SEQUENCE { OID 1.2.840.113549.1.1.1, NULL }. */
+const RSA_ALGORITHM = Uint8Array.from([
+  0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
+]);
+
+/** GitHub hands out PKCS#1 keys; WebCrypto imports PKCS#8 only. Wrap one in the other. */
+export const pkcs1ToPkcs8 = (pkcs1: Uint8Array): Uint8Array<ArrayBuffer> => {
+  const body = Uint8Array.from([0x02, 0x01, 0x00, ...RSA_ALGORITHM, ...der(0x04, pkcs1)]);
+
+  return Uint8Array.from(der(0x30, body));
+};
+
+/** The DER bytes of a PEM key, as PKCS#8. */
+export const pkcs8Of = (pem: string): Uint8Array<ArrayBuffer> | null => {
+  const pkcs1 = pem.includes("BEGIN RSA PRIVATE KEY");
+  const body = pem.replaceAll(/-----[^-]+-----/g, "").replaceAll(/\s+/g, "");
+  const bytes = Result.getOrNull(Base64.decode(body));
+
+  if (bytes === null || bytes.length === 0) return null;
+
+  return pkcs1 ? pkcs1ToPkcs8(bytes) : Uint8Array.from(bytes);
+};
+
+const base64Url = (bytes: Uint8Array) =>
+  Base64.encode(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+
+const jsonPart = (value: Readonly<Record<string, string | number>>) =>
+  base64Url(new TextEncoder().encode(JSON.stringify(value)));
+
+/** An App JWT, good for 9 minutes (GitHub allows 10), dated 60 s back for clock drift. */
+export const appJwt = (pem: string, appId: number, now = Date.now()) =>
+  Effect.gen(function* () {
+    const pkcs8 = pkcs8Of(pem);
+
+    if (pkcs8 === null) return yield* new GitHubError({ message: "The App's key is not valid." });
+
+    const key = yield* Effect.tryPromise({
+      try: () =>
+        crypto.subtle.importKey(
+          "pkcs8",
+          pkcs8,
+          { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+          false,
+          ["sign"],
+        ),
+      catch: () => new GitHubError({ message: "The App's key is not valid." }),
+    });
+
+    const seconds = Math.floor(now / 1000);
+    const head = jsonPart({ alg: "RS256", typ: "JWT" });
+    const claims = jsonPart({ iat: seconds - 60, exp: seconds + 9 * 60, iss: String(appId) });
+    const input = `${head}.${claims}`;
+
+    const signature = yield* Effect.promise(() =>
+      crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(input)),
+    );
+
+    return `${input}.${base64Url(new Uint8Array(signature))}`;
+  });
+
+/* ---------- installations and tokens ---------- */
+
+const Installation = Schema.Struct({
+  id: Schema.Number,
+  account: Schema.Struct({ login: Schema.String, type: Schema.String }),
+  repository_selection: Schema.String,
+  suspended_at: Schema.NullOr(Schema.String),
+});
+
+const manageUrl = (installation: typeof Installation.Type) =>
+  installation.account.type === "Organization"
+    ? `https://github.com/organizations/${installation.account.login}/settings/installations/${installation.id}`
+    : `https://github.com/settings/installations/${installation.id}`;
+
+export const listInstallations = (jwt: string) =>
+  githubFetch("/app/installations?per_page=100", { method: "GET", bearer: jwt }).pipe(
+    decodeJson(Schema.Array(Installation)),
+    Effect.map((list) =>
+      list.map((item): GitHubInstallation => ({
+        id: item.id,
+        account: item.account.login,
+        accountType: item.account.type === "Organization" ? "Organization" : "User",
+        repositorySelection: item.repository_selection === "all" ? "all" : "selected",
+        manageUrl: manageUrl(item),
+        suspended: item.suspended_at !== null,
+      })),
+    ),
+  );
+
+const AccessToken = Schema.Struct({ token: Schema.String, expires_at: Schema.String });
+
+export interface InstallationToken {
+  readonly token: string;
+  /** Unix ms. GitHub gives an hour. */
+  readonly expiresAt: number;
+}
+
+export const installationToken = (jwt: string, installationId: number) =>
+  githubFetch(`/app/installations/${installationId}/access_tokens`, {
+    method: "POST",
+    bearer: jwt,
+  }).pipe(
+    decodeJson(AccessToken),
+    Effect.map((value): InstallationToken => ({
+      token: value.token,
+      expiresAt: Date.parse(value.expires_at),
+    })),
+  );
+
+/** The installation for a repository owner, matched without case. */
+export const installationFor = (
+  installations: ReadonlyArray<GitHubInstallation>,
+  owner: string | null,
+): GitHubInstallation | null => {
+  const usable = installations.filter((item) => !item.suspended);
+  const wanted = owner?.toLowerCase() ?? null;
+
+  if (wanted !== null) {
+    const match = usable.find((item) => item.account.toLowerCase() === wanted);
+
+    if (match !== undefined) return match;
+  }
+
+  return null;
+};
+
+/* ---------- webhooks ---------- */
+
+/** Check `x-hub-signature-256` (sha256=<hex HMAC of the body>) in constant time. */
+export const signatureValid = (secret: string, body: string, header: string | null) =>
+  Effect.gen(function* () {
+    if (secret === "" || header === null || !header.startsWith("sha256=")) return false;
+
+    const given = Result.getOrNull(Hex.decode(header.slice("sha256=".length)));
+
+    if (given === null) return false;
+
+    const key = yield* Effect.promise(() =>
+      crypto.subtle.importKey(
+        "raw",
+        new TextEncoder().encode(secret),
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["verify"],
+      ),
+    );
+
+    return yield* Effect.promise(() =>
+      crypto.subtle.verify("HMAC", key, Uint8Array.from(given), new TextEncoder().encode(body)),
+    );
+  });
+
+/** Events that change which accounts or repositories the App can reach. */
+export const INSTALL_EVENTS: ReadonlyArray<string> = ["installation", "installation_repositories"];
+
+/* ---------- which requests write ---------- */
+
+export interface GitHubRequest {
+  /** The repository owner the request names, when the path names one. */
+  readonly owner: string | null;
+  readonly write: boolean;
+}
+
+const GRAPHQL_MUTATION = /^\s*(?:#[^\n]*\n\s*)*mutation\b/;
+
+/**
+ * The owner and whether a request to a token host changes something. Git pushes
+ * (receive-pack) and REST calls other than GET and HEAD write. A GraphQL call
+ * writes when its query is a mutation; `graphqlQuery` is the body's query.
+ */
+export const classify = (
+  method: string,
+  url: URL,
+  graphqlQuery: string | null,
+): GitHubRequest | null => {
+  if (!isTokenHost(url.hostname)) return null;
+
+  const parts = url.pathname.split("/").filter((part) => part !== "");
+
+  if (url.hostname === "github.com") {
+    const write =
+      url.pathname.endsWith("/git-receive-pack") ||
+      url.searchParams.get("service") === "git-receive-pack";
+
+    return { owner: parts[0] ?? null, write };
+  }
+
+  const owner = parts[0] === "repos" ? (parts[1] ?? null) : null;
+
+  if (parts[0] === "graphql" && method === "POST")
+    return { owner, write: graphqlQuery === null || GRAPHQL_MUTATION.test(graphqlQuery) };
+
+  return { owner, write: method !== "GET" && method !== "HEAD" };
+};

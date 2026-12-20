@@ -1,0 +1,61 @@
+import * as Schema from "effect/Schema";
+
+/** Tokens and cost of model calls, summed per project, day and model. */
+export const UsageRow = Schema.Struct({
+  projectId: Schema.String,
+  /** UTC day, such as 2026-12-20. */
+  day: Schema.String,
+  model: Schema.String,
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  cacheReadTokens: Schema.Number,
+  cacheWriteTokens: Schema.Number,
+  /**
+   * Cost in US dollars as the provider or CLI reports it. For a subscription
+   * this is the API-equivalent cost, not what the owner pays.
+   */
+  costUsd: Schema.Number,
+  /** Usage reports summed into this row. */
+  calls: Schema.Number,
+});
+
+export type UsageRow = typeof UsageRow.Type;
+
+export const USAGE_DAYS = 30;
+
+/** One rate-limit window of a subscription, such as the 5-hour or weekly limit. */
+export const UsageWindow = Schema.Struct({
+  /** Such as "5-hour", "Weekly" or "Weekly, Opus". */
+  label: Schema.String,
+  /** 0 to 100. */
+  usedPercent: Schema.Number,
+  /** Epoch milliseconds, when the provider gives it. */
+  resetsAt: Schema.NullOr(Schema.Number),
+});
+
+export type UsageWindow = typeof UsageWindow.Type;
+
+/** How much of one signed-in plan is left, as its provider reports it. */
+export const PlanUsage = Schema.Struct({
+  credentialId: Schema.String,
+  provider: Schema.Literals([
+    "claude-subscription",
+    "antigravity-subscription",
+    "codex-subscription",
+    "openrouter-key",
+  ]),
+  label: Schema.String,
+  /** The plan name, such as "plus" or "pro", when the provider gives it. */
+  plan: Schema.NullOr(Schema.String),
+  windows: Schema.Array(UsageWindow),
+  /** Money left on a prepaid account or key, in US dollars. */
+  balance: Schema.NullOr(
+    Schema.Struct({ remainingUsd: Schema.Number, limitUsd: Schema.NullOr(Schema.Number) }),
+  ),
+  /** Epoch milliseconds when the numbers were read; null when never read. */
+  checkedAt: Schema.NullOr(Schema.Number),
+  /** Why numbers are missing or how they were read, in plain words. */
+  note: Schema.NullOr(Schema.String),
+});
+
+export type PlanUsage = typeof PlanUsage.Type;

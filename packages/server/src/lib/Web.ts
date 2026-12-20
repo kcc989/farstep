@@ -1,0 +1,355 @@
+import { formatSearch, type Source } from "@farstep/contract/Web";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import { AccessGrant } from "./Secrets.ts";
+
+/**
+ * Mode A web tools, on Cloudflare only. Search uses the model provider's own
+ * server-side search on the thread's credential. Fetch goes through the Egress
+ * loopback, so the environment's network level decides which hosts it reaches.
+ */
+
+export class WebError extends Schema.TaggedError<WebError>()("WebError", {
+  message: Schema.String,
+}) {}
+
+const SEARCH_INSTRUCTIONS =
+  "Search the web for the user's query. Reply with the facts you found in a few short paragraphs. Keep each fact next to its source.";
+
+const MAX_SOURCES = 10;
+
+/* ---------- ChatGPT (Codex): OpenAI web_search tool ---------- */
+
+const CODEX_URL = "https://chatgpt.com/backend-api/codex/responses";
+
+const Annotation = Schema.Struct({
+  type: Schema.String,
+  url: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+});
+
+const CodexItem = Schema.Struct({
+  type: Schema.String,
+  action: Schema.optional(
+    Schema.Struct({
+      query: Schema.optional(Schema.String),
+      sources: Schema.optional(
+        Schema.Array(Schema.Struct({ url: Schema.optional(Schema.String) })),
+      ),
+    }),
+  ),
+  content: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        text: Schema.optional(Schema.String),
+        annotations: Schema.optional(Schema.Array(Annotation)),
+      }),
+    ),
+  ),
+});
+
+const CodexEvent = Schema.fromJsonString(
+  Schema.Struct({
+    type: Schema.String,
+    response: Schema.optional(Schema.Struct({ output: Schema.Array(CodexItem) })),
+  }),
+);
+
+const decodeCodexEvent = Schema.decodeUnknownOption(CodexEvent);
+
+/** The final output items of a Codex SSE stream (`response.completed`). */
+const codexOutput = (sse: string) =>
+  sse
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .flatMap((line) =>
+      Option.match(decodeCodexEvent(line.slice(6)), {
+        onNone: () => [],
+        onSome: (event) =>
+          event.type === "response.completed" || event.type === "response.done"
+            ? (event.response?.output ?? [])
+            : [],
+      }),
+    );
+
+const codexSearch = (token: string, accountId: string | null, model: string, query: string) =>
+  Effect.gen(function* () {
+    const headers = new Headers({
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      accept: "text/event-stream",
+      "OpenAI-Beta": "responses=experimental",
+      originator: "farstep",
+    });
+
+    if (accountId !== null) headers.set("chatgpt-account-id", accountId);
+
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        fetch(CODEX_URL, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            model,
+            store: false,
+            stream: true,
+            instructions: SEARCH_INSTRUCTIONS,
+            input: [
+              { type: "message", role: "user", content: [{ type: "input_text", text: query }] },
+            ],
+            tools: [{ type: "web_search" }],
+            tool_choice: "auto",
+            include: ["web_search_call.action.sources"],
+          }),
+        }),
+      catch: (cause) => new WebError({ message: `search request failed: ${String(cause)}` }),
+    });
+
+    const body = yield* Effect.tryPromise({
+      try: () => response.text(),
+      catch: (cause) => new WebError({ message: `search response failed: ${String(cause)}` }),
+    });
+
+    if (!response.ok)
+      return yield* new WebError({
+        message: `search failed (${response.status}): ${body.slice(0, 300)}`,
+      });
+
+    const output = codexOutput(body);
+
+    const cited = output.flatMap((item) =>
+      (item.content ?? []).flatMap((part) =>
+        (part.annotations ?? []).flatMap((note) =>
+          note.type === "url_citation" && note.url !== undefined
+            ? [{ title: note.title ?? note.url, url: note.url }]
+            : [],
+        ),
+      ),
+    );
+
+    const found = output.flatMap((item) =>
+      (item.action?.sources ?? []).flatMap((source) =>
+        source.url === undefined ? [] : [{ title: source.url, url: source.url }],
+      ),
+    );
+
+    const summary = output
+      .flatMap((item) => (item.type === "message" ? (item.content ?? []) : []))
+      .map((part) => part.text ?? "")
+      .join("");
+
+    return { sources: [...cited, ...found], summary };
+  });
+
+/* ---------- OpenRouter: web plugin ---------- */
+
+const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
+
+const OpenRouterReply = Schema.Struct({
+  choices: Schema.Array(
+    Schema.Struct({
+      message: Schema.Struct({
+        content: Schema.optional(Schema.NullOr(Schema.String)),
+        annotations: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              type: Schema.String,
+              url_citation: Schema.optional(
+                Schema.Struct({ url: Schema.String, title: Schema.optional(Schema.String) }),
+              ),
+            }),
+          ),
+        ),
+      }),
+    }),
+  ),
+});
+
+const openRouterSearch = (key: string, model: string, query: string) =>
+  Effect.gen(function* () {
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        fetch(OPENROUTER_URL, {
+          method: "POST",
+          headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: SEARCH_INSTRUCTIONS },
+              { role: "user", content: query },
+            ],
+            plugins: [{ id: "web", max_results: MAX_SOURCES }],
+          }),
+        }),
+      catch: (cause) => new WebError({ message: `search request failed: ${String(cause)}` }),
+    });
+
+    const json = yield* Effect.tryPromise({
+      try: () => response.json(),
+      catch: (cause) => new WebError({ message: `search response failed: ${String(cause)}` }),
+    });
+
+    if (!response.ok)
+      return yield* new WebError({
+        message: `search failed (${response.status}): ${JSON.stringify(json).slice(0, 300)}`,
+      });
+
+    const reply = yield* Schema.decodeUnknownEffect(OpenRouterReply)(json).pipe(
+      Effect.mapError(() => new WebError({ message: "search reply was not understood" })),
+    );
+
+    const message = reply.choices[0]?.message;
+
+    const sources = (message?.annotations ?? []).flatMap((note) =>
+      note.url_citation === undefined
+        ? []
+        : [{ title: note.url_citation.title ?? note.url_citation.url, url: note.url_citation.url }],
+    );
+
+    return { sources, summary: message?.content ?? "" };
+  });
+
+/** Search the web with the provider of the thread's credential. Returns tool output text. */
+export const search = (grant: AccessGrant, model: string, query: string) =>
+  Effect.gen(function* () {
+    const result = yield* AccessGrant.match(grant, {
+      ApiKey: (key) => openRouterSearch(key.key, model, query),
+      Bearer: (bearer) => codexSearch(bearer.token, bearer.accountId, model, query),
+      ClaudeToken: () =>
+        Effect.fail(new WebError({ message: "this credential has no web search" })),
+      AgyCache: () => Effect.fail(new WebError({ message: "this credential has no web search" })),
+    });
+
+    const seen = new Set<string>();
+
+    const sources: Array<Source> = result.sources.filter((source) => {
+      if (seen.has(source.url)) return false;
+      seen.add(source.url);
+
+      return true;
+    });
+
+    return formatSearch(query, sources.slice(0, MAX_SOURCES), result.summary);
+  });
+
+/* ---------- Fetch through Egress ---------- */
+
+/** The Egress loopback: same host rules as the thread's container. */
+export interface Proxy {
+  readonly fetch: (
+    request: HttpClientRequest.HttpClientRequest,
+  ) => Effect.Effect<HttpClientResponse.HttpClientResponse, unknown>;
+}
+
+const MAX_REDIRECTS = 5;
+
+const MAX_CHARS = 60_000;
+
+/** Fetch one page as text. Each redirect goes back through Egress, so each host is checked. */
+export const fetchPage = (proxy: Proxy, rawUrl: string) =>
+  Effect.gen(function* () {
+    let url = yield* Effect.try({
+      try: () => new URL(rawUrl),
+      catch: () => new WebError({ message: `not a URL: ${rawUrl}` }),
+    });
+
+    if (url.protocol !== "https:" && url.protocol !== "http:")
+      return yield* new WebError({ message: "only http and https URLs can be fetched" });
+
+    // Egress sends secrets only over HTTPS; pages are read over HTTPS too.
+    if (url.protocol === "http:") url = new URL(url.href.replace(/^http:/, "https:"));
+
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const response = yield* proxy
+        .fetch(
+          HttpClientRequest.get(url.href, {
+            headers: {
+              "user-agent": "farstep-agent/1.0",
+              accept: "text/html,text/plain,text/markdown,application/json;q=0.9,*/*;q=0.5",
+            },
+          }),
+        )
+        .pipe(
+          Effect.mapError((cause) => new WebError({ message: `fetch failed: ${String(cause)}` })),
+        );
+
+      const location = response.headers["location"];
+
+      if (response.status >= 300 && response.status < 400 && location !== undefined) {
+        url = new URL(location, url);
+        continue;
+      }
+
+      const body = yield* response.text.pipe(
+        Effect.mapError(() => new WebError({ message: "the page body could not be read" })),
+      );
+
+      // Egress refusals say so in plain text: pass them to the agent as they are.
+      if (body.startsWith("farstep egress:")) return yield* new WebError({ message: body.trim() });
+
+      const type = response.headers["content-type"] ?? "";
+      const text = /html/i.test(type) ? htmlToText(body) : body;
+
+      return [
+        `URL: ${url.href}`,
+        `Status: ${response.status}`,
+        "",
+        text.length > MAX_CHARS
+          ? `${text.slice(0, MAX_CHARS)}\n\n[cut at ${MAX_CHARS} characters]`
+          : text,
+      ].join("\n");
+    }
+
+    return yield* new WebError({ message: "too many redirects" });
+  });
+
+const ENTITIES = new Map([
+  ["amp", "&"],
+  ["lt", "<"],
+  ["gt", ">"],
+  ["quot", '"'],
+  ["apos", "'"],
+  ["nbsp", " "],
+]);
+
+const decodeEntities = (text: string) =>
+  text.replaceAll(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
+    if (code.startsWith("#x") || code.startsWith("#X"))
+      return String.fromCodePoint(Number.parseInt(code.slice(2), 16));
+
+    if (code.startsWith("#")) return String.fromCodePoint(Number.parseInt(code.slice(1), 10));
+
+    return ENTITIES.get(code.toLowerCase()) ?? whole;
+  });
+
+/** HTML as readable text: drops scripts and styles, keeps headings, list items and links. */
+export const htmlToText = (html: string) => {
+  const title = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1]?.trim() ?? "";
+
+  const body = html
+    .replaceAll(/<(script|style|noscript|svg|template|head)\b[\s\S]*?<\/\1>/gi, "")
+    .replaceAll(/<!--[\s\S]*?-->/g, "")
+    .replaceAll(/<h([1-6])[^>]*>/gi, (_whole, level: string) => `\n\n${"#".repeat(Number(level))} `)
+    .replaceAll(/<li[^>]*>/gi, "\n- ")
+    .replaceAll(
+      /<a\b[^>]*href="(https?:[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
+      (_whole, href: string, inner: string) =>
+        `[${inner.replaceAll(/<[^>]+>/g, "").trim()}](${href})`,
+    )
+    .replaceAll(/<(br|hr)\s*\/?>/gi, "\n")
+    .replaceAll(/<\/(p|div|section|article|tr|h[1-6]|ul|ol|table|blockquote|pre)>/gi, "\n\n")
+    .replaceAll(/<[^>]+>/g, "");
+
+  const text = decodeEntities(body)
+    .split("\n")
+    .map((line) => line.replaceAll(/[ \t\f\v]+/g, " ").trim())
+    .join("\n")
+    .replaceAll(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return title === "" ? text : `# ${decodeEntities(title)}\n\n${text}`;
+};

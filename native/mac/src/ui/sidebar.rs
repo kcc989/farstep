@@ -1,0 +1,315 @@
+//! The sidebar (`Sidebar.ts`): brand, navigation, threads or settings, account.
+
+use rune::{Color, El, Icon, col, el, row};
+
+use super::parts::{glyph_box, icon, label, link, state_glyph};
+use crate::app::{Route, State, ago};
+use crate::generated::contract::{ProjectKind, ThreadKind, ThreadState, ThreadSummary};
+use crate::generated::icons;
+use crate::generated::tokens::{self, Palette};
+use crate::theme::{UI, sans};
+
+const ROW_H: f32 = 34.0;
+const RECENT_LIMIT: usize = 8;
+const CHAT_LIMIT: usize = 30;
+
+pub fn view(s: &State, p: &Palette) -> El {
+    let projects: Vec<_> =
+        s.data.projects.iter().filter(|project| project.kind != Some(Some(ProjectKind::Conversation))).collect();
+    let in_settings = matches!(
+        s.route,
+        Route::Settings
+            | Route::Memory
+            | Route::Device
+            | Route::Schedules(_)
+            | Route::ProjectSettings(_)
+            | Route::Environment(_)
+            | Route::Mcp(_)
+            | Route::Skills(_)
+            | Route::GeneralSkills
+            | Route::Controls
+            | Route::ProjectControls(_)
+            | Route::Models
+            | Route::Usage
+            | Route::Preferences
+    );
+    let current = s.data.project.as_ref().filter(|_| s.route.project_id().is_some() || in_settings);
+
+    let (nav, scroll) = if in_settings {
+        settings(s, p, current.is_some())
+    } else if let Some(project) = current {
+        project_mode(s, p, &project.id, &project.name)
+    } else {
+        home_mode(s, p, &projects.iter().map(|project| (project.id.clone(), project.name.clone())).collect::<Vec<_>>())
+    };
+
+    col()
+        .w(tokens::SIDEBAR_WIDTH)
+        .h_full()
+        .fill(p.canvas.c())
+        .child(brand(p))
+        .child(col().px(12.0).gap(1.0).children(nav))
+        .child(col().grow(1.0).min_h(0.0).pt(8.0).px(12.0).pb(12.0).children(scroll))
+        .children(update_row(s, p))
+        .child(account(p))
+}
+
+/// `.side-brand`: the project switcher and the collapse button.
+fn brand(p: &Palette) -> El {
+    let tile = el().size(24.0, 24.0).radius(7.0).fill(p.ink.c()).center().pb(2.0).child(label(
+        "d",
+        sans(15.0, 15.0, 600.0),
+        p.canvas.c(),
+    ));
+    let button = row()
+        .key("brand")
+        .h(40.0)
+        .grow(1.0)
+        .px(8.0)
+        .gap(10.0)
+        .items_center()
+        .radius(tokens::RADIUS_BUTTON)
+        .child(tile)
+        .child(label("Farstep", sans(17.0, 17.0, 600.0).tracking(-0.17), p.ink.c()).grow(1.0))
+        .child(icon(&icons::UPDOWN_W2, 14.0, p.side_ink3.c()));
+    let collapse =
+        el().size(36.0, 36.0).radius(tokens::RADIUS_CONTROL).center().child(icon(&icons::PANEL, 17.0, p.side_ink3.c()));
+    row().pt(14.0).px(12.0).pb(10.0).gap(6.0).items_center().child(link(button, Route::Home)).child(collapse)
+}
+
+/// `.side-row`: 34px, an optional 17px icon, a label, and trailing text.
+fn side_row(p: &Palette, glyph: Option<El>, text: &str, selected: bool, trailing: Option<El>) -> El {
+    let style = if selected { sans(14.0, 21.0, 500.0) } else { UI };
+    let mut r = row().h(ROW_H).px(10.0).gap(10.0).items_center().radius(tokens::RADIUS_BUTTON);
+    r = if selected { r.fill(p.side_selected.c()) } else { r.hover_fill(p.side_hover.c()) };
+    if let Some(glyph) = glyph {
+        r = r.child(glyph_box(glyph));
+    }
+    r = r.child(label(text, style, p.ink.c()).grow(1.0).shrink().truncate());
+    if let Some(trailing) = trailing {
+        r = r.child(trailing);
+    }
+    r
+}
+
+fn nav_row(p: &Palette, glyph: &'static Icon, text: &str, selected: bool, hint: Option<&str>) -> El {
+    let hint = hint.map(|hint| label(hint, sans(13.0, 19.5, 400.0), p.side_ink3.c()));
+    side_row(p, Some(icon(glyph, 17.0, p.side_ink2.c())), text, selected, hint)
+}
+
+fn meta(text: &str, color: Color) -> El {
+    label(text, sans(12.5, 18.75, 400.0), color)
+}
+
+/// `.side-group`: a 12.5px label over rows, 14px below what comes before.
+fn group(p: &Palette, title: &str, rows: Vec<El>) -> Option<El> {
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        col()
+            .mt(14.0)
+            .child(el().px(10.0).pb(6.0).child(label(title, sans(12.5, 18.75, 500.0), p.side_ink3.c())))
+            .children(rows),
+    )
+}
+
+fn thread_row(p: &Palette, thread: &ThreadSummary, selected: bool, now: f64) -> El {
+    let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
+    let trailing =
+        if sign_in { meta("Sign in", p.signal.c()) } else { meta(&ago(thread.updated_at.0, now), p.side_ink3.c()) };
+    side_row(p, Some(state_glyph(thread.state, sign_in, p, p.side_ink2.c())), &thread.title, selected, Some(trailing))
+}
+
+fn home_mode(s: &State, p: &Palette, projects: &[(String, String)]) -> (Vec<El>, Vec<El>) {
+    let nav = vec![
+        link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, None), Route::Home),
+        nav_row(p, &icons::SEARCH, "Search", false, Some("⌘K")),
+        nav_row(p, &icons::OVERVIEW, "Projects", false, None),
+        link(nav_row(p, &icons::SLIDERS, "Settings", false, None), Route::Settings),
+    ];
+    let rows = projects
+        .iter()
+        .map(|(id, name)| link(nav_row(p, &icons::CHAT, name, false, None), Route::Project(id.clone())))
+        .collect();
+    let mut chats: Vec<_> =
+        s.data.projects.iter().filter(|project| project.kind == Some(Some(ProjectKind::Conversation))).collect();
+    chats.sort_by(|a, b| b.created_at.0.total_cmp(&a.created_at.0));
+    let recents = chats
+        .iter()
+        .take(CHAT_LIMIT)
+        .map(|chat| link(side_row(p, None, &chat.name, false, None), Route::Project(chat.id.clone())))
+        .collect();
+    let scroll = [group(p, "Projects", rows), group(p, "Recents", recents)].into_iter().flatten().collect();
+    (nav, scroll)
+}
+
+fn project_mode(s: &State, p: &Palette, id: &str, name: &str) -> (Vec<El>, Vec<El>) {
+    let project = || Route::Project(id.to_owned());
+    let workers: Vec<_> = s.data.threads.iter().filter(|thread| thread.kind == ThreadKind::Worker).collect();
+    let needs_you: Vec<_> = workers.iter().filter(|thread| thread.state == ThreadState::WaitingOnYou).collect();
+    let unread = s
+        .data
+        .threads
+        .iter()
+        .filter(|thread| matches!(thread.state, ThreadState::WaitingOnYou | ThreadState::ReadyForReview))
+        .count();
+    let mut recent: Vec<_> = workers
+        .iter()
+        .filter(|thread| !matches!(thread.state, ThreadState::WaitingOnYou | ThreadState::Resolved))
+        .collect();
+    recent.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
+    let selected_thread = match &s.route {
+        Route::Thread(_, id) => Some(id.as_str()),
+        _ => None,
+    };
+
+    let count = (unread > 0).then(|| {
+        row()
+            .gap(6.0)
+            .items_center()
+            .child(el().size(6.0, 6.0).radius(999.0).fill(p.signal.c()))
+            .child(meta(&unread.to_string(), p.side_ink2.c()))
+    });
+    let notifications = link(
+        side_row(
+            p,
+            Some(icon(&icons::BELL, 17.0, p.side_ink2.c())),
+            "Notifications",
+            matches!(s.route, Route::Notifications(_)),
+            count,
+        ),
+        Route::Notifications(id.to_owned()),
+    );
+    let nav = vec![
+        link(nav_row(p, &icons::PEN, "New thread", false, Some("⌘N")), project()),
+        nav_row(p, &icons::SEARCH, "Search", false, Some("⌘K")),
+        link(
+            nav_row(p, &icons::OVERVIEW, "Overview", matches!(s.route, Route::Overview(_)), None),
+            Route::Overview(id.to_owned()),
+        ),
+        notifications,
+        link(
+            nav_row(p, &icons::BOOK, "Context", matches!(s.route, Route::Context(_)), None),
+            Route::Context(id.to_owned()),
+        ),
+        link(nav_row(p, &icons::SLIDERS, "Settings", false, None), Route::Settings),
+    ];
+
+    let rows = |threads: &[&&ThreadSummary]| -> Vec<El> {
+        threads
+            .iter()
+            .map(|thread| {
+                let row = thread_row(p, thread, selected_thread == Some(thread.id.as_str()), s.now);
+                link(row, Route::Thread(id.to_owned(), thread.id.clone()))
+            })
+            .collect()
+    };
+    let recent_rows: Vec<_> = recent.iter().take(RECENT_LIMIT).copied().collect();
+    let mut scroll = vec![link(nav_row(p, &icons::CHAT, name, matches!(s.route, Route::Project(_)), None), project())];
+    scroll.extend(group(p, "Needs you", rows(&needs_you)));
+    scroll.extend(group(p, "Recent", rows(&recent_rows)));
+    let all =
+        row().h(ROW_H).mt(10.0).px(10.0).items_center().radius(tokens::RADIUS_BUTTON).hover_fill(p.side_hover.c());
+    scroll.push(link(
+        all.child(label("All threads in Overview", sans(13.0, 19.5, 400.0), p.side_ink3.c())),
+        Route::Overview(id.to_owned()),
+    ));
+    (nav, scroll)
+}
+
+fn settings(s: &State, p: &Palette, has_project: bool) -> (Vec<El>, Vec<El>) {
+    let back = s.data.project.as_ref().map(|project| Route::Project(project.id.clone())).unwrap_or(Route::Home);
+    let nav = vec![link(nav_row(p, &icons::BACK, "Back to threads", false, None), back)];
+    let plain = |text: &str, selected: bool, trailing: Option<El>| side_row(p, None, text, selected, trailing);
+    let mut scroll = Vec::new();
+    if has_project && let Some(project) = &s.data.project {
+        let id = project.id.clone();
+        scroll.extend(group(
+            p,
+            "Project",
+            vec![
+                link(
+                    plain("General", matches!(s.route, Route::ProjectSettings(_)), None),
+                    Route::ProjectSettings(id.clone()),
+                ),
+                link(
+                    plain("Environment", matches!(s.route, Route::Environment(_)), None),
+                    Route::Environment(id.clone()),
+                ),
+                link(plain("MCP connections", matches!(s.route, Route::Mcp(_)), None), Route::Mcp(id.clone())),
+                link(plain("Skills and plugins", matches!(s.route, Route::Skills(_)), None), Route::Skills(id.clone())),
+                link(
+                    plain("Agent controls", matches!(s.route, Route::ProjectControls(_)), None),
+                    Route::ProjectControls(id.clone()),
+                ),
+                link(plain("Scheduled tasks", matches!(s.route, Route::Schedules(_)), None), Route::Schedules(id)),
+            ],
+        ));
+    }
+    let pending =
+        (s.data.pending_memory > 0).then(|| meta(&format!("{} to review", s.data.pending_memory), p.signal.c()));
+    scroll.extend(group(
+        p,
+        "Account",
+        vec![
+            link(plain("Credentials", s.route == Route::Settings, None), Route::Settings),
+            link(plain("Models", s.route == Route::Models, None), Route::Models),
+            link(plain("Preferences", s.route == Route::Preferences, None), Route::Preferences),
+            link(plain("Memory", s.route == Route::Memory, pending), Route::Memory),
+            link(plain("Agent controls", s.route == Route::Controls, None), Route::Controls),
+            link(plain("Skills and plugins", s.route == Route::GeneralSkills, None), Route::GeneralSkills),
+            link(plain("Usage", s.route == Route::Usage, None), Route::Usage),
+            link(plain("This device", s.route == Route::Device, None), Route::Device),
+        ],
+    ));
+    (nav, scroll)
+}
+
+/// A newer build is unpacked: say so, with Restart (Mac only, builds from CI).
+fn update_row(s: &State, p: &Palette) -> Option<El> {
+    let ready = s.update.lock().ok()?.clone()?;
+    Some(
+        row()
+            .key("update-ready")
+            .mx(12.0)
+            .mt(8.0)
+            .py(8.0)
+            .pl(10.0)
+            .pr(8.0)
+            .gap(8.0)
+            .items_center()
+            .radius(tokens::RADIUS_CONTROL)
+            .fill(p.raised.c())
+            .border(1.0, p.line.c())
+            .child(label(format!("Build {} is ready", ready.build), sans(13.0, 19.5, 500.0), p.ink.c()).grow(1.0))
+            .child(
+                row()
+                    .h(28.0)
+                    .px(10.0)
+                    .center()
+                    .radius(tokens::RADIUS_CONTROL)
+                    .fill(p.ink.c())
+                    .child(label("Restart", sans(12.5, 16.0, 500.0), p.on_ink.c()))
+                    .key("update-restart")
+                    .on_press(move |_: &mut State| crate::update::restart(&ready)),
+            ),
+    )
+}
+
+/// `.side-account`: avatar, name and plan.
+fn account(p: &Palette) -> El {
+    row()
+        .pt(12.0)
+        .px(22.0)
+        .pb(18.0)
+        .gap(10.0)
+        .items_center()
+        .child(el().size(28.0, 28.0).radius(999.0).fill(p.avatar.c()).center().child(label(
+            "O",
+            sans(12.5, 18.75, 600.0),
+            p.ink.c(),
+        )))
+        .child(label("Owner", sans(14.0, 21.0, 500.0), p.ink.c()).grow(1.0))
+        .child(label("Personal", sans(13.0, 19.5, 400.0), p.side_ink3.c()))
+}

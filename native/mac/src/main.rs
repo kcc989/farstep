@@ -1,0 +1,129 @@
+//! Farstep for Mac: a native Rune client for the Farstep Api Worker.
+//!
+//! The web app (packages/web) is the reference design. This app reads the same
+//! design tokens and speaks the same Effect RPC contract, both generated into
+//! `src/generated` from the TypeScript sources by `scripts/native-gen.ts`.
+
+mod app;
+mod browser;
+mod config;
+mod connect;
+mod cron;
+mod customize;
+mod export;
+mod files;
+mod generated;
+mod rpc;
+mod theme;
+mod ui;
+mod update;
+
+use app::{Route, State};
+use generated::tokens;
+use rune::AppSpec;
+
+/// Geist and Geist Mono, as the web app loads them (sans serif only).
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
+    include_bytes!("../assets/fonts/Geist-Medium.ttf"),
+    include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
+    include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
+];
+
+/// Opens `route` with its data, fetched from the Api before the first frame.
+fn open(s: &mut State, route: Route) {
+    app::open_now(s, route);
+}
+
+/// A named state the headless renderer can open (`--scene`).
+type Scene = (&'static str, fn(&mut State));
+
+/// Headless scenes, one per main screen, for `--snap` and the parity check
+/// (`native/mac/parity/run.sh`). Each loads the dev Api's sample project.
+const SCENES: &[Scene] = &[
+    ("home", |s| open(s, Route::Home)),
+    ("chat", |s| open(s, Route::Project("proj_farstep".into()))),
+    ("notifications", |s| open(s, Route::Notifications("proj_farstep".into()))),
+    ("memory", |s| open(s, Route::Memory)),
+    ("device", |s| open(s, Route::Device)),
+    ("schedules", |s| open(s, Route::Schedules("proj_farstep".into()))),
+    ("general", |s| open(s, Route::ProjectSettings("proj_farstep".into()))),
+    ("environment", |s| open(s, Route::Environment("proj_farstep".into()))),
+    ("mcp", |s| open(s, Route::Mcp("proj_farstep".into()))),
+    ("skills", |s| open(s, Route::Skills("proj_farstep".into()))),
+    ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
+    ("models", |s| open(s, Route::Models)),
+    ("usage", |s| open(s, Route::Usage)),
+    ("preferences", |s| open(s, Route::Preferences)),
+    ("controls", |s| open(s, Route::ProjectControls("proj_farstep".into()))),
+    ("general-controls", |s| open(s, Route::Controls)),
+    ("context", |s| open(s, Route::Context("proj_farstep".into()))),
+    ("overview", |s| open(s, Route::Overview("proj_farstep".into()))),
+    ("settings", |s| open(s, Route::Settings)),
+    ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
+];
+
+/// `farstep-mac --probe <api-url> [token]` lists the projects over RPC and exits: a check of
+/// the Rust side of the contract against a running Api (`bun scripts/dev-api.ts`).
+fn probe(url: &str, token: Option<String>) -> std::process::ExitCode {
+    let client = rpc::Client::new(url, token);
+    match client.call::<generated::contract::ListProjects>(&()) {
+        Ok(projects) => {
+            for project in projects {
+                println!("{}\t{}", project.id, project.name);
+            }
+            std::process::ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("probe failed: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--probe") {
+        let url = args.get(index + 1).map(String::as_str).unwrap_or("http://localhost:8787");
+        return probe(url, args.get(index + 2).cloned());
+    }
+    rune::App::new(AppSpec {
+        scenes: SCENES,
+        fonts: FONTS,
+        families: (tokens::FONT_SANS, tokens::FONT_MONO),
+        setup: Some(app::setup),
+        poll: Some(app::poll),
+        ..AppSpec::new("Farstep", (1280.0, 820.0), State::default, ui::view)
+    })
+    .on_open_url(app::open_url)
+    .run();
+    std::process::ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::generated::contract::{ApiFailure, Project};
+
+    #[test]
+    fn decodes_the_wire_shapes_of_the_contract() {
+        let project: Project = serde_json::from_str(
+            r#"{"id":"proj_1","name":"Farstep","instructions":"","repositories":[],"environmentId":null,
+                "model":null,"orchestratorId":"thr_1","mcp":[],"createdAt":1797615797161}"#,
+        )
+        .unwrap();
+        assert_eq!(project.created_at.0, 1797615797161.0);
+
+        let link =
+            crate::app::parse_connect("farstep://connect?api=https%3A%2F%2Fapi.example.com%2F&token=t%2B1&accessId=a")
+                .unwrap();
+        assert_eq!(
+            (link.api.as_str(), link.token.as_deref(), link.access_secret),
+            ("https://api.example.com", Some("t+1"), None)
+        );
+        assert!(crate::app::parse_connect("farstep://connect?api=http%3A%2F%2Fevil.example").is_none());
+
+        let failure: ApiFailure = serde_json::from_str(r#"{"_tag":"NotFound","what":"project","id":"x"}"#).unwrap();
+        assert!(matches!(failure, ApiFailure::NotFound { .. }));
+    }
+}

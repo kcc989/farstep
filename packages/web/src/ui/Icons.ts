@@ -1,0 +1,154 @@
+import type { ThreadState } from "@farstep/contract/Thread";
+import type { Html } from "effect/ui/html";
+
+/** A circle as path data, so every icon is a list of paths. */
+const ring = (cx: number, cy: number, r: number) =>
+  `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+
+/** A rounded square as path data. */
+const tile = (x: number, y: number, size: number, r: number) =>
+  `M${x + r} ${y}h${size - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${size - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${-(size - 2 * r)}a${r} ${r} 0 0 1 ${-r} ${-r}v${-(size - 2 * r)}a${r} ${r} 0 0 1 ${r} ${-r}z`;
+
+/** Line icons on a 24px grid, stroked with the current color. The native Mac app is generated from this. */
+export const iconPaths = {
+  pen: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"],
+  search: [ring(11, 11, 7), "m20 20-3.5-3.5"],
+  overview: [tile(3, 3, 7, 1.5), tile(14, 3, 7, 1.5), tile(3, 14, 7, 1.5), tile(14, 14, 7, 1.5)],
+  orchestrator: [
+    ring(12, 12, 3),
+    ring(5, 5, 2),
+    ring(19, 5, 2),
+    ring(19, 19, 2),
+    "m7 7 3 3M17 7l-3 3M17 17l-3-3",
+  ],
+  chat: ["M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4V7a2 2 0 0 1 1-2z"],
+  bell: ["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.9 1.9 0 0 0 3.4 0"],
+  sliders: ["M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"],
+  back: ["m15 18-6-6 6-6"],
+  forward: ["m9 6 6 6-6 6"],
+  chevronDown: ["m6 9 6 6 6-6"],
+  chevronRight: ["m9 6 6 6-6 6"],
+  updown: ["m7 15 5 5 5-5M7 9l5-5 5 5"],
+  panel: ["M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z", "M9 4v16"],
+  more: [],
+  plus: ["M12 5v14M5 12h14"],
+  arrowUp: ["M12 19V5M5 12l7-7 7 7"],
+  mic: ["M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z", "M5 11a7 7 0 0 0 14 0", "M12 18v3"],
+  arrowRight: ["M5 12h11M12 6l6 6-6 6"],
+  check: ["m5 12 5 5 9-10"],
+  ready: [ring(12, 12, 9), "m8 12 3 3 5-6"],
+  failed: [ring(12, 12, 9), "M12 7v6M12 16.5v.5"],
+  merge: [ring(6, 6, 2.5), ring(6, 18, 2.5), ring(18, 12, 2.5), "M6 8.5v7M8.5 6c5 0 7 2 7 3.5"],
+  pullRequest: [
+    ring(6, 6, 2.5),
+    ring(6, 18, 2.5),
+    ring(18, 18, 2.5),
+    "M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-4",
+  ],
+  report: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z", "M14 3v6h6M8 13h8M8 17h5"],
+  file: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z", "M14 3v6h6"],
+  folder: ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
+  star: ["M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"],
+  pin: ["M9 4h6l-1 6 3 3v1H7v-1l3-3z", "M12 14v6"],
+  download: ["M12 4v11M7 10l5 5 5-5", "M5 20h14"],
+  trash: ["M4 7h16M9 7V4h6v3", "M6 7l1 13h10l1-13"],
+  book: ["M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z", "M5 18a2 2 0 0 1 2-2h11"],
+  lock: [
+    "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z",
+    "M8 11V8a4 4 0 0 1 8 0v3",
+  ],
+  close: ["M6 6l12 12M18 6 6 18"],
+  fork: [
+    ring(6, 5, 2),
+    ring(18, 5, 2),
+    ring(12, 19, 2),
+    "M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5",
+  ],
+  rewind: ["M3 12a9 9 0 1 0 3-6.7", "M3 4v5h5"],
+  share: ["M12 15V3M7 8l5-5 5 5", "M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"],
+  menu: ["M4 7h16M4 12h16M4 17h10"],
+  key: [ring(8, 15, 4), "m11 12 9-9M17 6l3 3"],
+  clock: [ring(12, 12, 9), "M12 7v5l3 2"],
+  smile: [ring(12, 12, 9), "M8.5 14.5a4.5 4.5 0 0 0 7 0", "M9 9.5v.5M15 9.5v.5"],
+  reply: ["m9 14-5-5 5-5", "M4 9h10a6 6 0 0 1 6 6v4"],
+  copy: [tile(9, 9, 12, 2), "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"],
+  /** A round speech bubble: the mark of a thread in the project chat. */
+  thread: ["M12 3a9 9 0 0 1 0 18 9 9 0 0 1-4.3-1.1L3 21l1.1-4.7A9 9 0 0 1 12 3z"],
+  artifact: [tile(3, 4, 18, 2.5), "M9.5 9.5 7 12l2.5 2.5M14.5 9.5 17 12l-2.5 2.5"],
+  external: ["M14 4h6v6", "M20 4l-9 9", "M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"],
+  link: [
+    "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1",
+    "M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  ],
+} as const;
+
+export type IconName = keyof typeof iconPaths;
+
+export const icon = <Msg>(h: Html.H<Msg>, name: IconName, size = 17, strokeWidth = 1.8) =>
+  h.svg
+    .class("icon", `icon-${name}`)
+    .attrs({
+      width: String(size),
+      height: String(size),
+      viewBox: "0 0 24 24",
+      fill: name === "more" ? "currentColor" : "none",
+      stroke: "currentColor",
+      "stroke-width": String(strokeWidth),
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+      "aria-hidden": "true",
+    })
+    .children(
+      name === "more"
+        ? [ring(5, 12, 0.8), ring(12, 12, 0.8), ring(19, 12, 0.8)].map((d) =>
+            h.path.attrs({ d, "stroke-width": "1.6" }),
+          )
+        : iconPaths[name].map((d) => h.path.attr("d", d)),
+    );
+
+/** The spinner ring for a working thread: a track and a quarter arc that turns. */
+export const spinner = <Msg>(h: Html.H<Msg>, size = 15) =>
+  h.svg
+    .class("icon spinner")
+    .attrs({
+      width: String(size),
+      height: String(size),
+      viewBox: "0 0 24 24",
+      fill: "none",
+      "stroke-width": "2.6",
+      "aria-hidden": "true",
+    })
+    .children(
+      h.path.attrs({ d: ring(12, 12, 8), stroke: "var(--track)" }),
+      h.path.attrs({ d: "M12 4a8 8 0 0 1 8 8", stroke: "currentColor", "stroke-linecap": "round" }),
+    );
+
+/** What each state shows: a dot class, an icon, or the spinner. */
+const glyphOf: Record<
+  ThreadState,
+  { readonly dot: string | null; readonly icon: IconName | null }
+> = {
+  WaitingOnYou: { dot: "glyph-waiting", icon: null },
+  ReadyForReview: { dot: null, icon: "ready" },
+  Working: { dot: null, icon: null },
+  Landing: { dot: null, icon: "merge" },
+  Idle: { dot: "glyph-idle", icon: null },
+  Resolved: { dot: null, icon: "check" },
+};
+
+/**
+ * The state glyph used in every view: waiting is a cobalt dot, a needed
+ * sign-in is a red alert, ready an outline check, working a spinner, landing
+ * a merge mark, idle a hollow dot.
+ */
+export const stateGlyph = <Msg>(h: Html.H<Msg>, state: ThreadState, signIn = false) => {
+  if (signIn) return h.span.class("glyph glyph-failed").children(icon(h, "failed", 15, 2.2));
+
+  const glyph = glyphOf[state];
+
+  if (glyph.dot !== null) return h.span.class("glyph", glyph.dot);
+
+  return h.span
+    .class("glyph")
+    .children(glyph.icon === null ? spinner(h) : icon(h, glyph.icon, 15, 2));
+};

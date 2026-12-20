@@ -1,0 +1,2141 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { PullRequestCheck } from "@farstep/contract/Api";
+import {
+  Controls,
+  type ControlsPatch,
+  patchControls,
+  githubAccess,
+  GITHUB_KEYS,
+  resolveControls,
+  serverOn,
+  skillOn,
+  type EffectiveControls,
+} from "@farstep/contract/Controls";
+import { ModelChoice, type Provider } from "@farstep/contract/Credential";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { Repository } from "@farstep/contract/Project";
+import {
+  Attachment,
+  Entry,
+  RESUMED_NOTICE,
+  ThreadEvent,
+  ThreadKind,
+  ThreadSummary,
+  type ThreadState,
+  type McpCatalog,
+  type McpCompletionRef,
+  type McpInputAnswer,
+  type WorkerReport,
+  compactCommand,
+} from "@farstep/contract/Thread";
+import * as Alchemy from "alchemy";
+import type { RuntimeContext } from "alchemy";
+import * as Effect from "effect/Effect";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Match from "effect/Match";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import {
+  AdapterError,
+  AgentEvent,
+  CredentialRejected,
+  type Adapter,
+  type AgentSession,
+  type SessionContext,
+} from "./adapter/Adapter.ts";
+import { antigravityAdapter, claudeAdapter, type CliHost } from "./adapter/Cli.ts";
+import { piAdapter, type PiConversationId, type PiHost, sample } from "./adapter/Pi.ts";
+import Credential from "./Credential.ts";
+import Owner from "./Owner.ts";
+import * as Box from "./lib/Box.ts";
+import * as Approvals from "./lib/Approvals.ts";
+import * as AutoFix from "./lib/AutoFix.ts";
+import * as Kv from "./lib/Kv.ts";
+import * as Customize from "./lib/Customize.ts";
+import * as PermitMcp from "./lib/PermitMcp.ts";
+import * as Mcp from "./lib/Mcp.ts";
+import * as Artifacts from "./lib/Artifacts.ts";
+import * as McpThread from "./lib/McpThread.ts";
+import {
+  GITHUB_PLACEHOLDER,
+  GITHUB_SYSTEM_HEADER,
+  InterceptProps,
+  UpcallBody,
+  vendorHosts,
+} from "./lib/Props.ts";
+import * as SetupCache from "./lib/SetupCache.ts";
+import * as Routing from "./lib/Routing.ts";
+import * as SystemOne from "./lib/SystemOne.ts";
+import * as Web from "./lib/Web.ts";
+import { ProjectFiles } from "./Storage.ts";
+import { Workspace } from "./Workspace.ts";
+
+/** Polls this thread's MCP tasks; set once the MCP host exists. */
+interface McpPolling {
+  run: Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** Starts and stops the auto-fix job; set once the job exists, since its turns reach the turn code. */
+interface AutoFixHooks {
+  run: Effect.Effect<void, never, RuntimeContext>;
+  stop: Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** Standing context the project hands a thread with each message. */
+export const TurnContext = Schema.Struct({
+  systemPrompt: Schema.String,
+  /** The project's credential and model; a thread override wins. */
+  model: Schema.NullOr(ModelChoice),
+  repositories: Schema.Array(Repository),
+  setupScript: Schema.String,
+  /** Names of the project's MCP connections, reached through the MCP gateway. */
+  mcp: Schema.Array(Schema.String),
+  /** The project's environment: the setup cache is kept per environment. */
+  environmentId: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  /** Environment variables, exported in every command the agent runs. */
+  envVars: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([])),
+  ),
+  /** Network policy and repositories as JSON: part of the setup cache key. */
+  cacheInputs: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
+  /** The project's `.claude/` folder: copied to `~/.claude` when its version changes. */
+  claude: Schema.optionalKey(
+    Schema.Struct({
+      version: Schema.String,
+      marketplaces: Schema.Array(Schema.String),
+      plugins: Schema.Array(Schema.String),
+      /** The skills section for agents that do not read `~/.claude` themselves. */
+      skillsPrompt: Schema.String,
+      /** Hook events in settings.json; Mode A runs tool, prompt, Stop and SessionStart hooks itself. */
+      hooks: Schema.optionalKey(Schema.Array(Schema.String)),
+      /** Custom subagents of `.claude/agents`; Mode A offers them through its `task` tool. */
+      agents: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({ name: Schema.String, description: Schema.String, path: Schema.String }),
+        ),
+      ),
+    }),
+  ),
+  /** Settings and project layers of agent controls; the chat's own layer goes on top. */
+  controls: Schema.optionalKey(Schema.Array(Controls)),
+});
+
+export type TurnContext = typeof TurnContext.Type;
+
+const Turn = Schema.Struct({
+  requestId: Schema.String,
+  text: Schema.String,
+  attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  /** Deliveries of this turn so far; above zero means resume. */
+  attempt: Schema.Number,
+  /** Retryable adapter failures in a row. */
+  failures: Schema.Number,
+  /** The earlier conversation, sent ahead of `text` on the first turn after a rewind or fork. */
+  prefix: Schema.optionalKey(Schema.String),
+});
+
+type Turn = typeof Turn.Type;
+
+const Queued = Schema.Struct({
+  requestId: Schema.String,
+  text: Schema.String,
+  attachments: Schema.optionalKey(Schema.Array(Attachment)),
+});
+
+const Meta = Schema.Struct({
+  summary: ThreadSummary,
+  override: Schema.NullOr(ModelChoice),
+  context: Schema.NullOr(TurnContext),
+  /** Provider session ID (Mode B resume) and the credential+model it belongs to. */
+  sessionId: Schema.NullOr(Schema.String),
+  sessionKey: Schema.NullOr(Schema.String),
+  turn: Schema.NullOr(Turn),
+  queue: Schema.Array(Queued),
+  seq: Schema.Number,
+  /** Rises on each rewind or fork: the next turn opens a new provider session. */
+  generation: Schema.optionalKey(Schema.Number),
+  /** The earlier conversation for that new session, taken by the next turn. */
+  carry: Schema.optionalKey(Schema.String),
+  /** A fork's branch starts from this branch (the source thread's) when it is new. */
+  baseBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The lowest entry id a rewind dropped; a new watcher drops what it had from there. */
+  rewoundFrom: Schema.optionalKey(Schema.Number),
+  /** This chat's layer of agent controls. */
+  controls: Schema.optionalKey(Controls),
+  /** Tool approvals the owner gave in this chat. */
+  grants: Schema.optionalKey(Approvals.Grants),
+  /** What auto-fix already handled on the pull request. */
+  autoFix: Schema.optionalKey(AutoFix.Seen),
+});
+
+type Meta = typeof Meta.Type;
+
+export const ThreadInit = Schema.Struct({
+  id: ThreadId,
+  projectId: ProjectId,
+  kind: ThreadKind,
+  title: Schema.String,
+});
+
+export type ThreadInit = typeof ThreadInit.Type;
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+/** An entry before the thread gives it an id and a time. */
+export type EntryDraft = DistributiveOmit<Entry, "id" | "at">;
+
+const MAX_FAILURES = 5;
+const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`;
+
+/** The environment's variables as `export` lines, sourced before each agent command. */
+const ENV_FILE = "/var/farstep/env.sh";
+
+const entryKey = (seq: number) => `e:${String(seq).padStart(10, "0")}`;
+
+/** Entries a fork does not copy: MCP inputs and apps belong to the source thread. */
+const forkable = (entry: Entry) =>
+  !Entry.guards.McpInput(entry) &&
+  !Entry.guards.McpInputDone(entry) &&
+  !Entry.guards.McpApp(entry) &&
+  !Entry.guards.Approval(entry) &&
+  !Entry.guards.ApprovalDone(entry);
+
+const CARRY_LIMIT = 60_000;
+
+/**
+ * The earlier conversation as text for a new provider session, after a rewind or a fork.
+ * Keeps the newest part when it is too long.
+ */
+export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked") => {
+  const lines = entries.flatMap((entry): ReadonlyArray<string> =>
+    Entry.match(entry, {
+      User: (value) => [`Owner: ${value.text}`],
+      Assistant: (value) => [`You: ${value.text}`],
+      Thinking: () => [],
+      ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
+      ToolResult: (value) => [
+        `${value.isError ? "Tool error" : "Tool result"}: ${value.output.slice(0, 500)}`,
+      ],
+      Routed: (value) => [`You ${value.action} thread "${value.title}".`],
+      Report: (value) => [`Report from a thread: ${value.report.summary.slice(0, 500)}`],
+      Message: (value) => [
+        `${value.direction === "in" ? "Message from" : "Message to"} thread "${value.title}": ${value.text}`,
+      ],
+      StateChanged: () => [],
+      Artifact: (value) => [`You saved artifact "${value.title}" (${value.artifactId}).`],
+      Notice: (value) => [`Notice: ${value.text}`],
+      McpInput: () => [],
+      McpInputDone: () => [],
+      McpApp: () => [],
+      Approval: () => [],
+      ApprovalDone: () => [],
+    }),
+  );
+
+  if (lines.length === 0) return "";
+
+  let body = lines.join("\n\n");
+
+  if (body.length > CARRY_LIMIT) body = `(Older turns left out.)\n\n${body.slice(-CARRY_LIMIT)}`;
+
+  const head =
+    why === "rewound"
+      ? "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. Files and branches were not changed."
+      : "The owner forked this thread from another one. Here is the conversation so far; continue from it.";
+
+  return `<earlier-conversation>\n${head}\n\n${body}\n</earlier-conversation>\n\n`;
+};
+
+const slug = (text: string) =>
+  text
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "")
+    .slice(0, 40);
+
+const stateOfReport = (report: WorkerReport): ThreadState => {
+  if (report.outcome === "done") return report.prUrl === null ? "Idle" : "ReadyForReview";
+
+  return "WaitingOnYou";
+};
+
+const waitingReasonOf = (report: WorkerReport) => {
+  if (report.outcome === "blocked") return report.summary;
+
+  if (report.outcome === "failed") return `Failed: ${report.failureCause ?? report.summary}`;
+
+  return null;
+};
+
+const quote = Box.quote;
+
+const MODE_TEXT = {
+  auto: "",
+  acceptEdits:
+    "File edits run at once; shell commands and other tools that change things need the owner's approval first.",
+  ask: "Every tool call that changes something needs the owner's approval first.",
+  plan: "Plan mode: read-only. Read and explore, but change no files and run nothing that writes. End with a plan for the owner.",
+} as const;
+
+/** The skills section without the skills this chat turned off (one `- name: …` line each). */
+const skillsFor = (prompt: string, controls: EffectiveControls) =>
+  prompt
+    .split("\n")
+    .filter((line) => {
+      const name = /^- ([^:]+):/.exec(line)?.[1];
+
+      return name === undefined || skillOn(controls, name);
+    })
+    .join("\n");
+
+/** What the agent should know about this chat's controls. Empty when nothing is limited. */
+const controlsPrompt = (controls: EffectiveControls) => {
+  const lines = [
+    MODE_TEXT[controls.mode],
+    controls.webSearch ? "" : "Web search and web fetch are turned off for this chat.",
+    controls.skills ? "" : "Skills are turned off for this chat.",
+  ].filter((line) => line !== "");
+
+  const off = Object.entries(controls.servers)
+    .filter(([, on]) => !on)
+    .map(([name]) => name);
+
+  if (off.length > 0)
+    lines.push(`These MCP servers are turned off for this chat: ${off.join(", ")}.`);
+
+  const denied = Object.entries(controls.rules)
+    .filter(([key, rule]) => rule === "deny" && !GITHUB_KEYS.includes(key))
+    .map(([key]) => key);
+
+  if (denied.length > 0) lines.push(`These tools are turned off: ${denied.join(", ")}.`);
+
+  return lines.length === 0
+    ? ""
+    : `# Controls\nThe owner set these limits. Work within them; never try to get around them.\n${lines.map((line) => `- ${line}`).join("\n")}`;
+};
+
+/** How the agent reaches GitHub, and what this chat lets it do there. */
+const githubPrompt = (controls: EffectiveControls) => {
+  const access = githubAccess(controls);
+
+  if (!access.read)
+    return "# GitHub\nGitHub access is turned off for this chat: only public data is reachable.";
+
+  return [
+    "# GitHub",
+    "The `gh` CLI and git are signed in to GitHub through the network proxy. Never print, ask for or set a token. Use `gh issue list/view/comment`, `gh pr view/diff/checks/review/comment` and `gh api` for issues, pull requests and reviews.",
+    access.write === "allow"
+      ? ""
+      : "GitHub is read-only for this chat: do not comment, review, open issues or pull requests yourself; tell the owner what you would do and ask.",
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
+};
+
+/** owner/repo and number from a GitHub pull request URL. */
+const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
+
+const GithubPull = Schema.Struct({ head: Schema.Struct({ sha: Schema.String }) });
+
+const GithubCheckRun = Schema.Struct({
+  name: Schema.String,
+  status: Schema.String,
+  conclusion: Schema.NullOr(Schema.String),
+  started_at: Schema.NullOr(Schema.String),
+  completed_at: Schema.NullOr(Schema.String),
+});
+
+const GithubCheckRuns = Schema.Struct({ check_runs: Schema.Array(GithubCheckRun) });
+
+const checkOf = (run: typeof GithubCheckRun.Type): PullRequestCheck => {
+  const finished = run.status === "completed";
+
+  const state = !finished
+    ? "pending"
+    : run.conclusion === "success"
+      ? "success"
+      : run.conclusion === "failure" ||
+          run.conclusion === "timed_out" ||
+          run.conclusion === "cancelled" ||
+          run.conclusion === "action_required"
+        ? "failure"
+        : "neutral";
+
+  const seconds =
+    finished && run.started_at !== null && run.completed_at !== null
+      ? Math.max(0, Math.round((Date.parse(run.completed_at) - Date.parse(run.started_at)) / 1000))
+      : null;
+
+  return { name: run.name, state, seconds };
+};
+
+const repoDir = (repo: Repository) => repo.slug.split("/").at(-1) ?? "repo";
+
+/**
+ * One thread: transcript, queue, provider session ID, and the durable turn
+ * driver. A turn runs from a durable callback, so a crash, eviction or deploy
+ * redelivers it and the adapter resumes instead of starting over.
+ */
+export default class Thread extends Cloudflare.DurableObject<Thread>()(
+  "Thread",
+  Effect.gen(function* () {
+    const box = yield* Workspace;
+    const credentials = yield* Credential;
+    const ai = yield* SystemOne.AiBinding;
+    const owners = yield* Owner;
+    const bucket = yield* Cloudflare.R2.ReadWriteBucket(ProjectFiles);
+
+    const shIn = (script: string, env?: Readonly<Record<string, string>>) =>
+      Box.sh(
+        box,
+        `cd ${WORKSPACE_CWD} && { [ ! -r ${ENV_FILE} ] || . ${ENV_FILE}; } && ${script}`,
+        env,
+      ).pipe(
+        Effect.map((out) => ({ exitCode: out.exitCode, output: `${out.stdout}${out.stderr}` })),
+        Effect.mapError(
+          (cause) => new AdapterError({ message: `exec: ${String(cause)}`, retryable: true }),
+        ),
+      );
+
+    const grantOf = (credentialId: string) =>
+      credentials
+        .getByName(credentialId)
+        .access()
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new AdapterError({
+                message: Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }))(
+                  error,
+                ).pipe(
+                  Option.map((value) => value.reason),
+                  Option.getOrElse(() => "The credential is not available."),
+                ),
+                retryable: false,
+              }),
+          ),
+        );
+
+    return Effect.gen(function* () {
+      const kv = yield* Kv.make;
+      const state = kv.state;
+      const events = yield* PubSub.unbounded<ThreadEvent>();
+      const runtime = yield* Effect.context<RuntimeContext>();
+
+      let live: { readonly key: string; readonly session: AgentSession } | null = null;
+
+      const loadMeta = kv.get(Meta, "meta");
+
+      const meta = loadMeta.pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.die("thread not initialized"),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+
+      const saveMeta = (next: Meta) => kv.put(Meta, "meta", next);
+
+      const loopback = Effect.fn(function* (props: InterceptProps) {
+        const entry = state.exports["default"];
+
+        if (entry === undefined) return yield* Effect.die(new Error("no default entrypoint"));
+
+        return yield* entry({ props });
+      });
+
+      /** Tell the project something. Best effort for summaries: the project also reads them. */
+      const upcall = (projectId: string, message: UpcallBody) =>
+        Effect.gen(function* () {
+          const project = yield* loopback(InterceptProps.cases.Upcall.make({ projectId }));
+          const body = yield* Schema.encodeEffect(Schema.fromJsonString(UpcallBody))(message);
+
+          yield* project.fetch(
+            HttpClientRequest.post("https://farstep.internal/upcall").pipe(
+              HttpClientRequest.bodyText(body, "application/json"),
+            ),
+          );
+        }).pipe(Effect.ignore);
+
+      const setSummary = (patch: Partial<ThreadSummary>) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const summary: ThreadSummary = { ...current.summary, ...patch, updatedAt: Date.now() };
+
+          yield* saveMeta({ ...current, summary });
+          yield* PubSub.publish(events, ThreadEvent.cases.Summary.make({ thread: summary }));
+          yield* upcall(summary.projectId, UpcallBody.cases.Changed.make({ summary }));
+
+          return summary;
+        });
+
+      const append = (draft: EntryDraft) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const seq = current.seq + 1;
+          // SAFETY: a draft plus id and time is exactly one Entry case.
+          const entry = { ...draft, id: String(seq), at: Date.now() } as Entry;
+
+          yield* kv.put(Entry, entryKey(seq), entry);
+          yield* saveMeta({ ...current, seq });
+          yield* PubSub.publish(events, ThreadEvent.cases.Appended.make({ entry }));
+
+          return entry;
+        });
+
+      const setState = (
+        next: ThreadState,
+        waitingReason: string | null = null,
+        reauthUrl: string | null = null,
+      ) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          if (current.summary.state !== next) {
+            yield* append(Entry.cases.StateChanged.make({ id: "", at: 0, state: next }));
+          }
+
+          return yield* setSummary({ state: next, waitingReason, reauthUrl });
+        });
+
+      const entriesAfter = (after: number, limit = 500) =>
+        kv
+          .list(Entry, "e:", { start: entryKey(after + 1), limit })
+          .pipe(Effect.map((rows) => rows.map(([, entry]) => entry)));
+
+      /** Every entry from id 1 to `upTo`, in order. */
+      const entriesUpTo = (upTo: number) =>
+        Effect.gen(function* () {
+          const out: Array<Entry> = [];
+          let after = 0;
+
+          while (after < upTo) {
+            const page = yield* entriesAfter(after, 500);
+            const kept = page.filter((entry) => Number(entry.id) <= upTo);
+
+            out.push(...kept);
+
+            const last = page.at(-1);
+
+            if (last === undefined || kept.length < page.length) break;
+
+            after = Number(last.id);
+          }
+
+          return out;
+        });
+
+      /** Delete every stored entry from id `from` on. */
+      const dropEntriesFrom = (from: number) =>
+        Effect.gen(function* () {
+          for (;;) {
+            const rows = yield* state.storage
+              .list<string>({ prefix: "e:", start: entryKey(from), limit: 128 })
+              .pipe(Effect.orDie);
+
+            const keys = [...rows.keys()];
+
+            if (keys.length === 0) return;
+
+            yield* state.storage.delete(keys).pipe(Effect.orDie);
+          }
+        });
+
+      /** The effective credential and model: the thread override, else the project's. */
+      const choiceOf = (current: Meta) => current.override ?? current.context?.model ?? null;
+
+      /** Settings, then project, then this chat. */
+      const controlsOf = (current: Meta): EffectiveControls =>
+        resolveControls(...(current.context?.controls ?? []), current.controls ?? null);
+
+      /** The project's MCP servers this chat may use. The memory server is always on. */
+      const serversOf = (current: Meta) => {
+        const controls = controlsOf(current);
+
+        return (current.context?.mcp ?? []).filter(
+          (name, index) => index === 0 || serverOn(controls, name),
+        );
+      };
+
+      /**
+       * This thread's own key for system steps (clone, push, open and merge the PR).
+       * Egress lets requests that carry it past the chat's GitHub controls. Agent
+       * commands never get it: it goes only on the env of the thread's own execs.
+       */
+      const systemKey = Effect.gen(function* () {
+        const saved = yield* kv.get(Schema.String, "system-key");
+
+        if (Option.isSome(saved)) return saved.value;
+
+        const key = `farstep-system-${crypto.randomUUID().replaceAll("-", "")}`;
+
+        yield* kv.put(Schema.String, "system-key", key);
+
+        return key;
+      });
+
+      /** Env for the thread's own GitHub steps: gh sends the key as its token, git as a header. */
+      const systemEnv = systemKey.pipe(
+        Effect.map((key) => ({
+          GH_TOKEN: key,
+          GIT_CONFIG_COUNT: "1",
+          GIT_CONFIG_KEY_0: "http.extraHeader",
+          GIT_CONFIG_VALUE_0: `${GITHUB_SYSTEM_HEADER}: ${key}`,
+        })),
+      );
+
+      const egress = (
+        projectId: string,
+        threadId: string,
+        provider: Provider,
+        snapshotWrite = false,
+      ) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          return yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId,
+              threadId,
+              extraHosts: [...vendorHosts[provider]],
+              snapshotWrite,
+              credentialId: choiceOf(current)?.credentialId ?? null,
+              systemKey: yield* systemKey,
+            }),
+          );
+        });
+
+      const prepareWorkspace = (current: Meta) => {
+        const repos = current.context?.repositories ?? [];
+        const primary = repos[0];
+        const branch = current.summary.branch;
+        const base = current.baseBranch ?? "";
+
+        const clones = repos
+          .map(
+            (repo) =>
+              `[ -d /workspace/${quote(repoDir(repo))}/.git ] || git clone -q https://github.com/${quote(repo.slug)}.git /workspace/${quote(repoDir(repo))}`,
+          )
+          .join("\n");
+
+        // Threads that do not write code still get the project's repositories to read.
+        if (primary === undefined || branch === null || current.summary.kind !== "worker") {
+          return systemEnv.pipe(
+            Effect.flatMap((env) =>
+              Box.sh(
+                box,
+                [
+                  "mkdir -p /workspace/scratch /var/farstep",
+                  "echo /workspace/scratch > /var/farstep/cwd",
+                  clones,
+                ].join("\n"),
+                env,
+              ),
+            ),
+          );
+        }
+
+        return Effect.flatMap(systemEnv, (env) =>
+          Box.sh(
+            box,
+            [
+              "set -e",
+              "mkdir -p /workspace /var/farstep",
+              clones,
+              `cd /workspace/${quote(repoDir(primary))}`,
+              `echo "$PWD" > /var/farstep/cwd`,
+              'git config --global user.name "Farstep"',
+              'git config --global user.email "farstep@users.noreply.github.com"',
+              "git fetch -q origin",
+              `if git ls-remote --exit-code --heads origin ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(branch)}; elif [ -n ${quote(base)} ] && git ls-remote --exit-code --heads origin ${quote(base)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(base)}; else git checkout -q -B ${quote(branch)} origin/${quote(primary.defaultBranch)}; fi`,
+              ...SetupCache.setupLines({
+                environmentId: current.context?.environmentId ?? null,
+                script: current.context?.setupScript ?? "",
+                inputs: current.context?.cacheInputs ?? "",
+              }),
+            ].join("\n"),
+            env,
+          ),
+        );
+      };
+
+      const ensureContainer = (provider: Provider) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const started = yield* Box.start(box, {
+            egress: yield* egress(current.summary.projectId, current.summary.id, provider),
+            mcp: yield* loopback(
+              InterceptProps.cases.Mcp.make({
+                projectId: current.summary.projectId,
+                threadId: current.summary.id,
+              }),
+            ),
+            context: yield* loopback(
+              InterceptProps.cases.Context.make({ projectId: current.summary.projectId }),
+            ),
+          });
+
+          const servers = Object.fromEntries(
+            [...serversOf(current), PermitMcp.SERVER].map((name) => [
+              name,
+              { type: "http", url: `http://${Box.MCP_HOST}/${encodeURIComponent(name)}` },
+            ]),
+          );
+
+          // gh needs some token to run; Egress swaps the placeholder for the real one.
+          const exports = [
+            `export GH_TOKEN="\${GH_TOKEN:-${GITHUB_PLACEHOLDER}}"\n`,
+            ...(current.context?.envVars ?? []).map(
+              ({ name, value }) => `export ${name}=${quote(value)}\n`,
+            ),
+          ].join("");
+
+          // The CLI gets gateway URLs only; tokens stay outside the container.
+          // Variables are read again on each call, so an edit reaches the next command.
+          yield* Box.sh(
+            box,
+            `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(exports)} > ${ENV_FILE}`,
+          );
+
+          const claude = current.context?.claude;
+
+          // The project's .claude folder: skills, agents, commands, hooks and plugins.
+          if (claude !== undefined) {
+            const synced = yield* Box.sh(
+              box,
+              Customize.syncScript(claude, provider === "claude-subscription"),
+            );
+
+            if (synced.exitCode !== 0) {
+              yield* append(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: `Could not load the project's skills and plugins:\n${synced.stderr.slice(-2000)}`,
+                }),
+              );
+            }
+          }
+
+          if (started) {
+            // Only the setup step may save the setup cache; the agent never can.
+            yield* Box.armEgress(
+              box,
+              yield* egress(current.summary.projectId, current.summary.id, provider, true),
+            );
+
+            const prepared = yield* prepareWorkspace(current).pipe(
+              Effect.ensuring(
+                egress(current.summary.projectId, current.summary.id, provider).pipe(
+                  Effect.flatMap((plain) => Box.armEgress(box, plain)),
+                  Effect.orDie,
+                ),
+              ),
+            );
+
+            if (prepared.exitCode !== 0) {
+              yield* append(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: `Workspace setup failed:\n${prepared.stderr.slice(-4000)}`,
+                }),
+              );
+            }
+          }
+
+          return started;
+        }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new AdapterError({ message: `container: ${String(cause)}`, retryable: true }),
+          ),
+        );
+
+      const adapterFor = (provider: Provider, credentialId: string, current: Meta): Adapter => {
+        const mcpServers = serversOf(current);
+
+        const piHost: PiHost = {
+          threadId: current.summary.id,
+          hooks: current.context?.claude?.hooks ?? [],
+          agents: current.context?.claude?.agents ?? [],
+          conversations: {
+            get: (generation) =>
+              state.storage.get<PiConversationId>(`pi:conv:${generation}`).pipe(Effect.orDie),
+            put: (generation, id) =>
+              state.storage.put(`pi:conv:${generation}`, id).pipe(Effect.orDie),
+          },
+          storage: state.raw.storage,
+          grant: grantOf(credentialId),
+          sh: (script) => ensureContainer(provider).pipe(Effect.andThen(shIn(script))),
+          gate: (tool, input, readOnly) => approvals.gate(tool, input, readOnly),
+          mcp: {
+            servers: mcpServers,
+            list: (server) => mcp.listTools(server),
+            call: (server, tool, args) => mcp.call(server, tool, args),
+            resources: mcp.describeResources(mcpServers),
+            read: (server, uri) =>
+              mcpServers.includes(server)
+                ? mcp
+                    .read(server, uri)
+                    .pipe(Effect.catch((error) => Effect.succeed(`error: ${error.message}`)))
+                : Effect.succeed(
+                    `error: ${server} is not connected or is turned off for this chat.`,
+                  ),
+            expand: (text) => mcp.expand(text, mcpServers),
+          },
+          web: {
+            search: (query) =>
+              grantOf(credentialId).pipe(
+                Effect.flatMap((grant) => Web.search(grant, choiceOf(current)?.model ?? "", query)),
+                Effect.catch((error) => Effect.succeed(`Web search failed: ${error.message}`)),
+              ),
+            fetch: (url) =>
+              loopback(
+                InterceptProps.cases.Egress.make({
+                  projectId: current.summary.projectId,
+                  threadId: current.summary.id,
+                  extraHosts: [],
+                }),
+              ).pipe(
+                Effect.flatMap((proxy) => Web.fetchPage(proxy, url)),
+                Effect.catch((error) =>
+                  Effect.succeed(
+                    `Fetch failed: ${error instanceof Web.WebError ? error.message : String(error)}`,
+                  ),
+                ),
+              ),
+          },
+          runPromise: (effect) => Effect.runPromiseWith(runtime)(effect),
+          readFile: (path) =>
+            bucket.get(`${current.summary.projectId}/${path}`).pipe(
+              Effect.flatMap((object) =>
+                object === null
+                  ? Effect.succeed(null)
+                  : object.arrayBuffer().pipe(Effect.map((buffer) => new Uint8Array(buffer))),
+              ),
+              Effect.orElseSucceed(() => null),
+            ),
+        };
+
+        const cliHost: CliHost = {
+          grant: grantOf(credentialId),
+          ensureContainer: ensureContainer(provider),
+          sh: shIn,
+          lines: (cmd) =>
+            Box.lines(box, cmd).pipe(
+              Stream.mapError(
+                (cause) => new AdapterError({ message: `tail: ${String(cause)}`, retryable: true }),
+              ),
+            ),
+          offset: (turnId) =>
+            state.storage.get<number>(`off:${turnId}`).pipe(
+              Effect.map((value) => value ?? 1),
+              Effect.orDie,
+            ),
+          saveOffset: (turnId, line) => state.storage.put(`off:${turnId}`, line).pipe(Effect.orDie),
+        };
+
+        switch (provider) {
+          case "openrouter-key":
+          case "codex-subscription":
+            return piAdapter(provider, piHost);
+          case "claude-subscription":
+            return claudeAdapter(cliHost);
+          case "antigravity-subscription":
+            return antigravityAdapter(cliHost);
+        }
+      };
+
+      /** Open (or reuse) the session for the thread's current credential and model. */
+      const sessionFor = (current: Meta) =>
+        Effect.gen(function* () {
+          const choice = choiceOf(current);
+
+          if (choice === null) {
+            return yield* new AdapterError({
+              message: "Choose a credential and model for this project.",
+              retryable: false,
+            });
+          }
+
+          const generation = current.generation ?? 0;
+
+          // Generation 0 keeps the old key, so threads from before rewinds keep their sessions.
+          const key = `${choice.credentialId}|${choice.model}${generation === 0 ? "" : `|g${generation}`}`;
+          const controls = controlsOf(current);
+          // A change of controls opens a new session (new tools, new CLI flags), not a new provider session.
+          const liveKey = `${key}|${JSON.stringify(controls)}|${serversOf(current).join(",")}`;
+
+          if (live !== null && live.key === liveKey) return live.session;
+
+          const info = yield* credentials.getByName(choice.credentialId).info();
+
+          if (info === null) {
+            return yield* new AdapterError({
+              message: "The credential no longer exists.",
+              retryable: false,
+            });
+          }
+
+          if (info.status === "failed") {
+            return yield* new CredentialRejected({ reason: "The credential needs a new sign-in." });
+          }
+
+          const context: SessionContext = {
+            threadId: current.summary.id,
+            kind: current.summary.kind,
+            model: choice.model,
+            credentialId: choice.credentialId,
+            systemPrompt: [
+              current.context?.systemPrompt ?? "",
+              info.provider === "claude-subscription" || !controls.skills
+                ? ""
+                : skillsFor(current.context?.claude?.skillsPrompt ?? "", controls),
+              controlsPrompt(controls),
+              githubPrompt(controls),
+            ]
+              .filter((part) => part !== "")
+              .join("\n\n"),
+            sessionId: current.sessionKey === key ? current.sessionId : null,
+            generation,
+            controls,
+            servers: serversOf(current),
+          };
+
+          const session = yield* adapterFor(info.provider, choice.credentialId, current).open(
+            context,
+          );
+
+          yield* session.start;
+
+          if (current.sessionKey !== key)
+            yield* saveMeta({ ...current, sessionKey: key, sessionId: null });
+
+          live = { key: liveKey, session };
+
+          return session;
+        });
+
+      /** Hand a message's farstep-artifact blocks to the project, which stores and notes them. */
+      const saveArtifacts = (output: string) => {
+        const blocks = Artifacts.parseArtifactBlocks(output);
+
+        return blocks.length === 0
+          ? Effect.void
+          : meta.pipe(
+              Effect.flatMap((current) =>
+                upcall(
+                  current.summary.projectId,
+                  UpcallBody.cases.Artifact.make({ threadId: current.summary.id, blocks }),
+                ),
+              ),
+            );
+      };
+
+      const record = (event: AgentEvent) =>
+        AgentEvent.match(event, {
+          TextDelta: () => Effect.void,
+          Usage: (value) =>
+            meta.pipe(
+              Effect.flatMap((current) =>
+                upcall(
+                  current.summary.projectId,
+                  UpcallBody.cases.Usage.make({
+                    threadId: current.summary.id,
+                    model: choiceOf(current)?.model ?? "unknown",
+                    inputTokens: value.inputTokens,
+                    outputTokens: value.outputTokens,
+                    cacheReadTokens: value.cacheReadTokens,
+                    cacheWriteTokens: value.cacheWriteTokens,
+                    costUsd: value.costUsd,
+                  }),
+                ),
+              ),
+            ),
+          Text: (value) => {
+            const text = Artifacts.withoutArtifactBlocks(
+              SystemOne.withoutMessageBlocks(
+                SystemOne.withoutRouteBlock(SystemOne.withoutReportBlock(value.text)),
+              ),
+            );
+
+            return Effect.andThen(
+              text === ""
+                ? Effect.void
+                : append(Entry.cases.Assistant.make({ id: "", at: 0, text })),
+              saveArtifacts(value.text),
+            );
+          },
+          Thinking: (value) =>
+            append(Entry.cases.Thinking.make({ id: "", at: 0, text: value.text })),
+          ToolCall: (value) =>
+            append(
+              Entry.cases.ToolCall.make({
+                id: "",
+                at: 0,
+                callId: value.callId,
+                name: value.name,
+                input: value.input,
+              }),
+            ),
+          ToolResult: (value) =>
+            append(
+              Entry.cases.ToolResult.make({
+                id: "",
+                at: 0,
+                callId: value.callId,
+                output: value.output,
+                isError: value.isError,
+              }),
+            ),
+          Session: (value) =>
+            meta.pipe(
+              Effect.flatMap((current) => saveMeta({ ...current, sessionId: value.sessionId })),
+            ),
+          Context: (value) =>
+            Effect.gen(function* () {
+              const before = (yield* meta).summary.context;
+              const usedTokens = value.usedTokens ?? before?.usedTokens ?? null;
+
+              if (usedTokens === null) return;
+
+              const context = {
+                usedTokens,
+                windowTokens: value.windowTokens ?? before?.windowTokens ?? null,
+              };
+
+              if (
+                before?.usedTokens === context.usedTokens &&
+                before.windowTokens === context.windowTokens
+              )
+                return;
+
+              yield* setSummary({ context });
+            }),
+          TurnEnded: (value) =>
+            value.error === null
+              ? Effect.void
+              : append(
+                  Entry.cases.Notice.make({ id: "", at: 0, text: `Turn ended: ${value.error}` }),
+                ),
+        }).pipe(Effect.asVoid);
+
+      // Auto-fix queues turns, so the turn code reaches its job through this holder.
+      const autoFixArm: AutoFixHooks = { run: Effect.void, stop: Effect.void };
+
+      /** Commit and push work in progress; git is the durable store. */
+      const pushWork = (current: Meta) =>
+        Effect.gen(function* () {
+          const branch = current.summary.branch;
+
+          if (branch === null || (current.context?.repositories.length ?? 0) === 0) return null;
+
+          const out = yield* shIn(
+            [
+              "git add -A",
+              `git diff --cached --quiet || git commit -q -m ${quote(`WIP: ${current.summary.title}`)}`,
+              `git push -q origin HEAD:refs/heads/${quote(branch)} 2>&1 || echo "push failed"`,
+              `gh pr view ${quote(branch)} --json url -q .url 2>/dev/null || true`,
+            ].join("\n"),
+            yield* systemEnv,
+          );
+
+          const url = /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(out.output)?.[0] ?? null;
+
+          return url;
+        }).pipe(Effect.catch(() => Effect.succeed(null)));
+
+      const openPr = (current: Meta, report: WorkerReport) =>
+        Effect.gen(function* () {
+          const primary = current.context?.repositories[0];
+          const branch = current.summary.branch;
+
+          if (primary === undefined || branch === null) return null;
+
+          const out = yield* shIn(
+            `gh pr create --head ${quote(branch)} --base ${quote(primary.defaultBranch)} --title ${quote(current.summary.title)} --body ${quote(report.summary.slice(0, 60_000))} 2>&1 || true`,
+            yield* systemEnv,
+          );
+
+          return /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(out.output)?.[0] ?? null;
+        }).pipe(Effect.catch(() => Effect.succeed(null)));
+
+      /** Hand the turn's farstep-message blocks to the project, which delivers them. */
+      const relayMessages = (current: Meta, output: string, turn: Turn) =>
+        Effect.forEach(
+          SystemOne.parseMessageBlocks(output),
+          (message, index) =>
+            upcall(
+              current.summary.projectId,
+              UpcallBody.cases.Relay.make({
+                from: current.summary.id,
+                to: message.to,
+                text: message.text,
+                requestId: `relay:${turn.requestId}:${index}`,
+              }),
+            ),
+          { discard: true },
+        );
+
+      /** Hand the finished turn to the project, which feeds it to Agent Memory. */
+      const learnTurn = (current: Meta, turn: Turn, answer: string) =>
+        upcall(
+          current.summary.projectId,
+          UpcallBody.cases.Turn.make({
+            threadId: current.summary.id,
+            user: turn.text,
+            assistant: SystemOne.withoutMessageBlocks(SystemOne.withoutReportBlock(answer)),
+          }),
+        );
+
+      /** After a worker turn: push, build the typed report, set state from it. */
+      const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
+          const pushedPr = yield* pushWork(current);
+
+          const { report: extracted, shadow } = yield* SystemOne.extractReport(ai, {
+            summary: raw?.summary ?? "",
+            tail: (yield* entriesAfter(Math.max(0, current.seq - 40), 40))
+              .map((entry) =>
+                Entry.match(entry, {
+                  User: (value) => `user: ${value.text}`,
+                  Assistant: (value) => `assistant: ${value.text}`,
+                  Thinking: () => "",
+                  ToolCall: (value) => `tool ${value.name}: ${value.input.slice(0, 400)}`,
+                  ToolResult: (value) => `result: ${value.output.slice(0, 800)}`,
+                  Routed: () => "",
+                  Message: (value) =>
+                    `${value.direction === "in" ? "from" : "to"} thread ${value.title}: ${value.text.slice(0, 400)}`,
+                  Report: () => "",
+                  StateChanged: () => "",
+                  Artifact: (value) => `saved artifact ${value.artifactId}: ${value.title}`,
+                  Notice: (value) => `notice: ${value.text}`,
+                  McpInput: (value) => `${value.server} asked the owner for input`,
+                  McpInputDone: (value) => `owner input: ${value.action}`,
+                  Approval: (value) => `asked the owner to approve ${value.tool}`,
+                  ApprovalDone: (value) => `owner approval: ${value.decision}`,
+                  McpApp: (value) => `${value.server} app shown for ${value.tool}`,
+                }),
+              )
+              .filter((line) => line !== "")
+              .join("\n"),
+          });
+
+          yield* owners.getByName("owner").recordShadow(shadow).pipe(Effect.ignore);
+
+          let report: WorkerReport = {
+            ...extracted,
+            branch: current.summary.branch,
+            prUrl: extracted.prUrl ?? pushedPr,
+          };
+
+          if (report.outcome === "done" && report.prUrl === null) {
+            report = { ...report, prUrl: yield* openPr(current, report) };
+          }
+
+          const summary = yield* setSummary({ report, prUrl: report.prUrl });
+
+          if (summary.autoFix === true && summary.prUrl !== null) yield* autoFixArm.run;
+
+          yield* setState(stateOfReport(report), waitingReasonOf(report));
+          yield* relayMessages(current, raw?.summary ?? "", turn);
+          yield* learnTurn(current, turn, raw?.summary ?? "");
+        });
+
+      /** After an orchestrator turn: hand its routing blocks to the project. */
+      const finishOrchestratorTurn = (session: AgentSession, turn: Turn) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
+          const text = raw?.summary ?? "";
+          const routes = Routing.parseRouteBlocks(text);
+
+          yield* learnTurn(current, turn, Routing.withoutRouteBlock(text));
+
+          if (routes.length > 0 || Routing.hasRouteBlock(text)) {
+            yield* upcall(
+              current.summary.projectId,
+              UpcallBody.cases.Route.make({
+                threadId: current.summary.id,
+                requestId: turn.requestId,
+                message: turn.text,
+                decisions: routes.length > 0 ? routes : [Routing.ANSWER],
+                attachments: turn.attachments ?? [],
+              }),
+            );
+          }
+
+          yield* setState("Idle");
+        });
+
+      /** Run the current turn to its end, or resume it after a crash. */
+      const runTurn = (turn: Turn) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const session = yield* sessionFor(current);
+
+          const compacting = compactCommand(turn.text) !== null;
+
+          const input = {
+            // A command goes alone: the CLI only reads it at the start of the prompt.
+            text: compacting ? turn.text : `${turn.prefix ?? ""}${turn.text}`,
+            requestId: turn.requestId,
+            attachments: turn.attachments ?? [],
+          };
+
+          // Check the credential before any work, so a failure lands in WaitingOnYou.
+          const choice = choiceOf(current);
+
+          if (choice !== null) {
+            yield* grantOf(choice.credentialId).pipe(
+              Effect.mapError((error) => new CredentialRejected({ reason: error.message })),
+            );
+          }
+
+          yield* saveMeta({ ...current, turn: { ...turn, attempt: turn.attempt + 1 } });
+
+          if (turn.attempt === 0) yield* session.send(input);
+          else {
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
+            yield* session.resume(input);
+          }
+
+          yield* session.stream.pipe(Stream.runForEach(record));
+
+          // `/compact` changes only the context: no report, push or memory, and the state goes back.
+          if (compacting) {
+            const report = current.summary.report;
+
+            yield* report === null
+              ? setState("Idle")
+              : setState(stateOfReport(report), waitingReasonOf(report));
+
+            return;
+          }
+
+          if (current.summary.kind === "worker") yield* finishWorkerTurn(session, turn);
+          else yield* finishOrchestratorTurn(session, turn);
+        });
+
+      const driveOnce = Effect.gen(function* () {
+        const current = yield* meta;
+
+        if (current.summary.state === "Resolved") return false;
+
+        let turn = current.turn;
+
+        if (turn === null) {
+          const [next, ...rest] = current.queue;
+
+          if (next === undefined) return false;
+
+          turn = {
+            requestId: next.requestId,
+            text: next.text,
+            attachments: next.attachments ?? [],
+            attempt: 0,
+            failures: 0,
+          };
+
+          // `/compact` leaves the carry for the next real message.
+          if (compactCommand(next.text) !== null)
+            yield* saveMeta({ ...current, turn, queue: rest });
+          else {
+            if (current.carry !== undefined && current.carry !== "")
+              turn = { ...turn, prefix: current.carry };
+
+            const { carry: _taken, ...withoutCarry } = current;
+
+            yield* saveMeta({ ...withoutCarry, turn, queue: rest });
+          }
+        }
+
+        if (current.summary.state !== "Working") yield* setState("Working");
+
+        const ended = yield* runTurn(turn).pipe(
+          Effect.as(true),
+          Effect.catchTag("CredentialRejected", (error) =>
+            Effect.gen(function* () {
+              const choice = choiceOf(yield* meta);
+
+              if (choice !== null)
+                yield* credentials.getByName(choice.credentialId).reject(error.reason);
+
+              live = null;
+
+              yield* setState(
+                "WaitingOnYou",
+                `The credential failed: ${error.reason}`,
+                choice === null ? null : `/settings#credential-${choice.credentialId}`,
+              );
+
+              return false;
+            }),
+          ),
+          Effect.catchTag("AdapterError", (error) =>
+            Effect.gen(function* () {
+              const now = yield* meta;
+              const failures = (now.turn?.failures ?? 0) + 1;
+
+              live = null;
+
+              if (error.retryable && failures < MAX_FAILURES && now.turn !== null) {
+                yield* saveMeta({ ...now, turn: { ...now.turn, failures } });
+
+                // A defect makes the durable callback redeliver with backoff.
+                return yield* Effect.die(error);
+              }
+
+              yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: error.message }));
+              yield* setState("WaitingOnYou", error.message);
+
+              return true;
+            }),
+          ),
+        );
+
+        if (ended) {
+          const after = yield* meta;
+
+          yield* saveMeta({ ...after, turn: null });
+          yield* state.storage.delete(`off:${turn.requestId}`).pipe(Effect.ignore);
+
+          const open = yield* McpThread.openInputs(kv);
+          const asks = yield* approvals.open;
+
+          if (asks > 0 && after.queue.length === 0) {
+            yield* setState("WaitingOnYou", "A tool call is waiting for your approval.");
+          } else if (open > 0 && after.queue.length === 0) {
+            yield* setState(
+              "WaitingOnYou",
+              "An MCP server needs your input to finish a tool call.",
+            );
+          }
+        }
+
+        return ended;
+      });
+
+      const drive = yield* Alchemy.makeCallback(
+        "drive",
+        Effect.fn(function* () {
+          let more = yield* driveOnce;
+
+          while (more) more = yield* driveOnce;
+        }),
+      );
+
+      const kick = drive.schedule("turn", { after: 0, payload: undefined }).pipe(Effect.orDie);
+
+      /** Queue a turn from inside the thread (an MCP result that arrived later). */
+      const enqueue = (requestId: string, text: string, shown: Entry) =>
+        Effect.gen(function* () {
+          const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
+
+          if (seen === true) return;
+
+          yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
+          yield* append(shown);
+
+          const current = yield* meta;
+
+          if (current.summary.state === "Resolved") return;
+
+          yield* saveMeta({ ...current, queue: [...current.queue, { requestId, text }] });
+          yield* kick;
+        });
+
+      const approvals = Approvals.make({
+        kv,
+        controls: meta.pipe(Effect.map(controlsOf)),
+        grants: meta.pipe(Effect.map((current) => current.grants ?? { always: [], once: [] })),
+        saveGrants: (grants) =>
+          meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
+        append: (entry) => append(entry),
+        enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
+      });
+
+      // The poll callback is made before the MCP host that it runs, so it reads it here.
+      const polling: McpPolling = { run: Effect.void };
+
+      const mcpPoll = yield* Alchemy.makeCallback(
+        "mcpPoll",
+        Effect.fn(function* () {
+          yield* polling.run;
+        }),
+      );
+
+      const mcp = McpThread.make({
+        kv,
+        fetcher: Effect.gen(function* () {
+          const current = yield* meta;
+
+          return yield* loopback(
+            InterceptProps.cases.Mcp.make({ projectId: current.summary.projectId }),
+          );
+        }).pipe(Effect.mapError((cause) => new Mcp.McpError({ message: String(cause) }))),
+        append: (entry) => append(entry),
+        enqueue,
+        schedulePoll: (afterMs) =>
+          mcpPoll.schedule("poll", { after: afterMs, payload: undefined }).pipe(Effect.ignore),
+        roots: meta.pipe(
+          Effect.map((current) =>
+            (current.context?.repositories ?? []).map((repo) => ({
+              uri: `file:///workspace/${repoDir(repo)}`,
+              name: repo.slug,
+            })),
+          ),
+        ),
+        sample: (request) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const choice = choiceOf(current);
+
+            if (choice === null)
+              return yield* new McpThread.McpThreadError({ message: "No model is set." });
+
+            const info = yield* credentials.getByName(choice.credentialId).info();
+
+            if (
+              info === null ||
+              (info.provider !== "openrouter-key" && info.provider !== "codex-subscription")
+            ) {
+              return yield* new McpThread.McpThreadError({
+                message: "Sampling needs an API-key or Codex credential on this thread.",
+              });
+            }
+
+            return yield* sample(
+              info.provider,
+              choice.model,
+              {
+                grant: grantOf(choice.credentialId),
+                runPromise: (effect) => Effect.runPromiseWith(runtime)(effect),
+              },
+              request,
+            ).pipe(
+              Effect.mapError((cause) => new McpThread.McpThreadError({ message: cause.message })),
+            );
+          }),
+        // The next turn opens a new Pi session, which lists the tools again.
+        toolsChanged: Effect.sync(() => {
+          live = null;
+        }),
+      });
+
+      polling.run = mcp.pollTasks.pipe(Effect.ignore);
+
+      /**
+       * Land the thread's pull request: merge it when GitHub allows, else turn on
+       * auto-merge and check again each minute. Merged → Resolved; refused →
+       * Waiting on you with GitHub's reason.
+       */
+      const landOnce = Effect.gen(function* () {
+        const current = yield* meta;
+        const url = current.summary.prUrl;
+
+        if (current.summary.state !== "Landing" || url === null) return "done" as const;
+
+        yield* Box.start(box, {
+          egress: yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            }),
+          ),
+          mcp: yield* loopback(
+            InterceptProps.cases.Mcp.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+            }),
+          ),
+        });
+
+        const github = yield* systemEnv;
+
+        const status = yield* Box.sh(
+          box,
+          `gh pr view ${quote(url)} --json state -q .state`,
+          github,
+        );
+
+        const prState = status.stdout.trim();
+
+        if (prState === "MERGED") {
+          yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Merged." }));
+          yield* setState("Resolved");
+          yield* box.destroy().pipe(Effect.ignore);
+
+          return "done" as const;
+        }
+
+        if (prState === "CLOSED") {
+          yield* setState("WaitingOnYou", "The pull request was closed without merging.");
+
+          return "done" as const;
+        }
+
+        const merged = yield* Box.sh(
+          box,
+          `gh pr merge ${quote(url)} --squash --delete-branch 2>&1 || gh pr merge ${quote(url)} --squash --auto 2>&1`,
+          github,
+        );
+
+        if (merged.exitCode !== 0) {
+          const reason = `${merged.stdout}${merged.stderr}`.trim().slice(0, 400);
+
+          yield* setState("WaitingOnYou", `GitHub refused the merge: ${reason}`);
+
+          return "done" as const;
+        }
+
+        return "again" as const;
+      });
+
+      const landing = yield* Alchemy.makeCallback(
+        "land",
+        // Checks can take a while: look again each minute for up to two hours.
+        // If the object is evicted meanwhile, the job is redelivered and starts over.
+        Effect.fn(function* () {
+          let outcome = yield* landOnce;
+
+          for (let round = 0; outcome === "again" && round < 120; round++) {
+            yield* Effect.sleep("1 minute");
+            outcome = yield* landOnce;
+          }
+
+          if (outcome === "again")
+            yield* setState("WaitingOnYou", "The pull request did not merge within two hours.");
+        }, Effect.orDie),
+      );
+
+      /** A GitHub API reader for the thread's pull request, through Egress so the token stays there. */
+      const githubOf = (current: Meta) =>
+        Effect.gen(function* () {
+          const match = PR_URL.exec(current.summary.prUrl ?? "");
+
+          if (match === null) return null;
+
+          const [, repo = "", number = ""] = match;
+
+          const proxy = yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            }),
+          );
+
+          const client = HttpClient.make((request) => proxy.fetch(request)).pipe(
+            HttpClient.filterStatusOk,
+          );
+
+          const get = <S extends Schema.Top>(schema: S, path: string) =>
+            client
+              .get(`https://api.github.com/repos/${repo}/${path}`, {
+                headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
+              })
+              .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)));
+
+          return { number, get };
+        });
+
+      /** One look at the pull request for auto-fix; queues a turn when CI failed or a review came in. */
+      const autoFixOnce = Effect.gen(function* () {
+        const current = yield* meta;
+
+        if (
+          current.summary.autoFix !== true ||
+          current.summary.kind !== "worker" ||
+          current.summary.state === "Resolved" ||
+          current.summary.prUrl === null
+        ) {
+          return "stop" as const;
+        }
+
+        // Look again after the running turn (or the merge) ends.
+        if (
+          current.turn !== null ||
+          current.queue.length > 0 ||
+          current.summary.state === "Working" ||
+          current.summary.state === "Landing"
+        ) {
+          return "again" as const;
+        }
+
+        const github = yield* githubOf(current);
+
+        if (github === null) return "stop" as const;
+
+        const seen = current.autoFix ?? AutoFix.fresh(Date.now());
+        const since = encodeURIComponent(seen.since);
+        const pull = yield* github.get(AutoFix.Pull, `pulls/${github.number}`);
+
+        const [runs, reviewComments, issueComments, reviews] = yield* Effect.all(
+          [
+            github.get(AutoFix.CheckRuns, `commits/${pull.head.sha}/check-runs?per_page=100`),
+            github.get(
+              Schema.Array(AutoFix.ReviewComment),
+              `pulls/${github.number}/comments?since=${since}&per_page=100`,
+            ),
+            github.get(
+              Schema.Array(AutoFix.IssueComment),
+              `issues/${github.number}/comments?since=${since}&per_page=100`,
+            ),
+            github.get(Schema.Array(AutoFix.Review), `pulls/${github.number}/reviews?per_page=100`),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        const decision = AutoFix.decide(
+          { pull, runs: runs.check_runs, reviewComments, issueComments, reviews },
+          seen,
+          current.summary.prUrl,
+        );
+
+        const keep = (next: AutoFix.Seen) =>
+          meta.pipe(Effect.flatMap((now) => saveMeta({ ...now, autoFix: next })));
+
+        const gaveUp = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and CI still fails.`;
+
+        return yield* Match.valueTags(decision, {
+          Stop: () => Effect.succeed("stop" as const),
+          Wait: (wait) => keep(wait.seen).pipe(Effect.as("again" as const)),
+          GiveUp: (giveUp) =>
+            Effect.gen(function* () {
+              yield* keep(giveUp.seen);
+              yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: gaveUp }));
+              yield* setState("WaitingOnYou", gaveUp);
+
+              return "again" as const;
+            }),
+          Fix: (fix) =>
+            Effect.gen(function* () {
+              yield* keep(fix.seen);
+              yield* enqueue(
+                fix.requestId,
+                fix.prompt,
+                Entry.cases.Notice.make({ id: "", at: 0, text: fix.notice }),
+              );
+
+              return "again" as const;
+            }),
+        });
+      }).pipe(Effect.catch(() => Effect.succeed("again" as const)));
+
+      const autoFixJob = yield* Alchemy.makeCallback(
+        "autofix",
+        Effect.fn(function* () {
+          if ((yield* autoFixOnce) === "stop") yield* autoFixArm.stop;
+        }),
+      );
+
+      /** Look at the pull request every few minutes while auto-fix is on. */
+      const armAutoFix = autoFixJob
+        .schedule("watch", { every: AutoFix.INTERVAL, payload: undefined })
+        .pipe(Effect.ignore);
+
+      autoFixArm.run = armAutoFix;
+      autoFixArm.stop = autoFixJob.cancel("watch").pipe(Effect.ignore);
+
+      return {
+        init: (args: ThreadInit) =>
+          Effect.gen(function* () {
+            const existing = yield* loadMeta;
+
+            if (Option.isSome(existing)) return existing.value.summary;
+
+            const summary: ThreadSummary = {
+              id: args.id,
+              projectId: args.projectId,
+              kind: args.kind,
+              title: args.title,
+              state: "Idle",
+              waitingReason: null,
+              reauthUrl: null,
+              branch:
+                args.kind === "worker" ? `farstep/${slug(args.title)}-${args.id.slice(-6)}` : null,
+              prUrl: null,
+              model: null,
+              report: null,
+              updatedAt: Date.now(),
+            };
+
+            yield* saveMeta({
+              summary,
+              override: null,
+              context: null,
+              sessionId: null,
+              sessionKey: null,
+              turn: null,
+              queue: [],
+              seq: 0,
+            });
+
+            return summary;
+          }),
+
+        summary: () =>
+          loadMeta.pipe(
+            Effect.map(Option.match({ onNone: () => null, onSome: (value) => value.summary })),
+          ),
+
+        /** Queue a message from the owner (or routed by the orchestrator). Idempotent on requestId. */
+        /** Queue a turn. `shown` replaces the User entry, as for a message from another thread. */
+        send: (
+          text: string,
+          requestId: string,
+          context: TurnContext,
+          shown?: EntryDraft,
+          attachments: ReadonlyArray<Attachment> = [],
+        ) =>
+          Effect.gen(function* () {
+            const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
+
+            if (seen === true) return;
+
+            yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
+            yield* append(
+              shown ??
+                Entry.cases.User.make({
+                  id: "",
+                  at: 0,
+                  text,
+                  attachments: [...attachments],
+                }),
+            );
+
+            const current = yield* meta;
+            const model = current.override ?? context.model;
+
+            yield* saveMeta({
+              ...current,
+              context,
+              queue: [...current.queue, { requestId, text, attachments: [...attachments] }],
+            });
+            yield* setSummary({ model });
+            yield* kick;
+          }),
+
+        /** The owner answered an MCP server's request for input. */
+        answerMcp: (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
+          Effect.gen(function* () {
+            yield* mcp.answer(inputId, answers);
+
+            const current = yield* meta;
+
+            if (
+              current.summary.state === "WaitingOnYou" &&
+              current.turn === null &&
+              current.queue.length === 0 &&
+              (yield* mcp.openInputs) === 0
+            ) {
+              yield* setState("Idle");
+            }
+          }),
+
+        mcpApp: (appId: string) => mcp.app(appId),
+
+        /** Prompts, resources and templates of the thread's MCP servers, for the composer. */
+        mcpCatalog: () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const all = yield* mcp.catalog(serversOf(current));
+
+            return all.map((item): McpCatalog => ({
+              server: item.server,
+              prompts: item.prompts.map((prompt) => ({
+                name: prompt.name,
+                title: prompt.title ?? null,
+                description: prompt.description ?? null,
+                arguments: (prompt.arguments ?? []).map((arg) => ({
+                  name: arg.name,
+                  description: arg.description ?? null,
+                  required: arg.required ?? false,
+                })),
+              })),
+              resources: item.resources.map((resource) => ({
+                uri: resource.uri,
+                name: resource.title ?? resource.name,
+                description: resource.description ?? null,
+                mimeType: resource.mimeType ?? null,
+              })),
+              templates: item.templates.map((template) => ({
+                uriTemplate: template.uriTemplate,
+                name: template.title ?? template.name,
+                description: template.description ?? null,
+              })),
+            }));
+          }),
+
+        /** An MCP prompt's messages as text, for the composer. */
+        mcpPrompt: (server: string, name: string, args: Readonly<Record<string, string>>) =>
+          mcp.prompt(server, name, args),
+
+        /** Suggestions for a prompt argument or a template variable. */
+        mcpComplete: (
+          server: string,
+          ref: McpCompletionRef,
+          argument: { readonly name: string; readonly value: string },
+          context: Readonly<Record<string, string>>,
+        ) =>
+          mcp.complete(
+            server,
+            ref.kind === "prompt"
+              ? { type: "ref/prompt", name: ref.name }
+              : { type: "ref/resource", uri: ref.name },
+            argument,
+            context,
+          ),
+
+        /** This chat's layer of agent controls. */
+        controls: () => meta.pipe(Effect.map((current): Controls => current.controls ?? {})),
+
+        /** What this chat's agent may do on GitHub, for the egress proxy. */
+        githubAccess: () => meta.pipe(Effect.map((current) => githubAccess(controlsOf(current)))),
+
+        setControls: (patch: ControlsPatch) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const next = patchControls(current.controls ?? {}, patch);
+
+            yield* saveMeta({ ...current, controls: next });
+
+            return next;
+          }),
+
+        /** The owner answered a tool approval. */
+        answerApproval: (approvalId: string, decision: Approvals.Decision) =>
+          approvals.answer(approvalId, decision),
+
+        /** Claude Code's permission prompt tool: may this call run? */
+        permit: (toolName: string, input: string) => {
+          const { key, readOnly } = Approvals.claudeKey(toolName);
+
+          return approvals.gate(key, input, readOnly);
+        },
+
+        mcpAppRequest: (
+          appId: string,
+          method: "tools/call" | "resources/read",
+          params: Schema.JsonObject,
+        ) => mcp.appRequest(appId, method, params),
+
+        /** Add a system entry (routing, reports, notices) without running a turn. */
+        note: (draft: EntryDraft) => append(draft).pipe(Effect.asVoid),
+
+        entries: (after: number) => entriesAfter(after),
+
+        watch: (after: number) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const current = yield* meta;
+              const replay = yield* entriesAfter(after, 2000);
+              const last = Number(replay.at(-1)?.id ?? after);
+
+              const head = [
+                ThreadEvent.cases.Summary.make({ thread: current.summary }),
+                ...(current.rewoundFrom === undefined
+                  ? []
+                  : [ThreadEvent.cases.Rewound.make({ from: String(current.rewoundFrom) })]),
+                ...replay.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
+              ];
+
+              const tail = Stream.fromPubSub(events).pipe(
+                Stream.filter(
+                  (event) => !ThreadEvent.guards.Appended(event) || Number(event.entry.id) > last,
+                ),
+              );
+
+              return Stream.concat(Stream.fromIterable(head), tail);
+            }),
+          ),
+
+        stop: () =>
+          Effect.gen(function* () {
+            if (live !== null) yield* live.session.stop;
+
+            const current = yield* meta;
+
+            yield* saveMeta({ ...current, turn: null, queue: [] });
+            yield* drive.cancel("turn").pipe(Effect.ignore);
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Stopped." }));
+            yield* setState("Idle");
+          }),
+
+        resolve: () =>
+          Effect.gen(function* () {
+            if (live !== null) yield* live.session.stop;
+
+            live = null;
+
+            const current = yield* meta;
+
+            yield* saveMeta({ ...current, turn: null, queue: [] });
+            yield* drive.cancel("turn").pipe(Effect.ignore);
+            yield* setState("Resolved");
+            yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
+            yield* box.destroy().pipe(Effect.ignore);
+          }),
+
+        reopen: () => setState("Idle").pipe(Effect.asVoid),
+
+        /** A new title or star; the project's list follows through the upcall. */
+        relabel: (patch: { readonly title?: string; readonly starred?: boolean }) =>
+          setSummary(patch).pipe(Effect.asVoid),
+
+        /** Stop everything and wipe this thread's storage. The thread no longer exists after. */
+        erase: () =>
+          Effect.gen(function* () {
+            if (live !== null) yield* live.session.stop;
+
+            live = null;
+
+            yield* drive.cancel("turn").pipe(Effect.ignore);
+            yield* box.destroy().pipe(Effect.ignore);
+            // SAFETY: the raw storage is this object's own; nothing reads it after the wipe.
+            yield* Effect.promise(() => state.raw.storage.deleteAlarm());
+            yield* Effect.promise(() => state.raw.storage.deleteAll());
+          }),
+
+        /** Entries 1 to `upTo` (all when null), for a fork or a shared link. */
+        entriesUpTo: (upTo: number | null) =>
+          meta.pipe(Effect.flatMap((current) => entriesUpTo(upTo ?? current.seq))),
+
+        /** The newest entry id. */
+        lastEntryId: () => meta.pipe(Effect.map((current) => current.seq)),
+
+        /**
+         * Drop the owner message `entryId` and everything after it, stop any work, and start a
+         * new provider session that gets the earlier turns. Null when the id is not an owner
+         * message; else the dropped message's text.
+         */
+        rewind: (entryId: string) =>
+          Effect.gen(function* () {
+            const from = Number(entryId);
+
+            if (!Number.isSafeInteger(from) || from < 1) return null;
+
+            const target = yield* kv.get(Entry, entryKey(from));
+
+            if (Option.isNone(target) || !Entry.guards.User(target.value)) return null;
+
+            if (live !== null) yield* live.session.stop;
+
+            live = null;
+
+            yield* drive.cancel("turn").pipe(Effect.ignore);
+
+            const kept = yield* entriesUpTo(from - 1);
+
+            yield* dropEntriesFrom(from);
+
+            const current = yield* meta;
+
+            yield* saveMeta({
+              ...current,
+              turn: null,
+              queue: [],
+              sessionId: null,
+              generation: (current.generation ?? 0) + 1,
+              carry: carryOf(kept, "rewound"),
+              rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
+            });
+            yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
+            yield* append(
+              Entry.cases.Notice.make({
+                id: "",
+                at: 0,
+                text: "Rewound to an earlier message. Files and branches did not change.",
+              }),
+            );
+            yield* setState("Idle");
+
+            return target.value.text;
+          }),
+
+        /**
+         * Fill a new thread with a copy of another thread's entries. Call once, right after
+         * init and before any message. The first turn gets the copied conversation.
+         */
+        importFork: (entries: ReadonlyArray<Entry>, baseBranch: string | null) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.seq > 0) return;
+
+            const copied = entries.filter(forkable);
+            let seq = 0;
+
+            for (const entry of copied) {
+              seq += 1;
+              yield* kv.put(Entry, entryKey(seq), { ...entry, id: String(seq) });
+            }
+
+            yield* saveMeta({
+              ...current,
+              seq,
+              generation: 1,
+              carry: carryOf(copied, "forked"),
+              baseBranch,
+            });
+          }),
+
+        /** Merge the thread's pull request (the owner's Land action). */
+        land: () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.summary.kind !== "worker" || current.summary.prUrl === null) return false;
+
+            yield* append(
+              Entry.cases.Notice.make({ id: "", at: 0, text: "Landing the pull request." }),
+            );
+            yield* setState("Landing");
+            yield* landing.schedule("land", { after: 0, payload: undefined }).pipe(Effect.orDie);
+
+            return true;
+          }),
+
+        /** Turn auto-fix on or off for the thread's pull request. */
+        setAutoFix: (on: boolean) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.summary.kind !== "worker") return current.summary;
+
+            // Turning it on starts fresh: only comments and CI runs from now on count.
+            yield* saveMeta({ ...current, autoFix: AutoFix.fresh(Date.now()) });
+
+            const summary = yield* setSummary({ autoFix: on });
+
+            if (!on) yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
+            else if (summary.prUrl !== null) yield* armAutoFix;
+
+            return summary;
+          }),
+
+        /** Fault test: the container goes away mid-turn; thread state is left as it is. */
+        killContainer: () => box.destroy().pipe(Effect.ignore),
+
+        /** See ProbeContainer in the contract. Runs no agent and needs no credential. */
+        probe: (canary: string, listedHost: string, unlistedHost: string) =>
+          Effect.gen(function* () {
+            const startedAt = Date.now();
+
+            yield* ensureContainer("openrouter-key");
+
+            const coldStartMs = Date.now() - startedAt;
+
+            const search = yield* Box.sh(
+              box,
+              [
+                `( env | grep -F -l -- ${quote(canary)} >/dev/null && echo env ) || true`,
+                `grep -rlF -- ${quote(canary)} /workspace /var/farstep /root /tmp /etc /opt/farstep 2>/dev/null | head -20 || true`,
+              ].join("\n"),
+            );
+
+            const status = (host: string) =>
+              Box.sh(
+                box,
+                `curl -s -o /dev/null -D /tmp/probe-headers -w '%{http_code}' --max-time 20 ${quote(`https://${host}/`)} || true; echo; grep -i -c '^x-farstep-denied' /tmp/probe-headers || true`,
+              ).pipe(
+                Effect.map((out) => {
+                  const [code = "0", denied = "0"] = out.stdout.trim().split("\n");
+
+                  return { status: Number(code) || 0, denied: Number(denied) > 0 };
+                }),
+              );
+
+            const listed = yield* status(listedHost);
+            const unlisted = yield* status(unlistedHost);
+
+            yield* box.destroy().pipe(Effect.ignore);
+
+            const restartedAt = Date.now();
+
+            yield* ensureContainer("openrouter-key");
+
+            const restartMs = Date.now() - restartedAt;
+
+            yield* box.destroy().pipe(Effect.ignore);
+
+            return {
+              coldStartMs,
+              restartMs,
+              canaryFound: search.stdout
+                .split("\n")
+                .map((line) => line.trim())
+                .filter((line) => line !== ""),
+              listedStatus: listed.status,
+              unlistedStatus: unlisted.status,
+              unlistedDeniedByProxy: unlisted.denied,
+            };
+          }).pipe(Effect.ensuring(box.destroy().pipe(Effect.ignore))),
+
+        /** CI checks on the pull request, read through Egress so the GitHub token stays there. */
+        checks: () =>
+          Effect.gen(function* () {
+            const github = yield* githubOf(yield* meta);
+
+            if (github === null) return [];
+
+            const pull = yield* github.get(GithubPull, `pulls/${github.number}`);
+
+            const runs = yield* github.get(
+              GithubCheckRuns,
+              `commits/${pull.head.sha}/check-runs?per_page=100`,
+            );
+
+            return runs.check_runs.map(checkOf);
+          }).pipe(Effect.catch(() => Effect.succeed([]))),
+
+        /** A paused turn (or queued work) waiting on the owner runs again. */
+        resume: () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.summary.state !== "WaitingOnYou") return;
+
+            if (current.turn === null && current.queue.length === 0) return;
+
+            yield* kick;
+          }),
+
+        setModel: (choice: ModelChoice | null) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            live = null;
+
+            yield* saveMeta({ ...current, override: choice });
+
+            return yield* setSummary({ model: choice ?? current.context?.model ?? null });
+          }),
+
+        /** After a re-auth: resume the turn that was waiting on the credential. */
+        retry: () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.turn !== null || current.queue.length > 0) yield* kick;
+          }),
+      };
+    }).pipe(Effect.provide(Cloudflare.DurableObjectCallbacks));
+  }).pipe(
+    Effect.provide(Cloudflare.AI.QueryGatewayBinding),
+    Effect.provide(Cloudflare.R2.ReadWriteBucketBinding),
+  ),
+) {}

@@ -1,0 +1,444 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Controls, type ControlsPatch, patchControls } from "@farstep/contract/Controls";
+import {
+  EMPTY_MODEL_SETTINGS,
+  ModelSettings,
+  type Provider,
+  ProviderModels,
+} from "@farstep/contract/Credential";
+import { ProjectCustomization } from "@farstep/contract/Customization";
+import { DEFAULT_PREFERENCES, Preferences } from "@farstep/contract/Preferences";
+import { Environment } from "@farstep/contract/Environment";
+import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
+import { CredentialId, EnvironmentId, ProjectId, type ThreadId } from "@farstep/contract/Ids";
+import { MemoryFile, PendingMemory } from "@farstep/contract/Project";
+import { Notification, ThreadShare } from "@farstep/contract/Thread";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as Kv from "./lib/Kv.ts";
+import { ShadowRecord } from "@farstep/contract/SystemOne";
+
+/** A project as the owner's list holds it. */
+export const ProjectRef = Schema.Struct({
+  id: ProjectId,
+  name: Schema.String,
+  createdAt: Schema.Number,
+});
+
+export type ProjectRef = typeof ProjectRef.Type;
+
+const Ids = Schema.Array(Schema.String);
+
+/** Sealed (AES-GCM) secret values of one environment, by secret name. */
+const SealedValues = Schema.Record(Schema.String, Schema.String);
+
+/** The GitHub App with its keys sealed (AES-GCM, by the Api's data key). */
+export const GitHubAppRecord = Schema.Struct({
+  info: GitHubAppInfo,
+  pem: Schema.String,
+  webhookSecret: Schema.String,
+  clientId: Schema.String,
+  clientSecret: Schema.String,
+});
+
+export type GitHubAppRecord = typeof GitHubAppRecord.Type;
+
+const GitHubInstallations = Schema.Struct({
+  list: Schema.Array(GitHubInstallation),
+  checkedAt: Schema.Number,
+});
+
+/** A started manifest flow: single use, 15 minutes. */
+const GitHubStart = Schema.Struct({
+  at: Schema.Number,
+  name: Schema.String,
+  organization: Schema.NullOr(Schema.String),
+  /** The Api's public origin, for the manifest's URLs. */
+  apiUrl: Schema.String,
+});
+
+export type GitHubStart = typeof GitHubStart.Type;
+
+const GITHUB_START_MS = 15 * 60 * 1000;
+
+const KEEP_NOTIFICATIONS = 200;
+
+/**
+ * The owner: the claimed owner token (hash only), the project list,
+ * credential IDs, environments, general memory, notifications and the System One shadow log.
+ * One instance, named "owner".
+ */
+export default class Owner extends Cloudflare.DurableObject<Owner>()(
+  "Owner",
+  Effect.succeed(
+    Effect.gen(function* () {
+      const kv = yield* Kv.make;
+      const state = kv.state;
+      const notifications = yield* PubSub.unbounded<Notification>();
+
+      const ids = (key: string) =>
+        kv.get(Ids, key).pipe(Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])));
+
+      const addId = (key: string, id: string) =>
+        ids(key).pipe(
+          Effect.flatMap((list) => kv.put(Ids, key, list.includes(id) ? list : [...list, id])),
+        );
+
+      const removeId = (key: string, id: string) =>
+        ids(key).pipe(
+          Effect.flatMap((list) =>
+            kv.put(
+              Ids,
+              key,
+              list.filter((item) => item !== id),
+            ),
+          ),
+        );
+
+      return {
+        /** The read-only link of a thread, by the link's token. */
+        shareByToken: (token: string) =>
+          kv.get(ThreadShare, `share:${token}`).pipe(Effect.map(Option.getOrNull)),
+
+        /** The read-only link of a thread, by thread. */
+        shareOf: (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            const token = yield* state.storage
+              .get<string>(`shareOf:${threadId}`)
+              .pipe(Effect.orDie);
+
+            if (token === undefined) return null;
+
+            return yield* kv.get(ThreadShare, `share:${token}`).pipe(Effect.map(Option.getOrNull));
+          }),
+
+        saveShare: (share: ThreadShare) =>
+          Effect.gen(function* () {
+            yield* kv.put(ThreadShare, `share:${share.token}`, share);
+            yield* state.storage.put(`shareOf:${share.threadId}`, share.token).pipe(Effect.orDie);
+
+            return share;
+          }),
+
+        removeShare: (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            const token = yield* state.storage
+              .get<string>(`shareOf:${threadId}`)
+              .pipe(Effect.orDie);
+
+            if (token === undefined) return;
+
+            yield* state.storage
+              .delete([`share:${token}`, `shareOf:${threadId}`])
+              .pipe(Effect.orDie);
+          }),
+
+        preferences: () =>
+          kv
+            .get(Preferences, "preferences")
+            .pipe(Effect.map(Option.getOrElse(() => DEFAULT_PREFERENCES))),
+
+        savePreferences: (value: Preferences) => kv.put(Preferences, "preferences", value),
+
+        modelSettings: () =>
+          kv
+            .get(ModelSettings, "model-settings")
+            .pipe(Effect.map(Option.getOrElse(() => EMPTY_MODEL_SETTINGS))),
+
+        saveModelSettings: (value: ModelSettings) => kv.put(ModelSettings, "model-settings", value),
+
+        /* ---------- GitHub App ---------- */
+
+        githubApp: () => kv.get(GitHubAppRecord, "github:app").pipe(Effect.map(Option.getOrNull)),
+
+        saveGithubApp: (record: GitHubAppRecord) =>
+          Effect.gen(function* () {
+            yield* kv.put(GitHubAppRecord, "github:app", record);
+            yield* kv.remove("github:installations");
+          }),
+
+        forgetGithubApp: () =>
+          Effect.gen(function* () {
+            yield* kv.remove("github:app");
+            yield* kv.remove("github:installations");
+            yield* kv.remove("github:event");
+          }),
+
+        githubInstallations: () =>
+          kv
+            .get(GitHubInstallations, "github:installations")
+            .pipe(
+              Effect.map(Option.map((value) => value.list)),
+              Effect.map(Option.getOrElse(() => [])),
+            ),
+
+        saveGithubInstallations: (list: ReadonlyArray<GitHubInstallation>) =>
+          kv.put(GitHubInstallations, "github:installations", { list, checkedAt: Date.now() }),
+
+        noteGithubEvent: () => kv.put(Schema.Number, "github:event", Date.now()),
+
+        githubStatus: () =>
+          Effect.gen(function* () {
+            const app = yield* kv.get(GitHubAppRecord, "github:app");
+            const installs = yield* kv.get(GitHubInstallations, "github:installations");
+            const event = yield* kv.get(Schema.Number, "github:event");
+
+            const status: GitHubStatus = {
+              app: Option.match(app, { onNone: () => null, onSome: (record) => record.info }),
+              installations: Option.match(installs, {
+                onNone: () => [],
+                onSome: (value) => value.list,
+              }),
+              checkedAt: Option.match(installs, {
+                onNone: () => null,
+                onSome: (value) => value.checkedAt,
+              }),
+              lastEventAt: Option.getOrNull(event),
+            };
+
+            return status;
+          }),
+
+        /** A state value for the manifest flow. */
+        startGithub: (start: Omit<GitHubStart, "at">) =>
+          Effect.gen(function* () {
+            const nonce = crypto.randomUUID().replaceAll("-", "");
+
+            yield* kv.put(GitHubStart, `github:start:${nonce}`, { ...start, at: Date.now() });
+
+            return nonce;
+          }),
+
+        /** Is the state one this deployment handed out in the last 15 minutes? Used once either way. */
+        takeGithubStart: (nonce: string) =>
+          Effect.gen(function* () {
+            const key = `github:start:${nonce}`;
+            const start = yield* kv.get(GitHubStart, key);
+
+            yield* kv.remove(key);
+
+            return Option.match(start, {
+              onNone: () => false,
+              onSome: (value) => Date.now() - value.at < GITHUB_START_MS,
+            });
+          }),
+
+        /** The open start for a state, or null. The start page reads it without using it up. */
+        githubStart: (nonce: string) =>
+          kv
+            .get(GitHubStart, `github:start:${nonce}`)
+            .pipe(
+              Effect.map(Option.filter((value) => Date.now() - value.at < GITHUB_START_MS)),
+              Effect.map(Option.getOrNull),
+            ),
+
+        /** The last model list read for a provider; kept until the owner refreshes it. */
+        providerModels: (provider: Provider) =>
+          kv.get(ProviderModels, `provider-models:${provider}`).pipe(Effect.map(Option.getOrNull)),
+
+        saveProviderModels: (provider: Provider, value: ProviderModels) =>
+          kv.put(ProviderModels, `provider-models:${provider}`, value),
+
+        /** The general `.claude/` folder as parsed by its storage scope; kept here for prompts. */
+        generalCustomization: () =>
+          kv
+            .get(ProjectCustomization, "general-customization")
+            .pipe(Effect.map(Option.getOrElse((): ProjectCustomization | null => null))),
+
+        setGeneralCustomization: (value: ProjectCustomization) =>
+          kv.put(ProjectCustomization, "general-customization", value),
+
+        /** First use claims the deployment. Later calls only verify. */
+        claim: (tokenHash: string) =>
+          Effect.gen(function* () {
+            const current = yield* state.storage.get<string>("owner").pipe(Effect.orDie);
+
+            if (current === undefined) {
+              yield* state.storage.put("owner", tokenHash).pipe(Effect.orDie);
+
+              return true;
+            }
+
+            return current === tokenHash;
+          }),
+
+        claimed: () =>
+          state.storage.get<string>("owner").pipe(
+            Effect.map((value) => value !== undefined),
+            Effect.orDie,
+          ),
+
+        verify: (tokenHash: string) =>
+          state.storage.get<string>("owner").pipe(
+            Effect.map((value) => value !== undefined && value === tokenHash),
+            Effect.orDie,
+          ),
+
+        projects: () =>
+          kv
+            .list(ProjectRef, "project:")
+            .pipe(
+              Effect.map((rows) =>
+                rows.map(([, project]) => project).toSorted((a, b) => b.createdAt - a.createdAt),
+              ),
+            ),
+
+        addProject: (project: ProjectRef) => kv.put(ProjectRef, `project:${project.id}`, project),
+
+        renameProject: (id: ProjectId, name: string) =>
+          kv.get(ProjectRef, `project:${id}`).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: (project) => kv.put(ProjectRef, `project:${id}`, { ...project, name }),
+              }),
+            ),
+          ),
+
+        credentialIds: () => ids("credentials"),
+        addCredential: (id: CredentialId) => addId("credentials", id),
+        removeCredential: (id: CredentialId) => removeId("credentials", id),
+
+        /** The id kept for the next new sign-in of a provider, whose workspace is warmed ahead. */
+        warmId: (provider: string) =>
+          state.storage.get<string>(`warm:${provider}`).pipe(Effect.orDie),
+        setWarmId: (provider: string, id: CredentialId) =>
+          state.storage.put(`warm:${provider}`, id).pipe(Effect.orDie),
+        clearWarmId: (provider: string) =>
+          state.storage.delete(`warm:${provider}`).pipe(Effect.asVoid, Effect.orDie),
+
+        environments: () =>
+          kv
+            .list(Environment, "env:")
+            .pipe(Effect.map((rows) => rows.map(([, environment]) => environment))),
+
+        environment: (id: EnvironmentId) =>
+          kv.get(Environment, `env:${id}`).pipe(Effect.map(Option.getOrNull)),
+
+        /** Save an environment. Sealed values replace the stored ones by name; others are kept. */
+        saveEnvironment: (environment: Environment, sealed: Readonly<Record<string, string>>) =>
+          Effect.gen(function* () {
+            yield* kv.put(Environment, `env:${environment.id}`, environment);
+
+            const current = yield* kv
+              .get(SealedValues, `envsecret:${environment.id}`)
+              .pipe(Effect.map(Option.getOrElse(() => ({}))));
+
+            const names = new Set(environment.secrets.map((secret) => secret.name));
+            const merged: Record<string, string> = {};
+
+            for (const [name, value] of Object.entries({ ...current, ...sealed })) {
+              if (names.has(name)) merged[name] = value;
+            }
+
+            yield* kv.put(SealedValues, `envsecret:${environment.id}`, merged);
+
+            return environment;
+          }),
+
+        /** The Settings layer of agent controls: defaults for every project and chat. */
+        controls: () =>
+          kv.get(Controls, "controls").pipe(Effect.map(Option.getOrElse((): Controls => ({})))),
+
+        setControls: (patch: ControlsPatch) =>
+          Effect.gen(function* () {
+            const current = yield* kv
+              .get(Controls, "controls")
+              .pipe(Effect.map(Option.getOrElse((): Controls => ({}))));
+
+            const next = patchControls(current, patch);
+
+            yield* kv.put(Controls, "controls", next);
+
+            return next;
+          }),
+
+        /** Sealed secret values for the egress handler, which holds the data key. */
+        sealedSecrets: (id: EnvironmentId) =>
+          kv.get(SealedValues, `envsecret:${id}`).pipe(Effect.map(Option.getOrElse(() => ({})))),
+
+        /** General memory stored here before it moved to git: the seed of the new repository. */
+        legacyMemory: () =>
+          kv.list(MemoryFile, "mem:").pipe(Effect.map((rows) => rows.map(([, file]) => file))),
+
+        /** Worker changes to general memory that wait for the owner. */
+        pendingMemory: () =>
+          kv
+            .list(PendingMemory, "pendingmem:")
+            .pipe(Effect.map((rows) => rows.map(([, change]) => change))),
+
+        addPendingMemory: (change: PendingMemory) =>
+          kv.put(
+            PendingMemory,
+            `pendingmem:${String(change.at).padStart(15, "0")}:${change.id}`,
+            change,
+          ),
+
+        /** Remove one pending change and return it, or null if it is gone. */
+        takePendingMemory: (id: string) =>
+          Effect.gen(function* () {
+            const rows = yield* kv.list(PendingMemory, "pendingmem:");
+            const row = rows.find(([, change]) => change.id === id);
+
+            if (row === undefined) return null;
+
+            yield* kv.remove(row[0]);
+
+            return row[1];
+          }),
+
+        notify: (notification: Notification) =>
+          Effect.gen(function* () {
+            yield* kv.put(
+              Notification,
+              `note:${String(notification.at).padStart(15, "0")}:${notification.id}`,
+              notification,
+            );
+
+            const rows = yield* kv.list(Notification, "note:");
+
+            for (const [key] of rows.slice(0, Math.max(0, rows.length - KEEP_NOTIFICATIONS))) {
+              yield* kv.remove(key);
+            }
+
+            yield* PubSub.publish(notifications, notification);
+          }),
+
+        recentNotifications: () =>
+          kv
+            .list(Notification, "note:")
+            .pipe(Effect.map((rows) => rows.map(([, note]) => note).slice(-50))),
+
+        watchNotifications: () => Stream.fromPubSub(notifications),
+
+        recordShadow: (record: ShadowRecord) =>
+          kv.put(
+            ShadowRecord,
+            `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
+            record,
+          ),
+
+        shadowRecords: (kind: ShadowRecord["kind"], limit: number) =>
+          kv
+            .list(ShadowRecord, `shadow:${kind}:`)
+            .pipe(
+              Effect.map((rows) => rows.slice(-limit).map(([key, record]) => ({ key, record }))),
+            ),
+
+        labelShadow: (key: string, label: Schema.Json) =>
+          kv.get(ShadowRecord, key).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.succeed(false),
+                onSome: (record) =>
+                  kv.put(ShadowRecord, key, { ...record, label }).pipe(Effect.as(true)),
+              }),
+            ),
+          ),
+      };
+    }),
+  ),
+) {}

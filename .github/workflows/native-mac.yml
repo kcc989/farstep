@@ -1,0 +1,194 @@
+name: Native Mac app
+
+# Checks the Rune (Rust) Mac app in native/mac: the generated contract and tokens
+# are current, rustfmt and clippy pass with warnings as errors, and it builds.
+# Runs on Linux (Rune builds headless there) and only when its inputs change,
+# to keep Actions spend low. A macOS build runs only by hand (10x minutes).
+on:
+  pull_request:
+    paths:
+      - native/mac/**
+      - packages/contract/**
+      - packages/design/**
+      - packages/web/src/ui/Icons.ts
+      - packages/web/public/logos/**
+      - scripts/native-gen.ts
+      - .github/workflows/native-mac.yml
+  push:
+    branches: [main]
+    paths:
+      - native/mac/**
+      - packages/contract/**
+      - packages/design/**
+      - packages/web/src/ui/Icons.ts
+      - packages/web/public/logos/**
+      - scripts/native-gen.ts
+      - .github/workflows/native-mac.yml
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: Also build the macOS app (bills at 10x)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A hand-started macOS build has its own group, so a merge to main cannot cancel it.
+concurrency:
+  group: native-mac-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native/mac
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Rust toolchain (pinned in native/mac/rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/mac
+      - run: bun install --frozen-lockfile
+        working-directory: .
+      - name: Generated contract and tokens are current
+        run: bun scripts/native-gen.ts --check
+        working-directory: .
+      - name: Format
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+
+  macos:
+    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    needs: check
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: native/mac
+    env:
+      # A deployment renamed from another name sets FARSTEP_LEGACY_NAME, so the bundle,
+      # zip and bundle id keep the names its installed apps take updates under.
+      APP: ${{ vars.FARSTEP_LEGACY_NAME || 'Farstep' }}
+      PREFIX: ${{ vars.FARSTEP_LEGACY_NAME || 'farstep' }}
+    steps:
+      - uses: actions/checkout@v5
+      # The build number only grows: a UTC timestamp, so it stays above older run numbers.
+      - run: echo "BUILD=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_ENV"
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/mac
+      - run: cargo build --release --locked
+        env:
+          # The app compares this with latest.json to find updates.
+          FARSTEP_BUILD: ${{ env.BUILD }}
+          FARSTEP_LEGACY_NAME: ${{ vars.FARSTEP_LEGACY_NAME }}
+      # The window and menu bar say Farstep whatever the bundle is called.
+      - name: Bundle the app
+        run: |
+          app="target/release/$APP.app"
+          rm -rf "$app"
+          mkdir -p "$app/Contents/MacOS"
+          cp target/release/farstep-mac "$app/Contents/MacOS/$PREFIX"
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Farstep</string>
+            <key>CFBundleDisplayName</key><string>Farstep</string>
+            <key>CFBundleIdentifier</key><string>dev.$PREFIX.mac</string>
+            <key>CFBundleExecutable</key><string>$PREFIX</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>0.1.0</string>
+            <key>CFBundleVersion</key><string>$BUILD</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>CFBundleURLTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleURLName</key><string>dev.$PREFIX.mac.connect</string>
+                <key>CFBundleURLSchemes</key><array><string>farstep</string></array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          PLIST
+      # With the Apple secrets set, sign with Developer ID and the hardened runtime, notarize
+      # and staple, so macOS opens the app with no warning. Without them, sign ad hoc: the
+      # app runs, but the first launch needs right-click > Open.
+      - name: Sign, notarize and staple
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_NOTARY_KEY_P8: ${{ secrets.APPLE_NOTARY_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          app="target/release/$APP.app"
+          if [ -z "$APPLE_CERT_P12" ]; then
+            codesign --force --deep --sign - "$app"
+            echo "::warning::No Developer ID secrets: the app is signed ad hoc and not notarized."
+          else
+            keychain="$RUNNER_TEMP/signing.keychain-db"
+            security create-keychain -p ci "$keychain"
+            security set-keychain-settings -lut 3600 "$keychain"
+            security unlock-keychain -p ci "$keychain"
+            echo "$APPLE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k ci "$keychain"
+            security list-keychains -d user -s "$keychain" login.keychain
+            identity=$(security find-identity -v -p codesigning "$keychain" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)"/\1/')
+            codesign --force --options runtime --timestamp --sign "$identity" "$app"
+            codesign --verify --strict --verbose=2 "$app"
+            if [ -z "$APPLE_NOTARY_KEY_P8" ] || [ -z "$APPLE_NOTARY_KEY_ID" ] || [ -z "$APPLE_NOTARY_ISSUER" ]; then
+              echo "::warning::Signed with Developer ID, but not notarized: set APPLE_NOTARY_KEY_P8, APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER."
+            else
+              echo "$APPLE_NOTARY_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+              ditto -c -k --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
+              xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$RUNNER_TEMP/notary.p8" \
+                --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER" --wait --timeout 2h
+              xcrun stapler staple "$app"
+              spctl --assess --type execute --verbose "$app"
+              echo "NOTARIZED=1" >> "$GITHUB_ENV"
+            fi
+          fi
+          ditto -c -k --keepParent "$app" target/release/mac.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: farstep-mac
+          path: native/mac/target/release/mac.zip
+      # Auto-update: a notarized build from main goes to the MacReleases bucket, where the app
+      # finds it through the Api's /mac/latest.json.
+      - name: Publish the update
+        if: github.ref == 'refs/heads/main' && env.NOTARIZED == '1'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
+          NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets"
+          bucket=$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api?name_contains=macreleases-prod" \
+            | jq -r --arg prefix "$(echo "$NAME" | tr A-Z a-z)" '[.result.buckets[].name | select(startswith($prefix + "-macreleases-prod-"))][0] // empty')
+          if [ -z "$bucket" ]; then
+            echo "::warning::No MacReleases bucket yet: deploy prod first. The update was not published."
+            exit 0
+          fi
+          zip="$PREFIX-mac-$BUILD.zip"
+          sha=$(shasum -a 256 target/release/mac.zip | cut -d' ' -f1)
+          curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/zip" \
+            --data-binary @target/release/mac.zip "$api/$bucket/objects/$zip" > /dev/null
+          jq -n --argjson build "$BUILD" --arg file "$zip" --arg sha256 "$sha" \
+            '{build: $build, file: $file, sha256: $sha256}' > target/release/latest.json
+          curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/json" \
+            --data-binary @target/release/latest.json "$api/$bucket/objects/latest.json" > /dev/null
+          echo "Published build $BUILD to $bucket"

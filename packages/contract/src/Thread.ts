@@ -1,0 +1,420 @@
+import * as Schema from "effect/Schema";
+import { ModelChoice } from "./Credential.ts";
+import { ProjectId, ThreadId } from "./Ids.ts";
+
+/** The six thread states. The overview groups threads by these. */
+export const ThreadState = Schema.Literals([
+  "Working",
+  "WaitingOnYou",
+  "ReadyForReview",
+  "Landing",
+  "Idle",
+  "Resolved",
+]);
+
+export type ThreadState = typeof ThreadState.Type;
+
+export const ThreadKind = Schema.Literals(["orchestrator", "worker"]);
+
+export type ThreadKind = typeof ThreadKind.Type;
+
+/** Typed fields pulled from a worker's output for the overview. */
+export const WorkerReport = Schema.Struct({
+  outcome: Schema.Literals(["done", "blocked", "failed"]),
+  summary: Schema.String,
+  prUrl: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  testsPassed: Schema.NullOr(Schema.Number),
+  testsFailed: Schema.NullOr(Schema.Number),
+  failureCause: Schema.NullOr(Schema.String),
+});
+
+export type WorkerReport = typeof WorkerReport.Type;
+
+/**
+ * How full the model's context window is, from the last model call. `windowTokens`
+ * is null when the provider does not say how large the window is.
+ */
+export const ContextUsage = Schema.Struct({
+  usedTokens: Schema.Number,
+  windowTokens: Schema.NullOr(Schema.Number),
+});
+
+export type ContextUsage = typeof ContextUsage.Type;
+
+/**
+ * `/compact [instructions]`: summarize the earlier conversation to free context,
+ * as in Claude Code. Null when the text is not that command.
+ */
+export const compactCommand = (text: string): { readonly instructions: string | null } | null => {
+  const match = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
+
+  if (match === null) return null;
+
+  const instructions = match[1]?.trim() ?? "";
+
+  return { instructions: instructions === "" ? null : instructions };
+};
+
+export const ThreadSummary = Schema.Struct({
+  id: ThreadId,
+  projectId: ProjectId,
+  kind: ThreadKind,
+  title: Schema.String,
+  state: ThreadState,
+  /** Why the thread waits on the owner, with a re-auth link when a credential failed. */
+  waitingReason: Schema.NullOr(Schema.String),
+  reauthUrl: Schema.NullOr(Schema.String),
+  branch: Schema.NullOr(Schema.String),
+  prUrl: Schema.NullOr(Schema.String),
+  model: Schema.NullOr(ModelChoice),
+  report: Schema.NullOr(WorkerReport),
+  /** Context window use after the last model call; missing before the first one. */
+  context: Schema.optionalKey(ContextUsage),
+  updatedAt: Schema.Number,
+  /** Auto-fix: the thread fixes failing CI and answers review comments on its pull request. */
+  autoFix: Schema.optionalKey(Schema.Boolean),
+  /** Starred threads sort first in lists. */
+  starred: Schema.optionalKey(Schema.Boolean),
+});
+
+/** Longest thread title the owner can set. */
+export const THREAD_TITLE_LIMIT = 200;
+
+export type ThreadSummary = typeof ThreadSummary.Type;
+
+/** The Notice a turn shows when it picks up again after its container stopped. */
+export const RESUMED_NOTICE = "Resumed after the container stopped.";
+
+/**
+ * One question from an MCP server: an elicitation form (JSON Schema of flat
+ * fields), a URL to visit, or a sampling request the owner approves or declines.
+ */
+export const McpInputRequest = Schema.Struct({
+  key: Schema.String,
+  mode: Schema.Literals(["form", "url", "sampling"]),
+  message: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  /** The form's requestedSchema as JSON, for mode "form". */
+  schema: Schema.NullOr(Schema.String),
+});
+
+export type McpInputRequest = typeof McpInputRequest.Type;
+
+/** An answer to one McpInputRequest, as an MCP ElicitResult. */
+export const McpInputAnswer = Schema.Struct({
+  action: Schema.Literals(["accept", "decline", "cancel"]),
+  content: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Array(Schema.String)]),
+    ),
+  ),
+});
+
+export type McpInputAnswer = typeof McpInputAnswer.Type;
+
+/** Everything a client needs to render one MCP App. */
+export const McpAppView = Schema.Struct({
+  appId: Schema.String,
+  server: Schema.String,
+  tool: Schema.String,
+  html: Schema.String,
+  /** The resource's `_meta.ui.csp`: allowed origins per directive. */
+  csp: Schema.Struct({
+    connectDomains: Schema.Array(Schema.String),
+    resourceDomains: Schema.Array(Schema.String),
+    frameDomains: Schema.Array(Schema.String),
+    baseUriDomains: Schema.Array(Schema.String),
+  }),
+  prefersBorder: Schema.Boolean,
+  /** The tool definition, the call's arguments and its result, as JSON. */
+  toolJson: Schema.String,
+  inputJson: Schema.String,
+  resultJson: Schema.String,
+});
+
+export type McpAppView = typeof McpAppView.Type;
+
+/** One server's prompts, resources and resource templates, for the composer menus. */
+export const McpCatalog = Schema.Struct({
+  server: Schema.String,
+  prompts: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      title: Schema.NullOr(Schema.String),
+      description: Schema.NullOr(Schema.String),
+      arguments: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          description: Schema.NullOr(Schema.String),
+          required: Schema.Boolean,
+        }),
+      ),
+    }),
+  ),
+  resources: Schema.Array(
+    Schema.Struct({
+      uri: Schema.String,
+      name: Schema.String,
+      description: Schema.NullOr(Schema.String),
+      mimeType: Schema.NullOr(Schema.String),
+    }),
+  ),
+  templates: Schema.Array(
+    Schema.Struct({
+      uriTemplate: Schema.String,
+      name: Schema.String,
+      description: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+
+export type McpCatalog = typeof McpCatalog.Type;
+
+/** What a completion is for: a prompt (by name) or a resource template (by URI template). */
+export const McpCompletionRef = Schema.Struct({
+  kind: Schema.Literals(["prompt", "template"]),
+  name: Schema.String,
+});
+
+export type McpCompletionRef = typeof McpCompletionRef.Type;
+
+/**
+ * A file or image sent with a message. The bytes are in project storage at
+ * `path`, under ATTACHMENTS_FOLDER; clients upload them first with PUT /files.
+ */
+export const Attachment = Schema.Struct({
+  path: Schema.String,
+  name: Schema.String,
+  contentType: Schema.String,
+  size: Schema.Number,
+});
+
+export type Attachment = typeof Attachment.Type;
+
+/** The storage folder for attachments: `attachments/<threadId>/<id>-<name>`. */
+export const ATTACHMENTS_FOLDER = "attachments";
+
+/** At most this many attachments on one message. */
+export const MAX_ATTACHMENTS = 10;
+
+/** One attachment may be at most this large. */
+export const MAX_ATTACHMENT_BYTES = 30_000_000;
+
+/** Image types models take as image input. Larger images go as a file path instead. */
+export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/**
+ * Images up to this size go to Mode A models as image content. The harness keeps
+ * the transcript in Durable Object SQLite, whose rows top out at 2 MB.
+ */
+export const IMAGE_INLINE_BYTES = 1_000_000;
+
+/** A file name safe for a storage path and a shell: no slashes or control characters. */
+export const safeFileName = (name: string) => {
+  // oxlint-disable-next-line no-control-regex -- control characters are what this removes
+  const clean = name.replaceAll(/[\u0000-\u001f\u007f/\\]+/g, "-").trim();
+
+  return (clean === "" || clean === "." || clean === ".." ? "file" : clean).slice(0, 120);
+};
+
+/** Where an attachment of a thread is stored. `id` keeps two files of one name apart. */
+export const attachmentPath = (threadId: string, id: string, name: string) =>
+  `${ATTACHMENTS_FOLDER}/${threadId}/${id}-${safeFileName(name)}`;
+
+/** One transcript entry. The transcript is the thread's source of truth for clients. */
+export const Entry = Schema.TaggedUnion({
+  User: {
+    id: Schema.String,
+    at: Schema.Number,
+    text: Schema.String,
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  },
+  Assistant: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  ToolCall: {
+    id: Schema.String,
+    at: Schema.Number,
+    callId: Schema.String,
+    name: Schema.String,
+    input: Schema.String,
+  },
+  ToolResult: {
+    id: Schema.String,
+    at: Schema.Number,
+    callId: Schema.String,
+    output: Schema.String,
+    isError: Schema.Boolean,
+  },
+  /** The orchestrator routed a message or started a worker thread. */
+  Routed: {
+    id: Schema.String,
+    at: Schema.Number,
+    threadId: ThreadId,
+    title: Schema.String,
+    action: Schema.Literals(["started", "followed-up"]),
+  },
+  /** A worker report delivered to the orchestrator. */
+  Report: { id: Schema.String, at: Schema.Number, threadId: ThreadId, report: WorkerReport },
+  /** A message between two threads of one project: "out" on the sender, "in" on the receiver. */
+  Message: {
+    id: Schema.String,
+    at: Schema.Number,
+    direction: Schema.Literals(["in", "out"]),
+    threadId: ThreadId,
+    title: Schema.String,
+    text: Schema.String,
+  },
+  StateChanged: { id: Schema.String, at: Schema.Number, state: ThreadState },
+  /** The thread made or updated an artifact; opens it in the panel. */
+  Artifact: {
+    id: Schema.String,
+    at: Schema.Number,
+    artifactId: Schema.String,
+    title: Schema.String,
+    version: Schema.Number,
+  },
+  Notice: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  /** An MCP server asked the owner for input (elicitation) before a tool call can finish. */
+  McpInput: {
+    id: Schema.String,
+    at: Schema.Number,
+    inputId: Schema.String,
+    server: Schema.String,
+    tool: Schema.String,
+    requests: Schema.Array(McpInputRequest),
+  },
+  /** The owner answered (or the request was dropped). Closes the McpInput with that inputId. */
+  McpInputDone: {
+    id: Schema.String,
+    at: Schema.Number,
+    inputId: Schema.String,
+    action: Schema.Literals(["accept", "decline", "cancel"]),
+  },
+  /** A tool call waits for the owner's approval (permission mode or an "ask" rule). */
+  Approval: {
+    id: Schema.String,
+    at: Schema.Number,
+    approvalId: Schema.String,
+    /** Tool key, such as `bash` or `mcp__github__create_issue`. */
+    tool: Schema.String,
+    input: Schema.String,
+  },
+  /** The owner answered an Approval (or it was dropped). */
+  ApprovalDone: {
+    id: Schema.String,
+    at: Schema.Number,
+    approvalId: Schema.String,
+    decision: Schema.Literals(["once", "always", "deny"]),
+  },
+  /** A tool result that comes with an MCP App: the client renders it in a sandbox. */
+  McpApp: {
+    id: Schema.String,
+    at: Schema.Number,
+    appId: Schema.String,
+    server: Schema.String,
+    tool: Schema.String,
+  },
+});
+
+export type Entry = typeof Entry.Type;
+
+/** Live events on a thread stream: whole entries, partial text, and state. */
+export const ThreadEvent = Schema.TaggedUnion({
+  Appended: { entry: Entry },
+  Delta: { entryId: Schema.String, text: Schema.String },
+  Summary: { thread: ThreadSummary },
+  /** The thread was rewound: drop every entry whose id is `from` or later. */
+  Rewound: { from: Schema.String },
+});
+
+export type ThreadEvent = typeof ThreadEvent.Type;
+
+/** Push-ready notification for WaitingOnYou and ReadyForReview. */
+export const Notification = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["WaitingOnYou", "ReadyForReview"]),
+  projectId: ProjectId,
+  threadId: ThreadId,
+  title: Schema.String,
+  body: Schema.String,
+  at: Schema.Number,
+});
+
+export type Notification = typeof Notification.Type;
+
+/** A read-only link to one thread. Anyone with the link sees the thread up to `upTo`. */
+export const ThreadShare = Schema.Struct({
+  token: Schema.String,
+  projectId: ProjectId,
+  threadId: ThreadId,
+  title: Schema.String,
+  /** The last entry id the link shows. Sharing again moves it to the newest entry. */
+  upTo: Schema.Number,
+  /** When the link was made or last moved. */
+  sharedAt: Schema.Number,
+});
+
+export type ThreadShare = typeof ThreadShare.Type;
+
+/**
+ * One entry as a shared link shows it: messages, tool names and artifact titles.
+ * Tool inputs and outputs, thinking and MCP data stay private.
+ */
+export const SharedEntry = Schema.TaggedUnion({
+  User: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  Assistant: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  Tool: { id: Schema.String, at: Schema.Number, name: Schema.String },
+  Artifact: { id: Schema.String, at: Schema.Number, title: Schema.String },
+  Notice: { id: Schema.String, at: Schema.Number, text: Schema.String },
+});
+
+export type SharedEntry = typeof SharedEntry.Type;
+
+/** What a shared link may show of one entry: nothing, for private kinds. */
+export const sharedEntriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<SharedEntry> =>
+  entries.flatMap((entry): ReadonlyArray<SharedEntry> =>
+    Entry.match(entry, {
+      User: (value) => [
+        SharedEntry.cases.User.make({ id: value.id, at: value.at, text: value.text }),
+      ],
+      Assistant: (value) => [
+        SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text }),
+      ],
+      ToolCall: (value) => [
+        SharedEntry.cases.Tool.make({ id: value.id, at: value.at, name: value.name }),
+      ],
+      Artifact: (value) => [
+        SharedEntry.cases.Artifact.make({ id: value.id, at: value.at, title: value.title }),
+      ],
+      Notice: (value) => [
+        SharedEntry.cases.Notice.make({ id: value.id, at: value.at, text: value.text }),
+      ],
+      Thinking: () => [],
+      ToolResult: () => [],
+      Routed: () => [],
+      Report: () => [],
+      Message: () => [],
+      StateChanged: () => [],
+      McpInput: () => [],
+      McpInputDone: () => [],
+      McpApp: () => [],
+      Approval: () => [],
+      ApprovalDone: () => [],
+    }),
+  );
+
+/** What `GET /shared/<token>` answers. Needs no owner token. */
+export const SharedThread = Schema.Struct({
+  title: Schema.String,
+  sharedAt: Schema.Number,
+  entries: Schema.Array(SharedEntry),
+});
+
+export type SharedThread = typeof SharedThread.Type;
+
+/** Where a fork landed: a new worker thread, or a new chat for a forked chat. */
+export const ForkResult = Schema.Struct({ projectId: ProjectId, threadId: ThreadId });
+
+export type ForkResult = typeof ForkResult.Type;

@@ -1,0 +1,1963 @@
+//! The app's state: where the owner is, and what the Api last said.
+//!
+//! Like the web app, the client holds no source of truth. `Data` is a cache of
+//! RPC answers for the screen on show, refreshed from the Api.
+
+use crate::generated::contract::CredentialStatus;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use rune::Waker;
+
+use crate::files::Staged;
+
+use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
+use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
+use crate::generated::contract::{
+    ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, PermissionMode, RewindThread,
+    RewindThreadPayload, SaveScheduledTask, SaveScheduledTaskPayload, SetThreadModel, SetThreadModelPayload, ToolRule,
+};
+use crate::generated::contract::{
+    CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListFiles,
+    ListMemory, ListMemoryPayload, ListNotifications, ListPendingMemory, ListProjects, ListPullRequestChecks,
+    ListPullRequestChecksPayload, ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, Notification,
+    PendingMemory, Project, ProjectKind, ProjectStorage, Provider, PullRequestCheck, ResolvePendingMemory,
+    ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent, ThreadSummary, WatchThread,
+    WatchThreadPayload,
+};
+use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
+use crate::generated::contract::{
+    EmptyPayload, GetModelSettings, ModelSettings, SaveModelSettings, SaveModelSettingsPayload,
+};
+use crate::generated::contract::{
+    Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpEventSubscriptions,
+    ListMcpEvents, ListScheduledTasks, McpConnectionStatus, McpEventSubscription, NetworkAccess, ProjectCustomization,
+    RemoveMcpConnectionPayload, SaveEnvironment, SaveEnvironmentPayload, ScheduledTask, SetupCache, UpdateProject,
+    UpdateProjectPayload,
+};
+use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
+use crate::generated::contract::{GetThreadShare, ShareThread, ThreadShare, UnshareThread};
+use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
+use crate::rpc::Client;
+use std::collections::BTreeMap;
+
+/// The screens, after the web app's routes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Route {
+    /// `/`: a new chat with no project.
+    Home,
+    /// `/p/:projectId`: the project chat.
+    Project(String),
+    /// `/p/:projectId/t/:threadId`: one worker thread.
+    Thread(String, String),
+    /// `/p/:projectId/overview`.
+    Overview(String),
+    /// `/p/:projectId/context`: instructions, repositories and files.
+    Context(String),
+    /// `/p/:projectId/notifications`: the inbox.
+    Notifications(String),
+    /// `/settings`: credentials.
+    Settings,
+    /// `/settings/memory`: general memory and changes waiting for approval.
+    Memory,
+    /// `/settings/device`: appearance, the owner token and the server.
+    Device,
+    /// `/settings/usage`: plan limits, then tokens and cost by day, project and model.
+    Usage,
+    /// `/settings/preferences`: what every agent should know about the owner.
+    Preferences,
+    /// `/p/:projectId/schedules`: scheduled tasks.
+    Schedules(String),
+    /// `/p/:projectId/settings`: the project's name, instructions and defaults.
+    ProjectSettings(String),
+    /// `/p/:projectId/environment`: the container template.
+    Environment(String),
+    /// `/p/:projectId/mcp`: MCP connections.
+    Mcp(String),
+    /// `/p/:projectId/skills`: the project's skills, plugins and hooks.
+    Skills(String),
+    /// `/settings/skills`: skills and plugins for every project and chat.
+    GeneralSkills,
+    /// `/settings/controls`: agent controls for every project and chat.
+    Controls,
+    /// `/settings/models`: which models the pickers offer.
+    Models,
+    /// `/p/:projectId/controls`: the project's agent controls.
+    ProjectControls(String),
+}
+
+impl Route {
+    pub fn project_id(&self) -> Option<&str> {
+        match self {
+            Route::Project(id)
+            | Route::Thread(id, _)
+            | Route::Overview(id)
+            | Route::Context(id)
+            | Route::Notifications(id)
+            | Route::Schedules(id)
+            | Route::ProjectSettings(id)
+            | Route::Environment(id)
+            | Route::Mcp(id)
+            | Route::Skills(id)
+            | Route::ProjectControls(id) => Some(id),
+            Route::Home
+            | Route::Settings
+            | Route::Memory
+            | Route::Device
+            | Route::GeneralSkills
+            | Route::Controls
+            | Route::Models
+            | Route::Usage
+            | Route::Preferences => None,
+        }
+    }
+}
+
+/// What the Api last answered for the screen on show.
+#[derive(Debug, Default, Clone)]
+pub struct Data {
+    pub projects: Vec<Project>,
+    pub project: Option<Project>,
+    pub threads: Vec<ThreadSummary>,
+    /// The transcript of the thread on show (the project chat on a project screen).
+    pub entries: Vec<Entry>,
+    pub thread: Option<ThreadSummary>,
+    pub credentials: Vec<Credential>,
+    /// CI checks on the thread's pull request.
+    pub checks: Vec<PullRequestCheck>,
+    /// The project's files and quota, on the Context screen.
+    pub storage: Option<ProjectStorage>,
+    /// Every notification, on the Notifications screen.
+    pub notifications: Vec<Notification>,
+    pub pending_memory: usize,
+    /// Worker changes to general memory, on the Memory screen.
+    pub pending: Vec<PendingMemory>,
+    /// The project's memory files, on its General settings.
+    pub project_memory: Vec<MemoryFile>,
+    /// The project's environment, on its Environment settings.
+    pub environment: Option<Environment>,
+    /// The environment's setup cache: `None` when it could not be read, `Some(None)` when none was built.
+    pub setup_cache: Option<Option<SetupCache>>,
+    /// How many event types each MCP connection offers, by connection id.
+    pub mcp_event_types: Vec<(String, usize)>,
+    pub mcp_subscriptions: Vec<McpEventSubscription>,
+    /// The project's scheduled tasks.
+    pub schedules: Vec<ScheduledTask>,
+    /// General memory files, on the Memory screen.
+    pub general_memory: Vec<MemoryFile>,
+    pub memory_files: usize,
+    /// Skills, subagents, commands and settings, on Skills and plugins.
+    pub customization: Option<ProjectCustomization>,
+    /// The owner's changes to the model pickers (Settings > Models).
+    pub model_settings: Option<ModelSettings>,
+    /// The tool and permission controls that apply to the thread or chat on show.
+    pub controls: Option<ControlsView>,
+    /// Each plan's limits on the Usage screen; `None` while they load.
+    pub plan_usage: Option<Vec<PlanUsage>>,
+    /// Token and cost rows for the last `USAGE_DAYS` days.
+    pub usage: Vec<UsageRow>,
+    /// The owner's saved preferences, on the Preferences screen.
+    pub preferences: Option<Preferences>,
+}
+
+pub struct State {
+    pub route: Route,
+    pub data: Data,
+    /// Milliseconds since the epoch, for "3m ago" text.
+    pub now: f64,
+    pub live: Live,
+    /// The composer's text.
+    pub draft: rune::TextEdit,
+    /// Home's picked model as `credentialId|model`, kept in config.json between runs.
+    pub new_chat_model: Option<String>,
+    /// Why the last send failed, shown under the composer.
+    pub send_error: Option<String>,
+    /// Files waiting in the composer.
+    pub staged: Vec<Staged>,
+    /// Decodes attachment images; made with the app's waker.
+    pub images: Option<rune::ImageCache>,
+    /// Decoded thumbnails, by attachment path (or `staged:<id>`), and those on their way.
+    pub thumbs: HashMap<String, rune::Image>,
+    pub thumbs_asked: HashSet<String>,
+    /// The inbox's filter.
+    pub inbox_filter: Filter,
+    /// When the owner last pressed "Mark all read" (ms). Kept for this run of the app.
+    pub notifications_seen: f64,
+    /// Light, dark or the system's choice.
+    pub appearance: Appearance,
+    /// The owner token is on show (and can be edited) on This device.
+    pub show_token: bool,
+    pub token_edit: rune::TextEdit,
+    /// The server field on This device.
+    pub server: rune::TextEdit,
+    /// This device's Cloudflare Access service token fields.
+    pub access_id: rune::TextEdit,
+    pub access_secret: rune::TextEdit,
+    /// The web app's address for Sign in with browser.
+    pub web_address: rune::TextEdit,
+    /// A Sign in with browser waiting for the browser: set it to stop.
+    pub browser_sign_in: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// The name and instructions fields on the project's General settings.
+    pub project_name: rune::TextEdit,
+    pub project_instructions: rune::TextEdit,
+    /// The Environment settings' fields.
+    pub env_name: rune::TextEdit,
+    pub env_setup: rune::TextEdit,
+    pub env_hosts: Vec<String>,
+    pub env_vars: rune::TextEdit,
+    pub env_network: NetworkAccess,
+    pub env_package_managers: bool,
+    /// The package manager hosts are listed.
+    pub show_hosts: bool,
+    pub host_draft: rune::TextEdit,
+    pub env_notice: Option<String>,
+    /// What the last save on This device did.
+    pub device_notice: Option<String>,
+    /// The form open on Skills and plugins, its fields, and why its last save failed.
+    pub skills_editor: SkillsEditor,
+    pub skill_name: rune::TextEdit,
+    pub skill_description: rune::TextEdit,
+    pub skill_body: rune::TextEdit,
+    pub plugin_id: rune::TextEdit,
+    pub plugin_source: rune::TextEdit,
+    pub settings_text: rune::TextEdit,
+    pub skills_notice: Option<String>,
+    /// The skill, subagent or command whose Delete was pressed once.
+    pub confirm_delete: Option<String>,
+    /// The default model on the project's General settings, until saved.
+    pub project_model: Option<ModelChoice>,
+    /// The thread title being typed while renaming.
+    pub renaming: Option<rune::TextEdit>,
+    /// Approval answers sent and not yet in the transcript, by approval id.
+    pub approvals_sent: BTreeMap<String, EntryApprovalDoneDecision>,
+    /// The approval whose answer did not send, and why.
+    pub approval_error: Option<(String, String)>,
+    /// The provider whose Add model field is open on Settings > Models, and its text.
+    pub models_adding: Option<(Provider, rune::TextEdit)>,
+    /// Why the last change on Settings > Models did not save.
+    pub models_notice: Option<String>,
+    /// The sign-ins on this Mac, by card (`connect_card`), while they run or after they failed.
+    /// One a card: a sign-in with one provider leaves the others running.
+    pub connect: BTreeMap<String, Connect>,
+    /// Usage's "Check now" is reading the plans again.
+    pub usage_refreshing: bool,
+    /// Preferences' edits: about you, and the response style.
+    pub pref_text: rune::TextEdit,
+    pub pref_style: ResponseStyle,
+    /// "Saved", or why saving failed.
+    pub pref_notice: Option<String>,
+    /// A skill archive is being unpacked and stored.
+    pub skills_uploading: bool,
+    /// A `farstep://connect` link waiting for the owner to confirm it on This device.
+    pub connect_link: Option<ConnectLink>,
+    /// A newer build of the app, unpacked and ready to swap in.
+    pub update: crate::update::Slot,
+    /// The Share or export sheet, while it is open.
+    pub share: Option<ShareSheet>,
+    /// The composer's Tools pop-over is open.
+    pub tools_open: bool,
+    /// The MCP connection whose tools show under it in the controls editor.
+    pub controls_expanded: Option<String>,
+    /// Why the last change to the controls did not save.
+    pub controls_error: Option<String>,
+    /// The New task or Edit form on Scheduled tasks.
+    pub task_form: Option<TaskForm>,
+    /// The owner message whose Rewind was pressed once.
+    pub confirm_rewind: Option<String>,
+}
+
+/// What a `farstep://connect?api=…&token=…&accessId=…&accessSecret=…` link carries: the web
+/// app's This device page builds it so the Mac app needs no typing on first run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectLink {
+    pub api: String,
+    pub token: Option<String>,
+    pub access_id: Option<String>,
+    pub access_secret: Option<String>,
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        let hex = |at: usize| bytes.get(at).and_then(|b| (*b as char).to_digit(16));
+        match (bytes[index], hex(index + 1), hex(index + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push((high * 16 + low) as u8);
+                index += 3;
+            }
+            (b'+', _, _) => {
+                out.push(b' ');
+                index += 1;
+            }
+            (byte, _, _) => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Reads a connect link; `None` unless it names an https server (or a local one).
+pub fn parse_connect(url: &str) -> Option<ConnectLink> {
+    let query = url.strip_prefix("farstep://connect")?.trim_start_matches('/').strip_prefix('?')?;
+    let mut link = ConnectLink { api: String::new(), token: None, access_id: None, access_secret: None };
+    for pair in query.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let value = percent_decode(value).trim().to_owned();
+        let value_or_none = (!value.is_empty()).then(|| value.clone());
+        match name {
+            "api" => link.api = value.trim_end_matches('/').to_owned(),
+            "token" => link.token = value_or_none,
+            "accessId" => link.access_id = value_or_none,
+            "accessSecret" => link.access_secret = value_or_none,
+            _ => {}
+        }
+    }
+    let local = link.api.starts_with("http://localhost") || link.api.starts_with("http://127.0.0.1");
+    (link.api.starts_with("https://") || local).then_some(link)
+}
+
+/// A link the system opened with the app: a connect link waits on This device for a yes.
+pub fn open_url(s: &mut State, url: &str, _: &mut rune::Tx) {
+    if let Some(link) = parse_connect(url) {
+        s.connect_link = Some(link);
+        navigate(s, Route::Device);
+    }
+}
+
+/// Saves the waiting connect link's server, token and Access token, and loads from it.
+pub fn accept_connect(s: &mut State) {
+    let Some(link) = s.connect_link.take() else { return };
+    let mut saved = crate::config::read();
+    saved.api_url = Some(link.api);
+    if link.token.is_some() {
+        saved.token = link.token;
+    }
+    if link.access_id.is_some() {
+        saved.access_client_id = link.access_id;
+        saved.access_client_secret = link.access_secret;
+    }
+    s.device_notice = Some(match crate::config::write(&saved) {
+        Ok(()) => "Connected.".into(),
+        Err(e) => format!("Could not save: {e}"),
+    });
+    s.server = rune::TextEdit::new(crate::config::api_url());
+    navigate(s, Route::Device);
+}
+
+/// The scheduled task form (`Schedules.ts` `Form`).
+pub struct TaskForm {
+    /// `None`: a new task.
+    pub id: Option<String>,
+    pub title: rune::TextEdit,
+    pub prompt: rune::TextEdit,
+    pub repeat: crate::cron::Repeat,
+    pub time: rune::TextEdit,
+    pub weekday: u32,
+    pub custom: rune::TextEdit,
+    pub time_zone: rune::TextEdit,
+    pub notice: Option<String>,
+}
+
+impl TaskForm {
+    pub fn new() -> Self {
+        let zone = jiff::tz::TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
+        Self {
+            id: None,
+            title: rune::TextEdit::default(),
+            prompt: rune::TextEdit::default(),
+            repeat: crate::cron::Repeat::Weekdays,
+            time: rune::TextEdit::new("09:00"),
+            weekday: 1,
+            custom: rune::TextEdit::new("0 9 * * 1-5"),
+            time_zone: rune::TextEdit::new(zone),
+            notice: None,
+        }
+    }
+
+    pub fn of(task: &ScheduledTask) -> Self {
+        let (repeat, time, weekday) = crate::cron::repeat_of(&task.cron);
+        Self {
+            id: Some(task.id.clone()),
+            title: rune::TextEdit::new(task.title.clone()),
+            prompt: rune::TextEdit::new(task.prompt.clone()),
+            repeat,
+            time: rune::TextEdit::new(time),
+            weekday,
+            custom: rune::TextEdit::new(task.cron.clone()),
+            time_zone: rune::TextEdit::new(task.time_zone.clone()),
+            notice: None,
+        }
+    }
+
+    pub fn cron(&self) -> String {
+        crate::cron::cron_for(self.repeat, &self.time.text, self.weekday, &self.custom.text)
+    }
+}
+
+/// The form open on Skills and plugins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SkillsEditor {
+    #[default]
+    None,
+    Skill,
+    Plugin,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// The inbox's segmented filter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Filter {
+    #[default]
+    All,
+    Waiting,
+    Ready,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            route: Route::Home,
+            data: Data::default(),
+            now: now_ms(),
+            live: Live::default(),
+            draft: rune::TextEdit::default(),
+            send_error: None,
+            staged: Vec::new(),
+            images: None,
+            thumbs: HashMap::new(),
+            thumbs_asked: HashSet::new(),
+            inbox_filter: Filter::All,
+            notifications_seen: 0.0,
+            appearance: Appearance::System,
+            show_token: false,
+            token_edit: rune::TextEdit::default(),
+            server: rune::TextEdit::new(crate::config::api_url()),
+            access_id: rune::TextEdit::new(crate::config::read().access_client_id.unwrap_or_default()),
+            access_secret: rune::TextEdit::default(),
+            web_address: rune::TextEdit::new(crate::config::read().web_url.unwrap_or_default()),
+            browser_sign_in: None,
+            device_notice: None,
+            env_name: rune::TextEdit::default(),
+            env_setup: rune::TextEdit::default(),
+            env_hosts: Vec::new(),
+            env_vars: rune::TextEdit::default(),
+            env_network: NetworkAccess::Limited,
+            env_package_managers: true,
+            show_hosts: false,
+            host_draft: rune::TextEdit::default(),
+            env_notice: None,
+            project_name: rune::TextEdit::default(),
+            project_instructions: rune::TextEdit::default(),
+            skills_editor: SkillsEditor::None,
+            skill_name: rune::TextEdit::default(),
+            skill_description: rune::TextEdit::default(),
+            skill_body: rune::TextEdit::default(),
+            plugin_id: rune::TextEdit::default(),
+            plugin_source: rune::TextEdit::default(),
+            settings_text: rune::TextEdit::default(),
+            skills_notice: None,
+            confirm_delete: None,
+            confirm_rewind: None,
+            task_form: None,
+            project_model: None,
+            renaming: None,
+            tools_open: false,
+            new_chat_model: crate::config::read().new_chat_model,
+            share: None,
+            models_adding: None,
+            models_notice: None,
+            connect: BTreeMap::new(),
+            usage_refreshing: false,
+            pref_text: rune::TextEdit::default(),
+            pref_style: ResponseStyle::Normal,
+            pref_notice: None,
+            skills_uploading: false,
+            connect_link: None,
+            update: crate::update::Slot::default(),
+            approvals_sent: BTreeMap::new(),
+            approval_error: None,
+            controls_expanded: None,
+            controls_error: None,
+        }
+    }
+}
+
+/// The card a sign-in on this Mac belongs to: its credential, or the provider's empty card.
+pub fn connect_card(provider: Provider, renew: Option<&str>) -> String {
+    renew.map_or_else(|| format!("new:{provider:?}"), str::to_owned)
+}
+
+/// A sign-in that runs the provider's own CLI on this Mac (`connect.rs`).
+pub struct Connect {
+    /// Set by Cancel: the CLI stops.
+    pub cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// Why it failed. None while it runs.
+    pub error: Option<String>,
+}
+
+/// What a background loader sends the UI thread.
+pub enum Update {
+    /// The sign-in on this Mac for a card ended.
+    Connected(String, Result<(), String>),
+    Loaded(Box<Data>),
+    Event(Box<ThreadEvent>),
+    /// A new chat was created: open it.
+    Open(Route),
+    /// A send failed: why, and the text and files to put back in the composer.
+    SendFailed(String, String, Vec<Staged>),
+    /// An attachment's bytes arrived, for the thumbnail with this key.
+    Thumb(String, Vec<u8>),
+    /// A change on Skills and plugins finished: the form closes, or says why it failed.
+    SkillsDone(Result<(), String>),
+    /// A rewind finished: reload the thread and edit the removed message.
+    Rewound(Route, String),
+    /// `.claude/settings.json` was read for its editor.
+    SettingsText(Result<String, String>),
+    /// Settings > Models saved (reload), or why not.
+    ModelsSaved(Option<String>),
+    /// An approval answer did not send: the card asks again.
+    ApprovalFailed(String),
+    /// The thread's share link as the Api has it now (`None`: no link), or the call failed.
+    Shared(Result<Option<ThreadShare>, ()>),
+    /// A change to the controls saved (the layers as they are now), or failed.
+    ControlsSaved(Option<Box<ControlsView>>),
+    /// "Check now" read the plans again (`None`: the call failed).
+    PlanUsage(Option<Vec<PlanUsage>>),
+    /// Preferences saved (as saved), or why not.
+    PreferencesSaved(Result<Preferences, String>),
+    /// Sign in with browser ended: saved, cancelled (empty reason), or why not.
+    BrowserSignedIn(Result<(), String>),
+}
+
+/// Loads each screen off the UI thread, then follows its thread's events as they happen.
+///
+/// Every `navigate` starts a new generation; updates from an older one are dropped, and its
+/// stream stops at its next event.
+pub struct Live {
+    waker: Option<Waker>,
+    sender: Sender<(u64, Update)>,
+    inbox: Receiver<(u64, Update)>,
+    generation: Arc<AtomicU64>,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        let (sender, inbox) = channel();
+        Self { waker: None, sender, inbox, generation: Arc::new(AtomicU64::new(0)) }
+    }
+}
+
+/// `AppSpec::setup`: keep the waker, and open the first screen unless a scene already did.
+pub fn setup(s: &mut State, waker: Waker) {
+    crate::update::check(s.update.clone(), waker.clone());
+    s.live.waker = Some(waker);
+    if s.live.generation.load(Ordering::SeqCst) == 0 {
+        navigate(s, Route::Home);
+    }
+}
+
+/// Opens `route` with its data fetched before it returns, for headless scenes.
+pub fn open_now(s: &mut State, route: Route) {
+    s.live.generation.fetch_add(1, Ordering::SeqCst);
+    s.data = load(&client(), &route, true);
+    s.route = route;
+    fill_forms(s);
+    ask_thumbs(s, true);
+    s.now = now_ms();
+}
+
+/// Shows `route` at once with what is cached, and loads it in the background.
+pub fn navigate(s: &mut State, route: Route) {
+    let generation = s.live.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    if route.project_id() != s.route.project_id() {
+        s.data.project = None;
+        s.data.threads.clear();
+    }
+    if route != s.route {
+        close_skills_editor(s);
+        s.confirm_delete = None;
+        s.confirm_rewind = None;
+        s.task_form = None;
+        s.renaming = None;
+        s.tools_open = false;
+        s.share = None;
+        s.models_adding = None;
+        s.models_notice = None;
+        s.controls_expanded = None;
+        s.controls_error = None;
+    }
+    s.data.entries.clear();
+    s.data.checks.clear();
+    // The thread's summary from the list shows its header and rail before the load lands.
+    s.data.thread = match &route {
+        Route::Thread(_, id) => s.data.threads.iter().find(|thread| &thread.id == id).cloned(),
+        _ => None,
+    };
+    s.route = route.clone();
+    let (sender, current) = (s.live.sender.clone(), s.live.generation.clone());
+    let waker = s.live.waker.clone();
+    let send = move |update: Update| {
+        let live = current.load(Ordering::SeqCst) == generation;
+        if live
+            && sender.send((generation, update)).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+        live
+    };
+    std::thread::spawn(move || {
+        let client = client();
+        let data = load(&client, &route, false);
+        let thread_id = match &route {
+            Route::Project(_) => data.project.as_ref().map(|project| project.orchestrator_id.clone()),
+            Route::Thread(_, thread_id) => Some(thread_id.clone()),
+            _ => None,
+        };
+        if !send(Update::Loaded(Box::new(data))) {
+            return;
+        }
+        if let Some(thread_id) = thread_id {
+            let _ended = client
+                .stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| send(Update::Event(Box::new(event))));
+        }
+    });
+}
+
+/// Sends the composer's text: a reply on a thread, a message in a project chat, or, on
+/// Home, a new conversation (`Pages.ts`). The transcript shows it once the Api echoes it.
+pub fn send(s: &mut State) {
+    let text = s.draft.text.trim().to_owned();
+    if text.is_empty() && s.staged.is_empty() {
+        return;
+    }
+    s.draft = rune::TextEdit::default();
+    s.send_error = None;
+    let files = std::mem::take(&mut s.staged);
+    let choice = new_chat_choice(s);
+    let target = match &s.route {
+        Route::Thread(project_id, thread_id) => Some((project_id.clone(), thread_id.clone())),
+        Route::Project(project_id) => {
+            s.data.project.as_ref().map(|project| (project_id.clone(), project.orchestrator_id.clone()))
+        }
+        _ => None,
+    };
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let client = client();
+        let result = match target {
+            Some((project_id, thread_id)) => deliver(&client, &project_id, thread_id, &text, &files).map(|()| None),
+            None => start_chat(&client, &text, &files, choice).map(Some),
+        };
+        let update = match result {
+            Ok(Some(route)) => Update::Open(route),
+            Ok(None) => return,
+            Err(reason) => Update::SendFailed(reason, text, files),
+        };
+        if sender.send((generation, update)).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Puts what the Api holds into the form fields of the screen on show (and Discard).
+pub fn fill_forms(s: &mut State) {
+    if let (Route::ProjectSettings(_), Some(project)) = (&s.route, &s.data.project) {
+        s.project_name = rune::TextEdit::new(project.name.clone());
+        s.project_instructions = rune::TextEdit::new(project.instructions.clone());
+        s.project_model = project.model.clone();
+    }
+    if s.route == Route::Preferences {
+        let saved = s.data.preferences.as_ref();
+        s.pref_text = rune::TextEdit::new(saved.map(|saved| saved.instructions.clone()).unwrap_or_default());
+        s.pref_style = saved.map_or(ResponseStyle::Normal, |saved| saved.style);
+        s.pref_notice = None;
+    }
+    if let Route::Environment(_) = &s.route {
+        let env = s.data.environment.as_ref();
+        s.env_name = rune::TextEdit::new(env.map(|env| env.name.clone()).unwrap_or_else(|| "Default".into()));
+        s.env_setup = rune::TextEdit::new(env.map(|env| env.setup_script.clone()).unwrap_or_default());
+        s.env_hosts = env.map(|env| env.allowed_hosts.clone()).unwrap_or_default();
+        s.env_vars = rune::TextEdit::new(env.and_then(|env| env.env_vars.clone()).unwrap_or_default());
+        s.env_network = env.and_then(|env| env.network).unwrap_or(NetworkAccess::Limited);
+        s.env_package_managers = env.and_then(|env| env.package_managers).unwrap_or(true);
+        s.host_draft = rune::TextEdit::default();
+    }
+}
+
+/// Saves the project's name and instructions.
+pub fn save_project(s: &mut State) {
+    let Route::ProjectSettings(project_id) = s.route.clone() else { return };
+    let name = s.project_name.text.trim().to_owned();
+    if name.is_empty() {
+        return;
+    }
+    let payload = UpdateProjectPayload {
+        project_id,
+        name: Some(Some(name)),
+        instructions: Some(Some(s.project_instructions.text.clone())),
+        repositories: None,
+        environment_id: None,
+        model: Some(s.project_model.clone().filter(|choice| !choice.model.trim().is_empty())),
+    };
+    run_then_reload(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
+}
+
+/// Saves the Environment settings, and links a new environment to the project.
+pub fn save_environment(s: &mut State) {
+    let Route::Environment(project_id) = s.route.clone() else { return };
+    let existing = s.data.environment.clone();
+    let payload = SaveEnvironmentPayload {
+        id: existing.as_ref().map(|env| env.id.clone()),
+        name: s.env_name.text.trim().to_owned(),
+        image: existing.as_ref().map(|env| env.image.clone()).unwrap_or_else(|| "farstep/workspace".into()),
+        setup_script: s.env_setup.text.clone(),
+        allowed_hosts: s.env_hosts.clone(),
+        env_vars: s.env_vars.text.clone(),
+        network: s.env_network,
+        package_managers: s.env_package_managers,
+        secrets: existing.map(|env| env.secrets).unwrap_or_default(),
+        secret_values: Default::default(),
+    };
+    s.env_notice = None;
+    run_then_reload(s, move |client| {
+        let Ok(saved) = client.call::<SaveEnvironment>(&payload) else { return false };
+        if payload.id.is_some() {
+            return true;
+        }
+        let link = UpdateProjectPayload {
+            project_id,
+            name: None,
+            instructions: None,
+            repositories: None,
+            environment_id: Some(Some(saved.id)),
+            model: None,
+        };
+        client.call::<UpdateProject>(&link).is_ok()
+    });
+}
+
+/// Runs `job` against the Api off the UI thread, then loads the screen again.
+pub fn run_then_reload(s: &mut State, job: impl FnOnce(&Client) -> bool + Send + 'static) {
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
+    std::thread::spawn(move || {
+        if !job(&client()) {
+            eprintln!("Farstep: the Api refused a change");
+        }
+        if sender.send((generation, Update::Open(route))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Saves the server field on This device and loads the screen from the new server.
+pub fn save_server(s: &mut State) {
+    let url = s.server.text.trim().trim_end_matches('/').to_owned();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        s.device_notice = Some("Use a URL that starts with https://.".into());
+        return;
+    }
+    let mut saved = crate::config::read();
+    saved.api_url = Some(url);
+    s.device_notice = Some(match crate::config::write(&saved) {
+        Ok(()) => "Saved.".into(),
+        Err(e) => format!("Could not save: {e}"),
+    });
+    navigate(s, s.route.clone());
+}
+
+/// Saves the Cloudflare Access service token; an empty ID clears it (`SaveAccessToken`).
+pub fn save_access(s: &mut State) {
+    let id = s.access_id.text.trim().to_owned();
+    let secret = s.access_secret.text.trim().to_owned();
+    let mut saved = crate::config::read();
+    if id.is_empty() {
+        saved.access_client_id = None;
+        saved.access_client_secret = None;
+    } else {
+        saved.access_client_id = Some(id);
+        if !secret.is_empty() {
+            saved.access_client_secret = Some(secret);
+        }
+    }
+    s.access_secret = rune::TextEdit::default();
+    s.device_notice = Some(match crate::config::write(&saved) {
+        Ok(()) => "Saved.".into(),
+        Err(e) => format!("Could not save: {e}"),
+    });
+    navigate(s, s.route.clone());
+}
+
+/// Sign in with browser on This device: opens the web app's connect page and saves what it
+/// hands back (server, owner token, Access sign-in). Pressed again while waiting, it stops.
+pub fn sign_in_with_browser(s: &mut State) {
+    if let Some(cancel) = s.browser_sign_in.take() {
+        cancel.store(true, Ordering::SeqCst);
+        return;
+    }
+    let web = s.web_address.text.trim().trim_end_matches('/').to_owned();
+    if !(web.starts_with("https://") || web.starts_with("http://localhost")) {
+        s.device_notice = Some("Enter the web app's address, starting with https://.".into());
+        return;
+    }
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    s.browser_sign_in = Some(cancel.clone());
+    s.device_notice = Some("Finish in your browser: sign in, then press Connect.".into());
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let result = crate::browser::sign_in(&web, &cancel)
+            .and_then(|handoff| crate::browser::store(&handoff).map_err(|e| format!("Could not save: {e}")));
+        if sender.send((0, Update::BrowserSignedIn(result))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Saves a pasted owner token (Return in the token field on This device).
+pub fn save_token(s: &mut State) {
+    let token = s.token_edit.text.trim().to_owned();
+    if token.is_empty() {
+        return;
+    }
+    let mut saved = crate::config::read();
+    saved.token = Some(token);
+    s.device_notice = Some(match crate::config::write(&saved) {
+        Ok(()) => "Signed in.".into(),
+        Err(e) => format!("Could not save: {e}"),
+    });
+    s.show_token = false;
+    navigate(s, s.route.clone());
+}
+
+/// Forgets the owner token on this device.
+pub fn sign_out(s: &mut State) {
+    let mut saved = crate::config::read();
+    saved.token = None;
+    s.device_notice = Some(match crate::config::write(&saved) {
+        Ok(()) => "Signed out. Press Show and paste the owner token to sign in again.".into(),
+        Err(e) => format!("Could not save: {e}"),
+    });
+    s.token_edit = rune::TextEdit::default();
+    navigate(s, s.route.clone());
+}
+
+/// Approves or rejects a worker's change to general memory. The card goes at once; if the
+/// Api refuses, the screen loads again and the card comes back.
+pub fn resolve_pending(s: &mut State, id: String, approve: bool) {
+    s.data.pending.retain(|change| change.id != id);
+    s.data.pending_memory = s.data.pending.len();
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
+    std::thread::spawn(move || {
+        if client().call::<ResolvePendingMemory>(&ResolvePendingMemoryPayload { id, approve }).is_ok() {
+            return;
+        }
+        if sender.send((generation, Update::Open(route))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Uploads the files into the thread's attachments folder, then sends the message.
+fn deliver(client: &Client, project_id: &str, thread_id: String, text: &str, files: &[Staged]) -> Result<(), String> {
+    let attachments = if files.is_empty() { None } else { Some(crate::files::upload(project_id, &thread_id, files)?) };
+    let request_id = format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
+    client
+        .call::<SendMessage>(&SendMessagePayload { thread_id, text: text.to_owned(), request_id, attachments })
+        .map_err(|_| "The message could not be sent.".to_owned())
+}
+
+/// Adds files to the composer, within the attachment limits.
+pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
+    let (kept, error) = crate::files::stage(paths, s.staged.len(), now_ms());
+    for file in &kept {
+        if file.is_image()
+            && let Ok(bytes) = std::fs::read(&file.path)
+        {
+            let image = image_cache(s).load(bytes);
+            s.thumbs.insert(format!("staged:{}", file.id), image);
+        }
+    }
+    s.staged.extend(kept);
+    s.send_error = error;
+}
+
+/// Opens the system file dialog for the composer's + button.
+pub fn pick_files(_: &mut State, tx: &mut rune::Tx) {
+    let options = rune::FileDialogOptions { title: "Add files or images".into(), ..Default::default() };
+    tx.open_files(options, |s: &mut State, result, _| match result {
+        Ok(Some(paths)) => stage_files(s, &paths),
+        Ok(None) => {}
+        Err(e) => s.send_error = Some(format!("Could not open the file dialog: {e}")),
+    });
+}
+
+fn image_cache(s: &mut State) -> &rune::ImageCache {
+    let waker = s.live.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
+    s.images.get_or_insert_with(|| rune::ImageCache::new(waker))
+}
+
+/// Fetches the image attachments on show that have no thumbnail yet.
+fn ask_thumbs(s: &mut State, wait: bool) {
+    let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
+    let wanted: Vec<String> = s
+        .data
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::User { attachments: Some(list), .. } => Some(list),
+            _ => None,
+        })
+        .flatten()
+        .filter(|item| crate::files::IMAGE_TYPES.contains(&item.content_type.as_str()))
+        .map(|item| item.path.clone())
+        .filter(|path| !s.thumbs_asked.contains(path))
+        .collect();
+    for path in wanted {
+        s.thumbs_asked.insert(path.clone());
+        if wait {
+            // Headless scenes draw once: fetch and decode now.
+            if let Some(bytes) = crate::files::download(&project_id, &path) {
+                let image = image_cache(s).load(bytes);
+                let _ = image.wait();
+                s.thumbs.insert(path, image);
+            }
+            continue;
+        }
+        let (sender, waker, project_id) = (s.live.sender.clone(), s.live.waker.clone(), project_id.clone());
+        std::thread::spawn(move || {
+            if let Some(bytes) = crate::files::download(&project_id, &path)
+                && sender.send((0, Update::Thumb(path, bytes))).is_ok()
+                && let Some(wake) = &waker
+            {
+                wake();
+            }
+        });
+    }
+}
+
+/// A new conversation, named from the first line of its first message (`chatTitle`).
+fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<ModelChoice>) -> Result<Route, String> {
+    let line = text.lines().next().unwrap_or("").trim();
+    let name = match line.chars().count() {
+        0 => "New chat".to_owned(),
+        n if n > 48 => format!("{}...", line.chars().take(45).collect::<String>()),
+        _ => line.to_owned(),
+    };
+    let project = client
+        .call::<CreateProject>(&CreateProjectPayload {
+            id: None,
+            name,
+            instructions: String::new(),
+            repositories: Vec::new(),
+            kind: Some(Some(ProjectKind::Conversation)),
+        })
+        .map_err(|_| "The chat could not be started.".to_owned())?;
+    if let Some(model) = model {
+        let payload = UpdateProjectPayload {
+            project_id: project.id.clone(),
+            name: None,
+            instructions: None,
+            repositories: None,
+            environment_id: None,
+            model: Some(Some(model)),
+        };
+        client.call::<UpdateProject>(&payload).map_err(|_| "The model could not be set.".to_owned())?;
+    }
+    deliver(client, &project.id, project.orchestrator_id, text, files)?;
+    Ok(Route::Project(project.id))
+}
+
+static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+
+/// `AppSpec::poll`: applies what the loaders sent since the last frame.
+pub fn poll(s: &mut State, _: f64, _: &mut rune::Tx) -> bool {
+    let current = s.live.generation.load(Ordering::SeqCst);
+    let mut changed = false;
+    while let Ok((generation, update)) = s.live.inbox.try_recv() {
+        if let Update::Thumb(path, bytes) = update {
+            let image = image_cache(s).load(bytes);
+            s.thumbs.insert(path, image);
+            changed = true;
+            continue;
+        }
+        // A sign-in is not tied to the screen it started on.
+        if let Update::Connected(card, result) = update {
+            changed = true;
+            match result {
+                Ok(()) => {
+                    s.connect.remove(&card);
+                    let route = s.route.clone();
+                    navigate(s, route);
+                }
+                // Cancel leaves no reason.
+                Err(reason) if reason.is_empty() => {
+                    s.connect.remove(&card);
+                }
+                Err(reason) => {
+                    if let Some(connect) = s.connect.get_mut(&card) {
+                        connect.error = Some(reason);
+                    }
+                }
+            }
+            continue;
+        }
+        // Sign in with browser outlives the screen it started on too.
+        if let Update::BrowserSignedIn(result) = update {
+            changed = true;
+            s.browser_sign_in = None;
+            match result {
+                Ok(()) => {
+                    s.device_notice = Some("Signed in.".into());
+                    s.server = rune::TextEdit::new(crate::config::api_url());
+                    let route = s.route.clone();
+                    navigate(s, route);
+                }
+                Err(reason) if reason.is_empty() => {}
+                Err(reason) => s.device_notice = Some(reason),
+            }
+            continue;
+        }
+        if generation != current {
+            continue;
+        }
+        match update {
+            Update::Connected(..) | Update::BrowserSignedIn(..) => {}
+            Update::Loaded(data) => {
+                s.data = *data;
+                fill_forms(s);
+            }
+            Update::Event(event) => apply(&mut s.data, *event),
+            Update::Open(route) => navigate(s, route),
+            Update::Thumb(..) => {}
+            Update::Rewound(route, text) => {
+                s.draft = rune::TextEdit::new(text);
+                navigate(s, route);
+            }
+            Update::SkillsDone(Ok(())) => {
+                s.skills_uploading = false;
+                close_skills_editor(s);
+                s.task_form = None;
+                let route = s.route.clone();
+                navigate(s, route);
+            }
+            Update::SkillsDone(Err(reason)) | Update::SettingsText(Err(reason)) => match &mut s.task_form {
+                _ if std::mem::take(&mut s.skills_uploading) => s.skills_notice = Some(reason),
+                Some(form) => form.notice = Some(reason),
+                None => s.skills_notice = Some(reason),
+            },
+            Update::ControlsSaved(Some(view)) => {
+                s.data.controls = Some(*view);
+                s.controls_error = None;
+            }
+            Update::ModelsSaved(None) => {
+                let route = s.route.clone();
+                navigate(s, route);
+            }
+            Update::ModelsSaved(Some(reason)) => s.models_notice = Some(reason),
+            Update::PreferencesSaved(Ok(saved)) => {
+                s.data.preferences = Some(saved);
+                s.pref_notice = Some("Saved".into());
+            }
+            Update::PreferencesSaved(Err(reason)) => s.pref_notice = Some(reason),
+            Update::PlanUsage(plans) => {
+                s.usage_refreshing = false;
+                if let Some(plans) = plans {
+                    s.data.plan_usage = Some(plans);
+                }
+            }
+            Update::ApprovalFailed(id) => {
+                s.approvals_sent.remove(&id);
+                s.approval_error = Some((id, "Could not send the answer.".into()));
+            }
+            Update::Shared(result) => {
+                if let Some(sheet) = s.share.as_mut() {
+                    sheet.loading = false;
+                    sheet.copied = false;
+                    match result {
+                        Ok(link) => {
+                            sheet.link = link;
+                            sheet.notice = None;
+                        }
+                        Err(()) => sheet.notice = Some("Could not reach the server. Try again.".into()),
+                    }
+                }
+            }
+            Update::ControlsSaved(None) => s.controls_error = Some("Could not save. Try again.".into()),
+            Update::SettingsText(Ok(text)) => {
+                s.settings_text = rune::TextEdit::new(text);
+                s.skills_editor = SkillsEditor::Settings;
+                s.skills_notice = None;
+            }
+            Update::SendFailed(reason, text, files) => {
+                s.send_error = Some(reason);
+                if s.staged.is_empty() {
+                    s.staged = files;
+                }
+                if s.draft.text.is_empty() {
+                    s.draft = rune::TextEdit::new(&text);
+                }
+            }
+        }
+        changed = true;
+    }
+    if changed {
+        s.now = now_ms();
+        ask_thumbs(s, false);
+    }
+    changed
+}
+
+/// One `WatchThread` event. A stream starts by replaying the thread, so entries already held
+/// are skipped.
+pub fn apply(data: &mut Data, event: ThreadEvent) {
+    match event {
+        ThreadEvent::Summary { thread } => {
+            if let Some(known) = data.threads.iter_mut().find(|known| known.id == thread.id) {
+                *known = thread.clone();
+            }
+            data.thread = Some(thread);
+        }
+        ThreadEvent::Appended { entry } => {
+            if !data.entries.iter().any(|known| entry_id(known) == entry_id(&entry)) {
+                data.entries.push(entry);
+            }
+        }
+        ThreadEvent::Delta { entry_id, text } => append_delta(&mut data.entries, &entry_id, &text),
+        // A rewind drops its entry and every later one.
+        ThreadEvent::Rewound { from } => {
+            if let Some(index) = data.entries.iter().position(|known| entry_id(known) == from) {
+                data.entries.truncate(index);
+            }
+        }
+    }
+}
+
+pub fn now_ms() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0)
+}
+
+/// The Api the app talks to: `FARSTEP_API_URL` and `FARSTEP_TOKEN`, else the local dev Api.
+pub fn client() -> Client {
+    Client::new(crate::config::api_url(), crate::config::token())
+}
+
+/// Fetches everything `route` shows. Blocking: run it off the UI thread, or in a headless scene.
+/// With `transcript`, it also reads what the thread on show holds so far; without, the caller
+/// follows the thread with `WatchThread`, which starts with the same.
+pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
+    // An Api that can't be reached leaves the screens empty; say why on stderr.
+    let projects = client.call::<ListProjects>(&()).unwrap_or_else(|e| {
+        eprintln!("Farstep: could not list projects: {e}");
+        Vec::new()
+    });
+    let pending = client.call::<ListPendingMemory>(&Default::default()).map(|items| items.len()).unwrap_or(0);
+    let mut data_out = Data { projects, pending_memory: pending, ..Data::default() };
+
+    // Settings keeps the first work project in reach, as the web sidebar does.
+    let project_id = route.project_id().map(str::to_owned).or_else(|| {
+        if matches!(
+            route,
+            Route::Settings
+                | Route::Memory
+                | Route::Device
+                | Route::GeneralSkills
+                | Route::Controls
+                | Route::Models
+                | Route::Usage
+                | Route::Preferences
+        ) {
+            data_out
+                .projects
+                .iter()
+                .find(|p| !matches!(p.kind, Some(Some(ProjectKind::Conversation))))
+                .map(|p| p.id.clone())
+        } else {
+            None
+        }
+    });
+
+    if let Some(project_id) = project_id {
+        data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
+        data_out.threads =
+            client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).unwrap_or_default();
+        data_out.project_memory =
+            client.call::<ListMemory>(&ListMemoryPayload { project_id: Some(project_id.clone()) }).unwrap_or_default();
+        data_out.memory_files = data_out.project_memory.len();
+    }
+
+    let thread_id = match route {
+        Route::Project(_) => data_out.project.as_ref().map(|p| p.orchestrator_id.clone()),
+        Route::Thread(_, thread_id) => Some(thread_id.clone()),
+        _ => None,
+    };
+    data_out.thread =
+        thread_id.as_ref().and_then(|id| data_out.threads.iter().find(|thread| &thread.id == id).cloned());
+    if let Some(thread_id) = thread_id.filter(|_| transcript) {
+        let events = client.snapshot::<WatchThread>(&WatchThreadPayload { thread_id }, Duration::from_millis(400));
+        for event in events {
+            apply(&mut data_out, event);
+        }
+    }
+
+    if let Route::Thread(_, thread_id) = route
+        && data_out.thread.as_ref().is_some_and(|thread| thread.pr_url.is_some())
+    {
+        data_out.checks = client
+            .call::<ListPullRequestChecks>(&ListPullRequestChecksPayload { thread_id: thread_id.clone() })
+            .unwrap_or_default();
+    }
+
+    if let Route::Context(project_id) = route {
+        data_out.storage = client.call::<ListFiles>(&GetProjectPayload { project_id: project_id.clone() }).ok();
+    }
+
+    if let Route::Environment(_) = route {
+        let wanted = data_out.project.as_ref().and_then(|project| project.environment_id.clone());
+        data_out.environment = client
+            .call::<ListEnvironments>(&())
+            .unwrap_or_default()
+            .into_iter()
+            .find(|env| Some(&env.id) == wanted.as_ref());
+        if let Some(env) = &data_out.environment {
+            data_out.setup_cache =
+                client.call::<GetSetupCache>(&GetSetupCachePayload { environment_id: env.id.clone() }).ok();
+        }
+    }
+
+    if let (Route::Mcp(project_id), Some(project)) = (route, &data_out.project) {
+        for connection in project.mcp.iter().filter(|c| c.status == McpConnectionStatus::Active) {
+            let key =
+                RemoveMcpConnectionPayload { project_id: project_id.clone(), connection_id: connection.id.clone() };
+            let count = client.call::<ListMcpEvents>(&key).map(|types| types.len()).unwrap_or(0);
+            data_out.mcp_event_types.push((connection.id.clone(), count));
+        }
+        data_out.mcp_subscriptions = client
+            .call::<ListMcpEventSubscriptions>(&GetProjectPayload { project_id: project_id.clone() })
+            .unwrap_or_default();
+    }
+
+    if let Route::Project(id) | Route::Thread(id, _) = route {
+        let thread_id = match route {
+            Route::Thread(_, thread_id) => Some(thread_id.clone()),
+            _ => None,
+        };
+        data_out.controls =
+            client.call::<GetControls>(&GetControlsPayload { project_id: Some(id.clone()), thread_id }).ok();
+    }
+    if let Route::ProjectControls(id) = route {
+        let payload = GetControlsPayload { project_id: Some(id.clone()), thread_id: None };
+        data_out.controls = client.call::<GetControls>(&payload).ok();
+    }
+    if let Route::Controls = route {
+        data_out.controls = client.call::<GetControls>(&GetControlsPayload { project_id: None, thread_id: None }).ok();
+    }
+    // The controls editor lists the project's skills.
+    if let Route::ProjectControls(id) | Route::Thread(id, _) | Route::Project(id) = route {
+        data_out.customization = client.call::<ListCustomizations>(&GetProjectPayload { project_id: id.clone() }).ok();
+    }
+
+    if let Some(scope) = customization_scope(route) {
+        data_out.customization =
+            client.call::<ListCustomizations>(&GetProjectPayload { project_id: scope.to_owned() }).ok();
+    }
+
+    if let Route::Schedules(project_id) = route {
+        data_out.schedules = client
+            .call::<ListScheduledTasks>(&GetProjectPayload { project_id: project_id.clone() })
+            .unwrap_or_default();
+    }
+
+    if *route == Route::Memory {
+        data_out.pending = client.call::<ListPendingMemory>(&Default::default()).unwrap_or_default();
+        data_out.general_memory =
+            client.call::<ListMemory>(&ListMemoryPayload { project_id: None }).unwrap_or_default();
+    }
+
+    if let Route::Notifications(_) = route {
+        data_out.notifications = client.call::<ListNotifications>(&()).unwrap_or_default();
+    }
+
+    if matches!(
+        route,
+        Route::Settings
+            | Route::Home
+            | Route::Overview(_)
+            | Route::Thread(..)
+            | Route::Project(_)
+            | Route::Notifications(_)
+            | Route::ProjectSettings(_)
+    ) {
+        data_out.credentials = client.call::<ListCredentials>(&()).unwrap_or_default();
+    }
+    if *route == Route::Preferences {
+        data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();
+    }
+    if *route == Route::Usage {
+        data_out.plan_usage =
+            Some(client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).unwrap_or_default());
+        data_out.usage = client.call::<ListUsage>(&EmptyPayload {}).unwrap_or_default();
+    }
+    if matches!(route, Route::Models | Route::Home | Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_))
+    {
+        data_out.model_settings = client.call::<GetModelSettings>(&EmptyPayload {}).ok();
+    }
+    data_out
+}
+
+fn append_delta(entries: &mut [Entry], entry_id: &str, delta: &str) {
+    for entry in entries.iter_mut() {
+        if let Entry::Assistant { id, text, .. } | Entry::Thinking { id, text, .. } = entry
+            && id == entry_id
+        {
+            text.push_str(delta);
+        }
+    }
+}
+
+/// The web app's `ago`: "now", "5m", "3h", "2d".
+pub fn ago(at: f64, now: f64) -> String {
+    let minutes = ((now - at) / 60_000.0).floor();
+    if minutes < 1.0 {
+        return "now".into();
+    }
+    if minutes < 60.0 {
+        return format!("{minutes}m");
+    }
+    let hours = (minutes / 60.0).floor();
+    if hours < 24.0 {
+        return format!("{hours}h");
+    }
+    format!("{}d", (hours / 24.0).floor())
+}
+
+/// Short provider names, as in "Opus 5.5 on Claude" (`providerShort`).
+pub fn provider_short(provider: Provider) -> &'static str {
+    match provider {
+        Provider::ClaudeSubscription => "Claude",
+        Provider::CodexSubscription => "Codex",
+        Provider::AntigravitySubscription => "Antigravity",
+        Provider::OpenrouterKey => "OpenRouter",
+    }
+}
+
+/// Full provider names, for settings and pickers (`providerName`).
+pub fn provider_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::ClaudeSubscription => "Claude subscription",
+        Provider::CodexSubscription => "ChatGPT subscription",
+        Provider::AntigravitySubscription => "Google Antigravity",
+        Provider::OpenrouterKey => "OpenRouter",
+    }
+}
+
+/// The models offered for each kind of credential (`suggestedModels`).
+pub fn suggested_models(provider: Provider) -> &'static [&'static str] {
+    match provider {
+        Provider::ClaudeSubscription => &["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+        Provider::CodexSubscription => &["gpt-5-codex"],
+        Provider::AntigravitySubscription => &["gemini-3-pro"],
+        Provider::OpenrouterKey => &["anthropic/claude-sonnet-5.5", "openai/gpt-5", "google/gemini-3-pro"],
+    }
+}
+
+/// A credential's name: its label, or its provider's.
+pub fn credential_name(credential: &Credential) -> String {
+    if credential.label.is_empty() { provider_name(credential.provider).to_owned() } else { credential.label.clone() }
+}
+
+/// Sets the thread's own model, or `None` for the project default.
+pub fn set_thread_model(s: &mut State, model: Option<ModelChoice>) {
+    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    if let Some(thread) = s.data.thread.as_mut() {
+        thread.model = model.clone();
+    }
+    run_then_reload(s, move |client| {
+        client.call::<SetThreadModel>(&SetThreadModelPayload { thread_id, model }).is_ok()
+    });
+}
+
+/// A model id as people read it (`modelName`): "claude-opus-5-5" is "Opus 5.5",
+/// "gpt-5-codex" is "GPT-5 Codex".
+pub fn model_name(model: &str) -> String {
+    let id = model.rsplit('/').next().unwrap_or(model);
+    let is_number = |word: &str| {
+        !word.is_empty() && word.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for word in id.split('-') {
+        let word = match word.to_lowercase().as_str() {
+            "gpt" => "GPT".to_owned(),
+            "claude" | "openai" | "anthropic" => String::new(),
+            _ => word.to_owned(),
+        };
+        if word.is_empty() {
+            continue;
+        }
+        let starts_digit = word.starts_with(|c: char| c.is_ascii_digit());
+        match parts.last_mut() {
+            Some(last) if is_number(&word) && last.ends_with(|c: char| c.is_ascii_digit()) => {
+                last.push('.');
+                last.push_str(&word);
+            }
+            Some(last) if last == "GPT" && starts_digit => {
+                last.push('-');
+                last.push_str(&word);
+            }
+            _ if starts_digit => parts.push(word),
+            _ => {
+                let mut chars = word.chars();
+                let first = chars.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+                parts.push(first + chars.as_str());
+            }
+        }
+    }
+    parts.join(" ")
+}
+
+/// "Opus 5.5 on Claude", or the bare model when the credential is unknown (`modelLabel`).
+pub fn model_label(choice: &ModelChoice, credentials: &[Credential]) -> String {
+    match credentials.iter().find(|credential| credential.id == choice.credential_id) {
+        Some(credential) => format!("{} on {}", model_name(&choice.model), provider_short(credential.provider)),
+        None => model_name(&choice.model),
+    }
+}
+
+pub fn entry_id(entry: &Entry) -> &str {
+    match entry {
+        Entry::User { id, .. }
+        | Entry::Assistant { id, .. }
+        | Entry::Thinking { id, .. }
+        | Entry::ToolCall { id, .. }
+        | Entry::ToolResult { id, .. }
+        | Entry::Routed { id, .. }
+        | Entry::Report { id, .. }
+        | Entry::Message { id, .. }
+        | Entry::StateChanged { id, .. }
+        | Entry::Artifact { id, .. }
+        | Entry::Notice { id, .. }
+        | Entry::McpInput { id, .. }
+        | Entry::McpInputDone { id, .. }
+        | Entry::McpApp { id, .. }
+        | Entry::Approval { id, .. }
+        | Entry::ApprovalDone { id, .. } => id,
+    }
+}
+
+/// The controls in effect, as `resolveControls` adds the layers up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Effective {
+    pub mode: PermissionMode,
+    /// `None`: the model's default.
+    pub effort: Option<Effort>,
+    pub web_search: bool,
+    pub skills: bool,
+    pub skill: BTreeMap<String, bool>,
+    pub servers: BTreeMap<String, bool>,
+    pub rules: BTreeMap<String, ToolRule>,
+}
+
+impl Effective {
+    /// Whether any control is narrower than the default: the Tools button turns blue.
+    pub fn limited(&self) -> bool {
+        self.mode != PermissionMode::Auto
+            || !self.web_search
+            || !self.skills
+            || self.servers.values().any(|on| !on)
+            || self.rules.values().any(|rule| *rule != ToolRule::Allow)
+    }
+}
+
+pub fn resolve_controls(view: &ControlsView) -> Effective {
+    let mut out = Effective {
+        mode: PermissionMode::Auto,
+        effort: None,
+        web_search: true,
+        skills: true,
+        skill: BTreeMap::new(),
+        servers: BTreeMap::new(),
+        rules: BTreeMap::new(),
+    };
+    for layer in [Some(&view.general), view.project.as_ref(), view.chat.as_ref()].into_iter().flatten() {
+        out.mode = layer.mode.unwrap_or(out.mode);
+        out.effort = layer.effort.or(out.effort);
+        out.web_search = layer.web_search.unwrap_or(out.web_search);
+        out.skills = layer.skills.unwrap_or(out.skills);
+        out.skill.extend(layer.skill.clone().unwrap_or_default());
+        out.servers.extend(layer.servers.clone().unwrap_or_default());
+        out.rules.extend(layer.rules.clone().unwrap_or_default());
+    }
+    out
+}
+
+/// The layer the controls editor on show changes, and the ids it needs.
+pub fn controls_target(s: &State) -> Option<(ControlsScope, Option<String>, Option<String>)> {
+    match &s.route {
+        Route::Controls => Some((ControlsScope::General, None, None)),
+        Route::ProjectControls(id) => Some((ControlsScope::Project, Some(id.clone()), None)),
+        Route::Thread(id, thread_id) => Some((ControlsScope::Chat, Some(id.clone()), Some(thread_id.clone()))),
+        _ => None,
+    }
+}
+
+/// Saves a change to the layer on show; `Update::ControlsSaved` brings back the new layers.
+pub fn save_controls(s: &mut State, patch: ControlsPatch) {
+    let Some((scope, project_id, thread_id)) = controls_target(s) else { return };
+    let payload = SetControlsPayload { scope, project_id, thread_id, patch };
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let saved = client().call::<SetControls>(&payload).ok().map(Box::new);
+        if sender.send((generation, Update::ControlsSaved(saved))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Matches `EFFORT_LABELS`.
+pub fn effort_label(effort: Effort) -> &'static str {
+    match effort {
+        Effort::Off => "Off",
+        Effort::Low => "Low",
+        Effort::Medium => "Medium",
+        Effort::High => "High",
+        Effort::Xhigh => "Extra high",
+        Effort::Max => "Max",
+    }
+}
+
+/// Stars or unstars the thread on show.
+pub fn star_thread(s: &mut State, starred: bool) {
+    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    if let Some(thread) = s.data.thread.as_mut() {
+        thread.starred = Some(starred);
+    }
+    run_then_reload(s, move |client| client.call::<StarThread>(&StarThreadPayload { thread_id, starred }).is_ok());
+}
+
+/// Saves the title typed while renaming; an empty title changes nothing.
+pub fn rename_thread(s: &mut State) {
+    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    let Some(edit) = s.renaming.take() else { return };
+    let title = edit.text.trim().to_owned();
+    if title.is_empty() {
+        return;
+    }
+    if let Some(thread) = s.data.thread.as_mut() {
+        thread.title = title.clone();
+    }
+    run_then_reload(s, move |client| client.call::<RenameThread>(&RenameThreadPayload { thread_id, title }).is_ok());
+}
+
+/// Deletes the thread on show and opens its project.
+pub fn delete_thread(s: &mut State) {
+    let Route::Thread(project_id, thread_id) = s.route.clone() else { return };
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let update = match client().call::<DeleteThread>(&WatchThreadPayload { thread_id }) {
+            Ok(()) => Update::Open(Route::Project(project_id)),
+            Err(e) => Update::SendFailed(format!("Could not delete the thread: {e}"), String::new(), Vec::new()),
+        };
+        if sender.send((generation, update)).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Forks the thread on show (up to an entry, or all of it) and opens the new thread.
+pub fn fork(s: &mut State, up_to: Option<String>) {
+    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let Ok(forked) = client().call::<ForkThread>(&ForkThreadPayload { thread_id, up_to }) else {
+            eprintln!("Farstep: the Api refused the fork");
+            return;
+        };
+        let route = Route::Thread(forked.project_id, forked.thread_id);
+        if sender.send((generation, Update::Open(route))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Removes an owner message and everything after it, then puts its text back in the composer.
+pub fn rewind(s: &mut State, entry_id: String) {
+    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    s.confirm_rewind = None;
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
+    std::thread::spawn(move || {
+        let text = client().call::<RewindThread>(&RewindThreadPayload { thread_id, entry_id }).map(|done| done.text);
+        let update = match text {
+            Ok(text) => Update::Rewound(route, text),
+            Err(e) => Update::SendFailed(format!("Could not rewind: {e}"), String::new(), Vec::new()),
+        };
+        if sender.send((generation, update)).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// The `.claude` folder the Skills and plugins screen on show edits: a project's, or `general`.
+pub fn customization_scope(route: &Route) -> Option<&str> {
+    match route {
+        Route::Skills(id) => Some(id),
+        Route::GeneralSkills => Some(GENERAL_SCOPE),
+        _ => None,
+    }
+}
+
+/// `GENERAL_SCOPE` in `Customization.ts`.
+pub const GENERAL_SCOPE: &str = "general";
+
+pub fn close_skills_editor(s: &mut State) {
+    s.skills_editor = SkillsEditor::None;
+    s.skills_notice = None;
+    for field in [
+        &mut s.skill_name,
+        &mut s.skill_description,
+        &mut s.skill_body,
+        &mut s.plugin_id,
+        &mut s.plugin_source,
+        &mut s.settings_text,
+    ] {
+        *field = rune::TextEdit::default();
+    }
+}
+
+/// Saves the scheduled task form; `Update::SkillsDone` closes it or says why it failed.
+pub fn save_task(s: &mut State) {
+    let (Route::Schedules(project_id), Some(form)) = (s.route.clone(), s.task_form.as_mut()) else { return };
+    if form.title.text.trim().is_empty() || form.prompt.text.trim().is_empty() {
+        form.notice = Some("Give the task a title and a prompt.".into());
+        return;
+    }
+    let payload = SaveScheduledTaskPayload {
+        project_id,
+        task_id: form.id.clone(),
+        title: form.title.text.clone(),
+        prompt: form.prompt.text.clone(),
+        cron: form.cron(),
+        time_zone: form.time_zone.text.trim().to_owned(),
+    };
+    form.notice = None;
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let result = client().call::<SaveScheduledTask>(&payload).map(drop).map_err(|_| "Could not save".to_owned());
+        if sender.send((generation, Update::SkillsDone(result))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Runs a change to the `.claude` folder off the UI thread; `Update::SkillsDone` reports it.
+pub fn skills_job(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<(), String> + Send + 'static) {
+    let Some(scope) = customization_scope(&s.route).map(str::to_owned) else { return };
+    s.skills_notice = None;
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let result = job(&client(), &scope);
+        if sender.send((generation, Update::SkillsDone(result))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Signs in to a provider in this Mac's browser: its own CLI runs here, and what it makes goes
+/// to the server. `renew` is the credential to sign in again.
+pub fn connect_local(s: &mut State, provider: Provider, renew: Option<String>) {
+    let card = connect_card(provider, renew.as_deref());
+    if s.connect.get(&card).is_some_and(|connect| connect.error.is_none()) {
+        return;
+    }
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    s.connect.insert(card.clone(), Connect { cancel: cancel.clone(), error: None });
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let result = crate::connect::sign_in(provider, &cancel)
+            .and_then(|made| crate::connect::store(&client(), provider, &made, renew));
+        if sender.send((0, Update::Connected(card, result))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Stops the sign-in on this Mac for a card, or clears its failure.
+pub fn cancel_connect(s: &mut State, card: &str) {
+    match s.connect.get(card) {
+        Some(connect) if connect.error.is_none() => connect.cancel.store(true, Ordering::SeqCst),
+        _ => {
+            s.connect.remove(card);
+        }
+    }
+}
+
+/// Opens the settings.json editor once its text is read.
+pub fn edit_settings(s: &mut State) {
+    let Some(scope) = customization_scope(&s.route).map(str::to_owned) else { return };
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let text = crate::customize::read_settings(&scope);
+        if sender.send((generation, Update::SettingsText(text))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model_name;
+
+    #[test]
+    fn model_names_read_like_the_web_app() {
+        assert_eq!(model_name("claude-opus-5-5"), "Opus 5.5");
+        assert_eq!(model_name("gpt-5-codex"), "GPT-5 Codex");
+        assert_eq!(model_name("anthropic/claude-sonnet-5.5"), "Sonnet 5.5");
+    }
+}
+
+/// The Share or export sheet (`shareSheet`).
+#[derive(Debug, Clone, Default)]
+pub struct ShareSheet {
+    pub loading: bool,
+    pub link: Option<ThreadShare>,
+    pub copied: bool,
+    /// Why the last call failed, or where an export went.
+    pub notice: Option<String>,
+    /// The web app's address, typed when none is known.
+    pub web_url: rune::TextEdit,
+}
+
+/// Runs one share call off the UI thread; `Update::Shared` brings back the link.
+fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<ThreadShare>, ()> + Send + 'static) {
+    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    if let Some(sheet) = s.share.as_mut() {
+        sheet.loading = sheet.link.is_none();
+    }
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let result = job(&client(), thread_id);
+        if sender.send((generation, Update::Shared(result))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Opens the sheet and loads the thread's link, if it has one.
+pub fn open_share(s: &mut State) {
+    s.share = Some(ShareSheet { loading: true, ..ShareSheet::default() });
+    share_job(s, |client, thread_id| client.call::<GetThreadShare>(&WatchThreadPayload { thread_id }).map_err(drop));
+}
+
+/// Makes the link, or moves it to the newest message.
+pub fn make_share_link(s: &mut State) {
+    share_job(s, |client, thread_id| {
+        client.call::<ShareThread>(&WatchThreadPayload { thread_id }).map(Some).map_err(drop)
+    });
+}
+
+/// Turns the link off; the old URL stops working at once.
+pub fn unshare(s: &mut State) {
+    share_job(s, |client, thread_id| {
+        client.call::<UnshareThread>(&WatchThreadPayload { thread_id }).map(|()| None).map_err(drop)
+    });
+}
+
+/// The link's address, when the web app's address is known.
+pub fn share_url(link: &ThreadShare) -> Option<String> {
+    crate::config::web_url().map(|web| format!("{}/s/{}", web.trim_end_matches('/'), link.token))
+}
+
+/// Saves the web app's address typed in the sheet.
+pub fn save_web_url(s: &mut State) {
+    let Some(sheet) = s.share.as_mut() else { return };
+    let url = sheet.web_url.text.trim().trim_end_matches('/').to_owned();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        sheet.notice = Some("Use a URL that starts with https://.".into());
+        return;
+    }
+    let mut saved = crate::config::read();
+    saved.web_url = Some(url);
+    sheet.notice = crate::config::write(&saved).err().map(|_| "Could not save the address.".into());
+}
+
+/// Answers an approval card; the card closes at once and opens again if the call fails.
+pub fn answer_approval(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision) {
+    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    s.approvals_sent.insert(approval_id.to_owned(), decision);
+    s.approval_error = None;
+    let payload = AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision };
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        if client().call::<AnswerApproval>(&payload).is_err()
+            && sender.send((generation, Update::ApprovalFailed(payload.approval_id))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// The models the Models page lists for a provider: defaults first, then added ones (`knownModels`).
+pub fn known_models(settings: Option<&ModelSettings>, provider: Provider) -> Vec<String> {
+    let mut models: Vec<String> = suggested_models(provider).iter().map(|m| (*m).to_owned()).collect();
+    for entry in settings.map(|s| s.added.as_slice()).unwrap_or_default() {
+        if entry.provider == provider && !models.contains(&entry.model) {
+            models.push(entry.model.clone());
+        }
+    }
+    models
+}
+
+/// The models the pickers offer for a provider: known models less the turned-off ones (`pickerModels`).
+pub fn picker_models(settings: Option<&ModelSettings>, provider: Provider) -> Vec<String> {
+    let hidden = |model: &String| {
+        settings.is_some_and(|s| s.hidden.iter().any(|entry| entry.provider == provider && &entry.model == model))
+    };
+    known_models(settings, provider).into_iter().filter(|model| !hidden(model)).collect()
+}
+
+/// Saves Preferences; `Update::PreferencesSaved` keeps them or says why not.
+pub fn save_preferences(s: &mut State) {
+    let preferences = Preferences { instructions: s.pref_text.text.clone(), style: s.pref_style };
+    s.pref_notice = None;
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let saved = client()
+            .call::<SavePreferences>(&SavePreferencesPayload { preferences: preferences.clone() })
+            .map(|_| preferences)
+            .map_err(|_| "Could not save.".to_owned());
+        if sender.send((generation, Update::PreferencesSaved(saved))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Usage's "Check now": reads every plan again; `Update::PlanUsage` shows the new readings.
+pub fn refresh_plan_usage(s: &mut State) {
+    if s.usage_refreshing {
+        return;
+    }
+    s.usage_refreshing = true;
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let plans = client().call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: true }).ok();
+        if sender.send((generation, Update::PlanUsage(plans))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Saves the whole model list; `Update::ModelsSaved` reloads or says why it failed.
+pub fn save_model_settings(s: &mut State, settings: ModelSettings) {
+    s.models_notice = None;
+    s.data.model_settings = Some(settings.clone());
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let failed = client()
+            .call::<SaveModelSettings>(&SaveModelSettingsPayload { settings })
+            .err()
+            .map(|_| "Could not save.".to_owned());
+        if sender.send((generation, Update::ModelsSaved(failed))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Every model Home's picker offers: each usable credential with its picker models, as
+/// (`credentialId|model`, model, credential).
+pub fn new_chat_options(s: &State) -> Vec<(String, String, &Credential)> {
+    s.data
+        .credentials
+        .iter()
+        .filter(|credential| credential.status != CredentialStatus::Failed)
+        .flat_map(|credential| {
+            picker_models(s.data.model_settings.as_ref(), credential.provider)
+                .into_iter()
+                .map(move |model| (format!("{}|{model}", credential.id), model, credential))
+        })
+        .collect()
+}
+
+/// Home's current pick: the saved one while it is offered, else the first.
+pub fn new_chat_current(s: &State) -> Option<(String, String, &Credential)> {
+    let options = new_chat_options(s);
+    let saved = options.iter().position(|option| Some(&option.0) == s.new_chat_model.as_ref());
+    options.into_iter().nth(saved.unwrap_or(0))
+}
+
+/// The model a chat started from Home runs on.
+fn new_chat_choice(s: &State) -> Option<ModelChoice> {
+    if s.route != Route::Home {
+        return None;
+    }
+    let (_, model, credential) = new_chat_current(s)?;
+    Some(ModelChoice { credential_id: credential.id.clone(), model })
+}
+
+/// Keeps Home's pick, here and in config.json.
+pub fn pick_new_chat_model(s: &mut State, value: &str) {
+    s.new_chat_model = Some(value.to_owned());
+    let mut saved = crate::config::read();
+    saved.new_chat_model = Some(value.to_owned());
+    let _ = crate::config::write(&saved);
+}

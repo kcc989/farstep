@@ -1,0 +1,48 @@
+[
+  {
+    "t": 0.2,
+    "type": "tap",
+    "x": 125,
+    "y": 511
+  },
+  {
+    "t": 0.3,
+    "key": "transcript",
+    "wait_s": 5
+  },
+  {
+    "t": 0.4,
+    "type": "tap",
+    "key": "composer-attach"
+  },
+  {
+    "t": 0.6,
+    "type": "file-dialog",
+    "paths": ["/tmp/shot.png", "/tmp/notes.md"]
+  },
+  {
+    "t": 0.8,
+    "type": "mark",
+    "name": "staged"
+  },
+  {
+    "t": 1.0,
+    "type": "tap",
+    "key": "composer"
+  },
+  {
+    "t": 1.1,
+    "type": "type",
+    "text": "Here is a screenshot"
+  },
+  {
+    "t": 2.0,
+    "type": "key",
+    "name": "Enter"
+  },
+  {
+    "t": 4.0,
+    "type": "mark",
+    "name": "end"
+  }
+]

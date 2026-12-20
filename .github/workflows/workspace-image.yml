@@ -1,0 +1,41 @@
+name: Workspace image
+
+# Builds the workspace image on GitHub's network, so vendor CLI installs
+# (Claude Code, agy) are proven before a deploy needs them. Runs only when the
+# image's files change, or by hand. Layers are cached between runs.
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/server/workspace/**
+      - .github/workflows/workspace-image.yml
+  pull_request:
+    paths:
+      - packages/server/workspace/**
+      - .github/workflows/workspace-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workspace-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - name: Build workspace image
+        uses: docker/build-push-action@v6
+        with:
+          context: packages/server/workspace
+          tags: farstep-workspace
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Vendor CLIs are on PATH
+        run: docker run --rm --entrypoint sh farstep-workspace -c "claude --version && agy --version && agy login --help"

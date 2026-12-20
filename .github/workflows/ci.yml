@@ -1,0 +1,74 @@
+name: CI
+
+# One runner per run: a GitHub job bills at least a whole minute, so format,
+# lint, types, stack check, tests and (on main) the deploy share one job.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # A fork deploys by hand too: Actions > CI > Run workflow (docs/self-host.md).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. On main, runs queue
+# instead, so a deploy is never stopped half way.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Only whether the secret is set, never its value.
+      HAS_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - run: bun install --frozen-lockfile
+      - name: Format
+        run: bun run fmt:check
+      - name: Lint (anti-slop rules are errors)
+        run: bun run lint
+      - name: Types
+        run: bun run typecheck
+      - name: Stack check
+        run: bun run stack:check
+      - name: Tests
+        run: bun run test
+
+      # Deploy stage prod on a push to main, in the same job. Alchemy builds the
+      # workspace image during the deploy, so a broken image fails it here too.
+      - name: Deploy (stage prod)
+        # The upstream repo deploys only once FARSTEP_NAME is set, so a fresh copy never makes a second stack.
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_DEPLOY_TOKEN == 'true' && (github.repository_owner != 'kcc989' || vars.FARSTEP_NAME != '')
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          # Optional runtime token with only the Agent Memory edit permission. Unset turns recall off.
+          AGENT_MEMORY_TOKEN: ${{ secrets.AGENT_MEMORY_TOKEN }}
+          # The account ID is not a secret. A fork sets it as a repo variable; the fallback is the upstream owner's only.
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
+          # Cloudflare Access (docs/trust-boundaries.md): repo variable FARSTEP_ACCESS=on|off. Upstream defaults on, forks off.
+          FARSTEP_ACCESS: ${{ vars.FARSTEP_ACCESS || (github.repository_owner == 'kcc989' && 'on' || 'off') }}
+          FARSTEP_ACCESS_EMAIL: ${{ vars.FARSTEP_ACCESS_EMAIL }}
+          # A fork's first deploy: only someone with this code can claim it (docs/self-host.md).
+          FARSTEP_CLAIM_CODE: ${{ secrets.FARSTEP_CLAIM_CODE }}
+          # Resource name prefix (packages/server/src/lib/DeployConfig.ts). Unset: Farstep.
+          FARSTEP_NAME: ${{ vars.FARSTEP_NAME }}
+          # A deployment renamed from another name: the web app moves that name's browser storage keys.
+          VITE_FARSTEP_LEGACY_NAME: ${{ vars.FARSTEP_LEGACY_NAME }}
+          # Optional own domains for the app and the Api (docs/self-host.md).
+          FARSTEP_DOMAIN: ${{ vars.FARSTEP_DOMAIN }}
+          FARSTEP_API_DOMAIN: ${{ vars.FARSTEP_API_DOMAIN }}
+        run: bun alchemy deploy --stage prod --yes

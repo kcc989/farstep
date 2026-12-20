@@ -1,0 +1,891 @@
+import * as Schema from "effect/Schema";
+import { Rpc, RpcGroup } from "effect/rpc";
+import * as RpcSchema from "effect/rpc/RpcSchema";
+import { ArtifactId, ArtifactSummary, ArtifactView } from "./Artifact.ts";
+import {
+  AuthStep,
+  Credential,
+  ModelChoice,
+  ModelSettings,
+  Provider,
+  ProviderModels,
+} from "./Credential.ts";
+import { ProjectCustomization } from "./Customization.ts";
+import { ControlsPatch, ControlsScope, ControlsView } from "./Controls.ts";
+import { Preferences } from "./Preferences.ts";
+import { PlanUsage, UsageRow } from "./Usage.ts";
+import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
+import { ApiError } from "./Errors.ts";
+import { GitHubStatus } from "./GitHub.ts";
+import {
+  AuthSessionId,
+  CredentialId,
+  EnvironmentId,
+  McpConnectionId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "./Ids.ts";
+import {
+  McpEventSubscription,
+  McpEventType,
+  MemoryFile,
+  MemoryVersion,
+  PendingMemory,
+  Project,
+  ProjectKind,
+  ProjectStorage,
+  Repository,
+} from "./Project.ts";
+import { ScheduledTask } from "./Schedule.ts";
+import { ShadowEntry } from "./SystemOne.ts";
+import {
+  Attachment,
+  ForkResult,
+  McpAppView,
+  McpCatalog,
+  McpCompletionRef,
+  McpInputAnswer,
+  Notification,
+  ThreadEvent,
+  ThreadShare,
+  ThreadSummary,
+} from "./Thread.ts";
+
+/**
+ * The one contract between every client (web, desktop, mobile, CLI) and the Api Worker.
+ * Clients hold no source of truth: everything here reads or changes server state.
+ */
+
+// Projects
+
+const ListProjects = Rpc.make("ListProjects", { success: Schema.Array(Project), error: ApiError });
+
+const CreateProject = Rpc.make("CreateProject", {
+  payload: {
+    /**
+     * An id the client chose (`newProjectId`), so it can open the new chat's
+     * page before the server answers. A repeat with the same id returns the
+     * same project.
+     */
+    id: Schema.optional(ProjectId.check(Schema.isPattern(/^prj_[0-9a-f]{20}$/))),
+    name: Schema.String,
+    instructions: Schema.String,
+    repositories: Schema.Array(Repository),
+    kind: Schema.optional(ProjectKind),
+  },
+  success: Project,
+  error: ApiError,
+});
+
+const GetProject = Rpc.make("GetProject", {
+  payload: { projectId: ProjectId },
+  success: Project,
+  error: ApiError,
+});
+
+const UpdateProject = Rpc.make("UpdateProject", {
+  payload: {
+    projectId: ProjectId,
+    name: Schema.optional(Schema.String),
+    instructions: Schema.optional(Schema.String),
+    repositories: Schema.optional(Schema.Array(Repository)),
+    environmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
+    model: Schema.optional(Schema.NullOr(ModelChoice)),
+  },
+  success: Project,
+  error: ApiError,
+});
+
+// Threads
+
+const ListThreads = Rpc.make("ListThreads", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(ThreadSummary),
+  error: ApiError,
+});
+
+/** The transcript so far, then live events, until the client stops reading. */
+const WatchThread = Rpc.make("WatchThread", {
+  payload: { threadId: ThreadId },
+  success: RpcSchema.Stream(ThreadEvent, ApiError),
+  error: ApiError,
+});
+
+/**
+ * Write to a thread. To the orchestrator this is a project message. Attachments
+ * must be uploaded first (PUT /files/:projectId/attachments/...); text may be
+ * empty when there is at least one.
+ */
+const SendMessage = Rpc.make("SendMessage", {
+  payload: {
+    threadId: ThreadId,
+    text: Schema.String,
+    requestId: Schema.String,
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const StopThread = Rpc.make("StopThread", {
+  payload: { threadId: ThreadId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const ResolveThread = Rpc.make("ResolveThread", {
+  payload: { threadId: ThreadId, resolved: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Give a worker thread a new title. */
+const RenameThread = Rpc.make("RenameThread", {
+  payload: { threadId: ThreadId, title: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Star or unstar a thread. Starred threads sort first. */
+const StarThread = Rpc.make("StarThread", {
+  payload: { threadId: ThreadId, starred: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Delete a worker thread: its transcript, container and share link. Cannot be undone. */
+const DeleteThread = Rpc.make("DeleteThread", {
+  payload: { threadId: ThreadId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Merge a worker's pull request. The thread shows Landing until GitHub merges it. */
+const LandThread = Rpc.make("LandThread", {
+  payload: { threadId: ThreadId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/**
+ * Fault test: destroy the thread's container without telling the thread, as a
+ * crash would. The turn's durable callback must redeliver the turn, and the
+ * thread must resume from its last pushed commit.
+ */
+/** What one container probe saw. Times are server-clock milliseconds. */
+export const ProbeResult = Schema.Struct({
+  threadId: ThreadId,
+  /** Fresh container start through workspace setup. */
+  coldStartMs: Schema.Number,
+  /** Start again after the container was destroyed. */
+  restartMs: Schema.Number,
+  /** Files or environment variables in the container that hold the canary value. */
+  canaryFound: Schema.Array(Schema.String),
+  /** HTTP status of a request to the listed host, from inside the container. */
+  listedStatus: Schema.Number,
+  /** HTTP status of a request to an unlisted host; the proxy should answer 403. */
+  unlistedStatus: Schema.Number,
+  /** Whether that 403 carried the proxy's x-farstep-denied header. */
+  unlistedDeniedByProxy: Schema.Boolean,
+});
+
+export type ProbeResult = typeof ProbeResult.Type;
+
+/**
+ * Fault test with no model credential: start a probe container on the
+ * project's environment, look for the canary secret inside it, request a
+ * listed and an unlisted host, then destroy it and start it again.
+ */
+/** One CI check on a thread's pull request, as GitHub reports it. */
+export const PullRequestCheck = Schema.Struct({
+  name: Schema.String,
+  state: Schema.Literals(["pending", "success", "failure", "neutral"]),
+  /** Seconds the check ran, when it finished. */
+  seconds: Schema.NullOr(Schema.Number),
+});
+
+export type PullRequestCheck = typeof PullRequestCheck.Type;
+
+/** CI checks on the thread's pull request; empty when there is none or GitHub cannot be read. */
+const ListPullRequestChecks = Rpc.make("ListPullRequestChecks", {
+  payload: { threadId: ThreadId },
+  success: Schema.Array(PullRequestCheck),
+  error: ApiError,
+});
+
+/** Turn auto-fix on or off for a worker thread's pull request. */
+const SetAutoFix = Rpc.make("SetAutoFix", {
+  payload: { threadId: ThreadId, on: Schema.Boolean },
+  success: ThreadSummary,
+  error: ApiError,
+});
+
+const ProbeContainer = Rpc.make("ProbeContainer", {
+  payload: {
+    projectId: ProjectId,
+    canary: Schema.String,
+    listedHost: Schema.String,
+    unlistedHost: Schema.String,
+  },
+  success: ProbeResult,
+  error: ApiError,
+});
+
+/** Run a thread's paused turn again, after the owner fixed what it waited on (a sign-in). */
+const ResumeThread = Rpc.make("ResumeThread", {
+  payload: { threadId: ThreadId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const KillContainer = Rpc.make("KillContainer", {
+  payload: { threadId: ThreadId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const SetThreadModel = Rpc.make("SetThreadModel", {
+  payload: { threadId: ThreadId, model: Schema.NullOr(ModelChoice) },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+// Share, fork and rewind
+
+/** Make (or move to the newest entry) the thread's read-only link. */
+const ShareThread = Rpc.make("ShareThread", {
+  payload: { threadId: ThreadId },
+  success: ThreadShare,
+  error: ApiError,
+});
+
+/** The thread's read-only link, or null when it has none. */
+const GetThreadShare = Rpc.make("GetThreadShare", {
+  payload: { threadId: ThreadId },
+  success: Schema.NullOr(ThreadShare),
+  error: ApiError,
+});
+
+/** Turn the link off. The old URL stops working at once. */
+const UnshareThread = Rpc.make("UnshareThread", {
+  payload: { threadId: ThreadId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/**
+ * Copy a worker thread (or a chat) up to entry `upTo`, or all of it when null, into a new
+ * thread. A worker fork gets its own branch, started from the source thread's branch.
+ */
+const ForkThread = Rpc.make("ForkThread", {
+  payload: { threadId: ThreadId, upTo: Schema.NullOr(Schema.String) },
+  success: ForkResult,
+  error: ApiError,
+});
+
+/**
+ * Stop the thread and drop the owner message `entryId` and everything after it. The agent
+ * starts a new session that gets the earlier conversation. Answers the dropped message, to
+ * edit and send again. Files and branches do not change.
+ */
+const RewindThread = Rpc.make("RewindThread", {
+  payload: { threadId: ThreadId, entryId: Schema.String },
+  success: Schema.Struct({ text: Schema.String }),
+  error: ApiError,
+});
+
+// Controls: what agents may use (Settings, project and chat layers), and tool approvals.
+
+/** The layers that apply to a project or chat. Both null: Settings only. */
+const GetControls = Rpc.make("GetControls", {
+  payload: { projectId: Schema.NullOr(ProjectId), threadId: Schema.NullOr(ThreadId) },
+  success: ControlsView,
+  error: ApiError,
+});
+
+/** Change one layer. "project" needs projectId; "chat" needs projectId and threadId. */
+const SetControls = Rpc.make("SetControls", {
+  payload: {
+    scope: ControlsScope,
+    projectId: Schema.NullOr(ProjectId),
+    threadId: Schema.NullOr(ThreadId),
+    patch: ControlsPatch,
+  },
+  success: ControlsView,
+  error: ApiError,
+});
+
+/** Answer a tool approval: run it once, allow the tool for this chat, or deny it. */
+const AnswerApproval = Rpc.make("AnswerApproval", {
+  payload: {
+    threadId: ThreadId,
+    approvalId: Schema.String,
+    decision: Schema.Literals(["once", "always", "deny"]),
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+// Memory. A null projectId names general memory, shared by every project and chat.
+
+const ListMemory = Rpc.make("ListMemory", {
+  payload: { projectId: Schema.NullOr(ProjectId) },
+  success: Schema.Array(MemoryFile),
+  error: ApiError,
+});
+
+const WriteMemory = Rpc.make("WriteMemory", {
+  payload: { projectId: Schema.NullOr(ProjectId), file: MemoryFile },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const DeleteMemory = Rpc.make("DeleteMemory", {
+  payload: { projectId: Schema.NullOr(ProjectId), path: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Commits that changed one file (or any file, for a null path), newest first. */
+const MemoryHistory = Rpc.make("MemoryHistory", {
+  payload: { projectId: Schema.NullOr(ProjectId), path: Schema.NullOr(Schema.String) },
+  success: Schema.Array(MemoryVersion),
+  error: ApiError,
+});
+
+/** A file as it was at one commit; null if it did not exist then. */
+const ReadMemoryVersion = Rpc.make("ReadMemoryVersion", {
+  payload: { projectId: Schema.NullOr(ProjectId), path: Schema.String, commit: Schema.String },
+  success: Schema.NullOr(Schema.String),
+  error: ApiError,
+});
+
+/** The owner's preferences and response style, for every prompt. */
+const GetPreferences = Rpc.make("GetPreferences", {
+  payload: {},
+  success: Preferences,
+  error: ApiError,
+});
+
+const SavePreferences = Rpc.make("SavePreferences", {
+  payload: { preferences: Preferences },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Which models the composer and project pickers offer, per provider. */
+const GetModelSettings = Rpc.make("GetModelSettings", {
+  payload: {},
+  success: ModelSettings,
+  error: ApiError,
+});
+
+/**
+ * The models a provider offers, read with the owner's credential for it. The server keeps
+ * each list until a call with `refresh` reads it again.
+ */
+const ListProviderModels = Rpc.make("ListProviderModels", {
+  payload: { provider: Provider, refresh: Schema.optional(Schema.Boolean) },
+  success: ProviderModels,
+  error: ApiError,
+});
+
+const SaveModelSettings = Rpc.make("SaveModelSettings", {
+  payload: { settings: ModelSettings },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Tokens and cost per project, day and model over the last USAGE_DAYS days. */
+const ListUsage = Rpc.make("ListUsage", {
+  payload: {},
+  success: Schema.Array(UsageRow),
+  error: ApiError,
+});
+
+/**
+ * Usage left on each signed-in plan. Readings are cached for a few minutes;
+ * refresh reads them again now.
+ */
+const ListPlanUsage = Rpc.make("ListPlanUsage", {
+  payload: { refresh: Schema.Boolean },
+  success: Schema.Array(PlanUsage),
+  error: ApiError,
+});
+
+const ListPendingMemory = Rpc.make("ListPendingMemory", {
+  payload: {},
+  success: Schema.Array(PendingMemory),
+  error: ApiError,
+});
+
+const ResolvePendingMemory = Rpc.make("ResolvePendingMemory", {
+  payload: { id: Schema.String, approve: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+// Project storage (context files). Bytes go over HTTP: PUT and GET /files/:projectId/:path.
+
+const ListFiles = Rpc.make("ListFiles", {
+  payload: { projectId: ProjectId },
+  success: ProjectStorage,
+  error: ApiError,
+});
+
+/** The project's skills, subagents, slash commands, hooks and plugins (its `.claude/` folder). */
+const ListCustomizations = Rpc.make("ListCustomizations", {
+  payload: { projectId: ProjectId },
+  success: ProjectCustomization,
+  error: ApiError,
+});
+
+/** Create or replace a text file, such as a note written in the app. */
+const WriteTextFile = Rpc.make("WriteTextFile", {
+  payload: { projectId: ProjectId, path: Schema.String, content: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+// Scheduled tasks
+
+const ListScheduledTasks = Rpc.make("ListScheduledTasks", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(ScheduledTask),
+  error: ApiError,
+});
+
+/** Create (`taskId` null) or change a scheduled task. Fails Invalid on a bad schedule. */
+const SaveScheduledTask = Rpc.make("SaveScheduledTask", {
+  payload: {
+    projectId: ProjectId,
+    taskId: Schema.NullOr(ScheduledTaskId),
+    title: Schema.String,
+    prompt: Schema.String,
+    cron: Schema.String,
+    timeZone: Schema.String,
+  },
+  success: ScheduledTask,
+  error: ApiError,
+});
+
+const PauseScheduledTask = Rpc.make("PauseScheduledTask", {
+  payload: { projectId: ProjectId, taskId: ScheduledTaskId, paused: Schema.Boolean },
+  success: ScheduledTask,
+  error: ApiError,
+});
+
+const DeleteScheduledTask = Rpc.make("DeleteScheduledTask", {
+  payload: { projectId: ProjectId, taskId: ScheduledTaskId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** A pinned file is in every prompt of the project; other files are read on demand. */
+const PinFile = Rpc.make("PinFile", {
+  payload: { projectId: ProjectId, path: Schema.String, pinned: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Delete a file, or every file under a folder path. */
+const DeleteFile = Rpc.make("DeleteFile", {
+  payload: { projectId: ProjectId, path: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Start one run now, outside the schedule. */
+const RunScheduledTask = Rpc.make("RunScheduledTask", {
+  payload: { projectId: ProjectId, taskId: ScheduledTaskId },
+  success: ScheduledTask,
+  error: ApiError,
+});
+
+// Artifacts: HTML pages agents make. Each keeps its versions; null version is the latest.
+
+const ListArtifacts = Rpc.make("ListArtifacts", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(ArtifactSummary),
+  error: ApiError,
+});
+
+const GetArtifact = Rpc.make("GetArtifact", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, version: Schema.NullOr(Schema.Number) },
+  success: ArtifactView,
+  error: ApiError,
+});
+
+const DeleteArtifact = Rpc.make("DeleteArtifact", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+// Credentials
+
+const ListCredentials = Rpc.make("ListCredentials", {
+  success: Schema.Array(Credential),
+  error: ApiError,
+});
+
+/** Start a one-time in-app sign-in. Steps stream until Done or Failed. */
+const StartAuth = Rpc.make("StartAuth", {
+  /** Pass `credentialId` to sign in again on a credential you own: projects keep pointing at it. */
+  payload: {
+    provider: Provider,
+    label: Schema.String,
+    credentialId: Schema.optional(CredentialId),
+    /**
+     * "token" takes what the provider's own sign-in made on the owner's machine, in place of the
+     * sign-in the server runs: the token from `claude setup-token`, the `auth.json` from
+     * `codex login`, or the `.gemini` folder from `agy login` (tar.gz, base64).
+     */
+    method: Schema.optional(Schema.Literals(["browser", "token"])),
+  },
+  success: RpcSchema.Stream(AuthStep, ApiError),
+  error: ApiError,
+});
+
+/**
+ * Start the sign-in workspace ahead of time. Returns the id the next StartAuth
+ * for this provider should pass: `credentialId` itself, or one kept for a new sign-in.
+ */
+const WarmSignIn = Rpc.make("WarmSignIn", {
+  payload: { provider: Provider, credentialId: Schema.optional(CredentialId) },
+  success: CredentialId,
+  error: ApiError,
+});
+
+/** Answer a NeedInput step (an API key, or a code the provider shows). */
+const AuthInput = Rpc.make("AuthInput", {
+  payload: { sessionId: AuthSessionId, text: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const DeleteCredential = Rpc.make("DeleteCredential", {
+  payload: { credentialId: CredentialId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+// Environments
+
+const ListEnvironments = Rpc.make("ListEnvironments", {
+  success: Schema.Array(Environment),
+  error: ApiError,
+});
+
+const SaveEnvironment = Rpc.make("SaveEnvironment", {
+  payload: {
+    id: Schema.NullOr(EnvironmentId),
+    name: Schema.String,
+    image: Schema.String,
+    setupScript: Schema.String,
+    envVars: Schema.String,
+    network: NetworkAccess,
+    packageManagers: Schema.Boolean,
+    allowedHosts: Schema.Array(Schema.String),
+    secrets: Schema.Array(NetworkSecret),
+    /** New secret values by name. Omitted names keep their stored value. */
+    secretValues: Schema.Record(Schema.String, Schema.String),
+  },
+  success: Environment,
+  error: ApiError,
+});
+
+/** The environment's setup cache, or null when there is none that is fresh. */
+const GetSetupCache = Rpc.make("GetSetupCache", {
+  payload: { environmentId: EnvironmentId },
+  success: Schema.NullOr(SetupCache),
+  error: ApiError,
+});
+
+/** Drop the setup cache: the next new container runs the setup script again. */
+const ClearSetupCache = Rpc.make("ClearSetupCache", {
+  payload: { environmentId: EnvironmentId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+// MCP
+
+const AddMcpConnection = Rpc.make("AddMcpConnection", {
+  payload: {
+    projectId: ProjectId,
+    name: Schema.String,
+    url: Schema.String,
+    token: Schema.String,
+  },
+  success: Project,
+  error: ApiError,
+});
+
+const RemoveMcpConnection = Rpc.make("RemoveMcpConnection", {
+  payload: { projectId: ProjectId, connectionId: McpConnectionId },
+  success: Project,
+  error: ApiError,
+});
+
+/** Connect to the server through its token and list its tools. Sets status and tools. */
+const CheckMcpConnection = Rpc.make("CheckMcpConnection", {
+  payload: { projectId: ProjectId, connectionId: McpConnectionId },
+  success: Project,
+  error: ApiError,
+});
+
+/** Start an OAuth sign-in. The owner opens `url`; the server's redirect lands on the Api. */
+const StartMcpSignIn = Rpc.make("StartMcpSignIn", {
+  payload: { projectId: ProjectId, connectionId: McpConnectionId },
+  success: Schema.Struct({ url: Schema.String }),
+  error: ApiError,
+});
+
+// GitHub
+
+/** The GitHub App and its installations, as last read. */
+const GetGitHub = Rpc.make("GetGitHub", {
+  payload: {},
+  success: GitHubStatus,
+  error: ApiError,
+});
+
+/**
+ * Start making the GitHub App from its manifest. The URL opens a page that sends
+ * the manifest to GitHub; GitHub then returns the owner to the Api. Organization
+ * null makes the App on the owner's personal account.
+ */
+const StartGitHubApp = Rpc.make("StartGitHubApp", {
+  payload: { name: Schema.String, organization: Schema.NullOr(Schema.String) },
+  success: Schema.Struct({ url: Schema.String }),
+  error: ApiError,
+});
+
+/** Read the installations from GitHub again. */
+const RefreshGitHub = Rpc.make("RefreshGitHub", {
+  payload: {},
+  success: GitHubStatus,
+  error: ApiError,
+});
+
+/** Forget the App and its key. The App itself stays on GitHub until the owner deletes it. */
+const ForgetGitHubApp = Rpc.make("ForgetGitHubApp", {
+  payload: {},
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Answer an MCP server's request for input, by the McpInput entry's inputId. */
+const AnswerMcpInput = Rpc.make("AnswerMcpInput", {
+  payload: {
+    threadId: ThreadId,
+    inputId: Schema.String,
+    answers: Schema.Record(Schema.String, McpInputAnswer),
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** The HTML, CSP and data of one MCP App shown in a thread. */
+const GetMcpApp = Rpc.make("GetMcpApp", {
+  payload: { threadId: ThreadId, appId: Schema.String },
+  success: McpAppView,
+  error: ApiError,
+});
+
+/**
+ * A request from an MCP App to its own server (tools/call or resources/read),
+ * forwarded by the thread through the gateway. Params and result are JSON.
+ */
+const McpAppRequest = Rpc.make("McpAppRequest", {
+  payload: {
+    threadId: ThreadId,
+    appId: Schema.String,
+    method: Schema.Literals(["tools/call", "resources/read"]),
+    paramsJson: Schema.String,
+  },
+  success: Schema.Struct({ resultJson: Schema.String }),
+  error: ApiError,
+});
+
+/** Prompts, resources and templates of a thread's MCP servers, for the composer's / and @ menus. */
+const ListMcpCatalog = Rpc.make("ListMcpCatalog", {
+  payload: { threadId: ThreadId },
+  success: Schema.Array(McpCatalog),
+  error: ApiError,
+});
+
+/** An MCP prompt's messages as text, put in the composer for the owner to send. */
+const GetMcpPrompt = Rpc.make("GetMcpPrompt", {
+  payload: {
+    threadId: ThreadId,
+    server: Schema.String,
+    name: Schema.String,
+    arguments: Schema.Record(Schema.String, Schema.String),
+  },
+  success: Schema.Struct({ text: Schema.String }),
+  error: ApiError,
+});
+
+/** MCP completion: suggestions for one prompt argument or template variable. */
+const CompleteMcpArgument = Rpc.make("CompleteMcpArgument", {
+  payload: {
+    threadId: ThreadId,
+    server: Schema.String,
+    ref: McpCompletionRef,
+    argument: Schema.String,
+    value: Schema.String,
+    context: Schema.Record(Schema.String, Schema.String),
+  },
+  success: Schema.Array(Schema.String),
+  error: ApiError,
+});
+
+/** The event types a connection offers (MCP Events extension). */
+const ListMcpEvents = Rpc.make("ListMcpEvents", {
+  payload: { projectId: ProjectId, connectionId: McpConnectionId },
+  success: Schema.Array(McpEventType),
+  error: ApiError,
+});
+
+/** Start a thread each time an event happens. `argumentsJson` fills the event's inputSchema. */
+const SubscribeMcpEvent = Rpc.make("SubscribeMcpEvent", {
+  payload: {
+    projectId: ProjectId,
+    connectionId: McpConnectionId,
+    event: Schema.String,
+    argumentsJson: Schema.String,
+    instructions: Schema.String,
+  },
+  success: Schema.Array(McpEventSubscription),
+  error: ApiError,
+});
+
+const UnsubscribeMcpEvent = Rpc.make("UnsubscribeMcpEvent", {
+  payload: { projectId: ProjectId, subscriptionId: Schema.String },
+  success: Schema.Array(McpEventSubscription),
+  error: ApiError,
+});
+
+const ListMcpEventSubscriptions = Rpc.make("ListMcpEventSubscriptions", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(McpEventSubscription),
+  error: ApiError,
+});
+
+// Notifications
+
+/** WaitingOnYou and ReadyForReview events, ready for push delivery. */
+const WatchNotifications = Rpc.make("WatchNotifications", {
+  success: RpcSchema.Stream(Notification, ApiError),
+  error: ApiError,
+});
+
+const ListNotifications = Rpc.make("ListNotifications", {
+  success: Schema.Array(Notification),
+  error: ApiError,
+});
+
+// System One eval set
+
+const ListShadow = Rpc.make("ListShadow", {
+  payload: { kind: Schema.Literals(["extract", "decide"]), limit: Schema.Number },
+  success: Schema.Array(ShadowEntry),
+  error: ApiError,
+});
+
+const LabelShadow = Rpc.make("LabelShadow", {
+  payload: { key: Schema.String, label: Schema.Json },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+export class Api extends RpcGroup.make(
+  ListProjects,
+  CreateProject,
+  GetProject,
+  UpdateProject,
+  ListThreads,
+  WatchThread,
+  SendMessage,
+  StopThread,
+  ResolveThread,
+  RenameThread,
+  StarThread,
+  DeleteThread,
+  LandThread,
+  KillContainer,
+  ResumeThread,
+  ProbeContainer,
+  ListPullRequestChecks,
+  SetAutoFix,
+  SetThreadModel,
+  ShareThread,
+  GetThreadShare,
+  UnshareThread,
+  ForkThread,
+  RewindThread,
+  GetControls,
+  SetControls,
+  AnswerApproval,
+  ListMemory,
+  WriteMemory,
+  DeleteMemory,
+  MemoryHistory,
+  ReadMemoryVersion,
+  ListPendingMemory,
+  GetPreferences,
+  SavePreferences,
+  GetModelSettings,
+  SaveModelSettings,
+  ListProviderModels,
+  ListUsage,
+  ListPlanUsage,
+  ResolvePendingMemory,
+  ListArtifacts,
+  GetArtifact,
+  DeleteArtifact,
+  ListFiles,
+  ListCustomizations,
+  WriteTextFile,
+  PinFile,
+  DeleteFile,
+  ListScheduledTasks,
+  SaveScheduledTask,
+  PauseScheduledTask,
+  DeleteScheduledTask,
+  RunScheduledTask,
+  ListCredentials,
+  StartAuth,
+  WarmSignIn,
+  AuthInput,
+  DeleteCredential,
+  ListEnvironments,
+  SaveEnvironment,
+  GetSetupCache,
+  ClearSetupCache,
+  AddMcpConnection,
+  RemoveMcpConnection,
+  CheckMcpConnection,
+  StartMcpSignIn,
+  GetGitHub,
+  StartGitHubApp,
+  RefreshGitHub,
+  ForgetGitHubApp,
+  AnswerMcpInput,
+  GetMcpApp,
+  McpAppRequest,
+  ListMcpCatalog,
+  GetMcpPrompt,
+  CompleteMcpArgument,
+  ListMcpEvents,
+  SubscribeMcpEvent,
+  UnsubscribeMcpEvent,
+  ListMcpEventSubscriptions,
+  WatchNotifications,
+  ListNotifications,
+  ListShadow,
+  LabelShadow,
+) {}

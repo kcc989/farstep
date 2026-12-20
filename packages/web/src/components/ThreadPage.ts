@@ -1,0 +1,2933 @@
+import { canDictate, Dictate } from "../client/Voice.ts";
+import type { PullRequestCheck } from "@farstep/contract/Api";
+import {
+  type Credential,
+  EMPTY_MODEL_SETTINGS,
+  type ModelChoice,
+  type ModelSettings,
+  pickerModels,
+} from "@farstep/contract/Credential";
+import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import type { MemoryFile, Project } from "@farstep/contract/Project";
+import {
+  Entry,
+  type ThreadShare,
+  type ThreadSummary,
+  type WorkerReport,
+  type ContextUsage,
+} from "@farstep/contract/Thread";
+import {
+  type ExportDetail,
+  transcriptFileName,
+  transcriptJson,
+  transcriptMarkdown,
+} from "@farstep/contract/Export";
+import { hostOf, isFetchTool, isSearchTool, sourcesOf, type Source } from "@farstep/contract/Web";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, Router, UiSchema, type View } from "effect/ui";
+import { Html, HtmlFiles, Markdown, MarkdownParser } from "effect/ui/html";
+import { SendWithFiles, StagedFile, StageFiles, UnstageFile } from "../client/Attachments.ts";
+import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
+import { messageAttachments, stagedFiles } from "./Attachments.ts";
+import {
+  chatTitle,
+  PendingMessage,
+  pendingBlock,
+  pendingThread,
+  workingLine,
+} from "./PendingChat.ts";
+import { ArtifactPanel } from "./Artifact.ts";
+import { ContextPanel } from "./ContextPanel.ts";
+import type { ApiClient } from "../client/ApiClient.ts";
+import { AuthFlow } from "./Credentials.ts";
+import { ApprovalCard, ToolsMenu } from "./Controls.ts";
+import { McpAppFrame, McpInputCard } from "./McpThread.ts";
+import {
+  ForkThread,
+  CompleteMcpArgument,
+  DeleteThread,
+  RenameThread,
+  StarThread,
+  GetMcpPrompt,
+  GetModelSettings,
+  GetProject,
+  GetThreadShare,
+  LandThread,
+  SetAutoFix,
+  ListCustomizations,
+  ListMcpCatalog,
+  ListCredentials,
+  ListMemory,
+  ListPullRequestChecks,
+  ListThreads,
+  ResolveThread,
+  ResumeThread,
+  RewindThread,
+  SetThreadModel,
+  ShareThread,
+  StopThread,
+  UnshareThread,
+} from "../client/Rpc.ts";
+import { AppRoute } from "../routes.ts";
+import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
+import {
+  type MenuRow,
+  PromptArgument,
+  promptCommand,
+  replaceToken,
+  rowsOf,
+  SlashItem,
+} from "../ui/Slash.ts";
+import { ModelMenu } from "./ModelMenu.ts";
+import { icon, spinner } from "../ui/Icons.ts";
+import {
+  ago,
+  duration,
+  modelLabel,
+  modelName,
+  prNumber,
+  providerLogo,
+  providerName,
+  stateLabel,
+  statePill,
+} from "../ui/View.ts";
+
+export const ThreadPageMessage = UiSchema.TaggedEnum({
+  ChangedDraft: { text: Schema.String },
+  ClickedDictate: {},
+  Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
+  SubmittedDraft: {},
+  SucceededSend: {},
+  FailedSend: { reason: Schema.String },
+  /** A send with files failed: the files go back in the composer. */
+  FailedSendFiles: { reason: Schema.String, files: Schema.Array(StagedFile) },
+  AddedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  StagedFiles: { files: Schema.Array(StagedFile), error: Schema.NullOr(Schema.String) },
+  RemovedFile: { file: StagedFile },
+  DraggedOver: { over: Schema.Boolean },
+  ClickedStop: {},
+  ClickedResolve: { resolved: Schema.Boolean },
+  ClickedLand: {},
+  ToggledAutoFix: { on: Schema.Boolean },
+  PickedModel: { value: Schema.String },
+  FinishedAction: {},
+  ClickedSignIn: {},
+  ClosedSignIn: {},
+  SignedIn: {},
+  OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
+  ClosedArtifact: {},
+  PickedRailTab: { tab: Schema.Literals(["threads", "context"]) },
+  ToggledMenu: { id: Schema.String },
+  ClosedMenu: {},
+  PickedReaction: { entryId: Schema.String, emoji: Schema.String },
+  ClickedReply: { text: Schema.String },
+  ClickedCopy: { id: Schema.String, text: Schema.String },
+  ClickedCopyLink: { id: Schema.String },
+  ClickedShare: {},
+  ClosedShare: {},
+  ClickedMakeLink: {},
+  ClickedUnshare: {},
+  ClickedCopyShare: { url: Schema.String },
+  ClickedStar: { starred: Schema.Boolean },
+  ClickedRename: {},
+  ChangedTitle: { text: Schema.String },
+  SubmittedTitle: {},
+  CancelledRename: {},
+  AskedDelete: {},
+  ClickedDelete: {},
+  Deleted: {},
+  /** Save the thread to this device as Markdown or JSON. */
+  ClickedExport: { name: Schema.String, text: Schema.String, type: Schema.String },
+  ClickedFork: { upTo: Schema.NullOr(Schema.String) },
+  Forked: { projectId: Schema.String, threadId: Schema.String, chat: Schema.Boolean },
+  AskedRewind: { entryId: Schema.String },
+  CancelledRewind: {},
+  ClickedRewind: {},
+  Rewound: { text: Schema.String },
+  Failed: { reason: Schema.String },
+  MovedSlash: { delta: Schema.Number },
+  PickedSlash: { item: SlashItem },
+  ClosedSlash: {},
+  ChangedPromptArg: { name: Schema.String, value: Schema.String },
+  GotSuggestions: { name: Schema.String, values: Schema.Array(Schema.String) },
+  SubmittedPrompt: {},
+  GotPrompt: { text: Schema.String },
+  FailedPrompt: { reason: Schema.String },
+  CancelledPrompt: {},
+});
+
+const Navigation = Router.navigable(AppRoute);
+
+/** The page a shared link opens: the web app's own origin, no sign-in. */
+const shareUrl = (share: ThreadShare) => `${globalThis.location.origin}/s/${share.token}`;
+
+type Msg = typeof ThreadPageMessage.Type;
+
+type H = Html.H<Msg>;
+
+type Content = View.Content<Msg, never>;
+
+/** Transcript content: MCP App frames call the Api from their mount. */
+type TranscriptContent = View.Content<Msg, ApiClient>;
+
+type ToolCall = Extract<Entry, { _tag: "ToolCall" }>;
+
+type ToolResult = Extract<Entry, { _tag: "ToolResult" }>;
+
+type Routed = Extract<Entry, { _tag: "Routed" }>;
+
+/* ---------- Transcript blocks ---------- */
+
+/**
+ * The transcript as people read it: consecutive tool calls fold into one
+ * "Worked for 3m · 4 steps" block, consecutive started workers into one list.
+ */
+type Block =
+  | { readonly kind: "user"; readonly entry: Extract<Entry, { _tag: "User" }> }
+  | { readonly kind: "agent"; readonly entry: Extract<Entry, { _tag: "Assistant" }> }
+  | {
+      readonly kind: "steps";
+      readonly id: string;
+      readonly calls: ReadonlyArray<ToolCall>;
+      readonly thoughts: number;
+      readonly from: number;
+      readonly to: number;
+    }
+  | { readonly kind: "started"; readonly id: string; readonly routes: ReadonlyArray<Routed> }
+  | { readonly kind: "followed"; readonly entry: Routed }
+  | { readonly kind: "report"; readonly entry: Extract<Entry, { _tag: "Report" }> }
+  | { readonly kind: "notice"; readonly entry: Extract<Entry, { _tag: "Notice" }> }
+  | { readonly kind: "artifact"; readonly entry: Extract<Entry, { _tag: "Artifact" }> }
+  | { readonly kind: "message"; readonly entry: Extract<Entry, { _tag: "Message" }> }
+  | {
+      readonly kind: "input";
+      readonly entry: Extract<Entry, { _tag: "McpInput" }>;
+      readonly done: string | null;
+    }
+  | { readonly kind: "app"; readonly entry: Extract<Entry, { _tag: "McpApp" }> }
+  | {
+      readonly kind: "approval";
+      readonly entry: Extract<Entry, { _tag: "Approval" }>;
+      readonly done: Extract<Entry, { _tag: "ApprovalDone" }>["decision"] | null;
+    };
+
+const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
+  const blocks: Array<Block> = [];
+
+  const pushStep = (id: string, at: number, call: ToolCall | null) => {
+    const last = blocks.at(-1);
+
+    if (last !== undefined && last.kind === "steps") {
+      blocks[blocks.length - 1] = {
+        ...last,
+        calls: call === null ? last.calls : [...last.calls, call],
+        thoughts: call === null ? last.thoughts + 1 : last.thoughts,
+        to: at,
+      };
+
+      return;
+    }
+
+    blocks.push({
+      kind: "steps",
+      id,
+      calls: call === null ? [] : [call],
+      thoughts: call === null ? 1 : 0,
+      from: at,
+      to: at,
+    });
+  };
+
+  const answered = new Map<string, string>();
+
+  const decided = new Map<string, Extract<Entry, { _tag: "ApprovalDone" }>["decision"]>();
+
+  for (const entry of entries) {
+    if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
+
+    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry.decision);
+  }
+
+  for (const entry of entries) {
+    Entry.match(entry, {
+      User: (item) => blocks.push({ kind: "user", entry: item }),
+      Assistant: (item) => blocks.push({ kind: "agent", entry: item }),
+      Thinking: (item) => pushStep(item.id, item.at, null),
+      ToolCall: (item) => pushStep(item.id, item.at, item),
+      ToolResult: (item) => {
+        const last = blocks.at(-1);
+
+        if (last !== undefined && last.kind === "steps")
+          blocks[blocks.length - 1] = { ...last, to: item.at };
+      },
+      Routed: (item) => {
+        const last = blocks.at(-1);
+
+        if (item.action === "followed-up") blocks.push({ kind: "followed", entry: item });
+        else if (last !== undefined && last.kind === "started")
+          blocks[blocks.length - 1] = { ...last, routes: [...last.routes, item] };
+        else blocks.push({ kind: "started", id: item.id, routes: [item] });
+      },
+      Report: (item) => blocks.push({ kind: "report", entry: item }),
+      StateChanged: () => undefined,
+      Artifact: (item) => blocks.push({ kind: "artifact", entry: item }),
+      Notice: (item) => blocks.push({ kind: "notice", entry: item }),
+      Message: (item) => blocks.push({ kind: "message", entry: item }),
+      McpInput: (item) =>
+        blocks.push({ kind: "input", entry: item, done: answered.get(item.inputId) ?? null }),
+      McpInputDone: () => undefined,
+      McpApp: (item) => blocks.push({ kind: "app", entry: item }),
+      Approval: (item) =>
+        blocks.push({
+          kind: "approval",
+          entry: item,
+          done: decided.get(item.approvalId) ?? null,
+        }),
+      ApprovalDone: () => undefined,
+    });
+  }
+
+  return blocks;
+};
+
+const isToolCall = (entry: Entry | undefined) =>
+  entry !== undefined && Entry.guards.ToolCall(entry);
+
+const blockKey = (block: Block) => {
+  if (block.kind === "steps" || block.kind === "started") return block.id;
+
+  return block.entry.id;
+};
+
+/* ---------- Pieces ---------- */
+
+const prose = (h: H, text: string) =>
+  Markdown.view(h, MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document).class(
+    "prose",
+  );
+
+const verbs = new Map([
+  ["bash", "Ran"],
+  ["shell", "Ran"],
+  ["run", "Ran"],
+  ["read", "Read"],
+  ["read_file", "Read"],
+  ["view", "Read"],
+  ["write", "Wrote"],
+  ["write_file", "Wrote"],
+  ["edit", "Edited"],
+  ["edit_file", "Edited"],
+  ["multiedit", "Edited"],
+  ["grep", "Searched"],
+  ["glob", "Searched"],
+  ["search", "Searched"],
+  ["ls", "Listed"],
+  ["fetch", "Fetched"],
+  ["webfetch", "Fetched"],
+  ["websearch", "Searched"],
+  ["todowrite", "Planned"],
+]);
+
+const verbOf = (name: string) => {
+  if (isSearchTool(name)) return "Searched";
+
+  if (isFetchTool(name)) return "Fetched";
+
+  const short = name.split("__").at(-1) ?? name;
+
+  return verbs.get(short.toLowerCase()) ?? short;
+};
+
+/** The fields of a tool input that name what the step touched, most telling first. */
+const ToolTarget = Schema.fromJsonString(
+  Schema.Struct({
+    command: Schema.optional(Schema.String),
+    file_path: Schema.optional(Schema.String),
+    path: Schema.optional(Schema.String),
+    pattern: Schema.optional(Schema.String),
+    query: Schema.optional(Schema.String),
+    url: Schema.optional(Schema.String),
+  }),
+);
+
+const decodeTarget = Schema.decodeUnknownOption(ToolTarget);
+
+const oneLine = (text: string) => text.replaceAll(/\s+/g, " ").trim();
+
+/** The most telling field of a tool input, on one line. */
+const targetOf = (input: string) =>
+  Option.match(decodeTarget(input), {
+    onNone: () => oneLine(input),
+    onSome: (fields) =>
+      oneLine(
+        fields.command ??
+          fields.file_path ??
+          fields.path ??
+          fields.pattern ??
+          fields.query ??
+          fields.url ??
+          input,
+      ),
+  });
+
+const resultOf = (result: ToolResult | undefined) => {
+  if (result === undefined) return "running";
+
+  if (result.isError) return "failed";
+
+  const lines = result.output.split("\n").filter((line) => line.trim() !== "");
+
+  return lines.length <= 1 ? (lines[0] ?? "done").slice(0, 40) : `${lines.length} lines`;
+};
+
+const isDiff = (text: string) => /^@@ /m.test(text);
+
+const diffView = (h: H, text: string) =>
+  h.div.class("diff").children(
+    h.div.class("diff-body").children(
+      text.split("\n").map((line, index) => {
+        const sign = line.startsWith("+") ? "+" : line.startsWith("-") ? "−" : "";
+
+        return h.div
+          .key(String(index))
+          .class(
+            "diff-line",
+            sign === "+" && "diff-add",
+            sign === "−" && "diff-del",
+            line.startsWith("@@") && "diff-hunk",
+          )
+          .children(h.span.class("diff-sign").children(sign), sign === "" ? line : line.slice(1));
+      }),
+    ),
+  );
+
+/* ---------- Web search and fetch steps ---------- */
+
+/** Every source the block's search steps found, in order, once each. */
+const blockSources = (
+  block: Extract<Block, { kind: "steps" }>,
+  results: ReadonlyMap<string, ToolResult>,
+) => {
+  const seen = new Set<string>();
+
+  return block.calls
+    .filter((call) => isSearchTool(call.name))
+    .flatMap((call) => {
+      const result = results.get(call.callId);
+
+      return result === undefined || result.isError ? [] : sourcesOf(result.output);
+    })
+    .filter((source) => {
+      if (seen.has(source.url)) return false;
+      seen.add(source.url);
+
+      return true;
+    });
+};
+
+const monogram = (h: H, url: string) =>
+  h.span.class("source-mark").children(hostOf(url).slice(0, 1).toUpperCase());
+
+/** "· [G][M][W] 12 sources" beside the steps label, as Claude shows it. */
+const sourceStrip = (h: H, sources: ReadonlyArray<Source>) =>
+  sources.length === 0
+    ? null
+    : h.span
+        .class("source-strip")
+        .children(
+          h.span
+            .class("source-marks")
+            .children(sources.slice(0, 4).map((source) => monogram(h, source.url).key(source.url))),
+          `${sources.length} ${sources.length === 1 ? "source" : "sources"}`,
+        );
+
+const sourceLink = (h: H, source: Source) =>
+  h.a
+    .key(source.url)
+    .class("source")
+    .attr("href", source.url)
+    .attr("target", "_blank")
+    .attr("rel", "noreferrer")
+    .children(
+      monogram(h, source.url),
+      h.span.class("source-title").children(source.title),
+      h.span.class("source-host").children(hostOf(source.url)),
+    );
+
+const UrlInput = Schema.fromJsonString(Schema.Struct({ url: Schema.optional(Schema.String) }));
+
+const decodeUrlInput = Schema.decodeUnknownOption(UrlInput);
+
+/** A search step lists its sources; a fetch step links the page. No raw JSON. */
+const webStepView = (h: H, call: ToolCall, result: ToolResult | undefined) => {
+  const search = isSearchTool(call.name);
+  const sources = search && result !== undefined && !result.isError ? sourcesOf(result.output) : [];
+
+  const url = Option.match(decodeUrlInput(call.input), {
+    onNone: () => "",
+    onSome: (fields) => fields.url ?? "",
+  });
+
+  const status =
+    result === undefined
+      ? "running"
+      : result.isError || /^(Web search|Fetch) failed/.test(result.output)
+        ? "failed"
+        : search
+          ? `${sources.length} ${sources.length === 1 ? "result" : "results"}`
+          : "done";
+
+  return h.details
+    .key(call.id)
+    .class("step", "step-web", status === "failed" && "step-failed")
+    .children(
+      h.summary
+        .class("step-row")
+        .children(
+          h.span.class("step-verb").children(search ? "Searched" : "Fetched"),
+          h.span
+            .class("step-target", "step-target-web")
+            .children(
+              search ? targetOf(call.input) : url === "" ? targetOf(call.input) : hostOf(url),
+            ),
+          h.span.class("step-result").children(status),
+        ),
+      search
+        ? sources.length === 0
+          ? h.pre.class("code").children(result?.output ?? "")
+          : h.div.class("sources").children(sources.map((source) => sourceLink(h, source)))
+        : h.div
+            .class("sources")
+            .children(
+              url === "" ? null : sourceLink(h, { title: url, url }),
+              result === undefined
+                ? null
+                : h.pre.class("code").children(result.output.slice(0, 4000)),
+            ),
+    );
+};
+
+const stepsView = (
+  h: H,
+  block: Extract<Block, { kind: "steps" }>,
+  results: ReadonlyMap<string, ToolResult>,
+  live: boolean,
+) => {
+  const count = block.calls.length;
+
+  const label = [
+    live ? "Working" : `Worked for ${duration(block.to - block.from)}`,
+    count === 0 ? "Thinking" : `${count} ${count === 1 ? "step" : "steps"}`,
+  ].join(" · ");
+
+  return h.details
+    .key(block.id)
+    .class("steps")
+    .children(
+      h.summary
+        .class("steps-summary")
+        .children(
+          live ? spinner(h, 13) : null,
+          label,
+          sourceStrip(h, blockSources(block, results)),
+          icon(h, "forward", 12, 2.4),
+        ),
+      h.div.class("steps-list").children(
+        block.calls.map((call) => {
+          const result = results.get(call.callId);
+
+          if (isSearchTool(call.name) || isFetchTool(call.name))
+            return webStepView(h, call, result);
+
+          return h.details
+            .key(call.id)
+            .class("step", result?.isError === true && "step-failed")
+            .children(
+              h.summary
+                .class("step-row")
+                .children(
+                  h.span.class("step-verb").children(verbOf(call.name)),
+                  h.span.class("step-target").children(targetOf(call.input)),
+                  h.span.class("step-result").children(resultOf(result)),
+                ),
+              h.pre.class("code").children(call.input),
+              result === undefined
+                ? null
+                : isDiff(result.output)
+                  ? diffView(h, result.output)
+                  : h.pre.class("code").children(result.output),
+            );
+        }),
+      ),
+    );
+};
+
+const outcomeLabel: Record<WorkerReport["outcome"], string> = {
+  done: "Done",
+  blocked: "Blocked",
+  failed: "Failed",
+};
+
+const testsLabel = (report: WorkerReport) => {
+  if (report.testsPassed === null && report.testsFailed === null) return "Not run";
+
+  const failed = report.testsFailed ?? 0;
+
+  return failed > 0 ? `${failed} failed` : `${report.testsPassed ?? 0} passed`;
+};
+
+const reportCard = (
+  h: H,
+  projectId: string,
+  entry: Extract<Entry, { _tag: "Report" }>,
+  title: string,
+  now: number,
+) => {
+  const report = entry.report;
+
+  return h.div.class("report-card").children(
+    h.div.class("report-head").children(
+      icon(h, "report", 14, 2),
+      h.span.children("Report from"),
+      h.a
+        .class("report-thread")
+        .attr("href", AppRoute.Thread.href({ params: { projectId, threadId: entry.threadId } }))
+        .children(title),
+      h.span.class("spacer"),
+      h.span.children(`${ago(entry.at, now)} ago`),
+    ),
+    h.div.class("report-facts").children(
+      h.div
+        .class("fact")
+        .children(
+          h.span.class("fact-key").children("Outcome"),
+          h.span
+            .class("fact-value", report.outcome !== "done" && "danger")
+            .children(outcomeLabel[report.outcome]),
+        ),
+      h.div.class("fact").children(
+        h.span.class("fact-key").children("Pull request"),
+        report.prUrl === null
+          ? h.span.class("fact-value").children("None")
+          : h.a
+              .class("fact-value")
+              .attr("href", report.prUrl)
+              .attr("target", "_blank")
+              .attr("rel", "noreferrer")
+              .children(`#${prNumber(report.prUrl)}`),
+      ),
+      h.div
+        .class("fact")
+        .children(
+          h.span.class("fact-key").children("Tests"),
+          h.span.class("fact-value").children(testsLabel(report)),
+        ),
+    ),
+    h.p.class("report-summary").children(report.failureCause ?? report.summary.slice(0, 600)),
+  );
+};
+
+const workerCard = (
+  h: H,
+  projectId: string,
+  route: Routed,
+  thread: ThreadSummary | undefined,
+  credentials: ReadonlyArray<Credential>,
+) =>
+  h.a
+    .key(route.id)
+    .class("worker-card")
+    .attr("href", AppRoute.Thread.href({ params: { projectId, threadId: route.threadId } }))
+    .children(
+      icon(h, "arrowRight", 16),
+      h.span
+        .class("worker-card-text")
+        .children(
+          h.span.class("worker-card-title").children(thread?.title ?? route.title),
+          h.span
+            .class("worker-card-sub")
+            .children(
+              thread?.model == null
+                ? "New thread"
+                : `New thread · ${modelLabel(thread.model, credentials)}`,
+            ),
+        ),
+      h.span
+        .class("worker-card-state")
+        .children(thread === undefined ? "" : stateLabel[thread.state]),
+    );
+
+/** An artifact the thread saved: opens it in the panel beside the chat. */
+const artifactCard = (
+  h: H,
+  entry: Extract<Entry, { _tag: "Artifact" }>,
+  open: { readonly artifactId: string; readonly version: number } | null,
+) =>
+  h.button
+    .class(
+      "artifact-card",
+      open?.artifactId === entry.artifactId && open.version === entry.version && "selected",
+    )
+    .attr("type", "button")
+    .on(
+      "click",
+      ThreadPageMessage.OpenedArtifact({ artifactId: entry.artifactId, version: entry.version }),
+    )
+    .children(
+      h.span.class("artifact-card-tile").children(icon(h, "artifact", 18)),
+      h.span
+        .class("artifact-card-text")
+        .children(
+          h.span.class("artifact-card-title").children(entry.title),
+          h.span
+            .class("artifact-card-sub")
+            .children(entry.version === 1 ? "Artifact" : `Artifact · version ${entry.version}`),
+        ),
+      h.span.class("artifact-card-open").children("Open"),
+    );
+
+/* ---------- Header and rails ---------- */
+
+const header = (
+  h: H,
+  summary: ThreadSummary,
+  projectId: string,
+  projectName: string,
+  conversation: boolean,
+  tabs: Content | null,
+  edit: ThreadEdit,
+) => {
+  const worker = summary.kind === "worker";
+
+  if (conversation)
+    return h.header.class("thread-head").children(
+      h.a
+        .class("icon-button thread-back")
+        .attr("href", AppRoute.Home.href())
+        .attr("aria-label", "New chat")
+        .children(icon(h, "back", 18)),
+      h.div
+        .class("thread-title-block")
+        .children(
+          h.h1.class("thread-title").children(projectName),
+          h.span.class("thread-mobile-sub").children("Chat"),
+        ),
+      h.span.class("spacer"),
+      summary.state === "Working"
+        ? h.button
+            .class("button-quiet")
+            .on("click", ThreadPageMessage.ClickedStop())
+            .children("Stop")
+        : null,
+      threadTools(h, true),
+    );
+
+  return h.header.class("thread-head").children(
+    h.a
+      .class("icon-button thread-back")
+      .attr("href", AppRoute.Overview.href({ params: { projectId } }))
+      .attr("aria-label", "All threads")
+      .children(icon(h, "back", 18)),
+    worker
+      ? h.a
+          .class("crumb")
+          .attr("href", AppRoute.Project.href({ params: { projectId } }))
+          .children(projectName)
+      : null,
+    worker ? h.span.class("crumb-sep").children(icon(h, "forward", 12, 2)) : null,
+    h.div.class("thread-title-block").children(
+      worker && edit.renaming !== null
+        ? h.form
+            .class("thread-rename")
+            .on("submit", ThreadPageMessage.SubmittedTitle(), { preventDefault: true })
+            .children(
+              h.input
+                .class("input thread-rename-input")
+                .attr("aria-label", "Thread title")
+                .attr("maxlength", "200")
+                .attr("autofocus", "")
+                .value(edit.renaming)
+                .on("input", ({ value }) => ThreadPageMessage.ChangedTitle({ text: value }))
+                .on("keydown", ({ key }) =>
+                  key === "Escape" ? ThreadPageMessage.CancelledRename() : undefined,
+                ),
+            )
+        : h.h1.class("thread-title").children(
+            worker ? summary.title : projectName,
+            summary.starred === true
+              ? h.span
+                  .class("thread-star-mark")
+                  .attr("aria-label", "Starred")
+                  .children(icon(h, "star", 14))
+              : null,
+          ),
+      worker
+        ? statePill(h, summary.state)
+        : h.span
+            .class("thread-sub")
+            .children("Project chat · starts threads and reads their reports"),
+      h.span
+        .class("thread-mobile-sub")
+        .children(worker ? stateLabel[summary.state] : "Project chat"),
+    ),
+    h.span.class("spacer"),
+    summary.state === "Working"
+      ? h.button.class("button-quiet").on("click", ThreadPageMessage.ClickedStop()).children("Stop")
+      : null,
+    worker
+      ? h.button
+          .class("button-quiet")
+          .on("click", ThreadPageMessage.ClickedResolve({ resolved: summary.state !== "Resolved" }))
+          .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
+      : null,
+    threadTools(h, worker),
+    worker ? threadMenu(h, summary, edit) : null,
+    tabs,
+  );
+};
+
+/** What the header needs to rename, star or delete the thread. */
+type ThreadEdit = {
+  readonly menuOpen: boolean;
+  readonly renaming: string | null;
+  readonly confirmDelete: boolean;
+};
+
+/** The header's "more" menu on a worker thread: star, rename, delete. */
+const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
+  const starred = summary.starred === true;
+
+  return h.div.class("thread-menu-anchor").children(
+    h.button
+      .class("icon-button")
+      .attr("type", "button")
+      .attr("aria-label", "More thread actions")
+      .attr("aria-haspopup", "menu")
+      .attr("aria-expanded", edit.menuOpen ? "true" : "false")
+      .on("click", ThreadPageMessage.ToggledMenu({ id: THREAD_MENU }))
+      .children(icon(h, "more", 17)),
+    edit.menuOpen
+      ? h.div
+          .class("msg-menu thread-menu")
+          .attr("role", "menu")
+          .children(
+            edit.confirmDelete
+              ? [
+                  h.p
+                    .class("thread-menu-warn")
+                    .children("Delete this thread and its transcript? This cannot be undone."),
+                  h.button
+                    .class("msg-menu-item danger")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .on("click", ThreadPageMessage.ClickedDelete())
+                    .children(icon(h, "trash", 15), "Delete thread"),
+                ]
+              : [
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .on("click", ThreadPageMessage.ClickedStar({ starred: !starred }))
+                    .children(icon(h, "star", 15), starred ? "Unstar" : "Star"),
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .on("click", ThreadPageMessage.ClickedRename())
+                    .children(icon(h, "pen", 15), "Rename"),
+                  h.button
+                    .class("msg-menu-item danger")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .on("click", ThreadPageMessage.AskedDelete())
+                    .children(icon(h, "trash", 15), "Delete"),
+                ],
+          )
+      : null,
+  );
+};
+
+const THREAD_MENU = "thread";
+
+/** Fork (workers and chats) and Share (every thread) in the thread's header. */
+const threadTools = (h: H, forkable: boolean) => [
+  forkable
+    ? h.button
+        .class("icon-button")
+        .attr("type", "button")
+        .attr("aria-label", "Fork thread")
+        .attr("title", "Fork: a new thread with a copy of this one")
+        .on("click", ThreadPageMessage.ClickedFork({ upTo: null }))
+        .children(icon(h, "fork", 17))
+    : null,
+  h.button
+    .class("icon-button")
+    .attr("type", "button")
+    .attr("aria-label", "Share or export thread")
+    .attr("title", "Share a read-only link or export")
+    .on("click", ThreadPageMessage.ClickedShare())
+    .children(icon(h, "share", 17)),
+];
+
+/** Below a message: rewind to it (owner messages) or fork from it (agent replies). */
+const turnTools = (h: H, block: Block, confirming: string | null): Content | null => {
+  if (block.kind === "user") {
+    if (confirming === block.entry.id)
+      return h.div
+        .class("turn-confirm")
+        .attr("role", "group")
+        .attr("aria-label", "Rewind")
+        .children(
+          h.span.children(
+            "Remove this message and everything after it? Files and branches stay as they are.",
+          ),
+          h.div
+            .class("turn-confirm-actions")
+            .children(
+              h.button
+                .class("button-quiet")
+                .attr("type", "button")
+                .on("click", ThreadPageMessage.CancelledRewind())
+                .children("Cancel"),
+              h.button
+                .class("button button-primary turn-confirm-go")
+                .attr("type", "button")
+                .on("click", ThreadPageMessage.ClickedRewind())
+                .children("Rewind"),
+            ),
+        );
+
+    return h.div.class("turn-tools").children(
+      h.button
+        .class("turn-tool")
+        .attr("type", "button")
+        .attr("title", "Remove this message and later ones, then edit it")
+        .on("click", ThreadPageMessage.AskedRewind({ entryId: block.entry.id }))
+        .children(icon(h, "rewind", 14), "Rewind"),
+    );
+  }
+
+  if (block.kind === "agent")
+    return h.div.class("turn-tools").children(
+      h.button
+        .class("turn-tool")
+        .attr("type", "button")
+        .attr("title", "A new thread with the conversation up to here")
+        .on("click", ThreadPageMessage.ClickedFork({ upTo: block.entry.id }))
+        .children(icon(h, "fork", 14), "Fork from here"),
+    );
+
+  return null;
+};
+
+/** One export button: builds the file from the entries the page already shows. */
+const exportButton = (
+  h: H,
+  label: string,
+  title: string,
+  entries: ReadonlyArray<Entry>,
+  format: ExportDetail | "json",
+) => {
+  const exportedAt = Date.now();
+
+  return h.button
+    .class("button-quiet")
+    .attr("type", "button")
+    .on(
+      "click",
+      format === "json"
+        ? ThreadPageMessage.ClickedExport({
+            name: transcriptFileName(title, "json"),
+            text: transcriptJson({ title, exportedAt, entries }),
+            type: "application/json",
+          })
+        : ThreadPageMessage.ClickedExport({
+            name: transcriptFileName(title, "md"),
+            text: transcriptMarkdown({ title, exportedAt, entries, detail: format }),
+            type: "text/markdown",
+          }),
+    )
+    .children(icon(h, "download", 14), label);
+};
+
+/** The share dialog: make, copy, move or turn off the read-only link, or export the thread. */
+const shareSheet = (
+  h: H,
+  share: ThreadShare | null,
+  loading: boolean,
+  copied: boolean,
+  exported: { readonly title: string; readonly entries: ReadonlyArray<Entry> },
+) =>
+  h.div.class("sheet-layer").children(
+    h.button
+      .class("sheet-scrim")
+      .attr("aria-label", "Close")
+      .on("click", ThreadPageMessage.ClosedShare()),
+    h.div
+      .class("auth-sheet share-sheet")
+      .attr("role", "dialog")
+      .attr("aria-modal", "true")
+      .attr("aria-labelledby", "share-sheet-title")
+      .children(
+        h.span.class("sheet-grip").attr("aria-hidden", "true"),
+        h.h2.class("auth-sheet-title").attr("id", "share-sheet-title").children("Share or export"),
+        h.p
+          .class("auth-sheet-text")
+          .children(
+            "Anyone with the link can read the messages up to now, and the names of the tools used. Tool output, thinking and files stay private.",
+          ),
+        loading
+          ? h.p.class("muted").children("Loading")
+          : share === null
+            ? h.button
+                .class("button button-primary")
+                .attr("type", "button")
+                .on("click", ThreadPageMessage.ClickedMakeLink())
+                .children("Create link")
+            : h.div.class("share-link").children(
+                h.input
+                  .class("share-url")
+                  .attr("readonly", "readonly")
+                  .attr("aria-label", "Link")
+                  .value(shareUrl(share)),
+                h.button
+                  .class("button button-primary")
+                  .attr("type", "button")
+                  .on("click", ThreadPageMessage.ClickedCopyShare({ url: shareUrl(share) }))
+                  .children(copied ? "Copied" : "Copy link"),
+              ),
+        share === null || loading
+          ? null
+          : h.div
+              .class("share-meta")
+              .children(
+                h.span
+                  .class("muted")
+                  .children(
+                    ago(share.sharedAt, Date.now()) === "now"
+                      ? "Shows every message so far."
+                      : `Shows messages up to ${ago(share.sharedAt, Date.now())} ago.`,
+                  ),
+                h.span.class("spacer"),
+                h.button
+                  .class("button-quiet")
+                  .attr("type", "button")
+                  .on("click", ThreadPageMessage.ClickedMakeLink())
+                  .children("Update to now"),
+                h.button
+                  .class("button-quiet danger")
+                  .attr("type", "button")
+                  .on("click", ThreadPageMessage.ClickedUnshare())
+                  .children("Turn off link"),
+              ),
+        h.div
+          .class("share-export")
+          .attr("role", "group")
+          .attr("aria-label", "Export")
+          .children(
+            h.span.class("share-export-label").children("Export"),
+            exportButton(h, "Markdown", exported.title, exported.entries, "messages"),
+            exportButton(h, "Markdown with tools", exported.title, exported.entries, "full"),
+            exportButton(h, "JSON", exported.title, exported.entries, "json"),
+          ),
+      ),
+  );
+
+const waitingBanner = (h: H, summary: ThreadSummary, inPlace: boolean) =>
+  summary.state !== "WaitingOnYou" || summary.waitingReason === null
+    ? null
+    : h.div
+        .class("banner")
+        .attr("role", "status")
+        .children(
+          h.span.class("dot-signal"),
+          h.span.class("banner-text").children(summary.waitingReason),
+          summary.reauthUrl === null
+            ? null
+            : inPlace
+              ? h.button
+                  .class("button button-small")
+                  .on("click", ThreadPageMessage.ClickedSignIn())
+                  .children("Sign in again")
+              : h.a
+                  .class("button button-small")
+                  .attr("href", summary.reauthUrl)
+                  .children("Sign in again"),
+        );
+
+const factRow = (h: H, key: string, value: string) =>
+  h.div
+    .key(key)
+    .class("rail-fact")
+    .children(h.span.class("rail-fact-key").children(key), h.span.children(value));
+
+const prStatus: Record<ThreadSummary["state"], string> = {
+  WaitingOnYou: "Open",
+  ReadyForReview: "Open",
+  Working: "Open",
+  Landing: "Merging",
+  Idle: "Open",
+  Resolved: "Merged",
+};
+
+const checkGlyph: Record<PullRequestCheck["state"], "check" | "close" | "clock" | "forward"> = {
+  success: "check",
+  failure: "close",
+  pending: "clock",
+  neutral: "forward",
+};
+
+const checkNote = (check: PullRequestCheck) =>
+  check.state === "pending"
+    ? "Running"
+    : check.state === "failure"
+      ? "Failed"
+      : check.seconds === null
+        ? ""
+        : check.seconds < 60
+          ? `${check.seconds}s`
+          : `${Math.round(check.seconds / 60)}m`;
+
+const checkList = (h: H, checks: ReadonlyArray<PullRequestCheck>) =>
+  checks.length === 0
+    ? null
+    : h.ul.class("pr-checks").children(
+        checks.map((check) =>
+          h.li
+            .key(check.name)
+            .class("pr-check", `pr-check-${check.state}`)
+            .children(
+              icon(h, checkGlyph[check.state], 13, 2),
+              h.span.class("pr-check-name").children(check.name),
+              h.span.class("pr-check-note").children(checkNote(check)),
+            ),
+        ),
+      );
+
+/** Auto-fix switch: the thread fixes failing CI and answers review comments by itself. */
+const autoFixRow = (h: H, summary: ThreadSummary) => {
+  const on = summary.autoFix === true;
+
+  return h.div.class("pr-autofix").children(
+    h.div
+      .class("pr-autofix-text")
+      .children(
+        h.span.class("pr-autofix-label").children("Auto-fix"),
+        h.span.class("pr-autofix-hint").children(on ? "Fixes CI and review comments" : "Off"),
+      ),
+    h.button
+      .class("switch", on && "on")
+      .attr("type", "button")
+      .attr("role", "switch")
+      .attr("aria-checked", on ? "true" : "false")
+      .attr("aria-label", "Auto-fix")
+      .attr("title", "Fix failing CI and answer review comments on this pull request")
+      .on("click", ThreadPageMessage.ToggledAutoFix({ on: !on }))
+      .children(h.span.class("switch-knob")),
+  );
+};
+
+/** The pull request card: in the rail on wide screens, at the end of the transcript on narrow ones. */
+const prCard = (
+  h: H,
+  summary: ThreadSummary,
+  project: Project | null,
+  checks: ReadonlyArray<PullRequestCheck>,
+  inline: boolean,
+) => {
+  if (summary.prUrl === null) return null;
+
+  const base = project?.repositories[0]?.defaultBranch ?? "main";
+
+  return h.section
+    .class("pr-card", inline && "pr-card-inline")
+    .children(
+      h.div
+        .class("pr-card-head")
+        .children(
+          icon(h, "pullRequest", 14, 2),
+          h.span.children(`Pull request #${prNumber(summary.prUrl)}`),
+          h.span.class("spacer"),
+          h.span.children(prStatus[summary.state]),
+        ),
+      h.div.class("pr-card-title").children(summary.title),
+      h.div.class("pr-card-branch").children(`${summary.branch ?? "branch"} → ${base}`),
+      checkList(h, checks),
+      autoFixRow(h, summary),
+      h.div
+        .class("pr-card-actions")
+        .children(
+          summary.state === "ReadyForReview"
+            ? h.button
+                .class("button button-primary")
+                .attr("title", "Merge when GitHub allows")
+                .on("click", ThreadPageMessage.ClickedLand())
+                .children("Merge")
+            : null,
+          h.a
+            .class("button")
+            .attr("href", summary.prUrl)
+            .attr("target", "_blank")
+            .attr("rel", "noreferrer")
+            .children("View on GitHub"),
+        ),
+    );
+};
+
+const workerRail = (
+  h: H,
+  summary: ThreadSummary,
+  project: Project | null,
+  credentials: ReadonlyArray<Credential>,
+  checks: ReadonlyArray<PullRequestCheck>,
+  now: number,
+) => {
+  const credential =
+    summary.model === null
+      ? undefined
+      : credentials.find((item) => item.id === summary.model?.credentialId);
+
+  return h.aside
+    .class("rail")
+    .children(
+      prCard(h, summary, project, checks, false),
+      h.section
+        .class("rail-section")
+        .children(
+          h.h2.class("rail-label").children("Thread"),
+          factRow(h, "Started by", project?.name ?? "Project chat"),
+          factRow(
+            h,
+            "Model",
+            summary.model === null ? "Project default" : modelName(summary.model.model),
+          ),
+          factRow(
+            h,
+            "Credential",
+            credential === undefined ? "Project default" : providerName[credential.provider],
+          ),
+          factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
+          factRow(
+            h,
+            "Container",
+            summary.state === "Working" ? "Running" : "Asleep, resumes on reply",
+          ),
+          factRow(
+            h,
+            "Report",
+            summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
+          ),
+        ),
+    );
+};
+
+const contextRow = (h: H, href: string, key: string, value: string) =>
+  h.a
+    .key(key)
+    .class("rail-fact rail-link")
+    .attr("href", href)
+    .children(h.span.class("rail-fact-key").children(key), h.span.children(value));
+
+const orchestratorRail = (
+  h: H,
+  project: Project | null,
+  threads: ReadonlyArray<ThreadSummary>,
+  memory: number,
+  credentials: ReadonlyArray<Credential>,
+  tab: "threads" | "context",
+  picked: boolean,
+  now: number,
+) => {
+  const working = threads.filter(
+    (thread) =>
+      thread.kind === "worker" && (thread.state === "Working" || thread.state === "Landing"),
+  );
+
+  const settings =
+    project === null ? "" : AppRoute.ProjectSettings.href({ params: { projectId: project.id } });
+
+  const rules =
+    project === null
+      ? 0
+      : project.instructions.split("\n").filter((line) => line.trim() !== "").length;
+
+  const mcpWorking =
+    project === null ? 0 : project.mcp.filter((item) => item.status === "active").length;
+
+  if (tab === "context" && project !== null)
+    return h.aside
+      .class("rail rail-context", picked && "rail-picked")
+      .attr("aria-label", "Context")
+      .children(
+        ContextPanel(h, { key: `ctx-${project.id}`, props: { projectId: project.id, now } }),
+      );
+
+  return h.aside
+    .class("rail", picked && "rail-picked")
+    .attr("aria-label", "Threads")
+    .children(
+      h.section.class("rail-section").children(
+        h.h2.class("rail-label").children("Working now"),
+        working.length === 0
+          ? h.p.class("rail-empty").children("No worker is running.")
+          : working.map((thread) =>
+              h.a
+                .key(thread.id)
+                .class("rail-worker")
+                .attr(
+                  "href",
+                  AppRoute.Thread.href({
+                    params: { projectId: thread.projectId, threadId: thread.id },
+                  }),
+                )
+                .children(
+                  h.span.class("rail-worker-title").children(spinner(h, 13), thread.title),
+                  h.span.class("rail-progress").attr("aria-hidden", "true"),
+                  h.span
+                    .class("rail-worker-meta")
+                    .children(
+                      thread.model === null
+                        ? stateLabel[thread.state]
+                        : modelLabel(thread.model, credentials),
+                    ),
+                ),
+            ),
+      ),
+      project === null
+        ? null
+        : h.section
+            .class("rail-section")
+            .children(
+              h.h2.class("rail-label").children("Standing context"),
+              contextRow(h, settings, "Instructions", rules === 1 ? "1 rule" : `${rules} rules`),
+              contextRow(h, settings, "Memory", memory === 1 ? "1 file" : `${memory} files`),
+              contextRow(h, settings, "Repositories", String(project.repositories.length)),
+              contextRow(
+                h,
+                settings,
+                "Environment",
+                project.environmentId === null ? "None" : "Default",
+              ),
+              contextRow(
+                h,
+                settings,
+                "MCP",
+                project.mcp.length === 0
+                  ? "None"
+                  : `${mcpWorking} of ${project.mcp.length} working`,
+              ),
+            ),
+    );
+};
+
+/** Threads and Context: the project chat's side panels, as tabs at the top right. */
+const railTabs = (h: H, tab: "threads" | "context" | null) =>
+  h.div
+    .class("rail-tabs")
+    .attr("role", "tablist")
+    .attr("aria-label", "Side panel")
+    .children(
+      (["threads", "context"] as const).map((item) =>
+        h.button
+          .key(item)
+          .class("rail-tab", tab === item && "rail-tab-on")
+          .attr("role", "tab")
+          .attr("aria-selected", tab === item ? "true" : "false")
+          .on("click", ThreadPageMessage.PickedRailTab({ tab: item }))
+          .children(
+            icon(h, item === "threads" ? "orchestrator" : "book", 15),
+            item === "threads" ? "Threads" : "Context",
+          ),
+      ),
+    );
+
+/* ---------- Composer ---------- */
+
+const choiceValue = (choice: ModelChoice | null) =>
+  choice === null ? "" : `${choice.credentialId}|${choice.model}`;
+
+const approvalCard = (
+  h: H,
+  threadId: string,
+  entry: Extract<Entry, { _tag: "Approval" }>,
+  done: Extract<Entry, { _tag: "ApprovalDone" }>["decision"] | null,
+) =>
+  ApprovalCard(h, {
+    key: `appr-${entry.approvalId}`,
+    props: { threadId, approvalId: entry.approvalId, tool: entry.tool, input: entry.input, done },
+  });
+
+const tokenCount = (tokens: number) =>
+  tokens >= 1_000_000
+    ? `${(tokens / 1_000_000).toFixed(1)}M`
+    : tokens >= 1000
+      ? `${Math.round(tokens / 1000)}k`
+      : String(tokens);
+
+/** Share of the window above which the meter warns, as Claude Code does near auto-compact. */
+const CONTEXT_WARN = 0.8;
+
+/**
+ * How full the model's context is, after the last model call. A click puts
+ * `/compact` in the composer, to summarize the earlier turns.
+ */
+const contextMeter = (h: H, context: ContextUsage | undefined) => {
+  if (context === undefined) return null;
+
+  const window = context.windowTokens;
+  const share = window === null || window <= 0 ? null : Math.min(1, context.usedTokens / window);
+  const radius = 8;
+  const length = 2 * Math.PI * radius;
+
+  const title =
+    share === null
+      ? `${tokenCount(context.usedTokens)} tokens of context. Click to compact.`
+      : `${tokenCount(context.usedTokens)} of ${tokenCount(window ?? 0)} tokens of context used (${Math.round(share * 100)}%). Click to compact.`;
+
+  return h.button
+    .class("context-meter", share !== null && share >= CONTEXT_WARN && "warn")
+    .attr("type", "button")
+    .attr("aria-label", title)
+    .attr("title", title)
+    .on("click", ThreadPageMessage.ChangedDraft({ text: "/compact " }))
+    .children(
+      h.svg
+        .class("context-ring")
+        .attrs({
+          width: "16",
+          height: "16",
+          viewBox: "0 0 20 20",
+          fill: "none",
+          "stroke-width": "2.4",
+          "aria-hidden": "true",
+        })
+        .children(
+          h.circle.attrs({ cx: "10", cy: "10", r: String(radius), stroke: "var(--track)" }),
+          share === null
+            ? null
+            : h.circle.attrs({
+                cx: "10",
+                cy: "10",
+                r: String(radius),
+                stroke: "currentColor",
+                "stroke-linecap": "round",
+                "stroke-dasharray": `${(share * length).toFixed(2)} ${length.toFixed(2)}`,
+                transform: "rotate(-90 10 10)",
+              }),
+        ),
+      h.span
+        .class("context-meter-label")
+        .children(share === null ? tokenCount(context.usedTokens) : `${Math.round(share * 100)}%`),
+    );
+};
+
+const modelPicker = (
+  h: H,
+  summary: ThreadSummary,
+  project: Project | null,
+  credentials: ReadonlyArray<Credential>,
+  modelSettings: ModelSettings,
+) => {
+  const effective = summary.model ?? project?.model ?? null;
+
+  const options = credentials.flatMap((item) => {
+    const models = pickerModels(modelSettings, item.provider);
+
+    const withCurrent =
+      effective !== null && effective.credentialId === item.id && !models.includes(effective.model)
+        ? [effective.model, ...models]
+        : models;
+
+    return withCurrent.map((model) => ({
+      value: `${item.id}|${model}`,
+      model,
+      provider: item.provider,
+      label: item.label,
+    }));
+  });
+
+  return ModelMenu(h, {
+    key: `model-${summary.id}`,
+    props: {
+      options,
+      current: choiceValue(summary.model),
+      defaultLabel:
+        project?.model == null ? "Default" : `Default (${modelName(project.model.model)})`,
+      defaultModel: project?.model?.model ?? null,
+      note: "Applies to this thread. Change the list in Settings > Models.",
+      ariaLabel: "Model for this thread",
+    },
+    onEmit: { Picked: ({ value }) => ThreadPageMessage.PickedModel({ value }) },
+  });
+};
+
+/* ---------- Composer menus ---------- */
+
+const failed = (reason: string) => () => ThreadPageMessage.FailedSend({ reason });
+
+const done = () => ThreadPageMessage.FinishedAction();
+
+const fetchPrompt = (
+  threadId: string,
+  server: string,
+  name: string,
+  args: Readonly<Record<string, string>>,
+) =>
+  GetMcpPrompt.make({
+    threadId: ThreadId.make(threadId),
+    server,
+    name,
+    arguments: { ...args },
+  }).pipe(
+    Command.match({
+      onSuccess: (value) => ThreadPageMessage.GotPrompt({ text: value.text }),
+      onFailure: () =>
+        ThreadPageMessage.FailedPrompt({ reason: `Could not get the ${name} prompt.` }),
+    }),
+  );
+
+/** The / or @ menu over the composer. */
+const slashMenu = (h: H, rows: ReadonlyArray<MenuRow>, active: number) =>
+  h.div
+    .class("slash-menu")
+    .attr("role", "listbox")
+    .attr("aria-label", "Commands and resources")
+    .children(
+      rows.flatMap((row, index) => [
+        index === 0 || rows[index - 1]?.group !== row.group
+          ? h.div.key(`g-${row.group}-${index}`).class("slash-group").children(row.group)
+          : null,
+        h.button
+          .key(row.key)
+          .class("slash-row", index === active && "slash-row-on")
+          .attr("type", "button")
+          .attr("role", "option")
+          .attr("aria-selected", index === active ? "true" : "false")
+          .on("mousedown", ThreadPageMessage.PickedSlash({ item: row.item }), {
+            preventDefault: true,
+          })
+          .children(
+            h.span.class("slash-label").children(row.label),
+            h.span.class("slash-detail").children(row.detail),
+          ),
+      ]),
+    );
+
+const PromptForm = Schema.Struct({
+  server: Schema.String,
+  name: Schema.String,
+  arguments: Schema.Array(PromptArgument),
+  values: Schema.Record(Schema.String, Schema.String),
+  suggest: Schema.NullOr(
+    Schema.Struct({ name: Schema.String, values: Schema.Array(Schema.String) }),
+  ),
+  busy: Schema.Boolean,
+});
+
+type PromptForm = typeof PromptForm.Type;
+
+/** An MCP prompt's arguments, with the server's completions under the field being typed. */
+const promptForm = (h: H, form: PromptForm) =>
+  h.div.class("prompt-form").children(
+    h.div.class("prompt-form-head").children(
+      h.span.class("slash-label").children(`/${promptCommand(form.server, form.name)}`),
+      h.span.class("spacer"),
+      h.button
+        .class("icon-button")
+        .attr("type", "button")
+        .attr("aria-label", "Cancel")
+        .on("click", ThreadPageMessage.CancelledPrompt())
+        .children(icon(h, "close", 14, 2)),
+    ),
+    ...form.arguments.map((arg) =>
+      h.label
+        .key(arg.name)
+        .class("prompt-arg")
+        .children(
+          h.span.class("field-label").children(`${arg.name}${arg.required ? "" : " (optional)"}`),
+          h.input
+            .attr("type", "text")
+            .attr("placeholder", arg.description ?? "")
+            .value(form.values[arg.name] ?? "")
+            .on("input", ({ value }) =>
+              ThreadPageMessage.ChangedPromptArg({ name: arg.name, value }),
+            )
+            .on(
+              "keydown",
+              ({ key }) => (key === "Enter" ? ThreadPageMessage.SubmittedPrompt() : undefined),
+              { preventDefault: true },
+            ),
+          form.suggest !== null && form.suggest.name === arg.name && form.suggest.values.length > 0
+            ? h.div.class("prompt-suggestions").children(
+                form.suggest.values.slice(0, 8).map((value) =>
+                  h.button
+                    .key(value)
+                    .class("chip")
+                    .attr("type", "button")
+                    .on("click", ThreadPageMessage.ChangedPromptArg({ name: arg.name, value }))
+                    .children(value),
+                ),
+              )
+            : null,
+        ),
+    ),
+    h.div.class("button-row end").children(
+      h.button
+        .class("button button-primary")
+        .attr("type", "button")
+        .disabled(form.busy)
+        .on("click", ThreadPageMessage.SubmittedPrompt())
+        .children(form.busy ? "Getting prompt" : "Put in composer"),
+    ),
+  );
+
+/* ---------- Page ---------- */
+
+/** A worker's transcript, or a standalone chat's: replies, folded steps, reports and notes. */
+const transcript = (
+  h: H,
+  projectId: string,
+  currentThreadId: string,
+  view: ThreadView,
+  threads: ReadonlyArray<ThreadSummary>,
+  credentials: ReadonlyArray<Credential>,
+  open: { readonly artifactId: string; readonly version: number } | null,
+  /** Rewind and fork controls, or null where they do not apply (the project chat). */
+  tools: { readonly confirming: string | null } | null,
+): ReadonlyArray<TranscriptContent> => {
+  const now = Date.now();
+  const results = new Map<string, ToolResult>();
+
+  for (const entry of view.entries)
+    if (Entry.guards.ToolResult(entry)) results.set(entry.callId, entry);
+
+  const blocks = blocksOf(view.entries);
+  const working = view.summary?.state === "Working";
+
+  const titleOf = (threadId: string) => threads.find((thread) => thread.id === threadId)?.title;
+
+  return blocks.map((block, index) => {
+    const live = working && index === blocks.length - 1;
+
+    const body: TranscriptContent = (() => {
+      switch (block.kind) {
+        case "user":
+          return h.div
+            .class("msg-user-body")
+            .children(
+              messageAttachments(h, projectId, block.entry.attachments),
+              block.entry.text.trim() === ""
+                ? null
+                : h.div.class("bubble").children(block.entry.text),
+            );
+        case "agent":
+          return prose(h, block.entry.text);
+        case "steps":
+          return stepsView(h, block, results, live);
+        case "started":
+          return h.div.class("worker-cards").children(
+            block.routes.map((route) =>
+              workerCard(
+                h,
+                projectId,
+                route,
+                threads.find((thread) => thread.id === route.threadId),
+                credentials,
+              ),
+            ),
+          );
+        case "followed":
+          return h.div.class("routed").children(
+            icon(h, "arrowRight", 14, 2),
+            h.span.children("Sent to"),
+            h.a
+              .class("routed-link")
+              .attr(
+                "href",
+                AppRoute.Thread.href({ params: { projectId, threadId: block.entry.threadId } }),
+              )
+              .children(titleOf(block.entry.threadId) ?? block.entry.title),
+            h.span.children("as a follow-up"),
+          );
+        case "report":
+          return reportCard(
+            h,
+            projectId,
+            block.entry,
+            titleOf(block.entry.threadId) ?? "a worker",
+            now,
+          );
+        case "notice":
+          return h.div.class("notice").children(block.entry.text);
+        case "approval":
+          return approvalCard(h, currentThreadId, block.entry, block.done);
+        case "input":
+          return McpInputCard(h, {
+            key: `in-${block.entry.inputId}`,
+            props: {
+              threadId: currentThreadId,
+              inputId: block.entry.inputId,
+              server: block.entry.server,
+              tool: block.entry.tool,
+              requests: block.entry.requests,
+              done: block.done,
+            },
+          });
+        case "app":
+          return McpAppFrame(h, {
+            key: `app-${block.entry.appId}`,
+            props: {
+              threadId: currentThreadId,
+              appId: block.entry.appId,
+              server: block.entry.server,
+              tool: block.entry.tool,
+            },
+          });
+        case "artifact":
+          return artifactCard(h, block.entry, open);
+        case "message": {
+          const incoming = block.entry.direction === "in";
+
+          return h.div.class("thread-message", incoming ? "incoming" : "outgoing").children(
+            h.div.class("thread-message-head").children(
+              icon(h, incoming ? "back" : "arrowRight", 14, 2),
+              h.span.children(incoming ? "From" : "To"),
+              h.a
+                .class("routed-link")
+                .attr(
+                  "href",
+                  AppRoute.Thread.href({
+                    params: { projectId, threadId: block.entry.threadId },
+                  }),
+                )
+                .children(titleOf(block.entry.threadId) ?? block.entry.title),
+            ),
+            prose(h, block.entry.text),
+          );
+        }
+      }
+    })();
+
+    return h.div
+      .key(blockKey(block))
+      .class("block", `block-${block.kind}`)
+      .children(body, tools === null ? null : turnTools(h, block, tools.confirming));
+  });
+};
+
+/* ---------- Project chat: messages and the threads that hang under them ---------- */
+
+/** The live mark after a thread row: moving dots while it works, a check once it is done. */
+const threadStatus = (h: H, thread: ThreadSummary | undefined) => {
+  if (thread === undefined) return null;
+
+  switch (thread.state) {
+    case "Working":
+    case "Landing":
+      return h.span
+        .class("thread-dots")
+        .attr("role", "img")
+        .attr("aria-label", stateLabel[thread.state])
+        .children(h.span, h.span, h.span, h.span);
+    case "Resolved":
+    case "ReadyForReview":
+      return h.span
+        .class("thread-done")
+        .attr("title", stateLabel[thread.state])
+        .children(icon(h, "ready", 14, 1.8));
+    case "WaitingOnYou":
+      return h.span
+        .class("thread-waiting")
+        .attr("role", "img")
+        .attr("aria-label", stateLabel[thread.state]);
+    case "Idle":
+      return null;
+  }
+};
+
+const threadRow = (h: H, projectId: string, link: ThreadLink, thread: ThreadSummary | undefined) =>
+  h.a
+    .key(link.id)
+    .class("thread-row", thread?.state === "Working" && "thread-row-live")
+    .attr("href", AppRoute.Thread.href({ params: { projectId, threadId: link.threadId } }))
+    .children(
+      h.span.class("thread-curve").attr("aria-hidden", "true"),
+      icon(h, "thread", 15, 1.7),
+      h.span.class("thread-row-title").children(thread?.title ?? link.title),
+      threadStatus(h, thread),
+    );
+
+/** The small header over a thread's reply in the project chat: a curve, the mark and its title. */
+const threadHeader = (h: H, projectId: string, threadId: string, title: string) =>
+  h.a
+    .class("from-thread-head")
+    .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
+    .children(
+      h.span.class("thread-curve thread-curve-up").attr("aria-hidden", "true"),
+      icon(h, "thread", 14, 1.7),
+      h.span.children(title),
+    );
+
+/** Quick reactions. They stay on this device. */
+const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "🙏"] as const;
+
+const REACTIONS_KEY = "farstep.reactions";
+
+const Reactions = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.String)));
+
+export const loadReactions = (): Record<string, ReadonlyArray<string>> =>
+  Option.getOrElse(Schema.decodeUnknownOption(Reactions)(readReactions()), () => ({}));
+
+const readReactions = () => {
+  try {
+    return globalThis.localStorage.getItem(REACTIONS_KEY) ?? "{}";
+  } catch {
+    return "{}";
+  }
+};
+
+const SaveReactions = Command.make(
+  "farstep/SaveReactions",
+  { args: { reactions: Schema.Record(Schema.String, Schema.Array(Schema.String)) } },
+  ({ reactions }) =>
+    Effect.sync(() => globalThis.localStorage.setItem(REACTIONS_KEY, JSON.stringify(reactions))),
+);
+
+const CopyText = Command.make(
+  "farstep/CopyChatText",
+  { args: { text: Schema.String } },
+  ({ text }) =>
+    Effect.promise(() => globalThis.navigator.clipboard.writeText(text)).pipe(Effect.ignore),
+);
+
+const DownloadText = Command.make(
+  "farstep/DownloadThreadExport",
+  { args: { name: Schema.String, text: Schema.String, type: Schema.String } },
+  ({ name, text, type }) =>
+    HtmlFiles.download(new File([text], name, { type })).pipe(Effect.ignore),
+);
+
+const FocusComposer = Command.make("farstep/FocusComposer", { args: {} }, () =>
+  Effect.sync(() => {
+    const input = globalThis.document.querySelector<HTMLTextAreaElement>(".composer-input");
+
+    input?.focus();
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }),
+);
+
+const timeTitle = (at: number) =>
+  new Date(at).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+
+type ChatUi = {
+  readonly menu: string | null;
+  readonly copied: string | null;
+  readonly reactions: Readonly<Record<string, ReadonlyArray<string>>>;
+};
+
+/** Time, react, reply, copy and more: shown over a message on hover or focus. */
+const messageActions = (
+  h: H,
+  ui: ChatUi,
+  item: { readonly id: string; readonly at: number; readonly text: string },
+  thread: { readonly href: string } | null,
+  now: number,
+) => {
+  const when = ago(item.at, now);
+
+  const reactOpen = ui.menu === `react:${item.id}`;
+  const moreOpen = ui.menu === `more:${item.id}`;
+
+  return h.div.class("msg-actions", (reactOpen || moreOpen) && "msg-actions-open").children(
+    h.span
+      .class("msg-time")
+      .attr("title", timeTitle(item.at))
+      .children(when === "now" ? "now" : `${when} ago`),
+    h.button
+      .class("msg-action")
+      .attr("type", "button")
+      .attr("aria-label", "React")
+      .attr("aria-expanded", reactOpen ? "true" : "false")
+      .on("click", ThreadPageMessage.ToggledMenu({ id: `react:${item.id}` }))
+      .children(icon(h, "smile", 16)),
+    h.button
+      .class("msg-action")
+      .attr("type", "button")
+      .attr("aria-label", "Reply")
+      .on("click", ThreadPageMessage.ClickedReply({ text: item.text }))
+      .children(icon(h, "reply", 16)),
+    h.button
+      .class("msg-action")
+      .attr("type", "button")
+      .attr("aria-label", ui.copied === item.id ? "Copied" : "Copy")
+      .on("click", ThreadPageMessage.ClickedCopy({ id: item.id, text: item.text }))
+      .children(icon(h, ui.copied === item.id ? "check" : "copy", 16)),
+    h.button
+      .class("msg-action")
+      .attr("type", "button")
+      .attr("aria-label", "More")
+      .attr("aria-expanded", moreOpen ? "true" : "false")
+      .on("click", ThreadPageMessage.ToggledMenu({ id: `more:${item.id}` }))
+      .children(icon(h, "more", 16)),
+    reactOpen
+      ? h.div
+          .class("msg-menu msg-reactions")
+          .attr("role", "menu")
+          .children(
+            REACTIONS.map((emoji) =>
+              h.button
+                .key(emoji)
+                .class("msg-reaction-pick")
+                .attr("type", "button")
+                .attr("role", "menuitem")
+                .on("click", ThreadPageMessage.PickedReaction({ entryId: item.id, emoji }))
+                .children(emoji),
+            ),
+          )
+      : null,
+    moreOpen
+      ? h.div
+          .class("msg-menu")
+          .attr("role", "menu")
+          .children(
+            h.button
+              .class("msg-menu-item")
+              .attr("type", "button")
+              .attr("role", "menuitem")
+              .on("click", ThreadPageMessage.ClickedCopyLink({ id: item.id }))
+              .children(icon(h, "link", 15), "Copy link"),
+            thread === null
+              ? null
+              : h.a
+                  .class("msg-menu-item")
+                  .attr("role", "menuitem")
+                  .attr("href", thread.href)
+                  .children(icon(h, "thread", 15), "Open thread"),
+          )
+      : null,
+  );
+};
+
+const reactionChips = (h: H, id: string, reactions: ReadonlyArray<string> | undefined) =>
+  reactions === undefined || reactions.length === 0
+    ? null
+    : h.div.class("msg-reacted").children(
+        reactions.map((emoji) =>
+          h.button
+            .key(emoji)
+            .class("msg-reacted-chip")
+            .attr("type", "button")
+            .attr("aria-label", `Remove ${emoji}`)
+            .on("click", ThreadPageMessage.PickedReaction({ entryId: id, emoji }))
+            .children(emoji),
+        ),
+      );
+
+const reportMeta = (h: H, report: WorkerReport) => {
+  const parts: Array<Content> = [];
+
+  if (report.outcome !== "done")
+    parts.push(h.span.key("outcome").class("danger").children(outcomeLabel[report.outcome]));
+
+  if (report.prUrl !== null)
+    parts.push(
+      h.a
+        .key("pr")
+        .attr("href", report.prUrl)
+        .attr("target", "_blank")
+        .attr("rel", "noreferrer")
+        .children(`PR #${prNumber(report.prUrl)}`),
+    );
+
+  if (report.testsPassed !== null || report.testsFailed !== null)
+    parts.push(h.span.key("tests").children(`Tests ${testsLabel(report).toLowerCase()}`));
+
+  return parts.length === 0 ? null : h.div.class("from-thread-meta").children(parts);
+};
+
+const chatTranscript = (
+  h: H,
+  projectId: string,
+  currentThreadId: string,
+  entries: ReadonlyArray<Entry>,
+  threads: ReadonlyArray<ThreadSummary>,
+  ui: ChatUi,
+  open: { readonly artifactId: string; readonly version: number } | null,
+): ReadonlyArray<TranscriptContent> => {
+  const now = Date.now();
+
+  const byId = new Map<string, ThreadSummary>(threads.map((thread) => [thread.id, thread]));
+
+  const threadHref = (threadId: string) =>
+    AppRoute.Thread.href({ params: { projectId, threadId } });
+
+  return chatItemsOf(entries).map((item) => {
+    switch (item.kind) {
+      case "user":
+        return h.div
+          .key(item.id)
+          .attr("id", `m-${item.id}`)
+          .class("msg msg-user")
+          .children(
+            messageActions(h, ui, item, null, now),
+            messageAttachments(h, projectId, item.attachments),
+            item.text.trim() === "" ? null : h.div.class("bubble").children(item.text),
+            reactionChips(h, item.id, ui.reactions[item.id]),
+          );
+      case "agent":
+        return h.div
+          .key(item.id)
+          .attr("id", `m-${item.id}`)
+          .class("msg msg-agent")
+          .children(
+            messageActions(h, ui, item, null, now),
+            prose(h, item.text),
+            reactionChips(h, item.id, ui.reactions[item.id]),
+            item.threads.length === 0
+              ? null
+              : h.div
+                  .class("thread-rows")
+                  .children(
+                    item.threads.map((link) =>
+                      threadRow(h, projectId, link, byId.get(link.threadId)),
+                    ),
+                  ),
+          );
+      case "from-thread":
+        return h.div
+          .key(item.id)
+          .attr("id", `m-${item.id}`)
+          .class("msg msg-agent msg-from-thread")
+          .children(
+            messageActions(h, ui, item, { href: threadHref(item.threadId) }, now),
+            threadHeader(
+              h,
+              projectId,
+              item.threadId,
+              byId.get(item.threadId)?.title ?? (item.title || "A thread"),
+            ),
+            prose(h, item.text),
+            item.report === null ? null : reportMeta(h, item.report),
+            reactionChips(h, item.id, ui.reactions[item.id]),
+          );
+      case "threads":
+        return h.div
+          .key(item.id)
+          .class("thread-rows thread-rows-alone")
+          .children(
+            item.threads.map((link) => threadRow(h, projectId, link, byId.get(link.threadId))),
+          );
+      case "artifact":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(artifactCard(h, item.entry, open));
+      case "notice":
+        return h.div.key(item.id).class("notice").children(item.text);
+      case "approval":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(approvalCard(h, currentThreadId, item.entry, item.done));
+      case "input":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(
+            McpInputCard(h, {
+              key: `in-${item.entry.inputId}`,
+              props: {
+                threadId: currentThreadId,
+                inputId: item.entry.inputId,
+                server: item.entry.server,
+                tool: item.entry.tool,
+                requests: item.entry.requests,
+                done: item.done,
+              },
+            }),
+          );
+      case "app":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(
+            McpAppFrame(h, {
+              key: `app-${item.entry.appId}`,
+              props: {
+                threadId: currentThreadId,
+                appId: item.entry.appId,
+                server: item.entry.server,
+                tool: item.entry.tool,
+              },
+            }),
+          );
+    }
+  });
+};
+
+export const ThreadPageNoDeps = Html.component({
+  name: "ThreadPage",
+  props: Schema.Struct({
+    projectId: Schema.String,
+    threadId: ThreadId,
+    /** A new chat's first message, shown until the transcript has it. */
+    pending: Schema.optional(Schema.NullOr(PendingMessage)),
+  }),
+  model: Schema.Struct({
+    draft: Schema.String,
+    notice: Schema.NullOr(Schema.String),
+    /** Files added to the composer, sent with the next message. */
+    files: Schema.Array(StagedFile),
+    /** A file drag is over the composer. */
+    dragging: Schema.Boolean,
+    /** The open sign-in sheet's attempt number, or null when closed. */
+    signIn: Schema.NullOr(Schema.Number),
+    /** The open side panel; null when the person closed it with its tab. */
+    railTab: Schema.NullOr(Schema.Literals(["threads", "context"])),
+    /** True once the person picked a tab: narrow screens then show the panel over the chat. */
+    railPicked: Schema.Boolean,
+    /** The open message menu, as `react:<entry id>` or `more:<entry id>`. */
+    menu: Schema.NullOr(Schema.String),
+    copied: Schema.NullOr(Schema.String),
+    reactions: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+    /** The artifact open in the panel beside the chat, or null. */
+    artifact: Schema.NullOr(Schema.Struct({ artifactId: Schema.String, version: Schema.Number })),
+    /** The share dialog is open. */
+    share: Schema.Boolean,
+    /** The owner message a rewind waits to be confirmed on. */
+    rewind: Schema.NullOr(Schema.String),
+    /** The highlighted row of the / or @ menu; Escape closes it until the draft changes. */
+    slashIndex: Schema.Number,
+    slashClosed: Schema.Boolean,
+    /** An MCP prompt whose arguments are being filled in above the composer. */
+    prompt: Schema.NullOr(PromptForm),
+    /** The title being typed while renaming, or null. */
+    renaming: Schema.NullOr(Schema.String),
+    /** The thread menu asks to confirm a delete. */
+    confirmDelete: Schema.Boolean,
+  }),
+  message: ThreadPageMessage,
+  queries: {
+    feed: { query: ThreadFeed, args: ({ props }) => ({ threadId: props.threadId }) },
+    project: {
+      query: GetProject,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+    threads: {
+      query: ListThreads,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+    credentials: { query: ListCredentials, args: () => ({}) },
+    modelSettings: { query: GetModelSettings, args: () => ({}) },
+    checks: {
+      query: ListPullRequestChecks,
+      args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+    },
+    memory: {
+      query: ListMemory,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+    shareLink: {
+      query: GetThreadShare,
+      args: ({ props, model }) => (model.share ? { threadId: props.threadId } : undefined),
+    },
+    catalog: {
+      query: ListMcpCatalog,
+      args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+    },
+    customizations: {
+      query: ListCustomizations,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+  },
+}).make({
+  init: () => ({
+    draft: "",
+    notice: null,
+    files: [],
+    dragging: false,
+    signIn: null,
+    railTab: "threads" as const,
+    railPicked: false,
+    menu: null,
+    copied: null,
+    reactions: loadReactions(),
+    artifact: null,
+    share: false,
+    rewind: null,
+    slashIndex: 0,
+    slashClosed: false,
+    prompt: null,
+    renaming: null,
+    confirmDelete: false,
+  }),
+  update: {
+    ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
+    ClickedDictate: ($) =>
+      $.evolve({ notice: null }).run(
+        Dictate.make({}).pipe(Command.map((result) => ThreadPageMessage.Dictated(result))),
+      ),
+    Dictated: ($, { text, error }) =>
+      $.evolve({
+        draft: (draft) =>
+          text === "" ? draft : draft.trim() === "" ? text : `${draft.trimEnd()} ${text}`,
+        notice: error,
+      }),
+    MovedSlash: ($, { delta }) => $.evolve({ slashIndex: (index) => Math.max(0, index + delta) }),
+    ClosedSlash: ($) => $.evolve({ slashClosed: true }),
+    PickedSlash: ($, { item }) =>
+      SlashItem.match(item, {
+        Insert: ({ text }) =>
+          $.evolve({ draft: replaceToken($.model.draft, text), slashIndex: 0 }).run(
+            FocusComposer.make({}).pipe(Command.asNoop),
+          ),
+        Builtin: ({ name }) => {
+          const cleared = $.evolve({ draft: "", slashIndex: 0 });
+
+          switch (name) {
+            case "context":
+              return $.evolve({ draft: "", railTab: "context" as const, railPicked: true });
+            case "stop":
+              return cleared.run(
+                StopThread.make({ threadId: $.props.threadId }).pipe(
+                  Command.match({ onSuccess: done, onFailure: failed("Could not stop") }),
+                ),
+              );
+            case "resolve":
+              return cleared.run(
+                ResolveThread.make({ threadId: $.props.threadId, resolved: true }).pipe(
+                  Command.match({
+                    onSuccess: done,
+                    onFailure: failed("Could not update the thread"),
+                  }),
+                ),
+              );
+            case "land":
+              return cleared.run(
+                LandThread.make({ threadId: $.props.threadId }).pipe(
+                  Command.match({
+                    onSuccess: done,
+                    onFailure: failed("Could not merge the pull request"),
+                  }),
+                ),
+              );
+          }
+        },
+        Prompt: (prompt) => {
+          const form = {
+            server: prompt.server,
+            name: prompt.name,
+            arguments: prompt.arguments,
+            values: {},
+            suggest: null,
+            busy: prompt.arguments.length === 0,
+          };
+
+          const opened = $.evolve({ draft: "", slashIndex: 0, prompt: form, notice: null });
+
+          return prompt.arguments.length === 0
+            ? opened.run(fetchPrompt($.props.threadId, prompt.server, prompt.name, {}))
+            : opened;
+        },
+      }),
+    ChangedPromptArg: ($, { name, value }) => {
+      const form = $.model.prompt;
+
+      if (form === null) return $.model;
+
+      const values = { ...form.values, [name]: value };
+
+      return $.evolve({ prompt: { ...form, values } }).run(
+        CompleteMcpArgument.make({
+          threadId: $.props.threadId,
+          server: form.server,
+          ref: { kind: "prompt", name: form.name },
+          argument: name,
+          value,
+          context: values,
+        }).pipe(
+          Command.match({
+            onSuccess: (suggestions) =>
+              ThreadPageMessage.GotSuggestions({ name, values: suggestions }),
+            onFailure: () => ThreadPageMessage.GotSuggestions({ name, values: [] }),
+          }),
+        ),
+      );
+    },
+    GotSuggestions: ($, { name, values }) =>
+      $.model.prompt === null
+        ? $.model
+        : $.evolve({ prompt: { ...$.model.prompt, suggest: { name, values } } }),
+    SubmittedPrompt: ($) => {
+      const form = $.model.prompt;
+
+      if (form === null || form.busy) return $.model;
+
+      const missing = form.arguments.find(
+        (arg) => arg.required && (form.values[arg.name] ?? "").trim() === "",
+      );
+
+      if (missing !== undefined) return $.evolve({ notice: `Fill in ${missing.name}.` });
+
+      return $.evolve({ prompt: { ...form, busy: true, suggest: null }, notice: null }).run(
+        fetchPrompt($.props.threadId, form.server, form.name, form.values),
+      );
+    },
+    GotPrompt: ($, { text }) =>
+      $.evolve({ prompt: null, draft: text }).run(FocusComposer.make({}).pipe(Command.asNoop)),
+    FailedPrompt: ($, { reason }) =>
+      $.evolve({
+        prompt: $.model.prompt === null ? null : { ...$.model.prompt, busy: false },
+        notice: reason,
+      }),
+    CancelledPrompt: ($) => $.evolve({ prompt: null, notice: null }),
+    PickedRailTab: ($, { tab }) =>
+      $.evolve({ railTab: $.model.railTab === tab ? null : tab, railPicked: true }),
+    ToggledMenu: ($, { id }) =>
+      $.evolve({ menu: $.model.menu === id ? null : id, confirmDelete: false }),
+    ClosedMenu: ($) => $.evolve({ menu: null, confirmDelete: false }),
+    ClickedStar: ($, { starred }) =>
+      $.evolve({ menu: null }).run(
+        StarThread.make({ threadId: $.props.threadId, starred }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not star the thread." }),
+          }),
+        ),
+      ),
+    ClickedRename: ($) =>
+      $.evolve({
+        menu: null,
+        renaming: AsyncResult.match($.queries.feed, {
+          onInitial: () => "",
+          onFailure: () => "",
+          onSuccess: ({ value }) => value.summary?.title ?? "",
+        }),
+      }),
+    ChangedTitle: ($, { text }) => $.evolve({ renaming: text }),
+    CancelledRename: ($) => $.evolve({ renaming: null }),
+    SubmittedTitle: ($) => {
+      const title = ($.model.renaming ?? "").trim();
+
+      return title === ""
+        ? $.evolve({ renaming: null })
+        : $.evolve({ renaming: null }).run(
+            RenameThread.make({ threadId: $.props.threadId, title }).pipe(
+              Command.match({
+                onSuccess: () => ThreadPageMessage.FinishedAction(),
+                onFailure: () =>
+                  ThreadPageMessage.Failed({ reason: "Could not rename the thread." }),
+              }),
+            ),
+          );
+    },
+    AskedDelete: ($) => $.evolve({ confirmDelete: true }),
+    ClickedDelete: ($) =>
+      $.evolve({ menu: null, confirmDelete: false }).run(
+        DeleteThread.make({ threadId: $.props.threadId }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.Deleted(),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not delete the thread." }),
+          }),
+        ),
+      ),
+    Deleted: ($) =>
+      $.run(
+        Navigation.Project.push({ params: { projectId: $.props.projectId } }).pipe(
+          Command.map(() => ThreadPageMessage.FinishedAction()),
+        ),
+      ),
+    PickedReaction: ($, { entryId, emoji }) => {
+      const current = $.model.reactions[entryId] ?? [];
+
+      const next = current.includes(emoji)
+        ? current.filter((item) => item !== emoji)
+        : [...current, emoji];
+
+      const { [entryId]: _dropped, ...rest } = $.model.reactions;
+
+      const reactions = next.length === 0 ? rest : { ...rest, [entryId]: next };
+
+      return $.evolve({ reactions, menu: null }).run(
+        SaveReactions.make({ reactions }).pipe(Command.asNoop),
+      );
+    },
+    ClickedReply: ($, { text }) =>
+      $.evolve({ draft: quoteOf(text, $.model.draft), menu: null }).run(
+        FocusComposer.make({}).pipe(Command.asNoop),
+      ),
+    ClickedCopy: ($, { id, text }) =>
+      $.evolve({ copied: id, menu: null }).run(CopyText.make({ text }).pipe(Command.asNoop)),
+    ClickedCopyLink: ($, { id }) =>
+      $.evolve({ copied: id, menu: null }).run(
+        CopyText.make({
+          text: `${globalThis.location.origin}${globalThis.location.pathname}#m-${id}`,
+        }).pipe(Command.asNoop),
+      ),
+    SubmittedDraft: ($) => {
+      const files = $.model.files;
+
+      return $.model.draft.trim() === "" && files.length === 0
+        ? $.model
+        : $.evolve({ draft: "", notice: null, files: [] }).run(
+            SendWithFiles.make({
+              projectId: $.props.projectId,
+              threadId: $.props.threadId,
+              text: $.model.draft,
+              files,
+            }).pipe(
+              Command.map((result) =>
+                result.ok
+                  ? ThreadPageMessage.SucceededSend()
+                  : ThreadPageMessage.FailedSendFiles({
+                      reason: result.error ?? "Send failed",
+                      files,
+                    }),
+              ),
+            ),
+          );
+    },
+    SucceededSend: ($) => $.model,
+    FailedSend: ($, { reason }) => $.evolve({ notice: `Not sent: ${reason}` }),
+    FailedSendFiles: ($, { reason, files }) =>
+      $.evolve({ notice: `Not sent: ${reason}`, files: (current) => [...files, ...current] }),
+    AddedFiles: ($, { files }) =>
+      files.length === 0
+        ? $.evolve({ dragging: false })
+        : $.evolve({ dragging: false }).run(
+            StageFiles.make({ files, already: $.model.files.length }).pipe(
+              Command.map((result) => ThreadPageMessage.StagedFiles(result)),
+            ),
+          ),
+    StagedFiles: ($, { files, error }) =>
+      $.evolve({ files: (current) => [...current, ...files], notice: error }),
+    RemovedFile: ($, { file }) =>
+      $.evolve({ files: (current) => current.filter((item) => item.id !== file.id) }).run(
+        UnstageFile.make({ file }).pipe(Command.asNoop),
+      ),
+    DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+    ClickedStop: ($) =>
+      $.run(
+        StopThread.make({ threadId: $.props.threadId }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not stop" }),
+          }),
+        ),
+      ),
+    ClickedResolve: ($, { resolved }) =>
+      $.run(
+        ResolveThread.make({ threadId: $.props.threadId, resolved }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () =>
+              ThreadPageMessage.FailedSend({ reason: "Could not update the thread" }),
+          }),
+        ),
+      ),
+    ClickedLand: ($) =>
+      $.run(
+        LandThread.make({ threadId: $.props.threadId }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () =>
+              ThreadPageMessage.FailedSend({ reason: "Could not merge the pull request" }),
+          }),
+        ),
+      ),
+    ToggledAutoFix: ($, { on }) =>
+      $.run(
+        SetAutoFix.make({ threadId: $.props.threadId, on }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not change auto-fix" }),
+          }),
+        ),
+      ),
+    PickedModel: ($, { value }) => {
+      const [credentialId = "", model = ""] = value.split("|");
+
+      return $.run(
+        SetThreadModel.make({
+          threadId: $.props.threadId,
+          model: value === "" ? null : { credentialId: CredentialId.make(credentialId), model },
+        }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not change the model" }),
+          }),
+        ),
+      );
+    },
+    FinishedAction: ($) => $.model,
+    Failed: ($, { reason }) => $.evolve({ notice: reason }),
+    ClickedShare: ($) => $.evolve({ share: true, copied: null }),
+    ClosedShare: ($) => $.evolve({ share: false }),
+    ClickedMakeLink: ($) =>
+      $.run(
+        ShareThread.make({ threadId: $.props.threadId }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not make the link." }),
+          }),
+        ),
+      ),
+    ClickedUnshare: ($) =>
+      $.run(
+        UnshareThread.make({ threadId: $.props.threadId }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not turn off the link." }),
+          }),
+        ),
+      ),
+    ClickedExport: ($, file) => $.run(DownloadText.make(file).pipe(Command.asNoop)),
+    ClickedCopyShare: ($, { url }) =>
+      $.evolve({ copied: "share" }).run(CopyText.make({ text: url }).pipe(Command.asNoop)),
+    ClickedFork: ($, { upTo }) =>
+      $.evolve({ notice: null }).run(
+        ForkThread.make({ threadId: $.props.threadId, upTo }).pipe(
+          Command.match({
+            onSuccess: (fork) =>
+              ThreadPageMessage.Forked({
+                projectId: fork.projectId,
+                threadId: fork.threadId,
+                chat: fork.projectId !== $.props.projectId,
+              }),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not fork the thread." }),
+          }),
+        ),
+      ),
+    Forked: ($, { projectId, threadId, chat }) =>
+      $.run(
+        (chat
+          ? Navigation.Chat.push({ params: { projectId } })
+          : Navigation.Thread.push({ params: { projectId, threadId } })
+        ).pipe(Command.map(() => ThreadPageMessage.FinishedAction())),
+      ),
+    AskedRewind: ($, { entryId }) => $.evolve({ rewind: entryId }),
+    CancelledRewind: ($) => $.evolve({ rewind: null }),
+    ClickedRewind: ($) =>
+      $.model.rewind === null
+        ? $.model
+        : $.evolve({ rewind: null, notice: null }).run(
+            RewindThread.make({ threadId: $.props.threadId, entryId: $.model.rewind }).pipe(
+              Command.match({
+                onSuccess: ({ text }) => ThreadPageMessage.Rewound({ text }),
+                onFailure: () =>
+                  ThreadPageMessage.Failed({ reason: "Could not rewind the thread." }),
+              }),
+            ),
+          ),
+    Rewound: ($, { text }) =>
+      $.evolve({ draft: text }).run(FocusComposer.make({}).pipe(Command.asNoop)),
+    ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
+    ClosedSignIn: ($) => $.evolve({ signIn: null }),
+    OpenedArtifact: ($, { artifactId, version }) => $.evolve({ artifact: { artifactId, version } }),
+    ClosedArtifact: ($) => $.evolve({ artifact: null }),
+    SignedIn: ($) =>
+      $.evolve({ signIn: null }).run(
+        ResumeThread.make({ threadId: $.props.threadId }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () =>
+              ThreadPageMessage.FailedSend({ reason: "Could not resume the thread" }),
+          }),
+        ),
+      ),
+  },
+  view: (h, model) => {
+    const project = AsyncResult.getOrElse(h.queries.project, () => null);
+
+    const threads = AsyncResult.getOrElse(
+      h.queries.threads,
+      (): ReadonlyArray<ThreadSummary> => [],
+    );
+
+    const credentials = AsyncResult.getOrElse(
+      h.queries.credentials,
+      (): ReadonlyArray<Credential> => [],
+    );
+
+    const modelSettings = AsyncResult.getOrElse(
+      h.queries.modelSettings,
+      () => EMPTY_MODEL_SETTINGS,
+    );
+
+    const memory = AsyncResult.getOrElse(h.queries.memory, (): ReadonlyArray<MemoryFile> => []);
+
+    return AsyncResult.match(h.queries.feed, {
+      onInitial: () =>
+        h.props.pending === undefined || h.props.pending === null
+          ? h.div.class("page-loading").children("Loading thread")
+          : pendingThread(h, h.props.pending, null),
+      onFailure: () => h.div.class("page-loading").children("This thread could not be loaded."),
+      onSuccess: ({ value, waiting }) => {
+        const pending =
+          value.entries.length === 0 && h.props.pending !== undefined ? h.props.pending : null;
+
+        const summary = value.summary;
+        const starting = h.props.pending ?? null;
+
+        // A new chat's page is a conversation, titled from its message, before its project loads.
+        const conversation = project === null ? starting !== null : project.kind === "conversation";
+
+        const orchestrator = summary?.kind === "orchestrator" && !conversation;
+
+        const projectName =
+          project?.name ?? (starting === null ? "Project" : chatTitle(starting.text));
+
+        const now = Date.now();
+        const effective = summary?.model ?? project?.model ?? null;
+
+        const credential =
+          effective === null
+            ? undefined
+            : credentials.find((item) => item.id === effective.credentialId);
+
+        const rows = model.slashClosed
+          ? []
+          : rowsOf(
+              model.draft,
+              AsyncResult.getOrElse(h.queries.catalog, () => []),
+              AsyncResult.match(h.queries.customizations, {
+                onInitial: () => [],
+                onFailure: () => [],
+                onSuccess: ({ value: found }) => found.items,
+              }),
+              summary?.kind === "worker" && !conversation,
+            );
+
+        const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
+
+        return h.section.class("thread").children(
+          summary === null
+            ? null
+            : header(
+                h,
+                summary,
+                h.props.projectId,
+                projectName,
+                conversation,
+                orchestrator ? railTabs(h, model.railTab) : null,
+                {
+                  menuOpen: model.menu === THREAD_MENU,
+                  renaming: model.renaming,
+                  confirmDelete: model.confirmDelete,
+                },
+              ),
+          h.div.class("thread-body", model.artifact !== null && "thread-body-artifact").children(
+            h.div.class("thread-main").children(
+              h.div.class("thread-scroll").children(
+                h.div.class("transcript", orchestrator && "transcript-chat").children(
+                  waiting ? h.div.class("banner banner-quiet").children("Reconnecting") : null,
+                  summary === null ? null : waitingBanner(h, summary, credential !== undefined),
+                  pending === null ? null : pendingBlock(h, pending),
+                  pending === null || summary?.state === "Working" ? null : workingLine(h),
+                  value.entries.length === 0 && pending === null
+                    ? h.div
+                        .class("thread-empty")
+                        .children(
+                          h.h2
+                            .class("thread-empty-title")
+                            .children(orchestrator ? "What should we work on?" : "No messages yet"),
+                          h.p.children(
+                            orchestrator
+                              ? "Describe a task. The project starts a thread for it, or answers from its own context."
+                              : "Write to this worker directly.",
+                          ),
+                        )
+                    : null,
+                  ...(orchestrator
+                    ? chatTranscript(
+                        h,
+                        h.props.projectId,
+                        h.props.threadId,
+                        value.entries,
+                        threads,
+                        model,
+                        model.artifact,
+                      )
+                    : transcript(
+                        h,
+                        h.props.projectId,
+                        h.props.threadId,
+                        value,
+                        threads,
+                        credentials,
+                        model.artifact,
+                        { confirming: model.rewind },
+                      )),
+                  summary?.state === "Working" &&
+                    (orchestrator || !isToolCall(value.entries.at(-1)))
+                    ? h.div
+                        .class("block")
+                        .attr("aria-live", "polite")
+                        .children(h.div.class("working-line").children(spinner(h, 13), "Working"))
+                    : null,
+                  summary === null || orchestrator || conversation
+                    ? null
+                    : prCard(
+                        h,
+                        summary,
+                        project,
+                        AsyncResult.getOrElse(h.queries.checks, () => []),
+                        true,
+                      ),
+                ),
+              ),
+              h.form
+                .class("composer-dock")
+                .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
+                .children(
+                  h.div
+                    .class("composer", model.dragging && "composer-over")
+                    .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+                    .on("dragenter", ThreadPageMessage.DraggedOver({ over: true }))
+                    .on("dragleave", ThreadPageMessage.DraggedOver({ over: false }))
+                    .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }))
+                    .children(
+                      model.prompt === null ? null : promptForm(h, model.prompt),
+                      rows.length === 0 ? null : slashMenu(h, rows, active),
+                      stagedFiles(h, model.files, (file) =>
+                        ThreadPageMessage.RemovedFile({ file }),
+                      ),
+                      h.textarea
+                        .class("composer-input")
+                        .attr("rows", "1")
+                        .attr(
+                          "placeholder",
+                          orchestrator
+                            ? `Message ${projectName}`
+                            : conversation
+                              ? "Reply"
+                              : "Reply to this thread",
+                        )
+                        .attr(
+                          "aria-label",
+                          orchestrator ? `Message ${projectName}` : "Reply to this thread",
+                        )
+                        .value(model.draft)
+                        .on("input", ({ value: text }) => ThreadPageMessage.ChangedDraft({ text }))
+                        .on(
+                          "paste",
+                          ({ files }) =>
+                            files.length > 0 ? ThreadPageMessage.AddedFiles({ files }) : undefined,
+                          { preventDefault: true },
+                        )
+                        .on(
+                          "keydown",
+                          ({ key, shift, composing }) => {
+                            const row = rows[active];
+
+                            if (row !== undefined && !composing) {
+                              if (key === "ArrowDown")
+                                return ThreadPageMessage.MovedSlash({ delta: 1 });
+
+                              if (key === "ArrowUp")
+                                return ThreadPageMessage.MovedSlash({ delta: -1 });
+
+                              if (key === "Escape") return ThreadPageMessage.ClosedSlash();
+
+                              if ((key === "Enter" && !shift) || key === "Tab")
+                                return ThreadPageMessage.PickedSlash({ item: row.item });
+                            }
+
+                            return key === "Enter" && !shift && !composing
+                              ? ThreadPageMessage.SubmittedDraft()
+                              : undefined;
+                          },
+                          { preventDefault: true },
+                        ),
+                      h.div.class("composer-row").children(
+                        h.label
+                          .class("icon-button composer-attach")
+                          .attr("aria-label", "Add files or images")
+                          .attr("title", "Add files or images")
+                          .children(
+                            icon(h, "plus", 17),
+                            h.input
+                              .attr("type", "file")
+                              .attr("multiple", "multiple")
+                              .class("composer-file-input")
+                              .value("")
+                              .on("change", ({ files }) => ThreadPageMessage.AddedFiles({ files })),
+                          ),
+                        model.notice === null
+                          ? h.span
+                              .class("composer-hint")
+                              .children("Enter to send · / for commands · @ for resources")
+                          : h.span
+                              .class("composer-hint danger")
+                              .attr("role", "alert")
+                              .children(model.notice),
+                        h.span.class("spacer"),
+                        contextMeter(h, summary?.context),
+                        ToolsMenu(h, {
+                          key: `tools-${h.props.threadId}`,
+                          props: { projectId: h.props.projectId, threadId: h.props.threadId },
+                        }),
+                        summary === null
+                          ? null
+                          : modelPicker(h, summary, project, credentials, modelSettings),
+                        canDictate()
+                          ? h.button
+                              .class("dictate-button", h.isRunning(Dictate) && "listening")
+                              .attr("type", "button")
+                              .attr("aria-label", h.isRunning(Dictate) ? "Listening" : "Dictate")
+                              .attr("title", h.isRunning(Dictate) ? "Listening" : "Dictate")
+                              .disabled(h.isRunning(Dictate))
+                              .on("click", ThreadPageMessage.ClickedDictate())
+                              .children(icon(h, "mic", 16))
+                          : null,
+                        h.button
+                          .class("send-button")
+                          .attr("type", "submit")
+                          .attr("aria-label", "Send")
+                          .disabled(model.draft.trim() === "" && model.files.length === 0)
+                          .children(icon(h, "arrowUp", 16, 2.4)),
+                      ),
+                    ),
+                ),
+            ),
+            model.artifact !== null
+              ? ArtifactPanel(h, {
+                  key: `panel-${model.artifact.artifactId}-${model.artifact.version}`,
+                  props: {
+                    projectId: h.props.projectId,
+                    artifactId: model.artifact.artifactId,
+                    version: model.artifact.version,
+                    standalone: false,
+                  },
+                  onEmit: { Closed: () => ThreadPageMessage.ClosedArtifact() },
+                })
+              : summary === null || conversation
+                ? null
+                : orchestrator
+                  ? model.railTab === null
+                    ? null
+                    : orchestratorRail(
+                        h,
+                        project,
+                        threads,
+                        memory.length,
+                        credentials,
+                        model.railTab,
+                        model.railPicked,
+                        now,
+                      )
+                  : workerRail(
+                      h,
+                      summary,
+                      project,
+                      credentials,
+                      AsyncResult.getOrElse(h.queries.checks, () => []),
+                      now,
+                    ),
+          ),
+          model.menu === null
+            ? null
+            : h.button
+                .class("menu-scrim")
+                .attr("type", "button")
+                .attr("aria-label", "Close menu")
+                .attr("tabindex", "-1")
+                .on("click", ThreadPageMessage.ClosedMenu()),
+          model.share
+            ? shareSheet(
+                h,
+                AsyncResult.getOrElse(h.queries.shareLink, () => null),
+                AsyncResult.isInitial(h.queries.shareLink),
+                model.copied === "share",
+                { title: summary?.title ?? projectName, entries: value.entries },
+              )
+            : null,
+          model.signIn === null || credential === undefined
+            ? null
+            : h.div.class("sheet-layer").children(
+                h.button
+                  .class("sheet-scrim")
+                  .attr("aria-label", "Close")
+                  .on("click", ThreadPageMessage.ClosedSignIn()),
+                h.div
+                  .class("auth-sheet")
+                  .attr("role", "dialog")
+                  .attr("aria-modal", "true")
+                  .attr("aria-labelledby", "auth-sheet-title")
+                  .children(
+                    h.span.class("sheet-grip").attr("aria-hidden", "true"),
+                    providerLogo(h, credential.provider),
+                    h.h2
+                      .class("auth-sheet-title")
+                      .attr("id", "auth-sheet-title")
+                      .children(`Sign in to ${providerName[credential.provider]} again`),
+                    h.p
+                      .class("auth-sheet-text")
+                      .children(
+                        "The thread is paused and its work is pushed. It picks up where it stopped once you sign in.",
+                      ),
+                    AuthFlow(h, {
+                      key: `sheet-${model.signIn}`,
+                      props: {
+                        provider: credential.provider,
+                        label: credential.label,
+                        renew: credential.id,
+                        method: "browser",
+                        attempt: model.signIn,
+                      },
+                      onEmit: {
+                        Closed: () => ThreadPageMessage.ClosedSignIn(),
+                        Finished: () => ThreadPageMessage.SignedIn(),
+                        Retry: () => ThreadPageMessage.ClickedSignIn(),
+                      },
+                    }),
+                    h.a
+                      .class("button auth-sheet-other")
+                      .attr("href", AppRoute.Settings.href())
+                      .children("Use another credential"),
+                  ),
+              ),
+        );
+      },
+    });
+  },
+});
+
+export const ThreadPage = ThreadPageNoDeps.pipe(
+  Component.provide([
+    ThreadFeed.layer,
+    SendWithFiles.layer,
+    Dictate.layer,
+    StopThread.layer,
+    ResolveThread.layer,
+    RenameThread.layer,
+    StarThread.layer,
+    DeleteThread.layer,
+    LandThread.layer,
+    SetAutoFix.layer,
+    ResumeThread.layer,
+    SetThreadModel.layer,
+    ShareThread.layer,
+    UnshareThread.layer,
+    GetThreadShare.layer,
+    ForkThread.layer,
+    RewindThread.layer,
+    GetProject.layer,
+    ListThreads.layer,
+    ListCredentials.layer,
+    GetModelSettings.layer,
+    ListMemory.layer,
+    ListPullRequestChecks.layer,
+    ListMcpCatalog.layer,
+    ListCustomizations.layer,
+    GetMcpPrompt.layer,
+    CompleteMcpArgument.layer,
+  ]),
+);

@@ -1,0 +1,202 @@
+# Deploy your own copy
+
+Anyone can run their own copy on their own Cloudflare account. Everything runs
+in that account: two Workers, Durable Objects, one container image, R2 buckets,
+an Artifacts namespace and an AI Gateway. Nothing calls home, and no value in
+this repository is tied to one owner.
+
+There are two ways to deploy. Both end with the same claim link.
+
+|     | Path                               | You need                           |
+| --- | ---------------------------------- | ---------------------------------- |
+| A   | `bun run setup` on your machine    | Bun 1.4.4 or later, Docker running |
+| B   | Fork on GitHub, let Actions deploy | Only a browser                     |
+
+## Before you start
+
+1. **A Cloudflare account on the Workers Paid plan** ($5 a month). Containers
+   and Artifacts are not on the free plan. Usage above the plan's allowance
+   is billed by Cloudflare: container time while a thread works, R2 storage,
+   Durable Object requests. A light single-user setup stays near the base
+   price. See [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/),
+   [Containers pricing](https://developers.cloudflare.com/containers/pricing/) and
+   [Artifacts pricing](https://developers.cloudflare.com/artifacts/platform/pricing/).
+2. **R2 turned on** once in the dashboard (R2 > Get started). It has a free
+   tier but asks for a payment method.
+3. **A way to sign in.** Path A signs you in to Cloudflare in the browser, so
+   you need nothing here. Path B (and anyone who prefers a token) needs an API
+   token: open [API tokens](https://dash.cloudflare.com/profile/api-tokens) >
+   Create Token > Create Custom Token, and give it these permissions on your
+   account:
+
+   | Permission                                                          | Why                                                   |
+   | ------------------------------------------------------------------- | ----------------------------------------------------- |
+   | Account / Workers Scripts / Edit                                    | The Api and Web Workers, Durable Objects, workers.dev |
+   | Account / Containers / Edit                                         | The workspace image each thread runs in               |
+   | Account / Workers R2 Storage / Edit                                 | Project files, setup cache, Mac app updates           |
+   | Account / Artifacts / Edit                                          | Memory, kept as git repositories                      |
+   | Account / AI Gateway / Edit                                         | The gateway that logs model calls                     |
+   | Account / Account Settings / Read                                   | Lets the deploy read the account                      |
+   | Account / Access: Apps and Policies / Edit                          | Only if you turn on Cloudflare Access                 |
+   | Zone / Zone / Read, Zone / DNS / Edit, Zone / Workers Routes / Edit | Only for your own domain (that zone is enough)        |
+
+   Keep the token private. It can change everything listed above.
+
+4. **One deployment per account.** The Artifacts namespace has a fixed name,
+   so a second copy in the same account would share it.
+
+## Path A: one command
+
+```sh
+git clone <this repository> && cd <its folder>
+bun install
+bun run setup
+```
+
+`setup` first asks how to sign in. The default opens the Cloudflare sign-in
+in your browser (Alchemy's OAuth login, the same device-code flow as
+Cloudflare's own CLI): choose **OAuth**, then **All Scopes** (Basic Scopes is
+enough without Access and your own domain), approve in the browser and pick
+the account. The sign-in stays in the Alchemy profile `farstep` on your
+machine, not in `.env`. Or paste an API token instead. Then `setup` creates a workers.dev subdomain if the account has none,
+checks that R2 is on, asks whether to turn on Cloudflare Access and whether to
+use your own domain, makes a claim
+code, saves all of it in `.env` (git ignores it) and deploys. The first deploy
+builds the workspace image and takes about 5 to 10 minutes. At the end it
+prints:
+
+```
+✓ Deployed.
+
+  Open this link to claim it. The device you open it on becomes the owner:
+
+    https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
+```
+
+Flags: `--stage <name>` (default `prod`), `--yes` (ask nothing, use `.env`
+and the environment), `--check` (run every check and save `.env`, but do not
+deploy).
+
+To update later: `git pull && bun install && bun run setup`. It reuses `.env`
+and asks nothing.
+
+## Path B: fork and let GitHub Actions deploy
+
+1. Fork the repository. In the fork, open Actions and turn workflows on.
+2. Settings > Secrets and variables > Actions:
+   - Secret `CLOUDFLARE_API_TOKEN`: the token from above.
+   - Secret `FARSTEP_CLAIM_CODE`: any long random string, for example the
+     output of `openssl rand -hex 12`. Keep it: you claim with it.
+   - Variable `CLOUDFLARE_ACCOUNT_ID`: your account ID (dashboard > Workers &
+     Pages, right column).
+   - Optional variable `FARSTEP_ACCESS=on` (see Cloudflare Access below).
+   - Optional variables `FARSTEP_DOMAIN` and `FARSTEP_API_DOMAIN` (see Your own
+     domain below).
+3. Actions > CI > Run workflow on `main`. The run checks the code and deploys
+   stage `prod`. Every later push to `main` deploys again, so "Sync fork"
+   updates your copy.
+4. The deploy log ends with the Web URL. Open `<Web URL>/#claim=<your code>`.
+
+## First run: claim it
+
+Open the claim link on the device you want as the owner. It claims the
+deployment, keeps an owner token on that device and opens the app. Without
+the link the app asks for the claim code. Nobody without the code can claim
+it, so it does not matter who finds the workers.dev URL first.
+
+Then:
+
+1. Settings > Credentials: sign in to at least one model provider (Claude,
+   ChatGPT, Gemini or an API key).
+2. Settings > This device: the owner token. Paste it on your other devices.
+3. Create a project and add a GitHub token to its environment for worker
+   threads that open pull requests.
+
+## Optional
+
+### Your own domain
+
+Serve the app on your own hostname instead of workers.dev. The domain must
+already be a zone in the same Cloudflare account (dashboard > Add a domain),
+and the token needs the three Zone permissions from the table, for that zone.
+
+| Setting              | What it does                                                                                                                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FARSTEP_DOMAIN`     | Where you open the app, such as `farstep.example.com`. The web app also serves the Api at `/api`, so the browser needs only this one.                                                               |
+| `FARSTEP_API_DOMAIN` | Optional. The Api's own hostname, such as `api.farstep.example.com`. MCP sign-in callbacks, the MCP Apps sandbox and the desktop apps use it. Unset, the Api stays on workers.dev, which works too. |
+
+`bun run setup` asks for both (leave blank to skip) and checks that the zone
+exists. With Path B, set them as repo variables. Cloudflare creates the DNS
+record and the certificate; a new certificate can take a few minutes. The
+hostname must not have a DNS record already. The workers.dev URLs keep
+working. To change the domain later, edit `.env` (or the variable) and run
+`setup` again. Removing the variable leaves the domain attached; detach it in
+the dashboard (Workers > the Worker > Settings > Domains & Routes).
+
+### Resource names
+
+Every Cloudflare resource starts with the stack name, `Farstep` by default
+(`farstep-api-prod-…`, `farstep-memory`). `FARSTEP_NAME` changes it. Set it
+before the first deploy only: a new name is a new deployment, with none of the
+old one's data.
+
+### Cloudflare Access
+
+Puts a Cloudflare sign-in in front of both Workers, so only you reach the app
+at all. Turn on Zero Trust (free) on the account, add Access: Apps and Policies
+Edit to the token, then deploy with `FARSTEP_ACCESS=on` (answer yes in
+`setup`, or set the repo variable). Account members can sign in, plus one
+email in `FARSTEP_ACCESS_EMAIL`. The desktop, mobile and Mac apps and the CLI
+then need a service token (Zero Trust > Access > Service credentials), pasted
+under Settings > This device > Cloudflare Access. See
+[trust-boundaries.md](trust-boundaries.md).
+
+### Agent Memory recall
+
+If your account is in the Cloudflare Agent Memory beta, set
+`AGENT_MEMORY_TOKEN` (a token with only the Agent Memory edit permission) in
+`.env` or as a repo secret. Without it, memory still works from its git files.
+
+### The Mac app
+
+The Mac app works with any deployment. On the web, open Settings > This
+device > Mac app:
+
+1. **Download for Mac** gets the latest signed, notarized build (macOS 13 or
+   later). Unzip it and move it to Applications.
+2. **Open in Mac app** opens a `farstep://connect` link that fills in your
+   server and owner token (and the Access service token, if this browser has
+   one saved). The app asks before it saves them.
+
+The app updates itself from the same public feed.
+
+## Remove it
+
+```sh
+bun alchemy destroy --stage prod --yes
+```
+
+This deletes what the deploy created, with all its data: the Workers,
+Durable Objects, the container application, the buckets, the Artifacts
+namespace and the gateway. Things you made by hand (Zero Trust settings,
+service tokens, the API token) stay until you delete them in the dashboard.
+
+## Why no "Deploy to Cloudflare" button
+
+The button reads a Wrangler config file to know what to create. This project
+has no Wrangler files: Alchemy declares everything in TypeScript, including
+resources the button does not create (Artifacts namespaces, the AI Gateway,
+Access applications). Path B is the closest thing: a fork, two secrets and one
+click.
+
+## When something fails
+
+| Message                                              | Fix                                                                                                             |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Docker is not running                                | Start Docker Desktop, then run `setup` again, or use Path B.                                                    |
+| R2 is not turned on                                  | Dashboard > R2 > Get started, then run `setup` again.                                                           |
+| A Containers or Artifacts error that names your plan | Move the account to Workers Paid.                                                                               |
+| Authentication error (10000) during the deploy       | The token lacks a permission from the table above.                                                              |
+| The app says "That claim code was not accepted"      | Use the code from `.env` (`FARSTEP_CLAIM_CODE`) or the repo secret.                                             |
+| A custom domain error during the deploy              | The hostname has a DNS record already, its zone is in another account, or the token lacks the Zone permissions. |
+| The app asks for an owner token on a new deploy      | Someone claimed it before the claim code was set. Destroy and deploy again with `setup`.                        |

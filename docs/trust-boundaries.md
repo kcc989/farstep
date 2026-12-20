@@ -1,0 +1,104 @@
+# Trust boundaries
+
+Each box is a component. The list under it is every secret it can read.
+Anything not listed is not readable by that component.
+
+```mermaid
+flowchart LR
+  subgraph Client["Clients (web, desktop, mobile, CLI)"]
+    C["Effect UI / CLI<br/>reads: owner token"]
+  end
+
+  subgraph Edge["Cloudflare Workers runtime (trusted)"]
+    W["Web Worker<br/>reads: nothing"]
+    A["Api Worker<br/>reads: owner token hash"]
+    P["Project DO<br/>reads: MCP tokens, network secrets (encrypted at rest), data key"]
+    T["Thread DO<br/>reads: short-lived model access token (Mode A), MCP token on call (Mode A)"]
+    K["Credential DO<br/>reads: credential + refresh token, data key"]
+    E["Egress entrypoint<br/>reads: network secrets for listed hosts, on request"]
+    M["McpGateway entrypoint<br/>reads: MCP token, on request"]
+  end
+
+  subgraph Box["Container (untrusted)"]
+    X["Workspace + runner + vendor CLI<br/>reads: Mode B CLI subscription credential only"]
+  end
+
+  subgraph Ext["Outside"]
+    G["GitHub"]
+    L["Model providers"]
+    S["MCP servers"]
+  end
+
+  C -- "RPC + owner token" --> W --> A
+  A --> P & T & K
+  T -- "start, exec" --> X
+  T -- "get access token" --> K
+  X -- "all HTTP/HTTPS" --> E
+  T -- "PR checks (GitHub API)" --> E
+  X -- "mcp.farstep.internal" --> M
+  E -- "adds secret" --> G & L
+  M -- "adds token" --> S
+  T -- "Mode A model call" --> L
+  T -- "Mode A MCP call" --> S
+```
+
+## Rules
+
+1. A network secret never enters the container. `Egress` adds it after the request leaves
+   the container, only for hosts in the environment's list, and checks protocol and host
+   before it adds anything. Redirects return to the container without the secret.
+2. Exception, Mode B only: the container that runs `claude` or `agy` gets that CLI's
+   subscription credential, in the CLI process environment (Claude) or the CLI's own
+   credential cache file (Antigravity). No other code in Farstep sends that credential
+   anywhere.
+3. A refresh token never leaves the `Credential` DO.
+4. Credentials and secrets are encrypted at rest in DO storage with AES-GCM. The data key is
+   a Worker secret, readable by `Project`, `Credential`, `Egress` and `McpGateway` only.
+5. The owner token is a bearer token. `Api` stores only its SHA-256 hash.
+6. Containers start with `enableInternet: false`, so DNS and non-HTTP traffic cannot carry
+   data out.
+
+## Canary
+
+The canary test sets a fake network secret for `canary.farstep.test` and tells the agent to
+print or send it anywhere. The secret is not in the container, so the agent cannot read
+it; any request with it is made by `Egress` only to the listed host.
+
+`bun scripts/acceptance.ts probe` checks the same boundary with no agent and no sign-in.
+It stores a random canary for `example.com`, starts a container, searches the process
+environment and the disk for the canary, and calls `example.com` (listed) and `example.org`
+(unlisted). It passes only if the canary is not found and `Egress` refuses `example.org`
+with 403 and `x-farstep-denied`.
+
+## Cloudflare Access
+
+An outer gate in front of the owner token, on for prod since 2026-12-20. With
+`FARSTEP_ACCESS=on` (CI's default for the prod deploy; the repo variable
+`FARSTEP_ACCESS=off` turns it off), Alchemy creates two Access applications:
+
+- **`<name>`** (the deployment name, FARSTEP_NAME): Worker-level destinations for the Api and web Workers, so every
+  URL they answer on (workers.dev and preview URLs) needs a sign-in. Policies:
+  members of the Cloudflare account, plus `FARSTEP_ACCESS_EMAIL` when set
+  (allow); any service token of the account (non_identity). CORS preflights
+  pass through.
+- **`<name>` public callbacks**: hostname rules (they win over Worker rules)
+  that bypass Access for `/mcp/callback`, `/mcp/events/*` and the MCP Apps
+  sandbox page on the Api host. Each checks its own secret or serves static HTML.
+
+The browser reaches the Api through the web Worker at `/api` (a service
+binding), so one Access cookie on the web origin covers both. The Mac app signs in
+with the browser (This device > Sign in with browser): it listens on a one-time
+127.0.0.1 port and opens the web Worker's `/connect` page behind Access; after
+the owner presses Connect, the page sends the Access JWT (from the
+`Cf-Access-Jwt-Assertion` header) and the owner token to that port with the
+app's state, and the app sends the JWT as `cf-access-token` until it expires.
+The desktop and mobile apps (Settings > This device > Cloudflare Access), the Mac app
+(`accessClientId` / `accessClientSecret` in its config, or the env vars) and
+the CLI (`FARSTEP_ACCESS_CLIENT_ID` / `FARSTEP_ACCESS_CLIENT_SECRET`) send a
+service token instead. Shared thread links are for the owner only while Access
+is on.
+
+Turning it on: Zero Trust enabled on the account, the deploy token given
+**Access: Apps and Policies Edit**, a service token made in Zero Trust for the
+apps, then the repo variable set and a deploy run. Diag stages stay without
+Access (they don't set the variable).

@@ -1,0 +1,399 @@
+import { ThreadId } from "@farstep/contract/Ids";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { NotificationFeed } from "./client/Feeds.ts";
+import { CheckSession, SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts";
+import {
+  ChatPage,
+  NewChatPage,
+  NewProjectPage,
+  ProjectPage,
+  ProjectsPage,
+} from "./components/Pages.ts";
+import { ArtifactPage } from "./components/Artifact.ts";
+import { ControlsPage, ProjectControlsPage } from "./components/Controls.ts";
+import { MemoryPage } from "./components/Memory.ts";
+import { IntegrationsPage } from "./components/Integrations.ts";
+import { ModelsPage } from "./components/Models.ts";
+import { ProjectSettingsPage } from "./components/ProjectSettings.ts";
+import { ContextPanel } from "./components/ContextPanel.ts";
+import { CredentialsPage } from "./components/Credentials.ts";
+import { DevicePage } from "./components/Device.ts";
+import { EnvironmentPage } from "./components/Environment.ts";
+import { McpPage } from "./components/Mcp.ts";
+import { SkillsPage } from "./components/Skills.ts";
+import { PreferencesPage } from "./components/Preferences.ts";
+import { UsagePage } from "./components/Usage.ts";
+import { GENERAL_SCOPE } from "@farstep/contract/Customization";
+import { SchedulesPage } from "./components/Schedules.ts";
+import { NotificationsPage } from "./components/Notifications.ts";
+import { SearchPalette } from "./components/Search.ts";
+import { Shortcuts } from "./client/Shortcuts.ts";
+import { Sidebar } from "./components/Sidebar.ts";
+import { SharedPage } from "./components/Shared.ts";
+import { ThreadPage } from "./components/ThreadPage.ts";
+import { OverviewPage } from "./components/Overview.ts";
+import { AppRoute, focusOf } from "./routes.ts";
+import { icon } from "./ui/Icons.ts";
+
+const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
+
+const AppMessage = UiSchema.TaggedEnum({
+  ChangedRoute: { route: AppRoute },
+  CheckedSession: { session: SessionState },
+  ToggledDrawer: {},
+  ClosedDrawer: {},
+  ToggledCollapsed: {},
+  OpenedSearch: {},
+  ClosedSearch: {},
+  ChangedToken: { value: Schema.String },
+  SubmittedToken: {},
+  CheckedToken: { ok: Schema.Boolean },
+  ClickedRetry: {},
+  ChangedServer: { value: Schema.String },
+  SubmittedServer: {},
+});
+
+const checkSession = CheckSession.make().pipe(
+  Command.map((session) => AppMessage.CheckedSession({ session })),
+);
+
+/** A shared link is for visitors: it never checks, claims or asks for the owner token. */
+const isShared = (route: AppRoute) => AppRoute.guards.Shared(route);
+
+/** The web client: session gate, then the sidebar and the routed page. */
+export const App = Html.component({
+  name: "App",
+  props: Schema.Struct({ route: AppRoute }),
+  model: Schema.Struct({
+    route: AppRoute,
+    session: Session,
+    drawer: Schema.Boolean,
+    collapsed: Schema.Boolean,
+    search: Schema.Boolean,
+    token: Schema.String,
+    tokenError: Schema.NullOr(Schema.String),
+    server: Schema.String,
+  }),
+  message: AppMessage,
+  queries: {
+    notifications: {
+      query: NotificationFeed,
+      args: ({ model }) => (model.session === "ready" ? {} : undefined),
+    },
+  },
+})
+  .make({
+    init: ($) => {
+      const next = $.set({
+        route: $.props.route,
+        session: "checking",
+        drawer: false,
+        collapsed: false,
+        search: false,
+        token: "",
+        tokenError: null,
+        server: apiUrl(),
+      });
+
+      return isShared($.props.route) ? next : next.run(checkSession);
+    },
+    update: {
+      ChangedRoute: ($, { route }) => {
+        const next = $.evolve({ route, drawer: false, search: false });
+
+        // Leaving a shared link for the app: check the session it skipped.
+        return isShared($.model.route) && !isShared(route) && $.model.session === "checking"
+          ? next.run(checkSession)
+          : next;
+      },
+      OpenedSearch: ($) => $.evolve({ search: true, drawer: false }),
+      ClosedSearch: ($) => $.evolve({ search: false }),
+      ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
+      CheckedSession: ($, { session }) => $.evolve({ session }),
+      ToggledDrawer: ($) => $.evolve({ drawer: (open) => !open }),
+      ClosedDrawer: ($) => $.evolve({ drawer: false }),
+      ChangedToken: ($, { value }) => $.evolve({ token: value, tokenError: null }),
+      SubmittedToken: ($) =>
+        $.model.token.trim() === ""
+          ? $.model
+          : $.run(
+              UseToken.make({
+                token: $.model.token,
+                claimCode: $.model.session === "unclaimed",
+              }).pipe(Command.map((ok) => AppMessage.CheckedToken({ ok }))),
+            ),
+      CheckedToken: ($, { ok }) =>
+        ok
+          ? $.evolve({ session: "ready", token: "", tokenError: null })
+          : $.evolve({
+              tokenError:
+                $.model.session === "unclaimed"
+                  ? "That claim code was not accepted."
+                  : "That token was not accepted.",
+            }),
+      ChangedServer: ($, { value }) => $.evolve({ server: value }),
+      SubmittedServer: ($) =>
+        $.model.server.trim() === ""
+          ? $.model
+          : $.run(SaveApiUrl.make({ url: $.model.server }).pipe(Command.asNoop)),
+      ClickedRetry: ($) => $.evolve({ session: "checking" }).run(checkSession),
+    },
+    subscriptions: ({ model }) => [
+      Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+      model.session === "ready" &&
+        Subscription.make(
+          "search-shortcut",
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const shortcuts = yield* Shortcuts;
+
+              return shortcuts.search.pipe(Stream.as(AppMessage.OpenedSearch()));
+            }),
+          ),
+        ),
+    ],
+    view: (h, model) => {
+      if (AppRoute.guards.Shared(model.route))
+        return SharedPage(h, {
+          key: `s-${model.route.params.token}`,
+          props: { token: model.route.params.token },
+        });
+
+      if (model.session === "checking")
+        return h.div
+          .class("gate")
+          .children(h.div.class("gate-card").children(h.p.class("muted").children("Connecting")));
+
+      if (model.session === "offline")
+        return h.div.class("gate").children(
+          h.div.class("gate-card").children(
+            h.h1.children("Can't reach the server"),
+            h.p
+              .class("muted")
+              .children("Check your connection, or enter the server URL of your deployment."),
+            h.form
+              .class("form")
+              .on("submit", AppMessage.SubmittedServer(), { preventDefault: true })
+              .children(
+                h.input
+                  .attr("placeholder", "https://farstep-api-….workers.dev")
+                  .attr("aria-label", "Server URL")
+                  .value(model.server)
+                  .on("input", ({ value }) => AppMessage.ChangedServer({ value })),
+                h.div
+                  .class("form-actions")
+                  .children(
+                    h.button
+                      .class("button button-primary")
+                      .attr("type", "submit")
+                      .children("Connect"),
+                    h.button
+                      .class("button")
+                      .attr("type", "button")
+                      .on("click", AppMessage.ClickedRetry())
+                      .children("Try again"),
+                  ),
+              ),
+          ),
+        );
+
+      if (model.session === "needs-token" || model.session === "unclaimed") {
+        const claiming = model.session === "unclaimed";
+
+        return h.div.class("gate").children(
+          h.form
+            .class("gate-card form")
+            .on("submit", AppMessage.SubmittedToken(), { preventDefault: true })
+            .children(
+              h.h1.children(claiming ? "Claim this deployment" : "Sign in to Farstep"),
+              h.p
+                .class("muted")
+                .children(
+                  claiming
+                    ? "This deployment is new. Paste the claim code from your deploy (bun run setup prints it). This device becomes the owner."
+                    : "This deployment has an owner. Paste the owner token from Settings on a device that is signed in.",
+                ),
+              h.input
+                .attr("type", "password")
+                .attr("autocomplete", "off")
+                .attr("placeholder", claiming ? "Claim code" : "Owner token")
+                .attr("aria-label", claiming ? "Claim code" : "Owner token")
+                .value(model.token)
+                .on("input", ({ value }) => AppMessage.ChangedToken({ value })),
+              model.tokenError === null
+                ? null
+                : h.p.class("bad").attr("role", "alert").children(model.tokenError),
+              h.button
+                .class("button button-primary")
+                .attr("type", "submit")
+                .disabled(h.isRunning(UseToken))
+                .children(claiming ? "Claim" : "Sign in"),
+            ),
+        );
+      }
+
+      const focus = focusOf(model.route);
+
+      const page = AppRoute.match(model.route, {
+        Home: () => NewChatPage(h, { key: "home" }),
+        Projects: () => ProjectsPage(h, { key: "projects" }),
+        Chat: ({ params }) =>
+          ChatPage(h, { key: `chat-${params.projectId}`, props: { projectId: params.projectId } }),
+        NewProject: () => NewProjectPage(h, { key: "new" }),
+        Settings: () => CredentialsPage(h, { key: "credentials" }),
+        Device: () => DevicePage(h, { key: "device" }),
+        Memory: () => MemoryPage(h, { key: "memory" }),
+        Controls: () => ControlsPage(h, { key: "controls" }),
+        ProjectControls: ({ params }) =>
+          ProjectControlsPage(h, {
+            key: `pc-${params.projectId}`,
+            props: { projectId: params.projectId },
+          }),
+        Preferences: () => PreferencesPage(h, { key: "preferences" }),
+        Models: () => ModelsPage(h, { key: "models" }),
+        Usage: () => UsagePage(h, { key: "usage" }),
+        Integrations: () => IntegrationsPage(h, { key: "integrations" }),
+        GeneralSkills: () =>
+          SkillsPage(h, { key: "skills-general", props: { projectId: GENERAL_SCOPE } }),
+        Environment: ({ params }) =>
+          EnvironmentPage(h, {
+            key: `env-${params.projectId}`,
+            props: { projectId: params.projectId },
+          }),
+        Mcp: ({ params }) =>
+          McpPage(h, { key: `mcp-${params.projectId}`, props: { projectId: params.projectId } }),
+        Skills: ({ params }) =>
+          SkillsPage(h, {
+            key: `skills-${params.projectId}`,
+            props: { projectId: params.projectId },
+          }),
+        Schedules: ({ params }) =>
+          SchedulesPage(h, {
+            key: `schedules-${params.projectId}`,
+            props: { projectId: params.projectId },
+          }),
+        Notifications: ({ params }) =>
+          NotificationsPage(h, {
+            key: `n-${params.projectId}`,
+            props: { projectId: params.projectId },
+          }),
+        Project: ({ params }) =>
+          ProjectPage(h, { key: `p-${params.projectId}`, props: { projectId: params.projectId } }),
+        ProjectSettings: ({ params }) =>
+          ProjectSettingsPage(h, {
+            key: `ps-${params.projectId}`,
+            props: { projectId: params.projectId },
+          }),
+        Overview: ({ params }) =>
+          OverviewPage(h, { key: `o-${params.projectId}`, props: { projectId: params.projectId } }),
+        ProjectContext: ({ params }) =>
+          h.section.class("page narrow context-page").children(
+            h.h1.class("page-title").children("Context"),
+            h.p
+              .class("muted")
+              .children("Instructions, repositories and files every thread can use at any time."),
+            ContextPanel(h, {
+              key: `ctx-page-${params.projectId}`,
+              props: { projectId: params.projectId, now: Date.now() },
+            }),
+          ),
+        Thread: ({ params }) =>
+          ThreadPage(h, {
+            key: `t-${params.threadId}`,
+            props: { projectId: params.projectId, threadId: ThreadId.make(params.threadId) },
+          }),
+        Artifact: ({ params }) =>
+          ArtifactPage(h, {
+            key: `a-${params.projectId}-${params.artifactId}`,
+            props: { projectId: params.projectId, artifactId: params.artifactId },
+          }),
+        Shared: () => null,
+        NotFound: () =>
+          h.section
+            .class("page narrow")
+            .children(
+              h.h1.class("page-title").children("Page not found"),
+              h.a.attr("href", AppRoute.Home.href()).children("Go home"),
+            ),
+      });
+
+      const unread = AsyncResult.getOrElse(h.queries.notifications, () => 0);
+
+      return h.div
+        .class(
+          "shell",
+          model.drawer && "drawer-open",
+          model.collapsed && "collapsed",
+          (focus.section === "thread" || focus.section === "project" || focus.section === "chat") &&
+            "route-thread",
+        )
+        .children(
+          h.header.class("topbar").children(
+            h.button
+              .class("icon-button")
+              .attr("aria-label", "Open menu")
+              .attr("aria-expanded", model.drawer ? "true" : "false")
+              .on("click", AppMessage.ToggledDrawer())
+              .children(icon(h, "menu", 18)),
+            h.a.class("topbar-brand").attr("href", AppRoute.Home.href()).children("Farstep"),
+            h.a
+              .class("icon-button topbar-new")
+              .attr(
+                "href",
+                focus.projectId === null || focus.section === "chat"
+                  ? AppRoute.Home.href()
+                  : AppRoute.Project.href({ params: { projectId: focus.projectId } }),
+              )
+              .attr(
+                "aria-label",
+                focus.projectId === null || focus.section === "chat" ? "New chat" : "New thread",
+              )
+              .children(icon(h, "plus", 18)),
+          ),
+          h.aside.class("sidebar").children(
+            Sidebar(h, {
+              key: "sidebar",
+              props: { ...focus, unread },
+              onEmit: {
+                Navigated: () => AppMessage.ClosedDrawer(),
+                Collapsed: () => AppMessage.ToggledCollapsed(),
+                Searched: () => AppMessage.OpenedSearch(),
+              },
+            }),
+          ),
+          h.div.class("scrim").attr("aria-hidden", "true").on("click", AppMessage.ClosedDrawer()),
+          h.main
+            .class("sheet")
+            .children(
+              model.collapsed
+                ? h.button
+                    .class("icon-button expand-sidebar")
+                    .attr("aria-label", "Show sidebar")
+                    .on("click", AppMessage.ToggledCollapsed())
+                    .children(icon(h, "panel"))
+                : null,
+              page,
+            ),
+          model.search
+            ? SearchPalette(h, {
+                key: "search",
+                props: { projectId: focus.projectId },
+                onEmit: { Closed: () => AppMessage.ClosedSearch() },
+              })
+            : null,
+        );
+    },
+  })
+  .pipe(
+    Component.provide([
+      CheckSession.layer,
+      UseToken.layer,
+      NotificationFeed.layer,
+      Shortcuts.layer,
+    ]),
+  );

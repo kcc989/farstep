@@ -1,0 +1,63 @@
+name: Desktop apps
+
+# Builds the desktop shell (Tauri) for macOS, Windows and Linux on demand.
+# Each build bundles the web client and points it at the given Api URL.
+# Manual only. A macOS minute bills as 10 and a Windows minute as 2, so pick
+# one platform unless all three are needed. Bun and Rust builds are cached.
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: Api Worker URL the app connects to
+        required: true
+      platform:
+        description: Which desktop builds to run
+        type: choice
+        default: linux
+        options: [linux, macos, windows, all]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(
+            inputs.platform == 'all' && '["macos-latest","windows-latest","ubuntu-22.04"]' ||
+            inputs.platform == 'macos' && '["macos-latest"]' ||
+            inputs.platform == 'windows' && '["windows-latest"]' ||
+            '["ubuntu-22.04"]'
+          ) }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/shell/src-tauri
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - name: Linux webview libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: bun install --frozen-lockfile
+      - name: Build
+        working-directory: packages/shell
+        env:
+          VITE_API_URL: ${{ inputs.api_url }}
+        run: bun run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: farstep-${{ runner.os }}
+          path: packages/shell/src-tauri/target/release/bundle/

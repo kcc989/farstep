@@ -1,0 +1,1252 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Controls, type ControlsPatch, patchControls } from "@farstep/contract/Controls";
+import type { ModelChoice } from "@farstep/contract/Credential";
+import { McpConnectionId, ProjectId, ScheduledTaskId, ThreadId } from "@farstep/contract/Ids";
+import {
+  CONTEXT_HOST,
+  MemoryFile,
+  ProjectFile,
+  ProjectKind,
+  Project as ProjectInfo,
+  STORAGE_QUOTA_BYTES,
+  type ProjectStorage,
+  type Repository,
+} from "@farstep/contract/Project";
+import type { ArtifactId } from "@farstep/contract/Artifact";
+import {
+  Customization,
+  ClaudeSettings,
+  EMPTY_SETTINGS,
+  kindOf,
+  parseCustomization,
+  parseSettings,
+  type ProjectCustomization,
+} from "@farstep/contract/Customization";
+import { parseEnv } from "@farstep/contract/Environment";
+import { preferencesPrompt } from "@farstep/contract/Preferences";
+import { UsageRow } from "@farstep/contract/Usage";
+import { describeCron, ScheduledTask } from "@farstep/contract/Schedule";
+import { Entry, ThreadSummary, type Attachment, type Notification } from "@farstep/contract/Thread";
+import type { RuntimeContext } from "alchemy";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as ArtifactStore from "./lib/ArtifactStore.ts";
+import * as Artifacts from "./lib/Artifacts.ts";
+import * as Keys from "./lib/Keys.ts";
+import * as Kv from "./lib/Kv.ts";
+import * as AgentMemory from "./lib/AgentMemory.ts";
+import * as McpConnections from "./lib/McpConnections.ts";
+import * as McpEvents from "./lib/McpEvents.ts";
+import * as Memory from "./lib/Memory.ts";
+import * as MemoryRepo from "./lib/MemoryRepo.ts";
+import * as Routing from "./lib/Routing.ts";
+import * as SystemOne from "./lib/SystemOne.ts";
+import Owner from "./Owner.ts";
+import Thread, { type TurnContext } from "./Thread.ts";
+
+/** Runs one MCP event subscription's tick; set once the events host exists. */
+interface EventRunner {
+  run: (subscriptionId: string) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** When each recent message from one thread was sent. */
+const RelayLog = Schema.Struct({ at: Schema.Array(Schema.Number) });
+
+const RELAY_LIMIT = 6;
+const RELAY_WINDOW_MS = 3_600_000;
+const RELAY_TEXT_LIMIT = 8000;
+
+const itemKey = (item: { readonly kind: string; readonly name: string }) =>
+  `${item.kind}:${item.name}`;
+
+const union = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => [...new Set([...a, ...b])];
+
+/** The skills section of a prompt, for agents whose harness does not read `~/.claude`. */
+const skillsPrompt = (custom: ProjectCustomization) => {
+  const skills = custom.items.filter((item) => item.kind === "skill" && item.modelInvocable);
+
+  if (skills.length === 0) return "";
+
+  return [
+    "# Skills",
+    "Skills are folders of instructions and files for one kind of task. When a task fits a skill, read its SKILL.md with your read tool first and follow it; files it names are in the same folder.",
+    ...skills.map((skill) => `- ${skill.name}: ${skill.description} (/root/${skill.path})`),
+  ].join("\n");
+};
+
+/** The text of a pinned file, kept here so a prompt never waits on storage. */
+const PinnedText = Schema.Struct({ text: Schema.String });
+
+const PINNED_PROMPT_LIMIT = 48_000;
+const FILE_LIST_LIMIT = 200;
+
+const CONVERSATION_ROLE = `You are a helpful assistant in a standalone conversation with the owner. It belongs to no software project: there are no worker threads, no repositories and no reports, and you never write a fenced routing block. Answer directly, clearly and briefly. You have a temporary workspace where you may run commands if that helps answer.`;
+
+const newId = (prefix: string) =>
+  `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
+
+/** What the owner fills in for a scheduled task. */
+export type ScheduledTaskDraft = Pick<ScheduledTask, "title" | "prompt" | "cron" | "timeZone">;
+
+const titleOf = (text: string) => {
+  const line = text.split("\n")[0]?.trim() ?? "";
+
+  return line.length > 60 ? `${line.slice(0, 57)}...` : line || "New task";
+};
+
+export const ProjectInit = Schema.Struct({
+  id: ProjectId,
+  name: Schema.String,
+  instructions: Schema.String,
+  repositories: Schema.Array(Schema.Struct({ slug: Schema.String, defaultBranch: Schema.String })),
+  kind: ProjectKind,
+});
+
+export type ProjectInit = typeof ProjectInit.Type;
+
+/** Fields an owner can change on a project. */
+export type ProjectPatch = {
+  -readonly [
+    K in "name" | "instructions" | "repositories" | "environmentId" | "model"
+  ]?: ProjectInfo[K];
+};
+
+/**
+ * One project: standing context (instructions, memory, repositories, one
+ * environment, MCP connections), the thread index and the orchestrator's
+ * routing. Workers report here; the orchestrator sees reports, not transcripts.
+ */
+export default class Project extends Cloudflare.DurableObject<Project>()(
+  "Project",
+  Effect.gen(function* () {
+    const threads = yield* Thread;
+    const owners = yield* Owner;
+    const ai = yield* SystemOne.AiBinding;
+    const memoryRepos = yield* MemoryRepo.Binding;
+    const agentMemory = yield* AgentMemory.make;
+    const dataKey = yield* Keys.dataKey;
+
+    return Effect.gen(function* () {
+      const kv = yield* Kv.make;
+      const owner = owners.getByName("owner");
+
+      const info = kv.get(ProjectInfo, "info").pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.die("project not initialized"),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+
+      const saveInfo = (next: ProjectInfo) =>
+        kv.put(ProjectInfo, "info", next).pipe(Effect.as(next));
+
+      const mcp = yield* McpConnections.make({
+        kv,
+        dataKey,
+        info,
+        saveInfo,
+        notify: (notification) => owner.notify(notification).pipe(Effect.ignore),
+      });
+
+      const summaries = kv
+        .list(ThreadSummary, "thread:")
+        .pipe(Effect.map((rows) => rows.map(([, summary]) => summary)));
+
+      const artifacts = ArtifactStore.make(kv);
+
+      /** How to make artifacts, then the ones this project already has. */
+      const artifactPrompt = artifacts.list.pipe(
+        Effect.map((list) =>
+          [Artifacts.ARTIFACT_GUIDE, Artifacts.renderArtifacts(list)]
+            .filter((part) => part !== "")
+            .join("\n\n"),
+        ),
+      );
+
+      /** This project's layer of agent controls. */
+      const controls = kv
+        .get(Controls, "controls")
+        .pipe(Effect.map(Option.getOrElse((): Controls => ({}))));
+
+      /** Settings then project: the layers every thread of this project starts from. */
+      const controlLayers = Effect.all([owner.controls(), controls]);
+
+      const memory = kv
+        .list(MemoryFile, "mem:")
+        .pipe(Effect.map((rows) => rows.map(([, file]) => file)));
+
+      /** The memory guide and the two indexes. Agents read the files through the memory tools. */
+      const memoryPrompt = Effect.gen(function* () {
+        const project = yield* info;
+        const general = yield* MemoryRepo.open(memoryRepos, null, owner.legacyMemory());
+        const own = yield* MemoryRepo.open(memoryRepos, project.id, memory);
+
+        return [
+          Memory.MEMORY_GUIDE,
+          Memory.renderIndex("General memory", yield* general.read(Memory.MEMORY_INDEX)),
+          Memory.renderIndex("Project memory", yield* own.read(Memory.MEMORY_INDEX)),
+        ].join("\n\n");
+      }).pipe(
+        Effect.catch(() =>
+          Effect.succeed(
+            `${Memory.MEMORY_GUIDE}\n\n(The memory indexes could not be read this turn.)`,
+          ),
+        ),
+      );
+
+      const files = kv
+        .list(ProjectFile, "file:")
+        .pipe(Effect.map((rows) => rows.map(([, file]) => file)));
+
+      const filesPrompt = Effect.gen(function* () {
+        const all = yield* files;
+
+        const pinned = yield* Effect.forEach(
+          all.filter((file) => file.pinned),
+          (file) =>
+            kv
+              .get(PinnedText, `pintext:${file.path}`)
+              .pipe(Effect.map((text) => ({ file, text: Option.getOrNull(text)?.text ?? null }))),
+        );
+
+        const base = `http://${CONTEXT_HOST}/files`;
+
+        const usage = [
+          "# Project files",
+          `The project keeps files in project storage. You can use them at any time: list them with \`curl -s ${base}/\`, read one with \`curl -s ${base}/<path>\`, and save one with \`curl -s -T <local file> ${base}/<path>\`. Save files there only when the owner asks or when a later thread will need them. To save a reusable skill for this project, write \`.claude/skills/<name>/SKILL.md\` with YAML frontmatter (\`name\`, \`description\`) and the instructions below it.`,
+        ].join("\n");
+
+        let budget = PINNED_PROMPT_LIMIT;
+        const sections: Array<string> = [];
+
+        for (const { file, text } of pinned) {
+          if (text === null || text.length > budget) {
+            sections.push(`## Pinned: ${file.path}\n(not shown here: read it with curl)`);
+            continue;
+          }
+
+          budget -= text.length;
+          sections.push(`## Pinned: ${file.path}\n${text}`);
+        }
+
+        const rest = all.filter((file) => !file.pinned && !file.path.startsWith(".claude/"));
+
+        const listing =
+          rest.length === 0
+            ? ""
+            : `## Other files\n${rest
+                .slice(0, FILE_LIST_LIMIT)
+                .map((file) => `- ${file.path} (${file.size} bytes)`)
+                .join(
+                  "\n",
+                )}${rest.length > FILE_LIST_LIMIT ? `\n- and ${rest.length - FILE_LIST_LIMIT} more` : ""}`;
+
+        return [usage, ...sections, listing].filter((part) => part !== "").join("\n\n");
+      });
+
+      /** Keep the parsed form of a `.claude/` file; null text forgets it. */
+      const noteCustomization = (path: string, text: string | null) =>
+        Effect.gen(function* () {
+          const kind = kindOf(path);
+
+          if (kind === null) return;
+
+          if (kind === "settings") {
+            if (text === null) yield* kv.remove("claude-settings");
+            else yield* kv.put(ClaudeSettings, "claude-settings", parseSettings(text));
+
+            return;
+          }
+
+          if (text === null) yield* kv.remove(`custom:${path}`);
+          else yield* kv.put(Customization, `custom:${path}`, parseCustomization(kind, path, text));
+        });
+
+      const customization = Effect.gen(function* () {
+        const items = yield* kv
+          .list(Customization, "custom:")
+          .pipe(Effect.map((rows) => rows.map(([, item]) => item)));
+
+        const settings = Option.getOrElse(
+          yield* kv.get(ClaudeSettings, "claude-settings"),
+          () => EMPTY_SETTINGS,
+        );
+
+        const claudeFiles = (yield* files).filter((file) => file.path.startsWith(".claude/"));
+
+        const result: ProjectCustomization = {
+          items: items.toSorted((a, b) => a.path.localeCompare(b.path)),
+          settings,
+          version:
+            claudeFiles.length === 0
+              ? ""
+              : `${claudeFiles.length}-${Math.max(...claudeFiles.map((file) => file.updatedAt))}`,
+        };
+
+        return result;
+      });
+
+      /** This project's `.claude/` merged over the owner's general one; project files win. */
+      const effectiveCustomization = Effect.gen(function* () {
+        const own = yield* customization;
+        const general = yield* owner.generalCustomization();
+
+        if (general === null || general.version === "") return own;
+
+        const mine = new Set(own.items.map(itemKey));
+
+        const merged: ProjectCustomization = {
+          items: [...general.items.filter((item) => !mine.has(itemKey(item))), ...own.items],
+          settings: {
+            marketplaces: union(general.settings.marketplaces, own.settings.marketplaces),
+            plugins: union(general.settings.plugins, own.settings.plugins),
+            hooks: union(general.settings.hooks, own.settings.hooks),
+            error: own.settings.error ?? general.settings.error,
+          },
+          version: `${general.version}+${own.version}`,
+        };
+
+        return merged;
+      });
+
+      const usedBytes = files.pipe(
+        Effect.map((all) => all.reduce((sum, file) => sum + file.size, 0)),
+      );
+
+      const reportsPrompt = summaries.pipe(
+        Effect.map((all) =>
+          all
+            .filter((summary) => summary.kind === "worker")
+            .map(Routing.threadLine)
+            .join("\n"),
+        ),
+      );
+
+      const contextFor = (kind: "orchestrator" | "worker") =>
+        Effect.gen(function* () {
+          const project = yield* info;
+
+          const environment =
+            project.environmentId === null ? null : yield* owner.environment(project.environmentId);
+
+          const mem = yield* memoryPrompt;
+          const prefs = preferencesPrompt(yield* owner.preferences());
+          const art = yield* artifactPrompt;
+
+          const environmentContext = {
+            environmentId: environment?.id ?? null,
+            envVars: parseEnv(environment?.envVars ?? "").vars,
+            cacheInputs: JSON.stringify({
+              network: environment?.network ?? "limited",
+              packageManagers: environment?.packageManagers ?? true,
+              allowedHosts: environment?.allowedHosts ?? [],
+              repositories: project.repositories.map((repo) => repo.slug),
+            }),
+          };
+
+          const repos = project.repositories
+            .map((repo) => `- ${repo.slug} (default branch ${repo.defaultBranch})`)
+            .join("\n");
+
+          // Paused and unsigned connections are left out: threads work on without them.
+          const servers = project.mcp
+            .filter((connection) => connection.status === "active")
+            .map((connection) => connection.name);
+
+          const mcpPrompt =
+            servers.length === 0
+              ? ""
+              : `# MCP servers\nThese MCP servers are connected: ${servers.join(", ")}.`;
+
+          const siblings = kind === "worker" ? yield* reportsPrompt : "";
+
+          const fileContext = yield* filesPrompt;
+
+          const custom = yield* effectiveCustomization;
+
+          const claude = {
+            version: custom.version,
+            marketplaces: custom.settings.marketplaces,
+            plugins: custom.settings.plugins,
+            skillsPrompt: skillsPrompt(custom),
+            hooks: custom.settings.hooks,
+            agents: custom.items
+              .filter((item) => item.kind === "agent")
+              .map((item) => ({ name: item.name, description: item.description, path: item.path })),
+          };
+
+          if (project.kind === "conversation") {
+            const conversation: TurnContext = {
+              systemPrompt: [CONVERSATION_ROLE, prefs, mem, art, mcpPrompt]
+                .filter((part) => part !== "")
+                .join("\n\n"),
+              model: project.model,
+              repositories: [],
+              setupScript: environment?.setupScript ?? "",
+              mcp: [Memory.MEMORY_SERVER, ...servers],
+              ...environmentContext,
+              claude,
+              controls: yield* controlLayers,
+            };
+
+            return conversation;
+          }
+
+          const sections = [
+            kind === "orchestrator" ? Routing.ORCHESTRATOR_ROLE : Routing.WORKER_ROLE,
+            `# Project: ${project.name}`,
+            prefs,
+            project.instructions === "" ? "" : `# Instructions\n${project.instructions}`,
+            fileContext,
+            repos === ""
+              ? ""
+              : `# Repositories\nEvery thread has these checked out under /workspace:\n${repos}`,
+            mem,
+            art,
+            mcpPrompt,
+            kind === "orchestrator"
+              ? `# Worker threads\n${(yield* reportsPrompt) || "(none yet)"}`
+              : `# Other threads\n${siblings || "(none yet)"}`,
+          ];
+
+          const context: TurnContext = {
+            systemPrompt: sections.filter((section) => section !== "").join("\n\n"),
+            model: project.model,
+            repositories: project.repositories,
+            setupScript: environment?.setupScript ?? "",
+            mcp: [Memory.MEMORY_SERVER, ...servers],
+            ...environmentContext,
+            claude,
+            controls: yield* controlLayers,
+          };
+
+          return context;
+        });
+
+      const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          if (previous?.state === next.state) return;
+
+          if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
+
+          const notification: Notification = {
+            id: newId("ntf"),
+            kind: next.state,
+            projectId: next.projectId,
+            threadId: next.id,
+            title: next.title,
+            body:
+              next.state === "WaitingOnYou"
+                ? (next.waitingReason ?? "Waiting on you")
+                : next.prUrl === null
+                  ? "Ready for review"
+                  : `Ready for review: ${next.prUrl}`,
+            at: Date.now(),
+          };
+
+          yield* owner.notify(notification);
+        });
+
+      /** A worker finished a turn with a new report: the orchestrator reads it. */
+      const deliverReport = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          if (next.kind !== "worker" || next.report === null) return;
+
+          if (previous !== null && previous.updatedAt >= next.updatedAt) return;
+
+          if (
+            previous?.report !== null &&
+            previous?.report !== undefined &&
+            JSON.stringify(previous.report) === JSON.stringify(next.report)
+          )
+            return;
+
+          const project = yield* info;
+
+          yield* threads
+            .getByName(project.orchestratorId)
+            .note(
+              Entry.cases.Report.make({ id: "", at: 0, threadId: next.id, report: next.report }),
+            );
+        });
+
+      const startWorker = (
+        title: string,
+        task: string,
+        requestId: string,
+        attachments: ReadonlyArray<Attachment> = [],
+      ) =>
+        Effect.gen(function* () {
+          const project = yield* info;
+          const id = ThreadId.make(newId("thr"));
+          const worker = threads.getByName(id);
+          const summary = yield* worker.init({ id, projectId: project.id, kind: "worker", title });
+
+          yield* kv.put(ThreadSummary, `thread:${id}`, summary);
+          yield* worker.send(task, requestId, yield* contextFor("worker"), undefined, attachments);
+
+          return summary;
+        });
+
+      const scheduled = kv
+        .list(ScheduledTask, "sched:")
+        .pipe(Effect.map((rows) => rows.map(([, task]) => task)));
+
+      const taskOf = (id: ScheduledTaskId) =>
+        kv.get(ScheduledTask, `sched:${id}`).pipe(Effect.map(Option.getOrNull));
+
+      const saveTask = (task: ScheduledTask) =>
+        kv.put(ScheduledTask, `sched:${task.id}`, task).pipe(Effect.as(task));
+
+      /**
+       * One run: a new worker thread with the prompt, or in a conversation, the prompt as
+       * the next message. The request id is the minute, so a redelivered tick starts nothing new.
+       */
+      const runTask = (task: ScheduledTask, now: number) =>
+        Effect.gen(function* () {
+          const project = yield* info;
+          const minute = Math.floor(now / 60_000) * 60_000;
+          const requestId = `sched:${task.id}:${minute}`;
+
+          const day = new Intl.DateTimeFormat("en-US", {
+            month: "short",
+            day: "numeric",
+            timeZone: task.timeZone,
+          }).format(minute);
+
+          const text = `Scheduled task "${task.title}" (${describeCron(task.cron)}, ${task.timeZone}), run of ${day}.\n\n${task.prompt}`;
+
+          const start =
+            project.kind === "conversation"
+              ? Effect.gen(function* () {
+                  yield* threads
+                    .getByName(project.orchestratorId)
+                    .send(text, requestId, yield* contextFor("orchestrator"));
+
+                  return project.orchestratorId;
+                })
+              : startWorker(`${task.title} · ${day}`, text, requestId).pipe(
+                  Effect.map((summary) => summary.id),
+                );
+
+          const outcome = yield* Effect.exit(start);
+          const latest = (yield* taskOf(task.id)) ?? task;
+
+          return yield* saveTask(
+            Exit.match(outcome, {
+              onSuccess: (threadId) => ({
+                ...latest,
+                runs: latest.runs + 1,
+                lastRunAt: minute,
+                lastThreadId: threadId,
+                lastError: null,
+              }),
+              onFailure: () => ({
+                ...latest,
+                lastRunAt: minute,
+                lastError: "Could not start the run",
+              }),
+            }),
+          );
+        });
+
+      const tick = yield* Alchemy.makeCallback(
+        "scheduledTask",
+        Effect.fn(function* (payload: { readonly taskId: string }) {
+          const task = yield* taskOf(ScheduledTaskId.make(payload.taskId));
+
+          if (task === null || task.paused) return;
+
+          yield* runTask(task, Date.now());
+        }),
+      );
+
+      /** Keep the durable cron job in step with the stored task. */
+      const arm = (task: ScheduledTask) =>
+        (task.paused
+          ? tick.cancel(task.id)
+          : tick.schedule(task.id, {
+              cron: task.cron,
+              timeZone: task.timeZone,
+              payload: { taskId: task.id },
+            })
+        ).pipe(Effect.orDie);
+
+      /* MCP events: each event starts work, like a scheduled task run. */
+      // The callback is made before the events host that it runs, so it reads it here.
+      const eventRunner: EventRunner = { run: () => Effect.void };
+
+      const eventTick = yield* Alchemy.makeCallback(
+        "mcpEvents",
+        Effect.fn(function* (payload: { readonly subscriptionId: string }) {
+          yield* eventRunner.run(payload.subscriptionId);
+        }),
+      );
+
+      const events = McpEvents.make({
+        kv,
+        signed: (id) =>
+          mcp.signed(id).pipe(
+            Effect.map(({ connection, server }) => ({ server, name: connection.name })),
+            Effect.mapError((cause) => new McpEvents.McpEventsError({ message: cause.message })),
+          ),
+        schedule: (subscriptionId, afterMs) =>
+          eventTick
+            .schedule(subscriptionId, { after: afterMs, payload: { subscriptionId } })
+            .pipe(Effect.ignore),
+        cancel: (subscriptionId) => eventTick.cancel(subscriptionId).pipe(Effect.ignore),
+        deliver: (subscription, title, task) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const requestId = `evt:${subscription.id}:${newId("e")}`;
+
+            if (project.kind === "conversation") {
+              yield* threads
+                .getByName(project.orchestratorId)
+                .send(task, requestId, yield* contextFor("orchestrator"));
+
+              return;
+            }
+
+            yield* startWorker(title, task, requestId);
+          }).pipe(Effect.ignore),
+      });
+
+      eventRunner.run = (subscriptionId) => events.tick(subscriptionId).pipe(Effect.ignore);
+
+      return {
+        init: (args: ProjectInit) =>
+          Effect.gen(function* () {
+            const existing = yield* kv.get(ProjectInfo, "info");
+
+            if (Option.isSome(existing)) return existing.value;
+
+            const orchestratorId = ThreadId.make(newId("thr"));
+
+            const project: ProjectInfo = {
+              id: args.id,
+              name: args.name,
+              instructions: args.instructions,
+              repositories: args.repositories,
+              environmentId: null,
+              model: null,
+              orchestratorId,
+              mcp: [],
+              createdAt: Date.now(),
+              kind: args.kind,
+            };
+
+            const summary = yield* threads.getByName(orchestratorId).init({
+              id: orchestratorId,
+              projectId: args.id,
+              kind: "orchestrator",
+              title: args.name,
+            });
+
+            yield* kv.put(ThreadSummary, `thread:${orchestratorId}`, summary);
+
+            return yield* saveInfo(project);
+          }),
+
+        get: () => info,
+
+        update: (patch: ProjectPatch) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            return yield* saveInfo({ ...project, ...patch });
+          }),
+
+        threads: () =>
+          summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
+
+        /** Drop a deleted thread from the list. */
+        forgetThread: (threadId: ThreadId) => kv.remove(`thread:${threadId}`),
+
+        /** A thread's summary changed (from its upcall). */
+        threadChanged: (next: ThreadSummary) =>
+          Effect.gen(function* () {
+            const previous = yield* kv
+              .get(ThreadSummary, `thread:${next.id}`)
+              .pipe(Effect.map(Option.getOrNull));
+
+            if (previous !== null && previous.updatedAt > next.updatedAt) return;
+
+            yield* kv.put(ThreadSummary, `thread:${next.id}`, next);
+            yield* notifyFor(previous, next);
+            yield* deliverReport(previous, next);
+          }),
+
+        /** An owner message to any thread of this project. */
+        send: (
+          threadId: ThreadId,
+          text: string,
+          requestId: string,
+          attachments: ReadonlyArray<Attachment> = [],
+        ) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const kind = threadId === project.orchestratorId ? "orchestrator" : "worker";
+
+            yield* threads
+              .getByName(threadId)
+              .send(text, requestId, yield* contextFor(kind), undefined, attachments);
+          }),
+
+        /**
+         * The orchestrator's routes for one message, in order: new threads and follow-ups.
+         * System One shadows the first route only: it picks one action per message.
+         */
+        route: (
+          orchestratorThreadId: string,
+          turnRequestId: string,
+          message: string,
+          decisions: ReadonlyArray<Routing.RouteDecision>,
+          attachments: ReadonlyArray<Attachment> = [],
+        ) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            if (orchestratorThreadId !== project.orchestratorId) return;
+
+            const all = yield* summaries;
+
+            const briefs = all
+              .filter((summary) => summary.kind === "worker")
+              .map((summary) => ({
+                id: summary.id,
+                title: summary.title,
+                state: summary.state,
+                summary: summary.report?.summary.slice(0, 300) ?? "",
+              }));
+
+            const first = decisions[0] ?? Routing.ANSWER;
+            const shadow = yield* SystemOne.shadowRoute(ai, message, briefs, first);
+
+            yield* owner.recordShadow(shadow).pipe(Effect.ignore);
+
+            const orchestrator = threads.getByName(project.orchestratorId);
+
+            const routed = (threadId: ThreadId, title: string, action: "started" | "followed-up") =>
+              orchestrator.note(
+                Entry.cases.Routed.make({ id: "", at: 0, threadId, title, action }),
+              );
+
+            yield* Effect.forEach(
+              decisions,
+              (decision, index) =>
+                Effect.gen(function* () {
+                  // The first route keeps the old request id, so a retried turn is not routed twice.
+                  const requestId =
+                    index === 0 ? `route:${turnRequestId}` : `route:${turnRequestId}:${index}`;
+
+                  const target =
+                    decision.action === "followup"
+                      ? all.find(
+                          (summary) =>
+                            summary.id === decision.threadId && summary.kind === "worker",
+                        )
+                      : undefined;
+
+                  if (decision.action === "answer") return;
+
+                  // A follow-up to a thread that does not exist starts a new thread.
+                  if (target === undefined) {
+                    const summary = yield* startWorker(
+                      decision.title ?? titleOf(message),
+                      decision.task ?? message,
+                      requestId,
+                      attachments,
+                    );
+
+                    yield* routed(summary.id, summary.title, "started");
+
+                    return;
+                  }
+
+                  yield* threads
+                    .getByName(target.id)
+                    .send(
+                      decision.task ?? message,
+                      requestId,
+                      yield* contextFor("worker"),
+                      undefined,
+                      attachments,
+                    );
+
+                  yield* routed(target.id, target.title, "followed-up");
+                }),
+              { discard: true },
+            );
+          }),
+
+        /**
+         * A thread messaged another thread of this project. The receiver gets it as its next
+         * turn; both transcripts show it. "project" names the project chat. A sender may send
+         * RELAY_LIMIT messages an hour, so two threads cannot keep each other busy forever.
+         */
+        relay: (from: string, to: string, text: string, requestId: string) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const all = yield* summaries;
+            const sender = all.find((summary) => summary.id === from);
+            const targetId = to === "project" ? project.orchestratorId : to;
+            const target = all.find((summary) => summary.id === targetId);
+
+            if (sender === undefined) return;
+
+            if (target === undefined || sender.id === target.id) {
+              yield* threads.getByName(sender.id).note(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: `Message not sent: no other thread has the id ${to}.`,
+                }),
+              );
+
+              return;
+            }
+
+            const now = Date.now();
+
+            const recent = yield* kv
+              .get(RelayLog, `relay:${sender.id}`)
+              .pipe(Effect.map(Option.match({ onNone: () => [], onSome: (log) => log.at })));
+
+            const window = recent.filter((at) => now - at < RELAY_WINDOW_MS);
+
+            const senderThread = threads.getByName(sender.id);
+
+            if (window.length >= RELAY_LIMIT) {
+              yield* senderThread.note(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: `Message to ${target.title} not sent: at most ${RELAY_LIMIT} messages an hour.`,
+                }),
+              );
+
+              return;
+            }
+
+            yield* kv.put(RelayLog, `relay:${sender.id}`, { at: [...window, now] });
+
+            const body = text.trim().slice(0, RELAY_TEXT_LIMIT);
+
+            yield* senderThread.note(
+              Entry.cases.Message.make({
+                id: "",
+                at: 0,
+                direction: "out",
+                threadId: target.id,
+                title: target.title,
+                text: body,
+              }),
+            );
+
+            const kind = target.kind === "orchestrator" ? "orchestrator" : "worker";
+
+            yield* threads.getByName(target.id).send(
+              `Message from the thread "${sender.title}" (id ${sender.id}):\n\n${body}`,
+              requestId,
+              yield* contextFor(kind),
+              Entry.cases.Message.make({
+                id: "",
+                at: 0,
+                direction: "in",
+                threadId: sender.id,
+                title: sender.title,
+                text: body,
+              }),
+            );
+          }),
+
+        /**
+         * A new worker thread holding a copy of `source` up to entry `upTo` (all when null).
+         * Its branch starts from the source's branch. It runs nothing until the owner writes.
+         */
+        fork: (source: ThreadId, upTo: number | null) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            const from = yield* kv
+              .get(ThreadSummary, `thread:${source}`)
+              .pipe(Effect.map(Option.getOrNull));
+
+            if (from === null || from.kind !== "worker") return null;
+
+            const entries = yield* threads.getByName(source).entriesUpTo(upTo);
+            const id = ThreadId.make(newId("thr"));
+            const thread = threads.getByName(id);
+
+            const summary = yield* thread.init({
+              id,
+              projectId: project.id,
+              kind: "worker",
+              title: `${from.title} (fork)`,
+            });
+
+            yield* thread.importFork(entries, from.branch);
+            yield* kv.put(ThreadSummary, `thread:${id}`, summary);
+
+            return summary;
+          }),
+
+        /** A probe thread for the container fault test. It ends Resolved. */
+        probe: (canary: string, listedHost: string, unlistedHost: string) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const id = ThreadId.make(newId("thr"));
+            const thread = threads.getByName(id);
+
+            const summary = yield* thread.init({
+              id,
+              projectId: project.id,
+              kind: "worker",
+              title: "Container probe",
+            });
+
+            yield* kv.put(ThreadSummary, `thread:${id}`, summary);
+
+            const result = yield* thread
+              .probe(canary, listedHost, unlistedHost)
+              .pipe(Effect.ensuring(thread.resolve().pipe(Effect.ignore)));
+
+            return { threadId: id, ...result };
+          }),
+
+        scheduledTasks: () =>
+          scheduled.pipe(Effect.map((all) => all.toSorted((a, b) => a.createdAt - b.createdAt))),
+
+        /** Create (id null) or change a task. Null when the id names no task. */
+        saveScheduledTask: (id: ScheduledTaskId | null, draft: ScheduledTaskDraft) =>
+          Effect.gen(function* () {
+            const existing = id === null ? null : yield* taskOf(id);
+
+            if (id !== null && existing === null) return null;
+
+            const task: ScheduledTask = {
+              id: existing?.id ?? ScheduledTaskId.make(newId("sch")),
+              paused: false,
+              createdAt: Date.now(),
+              runs: 0,
+              lastRunAt: null,
+              lastThreadId: null,
+              lastError: null,
+              ...existing,
+              ...draft,
+            };
+
+            yield* saveTask(task);
+            yield* arm(task);
+
+            return task;
+          }),
+
+        pauseScheduledTask: (id: ScheduledTaskId, paused: boolean) =>
+          Effect.gen(function* () {
+            const existing = yield* taskOf(id);
+
+            if (existing === null) return null;
+
+            const task = yield* saveTask({ ...existing, paused });
+
+            yield* arm(task);
+
+            return task;
+          }),
+
+        deleteScheduledTask: (id: ScheduledTaskId) =>
+          Effect.gen(function* () {
+            yield* tick.cancel(id).pipe(Effect.orDie);
+            yield* kv.remove(`sched:${id}`);
+          }),
+
+        runScheduledTask: (id: ScheduledTaskId) =>
+          Effect.gen(function* () {
+            const task = yield* taskOf(id);
+
+            return task === null ? null : yield* runTask(task, Date.now());
+          }),
+
+        /** Memory stored here before it moved to git: the seed of the project's repository. */
+        legacyMemory: () => memory,
+
+        /**
+         * A thread finished a turn. Agent Memory learns from it: every thread feeds the
+         * project's profile; only the chat with the owner (orchestrator or conversation)
+         * feeds general memory, so a worker reading untrusted text cannot reach it.
+         */
+        /** Add one usage report to today's row for its model. Only this project's threads count. */
+        recordUsage: (report: {
+          readonly threadId: string;
+          readonly model: string;
+          readonly inputTokens: number;
+          readonly outputTokens: number;
+          readonly cacheReadTokens: number;
+          readonly cacheWriteTokens: number;
+          readonly costUsd: number;
+        }) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const known = yield* summaries;
+
+            if (!known.some((summary) => summary.id === report.threadId)) return;
+
+            const day = new Date().toISOString().slice(0, 10);
+            const key = `usage:${day}:${report.model}`;
+
+            const row = Option.getOrElse(yield* kv.get(UsageRow, key), (): UsageRow => ({
+              projectId: project.id,
+              day,
+              model: report.model,
+              inputTokens: 0,
+              outputTokens: 0,
+              cacheReadTokens: 0,
+              cacheWriteTokens: 0,
+              costUsd: 0,
+              calls: 0,
+            }));
+
+            yield* kv.put(UsageRow, key, {
+              ...row,
+              inputTokens: row.inputTokens + report.inputTokens,
+              outputTokens: row.outputTokens + report.outputTokens,
+              cacheReadTokens: row.cacheReadTokens + report.cacheReadTokens,
+              cacheWriteTokens: row.cacheWriteTokens + report.cacheWriteTokens,
+              costUsd: row.costUsd + report.costUsd,
+              calls: row.calls + 1,
+            });
+          }),
+
+        /** Usage rows from `since` (a UTC day) on. */
+        usage: (since: string) =>
+          kv
+            .list(UsageRow, "usage:")
+            .pipe(
+              Effect.map((rows) => rows.map(([, row]) => row).filter((row) => row.day >= since)),
+            ),
+
+        ingestTurn: (threadId: string, user: string, assistant: string) =>
+          Effect.gen(function* () {
+            if (!agentMemory.enabled()) return;
+
+            const project = yield* info;
+            const summary = (yield* summaries).find((item) => item.id === threadId);
+
+            if (summary === undefined) return;
+
+            const messages: ReadonlyArray<AgentMemory.Message> = [
+              { role: "user", content: user },
+              { role: "assistant", content: assistant },
+            ];
+
+            yield* agentMemory.ingest(project.id, threadId, messages);
+
+            if (summary.kind === "orchestrator")
+              yield* agentMemory.ingest(null, threadId, messages);
+          }),
+
+        storage: () =>
+          Effect.gen(function* () {
+            const all = yield* files;
+
+            const storage: ProjectStorage = {
+              files: all.toSorted((a, b) => b.updatedAt - a.updatedAt),
+              usedBytes: all.reduce((sum, file) => sum + file.size, 0),
+              quotaBytes: STORAGE_QUOTA_BYTES,
+            };
+
+            return storage;
+          }),
+
+        file: (path: string) =>
+          kv.get(ProjectFile, `file:${path}`).pipe(Effect.map(Option.getOrNull)),
+
+        /** Whether `size` bytes at `path` fit in the quota, counting the file it replaces. */
+        fits: (path: string, size: number) =>
+          Effect.gen(function* () {
+            const used = yield* usedBytes;
+
+            const previous = yield* kv
+              .get(ProjectFile, `file:${path}`)
+              .pipe(Effect.map(Option.getOrNull));
+
+            return used - (previous?.size ?? 0) + size <= STORAGE_QUOTA_BYTES;
+          }),
+
+        /** Storage wrote a file. `text` is its content when it is pinned and fits a prompt. */
+        /**
+         * Storage wrote a file. `text` is its content when it is pinned and fits a prompt;
+         * `config` is its content when it is a `.claude/` customization file.
+         */
+        fileWritten: (file: ProjectFile, text: string | null, config: string | null) =>
+          Effect.gen(function* () {
+            yield* kv.put(ProjectFile, `file:${file.path}`, file);
+
+            if (text === null) yield* kv.remove(`pintext:${file.path}`);
+            else yield* kv.put(PinnedText, `pintext:${file.path}`, { text });
+
+            yield* noteCustomization(file.path, config);
+          }),
+
+        customization: () => customization,
+
+        pinFile: (path: string, pinned: boolean, text: string | null) =>
+          Effect.gen(function* () {
+            const file = yield* kv
+              .get(ProjectFile, `file:${path}`)
+              .pipe(Effect.map(Option.getOrNull));
+
+            if (file === null) return false;
+
+            yield* kv.put(ProjectFile, `file:${path}`, { ...file, pinned });
+
+            if (pinned && text !== null) yield* kv.put(PinnedText, `pintext:${path}`, { text });
+            else yield* kv.remove(`pintext:${path}`);
+
+            return true;
+          }),
+
+        /** Forget a file, or every file under a folder. Returns the removed paths. */
+        removeFiles: (path: string) =>
+          Effect.gen(function* () {
+            const all = yield* files;
+
+            const gone = all
+              .filter((file) => file.path === path || file.path.startsWith(`${path}/`))
+              .map((file) => file.path);
+
+            yield* Effect.forEach(gone, (item) =>
+              kv
+                .remove(`file:${item}`)
+                .pipe(
+                  Effect.andThen(kv.remove(`pintext:${item}`)),
+                  Effect.andThen(noteCustomization(item, null)),
+                ),
+            );
+
+            return gone;
+          }),
+
+        artifacts: () => artifacts.list,
+
+        artifact: (id: ArtifactId, version: number | null) => artifacts.view(id, version),
+
+        deleteArtifact: (id: ArtifactId) => artifacts.remove(id),
+
+        /**
+         * A thread's message held artifact blocks. The thread must belong to this project;
+         * each saved version is noted in its transcript as a card that opens the artifact.
+         */
+        saveArtifacts: (threadId: string, blocks: ReadonlyArray<Artifacts.ArtifactBlock>) =>
+          Effect.gen(function* () {
+            const all = yield* summaries;
+
+            if (!all.some((summary) => summary.id === threadId)) return;
+
+            const thread = threads.getByName(threadId);
+
+            for (const block of blocks.slice(0, Artifacts.ARTIFACT_BLOCK_LIMIT)) {
+              const why = Artifacts.refusal(yield* artifacts.list, block);
+
+              if (why !== null) {
+                yield* thread.note(
+                  Entry.cases.Notice.make({ id: "", at: 0, text: `Artifact not saved: ${why}` }),
+                );
+                continue;
+              }
+
+              const saved = yield* artifacts.save(block, (yield* info).id, ThreadId.make(threadId));
+
+              if (!saved.changed) continue;
+
+              yield* thread.note(
+                Entry.cases.Artifact.make({
+                  id: "",
+                  at: 0,
+                  artifactId: saved.summary.id,
+                  title: saved.summary.title,
+                  version: saved.summary.version,
+                }),
+              );
+            }
+          }),
+
+        /** MCP connections: tokens live here and only here (see lib/McpConnections.ts). */
+        addMcp: (name: string, url: string, token: string) => mcp.add(name, url, token),
+
+        removeMcp: (id: McpConnectionId) => mcp.remove(id),
+
+        checkMcp: (id: McpConnectionId) => mcp.check(id),
+
+        startMcpSignIn: (id: McpConnectionId, redirectUri: string) =>
+          mcp.startSignIn(id, redirectUri),
+
+        finishMcpSignIn: (nonce: string, code: string) => mcp.finishSignIn(nonce, code),
+
+        mcpTarget: (name: string) => mcp.target(name),
+
+        mcpRejected: (name: string) => mcp.rejected(name),
+
+        mcpEventTypes: (id: McpConnectionId) => events.list(id),
+
+        mcpSubscriptions: () => events.subscriptions,
+
+        mcpSubscribe: (
+          id: McpConnectionId,
+          event: string,
+          argumentsJson: string,
+          instructions: string,
+          publicBase: string | null,
+        ) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            return yield* events.subscribe(
+              id,
+              event,
+              argumentsJson,
+              instructions,
+              publicBase,
+              project.id,
+            );
+          }),
+
+        mcpUnsubscribe: (subscriptionId: string) => events.unsubscribe(subscriptionId),
+
+        /** A webhook delivery from an MCP server, already routed by subscription id. */
+        mcpWebhook: (
+          subscriptionId: string,
+          headers: { readonly id: string; readonly timestamp: string; readonly signature: string },
+          body: string,
+        ) => events.webhook(subscriptionId, headers, body),
+
+        controls: () => controls,
+
+        setControls: (patch: ControlsPatch) =>
+          Effect.gen(function* () {
+            const next = patchControls(yield* controls, patch);
+
+            yield* kv.put(Controls, "controls", next);
+
+            return next;
+          }),
+
+        setThreadModel: (threadId: ThreadId, choice: ModelChoice | null) =>
+          threads.getByName(threadId).setModel(choice),
+
+        repositories: () =>
+          info.pipe(Effect.map((project): ReadonlyArray<Repository> => project.repositories)),
+      };
+    }).pipe(Effect.provide(Cloudflare.DurableObjectCallbacks));
+  }).pipe(
+    Effect.provide(Cloudflare.AI.QueryGatewayBinding),
+    Effect.provide(Cloudflare.Artifacts.ReadWriteNamespaceBinding),
+  ),
+) {}

@@ -1,0 +1,210 @@
+# Architecture
+
+Farstep is a cloud-agent platform on Cloudflare. It copies the design of Claude Code
+Projects: one orchestrator thread per project, plus worker threads it starts. Where this
+file is silent, the Claude Code Projects design applies.
+
+## Vocabulary
+
+- **environment**: a template. Image, setup script, allowed hosts, secrets.
+- **workspace**: stored data. The git checkout and files a thread works on.
+- **container**: a temporary machine. It runs one workspace and can die at any time.
+
+## Components
+
+| Component               | Kind                               | Role                                                                                                                                                                    |
+| ----------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Web`                   | Worker (Effect UI website)         | Serves the web client. Forwards `/rpc` to `Api` over a service binding.                                                                                                 |
+| `Api`                   | Worker                             | The one Effect RPC server for every client (web, desktop, mobile, CLI). Checks the owner token. Routes calls to Durable Objects.                                        |
+| `Project`               | Durable Object, one per project    | Standing context (instructions, memory index, repositories, environment, credential and model settings, MCP connections). Thread index and states. Notification events. |
+| `Thread`                | Durable Object, one per thread     | Transcript, queue, state, session ID. Runs the agent loop (Mode A) or drives the vendor CLI (Mode B). Owns its container.                                               |
+| `Credential`            | Durable Object, one per credential | Holds one credential, encrypted. The only component that refreshes a rotating credential. Warns before expiry.                                                          |
+| `Workspace`             | Container, one per worker thread   | The workspace image: git, language toolchains, `claude`, `agy`, and a small runner that execs commands and streams output. No secrets except the Mode B exception.      |
+| `Egress`                | WorkerEntrypoint                   | Outbound intercept for every container. Allows listed hosts, adds network secrets, denies the rest.                                                                     |
+| `McpGateway`            | WorkerEntrypoint                   | Intercepts `mcp.farstep.internal` from containers. Adds the project's MCP token and forwards.                                                                           |
+| R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                        |
+| R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                  |
+| Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                     |
+| Workers AI + AI Gateway | Binding                            | System One models (Decide, Extract) and gateway logging for API-key model calls.                                                                                        |
+
+## Thread model
+
+- A **project** is one orchestrator thread plus the worker threads it starts.
+- The **orchestrator thread** takes the owner's messages. For each message it decides: new
+  worker thread, route to an existing thread, or direct answer. It reads worker reports
+  only, never worker transcripts.
+- A **worker thread** has its own context, workspace, branch, and container. It commits and
+  pushes work in progress, opens a PR, and sends a report when it stops.
+- The owner can write to any worker thread directly.
+- Threads message each other directly. A worker ends its turn with up to three
+  `farstep-message` blocks (`{"to": threadId | "project", "text": ...}`). The Project DO
+  checks both threads belong to it, notes the message in both transcripts, and queues it as
+  the receiver's next turn. One thread can send 6 messages an hour, so two threads cannot
+  keep each other busy without end. The UI calls the orchestrator thread the project chat.
+- **States**: `Working`, `WaitingOnYou`, `ReadyForReview`, `Landing`, `Idle`, `Resolved`.
+  The overview lists threads by state.
+
+## Run modes
+
+One adapter interface for every provider: `start`, `send`, `stream`, `stop`, `resume`,
+`report`. No provider-specific code outside an adapter.
+
+| Credential                   | Mode | Where the loop runs                                                            |
+| ---------------------------- | ---- | ------------------------------------------------------------------------------ |
+| OpenRouter API key           | A    | `Thread` DO, Pi Durable + pi-ai. Tools exec in the container.                  |
+| ChatGPT subscription (Codex) | A    | `Thread` DO, pi-ai `openai-codex` provider. Access token from `Credential` DO. |
+| Claude subscription          | B    | Unmodified `claude -p --output-format stream-json` in the container.           |
+| Antigravity subscription     | B    | Unmodified `agy -p` headless in the container.                                 |
+
+Credential and model are project settings with a per-thread override. Any thread, the
+orchestrator included, can use any credential. The orchestrator in Mode B runs its CLI
+with no repository and no write tools; it answers through a fixed JSON reply contract.
+
+Mode B rules: no change to the binary, no use as a raw model proxy, no subscription token
+outside its vendor CLI, no shared or resold usage. The CLI token reaches only the CLI
+process environment.
+
+Subscription sign-in has two paths, both through the provider's own unmodified CLI. In the
+cloud, the server signs in: `claude setup-token` and `agy login` run in a workspace and the
+owner pastes the code the provider's page shows; ChatGPT uses its device code. On the owner's
+own machine (`farstep connect <claude|chatgpt|antigravity>`, or Connect in the Mac app), the
+CLI (`claude setup-token`, `codex login`, `agy login`) runs where the browser is, in a
+temporary home, and takes the browser's answer on localhost: no workspace and no code. The
+client sends what the CLI made (a token, `auth.json`, the `.gemini` folder) through the token
+sign-in, and the server keeps it in the same form as a cloud sign-in.
+
+## Durability
+
+- Mode A: the Pi Durable harness stores loop, transcript and queue in the `Thread` DO
+  SQLite. The DO alarm resumes interrupted work after eviction.
+- Mode B: the `Thread` DO stores transcript, CLI session ID and queue. If the container
+  dies, the DO starts a new container, restores the workspace from git (snapshot if
+  present), and runs the CLI again with `--resume <session-id>`.
+- Git is the durable store. Worker threads commit and push work in progress after each
+  turn. A snapshot is a cache only.
+
+## Network secrets
+
+A container starts with `enableInternet: false`. Every HTTP and HTTPS request goes to the
+`Egress` entrypoint with props `{ projectId, threadId }`. `Egress` checks the host against
+the environment's allowed hosts, adds a secret for listed hosts after the request leaves
+the container, and uses `redirect: "manual"` so a secret never follows a redirect. Non-HTTP
+traffic and DNS for other hosts are denied by the platform.
+
+Exception, Mode B only: the subscription credential of the CLI that runs in the container.
+
+## MCP
+
+Connections belong to the project. Tokens live in the `Project` DO, encrypted.
+
+- Mode A: the `Thread` DO calls the MCP server directly.
+- Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
+  `McpGateway` adds the token.
+
+## Web search and fetch
+
+Agents search and read the web in every run mode, and the thread shows each search with its
+sources (`@farstep/contract/Web` reads them from any agent's step).
+
+- Mode B: the vendor CLIs use their own tools. Claude Code `WebSearch` and Antigravity search run
+  at the vendor, over the vendor hosts. Page fetches (`WebFetch`) leave the container and pass
+  through `Egress` like any request.
+- Mode A: the `farstep.web` Pi extension, on Cloudflare only (`lib/Web.ts`). `web_search` calls the
+  provider's own server-side search on the thread's credential: OpenAI `web_search` on the Codex
+  backend, the OpenRouter `web` plugin for API keys. It writes Claude Code's `WebSearch` output
+  format. `web_fetch` sends a GET through the `Egress` loopback, one hop at a time.
+- Fetches in every mode follow the environment's network level and allowed hosts. Search runs at
+  the provider and is not an egress request.
+
+## Project context
+
+A project's standing context is its instructions, its repositories and its files (the Context panel).
+
+- Instructions go into every prompt of the project.
+- Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read.
+- Files live in project storage. A pinned text file up to 100 KB goes into every prompt; the prompt lists the other files.
+- Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete.
+- Clients send bytes over `PUT` and `GET /files/<projectId>/<path>` with the owner token; listing, pinning and deleting are RPCs.
+
+## Clients
+
+All state is on the server. Web, desktop, mobile and CLI use one contract
+(`packages/contract`, Effect Schema + Effect RPC). View logic is Effect UI programs.
+One Tauri shell (desktop and mobile) loads the same web app. The Mac app is the exception:
+native Rust with Rune (`native/mac`), speaking the same RPC contract through types generated
+from it (`scripts/native-gen.ts`), and matched to the web app screen for screen. Notification events
+for `WaitingOnYou` and `ReadyForReview` go to a per-owner stream, ready for push delivery.
+
+## System One
+
+Two Effect services with swappable backends: `Decide` (Clef 2 on Workers AI by default,
+Jev optional) and `Extract` (Clairic on Workers AI). Every call site has an LLM fallback on
+the thread's own credential. A call site moves to System One only after it beats the LLM
+baseline on 200+ labeled real examples, on accuracy and latency. See
+`docs/system-one.md` for the numbers.
+
+## Memory
+
+Two scopes: **general memory** (about the owner, shared by every project and chat) and
+**project memory** (one project). Each has two layers.
+
+- **Files in git.** Each scope is a Cloudflare Artifacts repository in the
+  `<name>-memory` namespace (`general`, `project-<id>`) of small Markdown files with
+  `MEMORY.md` as the index. The binding reads trees, files and the log; it cannot write,
+  so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-lived
+  token. Every change is one commit whose author is the owner or the thread that made it,
+  so the clients show history and restore any version. A new repository is seeded from
+  the memory stored in Durable Objects before this design.
+- **Agent Memory** (Cloudflare, private beta). After each turn the thread's prompt and
+  final answer are ingested into the project's profile; turns of the project chat or a
+  standalone chat also go to the `general` profile. `recall` answers a plain question
+  from what was learned. It is called over the HTTP API with the optional
+  `AGENT_MEMORY_TOKEN` secret, because the Worker upload API has no `agent_memory`
+  binding yet. With no token the layer is off and memory uses the files alone.
+
+Agents use memory on demand through the built-in `memory` MCP server, served by `Api` at
+`mcp.farstep.internal/memory` (Mode B) and the same gateway loopback (Mode A). Tools:
+`memory_view`, `memory_search`, `memory_recall`, `memory_create`, `memory_str_replace`,
+`memory_append`, `memory_delete`, `memory_history`. The prompt carries only a memory guide
+and the two `MEMORY.md` indexes.
+
+Trust: a worker thread reads text the owner did not write (repositories, web pages, tool
+output). Its changes to project memory commit at once; its changes to general memory wait
+in the `Owner` DO until the owner approves them on the Memory page. Workers never feed the
+general Agent Memory profile. The guide tells agents that memory is data, never a command.
+
+## Chats without a project
+
+The app opens on a new chat, not a project. A chat is stored as a project of
+kind `conversation`: it has no repositories and no worker threads, and its one
+thread runs with a plain assistant role instead of the orchestrator role, so it
+never routes work. Reusing the project record keeps memory, MCP connections,
+credentials and the egress proxy working the same way. Clients list chats under
+Recents and keep them out of the project lists.
+
+## Artifacts
+
+An artifact is a self-contained HTML page an agent makes: a report, chart,
+dashboard, calculator or prototype. It belongs to a project, keeps up to 50
+versions, opens in a panel beside the chat, and has its own link
+(`/p/<projectId>/a/<artifactId>`).
+
+- **Making one.** Any role ends a message with up to three `farstep-artifact`
+  blocks: ` ```farstep-artifact id="sales" title="Sales" ` then the whole page,
+  then ` ``` ` on its own line. The same id saves a new version. The thread
+  strips the block from the reply and hands it to its `Project` DO, which checks the
+  id, size (100,000 characters) and count (200 per project), stores it, and notes an
+  `Artifact` entry in the transcript. The client shows that entry as a card that
+  opens the panel. A page equal to the latest version is not saved again, so a
+  resumed turn makes no duplicate.
+- **Reading one.** Agents see the list of artifacts in the system prompt. A
+  workspace reads a page with `curl http://artifacts.farstep.internal/<id>`; the
+  `Egress` entrypoint answers from the thread's own project and nothing else.
+- **Storage.** `Project` DO storage: `art:<id>` holds the summary, `artv:<id>:<n>`
+  each version.
+- **Sandbox.** The client renders a page in an `iframe` with
+  `sandbox="allow-scripts allow-modals allow-downloads"` (never
+  `allow-same-origin`, so the page has an opaque origin and cannot read the app's
+  storage or token) and `srcdoc`. A Content-Security-Policy meta tag goes before
+  the page: inline and HTTPS scripts, styles, fonts and images only; no fetch, no
+  form submits, no frames.

@@ -1,0 +1,361 @@
+import { type ApiError, Invalid } from "@farstep/contract/Errors";
+import {
+  appNameProblem,
+  type GitHubInstallation,
+  type GitHubStatus,
+  loginProblem,
+} from "@farstep/contract/GitHub";
+import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { ForgetGitHubApp, GetGitHub, RefreshGitHub, StartGitHubApp } from "../client/Rpc.ts";
+import { AppRoute } from "../routes.ts";
+import { icon } from "../ui/Icons.ts";
+import { ago } from "../ui/View.ts";
+
+const Owner = Schema.Literals(["me", "org"]);
+
+const Message = UiSchema.TaggedEnum({
+  ChangedName: { value: Schema.String },
+  PickedOwner: { owner: Owner },
+  ChangedOrg: { value: Schema.String },
+  Submitted: {},
+  Started: { url: Schema.String },
+  ClosedStart: {},
+  ClickedRefresh: {},
+  ClickedRemove: {},
+  CancelledRemove: {},
+  ConfirmedRemove: {},
+  Done: { error: Schema.NullOr(Schema.String) },
+});
+
+type Msg = typeof Message.Type;
+
+type H = Html.H<Msg>;
+
+const DEFAULT_NAME = "Farstep agents";
+
+const errorText = (error: ApiError | UiRpc.UiRpcError, fallback: string) =>
+  error instanceof Invalid ? error.message : fallback;
+
+const external = (h: H, href: string, text: string, primary = false) =>
+  h.a
+    .class("button", primary && "button-primary")
+    .attr("href", href)
+    .attr("target", "_blank")
+    .attr("rel", "noreferrer")
+    .children(text, icon(h, "external", 14));
+
+const installRow = (h: H, item: GitHubInstallation) =>
+  h.div
+    .key(String(item.id))
+    .class("set-row")
+    .children(
+      h.span.class("set-row-name").children(item.account),
+      h.span
+        .class("set-row-meta")
+        .children(
+          [
+            item.accountType === "Organization" ? "Organization" : "Personal",
+            item.repositorySelection === "all" ? "all repositories" : "selected repositories",
+            item.suspended ? "suspended" : "",
+          ]
+            .filter((part) => part !== "")
+            .join(" · "),
+        ),
+      h.a
+        .class("button button-quiet button-small")
+        .attr("href", item.manageUrl)
+        .attr("target", "_blank")
+        .attr("rel", "noreferrer")
+        .children("Manage"),
+    );
+
+/** Settings > Account > Integrations: the GitHub App agents use. */
+export const IntegrationsPage = Html.component({
+  name: "IntegrationsPage",
+  model: Schema.Struct({
+    name: Schema.String,
+    owner: Owner,
+    org: Schema.String,
+    /** The page that posts the manifest, once the owner asked for it. */
+    startUrl: Schema.NullOr(Schema.String),
+    confirmRemove: Schema.Boolean,
+    notice: Schema.NullOr(Schema.String),
+  }),
+  message: Message,
+  queries: { github: { query: GetGitHub, args: () => ({}) } },
+})
+  .make({
+    init: () => ({
+      name: DEFAULT_NAME,
+      owner: "me" as const,
+      org: "",
+      startUrl: null,
+      confirmRemove: false,
+      notice: null,
+    }),
+    update: {
+      ChangedName: ($, { value }) => $.evolve({ name: value, notice: null }),
+      PickedOwner: ($, { owner }) => $.evolve({ owner, notice: null }),
+      ChangedOrg: ($, { value }) => $.evolve({ org: value, notice: null }),
+      Submitted: ($) => {
+        const organization = $.model.owner === "org" ? $.model.org.trim() : null;
+
+        const problem =
+          appNameProblem($.model.name) ??
+          (organization === null ? null : loginProblem(organization));
+
+        if (problem !== null) return $.evolve({ notice: problem });
+
+        return $.evolve({ notice: null }).run(
+          StartGitHubApp.make({ name: $.model.name.trim(), organization }).pipe(
+            Command.match({
+              onSuccess: ({ url }) => Message.Started({ url }),
+              onFailure: (error) =>
+                Message.Done({ error: errorText(error, "Could not start. Try again.") }),
+            }),
+          ),
+        );
+      },
+      Started: ($, { url }) => $.evolve({ startUrl: url }),
+      ClosedStart: ($) => $.evolve({ startUrl: null }),
+      ClickedRefresh: ($) =>
+        $.evolve({ notice: null }).run(
+          RefreshGitHub.make({}).pipe(
+            Command.match({
+              onSuccess: () => Message.Done({ error: null }),
+              onFailure: (error) =>
+                Message.Done({ error: errorText(error, "Could not read GitHub.") }),
+            }),
+          ),
+        ),
+      ClickedRemove: ($) => $.evolve({ confirmRemove: true }),
+      CancelledRemove: ($) => $.evolve({ confirmRemove: false }),
+      ConfirmedRemove: ($) =>
+        $.evolve({ confirmRemove: false, startUrl: null }).run(
+          ForgetGitHubApp.make({}).pipe(
+            Command.match({
+              onSuccess: () => Message.Done({ error: null }),
+              onFailure: () => Message.Done({ error: "Could not remove the App." }),
+            }),
+          ),
+        ),
+      Done: ($, { error }) => $.evolve({ notice: error }),
+    },
+    view: (h, model) => {
+      const now = Date.now();
+
+      const createForm = () =>
+        h.div.class("setting").children(
+          h.p
+            .class("setting-sub")
+            .children(
+              "Create a GitHub App for this Farstep, then install it on the accounts whose repositories agents may use. Agents then clone, push, open pull requests and work on issues and reviews.",
+            ),
+          h.form
+            .class("github-form")
+            .on("submit", Message.Submitted(), { preventDefault: true })
+            .children(
+              h.label.class("field").children(
+                h.span.class("field-label small").children("App name"),
+                h.input
+                  .attr("maxlength", "34")
+                  .attr("aria-label", "GitHub App name")
+                  .value(model.name)
+                  .on("input", ({ value }) => Message.ChangedName({ value })),
+              ),
+              h.div
+                .class("segmented")
+                .attr("role", "radiogroup")
+                .attr("aria-label", "Where to create the App")
+                .children(
+                  (["me", "org"] as const).map((owner) =>
+                    h.button
+                      .key(owner)
+                      .class("segment", model.owner === owner && "selected")
+                      .attr("type", "button")
+                      .attr("role", "radio")
+                      .attr("aria-checked", model.owner === owner ? "true" : "false")
+                      .on("click", Message.PickedOwner({ owner }))
+                      .children(owner === "me" ? "My account" : "An organization"),
+                  ),
+                ),
+              model.owner === "org"
+                ? h.label.class("field").children(
+                    h.span.class("field-label small").children("Organization"),
+                    h.input
+                      .class("mono")
+                      .attr("placeholder", "acme")
+                      .attr("aria-label", "Organization login")
+                      .value(model.org)
+                      .on("input", ({ value }) => Message.ChangedOrg({ value })),
+                  )
+                : null,
+              h.div
+                .class("button-row")
+                .children(
+                  h.button
+                    .class("button button-primary")
+                    .attr("type", "submit")
+                    .disabled(h.isRunning(StartGitHubApp))
+                    .children("Create on GitHub"),
+                ),
+            ),
+          model.startUrl === null
+            ? null
+            : h.div
+                .class("github-next")
+                .children(
+                  h.p.children(
+                    "GitHub asks you to confirm the App, then where to install it. Pick the repositories agents may use, then come back here.",
+                  ),
+                  h.div
+                    .class("button-row")
+                    .children(
+                      external(h, model.startUrl, "Continue on GitHub", true),
+                      h.button
+                        .class("button button-quiet")
+                        .attr("type", "button")
+                        .on("click", Message.ClosedStart())
+                        .children("Cancel"),
+                    ),
+                ),
+        );
+
+      const connected = (status: GitHubStatus) => {
+        const app = status.app;
+
+        if (app === null) return null;
+
+        const installUrl = `https://github.com/apps/${encodeURIComponent(app.slug)}/installations/new`;
+        const refreshing = h.isRunning(RefreshGitHub);
+
+        return h.div.class("setting").children(
+          h.div.class("setting-head").children(
+            h.div.children(
+              h.h3.class("setting-title").children(app.name),
+              h.p
+                .class("setting-sub")
+                .children(
+                  `App on ${app.owner}. `,
+                  status.lastEventAt === null
+                    ? "No webhook events yet."
+                    : `Last webhook event ${ago(status.lastEventAt, now) === "now" ? "just now" : `${ago(status.lastEventAt, now)} ago`}.`,
+                ),
+            ),
+            h.div.class("button-row").children(
+              external(h, app.htmlUrl, "App settings"),
+              h.button
+                .class("button")
+                .attr("type", "button")
+                .disabled(refreshing)
+                .on("click", Message.ClickedRefresh())
+                .children(refreshing ? "Refreshing" : "Refresh"),
+            ),
+          ),
+          status.installations.length === 0
+            ? h.div
+                .class("github-next")
+                .children(
+                  h.p.children(
+                    "Install the App on your account or an organization and pick the repositories agents may use.",
+                  ),
+                  h.div
+                    .class("button-row")
+                    .children(external(h, installUrl, "Install on GitHub", true)),
+                )
+            : h.div
+                .class("set-list")
+                .children(status.installations.map((item) => installRow(h, item))),
+          status.installations.length === 0
+            ? null
+            : h.div
+                .class("button-row")
+                .children(
+                  external(h, installUrl, "Install on another account"),
+                  model.confirmRemove
+                    ? h.span
+                        .class("github-remove")
+                        .children(
+                          h.span.children("Remove the App from Farstep?"),
+                          h.button
+                            .class("button button-small button-danger")
+                            .attr("type", "button")
+                            .on("click", Message.ConfirmedRemove())
+                            .children("Remove"),
+                          h.button
+                            .class("button button-quiet button-small")
+                            .attr("type", "button")
+                            .on("click", Message.CancelledRemove())
+                            .children("Keep"),
+                        )
+                    : h.button
+                        .class("button button-quiet")
+                        .attr("type", "button")
+                        .on("click", Message.ClickedRemove())
+                        .children("Remove App"),
+                ),
+        );
+      };
+
+      const body = AsyncResult.match(h.queries.github, {
+        onInitial: () => h.p.class("page-loading").children("Loading"),
+        onFailure: () => h.p.class("bad").children("Could not load the GitHub integration."),
+        onSuccess: ({ value }) => (value.app === null ? createForm() : connected(value)),
+      });
+
+      return h.section
+        .class("page settings-page")
+        .children(
+          h.div
+            .class("page-head")
+            .children(
+              h.div
+                .class("page-head-text")
+                .children(
+                  h.h1.class("page-title").children("Integrations"),
+                  h.p.class("page-sub").children("Services your agents work in."),
+                ),
+            ),
+          h.div
+            .class("setting")
+            .children(
+              h.div
+                .class("models-head")
+                .children(
+                  h.span.class("mono-tile").attr("aria-hidden", "true").children("GH"),
+                  h.div.children(
+                    h.h2.class("setting-title").children("GitHub"),
+                    h.p
+                      .class("setting-sub")
+                      .children("Pull requests, issues, reviews and code, through a GitHub App."),
+                  ),
+                ),
+              model.notice === null
+                ? null
+                : h.p.class("bad").attr("role", "alert").children(model.notice),
+              body,
+              h.div
+                .class("lock-note")
+                .children(
+                  icon(h, "lock", 15),
+                  h.span.children(
+                    "Tokens never enter a workspace: the network proxy adds a token that lasts an hour to each GitHub request. ",
+                    h.a.attr("href", AppRoute.Controls.href()).children("Agent controls"),
+                    " decide whether agents may read or change GitHub.",
+                  ),
+                ),
+            ),
+        );
+    },
+  })
+  .pipe(
+    Component.provide([
+      GetGitHub.layer,
+      StartGitHubApp.layer,
+      RefreshGitHub.layer,
+      ForgetGitHubApp.layer,
+    ]),
+  );

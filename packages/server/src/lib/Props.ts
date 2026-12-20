@@ -1,0 +1,104 @@
+import { Attachment, ThreadSummary } from "@farstep/contract/Thread";
+import * as Schema from "effect/Schema";
+import { ArtifactBlock } from "./Artifacts.ts";
+import { RouteDecision } from "./Routing.ts";
+
+/**
+ * Props a Durable Object puts on the stub it hands a container intercept.
+ * The Api Worker's fetch handler reads them from ctx.props and acts as the
+ * egress proxy, the MCP gateway or the project files host.
+ */
+export const InterceptProps = Schema.TaggedUnion({
+  Egress: {
+    projectId: Schema.NullOr(Schema.String),
+    threadId: Schema.NullOr(Schema.String),
+    /** Hosts the vendor CLI needs, added to the environment's list (Mode B and sign-in). */
+    extraHosts: Schema.Array(Schema.String),
+    /** Set only while the setup script runs: the container may save the setup cache. */
+    snapshotWrite: Schema.optional(Schema.Boolean),
+    /** The thread's credential, so the proxy can note Claude's rate-limit headers for it. */
+    credentialId: Schema.optional(Schema.NullOr(Schema.String)),
+    /** The thread's key for its own GitHub steps, which pass the chat's GitHub controls. */
+    systemKey: Schema.optional(Schema.String),
+  },
+  /** threadId names the caller for the built-in memory server; missing on older stubs. */
+  Mcp: { projectId: Schema.String, threadId: Schema.optional(Schema.String) },
+  /** Project files for agents, at CONTEXT_HOST: read, list and save. */
+  Context: { projectId: Schema.String },
+  /** A thread tells its project that its summary changed (threads never bind the Project DO). */
+  Upcall: { projectId: Schema.String },
+});
+
+export type InterceptProps = typeof InterceptProps.Type;
+
+/** What gh in a container sends as its token; Egress puts the real one in its place. */
+export const GITHUB_PLACEHOLDER = "farstep-egress";
+
+/** The header git sends the system key in (gh sends it as its token). Egress drops it. */
+export const GITHUB_SYSTEM_HEADER = "x-farstep-system";
+
+/** Hosts each vendor CLI needs to reach its own service. */
+export const vendorHosts = {
+  "claude-subscription": [
+    "api.anthropic.com",
+    "console.anthropic.com",
+    "claude.ai",
+    "*.claude.ai",
+    "statsig.anthropic.com",
+    "platform.claude.com",
+  ],
+  "antigravity-subscription": [
+    "*.googleapis.com",
+    "accounts.google.com",
+    "oauth2.googleapis.com",
+    "antigravity.google",
+    "*.antigravity.google",
+  ],
+  "codex-subscription": [],
+  "openrouter-key": [],
+} as const;
+
+/** What a thread sends its project through the Upcall loopback. */
+export const UpcallBody = Schema.TaggedUnion({
+  Changed: { summary: ThreadSummary },
+  /** The orchestrator decided how to route an owner message. */
+  Route: {
+    threadId: Schema.String,
+    requestId: Schema.String,
+    message: Schema.String,
+    /** In order; one "answer" when the reply routes nothing. */
+    decisions: Schema.Array(RouteDecision),
+    /** The owner message's attachments, passed on to the worker. */
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  },
+  /** A thread sent a message to another thread of its project. */
+  Relay: {
+    from: Schema.String,
+    to: Schema.String,
+    text: Schema.String,
+    requestId: Schema.String,
+  },
+  /** A turn finished: its prompt and final answer, for Agent Memory to learn from. */
+  Turn: {
+    threadId: Schema.String,
+    user: Schema.String,
+    assistant: Schema.String,
+  },
+  /** A model call or CLI turn reported tokens and cost. */
+  Usage: {
+    threadId: Schema.String,
+    model: Schema.String,
+    inputTokens: Schema.Number,
+    outputTokens: Schema.Number,
+    cacheReadTokens: Schema.Number,
+    cacheWriteTokens: Schema.Number,
+    costUsd: Schema.Number,
+  },
+  /** A thread's message held artifact pages to save. */
+  Artifact: {
+    threadId: Schema.String,
+    blocks: Schema.Array(ArtifactBlock),
+  },
+});
+
+export type UpcallBody = typeof UpcallBody.Type;

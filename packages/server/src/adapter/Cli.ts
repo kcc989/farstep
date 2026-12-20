@@ -1,0 +1,505 @@
+import type { RuntimeContext } from "alchemy";
+import { CONTEXT_HOST } from "@farstep/contract/Project";
+import { compactCommand, type WorkerReport } from "@farstep/contract/Thread";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import type { EffectiveControls } from "@farstep/contract/Controls";
+import { claudeArgs } from "../lib/Approvals.ts";
+import { AccessGrant } from "../lib/Secrets.ts";
+import {
+  AdapterError,
+  AgentEvent,
+  attachmentDir,
+  attachmentNote,
+  CredentialRejected,
+  type Adapter,
+  type AgentSession,
+  type SessionContext,
+  type TurnInput,
+} from "./Adapter.ts";
+
+/** What the Thread DO gives a Mode B adapter: its container, its grant, its saved progress. */
+export interface CliHost {
+  readonly grant: Effect.Effect<AccessGrant, AdapterError, RuntimeContext>;
+  /** Ensure the container runs and the workspace is restored. True when it was (re)started. */
+  readonly ensureContainer: Effect.Effect<boolean, AdapterError, RuntimeContext>;
+  /** Run a shell script; the env map goes to that one process only. */
+  readonly sh: (
+    script: string,
+    env?: Readonly<Record<string, string>>,
+  ) => Effect.Effect<{ exitCode: number; output: string }, AdapterError, RuntimeContext>;
+  /** Stream lines of a command's stdout. */
+  readonly lines: (
+    cmd: ReadonlyArray<string>,
+  ) => Stream.Stream<string, AdapterError, RuntimeContext>;
+  /** Persisted tail position: the next log line to read for a turn. */
+  readonly offset: (turnId: string) => Effect.Effect<number, never, RuntimeContext>;
+  readonly saveOffset: (turnId: string, line: number) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+// Claude Code `--output-format stream-json` and Gemini-lineage `stream-json` events.
+const Block = Schema.Struct({
+  type: Schema.String,
+  text: Schema.optional(Schema.String),
+  thinking: Schema.optional(Schema.String),
+  id: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  input: Schema.optional(Schema.Json),
+  tool_use_id: Schema.optional(Schema.String),
+  content: Schema.optional(Schema.Json),
+  is_error: Schema.optional(Schema.Boolean),
+});
+
+const Line = Schema.Struct({
+  type: Schema.String,
+  subtype: Schema.optional(Schema.String),
+  session_id: Schema.optional(Schema.String),
+  is_error: Schema.optional(Schema.Boolean),
+  result: Schema.optional(Schema.String),
+  code: Schema.optional(Schema.Number),
+  message: Schema.optional(
+    Schema.Struct({
+      content: Schema.optional(Schema.Union([Schema.String, Schema.Array(Block)])),
+      // Claude Code: the usage of the model call this assistant message came from
+      usage: Schema.optional(
+        Schema.Struct({
+          input_tokens: Schema.optional(Schema.Number),
+          output_tokens: Schema.optional(Schema.Number),
+          cache_read_input_tokens: Schema.optional(Schema.Number),
+          cache_creation_input_tokens: Schema.optional(Schema.Number),
+        }),
+      ),
+    }),
+  ),
+  /** Claude Code `compact_boundary`: the context size after a compaction, when it says. */
+  compact_metadata: Schema.optional(Schema.Struct({ post_tokens: Schema.optional(Schema.Number) })),
+  /** Set on a subagent's messages; their usage is not the main context. */
+  parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Claude Code result: per model, with its context window. */
+  modelUsage: Schema.optional(
+    Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.optional(Schema.Number) })),
+  ),
+  // Gemini-lineage fields
+  role: Schema.optional(Schema.String),
+  content: Schema.optional(Schema.Json),
+  delta: Schema.optional(Schema.Boolean),
+  tool_name: Schema.optional(Schema.String),
+  tool_id: Schema.optional(Schema.String),
+  parameters: Schema.optional(Schema.Json),
+  status: Schema.optional(Schema.String),
+  output: Schema.optional(Schema.Json),
+  error: Schema.optional(Schema.Json),
+  // Claude Code result usage and cost
+  usage: Schema.optional(
+    Schema.Struct({
+      input_tokens: Schema.optional(Schema.Number),
+      output_tokens: Schema.optional(Schema.Number),
+      cache_read_input_tokens: Schema.optional(Schema.Number),
+      cache_creation_input_tokens: Schema.optional(Schema.Number),
+    }),
+  ),
+  total_cost_usd: Schema.optional(Schema.Number),
+  // Gemini-lineage result stats
+  stats: Schema.optional(
+    Schema.Struct({
+      input_tokens: Schema.optional(Schema.Number),
+      output_tokens: Schema.optional(Schema.Number),
+      cached: Schema.optional(Schema.Number),
+    }),
+  ),
+});
+
+type Line = typeof Line.Type;
+
+const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(Line));
+
+const stringOf = (value: Schema.Json | undefined): string =>
+  value === undefined
+    ? ""
+    : Schema.decodeUnknownOption(Schema.String)(value).pipe(
+        Option.getOrElse(() => JSON.stringify(value)),
+      );
+
+const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
+
+/** Map one CLI output line to agent events. Unknown lines are dropped. */
+export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
+  Option.match(decodeLine(raw), {
+    onNone: () => [],
+    onSome: (line: Line): ReadonlyArray<AgentEvent> => {
+      const events: Array<AgentEvent> = [];
+
+      if (line.session_id !== undefined && (line.type === "system" || line.type === "init")) {
+        events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id }));
+      }
+
+      const blocks = Array.isArray(line.message?.content) ? line.message.content : [];
+      const callUsage = line.message?.usage;
+
+      const used =
+        callUsage === undefined
+          ? 0
+          : (callUsage.input_tokens ?? 0) +
+            (callUsage.cache_read_input_tokens ?? 0) +
+            (callUsage.cache_creation_input_tokens ?? 0) +
+            (callUsage.output_tokens ?? 0);
+
+      // Synthetic messages (such as a command's answer) report zero; they say nothing of the context.
+      if (line.type === "assistant" && used > 0 && (line.parent_tool_use_id ?? null) === null)
+        events.push(AgentEvent.cases.Context.make({ usedTokens: used, windowTokens: null }));
+
+      const compactedTo = line.compact_metadata?.post_tokens;
+
+      if (compactedTo !== undefined && compactedTo > 0)
+        events.push(AgentEvent.cases.Context.make({ usedTokens: compactedTo, windowTokens: null }));
+
+      const windows = Object.values(line.modelUsage ?? {}).flatMap((model) =>
+        model.contextWindow === undefined ? [] : [model.contextWindow],
+      );
+
+      // Subagent models are listed too; the main model has the largest window.
+      if (line.type === "result" && windows.length > 0)
+        events.push(
+          AgentEvent.cases.Context.make({ usedTokens: null, windowTokens: Math.max(...windows) }),
+        );
+
+      for (const block of blocks) {
+        if (block.type === "text" && block.text !== undefined) {
+          events.push(AgentEvent.cases.Text.make({ text: block.text }));
+        } else if (block.type === "thinking" && block.thinking !== undefined) {
+          events.push(AgentEvent.cases.Thinking.make({ text: block.thinking }));
+        } else if (block.type === "tool_use") {
+          events.push(
+            AgentEvent.cases.ToolCall.make({
+              callId: block.id ?? "",
+              name: block.name ?? "tool",
+              input: JSON.stringify(block.input ?? {}),
+            }),
+          );
+        } else if (block.type === "tool_result") {
+          events.push(
+            AgentEvent.cases.ToolResult.make({
+              callId: block.tool_use_id ?? "",
+              output: stringOf(block.content).slice(0, 20_000),
+              isError: block.is_error ?? false,
+            }),
+          );
+        }
+      }
+
+      if (line.type === "message" && line.role === "assistant") {
+        const text = stringOf(line.content);
+
+        events.push(
+          line.delta === true
+            ? AgentEvent.cases.TextDelta.make({ text })
+            : AgentEvent.cases.Text.make({ text }),
+        );
+      }
+
+      if (line.type === "tool_use") {
+        events.push(
+          AgentEvent.cases.ToolCall.make({
+            callId: line.tool_id ?? "",
+            name: line.tool_name ?? "tool",
+            input: JSON.stringify(line.parameters ?? {}),
+          }),
+        );
+      }
+
+      if (line.type === "tool_result") {
+        events.push(
+          AgentEvent.cases.ToolResult.make({
+            callId: line.tool_id ?? "",
+            output: stringOf(line.output ?? line.error).slice(0, 20_000),
+            isError: line.status === "error",
+          }),
+        );
+      }
+
+      if (line.type === "result" && (line.usage !== undefined || line.stats !== undefined)) {
+        events.push(
+          AgentEvent.cases.Usage.make({
+            inputTokens: line.usage?.input_tokens ?? line.stats?.input_tokens ?? 0,
+            outputTokens: line.usage?.output_tokens ?? line.stats?.output_tokens ?? 0,
+            cacheReadTokens: line.usage?.cache_read_input_tokens ?? line.stats?.cached ?? 0,
+            cacheWriteTokens: line.usage?.cache_creation_input_tokens ?? 0,
+            costUsd: line.total_cost_usd ?? 0,
+          }),
+        );
+      }
+
+      if (line.type === "result") {
+        const failed = line.is_error === true || line.status === "error";
+        const error = failed ? (line.result ?? stringOf(line.error)) : null;
+
+        events.push(
+          AgentEvent.cases.TurnEnded.make({ stopReason: failed ? "error" : "end", error }),
+        );
+      }
+
+      if (line.type === "farstep_exit") {
+        events.push(
+          AgentEvent.cases.TurnEnded.make({
+            stopReason: line.code === 0 ? "end" : "interrupted",
+            error: line.code === 0 ? null : `exit ${line.code ?? -1}`,
+          }),
+        );
+      }
+
+      return events;
+    },
+  });
+
+interface CliSpec {
+  readonly provider: "claude-subscription" | "antigravity-subscription";
+  /** Whether the CLI runs `/compact` itself when it is the whole prompt. */
+  readonly compacts: boolean;
+  /** Build the CLI command for one turn. */
+  readonly command: (input: {
+    readonly prompt: string;
+    readonly model: string;
+    readonly systemPrompt: string;
+    readonly sessionId: string | null;
+    readonly controls: EffectiveControls;
+    readonly servers: ReadonlyArray<string>;
+  }) => ReadonlyArray<string>;
+  /** Put the subscription credential where only the CLI reads it. */
+  readonly prepare: (
+    host: CliHost,
+    grant: AccessGrant,
+  ) => Effect.Effect<Readonly<Record<string, string>>, AdapterError, RuntimeContext>;
+}
+
+/** Claude Code's `--effort` levels; it has no "off", so that is its lowest. */
+const claudeEffort = (controls: EffectiveControls) =>
+  controls.effort === null ? [] : ["--effort", controls.effort === "off" ? "low" : controls.effort];
+
+const claude: CliSpec = {
+  provider: "claude-subscription",
+  compacts: true,
+  command: ({ prompt, model, systemPrompt, sessionId, controls, servers }) => [
+    "claude",
+    "-p",
+    prompt,
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--model",
+    model,
+    ...claudeEffort(controls),
+    ...claudeArgs(controls, servers),
+    "--append-system-prompt",
+    systemPrompt,
+    "--mcp-config",
+    "/var/farstep/mcp.json",
+    ...(sessionId === null ? [] : ["--resume", sessionId]),
+  ],
+  prepare: (_host, grant) =>
+    AccessGrant.guards.ClaudeToken(grant)
+      ? Effect.succeed({ CLAUDE_CODE_OAUTH_TOKEN: grant.token, IS_SANDBOX: "1" })
+      : Effect.fail(new AdapterError({ message: "wrong grant for Claude", retryable: false })),
+};
+
+const antigravity: CliSpec = {
+  provider: "antigravity-subscription",
+  // No confirmed agy command or flag for compaction or effort yet.
+  compacts: false,
+  // No agy flag for tool rules is confirmed yet, so its limits reach it only through
+  // the system prompt's Controls section (asked of the model, not enforced).
+  command: ({ prompt, model, systemPrompt, sessionId }) => [
+    "agy",
+    "-p",
+    `${systemPrompt}\n\n${prompt}`,
+    "--output-format",
+    "stream-json",
+    "--model",
+    model,
+    "--yolo",
+    ...(sessionId === null ? [] : ["--resume", sessionId]),
+  ],
+  prepare: (host, grant) =>
+    AccessGrant.guards.AgyCache(grant)
+      ? host
+          .sh(
+            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf -`,
+          )
+          .pipe(Effect.as({}))
+      : Effect.fail(new AdapterError({ message: "wrong grant for Antigravity", retryable: false })),
+};
+
+/**
+ * Copy a turn's attachments from project storage into the container, through
+ * the project files host, so the CLI reads them as local files.
+ */
+const fetchAttachments = (host: CliHost, input: TurnInput) =>
+  Effect.gen(function* () {
+    if (input.attachments.length === 0) return [];
+
+    const dir = attachmentDir(input.requestId);
+
+    const files = input.attachments.map((file) => ({
+      name: file.name,
+      contentType: file.contentType,
+      where: `${dir}/${file.path.split("/").at(-1) ?? "file"}`,
+      url: `http://${CONTEXT_HOST}/files/${file.path.split("/").map(encodeURIComponent).join("/")}`,
+    }));
+
+    const script = [
+      `mkdir -p ${quote(dir)}`,
+      ...files.map((file) => `curl -fsS -o ${quote(file.where)} ${quote(file.url)}`),
+    ].join(" && ");
+
+    const result = yield* host.sh(script);
+
+    if (result.exitCode !== 0)
+      return yield* new AdapterError({
+        message: `attachments: ${result.output}`,
+        retryable: true,
+      });
+
+    return files;
+  });
+
+/** Mode B: an unmodified vendor CLI in the container, driven through headless stream output. */
+const cliAdapter =
+  (spec: CliSpec) =>
+  (host: CliHost): Adapter => ({
+    provider: spec.provider,
+    mode: "B",
+    open: (context: SessionContext) =>
+      Effect.sync(() => {
+        let sessionId = context.sessionId;
+        let turnId = "";
+        let lastText = "";
+        /** A turn answered here without the CLI, such as `/compact` where it has none. */
+        let answered: ReadonlyArray<AgentEvent> | undefined;
+
+        const launch = (input: TurnInput) =>
+          Effect.gen(function* () {
+            answered = undefined;
+            turnId = input.requestId;
+
+            if (!spec.compacts && compactCommand(input.text) !== null) {
+              answered = [
+                AgentEvent.cases.Text.make({
+                  text: "This agent's CLI cannot compact its conversation. Start a new chat or fork this one to free context.",
+                }),
+                AgentEvent.cases.TurnEnded.make({ stopReason: "end", error: null }),
+              ];
+
+              return;
+            }
+
+            yield* host.ensureContainer;
+
+            const grant = yield* host.grant;
+            const env = yield* spec.prepare(host, grant);
+
+            const files = yield* fetchAttachments(host, input);
+
+            const command = spec.command({
+              prompt: `${input.text}${attachmentNote(files)}`,
+              model: context.model,
+              systemPrompt: context.systemPrompt,
+              sessionId,
+              controls: context.controls,
+              servers: context.servers,
+            });
+
+            const started = yield* host.sh(
+              `cd "$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)" && /opt/farstep/bin/turn ${quote(turnId)} ${command.map(quote).join(" ")}`,
+              env,
+            );
+
+            if (started.exitCode !== 0) {
+              return yield* new AdapterError({ message: started.output, retryable: true });
+            }
+          });
+
+        const hasLog = (id: string) =>
+          host
+            .sh(`test -f /var/farstep/turn-${quote(id)}.jsonl`)
+            .pipe(Effect.map((result) => result.exitCode === 0));
+
+        const tailed: AgentSession["stream"] = Stream.unwrap(
+          Effect.gen(function* () {
+            const from = yield* host.offset(turnId);
+            let line = from;
+
+            return host.lines(["/opt/farstep/bin/tail-turn", turnId, String(from)]).pipe(
+              Stream.tap(() => {
+                line += 1;
+
+                return host.saveOffset(turnId, line);
+              }),
+              Stream.flatMap((raw) => Stream.fromIterable(eventsOfLine(raw))),
+              Stream.tap((event) =>
+                Effect.sync(() => {
+                  if (AgentEvent.guards.Session(event)) sessionId = event.sessionId;
+
+                  if (AgentEvent.guards.Text(event)) lastText = event.text;
+                }),
+              ),
+              Stream.mapEffect((event) =>
+                AgentEvent.guards.TurnEnded(event) &&
+                event.error !== null &&
+                authPattern.test(event.error)
+                  ? Effect.fail(new CredentialRejected({ reason: event.error }))
+                  : Effect.succeed(event),
+              ),
+              Stream.takeUntil(AgentEvent.guards.TurnEnded),
+            );
+          }),
+        );
+
+        const stream: AgentSession["stream"] = Stream.suspend(() =>
+          answered === undefined ? tailed : Stream.fromIterable(answered),
+        );
+
+        const session: AgentSession = {
+          start: host.ensureContainer.pipe(Effect.asVoid),
+          send: launch,
+          resume: (input) =>
+            Effect.gen(function* () {
+              const restarted = yield* host.ensureContainer;
+
+              answered = undefined;
+              turnId = input.requestId;
+
+              // The turn ran in this container (live or finished): re-attach to its log.
+              if (!restarted && (yield* hasLog(input.requestId))) return;
+
+              // Container died mid-turn: resume the CLI session by ID.
+              yield* host.saveOffset(input.requestId, 1);
+              yield* launch({
+                ...input,
+                text:
+                  sessionId === null
+                    ? input.text
+                    : "The container restarted and the last tool call did not finish. Check the workspace state and continue the task.",
+              });
+            }),
+          stream,
+          stop: host.sh(`pkill -f /opt/farstep/bin/turn || true`).pipe(Effect.ignore),
+          report: Effect.sync((): WorkerReport => ({
+            outcome: "done",
+            summary: lastText,
+            prUrl: null,
+            branch: null,
+            testsPassed: null,
+            testsFailed: null,
+            failureCause: null,
+          })),
+        };
+
+        return session;
+      }),
+  });
+
+export const claudeAdapter = cliAdapter(claude);
+export const antigravityAdapter = cliAdapter(antigravity);

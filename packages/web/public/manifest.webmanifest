@@ -1,0 +1,13 @@
+{
+  "name": "Farstep",
+  "short_name": "Farstep",
+  "description": "Cloud agents for your projects.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#EDEDE9",
+  "theme_color": "#EDEDE9",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

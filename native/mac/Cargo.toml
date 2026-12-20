@@ -1,0 +1,22 @@
+[package]
+name = "farstep-mac"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+jiff = "1.1.1"
+png = "0.18.1"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+# Rune is pre-release: pin a rev of its `dev` branch (never rewritten).
+rune = { git = "https://github.com/anomalyco/rune", rev = "cd842ba4d8ebfe06e99ce02c7d44a562d170eea7" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+ureq = "3.6.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

@@ -1,0 +1,646 @@
+/**
+ * Acceptance runs against a real deployment, through the same RPC contract
+ * as every client. Each run prints numbers; nothing is mocked.
+ *
+ *   FARSTEP_API=https://… FARSTEP_TOKEN=… bun scripts/acceptance.ts orchestrator
+ *   … bun scripts/acceptance.ts matrix <owner/repo>
+ *   … bun scripts/acceptance.ts timing <owner/repo>
+ *   … bun scripts/acceptance.ts kill <owner/repo> [runs]
+ *   … bun scripts/acceptance.ts probe
+ *   … bun scripts/acceptance.ts signin
+ *
+ * Needs signed-in credentials (Settings) and, for worker tasks, a GitHub token
+ * in the project's environment. `probe` needs only the owner token: it runs no
+ * agent, so it checks the canary, the egress proxy, cold start and restart
+ * before any sign-in.
+ */
+import { Api } from "@farstep/contract/Api";
+import { AuthStep, type Credential } from "@farstep/contract/Credential";
+import {
+  CredentialId,
+  type AuthSessionId,
+  type ProjectId,
+  type ThreadId,
+} from "@farstep/contract/Ids";
+import { Entry, RESUMED_NOTICE, ThreadEvent, type ThreadSummary } from "@farstep/contract/Thread";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { RpcClient, RpcSerialization } from "effect/rpc";
+
+const apiUrl = (process.env["FARSTEP_API"] ?? "").replace(/\/$/, "");
+const token = process.env["FARSTEP_TOKEN"] ?? "";
+const accessId = process.env["FARSTEP_ACCESS_CLIENT_ID"] ?? "";
+const accessSecret = process.env["FARSTEP_ACCESS_CLIENT_SECRET"] ?? "";
+
+/** Adds a Cloudflare Access service token when the server is behind Access. */
+const withAccess = (request: HttpClientRequest.HttpClientRequest) =>
+  accessId === "" || accessSecret === ""
+    ? request
+    : request.pipe(
+        HttpClientRequest.setHeader("cf-access-client-id", accessId),
+        HttpClientRequest.setHeader("cf-access-client-secret", accessSecret),
+      );
+
+const protocol = RpcClient.layerProtocolHttp({
+  url: `${apiUrl}/rpc`,
+  transformClient: HttpClient.mapRequest((request) =>
+    withAccess(HttpClientRequest.setHeader(request, "authorization", `Bearer ${token}`)),
+  ),
+}).pipe(Layer.provide([RpcSerialization.layerNdjson, FetchHttpClient.layer]));
+
+/** Five small tasks every credential must finish. */
+const TASKS = [
+  "Add a CONTRIBUTING.md with one paragraph on running the checks. Open a PR.",
+  "Add a unit test for one pure helper of your choice. Open a PR.",
+  "Fix any typo you can find in the README. Open a PR.",
+  "Add a script `hello` to package.json that prints hello. Open a PR.",
+  "List the three largest files in the repository and report them. No PR needed.",
+];
+
+/** Five project messages: three new tasks, one follow-up, one direct answer. */
+const ORCHESTRATOR_MESSAGES = [
+  "Add a CHANGELOG.md with an Unreleased section.",
+  "Add an .editorconfig that matches the formatter settings.",
+  "Add a GitHub issue template for bug reports.",
+  "For the CHANGELOG task: also add a link to it from the README.",
+  "What is this project's default branch?",
+];
+
+/** A model per credential for the matrix. Check the ids against each vendor before a run. */
+const DEFAULT_MODEL: Record<Credential["provider"], string> = {
+  "claude-subscription": "sonnet",
+  "codex-subscription": "gpt-5-codex",
+  "antigravity-subscription": "gemini-3-pro",
+  "openrouter-key": "anthropic/claude-sonnet-5.5",
+};
+
+const MINUTE = 60_000;
+
+/** As long as a real Claude sign-in code (code#state), so the CLI reads it as a paste. */
+const FAKE_CLAUDE_CODE = `${"farstepprobe".repeat(8)}#${"probestate".repeat(4)}`;
+
+/** Shaped like a `claude setup-token` token; the diag stage stores it and is then destroyed. */
+const FAKE_CLAUDE_TOKEN = `sk-ant-oat01-${"farstepprobe".repeat(6)}`;
+
+/** The probe adds a fake secret for the listed host and expects the other host to be refused. */
+const PROBE_LISTED_HOST = "example.com";
+const PROBE_UNLISTED_HOST = "example.org";
+
+const settled = (state: ThreadSummary["state"]) =>
+  state === "ReadyForReview" ||
+  state === "WaitingOnYou" ||
+  state === "Idle" ||
+  state === "Resolved";
+
+const program = Effect.gen(function* () {
+  const client = yield* RpcClient.make(Api);
+  const [command = "help", repo = ""] = process.argv.slice(2);
+
+  const newProject = (name: string) =>
+    client.CreateProject({
+      name,
+      instructions: "Acceptance run. Keep every change minimal.",
+      repositories: repo === "" ? [] : [{ slug: repo, defaultBranch: "main" }],
+    });
+
+  /** Wait until a thread settles; returns its summary and elapsed ms. */
+  const untilSettled = (threadId: ThreadId, timeoutMs: number) => {
+    const started = Date.now();
+
+    return client.WatchThread({ threadId }).pipe(
+      Stream.filter(ThreadEvent.guards.Summary),
+      Stream.map(({ thread }) => thread),
+      // Settled only counts after the thread has been seen working on this request.
+      Stream.mapAccum(
+        () => false,
+        (seen, thread) => {
+          const working = seen || thread.state === "Working";
+
+          return [working, working && settled(thread.state) ? [thread] : []] as const;
+        },
+      ),
+      Stream.runHead,
+      Effect.timeout(timeoutMs),
+      Effect.map((thread) => ({ thread, ms: Date.now() - started })),
+    );
+  };
+
+  /** The transcript as it stands: the replayed entries, read for two seconds. */
+  const transcript = (threadId: ThreadId) =>
+    client.WatchThread({ threadId }).pipe(
+      Stream.filter(ThreadEvent.guards.Appended),
+      Stream.map(({ entry }) => entry),
+      Stream.interruptWhen(Effect.sleep("2 seconds")),
+      Stream.runCollect,
+    );
+
+  /** The first entry after `afterAt` (server time) that matches; ms on this side's clock. */
+  const nextEntry = (
+    threadId: ThreadId,
+    afterAt: number,
+    timeoutMs: number,
+    matches: (entry: Entry) => boolean = (entry) => !Entry.guards.User(entry),
+  ) => {
+    const started = Date.now();
+
+    return client.WatchThread({ threadId }).pipe(
+      Stream.filter(ThreadEvent.guards.Appended),
+      Stream.map(({ entry }) => entry),
+      Stream.filter((entry) => entry.at > afterAt && matches(entry)),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+      Effect.timeout(timeoutMs),
+      Effect.map((entry) => ({ entry, ms: Date.now() - started })),
+    );
+  };
+
+  const lastAt = (threadId: ThreadId) =>
+    Effect.map(transcript(threadId), (entries) => Math.max(0, ...entries.map((entry) => entry.at)));
+
+  /** The worker the orchestrator started last, with the server time it was routed. */
+  const lastStarted = (orchestratorId: ThreadId) =>
+    Effect.map(transcript(orchestratorId), (entries) =>
+      entries
+        .filter(Entry.guards.Routed)
+        .filter((entry) => entry.action === "started")
+        .at(-1),
+    );
+
+  const send = (threadId: ThreadId, text: string) =>
+    client.SendMessage({ threadId, text, requestId: crypto.randomUUID() });
+
+  const workers = (projectId: ProjectId) =>
+    Effect.map(client.ListThreads({ projectId }), (threads) =>
+      threads.filter((thread) => thread.kind === "worker"),
+    );
+
+  switch (command) {
+    case "orchestrator": {
+      const project = yield* newProject(`acceptance-orchestrator-${Date.now()}`);
+
+      for (const message of ORCHESTRATOR_MESSAGES) {
+        yield* send(project.orchestratorId, message);
+        yield* untilSettled(project.orchestratorId, 10 * MINUTE);
+      }
+
+      const started = yield* workers(project.id);
+
+      const entries = yield* client.WatchThread({ threadId: project.orchestratorId }).pipe(
+        Stream.filter(ThreadEvent.guards.Appended),
+        Stream.map(({ entry }) => entry),
+        Stream.interruptWhen(Effect.sleep("3 seconds")),
+        Stream.runCollect,
+      );
+
+      const routed = entries.filter(Entry.guards.Routed);
+
+      console.log(
+        JSON.stringify({
+          workers: started.length,
+          startedRoutes: routed.filter((entry) => entry.action === "started").length,
+          followUps: routed.filter((entry) => entry.action === "followed-up").length,
+          pass:
+            started.length === 3 &&
+            routed.filter((entry) => entry.action === "followed-up").length === 1,
+        }),
+      );
+
+      return;
+    }
+
+    case "matrix": {
+      const credentials = yield* client.ListCredentials();
+
+      for (const credential of credentials) {
+        const project = yield* newProject(`acceptance-${credential.provider}-${Date.now()}`);
+
+        const model = DEFAULT_MODEL[credential.provider];
+
+        yield* client.UpdateProject({
+          projectId: project.id,
+          model: { credentialId: credential.id, model },
+        });
+
+        for (const task of TASKS) {
+          yield* send(project.orchestratorId, task);
+          yield* untilSettled(project.orchestratorId, 10 * MINUTE);
+        }
+
+        const done = yield* Effect.forEach(yield* workers(project.id), (worker) =>
+          untilSettled(worker.id, 30 * MINUTE).pipe(Effect.option),
+        );
+
+        const finished = (yield* workers(project.id)).filter(
+          (thread) => thread.state === "ReadyForReview" || thread.report?.outcome === "done",
+        );
+
+        console.log(
+          JSON.stringify({
+            provider: credential.provider,
+            tasks: TASKS.length,
+            finished: finished.length,
+            settled: done.length,
+          }),
+        );
+      }
+
+      return;
+    }
+
+    case "timing": {
+      const project = yield* newProject(`acceptance-timing-${Date.now()}`);
+
+      yield* send(
+        project.orchestratorId,
+        "Start a worker: report the repository's top-level files. No PR.",
+      );
+      yield* untilSettled(project.orchestratorId, 10 * MINUTE);
+
+      const routed = yield* lastStarted(project.orchestratorId);
+
+      if (routed === undefined) return console.log(JSON.stringify({ error: "no worker started" }));
+
+      // Cold start on the server's clock: routed → the worker's first output.
+      const first = yield* nextEntry(routed.threadId, 0, 5 * MINUTE);
+      const cold = first.entry.at - routed.at;
+
+      yield* untilSettled(routed.threadId, 20 * MINUTE);
+
+      const before = yield* lastAt(routed.threadId);
+
+      yield* send(routed.threadId, "Now also report the number of files in the repository.");
+
+      const resume = yield* nextEntry(routed.threadId, before, 5 * MINUTE);
+
+      console.log(
+        JSON.stringify({
+          coldStartMs: cold,
+          resumeMs: resume.ms,
+          pass: cold < 2 * MINUTE && resume.ms < 30_000,
+        }),
+      );
+
+      return;
+    }
+
+    case "kill": {
+      const runs = Number(process.argv[4] ?? "20");
+      const credentials = yield* client.ListCredentials();
+
+      for (const credential of credentials) {
+        const project = yield* newProject(`acceptance-kill-${credential.provider}-${Date.now()}`);
+
+        yield* client.UpdateProject({
+          projectId: project.id,
+          model: { credentialId: credential.id, model: DEFAULT_MODEL[credential.provider] },
+        });
+
+        const results: Array<{ resumed: boolean; resumeMs: number | null; finished: boolean }> = [];
+
+        for (let run = 1; run <= runs; run++) {
+          yield* send(
+            project.orchestratorId,
+            `Start a worker: add notes/kill-${run}.md with one line saying run ${run}, commit, push and open a PR.`,
+          );
+          yield* untilSettled(project.orchestratorId, 10 * MINUTE);
+
+          const routed = yield* lastStarted(project.orchestratorId);
+
+          if (routed === undefined) {
+            results.push({ resumed: false, resumeMs: null, finished: false });
+            continue;
+          }
+
+          // Kill only once the turn is under way.
+          yield* nextEntry(routed.threadId, 0, 5 * MINUTE);
+          yield* Effect.sleep("5 seconds");
+          yield* client.KillContainer({ threadId: routed.threadId });
+
+          const resumed = yield* nextEntry(
+            routed.threadId,
+            0,
+            5 * MINUTE,
+            (entry) => Entry.guards.Notice(entry) && entry.text === RESUMED_NOTICE,
+          ).pipe(Effect.option);
+
+          const settledThread = yield* untilSettled(routed.threadId, 30 * MINUTE).pipe(
+            Effect.option,
+          );
+
+          const finished = (yield* workers(project.id)).some(
+            (thread) =>
+              thread.id === routed.threadId &&
+              (thread.state === "ReadyForReview" || thread.report?.outcome === "done"),
+          );
+
+          results.push({
+            resumed: Option.isSome(resumed),
+            resumeMs: Option.match(resumed, { onNone: () => null, onSome: ({ ms }) => ms }),
+            finished: finished && Option.isSome(settledThread),
+          });
+        }
+
+        const resumeTimes = results.flatMap((result) =>
+          result.resumeMs === null ? [] : [result.resumeMs],
+        );
+
+        console.log(
+          JSON.stringify({
+            provider: credential.provider,
+            runs,
+            resumed: results.filter((result) => result.resumed).length,
+            finished: results.filter((result) => result.finished).length,
+            maxResumeMs: Math.max(0, ...resumeTimes),
+            pass: results.every((result) => result.resumed && result.finished),
+          }),
+        );
+      }
+
+      return;
+    }
+
+    case "probe": {
+      const project = yield* newProject(`acceptance-probe-${Date.now()}`);
+      const canary = `canary_${crypto.randomUUID().replaceAll("-", "")}`;
+
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        name: "Acceptance probe",
+        image: "farstep/workspace",
+        setupScript: "",
+        envVars: "",
+        network: "limited",
+        packageManagers: true,
+        allowedHosts: [PROBE_LISTED_HOST],
+        secrets: [
+          {
+            name: "CANARY",
+            host: PROBE_LISTED_HOST,
+            header: "x-acceptance-canary",
+            template: "{secret}",
+          },
+        ],
+        secretValues: { CANARY: canary },
+      });
+
+      yield* client.UpdateProject({ projectId: project.id, environmentId: environment.id });
+
+      const result = yield* client.ProbeContainer({
+        projectId: project.id,
+        canary,
+        listedHost: PROBE_LISTED_HOST,
+        unlistedHost: PROBE_UNLISTED_HOST,
+      });
+
+      const checks = {
+        canaryHidden: result.canaryFound.length === 0,
+        listedReached: result.listedStatus > 0 && result.listedStatus !== 403,
+        unlistedDenied: result.unlistedStatus === 403 && result.unlistedDeniedByProxy,
+        coldStartUnder2m: result.coldStartMs < 2 * MINUTE,
+        restartUnder30s: result.restartMs < 30_000,
+      };
+
+      console.log(
+        JSON.stringify({ ...result, ...checks, pass: Object.values(checks).every(Boolean) }),
+      );
+
+      return;
+    }
+
+    case "signin": {
+      // Three sign-ins on one credential, as a person retrying would do them:
+      // A (browser) is left waiting for its code; B pastes a token and must be stored, not
+      // taken by A; A must end as replaced; C (browser) gets a code that cannot be valid
+      // and must come back with Anthropic's rejection, not wait forever. C leaves the next
+      // sign-in started ahead, so D (browser, after a pause) must get its page at once.
+      const started = Date.now();
+      /** Milliseconds from a sign-in's start to its page, and from its answer to its result. */
+      const timing = new Map<string, { begin: number; link: number; sent: number; end: number }>();
+
+      const mark = (name: string, key: "link" | "sent" | "end") =>
+        Effect.sync(() => {
+          const at = timing.get(name);
+
+          if (at !== undefined && at[key] === 0) at[key] = Date.now();
+        });
+
+      const elapsed = () => `${Math.round((Date.now() - started) / 1000)}s`;
+
+      /** One sign-in. Answers its first NeedInput with `answer` and reports its session. */
+      const signIn = (
+        name: string,
+        payload: Parameters<typeof client.StartAuth>[0],
+        answer: string | null,
+        asked: Deferred.Deferred<AuthSessionId> | null,
+      ) =>
+        Stream.suspend(() => {
+          timing.set(name, { begin: Date.now(), link: 0, sent: 0, end: 0 });
+
+          return client.StartAuth(payload);
+        }).pipe(
+          Stream.tap((step) =>
+            AuthStep.match(step, {
+              Progress: ({ message }) => Effect.log(`${elapsed()} ${name} progress ${message}`),
+              OpenUrl: () =>
+                mark(name, "link").pipe(
+                  Effect.andThen(Effect.log(`${elapsed()} ${name} open-url`)),
+                ),
+              ShowCode: () => Effect.log(`${elapsed()} ${name} show-code`),
+              NeedInput: ({ sessionId }) =>
+                Effect.gen(function* () {
+                  yield* Effect.log(`${elapsed()} ${name} need-input`);
+
+                  if (asked !== null) yield* Deferred.succeed(asked, sessionId);
+
+                  if (answer !== null) {
+                    yield* mark(name, "sent");
+                    yield* client.AuthInput({ sessionId, text: answer });
+                  }
+                }),
+              Done: () =>
+                mark(name, "end").pipe(Effect.andThen(Effect.log(`${elapsed()} ${name} done`))),
+              Failed: ({ reason }) =>
+                mark(name, "end").pipe(
+                  Effect.andThen(Effect.log(`${elapsed()} ${name} failed: ${reason}`)),
+                ),
+            }),
+          ),
+          Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+          Stream.runCollect,
+          Effect.timeout(4 * MINUTE),
+          Effect.map((steps) =>
+            Option.match(Option.fromNullishOr(steps.at(-1)), {
+              onNone: () => "no steps",
+              onSome: (last) =>
+                AuthStep.guards.Failed(last)
+                  ? `failed: ${last.reason}`
+                  : AuthStep.guards.Done(last)
+                    ? "done"
+                    : "ended early",
+            }),
+          ),
+          Effect.catch((error) => Effect.succeed(`error: ${String(error)}`)),
+        );
+
+      const provider = "claude-subscription" as const;
+      const asked = yield* Deferred.make<AuthSessionId>();
+      const first = yield* Effect.forkChild(signIn("A", { provider, label: "probe" }, null, asked));
+
+      const credentialId = CredentialId.make(
+        yield* Deferred.await(asked).pipe(Effect.timeout(4 * MINUTE)),
+      );
+
+      const pasted = yield* signIn(
+        "B",
+        { provider, label: "probe", credentialId, method: "token" },
+        FAKE_CLAUDE_TOKEN,
+        null,
+      );
+
+      const replaced = yield* Fiber.join(first);
+
+      const code = yield* signIn(
+        "C",
+        { provider, label: "probe", credentialId },
+        FAKE_CLAUDE_CODE,
+        null,
+      );
+
+      // Time for the sign-in that C's end started ahead to reach its page.
+      yield* Effect.sleep(5000);
+
+      const again = yield* signIn(
+        "D",
+        { provider, label: "probe", credentialId },
+        FAKE_CLAUDE_CODE,
+        null,
+      );
+
+      const ms = (name: string) => {
+        const at = timing.get(name);
+
+        return at === undefined
+          ? null
+          : { toPage: at.link - at.begin, answerToResult: at.end - at.sent };
+      };
+
+      const checks = {
+        tokenStored: pasted === "done",
+        firstReplaced: /replaced/i.test(replaced),
+        codeRejected: code.startsWith("failed") && /OAuth|code/i.test(code),
+        retryRejected: again.startsWith("failed") && /OAuth|code/i.test(again),
+        retryPageAtOnce: (ms("D")?.toPage ?? 99_999) < 1500,
+      };
+
+      console.log(
+        JSON.stringify({
+          pasted,
+          replaced,
+          code,
+          again,
+          ms: { C: ms("C"), D: ms("D") },
+          ...checks,
+          pass: Object.values(checks).every(Boolean),
+        }),
+      );
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "signin-agy": {
+      // Antigravity sign-in started the way the Credentials page starts it: warm the
+      // workspace, then sign in on that id at once, while the box may still be starting.
+      // The CLI must print the Google URL, ask for the code, and reject an invalid one.
+      const started = Date.now();
+      const elapsed = () => `${Math.round((Date.now() - started) / 1000)}s`;
+      const seen = { url: false, asked: false };
+
+      // A sign-in made on the owner's machine that is not valid must be refused, not stored.
+      const handedIn = (
+        provider: "codex-subscription" | "antigravity-subscription",
+        text: string,
+      ) =>
+        client.StartAuth({ provider, label: "probe", method: "token" }).pipe(
+          Stream.tap((step) =>
+            AuthStep.guards.NeedInput(step)
+              ? client.AuthInput({ sessionId: step.sessionId, text })
+              : Effect.void,
+          ),
+          Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+          Stream.runLast,
+          Effect.timeout(MINUTE),
+          Effect.map((last) =>
+            Option.isSome(last) && AuthStep.guards.Failed(last.value) ? last.value.reason : "",
+          ),
+        );
+
+      const badFile = yield* handedIn("codex-subscription", '{"tokens":{"refresh_token":"probe"}}');
+      const badFolder = yield* handedIn("antigravity-subscription", "not-a-folder");
+
+      yield* Effect.log(`handed in: codex "${badFile}", agy "${badFolder}"`);
+
+      const credentialId = yield* client.WarmSignIn({ provider: "antigravity-subscription" });
+
+      const steps = yield* client
+        .StartAuth({ provider: "antigravity-subscription", label: "probe", credentialId })
+        .pipe(
+          Stream.tap((step) =>
+            AuthStep.match(step, {
+              Progress: ({ message }) => Effect.log(`${elapsed()} progress ${message}`),
+              OpenUrl: () =>
+                Effect.sync(() => {
+                  seen.url = true;
+                }).pipe(Effect.andThen(Effect.log(`${elapsed()} open-url`))),
+              ShowCode: () => Effect.log(`${elapsed()} show-code`),
+              NeedInput: ({ sessionId }) =>
+                seen.asked
+                  ? Effect.void
+                  : Effect.sync(() => {
+                      seen.asked = true;
+                    }).pipe(
+                      Effect.andThen(
+                        client.AuthInput({ sessionId, text: "farstep-probe-invalid" }),
+                      ),
+                      Effect.andThen(Effect.log(`${elapsed()} need-input, answer sent`)),
+                    ),
+              Done: () => Effect.log(`${elapsed()} done`),
+              Failed: ({ reason }) => Effect.log(`${elapsed()} failed: ${reason}`),
+            }),
+          ),
+          Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+          Stream.runCollect,
+          Effect.timeout(4 * MINUTE),
+        );
+
+      const last = steps.at(-1);
+      const reason = last !== undefined && AuthStep.guards.Failed(last) ? last.reason : null;
+      const refused = /did not accept/i.test(badFile) && /not the sign-in folder/i.test(badFolder);
+
+      const pass =
+        refused && seen.url && seen.asked && reason !== null && !/container exited/i.test(reason);
+
+      console.log(JSON.stringify({ ...seen, reason, refused, pass }));
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    default:
+      console.log(
+        "commands: orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], probe, signin, signin-agy",
+      );
+  }
+}).pipe(Effect.scoped, Effect.provide(protocol));
+
+Effect.runPromise(program).catch((error: Error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

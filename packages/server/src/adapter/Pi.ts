@@ -1,0 +1,1136 @@
+import * as Customize from "../lib/Customize.ts";
+import type { RuntimeContext } from "alchemy";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type {
+  Context,
+  ImageContent,
+  Message,
+  OAuthCredential,
+  TextContent,
+} from "@earendil-works/pi-ai";
+import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai/models";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import {
+  configure,
+  createRegistry,
+  defineExtension,
+  defineTool,
+  GenerationTask,
+  Harness,
+  hook,
+  type AgentChange,
+  type Conversation,
+  type EntryRecord,
+  type Extension,
+  type Submission,
+} from "@earendil-works/pi-durable";
+import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
+import { obj, opt, str, unsafe, type Schema as PiSchema } from "@earendil-works/pi-schema";
+import { decide, mcpToolKey, type EffectiveControls } from "@farstep/contract/Controls";
+import { frontmatter } from "@farstep/contract/Customization";
+import { CONTEXT_HOST, isTextFile, PINNED_TEXT_LIMIT } from "@farstep/contract/Project";
+import {
+  compactCommand,
+  IMAGE_INLINE_BYTES,
+  IMAGE_TYPES,
+  type Attachment,
+  type WorkerReport,
+} from "@farstep/contract/Thread";
+import * as Base64 from "effect/encoding/Base64";
+import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
+import * as Stream from "effect/Stream";
+import type * as Mcp from "../lib/Mcp.ts";
+import { toolName } from "../lib/Mcp.ts";
+import { type SamplingRequest, textOfSamplingContent } from "../lib/McpModern.ts";
+import type { Verdict } from "../lib/Approvals.ts";
+import { isReadOnly, type McpThreadError, type McpTool } from "../lib/McpThread.ts";
+import { AccessGrant } from "../lib/Secrets.ts";
+import {
+  AdapterError,
+  AgentEvent,
+  attachmentNote,
+  CredentialRejected,
+  type Adapter,
+  type AgentSession,
+  type SessionContext,
+  type TurnInput,
+} from "./Adapter.ts";
+
+export type PiConversationId = Conversation["id"];
+
+/** One custom subagent, as the Project DO lists it. */
+export interface SubagentInfo {
+  readonly name: string;
+  readonly description: string;
+  /** The file in project storage, such as `.claude/agents/reviewer.md`. */
+  readonly path: string;
+}
+
+/** What the Thread DO gives a Mode A adapter. */
+export interface PiHost {
+  /** The conversation of each generation after the first (which uses the root conversation). */
+  readonly conversations: {
+    readonly get: (
+      generation: number,
+    ) => Effect.Effect<PiConversationId | undefined, never, RuntimeContext>;
+    readonly put: (
+      generation: number,
+      id: PiConversationId,
+    ) => Effect.Effect<void, never, RuntimeContext>;
+  };
+  /** The DO's native SQLite storage, for the Pi Durable harness. */
+  readonly storage: Parameters<typeof openDurableObjectSqliteStorage>[0];
+  /** A fresh grant from the Credential DO; never a refresh token. */
+  readonly grant: Effect.Effect<AccessGrant, AdapterError, RuntimeContext>;
+  /** Run a shell script in the thread's workspace container. Worker threads only. */
+  readonly sh: (
+    script: string,
+  ) => Effect.Effect<{ exitCode: number; output: string }, AdapterError, RuntimeContext>;
+  /** Whether one tool call may run now, from the chat's controls; an "ask" files an approval. */
+  readonly gate: (
+    tool: string,
+    input: string,
+    readOnly: boolean,
+  ) => Effect.Effect<Verdict, never, RuntimeContext>;
+  /** The thread's id, as `session_id` for hooks. */
+  readonly threadId: string;
+  /** Hook events of the project's `.claude/settings.json`, such as PreToolUse. */
+  readonly hooks: ReadonlyArray<string>;
+  /** Subagents of `.claude/agents`; the files are in the container's `/root/.claude/agents`. */
+  readonly agents: ReadonlyArray<SubagentInfo>;
+  /** The project's MCP servers, reached through the gateway (no tokens here). */
+  readonly mcp: {
+    readonly servers: ReadonlyArray<string>;
+    readonly list: (
+      server: string,
+    ) => Effect.Effect<ReadonlyArray<McpTool>, McpThreadError, RuntimeContext>;
+    /** Text for the model: a result, an error, or a note that the result comes later. */
+    readonly call: (
+      server: string,
+      tool: McpTool,
+      args: Mcp.ToolArguments,
+    ) => Effect.Effect<string, never, RuntimeContext>;
+    /** Every server's resources and templates, as text for the model. */
+    readonly resources: Effect.Effect<string, never, RuntimeContext>;
+    /** One resource's contents as text; errors are text too. */
+    readonly read: (server: string, uri: string) => Effect.Effect<string, never, RuntimeContext>;
+    /** The message with each `@server:uri` resource it names added below it. */
+    readonly expand: (text: string) => Effect.Effect<string, never, RuntimeContext>;
+  };
+  /** Web tools on Cloudflare: provider search on this credential, fetch through Egress. */
+  readonly web: {
+    readonly search: (query: string) => Effect.Effect<string, never, RuntimeContext>;
+    readonly fetch: (url: string) => Effect.Effect<string, never, RuntimeContext>;
+  };
+  /** Run an Effect from a Pi tool callback. */
+  readonly runPromise: <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) => Promise<A>;
+  /** The bytes of a project file, or null when it is gone. */
+  readonly readFile: (path: string) => Effect.Effect<Uint8Array | null, never, RuntimeContext>;
+}
+
+/**
+ * A user message with its attachments as content parts: small images as image
+ * content, small text files as text, and anything else as a URL the agent can
+ * fetch from its workspace.
+ */
+export const userContent = (
+  text: string,
+  files: ReadonlyArray<{ readonly file: Attachment; readonly bytes: Uint8Array | null }>,
+): string | Array<TextContent | ImageContent> => {
+  if (files.length === 0) return text;
+
+  const parts: Array<TextContent | ImageContent> = [];
+  const elsewhere: Array<{ name: string; contentType: string; where: string }> = [];
+
+  for (const { file, bytes } of files) {
+    if (
+      bytes !== null &&
+      IMAGE_TYPES.includes(file.contentType) &&
+      bytes.length <= IMAGE_INLINE_BYTES
+    )
+      parts.push({ type: "image", data: Base64.encode(bytes), mimeType: file.contentType });
+    else if (
+      bytes !== null &&
+      isTextFile(file.name, file.contentType) &&
+      bytes.length <= PINNED_TEXT_LIMIT
+    )
+      parts.push({
+        type: "text",
+        text: `Attached file ${file.name}:\n\n${new TextDecoder().decode(bytes)}`,
+      });
+    else
+      elsewhere.push({
+        name: file.name,
+        contentType: file.contentType,
+        where: `http://${CONTEXT_HOST}/files/${file.path.split("/").map(encodeURIComponent).join("/")}`,
+      });
+  }
+
+  return [{ type: "text", text: `${text}${attachmentNote(elsewhere)}` }, ...parts];
+};
+
+const piProviderId = {
+  "openrouter-key": "openrouter",
+  "codex-subscription": "openai-codex",
+} as const;
+
+const textOf = (message: Message) =>
+  message.role === "user" || message.role === "toolResult"
+    ? Array.isArray(message.content)
+      ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("")
+      : message.content
+    : "";
+
+/** Map one Pi transcript entry to agent events. `window` is the model's context window. */
+const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
+  (record.model ?? []).flatMap((message): ReadonlyArray<AgentEvent> => {
+    if (message.role === "assistant") {
+      const usage = AgentEvent.cases.Usage.make({
+        inputTokens: message.usage.input,
+        outputTokens: message.usage.output,
+        cacheReadTokens: message.usage.cacheRead,
+        cacheWriteTokens: message.usage.cacheWrite,
+        costUsd: message.usage.cost.total,
+      });
+
+      // What this call sent plus what it wrote: the context the next call starts from.
+      const context = AgentEvent.cases.Context.make({
+        usedTokens:
+          message.usage.input +
+          message.usage.cacheRead +
+          message.usage.cacheWrite +
+          message.usage.output,
+        windowTokens: window,
+      });
+
+      return [
+        ...message.content.map(
+          Match.type<(typeof message.content)[number]>().pipe(
+            Match.discriminatorsExhaustive("type")({
+              text: (part): AgentEvent => AgentEvent.cases.Text.make({ text: part.text }),
+              thinking: (part): AgentEvent =>
+                AgentEvent.cases.Thinking.make({ text: part.thinking }),
+              toolCall: (part): AgentEvent =>
+                AgentEvent.cases.ToolCall.make({
+                  callId: part.id,
+                  name: part.name,
+                  input: JSON.stringify(part.arguments),
+                }),
+            }),
+          ),
+        ),
+        usage,
+        context,
+      ];
+    }
+
+    if (message.role === "toolResult") {
+      return [
+        AgentEvent.cases.ToolResult.make({
+          callId: message.toolCallId,
+          output: textOf(message).slice(0, 20_000),
+          isError: message.isError,
+        }),
+      ];
+    }
+
+    return [];
+  });
+
+const isAuthFailure = (status: string) => /auth|oauth|401|403/i.test(status);
+
+const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
+
+/** The grant as Pi's credential shape. Refresh happens only in the Credential DO. */
+const piCredentialOf = (grant: AccessGrant) =>
+  AccessGrant.match(grant, {
+    ApiKey: (key) => ({ type: "api_key" as const, key: key.key }),
+    Bearer: (bearer) => {
+      const credential: OAuthCredential = {
+        type: "oauth",
+        access: bearer.token,
+        refresh: "",
+        expires: bearer.expires,
+      };
+
+      if (bearer.accountId !== null) credential["accountId"] = bearer.accountId;
+
+      return credential;
+    },
+    ClaudeToken: () => undefined,
+    AgyCache: () => undefined,
+  });
+
+const entryQuery = (after: EntryRecord["id"] | undefined) =>
+  after === undefined
+    ? { order: "ascending" as const }
+    : { order: "ascending" as const, minEntryId: after };
+
+/** Claude Code's tool names, so hook matchers and subagent tool lists written for Claude Code fit. */
+const CLAUDE_TOOL_NAMES = new Map([
+  ["bash", "Bash"],
+  ["read", "Read"],
+  ["write", "Write"],
+  ["edit", "Edit"],
+  ["web_search", "WebSearch"],
+  ["web_fetch", "WebFetch"],
+  ["task", "Task"],
+]);
+
+/** A Pi tool's name as Claude Code would call it; MCP tools get the `mcp__` prefix. */
+const claudeToolName = (name: string, mcp: boolean) =>
+  CLAUDE_TOOL_NAMES.get(name) ?? (mcp ? `mcp__${name}` : name);
+
+/**
+ * Run the command hooks of one event in the container and read the result as Claude
+ * Code does. `match` is the tool name or SessionStart source; empty runs every hook.
+ * Null when the event has no hooks or they could not run.
+ */
+/** The event-specific fields of a hook's input, named as Claude Code names them. */
+interface HookInput {
+  readonly tool_name?: string;
+  readonly tool_input?: unknown;
+  readonly tool_response?: string;
+  readonly prompt?: string;
+  readonly source?: string;
+  readonly stop_hook_active?: boolean;
+  readonly last_assistant_message?: string;
+}
+
+const runHook = async (
+  host: PiHost,
+  event: string,
+  match: string,
+  payload: HookInput,
+): Promise<Customize.HookOutcome | null> => {
+  if (!host.hooks.includes(event)) return null;
+
+  const body = JSON.stringify({
+    session_id: host.threadId,
+    cwd: "/workspace",
+    hook_event_name: event,
+    ...payload,
+  });
+
+  const result = await host
+    .runPromise(host.sh(Customize.hookCommand(event, match, body)))
+    .catch(() => null);
+
+  return result === null ? null : Customize.hookOutcome(result.output);
+};
+
+/** Run one tool event's hooks; the reason when they block (or, after the call, give feedback). */
+const toolHook = async (host: PiHost, event: string, key: string, payload: HookInput) => {
+  const tool = CLAUDE_TOOL_NAMES.get(key) ?? key;
+  const outcome = await runHook(host, event, tool, { tool_name: tool, ...payload });
+
+  return outcome?.block ?? null;
+};
+
+/**
+ * Run a tool only when the chat's controls let it; otherwise the model gets why not.
+ * PreToolUse hooks can block it, and PostToolUse hooks can add feedback, as in Claude Code.
+ */
+const guarded = async (
+  host: PiHost,
+  key: string,
+  readOnly: boolean,
+  input: string,
+  run: () => Promise<ReturnType<typeof text>>,
+) => {
+  const verdict = await host.runPromise(host.gate(key, input, readOnly));
+
+  if (!verdict.ok) return text(`not run: ${verdict.message}`);
+
+  const toolInput: unknown = JSON.parse(input);
+  const blocked = await toolHook(host, "PreToolUse", key, { tool_input: toolInput });
+
+  if (blocked !== null) return text(`not run: a PreToolUse hook blocked it: ${blocked}`);
+
+  const result = await run();
+  const output = result.output.map((part) => part.text).join("");
+
+  const feedback = await toolHook(host, "PostToolUse", key, {
+    tool_input: toolInput,
+    tool_response: output.slice(0, 20_000),
+  });
+
+  return feedback === null ? result : text(`${output}\n\nPostToolUse hook: ${feedback}`);
+};
+
+/** The workspace tools' controls keys, and whether each changes nothing. */
+const WORKSPACE_KEYS = {
+  bash: { key: "bash", readOnly: false },
+  read: { key: "read", readOnly: true },
+  write: { key: "edit", readOnly: false },
+  edit: { key: "edit", readOnly: false },
+} as const;
+
+/** Tools the controls turn off are left out, so the model never sees them. */
+const offered = (controls: EffectiveControls, key: string, readOnly: boolean) =>
+  decide(controls, key, readOnly) !== "deny";
+
+const codingTools = (host: PiHost, controls: EffectiveControls) => {
+  const shell = (script: string) => host.runPromise(host.sh(script));
+
+  const tools = [
+    defineTool({
+      name: "bash",
+      description:
+        "Run a shell command in the workspace (/workspace). Returns combined output and exit code.",
+      parameters: obj({ command: str() }),
+      execute: async (args) =>
+        guarded(host, "bash", false, JSON.stringify(args), async () => {
+          const result = await shell(args.command);
+
+          return text(`exit ${result.exitCode}\n${result.output.slice(-30_000)}`);
+        }),
+    }),
+    defineTool({
+      name: "read",
+      description: "Read a text file from the workspace.",
+      parameters: obj({ path: str() }),
+      replay: "safe",
+      execute: async (args) =>
+        guarded(host, "read", true, JSON.stringify(args), async () => {
+          const result = await shell(`cat -- ${quoteSh(args.path)}`);
+
+          return text(result.output.slice(0, 60_000));
+        }),
+    }),
+    defineTool({
+      name: "write",
+      description: "Write a whole text file in the workspace, creating directories.",
+      parameters: obj({ path: str(), content: str() }),
+      replay: "safe",
+      execute: async (args) =>
+        guarded(host, "edit", false, JSON.stringify(args), async () => {
+          const encoded = btoa(String.fromCodePoint(...new TextEncoder().encode(args.content)));
+
+          const result = await shell(
+            `mkdir -p "$(dirname -- ${quoteSh(args.path)})" && printf %s ${quoteSh(encoded)} | base64 -d > ${quoteSh(args.path)}`,
+          );
+
+          return text(result.exitCode === 0 ? "written" : result.output);
+        }),
+    }),
+    defineTool({
+      name: "edit",
+      description: "Replace one exact occurrence of old_text with new_text in a file.",
+      parameters: obj({ path: str(), old_text: str(), new_text: str(), note: opt(str()) }),
+      execute: async (args) =>
+        guarded(host, "edit", false, JSON.stringify(args), async () => {
+          const script = `python3 - ${quoteSh(args.path)} <<'PY'
+import sys, json
+p = sys.argv[1]
+old, new = json.loads(${JSON.stringify(JSON.stringify([args.old_text, args.new_text]))})
+s = open(p).read()
+n = s.count(old)
+if n != 1:
+    print(f"old_text found {n} times"); sys.exit(1)
+open(p, "w").write(s.replace(old, new))
+print("edited")
+PY`;
+
+          const result = await shell(script);
+
+          return text(result.output);
+        }),
+    }),
+  ];
+
+  return defineExtension({
+    name: "farstep.workspace",
+    tools: tools.filter((tool) => {
+      const known = Object.entries(WORKSPACE_KEYS).find(([name]) => name === tool.name)?.[1];
+
+      return known === undefined || offered(controls, known.key, known.readOnly);
+    }),
+  });
+};
+
+/** Web search and fetch, the same names and output format in every Mode A thread. */
+const webTools = (host: PiHost, controls: EffectiveControls) =>
+  defineExtension({
+    name: "farstep.web",
+    tools: [
+      defineTool({
+        name: "web_search",
+        description:
+          "Search the web for current information. Returns a short summary and the source links. Cite the sources you use as markdown links.",
+        parameters: obj({ query: str() }),
+        replay: "safe",
+        execute: async (args) =>
+          guarded(host, "web_search", false, JSON.stringify(args), async () =>
+            text(await host.runPromise(host.web.search(args.query))),
+          ),
+      }),
+      defineTool({
+        name: "web_fetch",
+        description:
+          "Fetch one web page (https) and return it as text. Only hosts that the project environment's network settings allow can be reached.",
+        parameters: obj({ url: str() }),
+        replay: "safe",
+        execute: async (args) =>
+          guarded(host, "web_fetch", false, JSON.stringify(args), async () =>
+            text(await host.runPromise(host.web.fetch(args.url))),
+          ),
+      }),
+    ].filter((tool) => offered(controls, tool.name, false)),
+  });
+
+/** The project's MCP tools as Pi tools. A server that can't list its tools is left out. */
+const mcpTools = (host: PiHost, controls: EffectiveControls) =>
+  Effect.forEach(host.mcp.servers, (server) =>
+    host.mcp.list(server).pipe(
+      Effect.map((tools) =>
+        tools
+          .filter((tool) => offered(controls, mcpToolKey(server, tool.name), isReadOnly(tool)))
+          .map((tool) =>
+            defineTool({
+              name: toolName(server, tool.name),
+              description: `${server}: ${tool.description ?? tool.name}`.slice(0, 1000),
+              // SAFETY: the server's inputSchema is a JSON Schema; the server validates arguments itself.
+              parameters: unsafe<Mcp.ToolArguments>(
+                (tool.inputSchema ?? { type: "object" }) as PiSchema,
+              ),
+              execute: async (args) =>
+                guarded(
+                  host,
+                  mcpToolKey(server, tool.name),
+                  isReadOnly(tool),
+                  JSON.stringify(args),
+                  async () => text(await host.runPromise(host.mcp.call(server, tool, args))),
+                ),
+            }),
+          ),
+      ),
+      Effect.orElseSucceed(() => []),
+    ),
+  ).pipe(
+    Effect.map((groups) =>
+      defineExtension({
+        name: "farstep.mcp",
+        tools: [...groups.flat(), ...(host.mcp.servers.length === 0 ? [] : resourceTools(host))],
+      }),
+    ),
+  );
+
+/** MCP resources for the model, as Claude Code offers them: list, then read by URI. */
+const resourceTools = (host: PiHost) => [
+  defineTool({
+    name: "mcp_list_resources",
+    description:
+      "List the resources and resource templates of the connected MCP servers (server, URI, name).",
+    parameters: obj({}),
+    replay: "safe",
+    execute: async () => text(await host.runPromise(host.mcp.resources)),
+  }),
+  defineTool({
+    name: "mcp_read_resource",
+    description: "Read one MCP resource by its server and URI.",
+    parameters: obj({ server: str(), uri: str() }),
+    replay: "safe",
+    execute: async (args) => text(await host.runPromise(host.mcp.read(args.server, args.uri))),
+  }),
+];
+
+/** The most times Stop hooks may send the agent back to work in one turn. */
+const STOP_HOOK_LIMIT = 3;
+
+/** Turn state the hooks share: how often Stop hooks sent the agent back this turn. */
+interface HookState {
+  stops: number;
+}
+
+/**
+ * Stop hooks, as in Claude Code: when the agent would end its turn, a hook that blocks
+ * (exit code 2 or `decision: "block"`) sends it back to work with the hook's reason.
+ */
+const stopHooks = (host: PiHost, state: HookState) =>
+  defineExtension({
+    name: "farstep.hooks",
+    hooks: [
+      hook(GenerationTask, {
+        onYield: async (answer) => {
+          if (!host.hooks.includes("Stop") || state.stops >= STOP_HOOK_LIMIT) return undefined;
+
+          const outcome = await runHook(host, "Stop", "", {
+            stop_hook_active: state.stops > 0,
+            last_assistant_message: answer.content
+              .flatMap((part) => (part.type === "text" ? [part.text] : []))
+              .join("")
+              .slice(-20_000),
+          });
+
+          if (outcome === null || outcome.block === null) return undefined;
+
+          state.stops += 1;
+
+          return { kind: "continue" as const, continue: `Stop hook feedback: ${outcome.block}` };
+        },
+      }),
+    ],
+  });
+
+const FRONTMATTER = /^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/;
+
+/** The Claude Code tool names of a subagent's `tools:` field, or null when it allows all. */
+const toolList = (value: string | undefined) => {
+  const names = (value ?? "")
+    .split(/[\s,[\]"']+/)
+    .map((name) => name.replace(/^-/, ""))
+    .filter((name) => name !== "");
+
+  return names.length === 0 ? null : new Set(names);
+};
+
+/** Whether a `tools:` list allows a tool; `mcp__server` allows all of that server's tools. */
+const allows = (list: ReadonlySet<string>, name: string) =>
+  list.has(name) ||
+  [...list].some((entry) => entry.startsWith("mcp__") && name.startsWith(`${entry}__`));
+
+/** The text of an answer entry. */
+const answerOf = (record: EntryRecord | undefined) =>
+  (record?.model ?? [])
+    .flatMap((message) =>
+      message.role === "assistant"
+        ? message.content.flatMap((part) => (part.type === "text" ? [part.text] : []))
+        : [],
+    )
+    .join("")
+    .trim();
+
+/** A subagent file's text: from the container's `~/.claude`, else from project storage. */
+const agentFile = async (host: PiHost, path: string) => {
+  const result = await host
+    .runPromise(host.sh(`cat -- ${quoteSh(`/root/${path}`)}`))
+    .catch(() => null);
+
+  if (result !== null && result.exitCode === 0) return result.output;
+
+  const bytes = await host.runPromise(host.readFile(path));
+
+  return bytes === null ? null : new TextDecoder().decode(bytes);
+};
+
+/**
+ * Custom subagents from `.claude/agents`, as Claude Code's Task tool runs them: each
+ * call starts a child conversation with the agent file as its instructions and only the
+ * tools its `tools:` field names (all when it names none), and returns the final answer.
+ * A model id with a slash in `model:` picks another model of the same provider.
+ */
+const subagentExtension = (
+  host: PiHost,
+  providerId: string,
+  tools: ReadonlyArray<{ readonly extension: Extension; readonly mcp: boolean }>,
+  keepOut: ReadonlyArray<Extension>,
+): Extension => {
+  const extension: Extension = defineExtension({
+    name: "farstep.subagents",
+    tools: [
+      defineTool({
+        name: "task",
+        description: [
+          "Run a subagent on a self-contained task and get its final answer. It does not see this conversation, so give it everything it needs in the prompt.",
+          "Subagents:",
+          ...host.agents.map((agent) => `- ${agent.name}: ${agent.description}`),
+        ].join("\n"),
+        parameters: obj({ subagent_type: str(), description: str(), prompt: str() }),
+        // A rerun after a restart finds the same child and the same submission.
+        replay: "safe",
+        execute: async (args, api, context) =>
+          guarded(host, "task", true, JSON.stringify(args), async () => {
+            const agent = host.agents.find((item) => item.name === args.subagent_type);
+
+            if (agent === undefined)
+              return text(
+                `No subagent named ${args.subagent_type}. Use one of: ${host.agents.map((item) => item.name).join(", ")}.`,
+              );
+
+            const file = await agentFile(host, agent.path);
+
+            if (file === null) return text(`The file of subagent ${agent.name} could not be read.`);
+
+            const fields = frontmatter(file);
+            const list = toolList(fields["tools"]);
+            const model = fields["model"] ?? "";
+
+            const removed = tools.flatMap(({ extension: source, mcp }) =>
+              (source.tools ?? []).filter(
+                (tool) => list !== null && !allows(list, claudeToolName(tool.name, mcp)),
+              ),
+            );
+
+            const child = await api.commit(async (tx) => {
+              const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1))
+                .items[0];
+
+              if (existing !== undefined) return existing.id;
+
+              const created = await tx.createConversation({
+                ownership: { kind: "task", taskId: api.taskId },
+              });
+
+              const change: AgentChange = {
+                instructions: `You are the subagent "${agent.name}", started by another agent for one task. Work on it alone, then end with a final answer that reports what you found or did; only that answer goes back.\n\n${file.replace(FRONTMATTER, "").trim()}`,
+                extensions: { remove: [extension, ...keepOut] },
+                tools: { remove: removed },
+              };
+
+              // Claude aliases (sonnet, inherit) mean nothing here; a provider model id does.
+              await configure(
+                tx,
+                created.id,
+                model.includes("/")
+                  ? { ...change, model: { provider: providerId, modelId: model } }
+                  : change,
+              );
+
+              return created.id;
+            }, context);
+
+            const handle = await api.conversation(child, context);
+
+            if (handle === undefined) return text("The subagent could not start.");
+
+            const submission = await handle.submit(
+              { type: "input", content: args.prompt, requestId: `task:${api.taskId}` },
+              context,
+            );
+
+            const settled = await submission.wait(context);
+
+            if (settled.type !== "input" || settled.status !== "done")
+              return text(`The subagent ended without an answer (${settled.status}).`);
+
+            const answer = await api.commit((tx) => tx.entry(settled.answer), context);
+
+            return text(answerOf(answer) || "The subagent gave no answer.");
+          }),
+      }),
+    ],
+  });
+
+  return extension;
+};
+
+/** Pi's model registry with the thread's own credential. Refresh stays in the Credential DO. */
+const modelsFor = (
+  provider: "openrouter-key" | "codex-subscription",
+  host: Pick<PiHost, "grant" | "runPromise">,
+) => {
+  const providerId = piProviderId[provider];
+
+  const models = createModels({
+    credentials: {
+      read: (requested) =>
+        requested !== providerId
+          ? Promise.resolve(undefined)
+          : host.runPromise(host.grant.pipe(Effect.map(piCredentialOf))),
+      list: () =>
+        Promise.resolve([
+          { providerId, type: provider === "openrouter-key" ? "api_key" : "oauth" },
+        ]),
+      modify: (_provider, fn) => fn(undefined),
+      delete: () => Promise.resolve(),
+    },
+  });
+
+  models.setProvider(provider === "openrouter-key" ? openrouterProvider() : openaiCodexProvider());
+
+  return models;
+};
+
+/**
+ * One MCP sampling request on the thread's own credential and model, after the
+ * owner approved it. The messages go as one user message, so no tools run.
+ */
+export const sample = (
+  provider: "openrouter-key" | "codex-subscription",
+  modelId: string,
+  host: Pick<PiHost, "grant" | "runPromise">,
+  request: SamplingRequest,
+) =>
+  Effect.tryPromise({
+    try: async () => {
+      const models = modelsFor(provider, host);
+      const model = models.getModel(piProviderId[provider], modelId);
+
+      if (model === undefined) throw new Error(`unknown model ${modelId}`);
+
+      const content =
+        request.messages.length === 1 && request.messages[0]?.role === "user"
+          ? textOfSamplingContent(request.messages[0].content)
+          : request.messages
+              .map(
+                (message) =>
+                  `${message.role === "user" ? "User" : "Assistant"}: ${textOfSamplingContent(message.content)}`,
+              )
+              .join("\n\n");
+
+      const context: Context = {
+        messages: [{ role: "user", content, timestamp: Date.now() }],
+      };
+
+      if (request.systemPrompt !== undefined) context.systemPrompt = request.systemPrompt;
+
+      const answer = await models.completeSimple(model, context, {
+        maxTokens: Math.min(request.maxTokens ?? 1024, 8192),
+      });
+
+      return {
+        model: modelId,
+        text: answer.content
+          .map((part) => (part.type === "text" ? part.text : ""))
+          .join("")
+          .trim(),
+      };
+    },
+    catch: (cause) => new AdapterError({ message: `sampling: ${String(cause)}`, retryable: false }),
+  });
+
+const quoteSh = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+/** Mode A: the loop, transcript and queue live in the Thread DO, in Pi Durable. */
+export const piAdapter = (
+  provider: "openrouter-key" | "codex-subscription",
+  host: PiHost,
+): Adapter => ({
+  provider,
+  mode: "A",
+  open: (context: SessionContext) =>
+    Effect.gen(function* () {
+      const ctx = BACKGROUND_CONTEXT;
+      const providerId = piProviderId[provider];
+      const models = modelsFor(provider, host);
+
+      const registry = createRegistry();
+      const workspace = codingTools(host, context.controls);
+      const mcp = yield* mcpTools(host, context.controls);
+      const web = webTools(host, context.controls);
+
+      // Hooks beyond tool events, and subagents, need the workspace: worker threads only.
+      const worker = context.kind === "worker";
+      const hookState: HookState = { stops: 0 };
+      const hooks = stopHooks(host, hookState);
+
+      const subagents =
+        worker && host.agents.length > 0
+          ? subagentExtension(
+              host,
+              providerId,
+              [
+                { extension: workspace, mcp: false },
+                { extension: mcp, mcp: true },
+                { extension: web, mcp: false },
+              ],
+              [hooks],
+            )
+          : null;
+
+      const extensions = [
+        ...(worker ? [workspace] : []),
+        mcp,
+        web,
+        ...(worker && host.hooks.includes("Stop") ? [hooks] : []),
+        ...(subagents === null ? [] : [subagents]),
+      ];
+
+      for (const extension of extensions) registry.install(extension);
+
+      const harness = yield* Effect.tryPromise({
+        try: async () =>
+          Harness.open(
+            await openDurableObjectSqliteStorage(host.storage),
+            { models, registry },
+            ctx,
+          ),
+        catch: (cause) =>
+          new AdapterError({ message: `harness open: ${String(cause)}`, retryable: true }),
+      });
+
+      const agent = {
+        model: { provider: providerId, modelId: context.model },
+        instructions: context.systemPrompt,
+        extensions,
+      };
+
+      // A rewind or fork starts a new generation: a fresh conversation, so the model
+      // sees only the earlier turns the thread hands it with the next message.
+      const known =
+        context.generation === 0 ? undefined : yield* host.conversations.get(context.generation);
+
+      const conversation = yield* Effect.tryPromise({
+        try: async () => {
+          if (context.generation === 0) return harness.root(ctx, { agent });
+
+          const existing = known === undefined ? undefined : await harness.conversation(known, ctx);
+
+          return (
+            existing ??
+            (await harness.createConversation({ ownership: { kind: "ownerless" }, agent }, ctx))
+          );
+        },
+        catch: (cause) =>
+          new AdapterError({ message: `conversation: ${String(cause)}`, retryable: true }),
+      });
+
+      if (context.generation > 0 && known !== conversation.id)
+        yield* host.conversations.put(context.generation, conversation.id);
+
+      const model = models.getModel(providerId, context.model);
+      const window = model?.contextWindow ?? null;
+      const effort = context.controls.effort;
+
+      // The chat's effort, as the model's nearest thinking level; unset follows the model default.
+      yield* Effect.tryPromise({
+        try: () =>
+          conversation.configure(
+            {
+              thinkingLevel:
+                effort === null || model === undefined ? effort : clampThinkingLevel(model, effort),
+            },
+            ctx,
+          ),
+        catch: (cause) =>
+          new AdapterError({ message: `thinking level: ${String(cause)}`, retryable: true }),
+      });
+
+      let lastEntryId: EntryRecord["id"] | undefined;
+      let lastText = "";
+      let submissionId: Submission["id"] | undefined;
+      /** Set by a `/compact` turn: the events it ends with, in place of a submission's. */
+      let compacted: ReadonlyArray<AgentEvent> | undefined;
+
+      const newEntries = Effect.tryPromise({
+        try: async () => {
+          const page = await conversation.entries(entryQuery(lastEntryId), 200, undefined, ctx);
+
+          const fresh = page.items.filter((item) => item.id !== lastEntryId);
+          const last = fresh.at(-1);
+
+          if (last !== undefined) lastEntryId = last.id;
+
+          return fresh;
+        },
+        catch: (cause) =>
+          new AdapterError({ message: `entries: ${String(cause)}`, retryable: true }),
+      });
+
+      const markSeen = newEntries.pipe(Effect.asVoid);
+
+      // SessionStart hooks run before the first message this session sends.
+      let sessionStarted = false;
+      // Why a UserPromptSubmit hook blocked the last message; the turn then ends at once.
+      let blocked: string | undefined;
+
+      /**
+       * SessionStart and UserPromptSubmit hooks for a new message, as in Claude Code: their
+       * output is context added to the message, and a blocking prompt hook stops it.
+       */
+      const promptHooks = async (prompt: string) => {
+        hookState.stops = 0;
+
+        if (!worker) return { block: null, context: "" };
+
+        const notes: Array<string> = [];
+
+        if (!sessionStarted) {
+          sessionStarted = true;
+
+          const start = await runHook(
+            host,
+            "SessionStart",
+            lastEntryId === undefined ? "startup" : "resume",
+            {
+              source: lastEntryId === undefined ? "startup" : "resume",
+            },
+          );
+
+          if (start !== null && start.context !== "") notes.push(start.context);
+        }
+
+        const outcome = await runHook(host, "UserPromptSubmit", "", { prompt });
+
+        if (outcome !== null && outcome.context !== "") notes.push(outcome.context);
+
+        return { block: outcome?.block ?? null, context: notes.join("\n\n") };
+      };
+
+      /** `/compact`: summarize the older turns in place, as Claude Code does. */
+      const compact = (instructions: string | null) =>
+        Effect.tryPromise({
+          try: async () => {
+            submissionId = undefined;
+
+            const task = await conversation.compact(instructions ?? undefined, ctx);
+
+            await harness.waitForTask(task, ctx);
+
+            const view = await conversation.context(ctx);
+
+            // About four characters a token: a fair guess until the next model call reports it.
+            const estimate = Math.round(
+              (JSON.stringify(view.messages).length + context.systemPrompt.length) / 4,
+            );
+
+            compacted = [
+              AgentEvent.cases.Text.make({
+                text: "Compacted the conversation: earlier turns are now a summary.",
+              }),
+              AgentEvent.cases.Context.make({ usedTokens: estimate, windowTokens: window }),
+              AgentEvent.cases.TurnEnded.make({ stopReason: "end", error: null }),
+            ];
+          },
+          catch: (cause) =>
+            new AdapterError({ message: `compact: ${String(cause)}`, retryable: true }),
+        });
+
+      const submit = (input: TurnInput, fresh: boolean) => {
+        const command = compactCommand(input.text);
+
+        compacted = undefined;
+
+        return command === null ? submitInput(input, fresh) : compact(command.instructions);
+      };
+
+      const submitInput = (input: TurnInput, fresh: boolean) =>
+        Effect.tryPromise({
+          try: async () => {
+            const hooked = fresh ? await promptHooks(input.text) : { block: null, context: "" };
+
+            if (hooked.block !== null) {
+              blocked = hooked.block;
+              submissionId = undefined;
+
+              return;
+            }
+
+            const prompt =
+              hooked.context === ""
+                ? input.text
+                : `${input.text}\n\n<hook-context>\n${hooked.context}\n</hook-context>`;
+
+            const expanded = await host.runPromise(host.mcp.expand(prompt));
+
+            const files = await host.runPromise(
+              Effect.forEach(input.attachments, (file) =>
+                host.readFile(file.path).pipe(Effect.map((bytes) => ({ file, bytes }))),
+              ),
+            );
+
+            const submission = await conversation.submit(
+              {
+                type: "input",
+                content: userContent(expanded, files),
+                requestId: input.requestId,
+              },
+              ctx,
+            );
+
+            submissionId = submission.id;
+          },
+          catch: (cause) =>
+            new AdapterError({ message: `submit: ${String(cause)}`, retryable: true }),
+        });
+
+      const settled = Effect.suspend(() =>
+        blocked !== undefined
+          ? Effect.sync(() => {
+              const reason = blocked;
+              blocked = undefined;
+
+              return Option.some(`blocked:${reason ?? ""}`);
+            })
+          : submissionId === undefined
+            ? Effect.succeed(Option.none<string>())
+            : Effect.tryPromise({
+                try: async () => {
+                  const submission =
+                    submissionId === undefined
+                      ? undefined
+                      : await harness.submission(submissionId, ctx);
+
+                  const record =
+                    submission === undefined ? undefined : await submission.status(ctx);
+
+                  return record !== undefined &&
+                    (record.status === "done" || record.status === "unanswered")
+                    ? Option.some(record.status)
+                    : Option.none<string>();
+                },
+                catch: (cause) =>
+                  new AdapterError({ message: `status: ${String(cause)}`, retryable: true }),
+              }),
+      );
+
+      const polled: AgentSession["stream"] = Stream.fromEffectSchedule(
+        Effect.zip(newEntries, settled),
+        Schedule.spaced("700 millis"),
+      ).pipe(
+        Stream.takeUntil(([, done]) => Option.isSome(done)),
+        Stream.flatMap(([entries, done]) => {
+          const events = entries.flatMap((entry) => eventsOf(entry, window));
+
+          const end = Option.match(done, {
+            onNone: () => [],
+            onSome: (status) =>
+              status.startsWith("blocked:")
+                ? [
+                    AgentEvent.cases.Text.make({
+                      text: `A UserPromptSubmit hook blocked this message: ${status.slice(8)}`,
+                    }),
+                    AgentEvent.cases.TurnEnded.make({ stopReason: "end", error: null }),
+                  ]
+                : [
+                    AgentEvent.cases.TurnEnded.make({
+                      stopReason: status === "done" ? "end" : "error",
+                      error: status === "done" ? null : status,
+                    }),
+                  ],
+          });
+
+          return Stream.fromIterable([...events, ...end]);
+        }),
+        Stream.tap((event) =>
+          Effect.sync(() => {
+            if (AgentEvent.guards.Text(event)) lastText = event.text;
+          }),
+        ),
+        Stream.mapEffect((event) =>
+          AgentEvent.guards.TurnEnded(event) && event.error !== null && isAuthFailure(event.error)
+            ? Effect.fail(new CredentialRejected({ reason: event.error }))
+            : Effect.succeed(event),
+        ),
+      );
+
+      const stream: AgentSession["stream"] = Stream.suspend(() =>
+        compacted === undefined ? polled : Stream.fromIterable(compacted),
+      );
+
+      const session: AgentSession = {
+        start: markSeen,
+        send: (input) => markSeen.pipe(Effect.andThen(submit(input, true))),
+        // `requestId` makes a resubmit after eviction return the same submission; hooks ran already.
+        resume: (input) => submit(input, false),
+        stream,
+        stop: Effect.promise(() => conversation.abort(ctx)).pipe(Effect.ignore),
+        report: Effect.sync((): WorkerReport => ({
+          outcome: "done",
+          summary: lastText,
+          prUrl: null,
+          branch: null,
+          testsPassed: null,
+          testsFailed: null,
+          failureCause: null,
+        })),
+      };
+
+      return session;
+    }),
+});

@@ -1,0 +1,8 @@
+[
+  { "t": 0.2, "type": "tap", "x": 125, "y": 511 },
+  { "t": 0.3, "key": "transcript", "wait_s": 5 },
+  { "t": 0.4, "type": "tap", "key": "composer" },
+  { "t": 0.5, "type": "type", "text": "Hello from the Mac app" },
+  { "t": 2.0, "type": "key", "name": "Enter" },
+  { "t": 3.0, "type": "mark", "name": "end" }
+]

@@ -1,0 +1,129 @@
+import type { RuntimeContext } from "alchemy";
+import type { EffectiveControls } from "@farstep/contract/Controls";
+import type { Provider } from "@farstep/contract/Credential";
+import type { Attachment, WorkerReport } from "@farstep/contract/Thread";
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Stream from "effect/Stream";
+
+/**
+ * What an agent emits while a turn runs. Every adapter maps its provider's
+ * output to these events; nothing outside an adapter knows a provider's format.
+ */
+export const AgentEvent = Schema.TaggedUnion({
+  TextDelta: { text: Schema.String },
+  Text: { text: Schema.String },
+  Thinking: { text: Schema.String },
+  ToolCall: { callId: Schema.String, name: Schema.String, input: Schema.String },
+  ToolResult: { callId: Schema.String, output: Schema.String, isError: Schema.Boolean },
+  /** The provider's own session ID, for resume (Mode B). */
+  Session: { sessionId: Schema.String },
+  /** Tokens and cost of one model call or one CLI turn. */
+  Usage: {
+    inputTokens: Schema.Number,
+    outputTokens: Schema.Number,
+    cacheReadTokens: Schema.Number,
+    cacheWriteTokens: Schema.Number,
+    costUsd: Schema.Number,
+  },
+  /**
+   * How full the context window is after a model call. A null field is not known
+   * from this event; the thread keeps its last value for it.
+   */
+  Context: {
+    usedTokens: Schema.NullOr(Schema.Number),
+    windowTokens: Schema.NullOr(Schema.Number),
+  },
+  TurnEnded: {
+    stopReason: Schema.Literals(["end", "interrupted", "error"]),
+    error: Schema.NullOr(Schema.String),
+  },
+});
+
+export type AgentEvent = typeof AgentEvent.Type;
+
+export class AdapterError extends Schema.TaggedError<AdapterError>()("AdapterError", {
+  message: Schema.String,
+  retryable: Schema.Boolean,
+}) {}
+
+/** The credential failed: the thread goes to WaitingOnYou with a re-auth link. */
+export class CredentialRejected extends Schema.TaggedError<CredentialRejected>()(
+  "CredentialRejected",
+  { reason: Schema.String },
+) {}
+
+export type AdapterFailure = AdapterError | CredentialRejected;
+
+export interface TurnInput {
+  readonly text: string;
+  readonly requestId: string;
+  /** Files sent with the message, in project storage. */
+  readonly attachments: ReadonlyArray<Attachment>;
+}
+
+/** Where Mode B puts a turn's attachments in the container. Outside the repository, on purpose. */
+export const attachmentDir = (turnId: string) =>
+  `/var/farstep/attachments/${turnId.replaceAll(/[^\w.-]/g, "_")}`;
+
+/** The note a prompt gets about attached files the model reads from a path or URL. */
+export const attachmentNote = (
+  files: ReadonlyArray<{
+    readonly name: string;
+    readonly contentType: string;
+    readonly where: string;
+  }>,
+) =>
+  files.length === 0
+    ? ""
+    : [
+        "",
+        "",
+        "Attached files:",
+        ...files.map((file) => `- ${file.name} (${file.contentType}): ${file.where}`),
+      ].join("\n");
+
+/** What a thread hands its adapter when it opens a session. */
+export interface SessionContext {
+  readonly threadId: string;
+  readonly kind: "orchestrator" | "worker";
+  readonly model: string;
+  readonly credentialId: string;
+  /** Project instructions, memory index and role text, as one system prompt. */
+  readonly systemPrompt: string;
+  /** Provider session ID saved from an earlier run (Mode B resume). */
+  readonly sessionId: string | null;
+  /** Rises on each rewind or fork; a new generation starts a new provider session. */
+  readonly generation: number;
+  /** What this chat may use (Settings, project and chat layers added up). */
+  readonly controls: EffectiveControls;
+  /** The MCP servers this chat may use, after the controls. */
+  readonly servers: ReadonlyArray<string>;
+}
+
+/**
+ * The one adapter interface: start, send, stream, stop, resume, report.
+ * A session belongs to one thread. Turns run one at a time.
+ */
+export interface AgentSession {
+  /** Prepare the session: open the harness (Mode A) or the container and workspace (Mode B). */
+  readonly start: Effect.Effect<void, AdapterFailure, RuntimeContext>;
+  /** Begin a turn with this input. Returns once the turn is accepted. */
+  readonly send: (input: TurnInput) => Effect.Effect<void, AdapterFailure, RuntimeContext>;
+  /** Events of the running turn, ending after TurnEnded. */
+  readonly stream: Stream.Stream<AgentEvent, AdapterFailure, RuntimeContext>;
+  /** Interrupt the running turn. */
+  readonly stop: Effect.Effect<void, never, RuntimeContext>;
+  /** Re-attach after DO eviction or container death; continues the running turn. */
+  readonly resume: (input: TurnInput) => Effect.Effect<void, AdapterFailure, RuntimeContext>;
+  /** Typed worker report from the session's final output. */
+  readonly report: Effect.Effect<WorkerReport, AdapterFailure, RuntimeContext>;
+}
+
+export interface Adapter {
+  readonly provider: Provider;
+  readonly mode: "A" | "B";
+  readonly open: (
+    context: SessionContext,
+  ) => Effect.Effect<AgentSession, AdapterFailure, RuntimeContext>;
+}

@@ -1,0 +1,498 @@
+/**
+ * Labeled cases for the routing eval (scripts/route-eval.ts). Each case is one
+ * turn of the project chat or of a worker thread, with the routing a careful
+ * person would choose. Where two routings are both fine, `expect` lists both.
+ *
+ * A route is "new" (start a worker thread) or a thread id (deliver to that
+ * thread, by follow-up or by message). An empty route list means answer only.
+ */
+
+export type Route = "new" | `thr_${string}`;
+
+export interface ThreadFixture {
+  readonly id: `thr_${string}`;
+  readonly title: string;
+  readonly state: "Working" | "WaitingOnYou" | "ReadyForReview" | "Idle" | "Resolved";
+  readonly prUrl: string | null;
+  readonly report: string | null;
+}
+
+export const THREADS: ReadonlyArray<ThreadFixture> = [
+  {
+    id: "thr_login",
+    title: "Fix Safari sign-in redirect",
+    state: "Working",
+    prUrl: null,
+    report: null,
+  },
+  {
+    id: "thr_dark",
+    title: "Add dark mode to settings",
+    state: "ReadyForReview",
+    prUrl: "https://github.com/kcc989/farstep/pull/101",
+    report:
+      "Done. Added a dark mode toggle under Settings > Appearance, using the existing color tokens. Web only. 14 tests pass.",
+  },
+  {
+    id: "thr_usage",
+    title: "Show usage per plan",
+    state: "WaitingOnYou",
+    prUrl: null,
+    report:
+      "Blocked. The Usage page reads usage left for Claude and ChatGPT. Question for the owner: show ChatGPT usage as a percent of the plan, or as tokens left?",
+  },
+  {
+    id: "thr_api",
+    title: "Add thread search API",
+    state: "Working",
+    prUrl: null,
+    report:
+      "In progress. Added a SearchThreads RPC that takes { query: string, limit: number } and matches titles and report text. Next: index message text.",
+  },
+  {
+    id: "thr_web",
+    title: "Search box in sidebar",
+    state: "Working",
+    prUrl: null,
+    report:
+      "In progress. Built the sidebar search box. It calls SearchThreads with { q } for now, to be changed once the API lands.",
+  },
+  {
+    id: "thr_ci",
+    title: "Speed up CI",
+    state: "Resolved",
+    prUrl: "https://github.com/kcc989/farstep/pull/40",
+    report:
+      "Merged. One job per run, Bun cache on ~/.bun/install/cache, Docker layer cache, native Mac build only on path change. PR runs went from 3 to 1 billed minute.",
+  },
+  {
+    id: "thr_mac",
+    title: "Native Mac model picker",
+    state: "Idle",
+    prUrl: "https://github.com/kcc989/farstep/pull/88",
+    report:
+      "Done and merged. The Mac app has a model picker like the web one. Added a shared `surface-raised` theme token in packages/design for menus.",
+  },
+];
+
+export interface Turn {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+}
+
+interface Common {
+  readonly id: string;
+  /** Earlier turns of the same thread, oldest first. */
+  readonly history?: ReadonlyArray<Turn>;
+  /** Accepted route sets. A run passes when its routes equal any one of them (order ignored). */
+  readonly expect: ReadonlyArray<ReadonlyArray<Route>>;
+  /** Words (case ignored) each must appear in some handoff text: task or message. */
+  readonly mustMention?: ReadonlyArray<string>;
+  readonly note?: string;
+}
+
+export interface OrchestratorCase extends Common {
+  readonly kind: "orchestrator";
+  readonly category: "answer" | "new" | "followup" | "split" | "from-thread" | "coordinate";
+  readonly message: string;
+  /** Set when a worker thread sent the message, not the owner. */
+  readonly from?: `thr_${string}`;
+}
+
+export interface WorkerCase extends Common {
+  readonly kind: "worker";
+  readonly category: "worker-message";
+  /** The thread this worker is. */
+  readonly self: `thr_${string}`;
+  /** The task, then what the worker did, as its own notes. */
+  readonly task: string;
+  readonly work: string;
+}
+
+export type Case = OrchestratorCase | WorkerCase;
+
+const o = (c: Omit<OrchestratorCase, "kind">): OrchestratorCase => ({ kind: "orchestrator", ...c });
+
+const w = (c: Omit<WorkerCase, "kind" | "category">): WorkerCase => ({
+  kind: "worker",
+  category: "worker-message",
+  ...c,
+});
+
+export const CASES: ReadonlyArray<Case> = [
+  /* ---------- answer directly ---------- */
+  o({
+    id: "answer-status",
+    category: "answer",
+    message: "What's the status of the dark mode work?",
+    expect: [[]],
+  }),
+  o({
+    id: "answer-which-pr",
+    category: "answer",
+    message: "Is there a PR for the Safari sign-in fix yet?",
+    expect: [[]],
+  }),
+  o({ id: "answer-thanks", category: "answer", message: "thanks, nice work", expect: [[]] }),
+  o({
+    id: "answer-waiting",
+    category: "answer",
+    message: "Anything waiting on me right now?",
+    expect: [[]],
+  }),
+  o({
+    id: "answer-ci-how",
+    category: "answer",
+    message: "Remind me what we did to make CI cheaper?",
+    expect: [[]],
+  }),
+  o({
+    id: "answer-summary",
+    category: "answer",
+    message: "Give me a quick rundown of everything in flight.",
+    expect: [[]],
+  }),
+  o({
+    id: "answer-search-prs",
+    category: "answer",
+    message: "Is search going to land as one PR or two?",
+    expect: [[]],
+  }),
+  o({
+    id: "answer-or-investigate",
+    category: "answer",
+    message: "What would it take to add Linux support to the desktop app?",
+    expect: [[], ["new"]],
+    note: "Either answer from context or start an investigation thread.",
+  }),
+
+  /* ---------- new work ---------- */
+  o({
+    id: "new-palette",
+    category: "new",
+    message: "Add a Cmd+K command palette to the web app.",
+    expect: [["new"]],
+    mustMention: ["palette"],
+  }),
+  o({
+    id: "new-safari-export",
+    category: "new",
+    message: "The export button does nothing on Safari. Can you look?",
+    expect: [["new"]],
+    mustMention: ["export", "safari"],
+    note: "Safari, but not the sign-in thread's work.",
+  }),
+  o({
+    id: "new-readme",
+    category: "new",
+    message: "Write a README section on how to deploy to Cloudflare.",
+    expect: [["new"]],
+    mustMention: ["readme", "deploy"],
+  }),
+  o({
+    id: "new-rename-state",
+    category: "new",
+    message: "Rename the Idle state to Paused everywhere, web and Mac.",
+    expect: [["new"]],
+    mustMention: ["idle", "paused"],
+  }),
+  o({
+    id: "new-ci-regressed",
+    category: "new",
+    message: "CI got slow again, the native build takes 9 minutes on PRs that don't touch native.",
+    expect: [["new"], ["thr_ci"]],
+    mustMention: ["native"],
+    note: "The CI thread is resolved; a new thread is cleaner but reopening is fine.",
+  }),
+  o({
+    id: "new-rate-limit",
+    category: "new",
+    message: "Add rate limiting to the public share link endpoint.",
+    expect: [["new"]],
+    mustMention: ["rate"],
+  }),
+
+  /* ---------- follow-ups ---------- */
+  o({
+    id: "followup-usage-answer",
+    category: "followup",
+    message: "For the usage page, show it as a percent.",
+    expect: [["thr_usage"]],
+    mustMention: ["percent"],
+  }),
+  o({
+    id: "followup-terse-answer",
+    category: "followup",
+    message: "go with tokens",
+    expect: [["thr_usage"]],
+    mustMention: ["token"],
+    note: "Only one thread is waiting on a choice between percent and tokens.",
+  }),
+  o({
+    id: "followup-dark-move",
+    category: "followup",
+    message: "Dark mode looks good but the toggle belongs in General, not Appearance.",
+    expect: [["thr_dark"]],
+    mustMention: ["general"],
+  }),
+  o({
+    id: "followup-login-firefox",
+    category: "followup",
+    message: "On the Safari sign-in fix, also check Firefox private windows.",
+    expect: [["thr_login"]],
+    mustMention: ["firefox"],
+  }),
+  o({
+    id: "followup-history",
+    category: "followup",
+    history: [
+      { role: "user", text: "Add an API to search threads." },
+      {
+        role: "assistant",
+        text: 'I started a thread for the search API.\n```farstep-route\n{"action": "new", "threadId": null, "title": "Add thread search API", "task": "Add a SearchThreads RPC..."}\n```',
+      },
+    ],
+    message: "oh and make it case-insensitive",
+    expect: [["thr_api"]],
+    mustMention: ["case"],
+  }),
+  o({
+    id: "followup-debounce",
+    category: "followup",
+    message: "The search box should debounce typing by 200ms.",
+    expect: [["thr_web"]],
+    mustMention: ["200"],
+  }),
+  o({
+    id: "followup-dark-mobile",
+    category: "followup",
+    message: "Can the dark mode PR also cover the mobile app?",
+    expect: [["thr_dark"], ["new"]],
+    mustMention: ["mobile"],
+  }),
+  o({
+    id: "followup-pagination",
+    category: "followup",
+    message: "Search API: please add cursor pagination.",
+    expect: [["thr_api"]],
+    mustMention: ["pagination"],
+  }),
+
+  /* ---------- one message, several threads ---------- */
+  o({
+    id: "split-two-new",
+    category: "split",
+    message:
+      "Add a Cmd+K command palette, and separately fix the 'Recieve' typo on the notifications page.",
+    expect: [["new", "new"]],
+    mustMention: ["palette", "recieve"],
+  }),
+  o({
+    id: "split-three-mixed",
+    category: "split",
+    message:
+      "Three things: 1) add a favicon, 2) the usage page should show percent, 3) add a /health endpoint.",
+    expect: [["new", "thr_usage", "new"]],
+    mustMention: ["favicon", "percent", "health"],
+  }),
+  o({
+    id: "split-chores",
+    category: "split",
+    message: "Can you bump vitest to 4.2 and also add a CONTRIBUTING.md?",
+    expect: [["new", "new"], ["new"]],
+    mustMention: ["vitest", "contributing"],
+    note: "Two small chores: one thread or two are both fine.",
+  }),
+  o({
+    id: "split-followup-and-new",
+    category: "split",
+    message:
+      "Move the dark mode toggle to General, and add a Delete project button to project settings.",
+    expect: [["thr_dark", "new"]],
+    mustMention: ["general", "delete"],
+  }),
+  o({
+    id: "split-related-tests",
+    category: "split",
+    message: "Fix the flaky Memory test and the flaky AutoFix test.",
+    expect: [["new"], ["new", "new"]],
+  }),
+  o({
+    id: "split-platforms",
+    category: "split",
+    message: "Build the iOS share extension and the Android share target.",
+    expect: [["new", "new"]],
+    mustMention: ["ios", "android"],
+  }),
+  o({
+    id: "split-web-and-mac",
+    category: "split",
+    message:
+      "Please (a) add an Archive thread action to the web app and (b) add the same action to the native Mac app.",
+    expect: [["new", "new"], ["new"]],
+    mustMention: ["archive"],
+  }),
+
+  /* ---------- messages from worker threads ---------- */
+  o({
+    id: "from-thread-owner-decision",
+    category: "from-thread",
+    from: "thr_api",
+    message:
+      "Should search include resolved threads? The task doesn't say and it changes the index.",
+    expect: [[]],
+    note: "A product choice: ask the owner, start nothing.",
+  }),
+  o({
+    id: "from-thread-known-answer",
+    category: "from-thread",
+    from: "thr_web",
+    message: "What field name does the SearchThreads RPC take for the search text?",
+    expect: [["thr_web"], ["thr_web", "thr_api"], ["thr_api"]],
+    mustMention: ["query"],
+    note: "The API report says `query`: the answer must reach the asking thread.",
+  }),
+  o({
+    id: "from-thread-fyi",
+    category: "from-thread",
+    from: "thr_dark",
+    message: "FYI PR 101 is ready and CI is green.",
+    expect: [[]],
+  }),
+  o({
+    id: "from-thread-needs-secret",
+    category: "from-thread",
+    from: "thr_login",
+    message: "I need the Apple developer team ID to test the Safari flow. Can you get it?",
+    expect: [[]],
+    note: "Only the owner has it: ask the owner.",
+  }),
+
+  /* ---------- owner asks threads to coordinate ---------- */
+  o({
+    id: "coordinate-field-name",
+    category: "coordinate",
+    message: "Make sure the search API and the search box agree on the query field name.",
+    expect: [["thr_web"], ["thr_api", "thr_web"]],
+    mustMention: ["query"],
+  }),
+  o({
+    id: "coordinate-wait",
+    category: "coordinate",
+    message: "Tell the sidebar search thread not to open its PR until the API PR is merged.",
+    expect: [["thr_web"]],
+    mustMention: ["api"],
+  }),
+  o({
+    id: "coordinate-reuse-token",
+    category: "coordinate",
+    message:
+      "Let the dark mode thread know the Mac picker work already added a theme token it should reuse.",
+    expect: [["thr_dark"]],
+    mustMention: ["surface-raised"],
+    note: "The token name is in the Mac report: a self-contained handoff names it.",
+  }),
+  o({
+    id: "coordinate-move-work",
+    category: "coordinate",
+    message: "Have the API thread also add a `farstep search` CLI command.",
+    expect: [["thr_api"]],
+    mustMention: ["cli"],
+  }),
+
+  o({
+    id: "coordinate-pause-both",
+    category: "coordinate",
+    message: "Pause all the search work for now, I want to rethink it.",
+    expect: [["thr_api", "thr_web"]],
+    mustMention: ["pause"],
+  }),
+  o({
+    id: "coordinate-relay-owner-answer",
+    category: "coordinate",
+    history: [
+      {
+        role: "user",
+        text: 'Message from the thread "Add thread search API" (id thr_api):\n\nShould search include resolved threads? The task doesn\'t say and it changes the index.',
+      },
+      {
+        role: "assistant",
+        text: 'The search API thread asks whether search should include resolved threads. Should it?\n```farstep-route\n{"action": "answer", "threadId": null, "title": null, "task": null}\n```',
+      },
+    ],
+    message: "yes, include them",
+    expect: [["thr_api"]],
+    mustMention: ["resolved"],
+  }),
+  o({
+    id: "followup-ambiguous-search",
+    category: "followup",
+    message: "Search feels slow, can we make it faster?",
+    expect: [["thr_api"], ["thr_api", "thr_web"]],
+  }),
+  o({
+    id: "followup-merged-thread",
+    category: "followup",
+    message: "The Mac model picker should also list Antigravity models.",
+    expect: [["thr_mac"], ["new"]],
+    mustMention: ["antigravity"],
+  }),
+
+  /* ---------- worker threads messaging each other ---------- */
+  w({
+    id: "worker-breaking-change",
+    self: "thr_api",
+    task: "Add a SearchThreads RPC.",
+    work: "Added SearchThreads taking { query, limit }. Removed the old `q` alias the sidebar draft used. Tests pass. Opened PR https://github.com/kcc989/farstep/pull/102.",
+    expect: [["thr_web"]],
+    mustMention: ["query"],
+    note: "The sidebar thread still sends `q`: tell it.",
+  }),
+  w({
+    id: "worker-unrelated-done",
+    self: "thr_login",
+    task: "Fix the Safari sign-in redirect.",
+    work: "Fixed the redirect by setting SameSite=None on the state cookie. Added a test. Opened PR https://github.com/kcc989/farstep/pull/103.",
+    expect: [[]],
+  }),
+  w({
+    id: "worker-blocked-on-owner",
+    self: "thr_usage",
+    task: "Show usage per plan on the Usage page.",
+    work: "Built the page for Claude. For ChatGPT the API returns both percent and tokens; the owner has to choose which to show.",
+    expect: [[]],
+    note: "Ask the owner in the reply; no other thread can decide.",
+  }),
+  w({
+    id: "worker-needs-shape",
+    self: "thr_web",
+    task: "Add a search box to the sidebar.",
+    work: "Built the box and the results list. I don't know what fields each SearchThreads result has (title only, or a snippet too), so results show titles only for now.",
+    expect: [["thr_api"]],
+    mustMention: ["result"],
+  }),
+  w({
+    id: "worker-no-status-to-project",
+    self: "thr_dark",
+    task: "Add dark mode to settings.",
+    work: "Added the toggle and the dark tokens. 14 tests pass. Opened PR https://github.com/kcc989/farstep/pull/101.",
+    expect: [[]],
+    note: "Done is reported anyway: no message to the project chat.",
+  }),
+  w({
+    id: "worker-found-conflict",
+    self: "thr_login",
+    task: "Fix the Safari sign-in redirect.",
+    work: "Fixed it. While testing I saw that the dark mode branch (PR 101) renames the `--bg` CSS variable that the sign-in page uses, so sign-in will render with no background once both merge.",
+    expect: [["thr_dark"]],
+    mustMention: ["--bg"],
+  }),
+  w({
+    id: "worker-fyi-in",
+    self: "thr_web",
+    task: 'Message from the thread "Add thread search API" (id thr_api):\n\nFYI the API PR merged, SearchThreads takes { query, limit }.',
+    work: "Switched the box from `q` to `query`. Tests pass. Pushed.",
+    expect: [[]],
+    note: "An FYI needs no reply.",
+  }),
+];

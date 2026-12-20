@@ -1,0 +1,174 @@
+import { Entry, type Attachment, type WorkerReport } from "@farstep/contract/Thread";
+
+/** A thread row under a message: one the project started, or one it wrote to. */
+export type ThreadLink = { readonly id: string; readonly threadId: string; readonly title: string };
+
+/**
+ * The project chat as people read it, like the Claude Code project chat: tool
+ * steps stay out of view, and each started or followed-up thread hangs under
+ * the reply that spun it out.
+ */
+export type ChatItem =
+  | {
+      readonly kind: "user";
+      readonly id: string;
+      readonly at: number;
+      readonly text: string;
+      readonly attachments: ReadonlyArray<Attachment>;
+    }
+  | {
+      readonly kind: "agent";
+      readonly id: string;
+      readonly at: number;
+      readonly text: string;
+      readonly threads: ReadonlyArray<ThreadLink>;
+    }
+  | {
+      readonly kind: "from-thread";
+      readonly id: string;
+      readonly at: number;
+      readonly threadId: string;
+      readonly title: string;
+      readonly text: string;
+      readonly report: WorkerReport | null;
+    }
+  | { readonly kind: "threads"; readonly id: string; readonly threads: ReadonlyArray<ThreadLink> }
+  | { readonly kind: "notice"; readonly id: string; readonly text: string }
+  | {
+      readonly kind: "artifact";
+      readonly id: string;
+      readonly entry: Extract<Entry, { _tag: "Artifact" }>;
+    }
+  | {
+      readonly kind: "input";
+      readonly id: string;
+      readonly entry: Extract<Entry, { _tag: "McpInput" }>;
+      readonly done: string | null;
+    }
+  | {
+      readonly kind: "app";
+      readonly id: string;
+      readonly entry: Extract<Entry, { _tag: "McpApp" }>;
+    }
+  | {
+      readonly kind: "approval";
+      readonly id: string;
+      readonly entry: Extract<Entry, { _tag: "Approval" }>;
+      readonly done: Decision | null;
+    };
+
+type Decision = Extract<Entry, { _tag: "ApprovalDone" }>["decision"];
+
+export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatItem> => {
+  const items: Array<ChatItem> = [];
+
+  const hang = (link: ThreadLink) => {
+    const last = items.at(-1);
+
+    if (last !== undefined && (last.kind === "agent" || last.kind === "threads")) {
+      if (last.threads.some((item) => item.threadId === link.threadId)) return;
+
+      items[items.length - 1] = { ...last, threads: [...last.threads, link] };
+
+      return;
+    }
+
+    items.push({ kind: "threads", id: link.id, threads: [link] });
+  };
+
+  const answered = new Map<string, string>();
+
+  const decided = new Map<string, Decision>();
+
+  for (const entry of entries) {
+    if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
+
+    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry.decision);
+  }
+
+  for (const entry of entries)
+    Entry.match(entry, {
+      User: (item) =>
+        items.push({
+          kind: "user",
+          id: item.id,
+          at: item.at,
+          text: item.text,
+          attachments: item.attachments ?? [],
+        }),
+      Assistant: (item) => {
+        const last = items.at(-1);
+
+        // Threads started before the reply hang under it, as the reply that names them.
+        const held = last?.kind === "threads" ? items.pop() : undefined;
+
+        items.push({
+          kind: "agent",
+          id: item.id,
+          at: item.at,
+          text: item.text,
+          threads: held?.kind === "threads" ? held.threads : [],
+        });
+      },
+      Thinking: () => undefined,
+      ToolCall: () => undefined,
+      ToolResult: () => undefined,
+      Routed: (item) => hang({ id: item.id, threadId: item.threadId, title: item.title }),
+      Report: (item) =>
+        items.push({
+          kind: "from-thread",
+          id: item.id,
+          at: item.at,
+          threadId: item.threadId,
+          title: "",
+          text: item.report.failureCause ?? item.report.summary,
+          report: item.report,
+        }),
+      Message: (item) =>
+        item.direction === "in"
+          ? items.push({
+              kind: "from-thread",
+              id: item.id,
+              at: item.at,
+              threadId: item.threadId,
+              title: item.title,
+              text: item.text,
+              report: null,
+            })
+          : hang({ id: item.id, threadId: item.threadId, title: item.title }),
+      StateChanged: () => undefined,
+      Artifact: (item) => items.push({ kind: "artifact", id: item.id, entry: item }),
+      Notice: (item) => items.push({ kind: "notice", id: item.id, text: item.text }),
+      McpInput: (item) =>
+        items.push({
+          kind: "input",
+          id: item.id,
+          entry: item,
+          done: answered.get(item.inputId) ?? null,
+        }),
+      McpInputDone: () => undefined,
+      McpApp: (item) => items.push({ kind: "app", id: item.id, entry: item }),
+      Approval: (item) =>
+        items.push({
+          kind: "approval",
+          id: item.id,
+          entry: item,
+          done: decided.get(item.approvalId) ?? null,
+        }),
+      ApprovalDone: () => undefined,
+    });
+
+  return items;
+};
+
+/** The reply the Reply action puts in the composer: the message quoted, then a blank line. */
+export const quoteOf = (text: string, draft: string) => {
+  const quoted = text
+    .trim()
+    .split("\n")
+    .slice(0, 6)
+    .map((line) => `> ${line}`)
+    .join("\n");
+
+  return `${quoted}\n\n${draft}`;
+};

@@ -1,0 +1,223 @@
+# Farstep for Mac (Rust, Rune)
+
+A native Mac client for the Farstep Api Worker, written in Rust with
+[Rune](https://github.com/anomalyco/rune). Its reference design is the web app
+(`packages/web`): every screen should match it pixel for pixel, in light and dark.
+
+## Exception to the stack rules
+
+The spec says TypeScript only and Effect UI for views. Casey made one exception
+(2026-12-20): the Mac desktop app is this Rust app. Everything else stays as it is:
+the web app, the Tauri shell for mobile (`packages/shell`), the CLI and the server.
+
+The exception covers the view code only. The contract and the design tokens stay
+in TypeScript and are the one source of truth:
+
+| What          | Source of truth                                 | Rust mirror                 |
+| ------------- | ----------------------------------------------- | --------------------------- |
+| Api contract  | `packages/contract` (Effect Schema, Effect RPC) | `src/generated/contract.rs` |
+| Design tokens | `packages/design/src/Tokens.ts`                 | `src/generated/tokens.rs`   |
+
+`bun scripts/native-gen.ts` writes both mirrors. CI runs it with `--check` and
+fails when a committed mirror is out of date, so a contract change that this app
+has not picked up cannot merge.
+
+## How the contract reaches Rust
+
+1. Effect's `OpenRpc.fromRpcGroup(Api)` compiles the RPC group to an OpenRPC
+   document with JSON Schema for each payload, success value, stream item and
+   error (`contract/openrpc.json`). This is the canonical JSON codec, the same
+   encoding the RPC transport uses.
+2. `scripts/native-gen.ts` compiles that JSON Schema to serde types. A type takes
+   its name from the contract export with the same schema (`Project`,
+   `ThreadSummary`, `Entry`), else from where it sits (`GetProjectPayload`).
+   Each RPC becomes a marker type that implements `Rpc` (and `StreamRpc` for
+   streams) with its tag, payload and success types.
+
+## How Effect RPC is spoken from Rust
+
+`src/rpc.rs`. The Api serves the group at `POST {api}/rpc` with Effect's NDJSON
+serialization. A call is one line:
+
+```json
+{
+  "_tag": "Request",
+  "id": "1",
+  "tag": "GetProject",
+  "payload": { "projectId": "p1" },
+  "headers": []
+}
+```
+
+An RPC with no payload sends `"payload":null`. The answer is NDJSON: a streaming
+RPC sends `{"_tag":"Chunk","requestId":"1","values":[...]}` lines, then every
+call ends with `{"_tag":"Exit","requestId":"1","exit":...}`. The exit is
+`{"_tag":"Success","value":...}` or `{"_tag":"Failure","cause":[...]}`, where a
+`Fail` entry holds a typed `ApiFailure` (`NotFound`, `Invalid`,
+`CredentialFailed`). The owner token goes in `authorization: Bearer <token>`.
+
+```rust
+let client = rpc::Client::new("https://…workers.dev", Some(token));
+let projects = client.call::<ListProjects>(&())?;
+client.stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| { … })?;
+```
+
+## Install on a Mac
+
+Actions > Native Mac app > Run workflow on `main`, with "Also build the macOS app" on
+(macOS minutes bill at 10x, so it never runs on its own). The run's `farstep-mac`
+artifact holds `mac.zip`; unzip it and move `Farstep.app` to Applications.
+On first launch, This device takes the server URL, the owner token and, behind
+Cloudflare Access, the service token's client ID and secret. They live in
+`~/Library/Application Support/farstep/config.json`, so the app reads no Keychain item
+and asks for no permission.
+
+Signing: with these repository secrets the job signs with Developer ID and the hardened
+runtime, notarizes and staples, so macOS opens the app with no warning. Without them it
+signs ad hoc, and the first launch needs right-click > Open (or System Settings > Privacy
+& Security > Open Anyway).
+
+| Secret                | What                                                                   |
+| --------------------- | ---------------------------------------------------------------------- |
+| `APPLE_CERT_P12`      | Developer ID Application certificate and key, exported as .p12, base64 |
+| `APPLE_CERT_PASSWORD` | The .p12 password                                                      |
+| `APPLE_NOTARY_KEY_P8` | App Store Connect API key (.p8 text) with the Developer role           |
+| `APPLE_NOTARY_KEY_ID` | That key's ID                                                          |
+| `APPLE_NOTARY_ISSUER` | The issuer ID shown above the keys                                     |
+
+Updates: a notarized build from `main` is also uploaded, with the repository's
+`CLOUDFLARE_API_TOKEN`, to the MacReleases R2 bucket as `farstep-mac-<build>.zip` plus
+`latest.json`. On launch the app reads `/mac/latest.json` from the Api (owner token and
+Access headers, as for RPC). When the build there is newer, the app downloads the zip,
+checks its SHA-256 and signature, and unpacks it beside itself. The sidebar then shows
+"Build N is ready" with Restart, which swaps the bundles and opens the new one. A local
+`cargo build` has no build number and never updates.
+
+Self-hosted servers: the release bucket is also public at
+https://pub-e168cc3b072647f4b76d030549553fb8.r2.dev (`latest.json`, then the zip it names).
+Anyone can download the signed app there. A server whose own `/mac/latest.json` has nothing
+makes the app update from that feed instead.
+
+Connect link: `farstep://connect?api=<url>&token=<owner token>&accessId=<id>&accessSecret=<secret>`
+(values URL-encoded; all but `api` optional; `api` must be https, or http on localhost). The app
+opens This device and asks before it saves anything.
+
+## Run it
+
+Needs Rust (the toolchain is pinned in `rust-toolchain.toml`; rustup installs it).
+
+```sh
+cd native/mac
+cargo run                                            # open the app
+cargo run -- --probe http://localhost:8787 devtoken  # list projects over RPC
+cargo run -- --snap out.png --size 1280x820          # render headless to PNG
+```
+
+For a local Api with sample data: `FARSTEP_DEV_TOKEN=devtoken bun scripts/dev-api.ts`.
+The app reads `FARSTEP_API_URL` and `FARSTEP_TOKEN`, then what Settings > This device saved
+(`~/Library/Application Support/farstep/config.json`; `~/.config/farstep` on Linux). With
+none, it uses the local Api and its `devtoken`.
+
+Attachments: the composer's + button opens the file dialog, and files can be dropped on the
+composer (10 files, 30 MB each). On send they are uploaded with `PUT {api}/files/...` into
+`attachments/<threadId>/`, then sent with the message. Messages show images as 120px
+thumbnails (fetched with the owner token) and other files as chips. Try it headless:
+`farstep-mac --scene chat --script parity/flows/attach.json --snap out.png` (it attaches
+`/tmp/shot.png` and `/tmp/notes.md`, so create those first).
+
+The app loads each screen on a background thread and follows the open thread with
+`WatchThread`, so replies and state changes show as they happen (`app::navigate`,
+`app::poll`). The composer sends with Return (Shift+Return for a new line): a reply
+on a thread, a message in a project chat, or a new conversation from Home.
+
+`parity/flows/reply.json` is a scripted check of that path against the dev Api: it
+opens a thread from the sidebar, types a reply and sends it.
+
+```sh
+cargo run -- --scene chat --script parity/flows/reply.json --at 3 --snap out.png
+```
+
+## Pixel parity
+
+Each screen mirrors one web component and its CSS, with sizes from the web app's
+rules. `parity/run.sh` renders every main screen of the web app (Chromium, via
+Playwright) and of this app (headless, `--scene`) at 1280x820 in light and dark,
+from the dev Api's sample data, and diffs each pair into `parity/out`.
+
+Last run (share of pixels whose channels differ by more than 16):
+
+| Screen                | Light | Dark |
+| --------------------- | ----- | ---- |
+| Home                  | 0.4%  | 0.4% |
+| Project chat          | 3.2%  | 2.7% |
+| Thread                | 2.8%  | 2.7% |
+| Overview              | 1.9%  | 1.8% |
+| Context               | 1.0%  | 1.0% |
+| Notifications         | 1.0%  | 0.9% |
+| Memory                | 1.4%  | 1.3% |
+| Settings, credentials | 1.0%  | 1.0% |
+| Scheduled tasks       | 0.9%  | 0.9% |
+| This device           | 1.3%  | 1.2% |
+| Project settings      | 2.1%  | 1.8% |
+| Environment           | 1.8%  | 1.6% |
+| MCP connections       | 0.8%  | 0.7% |
+| Skills and plugins    | 1.5%  | 1.4% |
+| Agent controls        | 1.3%  | 1.1% |
+| Agent controls (all)  | 1.3%  | 1.1% |
+| Thread with approval  | 1.5%  | 1.3% |
+| Models                | 1.3%  | 1.1% |
+| Usage                 | 1.6%  | 1.5% |
+| Preferences           | 1.2%  | 0.9% |
+
+What still differs:
+
+- Text antialiasing: Rune's rasterizer and Chromium's give glyph edges different
+  grey levels. This is most of what is left; layout matches within about 1px.
+- Spinners and progress bars: the web animates them, so their frozen frame is not
+  the one Rune draws.
+- Relative times ("17m ago") move with the time each side was rendered.
+- Hover states, the composer's live text input, and screens not yet built
+  (Preferences, Usage, sign-in flows). Their sidebar rows show but do nothing.
+- Threads: the More menu stars, renames (the title turns into a field; Return saves) and
+  deletes (it asks again first). The composer's context meter shows how full the model's
+  context is (blue from 80%); pressing it puts `/compact ` in the composer.
+- This device has the Cloudflare Access fields (web PR 79): client ID and secret, kept
+  in config.json; an empty ID clears both.
+- Layout follows web PR 82: the sheet sits flush beside the sidebar past a hairline, the
+  composer has the lighter `composer` shadow, and Home's model picker follows Settings >
+  Models and keeps the last pick in config.json (`newChatModel`).
+- Settings > Models lists each provider's models with a switch and Add model, as on the
+  web; the thread and project model pickers offer the models it leaves on.
+- Threads: approval cards (Allow once, Allow in this chat, Deny) and the waiting banner,
+  with Sign in again opening the browser, work as on the web.
+- Threads: Fork (the header button and "Fork from here") and Rewind work. Share opens the
+  same sheet as the web (create, copy, update and turn off the link; export Markdown,
+  Markdown with tools or JSON through the save dialog). The Api does not know the web app's
+  address, so the link uses `webUrl` in config.json (or `FARSTEP_WEB_URL`; the dev web app
+  beside the dev Api by default), and the sheet asks for it once when it is missing. The web composer's Dictate button has no Mac counterpart yet, so the model
+  picker sits 38px further right. Web search steps and their sources are not drawn yet.
+- The composer's tools button turns blue when a control is narrower than the default, as
+  on the web, and names the mode and effort when they are not the default. It opens this
+  chat's controls over the composer, the same editor as Settings > Agent controls and the
+  project's Agent controls. Rule and effort menus use the system pop-up menu; Escape does not
+  close the pop-over yet (press Tools or its close button).
+- "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
+- The push switch stays off: the Mac app does not send pushes yet. This device says
+  "Not in the Mac app yet" where the browser says it is blocked.
+- Scheduled tasks: New task and Edit work; Repeat and Day open the system pop-up menu, and
+  the Time field takes 24-hour `HH:MM` where the browser shows a time picker. Project settings: the default model and
+  credential pick from the system pop-up menu and save with Save; New file, Add repository and
+  Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add
+  secret and Replace open no form yet, and .env lines are not checked before saving. MCP: Add connection, Change token, sign-in and new
+  event subscriptions are still to come (Check and Remove work).
+
+## Fonts
+
+Geist and Geist Mono (SIL Open Font License, `assets/fonts/OFL.txt`) are bundled,
+as the web app loads them. Sans serif only.
+
+## Rune
+
+Rune is pre-release. `Cargo.toml` pins a rev of its `dev` branch, which is never
+rewritten. To bump, change the rev, run `cargo update -p rune`, and check the
+screens headlessly.

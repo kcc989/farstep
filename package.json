@@ -1,0 +1,56 @@
+{
+  "name": "farstep",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "check": "bun run fmt:check && bun run lint && bun run typecheck && bun run stack:check && bun run test",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "lint": "oxlint --deny-warnings",
+    "lint:fix": "oxlint --fix",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "stack:check": "bun scripts/stack-check.ts",
+    "test": "vitest run --passWithNoTests",
+    "setup": "bun scripts/setup.ts",
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy",
+    "fix": "oxlint --fix; oxfmt"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
+    "@earendil-works/pi-schema": "1.10.0",
+    "@farstep/cli": "workspace:*",
+    "@farstep/contract": "workspace:*",
+    "@farstep/design": "workspace:*",
+    "@farstep/server": "workspace:*",
+    "@farstep/web": "workspace:*",
+    "effect": "4.2.1"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
+    "@cloudflare/vitest-pool-workers": "0.23.0",
+    "@cloudflare/workers-types": "5.20261217.1",
+    "@effect/platform-bun": "4.2.1",
+    "@effect/platform-node": "4.2.1",
+    "@oxlint/plugins": "1.98.0",
+    "@types/bun": "1.5.0",
+    "@types/node": "26.2.0",
+    "alchemy": "2.0.0-beta.88",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.4",
+    "vitest": "4.1.12"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
+  },
+  "packageManager": "bun@1.4.4"
+}

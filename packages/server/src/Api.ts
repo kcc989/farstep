@@ -1,0 +1,2283 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Api as ApiGroup } from "@farstep/contract/Api";
+import { authStepKind, MODEL_SETTINGS_LIMIT } from "@farstep/contract/Credential";
+import { PREFERENCES_LIMIT } from "@farstep/contract/Preferences";
+import { USAGE_DAYS } from "@farstep/contract/Usage";
+import {
+  CLAUDE_DIR,
+  CUSTOMIZATION_TEXT_LIMIT,
+  GENERAL_SCOPE,
+  kindOf,
+} from "@farstep/contract/Customization";
+import {
+  parseEnv,
+  SETUP_CACHE_TTL_MS,
+  type Environment,
+  type NetworkSecret,
+} from "@farstep/contract/Environment";
+import { DEFAULT_POLICY, hostAllowed, hostMatches } from "@farstep/contract/Network";
+import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
+import { appNameProblem, loginProblem } from "@farstep/contract/GitHub";
+import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
+import {
+  CredentialId,
+  EnvironmentId,
+  ProjectId,
+  type ScheduledTaskId,
+  type ThreadId,
+} from "@farstep/contract/Ids";
+import {
+  PINNED_TEXT_LIMIT,
+  isTextFile,
+  normalizeFilePath,
+  type ProjectFile,
+} from "@farstep/contract/Project";
+import { scheduleProblem } from "@farstep/contract/Schedule";
+import {
+  ATTACHMENTS_FOLDER,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS,
+  safeFileName,
+  sharedEntriesOf,
+  type SharedThread,
+  THREAD_TITLE_LIMIT,
+} from "@farstep/contract/Thread";
+import * as Alchemy from "alchemy";
+import * as Config from "effect/Config";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Exit from "effect/Exit";
+import * as Base64 from "effect/encoding/Base64";
+import * as Hex from "effect/encoding/Hex";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import { RpcSerialization, RpcServer } from "effect/rpc";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import Credential from "./Credential.ts";
+import * as Crypto from "./lib/Crypto.ts";
+import * as Keys from "./lib/Keys.ts";
+import * as AgentMemory from "./lib/AgentMemory.ts";
+import * as ClaimCode from "./lib/ClaimCode.ts";
+import { API_DOMAIN, RESOURCE_PREFIX } from "./lib/DeployConfig.ts";
+import { ArtifactId, isArtifactId } from "@farstep/contract/Artifact";
+import * as Artifacts from "./lib/Artifacts.ts";
+import * as Memory from "./lib/Memory.ts";
+import * as PermitMcp from "./lib/PermitMcp.ts";
+import * as ProviderModels from "./lib/ProviderModels.ts";
+import * as MemoryMcp from "./lib/MemoryMcp.ts";
+import * as MemoryRepo from "./lib/MemoryRepo.ts";
+import * as PlanUsage from "./lib/PlanUsage.ts";
+import * as GitHubApp from "./lib/GitHubApp.ts";
+import {
+  GITHUB_PLACEHOLDER,
+  GITHUB_SYSTEM_HEADER,
+  InterceptProps,
+  UpcallBody,
+} from "./lib/Props.ts";
+import Owner from "./Owner.ts";
+import Project, { type ProjectPatch } from "./Project.ts";
+import * as SetupCache from "./lib/SetupCache.ts";
+import { MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
+import Thread from "./Thread.ts";
+
+const HOP_HEADERS = [
+  "connection",
+  "keep-alive",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+];
+
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+  "access-control-allow-headers":
+    "authorization, content-type, traceparent, tracestate, b3, cf-access-client-id, cf-access-client-secret, x-claim-code",
+  "access-control-expose-headers": "content-type, content-length",
+  "access-control-max-age": "86400",
+};
+
+/** Render a header value: `{secret}`, or `{basic:user}` for HTTP basic with the secret as password. */
+export const renderTemplate = (template: string, secret: string) =>
+  template
+    .replaceAll(/\{basic:([^}]*)\}/g, (_match, user: string) =>
+      Base64.encode(new TextEncoder().encode(`${user}:${secret}`)),
+    )
+    .replaceAll("{secret}", secret);
+
+const denied = (reason: string) =>
+  HttpServerResponse.text(`farstep egress: ${reason}\n`, {
+    status: 403,
+    headers: { "x-farstep-denied": "1" },
+  });
+
+/**
+ * The incoming request as a Web Request. `toWeb` returns an Effect: reading its
+ * result as a value made every egress and MCP call look malformed.
+ */
+const webRequest = Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
+  HttpServerRequest.toWeb(request),
+).pipe(Effect.option, Effect.map(Option.getOrNull));
+
+const newId = (prefix: string) =>
+  `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
+
+const forward = (request: globalThis.Request, headers: Headers) =>
+  Effect.tryPromise(() =>
+    fetch(request.url, {
+      method: request.method,
+      headers,
+      body: request.method === "GET" || request.method === "HEAD" ? null : request.body,
+      redirect: "manual",
+    }),
+  ).pipe(
+    Effect.map((response) => HttpServerResponse.fromWeb(response)),
+    Effect.orElseSucceed(() =>
+      HttpServerResponse.text("farstep egress: upstream failed\n", { status: 502 }),
+    ),
+  );
+
+/** Where MCP authorization servers redirect after an OAuth sign-in. */
+const MCP_CALLBACK = "/mcp/callback";
+
+/** Where MCP servers POST webhook events: /mcp/events/{projectId}/{subscriptionId}. */
+const MCP_EVENTS = "/mcp/events/";
+
+const escapeHtml = (text: string) =>
+  text
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+/** The small page the owner sees at the end of an MCP sign-in. */
+const signInPage = (title: string, body: string) =>
+  HttpServerResponse.html(
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(title)}</title><body style="font-family:system-ui,sans-serif;max-width:32rem;margin:20vh auto;padding:0 1.5rem;line-height:1.5"><h1 style="font-size:1.25rem">${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p></body>`,
+  );
+
+const notFound = (what: string, id: string) => new NotFound({ what, id });
+
+const isApiError = Schema.is(ApiError);
+
+const decodeApiError = Schema.decodeUnknownEffect(ApiError);
+
+const messageOf = <E>(error: E) =>
+  Predicate.hasProperty(error, "message") && Predicate.isString(error.message)
+    ? error.message
+    : String(error);
+
+/**
+ * Keeps a handler's failures inside the contract's errors. A typed failure
+ * from a Durable Object crosses the RPC boundary as a plain `{ _tag, ...fields }`
+ * object, which the contract's error classes can't encode: the client then got
+ * a crash instead of the reason. Rebuild contract errors from that shape; log
+ * anything else and answer Invalid with its message.
+ */
+const asApiError = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, ApiError, R> =>
+  effect.pipe(
+    Effect.catch((error): Effect.Effect<never, ApiError> =>
+      isApiError(error)
+        ? Effect.fail(error)
+        : decodeApiError(error).pipe(
+            Effect.matchEffect({
+              onSuccess: (decoded) => Effect.fail(decoded),
+              onFailure: () =>
+                Effect.logError("handler failed outside the contract", error).pipe(
+                  Effect.andThen(Effect.fail(new Invalid({ message: messageOf(error) }))),
+                ),
+            }),
+          ),
+    ),
+  );
+
+/** Where a project file's bytes live in the bucket. */
+const fileKey = (projectId: string, path: string) => `${projectId}/${path}`;
+
+const validPath = (raw: string) => {
+  const path = normalizeFilePath(raw);
+
+  return path === null
+    ? Effect.fail(new Invalid({ message: `"${raw}" is not a valid file path.` }))
+    : Effect.succeed(path);
+};
+
+const taskOrNotFound = <T>(task: T | null, id: ScheduledTaskId | string) =>
+  task === null ? Effect.fail(notFound("scheduled task", id)) : Effect.succeed(task);
+
+const bearer = (request: HttpServerRequest.HttpServerRequest) =>
+  Option.fromNullishOr(request.headers["authorization"]).pipe(
+    Option.map((value) => value.replace(/^Bearer\s+/i, "").trim()),
+    Option.filter((value) => value.length >= 32),
+  );
+
+const withCors = (response: HttpServerResponse.HttpServerResponse) =>
+  HttpServerResponse.setHeaders(response, CORS);
+
+/**
+ * The Api Worker. Public: the RPC endpoint for every client and a claim
+ * endpoint for first use. Internal, by ctx.props on loopback stubs: the
+ * egress proxy and MCP gateway for containers, and thread upcalls.
+ */
+export default class Api extends Cloudflare.Worker<Api>()(
+  "Api",
+  {
+    main: import.meta.url,
+    // Optional custom domain (FARSTEP_API_DOMAIN). Unset: workers.dev only.
+    domain: API_DOMAIN,
+    env: {
+      FARSTEP_DATA_KEY: Alchemy.makeRandom("DataKey", { bytes: 32 }),
+      // The resource prefix, for names made at run time (the Agent Memory namespace).
+      FARSTEP_NAME: RESOURCE_PREFIX,
+      // The commit, so logs show which build a Durable Object runs. CI sets GITHUB_SHA.
+      FARSTEP_BUILD: Config.String("GITHUB_SHA").pipe(Config.withDefault("local")),
+      // Optional: a token with Agent Memory edit permission turns on recall. Empty turns it off.
+      FARSTEP_AGENT_MEMORY_TOKEN: Config.Redacted("AGENT_MEMORY_TOKEN").pipe(
+        Config.withDefault(Redacted.make("")),
+      ),
+      // Optional: `bun run setup` sets it so only the new owner can claim. Empty: first token claims.
+      FARSTEP_CLAIM_CODE: Config.Redacted("FARSTEP_CLAIM_CODE").pipe(
+        Config.withDefault(Redacted.make("")),
+      ),
+    },
+  },
+  Effect.gen(function* () {
+    const projects = yield* Project;
+    const threads = yield* Thread;
+    const owners = yield* Owner;
+    const credentials = yield* Credential;
+    const dataKey = yield* Keys.dataKey;
+    const exec = yield* Cloudflare.WorkerExecutionContext;
+    const bucket = yield* Cloudflare.R2.ReadWriteBucket(ProjectFiles);
+    const snapshots = yield* Cloudflare.R2.ReadWriteBucket(Snapshots);
+    const macReleases = yield* Cloudflare.R2.ReadWriteBucket(MacReleases);
+    const memoryRepos = yield* MemoryRepo.Binding;
+    const agentMemory = yield* AgentMemory.make;
+    const claimCode = yield* ClaimCode.make;
+
+    const owner = () => owners.getByName("owner");
+
+    const seal = (plain: string) => Crypto.encrypt(dataKey(), plain);
+
+    const unseal = (sealed: string) =>
+      Crypto.decrypt(dataKey(), sealed).pipe(
+        Effect.map(Redacted.value),
+        Effect.orElseSucceed(() => null),
+      );
+
+    /* ---------- artifacts for workspaces ---------- */
+
+    /** GET / lists the project's artifacts; GET /<id> or /<id>/<version> returns a page. */
+    const artifactRead = (props: Extract<InterceptProps, { _tag: "Egress" }>, url: URL) =>
+      Effect.gen(function* () {
+        if (props.projectId === null) return denied("no artifacts here");
+
+        const project = projects.getByName(props.projectId);
+        const [id = "", version = ""] = url.pathname.split("/").filter((part) => part !== "");
+
+        if (id === "") {
+          const list = yield* project.artifacts();
+
+          return HttpServerResponse.text(
+            list.map((item) => `${item.id}\t${item.version}\t${item.title}`).join("\n") + "\n",
+          );
+        }
+
+        const wanted = /^\d+$/.test(version) ? Number(version) : null;
+        const view = isArtifactId(id) ? yield* project.artifact(ArtifactId.make(id), wanted) : null;
+
+        return view === null
+          ? HttpServerResponse.text(`no artifact ${id}\n`, { status: 404 })
+          : HttpServerResponse.text(view.current.html, {
+              headers: { "content-type": "text/html; charset=utf-8" },
+            });
+      });
+
+    /* ---------- GitHub App ---------- */
+
+    /** Installation tokens last an hour; each isolate keeps the ones it minted. */
+    const githubTokens = new Map<number, GitHubApp.InstallationToken>();
+
+    /** A fresh App JWT, or null when no App is set up. */
+    const githubJwt = Effect.gen(function* () {
+      const record = yield* owner().githubApp();
+
+      if (record === null) return null;
+
+      const pem = yield* unseal(record.pem);
+
+      if (pem === null) return null;
+
+      return yield* GitHubApp.appJwt(pem, record.info.appId);
+    });
+
+    /** Read the installations from GitHub and keep them. */
+    const refreshGithub = Effect.gen(function* () {
+      const jwt = yield* githubJwt.pipe(
+        Effect.mapError((error) => new Invalid({ message: error.message })),
+      );
+
+      if (jwt === null) return yield* new Invalid({ message: "Create the GitHub App first." });
+
+      const list = yield* GitHubApp.listInstallations(jwt).pipe(
+        Effect.mapError((error) => new Invalid({ message: error.message })),
+      );
+
+      yield* owner().saveGithubInstallations(list);
+      githubTokens.clear();
+
+      return yield* owner().githubStatus();
+    });
+
+    /** An installation token for a repository owner, or null when the App does not reach it. */
+    const githubToken = (repoOwner: string | null) =>
+      Effect.gen(function* () {
+        const installations = yield* owner().githubInstallations();
+
+        const install =
+          GitHubApp.installationFor(installations, repoOwner) ??
+          (repoOwner === null && installations.length === 1 ? (installations[0] ?? null) : null);
+
+        if (install === null || install.suspended) return null;
+
+        const cached = githubTokens.get(install.id);
+
+        if (cached !== undefined && cached.expiresAt - Date.now() > 5 * 60 * 1000)
+          return cached.token;
+
+        const jwt = yield* githubJwt;
+
+        if (jwt === null) return null;
+
+        const fresh = yield* GitHubApp.installationToken(jwt, install.id);
+
+        githubTokens.set(install.id, fresh);
+
+        return fresh.token;
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`GitHub token for ${repoOwner ?? "?"}: ${String(error)}`).pipe(
+            Effect.as(null),
+          ),
+        ),
+      );
+
+    /**
+     * Put GitHub auth on a request to github.com or its API, within the chat's
+     * controls. Returns a refusal, or null to send the request on. The App's
+     * token wins; without one, an environment token set above stays.
+     */
+    const githubAuth = (
+      props: Extract<InterceptProps, { _tag: "Egress" }>,
+      request: globalThis.Request,
+      url: URL,
+      headers: Headers,
+      primaryOwner: string | null,
+    ) =>
+      Effect.gen(function* () {
+        const key = props.systemKey ?? null;
+
+        const system =
+          key !== null &&
+          (headers.get(GITHUB_SYSTEM_HEADER) === key ||
+            (headers.get("authorization") ?? "").includes(key));
+
+        headers.delete(GITHUB_SYSTEM_HEADER);
+
+        const query =
+          url.hostname === "api.github.com" &&
+          url.pathname === "/graphql" &&
+          request.method === "POST"
+            ? yield* Effect.tryPromise(() => request.clone().text()).pipe(
+                Effect.map((text) =>
+                  Schema.decodeUnknownOption(
+                    Schema.fromJsonString(Schema.Struct({ query: Schema.String })),
+                  )(text).pipe(
+                    Option.map((body) => body.query),
+                    Option.getOrNull,
+                  ),
+                ),
+                Effect.orElseSucceed(() => null),
+              )
+            : null;
+
+        const kind = GitHubApp.classify(request.method, url, query);
+
+        if (kind === null) return null;
+
+        const access =
+          system || props.threadId === null
+            ? { read: true, write: "allow" as const }
+            : yield* threads.getByName(props.threadId).githubAccess();
+
+        if (kind.write && access.write !== "allow") {
+          yield* Effect.logInfo(
+            `egress: GitHub write refused for ${props.threadId}: ${url.pathname}`,
+          );
+
+          return denied(
+            "GitHub changes are off for this chat (Agent controls: Change GitHub). Ask the owner to do it or to allow it.",
+          );
+        }
+
+        const current = headers.get("authorization") ?? "";
+
+        const placeholder =
+          current.includes(GITHUB_PLACEHOLDER) || (key !== null && current.includes(key));
+
+        if (!access.read) {
+          headers.delete("authorization");
+
+          return null;
+        }
+
+        const token = yield* githubToken(kind.owner ?? primaryOwner);
+
+        if (token !== null)
+          headers.set("authorization", GitHubApp.authorization(url.hostname, token));
+        // No token anywhere: send the request bare, so public data still works.
+        else if (placeholder) headers.delete("authorization");
+
+        return null;
+      });
+
+    /* ---------- egress proxy ---------- */
+
+    /** The project's environment (null when it has none) and its first repository's owner. */
+    const environmentOf = (projectId: string) =>
+      Effect.gen(function* () {
+        const project = yield* projects.getByName(projectId).get();
+
+        const environment =
+          project.environmentId === null ? null : yield* owner().environment(project.environmentId);
+
+        return {
+          environment,
+          repoOwner: project.repositories[0]?.slug.split("/")[0] ?? null,
+        };
+      });
+
+    /** The newest fresh manifest of an environment's setup cache, with the bytes of its parts. */
+    const freshCache = (environmentId: string) =>
+      Effect.gen(function* () {
+        const listed = yield* snapshots.list({ prefix: `${environmentId}/` }).pipe(Effect.orDie);
+        const cutoff = Date.now() - SETUP_CACHE_TTL_MS;
+
+        const manifest = listed.objects
+          .filter((object) => object.key.endsWith("/manifest"))
+          .filter((object) => object.uploaded.getTime() > cutoff)
+          .toSorted((a, b) => b.uploaded.getTime() - a.uploaded.getTime())[0];
+
+        if (manifest === undefined) return null;
+
+        const prefix = manifest.key.slice(0, -"manifest".length);
+
+        return {
+          manifest,
+          bytes: listed.objects
+            .filter((object) => object.key.startsWith(prefix))
+            .reduce((sum, object) => sum + object.size, 0),
+        };
+      });
+
+    /**
+     * The setup cache for workspaces at SNAPSHOT_HOST/<environmentId>/<key>/<part>.
+     * GET reads a part or the manifest (a stale manifest is gone). PUT writes one
+     * once, and only from a container whose setup step holds the write grant.
+     */
+    const snapshotHost = (
+      props: Extract<InterceptProps, { _tag: "Egress" }>,
+      environment: Environment | null,
+      request: globalThis.Request,
+      url: URL,
+    ) =>
+      Effect.gen(function* () {
+        const path = SetupCache.parsePath(url.pathname);
+
+        if (path === null || environment === null || path.environmentId !== environment.id)
+          return HttpServerResponse.text("Not found\n", { status: 404 });
+
+        const key = `${path.environmentId}/${path.key}/${path.part}`;
+
+        if (request.method === "GET") {
+          const object = yield* snapshots.get(key).pipe(Effect.orDie);
+
+          if (
+            object === null ||
+            (path.part === "manifest" &&
+              object.uploaded.getTime() < Date.now() - SETUP_CACHE_TTL_MS)
+          )
+            return HttpServerResponse.text("Not found\n", { status: 404 });
+
+          return HttpServerResponse.stream(object.body.pipe(Stream.orDie), {
+            contentType: "application/octet-stream",
+            contentLength: object.size,
+          });
+        }
+
+        if (request.method !== "PUT")
+          return HttpServerResponse.text("Method not allowed\n", { status: 405 });
+
+        if (props.snapshotWrite !== true)
+          return denied("only the setup step saves the setup cache");
+
+        const size = Number(request.headers.get("content-length") ?? "");
+        const limit = path.part === "manifest" ? 16 : SetupCache.PART_BYTES;
+
+        if (!Number.isSafeInteger(size) || size < 0 || size > limit)
+          return HttpServerResponse.text("Bad size\n", { status: 400 });
+
+        if ((yield* snapshots.head(key).pipe(Effect.orDie)) !== null)
+          return HttpServerResponse.text("Already saved\n", { status: 409 });
+
+        yield* snapshots.put(key, request.body ?? "", { contentLength: size }).pipe(Effect.orDie);
+
+        return HttpServerResponse.empty({ status: 201 });
+      });
+
+    const egress = (props: Extract<InterceptProps, { _tag: "Egress" }>) =>
+      Effect.gen(function* () {
+        const request = yield* webRequest;
+
+        if (request === null) {
+          yield* Effect.logWarning("egress denied: the request could not be read");
+
+          return denied("bad request");
+        }
+
+        const url = new URL(request.url);
+
+        if (url.hostname === Artifacts.ARTIFACTS_HOST) return yield* artifactRead(props, url);
+
+        const place = props.projectId === null ? null : yield* environmentOf(props.projectId);
+        const environment = place?.environment ?? null;
+
+        if (url.hostname === SetupCache.SNAPSHOT_HOST)
+          return yield* snapshotHost(props, environment, request, url);
+
+        const secrets: ReadonlyArray<NetworkSecret> = environment?.secrets ?? [];
+
+        const sealed: Readonly<Record<string, string>> =
+          environment === null ? {} : yield* owner().sealedSecrets(environment.id);
+
+        if (!hostAllowed(environment ?? DEFAULT_POLICY, url.hostname, props.extraHosts)) {
+          yield* Effect.logWarning(
+            `egress denied: ${url.hostname} (network ${environment?.network ?? "limited"}, extra hosts ${props.extraHosts.join(" ") || "none"})`,
+          );
+
+          return denied(
+            environment?.network === "none"
+              ? `host ${url.hostname} is blocked: this environment's network access is None`
+              : `host ${url.hostname} is not in the environment's allowed hosts`,
+          );
+        }
+
+        const headers = new Headers(request.headers);
+
+        for (const name of HOP_HEADERS) headers.delete(name);
+
+        // A secret goes only over HTTPS, only to its own host, only after the request left the container.
+        if (url.protocol === "https:") {
+          for (const secret of secrets) {
+            const value = sealed[secret.name];
+
+            if (value === undefined || !hostMatches(url.hostname, secret.host)) continue;
+
+            const plain = yield* unseal(value);
+
+            if (plain !== null) headers.set(secret.header, renderTemplate(secret.template, plain));
+          }
+
+          if (GitHubApp.isTokenHost(url.hostname)) {
+            const refused = yield* githubAuth(
+              props,
+              request,
+              url,
+              headers,
+              place?.repoOwner ?? null,
+            );
+
+            if (refused !== null) return refused;
+          }
+        }
+
+        const response = yield* forward(request, headers);
+
+        // Claude Code's replies carry its plan's rate limits: keep them for the Usage page.
+        if (
+          props.credentialId !== undefined &&
+          props.credentialId !== null &&
+          url.hostname === "api.anthropic.com"
+        ) {
+          const windows = PlanUsage.claudeWindows(new Headers(response.headers));
+
+          if (windows.length > 0)
+            yield* credentials
+              .getByName(props.credentialId)
+              .noteLimits(windows)
+              .pipe(Effect.ignore, Effect.forkDetach);
+        }
+
+        return response;
+      });
+
+    /* ---------- built-in memory MCP server ---------- */
+
+    const memoryServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
+      Effect.gen(function* () {
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const threadId = props.threadId ?? "";
+        const summary = threadId === "" ? null : yield* threads.getByName(threadId).summary();
+
+        // The thread must belong to the project the stub was made for.
+        if (summary === null || summary.projectId !== props.projectId)
+          return denied("memory needs a thread of this project");
+
+        const repos = new Map<Memory.MemoryScope, MemoryRepo.Repo>();
+
+        const deps: MemoryMcp.Deps = {
+          caller: {
+            projectId: props.projectId,
+            threadId,
+            threadTitle: summary.title,
+            worker: summary.kind === "worker",
+          },
+          author: MemoryRepo.threadAuthor(summary.title, threadId),
+          open: (scope) =>
+            Effect.gen(function* () {
+              const cached = repos.get(scope);
+
+              if (cached !== undefined) return cached;
+
+              const repo = yield* MemoryRepo.open(
+                memoryRepos,
+                scope === "general" ? null : props.projectId,
+                scope === "general"
+                  ? owner().legacyMemory()
+                  : projects.getByName(props.projectId).legacyMemory(),
+              );
+
+              repos.set(scope, repo);
+
+              return repo;
+            }),
+          propose: (change) => owner().addPendingMemory(change),
+          recall: (scope, query) =>
+            agentMemory.recall(scope === "general" ? null : props.projectId, query),
+        };
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+        const reply = yield* MemoryMcp.handle(deps, body.value);
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
+    /** Claude Code's permission prompt tool, answered by the calling thread. */
+    const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
+      Effect.gen(function* () {
+        const threadId = props.threadId ?? "";
+        const stub = threads.getByName(threadId);
+        const summary = threadId === "" ? null : yield* stub.summary();
+
+        if (summary === null || summary.projectId !== props.projectId)
+          return denied("permit needs a thread of this project");
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+        const reply = yield* PermitMcp.handle(
+          (tool, input) => stub.permit(tool, input),
+          body.value,
+        );
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
+    /* ---------- MCP gateway ---------- */
+
+    const mcpGateway = (props: Extract<InterceptProps, { _tag: "Mcp" }>) =>
+      Effect.gen(function* () {
+        const request = yield* webRequest;
+
+        if (request === null || props.projectId === "") return denied("no MCP here");
+
+        const url = new URL(request.url);
+        const [, name = "", ...rest] = url.pathname.split("/");
+
+        if (decodeURIComponent(name) === Memory.MEMORY_SERVER)
+          return yield* memoryServer(props, request);
+
+        if (name === PermitMcp.SERVER) return yield* permitServer(props, request);
+
+        const target = yield* projects
+          .getByName(props.projectId)
+          .mcpTarget(decodeURIComponent(name));
+
+        if (target === null) return denied(`no MCP connection named ${name}`);
+
+        const upstream = new URL(target.url);
+
+        if (rest.length > 0)
+          upstream.pathname = `${upstream.pathname.replace(/\/$/, "")}/${rest.join("/")}`;
+
+        upstream.search = url.search;
+
+        const headers = new Headers(request.headers);
+
+        for (const header of HOP_HEADERS) headers.delete(header);
+
+        headers.delete("authorization");
+
+        if (target.token !== null) headers.set("authorization", `Bearer ${target.token}`);
+
+        const response = yield* forward(new Request(upstream, request), headers);
+
+        if (response.status !== 401) return response;
+
+        // The token failed: pause the connection, and keep the server's OAuth
+        // challenge from the client so it never starts a sign-in of its own.
+        yield* projects.getByName(props.projectId).mcpRejected(decodeURIComponent(name));
+
+        return HttpServerResponse.text(`${decodeURIComponent(name)} needs sign-in\n`, {
+          status: 401,
+        });
+      });
+
+    /**
+     * Where an MCP server's authorization server sends the owner back. Public:
+     * the single-use state names the project and its pending sign-in.
+     */
+    const mcpCallback = (url: URL) =>
+      Effect.gen(function* () {
+        const [projectId = "", nonce = ""] = (url.searchParams.get("state") ?? "").split("~");
+        const code = url.searchParams.get("code");
+        const known = (yield* owner().projects()).some((item) => item.id === projectId);
+
+        if (!known || nonce === "" || code === null) {
+          return signInPage(
+            "Sign-in failed",
+            url.searchParams.get("error_description") ??
+              url.searchParams.get("error") ??
+              "The link is not valid.",
+          );
+        }
+
+        return yield* projects
+          .getByName(projectId)
+          .finishMcpSignIn(nonce, code)
+          .pipe(
+            Effect.map((name) =>
+              signInPage(`${name} is connected`, "You can close this window and go back."),
+            ),
+            Effect.catchTag("McpConnectionError", (cause) =>
+              Effect.succeed(signInPage("Sign-in failed", cause.message)),
+            ),
+          );
+      });
+
+    /**
+     * Webhook deliveries from MCP servers (Events extension). Public: the
+     * Standard Webhooks signature, keyed by the subscription's own secret,
+     * is the check.
+     */
+    const mcpEventDelivery = (url: URL, request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const [projectId = "", subscriptionId = ""] = url.pathname
+          .slice(MCP_EVENTS.length)
+          .split("/")
+          .map((part) => decodeURIComponent(part));
+
+        const known = (yield* owner().projects()).some((item) => item.id === projectId);
+
+        if (!known || subscriptionId === "") return HttpServerResponse.text("", { status: 410 });
+
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+
+        const answer = yield* projects.getByName(projectId).mcpWebhook(
+          subscriptionId,
+          {
+            id: request.headers["webhook-id"] ?? "",
+            timestamp: request.headers["webhook-timestamp"] ?? "",
+            signature: request.headers["webhook-signature"] ?? "",
+          },
+          body,
+        );
+
+        return answer.body === ""
+          ? HttpServerResponse.text("", { status: answer.status })
+          : HttpServerResponse.text(answer.body, {
+              status: answer.status,
+              contentType: "application/json",
+            });
+      });
+
+    /* ---------- GitHub App: manifest flow, install redirect, webhooks ---------- */
+
+    /** GET /github/new: post the manifest to GitHub. Public: the state is the key. */
+    const githubNew = (url: URL) =>
+      Effect.gen(function* () {
+        const state = url.searchParams.get("state") ?? "";
+        const start = state === "" ? null : yield* owner().githubStart(state);
+
+        if (start === null)
+          return signInPage(
+            "This link has expired",
+            "Start again from Settings > Integrations in Farstep.",
+          );
+
+        return HttpServerResponse.html(
+          GitHubApp.manifestPage(
+            GitHubApp.newAppUrl(start.organization, state),
+            GitHubApp.manifest({
+              name: start.name,
+              apiUrl: start.apiUrl,
+              homepage: "https://farstep.dev",
+            }),
+          ),
+        ).pipe(HttpServerResponse.setHeader("cache-control", "no-store"));
+      });
+
+    /** GET /github/created: GitHub made the App. Keep its keys, then send the owner to install it. */
+    const githubCreated = (url: URL) =>
+      Effect.gen(function* () {
+        const code = url.searchParams.get("code") ?? "";
+        const state = url.searchParams.get("state") ?? "";
+
+        if (code === "" || state === "" || !(yield* owner().takeGithubStart(state)))
+          return signInPage(
+            "GitHub App not saved",
+            "The link is not valid or has expired. Start again from Settings > Integrations.",
+          );
+
+        return yield* GitHubApp.convert(code).pipe(
+          Effect.flatMap((created) =>
+            Effect.gen(function* () {
+              yield* owner().saveGithubApp({
+                info: created.info,
+                pem: yield* seal(created.pem),
+                webhookSecret: yield* seal(created.webhookSecret),
+                clientId: created.clientId,
+                clientSecret: yield* seal(created.clientSecret),
+              });
+              githubTokens.clear();
+
+              yield* Effect.logInfo(
+                `GitHub App ${created.info.slug} (${created.info.appId}) saved`,
+              );
+
+              return HttpServerResponse.redirect(
+                `https://github.com/apps/${encodeURIComponent(created.info.slug)}/installations/new`,
+                { status: 302 },
+              );
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(signInPage("GitHub App not saved", String(error.message))),
+          ),
+        );
+      });
+
+    /** GET /github/installed: back from an install or a change to one. */
+    const githubInstalled = Effect.gen(function* () {
+      const result = yield* refreshGithub.pipe(Effect.option);
+
+      return Option.match(result, {
+        onNone: () =>
+          signInPage(
+            "Installed",
+            "GitHub sent you back, but the installations could not be read yet. Press Refresh in Settings > Integrations.",
+          ),
+        onSome: (status) =>
+          signInPage(
+            "GitHub is connected",
+            `Agents can now use ${status.installations.map((item) => item.account).join(", ") || "the accounts you picked"}. You can close this window and go back to Farstep.`,
+          ),
+      });
+    });
+
+    /** POST /github/webhook: signed with the App's webhook secret. */
+    const githubWebhook = (request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const record = yield* owner().githubApp();
+
+        if (record === null) return HttpServerResponse.text("", { status: 410 });
+
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+        const secret = (yield* unseal(record.webhookSecret)) ?? "";
+
+        const valid = yield* GitHubApp.signatureValid(
+          secret,
+          body,
+          request.headers["x-hub-signature-256"] ?? null,
+        );
+
+        if (!valid) return HttpServerResponse.text("bad signature\n", { status: 401 });
+
+        const event = request.headers["x-github-event"] ?? "";
+
+        yield* owner().noteGithubEvent();
+
+        if (GitHubApp.INSTALL_EVENTS.includes(event)) yield* refreshGithub.pipe(Effect.ignore);
+
+        return HttpServerResponse.empty({ status: 204 });
+      });
+
+    /* ---------- thread upcalls ---------- */
+
+    const upcall = (props: Extract<InterceptProps, { _tag: "Upcall" }>) =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const text = yield* request.text;
+        const body = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(UpcallBody))(text);
+        const project = projects.getByName(props.projectId);
+
+        yield* UpcallBody.match(body, {
+          Changed: (value) => project.threadChanged(value.summary),
+          Usage: (value) => project.recordUsage(value),
+          Route: (value) =>
+            project.route(
+              value.threadId,
+              value.requestId,
+              value.message,
+              value.decisions,
+              value.attachments ?? [],
+            ),
+          Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
+          Turn: (value) => project.ingestTurn(value.threadId, value.user, value.assistant),
+          Artifact: (value) => project.saveArtifacts(value.threadId, value.blocks),
+        });
+
+        return HttpServerResponse.text("ok");
+      });
+
+    /* ---------- project storage ---------- */
+
+    /** The text a pinned file puts in prompts, when it is text and small enough. */
+    const promptText = (projectId: string, file: ProjectFile) =>
+      file.size > PINNED_TEXT_LIMIT || !isTextFile(file.path, file.contentType)
+        ? Effect.succeed(null)
+        : bucket.get(fileKey(projectId, file.path)).pipe(
+            Effect.flatMap((object) => (object === null ? Effect.succeed(null) : object.text())),
+            Effect.orElseSucceed(() => null),
+          );
+
+    /** Projects read the general `.claude/` summary from the Owner DO when they build a turn. */
+    // Suspended: the stub only exists at run time, not when Alchemy plans the deploy.
+    const refreshGeneral = Effect.suspend(() =>
+      projects
+        .getByName(GENERAL_SCOPE)
+        .customization()
+        .pipe(Effect.flatMap((value) => owner().setGeneralCustomization(value))),
+    );
+
+    /** The text of a `.claude/` skill, agent, command or settings file, for the Project DO. */
+    const configText = (projectId: string, file: ProjectFile) =>
+      kindOf(file.path) === null || file.size > CUSTOMIZATION_TEXT_LIMIT
+        ? Effect.succeed(null)
+        : bucket.get(fileKey(projectId, file.path)).pipe(
+            Effect.flatMap((object) => (object === null ? Effect.succeed(null) : object.text())),
+            Effect.orElseSucceed(() => null),
+          );
+
+    /** Write a file within the project's quota and index it. */
+    const storeFile = (
+      projectId: string,
+      rawPath: string,
+      body: ReadableStream | string,
+      size: number,
+      contentType: string,
+    ) =>
+      Effect.gen(function* () {
+        const path = yield* validPath(rawPath);
+        const stub = projects.getByName(projectId);
+
+        if (projectId === GENERAL_SCOPE && !path.startsWith(`${CLAUDE_DIR}/`))
+          return yield* new Invalid({ message: "General storage holds only .claude files." });
+
+        if (!(yield* stub.fits(path, size)))
+          return yield* new Invalid({ message: "Project storage is full." });
+
+        const previous = yield* stub.file(path);
+
+        yield* bucket
+          .put(fileKey(projectId, path), body, {
+            httpMetadata: { contentType },
+            contentLength: size,
+          })
+          .pipe(Effect.orDie);
+
+        const file: ProjectFile = {
+          path,
+          size,
+          contentType,
+          pinned: previous?.pinned ?? false,
+          updatedAt: Date.now(),
+        };
+
+        yield* stub.fileWritten(
+          file,
+          file.pinned ? yield* promptText(projectId, file) : null,
+          yield* configText(projectId, file),
+        );
+
+        if (projectId === GENERAL_SCOPE) yield* refreshGeneral;
+
+        return file;
+      });
+
+    const deleteFiles = (projectId: string, rawPath: string) =>
+      Effect.gen(function* () {
+        const path = yield* validPath(rawPath);
+        const gone = yield* projects.getByName(projectId).removeFiles(path);
+
+        if (gone.length > 0)
+          yield* bucket.delete(gone.map((item) => fileKey(projectId, item))).pipe(Effect.orDie);
+
+        if (projectId === GENERAL_SCOPE) yield* refreshGeneral;
+      });
+
+    /**
+     * Bytes of project files over HTTP: GET reads a file (an empty path lists
+     * them, one per line), PUT writes one, DELETE removes one when allowed.
+     */
+    const filesHttp = (projectId: string, rawPath: string, allowDelete: boolean) =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const web = yield* webRequest;
+
+        if (request.method === "GET" && rawPath.replace(/\/+$/, "") === "") {
+          const storage = yield* projects.getByName(projectId).storage();
+
+          return HttpServerResponse.text(
+            storage.files
+              .map((file) => `${file.path}\t${file.size}${file.pinned ? "\tpinned" : ""}\n`)
+              .join(""),
+          );
+        }
+
+        if (request.method === "GET") {
+          const path = yield* validPath(rawPath);
+          const object = yield* bucket.get(fileKey(projectId, path)).pipe(Effect.orDie);
+
+          if (object === null) return yield* notFound("file", path);
+
+          return HttpServerResponse.stream(object.body.pipe(Stream.orDie), {
+            contentType: object.httpMetadata?.contentType ?? "application/octet-stream",
+            contentLength: object.size,
+          });
+        }
+
+        if (request.method === "PUT") {
+          const size = Number(request.headers["content-length"] ?? "");
+
+          if (!Number.isSafeInteger(size) || size < 0)
+            return yield* new Invalid({ message: "Send a Content-Length header." });
+
+          const body = web === null ? null : web.body;
+
+          const contentType =
+            request.headers["content-type"]?.split(";")[0]?.trim() || "application/octet-stream";
+
+          const file = yield* storeFile(projectId, rawPath, body ?? "", size, contentType);
+
+          return yield* HttpServerResponse.json(file, { status: 201 });
+        }
+
+        if (request.method === "DELETE" && allowDelete) {
+          yield* deleteFiles(projectId, rawPath);
+
+          return HttpServerResponse.empty({ status: 204 });
+        }
+
+        return HttpServerResponse.text("Method not allowed\n", { status: 405 });
+      }).pipe(
+        Effect.catchTags({
+          Invalid: (error) =>
+            Effect.succeed(HttpServerResponse.text(`${error.message}\n`, { status: 400 })),
+          NotFound: (error) =>
+            Effect.succeed(
+              HttpServerResponse.text(`No ${error.what} ${error.id}.\n`, { status: 404 }),
+            ),
+        }),
+      );
+
+    /** Agents reach project files at CONTEXT_HOST/files/<path>; they can read and write, not delete. */
+    const contextHost = (props: Extract<InterceptProps, { _tag: "Context" }>) =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const url = new URL(request.url, "http://context.farstep.internal");
+
+        // The owner's general .claude folder: agents may read it, never change it.
+        if (url.pathname.startsWith("/general/files"))
+          return request.method === "GET"
+            ? yield* filesHttp(
+                GENERAL_SCOPE,
+                decodeURIComponent(url.pathname.slice("/general/files".length)),
+                false,
+              )
+            : HttpServerResponse.text("Method not allowed\n", { status: 405 });
+
+        if (!url.pathname.startsWith("/files"))
+          return HttpServerResponse.text("Not found\n", { status: 404 });
+
+        return yield* filesHttp(
+          props.projectId,
+          decodeURIComponent(url.pathname.slice("/files".length)),
+          false,
+        );
+      });
+
+    /* ---------- RPC handlers ---------- */
+
+    /** A project's storage, or the owner's general `.claude/` scope. */
+    const storageOf = (projectId: ProjectId) =>
+      projectId === GENERAL_SCOPE
+        ? Effect.succeed(projects.getByName(GENERAL_SCOPE))
+        : projectOf(projectId);
+
+    const projectOf = (projectId: ProjectId) =>
+      Effect.gen(function* () {
+        const list = yield* owner().projects();
+
+        if (!list.some((item) => item.id === projectId))
+          return yield* notFound("project", projectId);
+
+        return projects.getByName(projectId);
+      });
+
+    /** One memory repository: general for null, else the project's. Older memory seeds it. */
+    const repoOf = (projectId: string | null) =>
+      MemoryRepo.open(
+        memoryRepos,
+        projectId,
+        projectId === null ? owner().legacyMemory() : projects.getByName(projectId).legacyMemory(),
+      ).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
+
+    const memoryOf = Effect.fn(function* (projectId: ProjectId | null) {
+      if (projectId !== null) yield* projectOf(projectId);
+
+      return yield* repoOf(projectId);
+    });
+
+    /** The owner writes one file: content null deletes it. */
+    const ownerWrite = (
+      projectId: ProjectId | null,
+      path: string,
+      content: string | null,
+      verb: string,
+      author: MemoryRepo.Author,
+    ) =>
+      Effect.gen(function* () {
+        const repo = yield* memoryOf(projectId);
+        const why = Memory.refusal(yield* repo.list, { path, content });
+
+        if (why !== null) return yield* new Invalid({ message: why });
+
+        yield* repo
+          .change([path], () => Effect.succeed([{ path, content }]), `${verb} ${path}`, author)
+          .pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
+      });
+
+    const threadOf = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const stub = threads.getByName(threadId);
+        const summary = yield* stub.summary();
+
+        if (summary === null) return yield* notFound("thread", threadId);
+
+        return { stub, summary };
+      });
+
+    /** The control layers that apply to a project or chat. */
+    const controlsView = (projectId: ProjectId | null, threadId: ThreadId | null) =>
+      Effect.gen(function* () {
+        const general = yield* owner().controls();
+
+        if (projectId === null) return { general, project: null, chat: null };
+
+        const project = yield* (yield* projectOf(projectId)).controls();
+
+        if (threadId === null) return { general, project, chat: null };
+
+        const { stub, summary } = yield* threadOf(threadId);
+
+        if (summary.projectId !== projectId) return yield* notFound("thread", threadId);
+
+        return { general, project, chat: yield* stub.controls() };
+      });
+
+    const handlers = ApiGroup.toLayer({
+      ListProjects: () =>
+        Effect.gen(function* () {
+          const list = yield* owner().projects();
+
+          return yield* Effect.forEach(list, (item) => projects.getByName(item.id).get(), {
+            concurrency: 8,
+          });
+        }),
+
+      CreateProject: (payload) =>
+        Effect.gen(function* () {
+          const id = payload.id ?? ProjectId.make(newId("prj"));
+
+          const project = yield* projects.getByName(id).init({
+            id,
+            name: payload.name,
+            instructions: payload.instructions,
+            repositories: payload.repositories,
+            kind: payload.kind ?? "project",
+          });
+
+          yield* owner().addProject({ id, name: project.name, createdAt: project.createdAt });
+
+          return project;
+        }).pipe(asApiError),
+
+      GetProject: (payload) =>
+        projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.get())),
+
+      UpdateProject: (payload) =>
+        Effect.gen(function* () {
+          const stub = yield* projectOf(payload.projectId);
+          const patch: ProjectPatch = {};
+
+          if (payload.name !== undefined) patch.name = payload.name;
+
+          if (payload.instructions !== undefined) patch.instructions = payload.instructions;
+
+          if (payload.repositories !== undefined) patch.repositories = payload.repositories;
+
+          if (payload.environmentId !== undefined) patch.environmentId = payload.environmentId;
+
+          if (payload.model !== undefined) patch.model = payload.model;
+
+          const project = yield* stub.update(patch);
+
+          if (payload.name !== undefined) yield* owner().renameProject(project.id, project.name);
+
+          return project;
+        }).pipe(asApiError),
+
+      ListThreads: (payload) =>
+        projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.threads())),
+
+      WatchThread: (payload) =>
+        Stream.unwrap(threadOf(payload.threadId).pipe(Effect.map(({ stub }) => stub.watch(0)))),
+
+      SendMessage: (payload) =>
+        Effect.gen(function* () {
+          const { summary } = yield* threadOf(payload.threadId);
+          const sent = payload.attachments ?? [];
+
+          if (payload.text.trim() === "" && sent.length === 0)
+            return yield* new Invalid({ message: "Message is empty." });
+
+          if (sent.length > MAX_ATTACHMENTS)
+            return yield* new Invalid({ message: `Attach at most ${MAX_ATTACHMENTS} files.` });
+
+          const project = projects.getByName(summary.projectId);
+
+          // Size and type come from storage, not from the client.
+          const attachments = yield* Effect.forEach(sent, (item) =>
+            Effect.gen(function* () {
+              const path = yield* validPath(item.path);
+
+              if (!path.startsWith(`${ATTACHMENTS_FOLDER}/`))
+                return yield* new Invalid({ message: `${item.name} is not an attachment.` });
+
+              const file = yield* project.file(path);
+
+              if (file === null) return yield* notFound("file", path);
+
+              if (file.size > MAX_ATTACHMENT_BYTES)
+                return yield* new Invalid({ message: `${item.name} is too large.` });
+
+              return {
+                path,
+                name: safeFileName(item.name),
+                contentType: file.contentType,
+                size: file.size,
+              };
+            }),
+          );
+
+          yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
+        }).pipe(asApiError),
+
+      StopThread: (payload) =>
+        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.stop())),
+
+      ResolveThread: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),
+        ),
+
+      RenameThread: (payload) =>
+        Effect.gen(function* () {
+          const title = payload.title.trim();
+
+          if (title === "" || title.length > THREAD_TITLE_LIMIT)
+            return yield* new Invalid({
+              message: `A title needs 1 to ${THREAD_TITLE_LIMIT} characters.`,
+            });
+
+          const { stub } = yield* threadOf(payload.threadId);
+
+          yield* stub.relabel({ title });
+        }),
+
+      StarThread: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.relabel({ starred: payload.starred })),
+        ),
+
+      DeleteThread: (payload) =>
+        Effect.gen(function* () {
+          const { stub, summary } = yield* threadOf(payload.threadId);
+
+          if (summary.kind !== "worker")
+            return yield* new Invalid({ message: "A project chat cannot be deleted." });
+
+          yield* stub.erase();
+          yield* owner().removeShare(summary.id);
+          yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
+        }),
+
+      LandThread: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.land()),
+          Effect.flatMap((ok) =>
+            ok
+              ? Effect.void
+              : Effect.fail(new Invalid({ message: "This thread has no pull request." })),
+          ),
+        ),
+
+      ProbeContainer: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((project) =>
+            project.probe(payload.canary, payload.listedHost, payload.unlistedHost),
+          ),
+          Effect.catchTags({
+            AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
+            ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
+          }),
+        ),
+
+      ListPullRequestChecks: (payload) =>
+        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.checks())),
+
+      SetAutoFix: (payload) =>
+        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.setAutoFix(payload.on))),
+
+      ResumeThread: (payload) =>
+        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.resume())),
+
+      KillContainer: (payload) =>
+        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.killContainer())),
+
+      ShareThread: (payload) =>
+        Effect.gen(function* () {
+          const { stub, summary } = yield* threadOf(payload.threadId);
+          const project = yield* projects.getByName(summary.projectId).get();
+          const existing = yield* owner().shareOf(summary.id);
+
+          return yield* owner().saveShare({
+            token: existing?.token ?? Hex.encode(crypto.getRandomValues(new Uint8Array(18))),
+            projectId: summary.projectId,
+            threadId: summary.id,
+            title: summary.kind === "worker" ? summary.title : project.name,
+            upTo: yield* stub.lastEntryId(),
+            sharedAt: Date.now(),
+          });
+        }),
+
+      GetThreadShare: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ summary }) => owner().shareOf(summary.id)),
+        ),
+
+      UnshareThread: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ summary }) => owner().removeShare(summary.id)),
+        ),
+
+      ForkThread: (payload) =>
+        Effect.gen(function* () {
+          const { stub, summary } = yield* threadOf(payload.threadId);
+          const upTo = payload.upTo === null ? null : Number(payload.upTo);
+
+          if (upTo !== null && !(Number.isSafeInteger(upTo) && upTo > 0))
+            return yield* new Invalid({ message: "Pick a message to fork from." });
+
+          const source = projects.getByName(summary.projectId);
+
+          if (summary.kind === "worker") {
+            const fork = yield* source.fork(summary.id, upTo);
+
+            if (fork === null) return yield* notFound("thread", summary.id);
+
+            return { projectId: fork.projectId, threadId: fork.id };
+          }
+
+          const project = yield* source.get();
+
+          if (project.kind !== "conversation")
+            return yield* new Invalid({
+              message: "The project chat can't be forked. Fork one of its threads.",
+            });
+
+          const entries = yield* stub.entriesUpTo(upTo);
+          const id = ProjectId.make(newId("prj"));
+          const target = projects.getByName(id);
+
+          const created = yield* target.init({
+            id,
+            name: `${project.name} (fork)`,
+            instructions: project.instructions,
+            repositories: project.repositories,
+            kind: "conversation",
+          });
+
+          if (project.model !== null) yield* target.update({ model: project.model });
+
+          yield* threads.getByName(created.orchestratorId).importFork(entries, null);
+          yield* owner().addProject({ id, name: created.name, createdAt: created.createdAt });
+
+          return { projectId: id, threadId: created.orchestratorId };
+        }),
+
+      RewindThread: (payload) =>
+        Effect.gen(function* () {
+          const { stub, summary } = yield* threadOf(payload.threadId);
+
+          if (summary.kind === "orchestrator") {
+            const project = yield* projects.getByName(summary.projectId).get();
+
+            if (project.kind !== "conversation")
+              return yield* new Invalid({
+                message: "The project chat can't be rewound. Rewind one of its threads.",
+              });
+          }
+
+          const text = yield* stub.rewind(payload.entryId);
+
+          if (text === null)
+            return yield* new Invalid({ message: "You can rewind only to one of your messages." });
+
+          return { text };
+        }),
+
+      SetThreadModel: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.setModel(payload.model)),
+          Effect.asVoid,
+        ),
+
+      GetControls: (payload) => controlsView(payload.projectId, payload.threadId),
+
+      SetControls: (payload) =>
+        Effect.gen(function* () {
+          if (payload.scope === "general") yield* owner().setControls(payload.patch);
+          else if (payload.projectId === null)
+            return yield* new Invalid({ message: "Project and chat controls need a project." });
+          else if (payload.scope === "project") {
+            const stub = yield* projectOf(payload.projectId);
+
+            yield* stub.setControls(payload.patch);
+          } else {
+            if (payload.threadId === null)
+              return yield* new Invalid({ message: "Chat controls need a thread." });
+
+            const { stub, summary } = yield* threadOf(payload.threadId);
+
+            if (summary.projectId !== payload.projectId)
+              return yield* notFound("thread", payload.threadId);
+
+            yield* stub.setControls(payload.patch);
+          }
+
+          return yield* controlsView(payload.projectId, payload.threadId);
+        }),
+
+      AnswerApproval: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.answerApproval(payload.approvalId, payload.decision)),
+        ),
+
+      ListMemory: (payload) =>
+        memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.files)),
+
+      WriteMemory: (payload) =>
+        ownerWrite(
+          payload.projectId,
+          payload.file.path,
+          payload.file.content,
+          "write",
+          MemoryRepo.OWNER,
+        ),
+
+      ListArtifacts: (payload) =>
+        projectOf(payload.projectId).pipe(Effect.flatMap((project) => project.artifacts())),
+
+      GetArtifact: (payload) =>
+        Effect.gen(function* () {
+          const project = yield* projectOf(payload.projectId);
+          const view = yield* project.artifact(payload.artifactId, payload.version);
+
+          if (view === null) return yield* notFound("artifact", payload.artifactId);
+
+          return view;
+        }),
+
+      DeleteArtifact: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((project) => project.deleteArtifact(payload.artifactId)),
+        ),
+
+      DeleteMemory: (payload) =>
+        ownerWrite(payload.projectId, payload.path, null, "delete", MemoryRepo.OWNER),
+
+      MemoryHistory: (payload) =>
+        memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.history(payload.path, 50))),
+
+      ReadMemoryVersion: (payload) =>
+        memoryOf(payload.projectId).pipe(
+          Effect.flatMap((repo) => repo.readAt(payload.commit, payload.path)),
+        ),
+
+      ListPendingMemory: () => owner().pendingMemory(),
+
+      GetPreferences: () => owner().preferences(),
+
+      ListPlanUsage: ({ refresh }) =>
+        Effect.gen(function* () {
+          const ids = yield* owner().credentialIds();
+
+          const usage = yield* Effect.forEach(
+            ids,
+            (id) => credentials.getByName(id).planUsage(refresh),
+            { concurrency: 8 },
+          );
+
+          return usage.flatMap((item) => (item === null ? [] : [item]));
+        }),
+
+      GetModelSettings: () => owner().modelSettings(),
+
+      ListProviderModels: ({ provider, refresh }) =>
+        Effect.gen(function* () {
+          const kept = refresh === true ? null : yield* owner().providerModels(provider);
+
+          if (kept !== null) return kept;
+
+          const ids = yield* owner().credentialIds();
+
+          const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
+            concurrency: 8,
+          });
+
+          // A working credential first; a failed one may still read a list.
+          const credential = infos
+            .flatMap((info) => (info !== null && info.provider === provider ? [info] : []))
+            .toSorted((a, b) => Number(a.status === "failed") - Number(b.status === "failed"))[0];
+
+          const agy =
+            provider === "antigravity-subscription" && credential !== undefined
+              ? credentials.getByName(credential.id).agyModels()
+              : null;
+
+          const grant =
+            agy !== null || credential === undefined
+              ? null
+              : yield* credentials
+                  .getByName(credential.id)
+                  .access()
+                  .pipe(Effect.orElseSucceed(() => null));
+
+          const read = yield* (agy ?? ProviderModels.fetchLive(provider, grant)).pipe(
+            Effect.map((models) => ({
+              models: models.toSorted((a, b) => a.id.localeCompare(b.id)),
+              source: "provider" as const,
+              note: null,
+              checkedAt: Date.now(),
+            })),
+            Effect.catch((error) =>
+              Effect.logWarning("provider model list failed", provider, error.message).pipe(
+                Effect.as({
+                  models: ProviderModels.catalog(provider),
+                  source: "catalog" as const,
+                  note: error.message,
+                  checkedAt: Date.now(),
+                }),
+              ),
+            ),
+          );
+
+          yield* owner().saveProviderModels(provider, read);
+
+          return read;
+        }),
+
+      SaveModelSettings: ({ settings }) => {
+        const entries = [...settings.added, ...settings.hidden];
+
+        if (entries.length > MODEL_SETTINGS_LIMIT)
+          return Effect.fail(
+            new Invalid({ message: `Keep the model list under ${MODEL_SETTINGS_LIMIT} models.` }),
+          );
+
+        if (entries.some((entry) => entry.model.trim() === "" || entry.model.length > 200))
+          return Effect.fail(new Invalid({ message: "Model ids are 1 to 200 characters." }));
+
+        return owner().saveModelSettings(settings);
+      },
+
+      ListUsage: () =>
+        Effect.gen(function* () {
+          const list = yield* owner().projects();
+          const since = new Date(Date.now() - USAGE_DAYS * 86_400_000).toISOString().slice(0, 10);
+
+          const rows = yield* Effect.forEach(
+            list,
+            (item) => projects.getByName(item.id).usage(since),
+            { concurrency: 8 },
+          );
+
+          return rows.flat();
+        }),
+
+      SavePreferences: (payload) =>
+        payload.preferences.instructions.length > PREFERENCES_LIMIT
+          ? Effect.fail(
+              new Invalid({ message: `Keep preferences under ${PREFERENCES_LIMIT} characters.` }),
+            )
+          : owner().savePreferences(payload.preferences),
+
+      ResolvePendingMemory: (payload) =>
+        Effect.gen(function* () {
+          const change = yield* owner().takePendingMemory(payload.id);
+
+          if (change === null) return yield* notFound("pending memory change", payload.id);
+
+          if (!payload.approve) return;
+
+          yield* ownerWrite(
+            null,
+            change.path,
+            change.content,
+            change.message.split(" ")[0] ?? "write",
+            MemoryRepo.threadAuthor(`${change.threadTitle} (approved by owner)`, change.threadId),
+          );
+        }),
+
+      ListScheduledTasks: (payload) =>
+        projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.scheduledTasks())),
+
+      SaveScheduledTask: (payload) =>
+        Effect.gen(function* () {
+          const stub = yield* projectOf(payload.projectId);
+          const title = payload.title.trim();
+          const prompt = payload.prompt.trim();
+          const cron = payload.cron.trim().replace(/\s+/g, " ");
+          const timeZone = payload.timeZone.trim() || "UTC";
+
+          const problem =
+            title === "" || prompt === ""
+              ? "Give the task a title and a prompt."
+              : scheduleProblem(cron, timeZone, Date.now());
+
+          if (problem !== null) return yield* new Invalid({ message: problem });
+
+          const task = yield* stub.saveScheduledTask(payload.taskId, {
+            title,
+            prompt,
+            cron,
+            timeZone,
+          });
+
+          return yield* taskOrNotFound(task, payload.taskId ?? "");
+        }),
+
+      PauseScheduledTask: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((stub) => stub.pauseScheduledTask(payload.taskId, payload.paused)),
+          Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
+        ),
+
+      DeleteScheduledTask: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((stub) => stub.deleteScheduledTask(payload.taskId)),
+        ),
+
+      RunScheduledTask: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((stub) => stub.runScheduledTask(payload.taskId)),
+          Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
+        ),
+
+      ListFiles: (payload) =>
+        storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.storage())),
+
+      ListCustomizations: (payload) =>
+        storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.customization())),
+
+      WriteTextFile: (payload) =>
+        Effect.gen(function* () {
+          yield* storageOf(payload.projectId);
+
+          const size = new TextEncoder().encode(payload.content).byteLength;
+          const type = isTextFile(payload.path, "") ? "text/plain" : "application/octet-stream";
+
+          yield* storeFile(
+            payload.projectId,
+            payload.path,
+            payload.content,
+            size,
+            payload.path.endsWith(".md") ? "text/markdown" : type,
+          );
+        }),
+
+      PinFile: (payload) =>
+        Effect.gen(function* () {
+          const stub = yield* projectOf(payload.projectId);
+          const path = yield* validPath(payload.path);
+          const file = yield* stub.file(path);
+
+          if (file === null) return yield* notFound("file", path);
+
+          const text = payload.pinned ? yield* promptText(payload.projectId, file) : null;
+
+          yield* stub.pinFile(path, payload.pinned, text);
+        }),
+
+      DeleteFile: (payload) =>
+        storageOf(payload.projectId).pipe(
+          Effect.andThen(deleteFiles(payload.projectId, payload.path)),
+        ),
+
+      ListCredentials: () =>
+        Effect.gen(function* () {
+          const ids = yield* owner().credentialIds();
+
+          const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
+            concurrency: 8,
+          });
+
+          return infos.flatMap((info) => (info === null ? [] : [info]));
+        }),
+
+      StartAuth: (payload) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const owned = yield* owner().credentialIds();
+            const renew = payload.credentialId;
+            const warm = yield* owner().warmId(payload.provider);
+            const known = renew !== undefined && owned.includes(renew);
+
+            // The id WarmSignIn kept for a new sign-in has its workspace running already.
+            const id = known
+              ? renew
+              : renew !== undefined && renew === warm
+                ? renew
+                : CredentialId.make(newId("crd"));
+
+            const stub = credentials.getByName(id);
+
+            yield* stub.setup(id, payload.provider, payload.label);
+
+            if (!known) {
+              yield* owner().addCredential(id);
+
+              if (id === warm) yield* owner().clearWarmId(payload.provider);
+            }
+
+            yield* Effect.logInfo(`sign-in ${id}: started`);
+
+            // Each step is logged as it leaves for the browser, so a stuck sign-in shows where it stopped.
+            return stub.signIn(payload.method ?? "browser").pipe(
+              Stream.tap((step) => Effect.logInfo(`sign-in ${id}: sent ${authStepKind(step)}`)),
+              Stream.onExit((exit) =>
+                Effect.logInfo(
+                  `sign-in ${id}: stream ended (${Exit.isSuccess(exit) ? "done" : Cause.pretty(exit.cause)})`,
+                ),
+              ),
+            );
+          }),
+        ),
+
+      WarmSignIn: (payload) =>
+        Effect.gen(function* () {
+          const owned = yield* owner().credentialIds();
+          const renew = payload.credentialId;
+
+          const id = yield* renew !== undefined && owned.includes(renew)
+            ? Effect.succeed(renew)
+            : owner()
+                .warmId(payload.provider)
+                .pipe(
+                  Effect.flatMap((kept) =>
+                    kept === undefined
+                      ? Effect.succeed(CredentialId.make(newId("crd"))).pipe(
+                          Effect.tap((made) => owner().setWarmId(payload.provider, made)),
+                        )
+                      : Effect.succeed(CredentialId.make(kept)),
+                  ),
+                );
+
+          yield* credentials.getByName(id).warm(payload.provider);
+
+          return id;
+        }),
+
+      AuthInput: (payload) => credentials.getByName(payload.sessionId).input(payload.text),
+
+      DeleteCredential: (payload) => owner().removeCredential(payload.credentialId),
+
+      ListEnvironments: () => owner().environments(),
+
+      SaveEnvironment: (payload) =>
+        Effect.gen(function* () {
+          const problems = parseEnv(payload.envVars).errors;
+
+          if (problems.length > 0) return yield* new Invalid({ message: problems.join(" ") });
+
+          const id = payload.id ?? EnvironmentId.make(newId("env"));
+          const sealed: Record<string, string> = {};
+
+          for (const [name, value] of Object.entries(payload.secretValues)) {
+            if (value !== "") sealed[name] = yield* seal(value);
+          }
+
+          return yield* owner().saveEnvironment(
+            {
+              id,
+              name: payload.name,
+              image: payload.image,
+              setupScript: payload.setupScript,
+              envVars: payload.envVars,
+              network: payload.network,
+              packageManagers: payload.packageManagers,
+              allowedHosts: payload.allowedHosts,
+              secrets: payload.secrets,
+            },
+            sealed,
+          );
+        }),
+
+      GetSetupCache: (payload) =>
+        Effect.gen(function* () {
+          const cache = yield* freshCache(payload.environmentId);
+
+          return cache === null
+            ? null
+            : { builtAt: cache.manifest.uploaded.getTime(), bytes: cache.bytes };
+        }),
+
+      ClearSetupCache: (payload) =>
+        Effect.gen(function* () {
+          let cursor: string | undefined;
+
+          do {
+            const listed = yield* snapshots
+              .list(
+                cursor === undefined
+                  ? { prefix: `${payload.environmentId}/` }
+                  : { prefix: `${payload.environmentId}/`, cursor },
+              )
+              .pipe(Effect.orDie);
+
+            if (listed.objects.length > 0)
+              yield* snapshots
+                .delete(listed.objects.map((object) => object.key))
+                .pipe(Effect.orDie);
+
+            cursor = listed.truncated ? listed.cursor : undefined;
+          } while (cursor !== undefined);
+        }),
+
+      AddMcpConnection: (payload) =>
+        Effect.gen(function* () {
+          const stub = yield* projectOf(payload.projectId);
+
+          if (!/^[a-z0-9-]{1,40}$/.test(payload.name)) {
+            return yield* new Invalid({
+              message: "Use lowercase letters, digits and dashes for the name.",
+            });
+          }
+
+          if (payload.name === Memory.MEMORY_SERVER) {
+            return yield* new Invalid({
+              message: `"${Memory.MEMORY_SERVER}" is the built-in memory server. Pick another name.`,
+            });
+          }
+
+          if (payload.name === PermitMcp.SERVER) {
+            return yield* new Invalid({
+              message: `"${PermitMcp.SERVER}" is a built-in server. Pick another name.`,
+            });
+          }
+
+          if (!payload.url.startsWith("https://")) {
+            return yield* new Invalid({ message: "Use an https URL." });
+          }
+
+          return yield* stub
+            .addMcp(payload.name, payload.url, payload.token.trim())
+            .pipe(
+              Effect.catchTag("McpConnectionError", (cause) =>
+                Effect.fail(new Invalid({ message: cause.message })),
+              ),
+            );
+        }),
+
+      RemoveMcpConnection: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((stub) => stub.removeMcp(payload.connectionId)),
+        ),
+
+      CheckMcpConnection: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((stub) => stub.checkMcp(payload.connectionId)),
+          Effect.catchTag("McpConnectionError", (cause) =>
+            Effect.fail(new Invalid({ message: cause.message })),
+          ),
+        ),
+
+      AnswerMcpInput: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.answerMcp(payload.inputId, payload.answers)),
+          Effect.catchTag("McpThreadError", (cause) =>
+            Effect.fail(new Invalid({ message: cause.message })),
+          ),
+        ),
+
+      GetMcpApp: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.mcpApp(payload.appId)),
+          Effect.catchTag("McpThreadError", () => Effect.fail(notFound("app", payload.appId))),
+        ),
+
+      ListMcpCatalog: (payload) =>
+        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.mcpCatalog())),
+
+      GetMcpPrompt: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) =>
+            stub.mcpPrompt(payload.server, payload.name, payload.arguments),
+          ),
+          Effect.map((text) => ({ text })),
+          Effect.catchTag("McpThreadError", (cause) =>
+            Effect.fail(new Invalid({ message: cause.message })),
+          ),
+        ),
+
+      CompleteMcpArgument: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) =>
+            stub.mcpComplete(
+              payload.server,
+              payload.ref,
+              { name: payload.argument, value: payload.value },
+              payload.context,
+            ),
+          ),
+        ),
+
+      McpAppRequest: (payload) =>
+        Effect.gen(function* () {
+          const { stub } = yield* threadOf(payload.threadId);
+
+          const params = yield* Schema.decodeUnknownEffect(
+            Schema.fromJsonString(Schema.JsonObject),
+          )(payload.paramsJson).pipe(
+            Effect.mapError(() => new Invalid({ message: "Params are not a JSON object." })),
+          );
+
+          const result = yield* stub
+            .mcpAppRequest(payload.appId, payload.method, params)
+            .pipe(
+              Effect.catchTag("McpThreadError", (cause) =>
+                Effect.fail(new Invalid({ message: cause.message })),
+              ),
+            );
+
+          return { resultJson: JSON.stringify(result) };
+        }),
+
+      ListMcpEvents: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((stub) => stub.mcpEventTypes(payload.connectionId)),
+          Effect.catchTag("McpEventsError", (cause) =>
+            Effect.fail(new Invalid({ message: cause.message })),
+          ),
+        ),
+
+      ListMcpEventSubscriptions: (payload) =>
+        projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.mcpSubscriptions())),
+
+      SubscribeMcpEvent: (payload, { headers }) =>
+        Effect.gen(function* () {
+          const stub = yield* projectOf(payload.projectId);
+          const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
+
+          return yield* stub
+            .mcpSubscribe(
+              payload.connectionId,
+              payload.event,
+              payload.argumentsJson,
+              payload.instructions,
+              // A local dev Api has no public URL for webhooks: poll there.
+              host === "" || host.startsWith("localhost") ? null : `https://${host}`,
+            )
+            .pipe(
+              Effect.catchTag("McpEventsError", (cause) =>
+                Effect.fail(new Invalid({ message: cause.message })),
+              ),
+            );
+        }),
+
+      UnsubscribeMcpEvent: (payload) =>
+        projectOf(payload.projectId).pipe(
+          Effect.flatMap((stub) => stub.mcpUnsubscribe(payload.subscriptionId)),
+        ),
+
+      StartMcpSignIn: (payload, { headers }) =>
+        Effect.gen(function* () {
+          const stub = yield* projectOf(payload.projectId);
+          const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
+
+          return yield* stub
+            .startMcpSignIn(payload.connectionId, `https://${host}${MCP_CALLBACK}`)
+            .pipe(
+              Effect.catchTag("McpConnectionError", (cause) =>
+                Effect.fail(new Invalid({ message: cause.message })),
+              ),
+            );
+        }),
+
+      GetGitHub: () => owner().githubStatus(),
+
+      StartGitHubApp: (payload, { headers }) =>
+        Effect.gen(function* () {
+          const problem =
+            appNameProblem(payload.name) ??
+            (payload.organization === null ? null : loginProblem(payload.organization));
+
+          if (problem !== null) return yield* new Invalid({ message: problem });
+
+          const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
+          const apiUrl = `https://${host}`;
+
+          const state = yield* owner().startGithub({
+            name: payload.name.trim(),
+            organization: payload.organization?.trim() ?? null,
+            apiUrl,
+          });
+
+          return { url: `${apiUrl}${GitHubApp.PATHS.start}?state=${state}` };
+        }),
+
+      RefreshGitHub: () => refreshGithub,
+
+      ForgetGitHubApp: () =>
+        owner()
+          .forgetGithubApp()
+          .pipe(Effect.tap(() => Effect.sync(() => githubTokens.clear()))),
+
+      WatchNotifications: () => owner().watchNotifications(),
+
+      ListNotifications: () => owner().recentNotifications(),
+
+      ListShadow: (payload) =>
+        owner().shadowRecords(payload.kind, Math.min(1000, Math.max(1, payload.limit))),
+
+      LabelShadow: (payload) => owner().labelShadow(payload.key, payload.label).pipe(Effect.asVoid),
+    });
+
+    const rpc = RpcServer.toHttpEffect(ApiGroup).pipe(
+      Effect.provide(handlers),
+      Effect.provide(RpcSerialization.layerNdjson),
+    );
+
+    /** The body of `GET /shared/<token>`: messages, tool names and artifact titles only. */
+    const sharedThread = (token: string) =>
+      Effect.gen(function* () {
+        const share = yield* owner().shareByToken(token);
+
+        if (share === null) return HttpServerResponse.text("Not found\n", { status: 404 });
+
+        const entries = yield* threads.getByName(share.threadId).entriesUpTo(share.upTo);
+
+        const body: SharedThread = {
+          title: share.title,
+          sharedAt: share.sharedAt,
+          entries: sharedEntriesOf(entries),
+        };
+
+        return (yield* HttpServerResponse.json(body)).pipe(
+          HttpServerResponse.setHeader("cache-control", "no-store"),
+          HttpServerResponse.setHeader("x-robots-tag", "noindex"),
+        );
+      });
+
+    /* ---------- public routes ---------- */
+
+    const publicRoutes = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const url = new URL(request.url, "https://farstep.local");
+
+      if (request.method === "OPTIONS") return withCors(HttpServerResponse.empty({ status: 204 }));
+
+      if (url.pathname === "/health") return withCors(HttpServerResponse.text("ok"));
+
+      // The MCP Apps sandbox proxy: public, on this origin so Apps never share the web app's.
+      if (url.pathname === MCP_SANDBOX_PATH && request.method === "GET") {
+        return HttpServerResponse.html(MCP_SANDBOX_HTML).pipe(
+          HttpServerResponse.setHeader("cache-control", "public, max-age=300"),
+        );
+      }
+
+      if (url.pathname === MCP_CALLBACK && request.method === "GET") {
+        return yield* mcpCallback(url);
+      }
+
+      if (url.pathname === GitHubApp.PATHS.start && request.method === "GET")
+        return yield* githubNew(url);
+
+      if (url.pathname === GitHubApp.PATHS.created && request.method === "GET")
+        return yield* githubCreated(url);
+
+      if (url.pathname === GitHubApp.PATHS.installed && request.method === "GET")
+        return yield* githubInstalled;
+
+      if (url.pathname === GitHubApp.PATHS.webhook && request.method === "POST")
+        return yield* githubWebhook(request);
+
+      if (url.pathname.startsWith(MCP_EVENTS) && request.method === "POST") {
+        return yield* mcpEventDelivery(url, request);
+      }
+
+      // A read-only shared thread: the token in the path is the only key.
+      const shared = /^\/shared\/([a-f0-9]{36})$/.exec(url.pathname);
+
+      if (shared !== null && request.method === "GET") {
+        return withCors(yield* sharedThread(shared[1] ?? ""));
+      }
+
+      if (url.pathname === "/claimed") {
+        return withCors(
+          yield* HttpServerResponse.json({
+            claimed: yield* owner().claimed(),
+            needsCode: claimCode() !== "",
+          }),
+        );
+      }
+
+      const token = bearer(request);
+
+      if (Option.isNone(token))
+        return withCors(HttpServerResponse.text("Unauthorized\n", { status: 401 }));
+
+      const hash = yield* Crypto.sha256Hex(token.value);
+
+      // The first token ever presented claims this deployment; later ones must match it.
+      if (url.pathname === "/claim" && request.method === "POST") {
+        // A new deployment made by `bun run setup` also wants its claim code.
+        const opens =
+          (yield* owner().claimed()) ||
+          ClaimCode.accepts(claimCode(), request.headers[ClaimCode.CLAIM_CODE_HEADER] ?? "");
+
+        if (!opens)
+          return withCors(HttpServerResponse.text("claim code needed\n", { status: 403 }));
+
+        const ok = yield* owner().claim(hash);
+
+        return withCors(
+          HttpServerResponse.text(ok ? "ok" : "already claimed\n", { status: ok ? 200 : 403 }),
+        );
+      }
+
+      if (!(yield* owner().verify(hash)))
+        return withCors(HttpServerResponse.text("Unauthorized\n", { status: 401 }));
+
+      if (url.pathname.replace(/\/$/, "") === "/rpc" && request.method === "POST")
+        return withCors(yield* yield* rpc);
+
+      // The Mac app's updates: latest.json, then the zip it names.
+      const release = /^\/mac\/(latest\.json|[a-z][a-z0-9-]*-mac-\d+\.zip)$/.exec(url.pathname);
+
+      if (release !== null && request.method === "GET") {
+        const object = yield* macReleases.get(release[1] ?? "").pipe(Effect.orDie);
+
+        if (object === null)
+          return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
+
+        return withCors(
+          HttpServerResponse.stream(object.body.pipe(Stream.orDie), {
+            contentType: release[1] === "latest.json" ? "application/json" : "application/zip",
+            contentLength: object.size,
+          }).pipe(HttpServerResponse.setHeader("cache-control", "no-store")),
+        );
+      }
+
+      const files = /^\/files\/([^/]+)\/?(.*)$/.exec(url.pathname);
+
+      if (files !== null) {
+        const projectId = decodeURIComponent(files[1] ?? "");
+        const list = yield* owner().projects();
+
+        if (projectId !== GENERAL_SCOPE && !list.some((item) => item.id === projectId))
+          return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
+
+        return withCors(yield* filesHttp(projectId, decodeURIComponent(files[2] ?? ""), true));
+      }
+
+      return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
+    });
+
+    return {
+      fetch: Effect.gen(function* () {
+        const props = Schema.decodeUnknownOption(InterceptProps)(yield* exec.props);
+
+        if (Option.isNone(props)) return yield* publicRoutes;
+
+        return yield* InterceptProps.match(props.value, {
+          Egress: egress,
+          Mcp: mcpGateway,
+          Context: contextHost,
+          Upcall: upcall,
+        });
+      }).pipe(Effect.orDie),
+    };
+  }).pipe(
+    Effect.provide(Cloudflare.AI.QueryGatewayBinding),
+    Effect.provide(Cloudflare.R2.ReadWriteBucketBinding),
+    Effect.provide(Cloudflare.Artifacts.ReadWriteNamespaceBinding),
+  ),
+) {}

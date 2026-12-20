@@ -1,0 +1,186 @@
+/**
+ * The Farstep design tokens: the one source of color, type, shape and motion
+ * for every client. The web app, the desktop shell and the mobile shell all
+ * render the web build, which reads these as CSS custom properties.
+ *
+ * Design language v2 (accepted by Casey, 2026-12-20): a light canvas holds the
+ * sidebar; the white sheet sits flush beside it, split by a hairline (Casey,
+ * 21:13 UTC: less depth, closer to Claude). Everything is set in Geist (Casey: no serif
+ * anywhere), code in Geist Mono. Cobalt appears only when something needs the owner. Change a value
+ * here; no other file holds a color.
+ */
+
+export const color = {
+  light: {
+    canvas: "#F4F4F1",
+    sheet: "#FFFFFF",
+    sheetClear: "rgba(255,255,255,0)",
+    raised: "#FFFFFF",
+    sunken: "#F8F8F6",
+    bubble: "#F0F0EC",
+    line: "#ECECE8",
+    lineSoft: "#F0F0EC",
+    ink: "#171716",
+    prose: "#25251F",
+    ink2: "#55554F",
+    ink3: "#73736E",
+    onInk: "#FFFFFF",
+    track: "#E6E6E1",
+    signal: "#2350E6",
+    danger: "#C93A27",
+    diffAdd: "rgba(23,23,22,.045)",
+    diffDel: "rgba(201,58,39,.07)",
+    diffDelInk: "#9E2F20",
+    sideHover: "#ECECE8",
+    sideSelected: "#E6E6E1",
+    sideInk2: "#4F4F4A",
+    sideInk3: "#6E6E69",
+    sideTrack: "#DADAD5",
+    avatar: "#E8E8E4",
+    scrim: "rgba(23,23,22,.32)",
+    e1: "0 0 0 1px rgba(23,23,22,.07), 0 1px 3px rgba(23,23,22,.06), 0 12px 32px -12px rgba(23,23,22,.16)",
+    e2: "0 0 0 1px rgba(23,23,22,.08), 0 4px 10px rgba(23,23,22,.06), 0 24px 56px -16px rgba(23,23,22,.30)",
+    card: "0 0 0 1px rgba(23,23,22,.07), 0 1px 2px rgba(23,23,22,.04), 0 10px 28px -16px rgba(23,23,22,.18)",
+    group: "0 0 0 1px rgba(23,23,22,.07), 0 1px 2px rgba(23,23,22,.03)",
+    control: "0 0 0 1px rgba(23,23,22,.10), 0 1px 2px rgba(23,23,22,.05)",
+    composer:
+      "0 0 0 1px rgba(23,23,22,.10), 0 1px 2px rgba(23,23,22,.04), 0 4px 14px -6px rgba(23,23,22,.08)",
+  },
+  dark: {
+    canvas: "#141413",
+    sheet: "#1C1C1B",
+    sheetClear: "rgba(28,28,27,0)",
+    raised: "#262625",
+    sunken: "#151514",
+    bubble: "#2C2C2A",
+    line: "#2A2A28",
+    lineSoft: "#252523",
+    ink: "#EDEDEA",
+    prose: "#E2E2DD",
+    ink2: "#B0B0AA",
+    ink3: "#86867F",
+    onInk: "#171716",
+    track: "#33332F",
+    signal: "#7C9BFF",
+    danger: "#F0705E",
+    diffAdd: "rgba(255,255,255,.05)",
+    diffDel: "rgba(240,112,94,.10)",
+    diffDelInk: "#F0907F",
+    sideHover: "#1D1D1C",
+    sideSelected: "#252524",
+    sideInk2: "#B4B4AE",
+    sideInk3: "#8A8A84",
+    sideTrack: "#33332F",
+    avatar: "#2A2A28",
+    scrim: "rgba(0,0,0,.55)",
+    e1: "inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px -12px rgba(0,0,0,.6)",
+    e2: "inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 1px rgba(255,255,255,.08), 0 18px 48px -12px rgba(0,0,0,.75)",
+    card: "inset 0 1px 0 rgba(255,255,255,.06), 0 0 0 1px rgba(255,255,255,.08), 0 10px 28px -16px rgba(0,0,0,.7)",
+    group: "0 0 0 1px rgba(255,255,255,.08)",
+    control: "inset 0 1px 0 rgba(255,255,255,.06), 0 0 0 1px rgba(255,255,255,.12)",
+    composer: "0 0 0 1px rgba(255,255,255,.10), 0 4px 14px -6px rgba(0,0,0,.45)",
+  },
+} as const;
+
+export const font = {
+  sans: 'Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+  mono: '"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace',
+  /** Stylesheet that serves both families. */
+  href: "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap",
+} as const;
+
+export const type = {
+  title: "26px",
+  titleOverview: "28px",
+  cardTitle: "20px",
+  prose: "15.5px",
+  proseLeading: "1.65",
+  ui: "14px",
+  uiLeading: "1.5",
+  meta: "12.5px",
+  code: "12.5px",
+} as const;
+
+export const corners = {
+  control: "8px",
+  button: "9px",
+  card: "12px",
+  sheet: "14px",
+  composer: "18px",
+  pill: "999px",
+} as const;
+
+export const motion = {
+  duration: "150ms",
+  easing: "ease-out",
+} as const;
+
+export const layout = {
+  sidebarWidth: "264px",
+  readingWidth: "680px",
+  composerWidth: "720px",
+  railWidth: "320px",
+  inset: "8px",
+} as const;
+
+type Palette = (typeof color)["light"] | (typeof color)["dark"];
+
+const vars = (palette: Palette) =>
+  [
+    `--canvas: ${palette.canvas};`,
+    `--sheet: ${palette.sheet};`,
+    `--sheet-clear: ${palette.sheetClear};`,
+    `--raised: ${palette.raised};`,
+    `--sunken: ${palette.sunken};`,
+    `--bubble: ${palette.bubble};`,
+    `--line: ${palette.line};`,
+    `--line-soft: ${palette.lineSoft};`,
+    `--ink: ${palette.ink};`,
+    `--prose: ${palette.prose};`,
+    `--ink-2: ${palette.ink2};`,
+    `--ink-3: ${palette.ink3};`,
+    `--on-ink: ${palette.onInk};`,
+    `--track: ${palette.track};`,
+    `--signal: ${palette.signal};`,
+    `--danger: ${palette.danger};`,
+    `--diff-add: ${palette.diffAdd};`,
+    `--diff-del: ${palette.diffDel};`,
+    `--diff-del-ink: ${palette.diffDelInk};`,
+    `--side-hover: ${palette.sideHover};`,
+    `--side-selected: ${palette.sideSelected};`,
+    `--side-ink-2: ${palette.sideInk2};`,
+    `--side-ink-3: ${palette.sideInk3};`,
+    `--side-track: ${palette.sideTrack};`,
+    `--avatar: ${palette.avatar};`,
+    `--scrim: ${palette.scrim};`,
+    `--e1: ${palette.e1};`,
+    `--e2: ${palette.e2};`,
+    `--shadow-card: ${palette.card};`,
+    `--shadow-group: ${palette.group};`,
+    `--shadow-control: ${palette.control};`,
+    `--shadow-composer: ${palette.composer};`,
+  ].join(" ");
+
+/**
+ * The tokens as CSS custom properties. Light by default, dark by system
+ * preference, and `data-theme` on the root element overrides both.
+ */
+export const cssVariables = () =>
+  [
+    `:root { color-scheme: light dark; ${vars(color.light)}`,
+    `--font-sans: ${font.sans}; --font-mono: ${font.mono};`,
+    `--text-title: ${type.title}; --text-title-overview: ${type.titleOverview}; --text-card-title: ${type.cardTitle};`,
+    `--text-prose: ${type.prose}; --leading-prose: ${type.proseLeading}; --text-ui: ${type.ui}; --leading-ui: ${type.uiLeading};`,
+    `--text-meta: ${type.meta}; --text-code: ${type.code};`,
+    `--radius-control: ${corners.control}; --radius-button: ${corners.button}; --radius-card: ${corners.card};`,
+    `--radius-sheet: ${corners.sheet}; --radius-composer: ${corners.composer}; --pill: ${corners.pill};`,
+    `--duration: ${motion.duration}; --easing: ${motion.easing};`,
+    `--sidebar-width: ${layout.sidebarWidth}; --reading-width: ${layout.readingWidth}; --composer-width: ${layout.composerWidth};`,
+    `--rail-width: ${layout.railWidth}; --inset: ${layout.inset}; }`,
+    `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; ${vars(color.dark)} } }`,
+    `:root[data-theme="light"] { color-scheme: light; ${vars(color.light)} }`,
+    `:root[data-theme="dark"] { color-scheme: dark; ${vars(color.dark)} }`,
+  ].join("\n");
+
+/** Browser chrome colors (theme-color) for each mode. */
+export const chrome = { light: color.light.canvas, dark: color.dark.canvas } as const;

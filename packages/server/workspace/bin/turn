@@ -1,0 +1,11 @@
+#!/bin/sh
+# Run one vendor CLI turn detached, writing stream output to a log the Thread DO tails.
+# Usage: turn <turn-id> <command...>
+# The log survives Thread DO eviction; the DO re-attaches with `tail`.
+set -u
+id="$1"; shift
+log="/var/farstep/turn-$id.jsonl"
+done_file="/var/farstep/turn-$id.exit"
+rm -f "$done_file"
+( "$@" > "$log" 2> "/var/farstep/turn-$id.err"; echo $? > "$done_file" ) &
+echo started

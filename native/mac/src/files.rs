@@ -1,0 +1,198 @@
+//! Project storage over HTTP (`client/Attachments.ts`): `PUT` and `GET`
+//! `{api}/files/{projectId}/{path}` with the owner token. Attachments go under
+//! `attachments/<threadId>/<id>-<name>` before the message that carries them is sent.
+
+use std::path::{Path, PathBuf};
+
+use crate::config;
+use crate::generated::contract::Attachment;
+use crate::generated::num::Num;
+
+/// At most this many files on one message (`MAX_ATTACHMENTS`).
+pub const MAX_ATTACHMENTS: usize = 10;
+/// One file may be at most this large (`MAX_ATTACHMENT_BYTES`).
+pub const MAX_ATTACHMENT_BYTES: u64 = 30_000_000;
+/// Types shown as thumbnails (`IMAGE_TYPES`).
+pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/// A file waiting in the composer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Staged {
+    /// Keeps two files of one name apart in storage.
+    pub id: String,
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+    pub content_type: String,
+}
+
+impl Staged {
+    pub fn is_image(&self) -> bool {
+        IMAGE_TYPES.contains(&self.content_type.as_str())
+    }
+}
+
+/// The type a file's extension names.
+pub fn content_type(path: &Path) -> String {
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "md" | "markdown" => "text/markdown",
+        "txt" | "log" => "text/plain",
+        "json" => "application/json",
+        "csv" => "text/csv",
+        "html" => "text/html",
+        _ => "application/octet-stream",
+    }
+    .into()
+}
+
+/// Files from a dialog or a drop, within the limits; says why any were left out.
+pub fn stage(paths: &[PathBuf], already: usize, now_ms: f64) -> (Vec<Staged>, Option<String>) {
+    let room = MAX_ATTACHMENTS.saturating_sub(already);
+    let mut kept = Vec::new();
+    let mut error = None;
+    for (index, path) in paths.iter().enumerate() {
+        let Ok(meta) = std::fs::metadata(path) else { continue };
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+        if meta.len() > MAX_ATTACHMENT_BYTES {
+            error.get_or_insert(format!("{name} is over {} MB.", MAX_ATTACHMENT_BYTES / 1_000_000));
+            continue;
+        }
+        if kept.len() >= room {
+            error.get_or_insert(format!("Attach at most {MAX_ATTACHMENTS} files."));
+            break;
+        }
+        kept.push(Staged {
+            id: format!("{:08x}", (now_ms as u64).wrapping_mul(31).wrapping_add(index as u64) & 0xffff_ffff),
+            path: path.clone(),
+            name,
+            size: meta.len(),
+            content_type: content_type(path),
+        });
+    }
+    (kept, error)
+}
+
+/// A file name safe for a storage path and a shell (`safeFileName`).
+pub fn safe_file_name(name: &str) -> String {
+    let mut clean = String::new();
+    let mut in_bad = false;
+    for c in name.chars() {
+        let bad = c.is_control() || c == '/' || c == '\\';
+        if bad && !in_bad {
+            clean.push('-');
+        } else if !bad {
+            clean.push(c);
+        }
+        in_bad = bad;
+    }
+    let clean = clean.trim();
+    let clean = if clean.is_empty() || clean == "." || clean == ".." { "file" } else { clean };
+    clean.chars().take(120).collect()
+}
+
+fn encode(segment: &str) -> String {
+    let mut out = String::new();
+    for byte in segment.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn file_url(project_id: &str, path: &str) -> String {
+    let path: Vec<String> = path.split('/').map(encode).collect();
+    format!("{}/files/{}/{}", config::api_url(), encode(project_id), path.join("/"))
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder().http_status_as_error(false).build().into()
+}
+
+/// Adds the Cloudflare Access service token headers, when one is set.
+fn with_access<B>(mut request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+    for (name, value) in config::access_headers() {
+        request = request.header(name, value);
+    }
+    request
+}
+
+/// Stores `bytes` at `path` in the project's files (`PUT /files/...`). True when the Api took them.
+pub fn put(project_id: &str, path: &str, bytes: &[u8], content_type: &str) -> bool {
+    let token = config::token().unwrap_or_default();
+    with_access(agent().put(file_url(project_id, path)))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", content_type)
+        .send(bytes)
+        .is_ok_and(|response| response.status().is_success())
+}
+
+/// Uploads the staged files into the thread's attachments folder.
+pub fn upload(project_id: &str, thread_id: &str, files: &[Staged]) -> Result<Vec<Attachment>, String> {
+    files
+        .iter()
+        .map(|file| {
+            let bytes = std::fs::read(&file.path).map_err(|_| format!("{} is no longer available.", file.name))?;
+            let path = format!("attachments/{thread_id}/{}-{}", file.id, safe_file_name(&file.name));
+            if !put(project_id, &path, &bytes, &file.content_type) {
+                return Err(format!("{} was not uploaded.", file.name));
+            }
+            Ok(Attachment {
+                path,
+                name: file.name.clone(),
+                content_type: file.content_type.clone(),
+                size: Num(file.size as f64),
+            })
+        })
+        .collect()
+}
+
+/// The bytes of a stored file: `Ok(None)` when there is none, `Err` when it could not be read.
+pub fn fetch(project_id: &str, path: &str) -> Result<Option<Vec<u8>>, ()> {
+    let token = config::token().unwrap_or_default();
+    let mut response = with_access(agent().get(file_url(project_id, path)))
+        .header("authorization", format!("Bearer {token}"))
+        .call()
+        .map_err(drop)?;
+    match response.status().as_u16() {
+        404 => Ok(None),
+        200..=299 => {
+            response.body_mut().with_config().limit(MAX_ATTACHMENT_BYTES).read_to_vec().map(Some).map_err(drop)
+        }
+        _ => Err(()),
+    }
+}
+
+/// The bytes of a stored file.
+pub fn download(project_id: &str, path: &str) -> Option<Vec<u8>> {
+    let token = config::token().unwrap_or_default();
+    let mut response = with_access(agent().get(file_url(project_id, path)))
+        .header("authorization", format!("Bearer {token}"))
+        .call()
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response.body_mut().with_config().limit(MAX_ATTACHMENT_BYTES).read_to_vec().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_and_urls() {
+        assert_eq!(safe_file_name("a/b\\c\u{1}.png"), "a-b-c-.png");
+        assert_eq!(safe_file_name(" .. "), "file");
+        assert_eq!(encode("my file (1).png"), "my%20file%20(1).png");
+    }
+}

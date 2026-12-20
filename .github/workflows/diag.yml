@@ -1,0 +1,75 @@
+name: Diag
+
+# A throwaway stage for checks that need a real deployment: the egress probe and
+# a Claude sign-in round trip with an invalid code. Runs on a pull request
+# labelled "diag", or by hand. The stage is destroyed at the end, pass or fail.
+# It runs again on a push only when the push touches the server, the contract,
+# the acceptance script or the deploy; adding another label does not run it.
+on:
+  pull_request:
+    types: [labeled, synchronize]
+    paths:
+      - packages/server/**
+      - packages/contract/**
+      - scripts/acceptance.ts
+      - alchemy.run.ts
+      - bun.lock
+      - .github/workflows/diag.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diag:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.action == 'labeled' && github.event.label.name == 'diag') ||
+      (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'diag'))
+    runs-on: ubuntu-latest
+    concurrency: deploy-diag
+    timeout-minutes: 30
+    env:
+      CI: "true"
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
+      FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - run: bun install --frozen-lockfile
+      - name: Deploy (stage diag)
+        run: bun alchemy deploy --stage diag --yes
+      - name: Find the diag Api and claim it
+        run: |
+          name=$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts" \
+            | jq -r --arg prefix "$(echo "$FARSTEP_NAME" | tr A-Z a-z)" '.result[].id | select(startswith($prefix + "-api-diag-"))' | head -1)
+          sub=$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain')
+          token=$(openssl rand -hex 24)
+          echo "::add-mask::$token"
+          echo "FARSTEP_API=https://$name.$sub.workers.dev" >> "$GITHUB_ENV"
+          echo "FARSTEP_TOKEN=$token" >> "$GITHUB_ENV"
+          for i in 1 2 3 4 5 6; do
+            curl -fsS -X POST -H "authorization: Bearer $token" "https://$name.$sub.workers.dev/claim" && break
+            sleep 10
+          done
+      - name: Egress probe
+        run: bun scripts/acceptance.ts probe
+        continue-on-error: true
+      - name: Claude sign-in round trip
+        run: bun scripts/acceptance.ts signin
+      - name: Antigravity sign-in round trip
+        if: always()
+        run: bun scripts/acceptance.ts signin-agy
+      - name: Destroy (stage diag)
+        if: always()
+        run: bun alchemy destroy --stage diag --yes

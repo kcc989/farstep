@@ -1,0 +1,14 @@
+#!/bin/sh
+# Stream a turn log from line <from>, then stop once the turn has exited and the log is drained.
+# Usage: tail-turn <turn-id> <from-line>
+set -u
+id="$1"; from="$2"
+log="/var/farstep/turn-$id.jsonl"
+done_file="/var/farstep/turn-$id.exit"
+while [ ! -f "$log" ]; do sleep 0.2; done
+tail -n "+$from" -f "$log" &
+tailpid=$!
+while [ ! -f "$done_file" ]; do sleep 0.5; done
+sleep 1
+kill "$tailpid" 2>/dev/null
+echo "{\"type\":\"farstep_exit\",\"code\":$(cat "$done_file")}"

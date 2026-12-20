@@ -1,0 +1,70 @@
+# Routing eval
+
+The project chat (the orchestrator) decides, for each message, whether to
+answer, start worker threads, or send work to existing threads. Workers decide
+when to message each other. This eval checks those choices on labeled cases
+with a real model, using the server's own prompts and parsers
+(`packages/server/src/lib/Routing.ts`).
+
+## Run it
+
+```sh
+bun scripts/route-eval.ts                                  # Claude sign-in via the `claude` CLI, Sonnet
+bun scripts/route-eval.ts --model opus --repeat 3
+bun scripts/route-eval.ts --backend openrouter --model anthropic/claude-haiku-5.5
+bun scripts/route-eval.ts --only split,from-thread --out eval.json
+```
+
+In GitHub: Actions > Routing eval > Run workflow (manual only, never on push).
+It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
+`OPENROUTER_API_KEY` with the openrouter backend.
+
+The model answers with no tools, from the prompt alone. One repeat is 48 short
+calls, about 40 seconds.
+
+## What is scored
+
+Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
+(working, waiting on the owner, ready for review, idle, resolved).
+
+| Category       | Checks                                                                              |
+| -------------- | ----------------------------------------------------------------------------------- |
+| answer         | Questions about the project start nothing                                           |
+| new            | New work starts one thread                                                          |
+| followup       | Changes to a thread's work go to that thread, also terse replies ("go with tokens") |
+| split          | One message with independent asks routes each one                                   |
+| from-thread    | A thread's question reaches that thread; owner-only questions go to the owner       |
+| coordinate     | The owner asks threads to coordinate                                                |
+| worker-message | A worker messages another thread only when their work depends on each other         |
+
+A run passes when its set of routes equals one of the case's accepted sets, and
+every `mustMention` word appears in the handoff text (task or message), which
+checks that handoffs are self-contained. Titles are checked for 3 to 6 words,
+sentence case and no end stop, and reported apart.
+
+## Results (2026-12-20, 2 runs per case, OpenRouter)
+
+| Model      | Before (one route per reply) | After |
+| ---------- | ---------------------------- | ----- |
+| Haiku 5.5  | 85%                          | 99%   |
+| Sonnet 5.5 | 88%                          | 99%   |
+| Opus 5.5   | 88%                          | 100%  |
+
+"Before" is 44 cases on the old prompt; "after" is 48 cases (4 harder ones
+added) on the new one. Failures before the fix:
+
+1. **Splits (43%)**: the route format allowed one block, so a message with
+   three asks started one thread. The models said "I'll start the rest next",
+   but no next turn comes.
+2. **Answers to threads went nowhere**: an "answer" is shown only to the owner,
+   so a thread's question answered that way never reached the thread.
+3. **The orchestrator made product choices** that a thread had asked the owner.
+
+Fixes: several `farstep-route` blocks per reply (at most `ROUTE_LIMIT`, 4),
+several objects in one fence are read, follow-ups to one thread are joined,
+and the prompt says how to reply to a thread and when to ask the owner. The
+first new prompt over-routed (nudging other threads unasked); one line fixed it.
+Workers are told to ask the owner in their reply, not by messaging the project
+chat.
+
+System One (Clef 2) still picks one action per message; it shadows the first route.

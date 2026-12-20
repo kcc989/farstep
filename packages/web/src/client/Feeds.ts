@@ -1,0 +1,245 @@
+import { AuthStep, Credential, Provider } from "@farstep/contract/Credential";
+import { AuthSessionId, CredentialId, ThreadId } from "@farstep/contract/Ids";
+import {
+  Entry,
+  Notification as NotificationSchema,
+  ThreadEvent,
+  ThreadSummary,
+} from "@farstep/contract/Thread";
+import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { Command, Query, UiRpc } from "effect/ui";
+import { ApiClient } from "./ApiClient.ts";
+
+/** A thread as the client shows it: the summary and the transcript so far. */
+export const ThreadView = Schema.Struct({
+  summary: Schema.NullOr(ThreadSummary),
+  entries: Schema.Array(Entry),
+});
+
+export type ThreadView = typeof ThreadView.Type;
+
+const empty: ThreadView = { summary: null, entries: [] };
+
+/**
+ * Fold one live event into the view. Replays after a reconnect are deduplicated by entry id;
+ * a rewind drops its entry and every later one.
+ */
+export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
+  ThreadEvent.match(event, {
+    Summary: ({ thread }) => ({ ...view, summary: thread }),
+    Appended: ({ entry }) =>
+      view.entries.some((existing) => existing.id === entry.id)
+        ? view
+        : { ...view, entries: [...view.entries, entry] },
+    Delta: () => view,
+    Rewound: ({ from }) => {
+      const index = view.entries.findIndex((entry) => entry.id === from);
+
+      return index === -1 ? view : { ...view, entries: view.entries.slice(0, index) };
+    },
+  });
+
+/**
+ * The live transcript of one thread. The server replays the transcript and
+ * then streams new entries; a dropped connection reconnects with backoff and
+ * keeps showing the last view.
+ */
+export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/ThreadFeed", {
+  args: { threadId: ThreadId },
+  success: ThreadView,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return ({ threadId }) =>
+        UiRpc.wrapStream(client.WatchThread({ threadId })).pipe(
+          Stream.tapError(() => Query.reconnecting),
+          Stream.retry(
+            Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")]),
+          ),
+          Stream.orDie,
+          Stream.mapAccum(
+            () => empty,
+            (view, event) => {
+              const next = applyEvent(view, event);
+
+              return [next, [next]] as const;
+            },
+          ),
+        );
+    }),
+  );
+}
+
+export const SendResult = Schema.Struct({
+  ok: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+
+/** Answer a sign-in step that needs input (an API key or a code). */
+export class AnswerAuth extends Command.Service<AnswerAuth>()("farstep/AnswerAuth", {
+  args: { sessionId: AuthSessionId, text: Schema.String },
+  success: SendResult,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return ({ sessionId, text }) =>
+        client.AuthInput({ sessionId, text }).pipe(
+          Effect.match({
+            onSuccess: () => ({ ok: true, error: null }),
+            onFailure: (error) => ({ ok: false, error: String(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** A sign-in as the client shows it: the link, the code, a pending question, the result. */
+export const AuthView = Schema.Struct({
+  url: Schema.NullOr(Schema.String),
+  code: Schema.NullOr(Schema.String),
+  /** Where to say "poll now" while a code is shown, when the server takes it. */
+  codeSession: Schema.NullOr(AuthSessionId),
+  need: Schema.NullOr(
+    Schema.Struct({ sessionId: AuthSessionId, prompt: Schema.String, secret: Schema.Boolean }),
+  ),
+  done: Schema.NullOr(Credential),
+  failed: Schema.NullOr(Schema.String),
+  progress: Schema.NullOr(Schema.String),
+});
+
+export type AuthView = typeof AuthView.Type;
+
+const noAuth: AuthView = {
+  url: null,
+  code: null,
+  codeSession: null,
+  need: null,
+  done: null,
+  failed: null,
+  progress: null,
+};
+
+const applyStep = (view: AuthView, step: AuthStep): AuthView =>
+  AuthStep.match(step, {
+    Progress: ({ message }) => ({ ...view, progress: message }),
+    OpenUrl: ({ url }) => ({ ...view, url, progress: null }),
+    ShowCode: ({ url, code, sessionId }) => ({
+      ...view,
+      url,
+      code,
+      codeSession: sessionId ?? null,
+      progress: null,
+    }),
+    NeedInput: ({ sessionId, prompt, secret }) => ({
+      ...view,
+      need: { sessionId, prompt, secret },
+    }),
+    Done: ({ credential }) => ({ ...view, need: null, done: credential }),
+    Failed: ({ reason }) => ({ ...view, need: null, failed: reason }),
+  });
+
+/** One in-app sign-in. `attempt` makes each try its own stream. */
+export class AuthFeed extends Query.StreamService<AuthFeed>()("farstep/AuthFeed", {
+  args: {
+    provider: Provider,
+    label: Schema.String,
+    /** The credential to sign in again, or "" for a new one. */
+    renew: Schema.String,
+    /** "token" pastes a token from `claude setup-token`; "browser" signs in on the provider's page. */
+    method: Schema.Literals(["browser", "token"]),
+    attempt: Schema.Number,
+  },
+  success: AuthView,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return ({ provider, label, renew, method }) =>
+        UiRpc.wrapStream(
+          client.StartAuth(
+            renew === ""
+              ? { provider, label, method }
+              : { provider, label, method, credentialId: CredentialId.make(renew) },
+          ),
+        ).pipe(
+          Stream.catch((error) =>
+            Stream.make(AuthStep.cases.Failed.make({ reason: String(error) })),
+          ),
+          // A stream that ends with no result must not leave the sign-in spinning.
+          Stream.concat(
+            Stream.make(
+              AuthStep.cases.Failed.make({
+                reason: "The sign-in stopped before it finished. Try again.",
+              }),
+            ),
+          ),
+          Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+          Stream.mapAccum(
+            () => noAuth,
+            (view, step) => {
+              const next = applyStep(view, step);
+
+              return [next, [next]] as const;
+            },
+          ),
+        );
+    }),
+  );
+}
+
+/** Ask once for permission to show system notifications. */
+export const AskNotifications = Command.make("farstep/AskNotifications", {}, () =>
+  Effect.promise(async () => {
+    if (!("Notification" in globalThis) || Notification.permission !== "default") return;
+
+    await Notification.requestPermission();
+  }),
+);
+
+const show = (notification: typeof NotificationSchema.Type) =>
+  Effect.sync(() => {
+    if (!("Notification" in globalThis) || Notification.permission !== "granted") return;
+
+    if (document.visibilityState === "visible" && document.hasFocus()) return;
+
+    const shown = new globalThis.Notification(notification.title, {
+      body: notification.body,
+      tag: notification.id,
+    });
+
+    shown.addEventListener("click", () => {
+      globalThis.focus();
+      globalThis.location.assign(`/p/${notification.projectId}/t/${notification.threadId}`);
+    });
+  });
+
+/** WaitingOnYou and ReadyForReview events as system notifications; the count since load. */
+export class NotificationFeed extends Query.StreamService<NotificationFeed>()(
+  "farstep/NotificationFeed",
+  { success: Schema.Number },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return () =>
+        client.WatchNotifications().pipe(
+          Stream.tap(show),
+          Stream.retry(Schedule.spaced("5 seconds")),
+          Stream.orDie,
+          Stream.mapAccum(
+            () => 0,
+            (count) => [count + 1, [count + 1]] as const,
+          ),
+        );
+    }),
+  );
+}

@@ -1,0 +1,53 @@
+import * as Config from "effect/Config";
+
+/**
+ * Deploy-time settings from the environment (`.env`, which `bun run setup`
+ * writes, or CI variables). See docs/self-host.md.
+ *
+ * Read at deploy time only. In a Worker, `process` may be missing, which is
+ * fine: no runtime code depends on these values.
+ */
+const read = (name: string) => (globalThis.process?.env?.[name] ?? "").trim();
+
+/**
+ * The name every Cloudflare resource of a deployment starts with: the stack
+ * name in alchemy.run.ts (Workers become `<name>-api-<stage>-<id>`), the
+ * Artifacts namespace and the Access applications. FARSTEP_NAME changes it.
+ * New deployments default to "Farstep". A deployment made under another name
+ * keeps it (a repo variable in CI), because a new name is a new stack: it would
+ * deploy fresh resources beside the old ones and leave their data behind.
+ */
+export const STACK_NAME = /^[A-Za-z][A-Za-z0-9-]{0,30}$/.test(read("FARSTEP_NAME"))
+  ? read("FARSTEP_NAME")
+  : "Farstep";
+
+/** The lower-case prefix Cloudflare resource names use. */
+export const RESOURCE_PREFIX = STACK_NAME.toLowerCase();
+
+const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/** A bare hostname from a value that may carry a scheme or path; undefined when it is not one. */
+export const toHostname = (raw: string) => {
+  const value = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "");
+
+  return HOSTNAME.test(value) ? value : undefined;
+};
+
+const domain = (name: string) =>
+  Config.String(name).pipe(Config.withDefault(""), Config.map(toHostname));
+
+/**
+ * Optional custom domains, on a zone already in the same Cloudflare account.
+ * FARSTEP_DOMAIN is where people open the app (the web Worker, which also
+ * serves the Api at /api). FARSTEP_API_DOMAIN is the Api's own host, used for
+ * MCP sign-in callbacks, the MCP Apps sandbox and the desktop apps; unset, it
+ * stays on workers.dev. Unset leaves domains unmanaged, so a domain added in
+ * the dashboard stays.
+ */
+export const WEB_DOMAIN = domain("FARSTEP_DOMAIN");
+
+export const API_DOMAIN = domain("FARSTEP_API_DOMAIN");

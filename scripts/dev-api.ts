@@ -1,0 +1,1850 @@
+/**
+ * A local stand-in for the Api Worker, for client development and
+ * screenshots: the same RPC contract, served from memory with sample data.
+ * It runs no agents; a message to a thread gets a canned reply.
+ *
+ *   bun scripts/dev-api.ts            # listens on :8787
+ *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
+ */
+import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
+import type { GitHubStatus } from "@farstep/contract/GitHub";
+import {
+  EMPTY_SETTINGS,
+  kindOf,
+  parseCustomization,
+  parseSettings,
+} from "@farstep/contract/Customization";
+import { Api } from "@farstep/contract/Api";
+import { type Controls, patchControls } from "@farstep/contract/Controls";
+import { ArtifactId, type ArtifactSummary, type ArtifactVersion } from "@farstep/contract/Artifact";
+import {
+  AuthStep,
+  type Credential,
+  DEFAULT_MODELS,
+  EMPTY_MODEL_SETTINGS,
+  type ModelSettings,
+} from "@farstep/contract/Credential";
+import type { Environment } from "@farstep/contract/Environment";
+import { Invalid, NotFound } from "@farstep/contract/Errors";
+import {
+  AuthSessionId,
+  CredentialId,
+  EnvironmentId,
+  McpConnectionId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@farstep/contract/Ids";
+import { formatSearch } from "@farstep/contract/Web";
+import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
+import {
+  STORAGE_QUOTA_BYTES,
+  normalizeFilePath,
+  type McpEventSubscription,
+  type MemoryFile,
+  type MemoryVersion,
+  type PendingMemory,
+  type Project,
+  type ProjectFile,
+} from "@farstep/contract/Project";
+import { type ScheduledTask, scheduleProblem } from "@farstep/contract/Schedule";
+import type { ShadowEntry } from "@farstep/contract/SystemOne";
+import {
+  Entry,
+  type Notification,
+  sharedEntriesOf,
+  ThreadEvent,
+  type ThreadShare,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
+import { HttpRouter, HttpServerResponse } from "effect/http";
+import { RpcSerialization, RpcServer } from "effect/rpc";
+
+let devGithub: GitHubStatus = { app: null, installations: [], checkedAt: null, lastEventAt: null };
+
+const now = Date.now();
+const MINUTE = 60_000;
+let seq = 0;
+const id = (prefix: string) => `${prefix}_${(++seq).toString(36)}${now.toString(36).slice(-4)}`;
+
+/* ---------- Sample data ---------- */
+
+const credentials: Array<Credential> = [
+  {
+    id: CredentialId.make("cred_claude"),
+    provider: "claude-subscription",
+    label: "Claude Max",
+    status: "active",
+    expiresAt: now + 340 * 24 * 60 * MINUTE,
+    createdAt: now - 25 * 24 * 60 * MINUTE,
+  },
+  {
+    id: CredentialId.make("cred_or"),
+    provider: "openrouter-key",
+    label: "OpenRouter",
+    status: "expiring",
+    expiresAt: now + 12 * 24 * 60 * MINUTE,
+    createdAt: now - 3 * 24 * 60 * MINUTE,
+  },
+];
+
+const environments: Array<Environment> = [
+  {
+    id: EnvironmentId.make("env_default"),
+    name: "Default",
+    image: "farstep/workspace",
+    setupScript: "bun install",
+    envVars: "NODE_ENV=development\nLOG_LEVEL=debug",
+    network: "limited",
+    packageManagers: true,
+    allowedHosts: ["api.openai.com"],
+    secrets: [
+      {
+        name: "GITHUB_TOKEN",
+        host: "github.com",
+        header: "authorization",
+        template: "Basic {basic:x-access-token}",
+      },
+    ],
+  },
+];
+
+let preferences: Preferences = DEFAULT_PREFERENCES;
+let modelSettings: ModelSettings = EMPTY_MODEL_SETTINGS;
+
+const projectId = ProjectId.make("proj_farstep");
+const orchestratorId = ThreadId.make("thr_orch");
+
+const projects: Array<Project> = [
+  {
+    id: projectId,
+    name: "Farstep",
+    instructions: "Keep changes small. Open one pull request per task.",
+    repositories: [{ slug: "kcc989/farstep", defaultBranch: "main" }],
+    environmentId: EnvironmentId.make("env_default"),
+    model: { credentialId: CredentialId.make("cred_claude"), model: "claude-opus-5-5" },
+    orchestratorId,
+    mcp: [
+      {
+        id: McpConnectionId.make("mcp_linear"),
+        name: "linear",
+        url: "https://mcp.linear.app/mcp",
+        status: "active",
+      },
+    ],
+    createdAt: now - 2 * 24 * 60 * MINUTE,
+  },
+];
+
+/** The key of general memory in the dev store. */
+const GENERAL = "general";
+
+/** Dev history: commits per scope, newest first, each with the file's content then. */
+const memoryHistory = new Map<
+  string,
+  Array<MemoryVersion & { readonly path: string; readonly content: string | null }>
+>();
+
+const recordMemory = (
+  key: string,
+  path: string,
+  content: string | null,
+  author: string,
+  at = Date.now(),
+  verb = content === null ? "delete" : "write",
+) => {
+  memoryHistory.set(key, [
+    {
+      commit: crypto.randomUUID().replaceAll("-", ""),
+      at,
+      author,
+      message: `${verb} ${path}`,
+      path,
+      content,
+    },
+    ...(memoryHistory.get(key) ?? []),
+  ]);
+};
+
+const pendingMemory: Array<PendingMemory> = [
+  {
+    id: "pm_dev1",
+    path: "tools.md",
+    content:
+      "# Tools\n\nMacBook Pro, Ghostty, Zed. Bun over npm. Cloudflare for everything that runs in production.\nRuns Linear for issues; link issue ids in pull requests.\n",
+    previous:
+      "# Tools\n\nMacBook Pro, Ghostty, Zed. Bun over npm. Cloudflare for everything that runs in production.\n",
+    message: "append to tools.md",
+    projectId,
+    threadId: "thr_login",
+    threadTitle: "Fix sign-in redirect",
+    at: Date.now() - 20 * 60_000,
+  },
+];
+
+const setMemory = (key: string, path: string, content: string | null, author: string) => {
+  const files = (memory.get(key) ?? []).filter((item) => item.path !== path);
+
+  memory.set(
+    key,
+    (content === null ? files : [...files, { path, content }]).toSorted((a, b) =>
+      a.path.localeCompare(b.path),
+    ),
+  );
+  recordMemory(key, path, content, author);
+};
+
+const HOUR = 3_600_000;
+
+const generalSeed: ReadonlyArray<MemoryFile> = [
+  {
+    path: "MEMORY.md",
+    content:
+      "# Memory index\n\n- [preferences.md](preferences.md): how Casey likes work done\n- [writing-style.md](writing-style.md): tone and format of replies\n- [design-taste.md](design-taste.md): visual likes and dislikes\n- [git-workflow.md](git-workflow.md): branches, pull requests, merges\n- [tools.md](tools.md): editors, shells and services Casey uses\n",
+  },
+  {
+    path: "preferences.md",
+    content:
+      "---\nname: Preferences\ndescription: How Casey likes work done: autonomy, check-ins and approvals\n---\n- Work on your own; ask only for steps that cannot be undone.\n- Split unrelated asks into parallel threads.\n- Keep CI fast and cheap. Minimal unit tests.\n",
+  },
+  {
+    path: "writing-style.md",
+    content:
+      "# Writing style\n\nConcise replies in **Simplified Technical English**. Lead with the result, then what it depends on.\n\n- Full sentences, no fragments or arrow chains.\n- No emoji. Sentence case for titles.\n- Times in Casey's time zone (US Eastern).\n",
+  },
+  {
+    path: "design-taste.md",
+    content:
+      "# Design taste\n\n- Sans-serif only. Geist for everything; never a serif face.\n- Close to Claude: flat, little depth, one accent color for things that need attention.\n- Real provider logos instead of monograms.\n- Do not run design iterations without being asked.\n",
+  },
+  {
+    path: "git-workflow.md",
+    content:
+      "# Git workflow\n\n- Squash-merge pull requests once CI is green.\n- Branch names start with `claude/`.\n- Pin exact dependency versions.\n",
+  },
+  {
+    path: "tools.md",
+    content:
+      "# Tools\n\nMacBook Pro, Ghostty, Zed. Bun over npm. Cloudflare for everything that runs in production.\n",
+  },
+];
+
+const memory = new Map<string, Array<MemoryFile>>([
+  [GENERAL, [...generalSeed]],
+  [
+    projectId,
+    [
+      { path: "MEMORY.md", content: "# Memory\n\n- [stack.md](stack.md): versions and tools\n" },
+      { path: "stack.md", content: "Bun 1.4, Effect 4.2, Alchemy 2 beta.\n" },
+    ],
+  ],
+]);
+
+const generalHistory: ReadonlyArray<readonly [string, string, number, string?]> = [
+  ["MEMORY.md", "Owner", 30],
+  ["tools.md", "Set up the Mac app", 26],
+  ["writing-style.md", "Owner", 20],
+  ["design-taste.md", "Redesign the home page", 9, "edit"],
+  ["preferences.md", "Build Farstep cloud-agent platform", 6, "append"],
+  ["git-workflow.md", "Fix sign-in redirect (approved by owner)", 2.5, "append"],
+  ["writing-style.md", "Usage page thread", 0.4, "edit"],
+];
+
+for (const [path, author, hoursAgo, verb] of generalHistory)
+  recordMemory(
+    GENERAL,
+    path,
+    generalSeed.find((file) => file.path === path)?.content ?? null,
+    author,
+    Date.now() - hoursAgo * HOUR,
+    verb,
+  );
+
+for (const file of memory.get(projectId) ?? [])
+  recordMemory(projectId, file.path, file.content, "Owner");
+
+recordMemory(
+  projectId,
+  "stack.md",
+  "Bun 1.4, Effect 4.2, Alchemy 2 beta.\n",
+  "Pin exact dependency versions",
+);
+
+/* A sample artifact with two versions: a small vanilla JS page. */
+const samplePage = (heading: string, bars: ReadonlyArray<number>) => `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>${heading}</title>
+<style>
+  :root { color-scheme: light dark; --ink: #171716; --muted: #73736E; --bar: #2350E6; --line: #ECECE8; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #EDEDEA; --muted: #86867F; --bar: #7C9BFF; --line: #2A2A28; } }
+  body { font: 15px/1.5 system-ui, sans-serif; color: var(--ink); margin: 32px; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+  p { color: var(--muted); margin: 0 0 24px; }
+  .chart { display: flex; align-items: flex-end; gap: 12px; height: 180px; border-bottom: 1px solid var(--line); }
+  .bar { flex: 1; background: var(--bar); border-radius: 6px 6px 0 0; transition: height 150ms ease-out; }
+  button { margin-top: 20px; font: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>${heading}</h1>
+<p>Seconds from click to download, per browser.</p>
+<div class="chart" id="chart"></div>
+<button id="shuffle">Shuffle</button>
+<script>
+  const data = ${JSON.stringify(bars)};
+  const chart = document.getElementById("chart");
+  const draw = (values) => {
+    chart.replaceChildren(...values.map((value) => {
+      const bar = document.createElement("div");
+      bar.className = "bar";
+      bar.style.height = (value / Math.max(...values)) * 100 + "%";
+      bar.title = value + " s";
+      return bar;
+    }));
+  };
+  draw(data);
+  document.getElementById("shuffle").addEventListener("click", () => draw(data.toSorted(() => Math.random() - 0.5)));
+</script>
+</body>
+</html>`;
+
+const artifactVersions = new Map<string, Array<ArtifactVersion>>();
+
+const artifactSummaries = new Map<string, ArtifactSummary>();
+
+const saveArtifact = (key: string, title: string, html: string, threadId: string, at: number) => {
+  const list = artifactVersions.get(key) ?? [];
+  const version = list.length + 1;
+  const artifactId = ArtifactId.make(key);
+
+  artifactVersions.set(key, [
+    ...list,
+    { artifactId, version, title, html, threadId: ThreadId.make(threadId), at },
+  ]);
+  artifactSummaries.set(key, {
+    id: artifactId,
+    projectId,
+    title,
+    version,
+    threadId: ThreadId.make(threadId),
+    createdAt: artifactSummaries.get(key)?.createdAt ?? at,
+    updatedAt: at,
+  });
+};
+
+saveArtifact(
+  "export-timing",
+  "Export timing",
+  samplePage("Export timing", [1.2, 0.8, 4.1, 0.9]),
+  "thr_safari",
+  now - 5 * MINUTE,
+);
+
+saveArtifact(
+  "export-timing",
+  "Export timing after the fix",
+  samplePage("Export timing after the fix", [1.1, 0.8, 0.9, 0.9]),
+  "thr_safari",
+  now - 3 * MINUTE,
+);
+
+/** Project files: index and bytes, in memory. */
+const files = new Map<string, Map<string, { file: ProjectFile; bytes: Uint8Array }>>([
+  [
+    projectId,
+    new Map(
+      (
+        [
+          [
+            "design/farstep-design-v2.md",
+            "# Farstep design v2\n\nInk, paper and one signal.\n",
+            true,
+          ],
+          ["design/tools/render-boards.cjs", "// renders the design boards\n", false],
+          ["farstep-ui/v2/thread-light.png", "png", false],
+          ["acceptance-notes.md", "Run the probe first.\n", false],
+          [
+            ".claude/skills/review-pr/SKILL.md",
+            '---\nname: review-pr\ndescription: "Review a pull request for bugs and style."\n---\n\nRead the diff, then list bugs first.\n',
+            false,
+          ],
+          [
+            ".claude/commands/ship.md",
+            '---\ndescription: "Merge the current PR when CI is green."\nargument-hint: "[pr]"\n---\n\nMerge $ARGUMENTS on green.\n',
+            false,
+          ],
+          [
+            ".claude/settings.json",
+            '{"enabledPlugins":{"commit-commands@claude-plugins":true},"hooks":{"Stop":[]}}\n',
+            false,
+          ],
+        ] as const
+      ).map(([path, text, pinned], index) => [
+        path,
+        {
+          file: {
+            path,
+            size: new TextEncoder().encode(text).byteLength * (path.endsWith(".png") ? 40_000 : 1),
+            contentType: path.endsWith(".png") ? "image/png" : "text/markdown",
+            pinned,
+            updatedAt: now - (index + 1) * 90 * MINUTE,
+          },
+          bytes: new TextEncoder().encode(text),
+        },
+      ]),
+    ),
+  ],
+]);
+
+const filesOf = (key: string) => {
+  const existing = files.get(key);
+
+  if (existing !== undefined) return existing;
+
+  const fresh = new Map<string, { file: ProjectFile; bytes: Uint8Array }>();
+
+  files.set(key, fresh);
+
+  return fresh;
+};
+
+const putFile = (key: string, rawPath: string, bytes: Uint8Array, contentType: string) => {
+  const path = normalizeFilePath(rawPath);
+
+  if (path === null) return null;
+
+  const store = filesOf(key);
+
+  const file: ProjectFile = {
+    path,
+    size: bytes.byteLength,
+    contentType,
+    pinned: store.get(path)?.file.pinned ?? false,
+    updatedAt: Date.now(),
+  };
+
+  store.set(path, { file, bytes });
+
+  return file;
+};
+
+const schedules: Array<ScheduledTask> = [
+  {
+    id: ScheduledTaskId.make("sch_triage"),
+    title: "Triage new issues",
+    prompt: "Read issues opened since the last run, label them and reply to the clear ones.",
+    cron: "0 9 * * 1-5",
+    timeZone: "America/New_York",
+    paused: false,
+    createdAt: now - 3 * 24 * 60 * MINUTE,
+    runs: 6,
+    lastRunAt: now - 6 * 60 * MINUTE,
+    lastThreadId: null,
+    lastError: null,
+  },
+  {
+    id: ScheduledTaskId.make("sch_deps"),
+    title: "Update dependencies",
+    prompt: "Bump patch versions, run the checks, open one pull request.",
+    cron: "0 7 * * 1",
+    timeZone: "UTC",
+    paused: true,
+    createdAt: now - 9 * 24 * 60 * MINUTE,
+    runs: 1,
+    lastRunAt: now - 6 * 24 * 60 * MINUTE,
+    lastThreadId: null,
+    lastError: null,
+  },
+];
+
+const scheduleOf = (taskId: string) => {
+  const task = schedules.find((item) => item.id === taskId);
+
+  return task === undefined
+    ? Effect.fail(new NotFound({ what: "scheduled task", id: taskId }))
+    : Effect.succeed(task);
+};
+
+const replaceSchedule = (next: ScheduledTask) => {
+  const index = schedules.findIndex((item) => item.id === next.id);
+
+  if (index === -1) schedules.push(next);
+  else schedules.splice(index, 1, next);
+
+  return next;
+};
+
+const summary = (
+  threadId: string,
+  title: string,
+  state: ThreadSummary["state"],
+  minutesAgo: number,
+  extra: Partial<ThreadSummary> = {},
+): ThreadSummary => ({
+  id: ThreadId.make(threadId),
+  projectId,
+  kind: "worker",
+  title,
+  state,
+  waitingReason: null,
+  reauthUrl: null,
+  branch: `farstep/${title.toLowerCase().replaceAll(" ", "-")}`,
+  prUrl: null,
+  model: null,
+  report: null,
+  context: { usedTokens: 168_000, windowTokens: 200_000 },
+  updatedAt: now - minutesAgo * MINUTE,
+  ...extra,
+});
+
+const threads = new Map<string, { summary: ThreadSummary; entries: Array<Entry> }>();
+
+/** Read-only links, by thread id. */
+const shares = new Map<string, ThreadShare>();
+
+/** Sample System One shadow records for the CLI's shadow, label and eval commands. */
+const sampleRoutes = [
+  { message: "Add a CHANGELOG.md", action: "new", guess: "new", threadId: null, ms: 410 },
+  {
+    message: "For the Safari task: also check iOS",
+    action: "followup",
+    guess: "followup",
+    threadId: "thr_safari",
+    ms: 380,
+  },
+  {
+    message: "What is the default branch?",
+    action: "answer",
+    guess: "new",
+    threadId: null,
+    ms: 520,
+  },
+];
+
+let shadow: ReadonlyArray<ShadowEntry> = sampleRoutes.map((sample, index) => ({
+  key: `shadow:decide:${String(index).padStart(15, "0")}:dev`,
+  record: {
+    kind: "decide",
+    at: Date.now() - (sampleRoutes.length - index) * 60_000,
+    input: JSON.stringify({ message: sample.message, threads: [] }),
+    baseline: { action: sample.action, threadId: sample.threadId, title: null, task: null },
+    systemOne: { action: sample.guess, threadId: sample.threadId, confidence: 0.8 },
+    systemOneError: null,
+    systemOneMs: sample.ms,
+    adopted: false,
+    label: null,
+  },
+}));
+
+const addThread = (thread: ThreadSummary, entries: Array<Entry>) =>
+  threads.set(thread.id, { summary: thread, entries });
+
+addThread(
+  {
+    ...summary("thr_orch", "Project chat", "Idle", 3),
+    kind: "orchestrator",
+    branch: null,
+  },
+  [
+    Entry.cases.User.make({
+      id: "e1",
+      at: now - 40 * MINUTE,
+      text: "The export button does nothing on Safari. Can you look?",
+    }),
+    Entry.cases.Routed.make({
+      id: "e2",
+      at: now - 40 * MINUTE,
+      threadId: ThreadId.make("thr_safari"),
+      title: "Fix Safari export button",
+      action: "started",
+    }),
+    Entry.cases.Assistant.make({
+      id: "e3",
+      at: now - 40 * MINUTE,
+      text: "I started a worker on it. It will reproduce the bug in WebKit, fix it, and open a pull request.",
+    }),
+    Entry.cases.User.make({
+      id: "e4",
+      at: now - 12 * MINUTE,
+      text: "What does the retry policy do for container crashes?",
+    }),
+    Entry.cases.Assistant.make({
+      id: "e5",
+      at: now - 12 * MINUTE,
+      text: "A crashed turn is **redelivered** by the durable callback with doubling backoff, up to five times. The worker resumes from its last pushed WIP commit, so no work is lost.\n\n- First retry after 2 s\n- The fifth failure marks the thread *Waiting on you*",
+    }),
+    Entry.cases.Report.make({
+      id: "e6",
+      at: now - 3 * MINUTE,
+      threadId: ThreadId.make("thr_safari"),
+      report: {
+        outcome: "done",
+        summary:
+          "Safari blocks downloads from a detached anchor. The fix appends the link before the click.",
+        prUrl: "https://github.com/kcc989/farstep/pull/12",
+        branch: "farstep/fix-safari-export",
+        testsPassed: 48,
+        testsFailed: 0,
+        failureCause: null,
+      },
+    }),
+  ],
+);
+
+addThread(
+  summary("thr_safari", "Fix Safari export button", "ReadyForReview", 3, {
+    prUrl: "https://github.com/kcc989/farstep/pull/12",
+  }),
+  [
+    Entry.cases.User.make({
+      id: "s1",
+      at: now - 40 * MINUTE,
+      text: "The export button does nothing on Safari.",
+    }),
+    Entry.cases.Thinking.make({
+      id: "s2",
+      at: now - 39 * MINUTE,
+      text: "Check how the download link is built first.",
+    }),
+    Entry.cases.ToolCall.make({
+      id: "s3",
+      at: now - 39 * MINUTE,
+      callId: "c1",
+      name: "Bash",
+      input: '{"command":"rg -n \\"download\\" packages/web/src"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "s4",
+      at: now - 39 * MINUTE,
+      callId: "c1",
+      output:
+        "packages/web/src/export.ts:14:  link.download = name;\npackages/web/src/export.ts:15:  link.click();",
+      isError: false,
+    }),
+    Entry.cases.ToolCall.make({
+      id: "s4w",
+      at: now - 39 * MINUTE,
+      callId: "cw1",
+      name: "WebSearch",
+      input: '{"query":"Safari anchor download attribute blob URL"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "s4x",
+      at: now - 39 * MINUTE,
+      callId: "cw1",
+      output: formatSearch(
+        "Safari anchor download attribute blob URL",
+        [
+          {
+            title: "HTMLAnchorElement: download property",
+            url: "https://developer.mozilla.org/en-US/docs/Web/API/HTMLAnchorElement/download",
+          },
+          {
+            title: "Safari download attribute not working with blob",
+            url: "https://stackoverflow.com/questions/39374157",
+          },
+          {
+            title: "WebKit Features in Safari 18",
+            url: "https://webkit.org/blog/15865/webkit-features-in-safari-18-0/",
+          },
+          { title: "Can I use: download attribute", url: "https://caniuse.com/download" },
+          { title: "FileSaver.js", url: "https://github.com/eligrey/FileSaver.js" },
+        ],
+        "Safari ignores link.click() on a detached anchor.",
+      ),
+      isError: false,
+    }),
+    Entry.cases.ToolCall.make({
+      id: "s4y",
+      at: now - 39 * MINUTE,
+      callId: "cw2",
+      name: "web_fetch",
+      input: '{"url":"https://webkit.org/blog/15865/webkit-features-in-safari-18-0/"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "s4z",
+      at: now - 39 * MINUTE,
+      callId: "cw2",
+      output:
+        "URL: https://webkit.org/blog/15865/webkit-features-in-safari-18-0/\nStatus: 200\n\n# WebKit Features in Safari 18.0",
+      isError: false,
+    }),
+    Entry.cases.ToolCall.make({
+      id: "s5",
+      at: now - 38 * MINUTE,
+      callId: "c2",
+      name: "Edit",
+      input: '{"file_path":"packages/web/src/export.ts"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "s6",
+      at: now - 38 * MINUTE,
+      callId: "c2",
+      output: "Edited 1 file",
+      isError: false,
+    }),
+    Entry.cases.Message.make({
+      id: "s6m",
+      at: now - 20 * MINUTE,
+      direction: "in",
+      threadId: ThreadId.make("thr_kill"),
+      title: "Run kill test on Mode B",
+      text: "The kill test touches the export code path too. Can you push your fix before I start the next run?",
+    }),
+    Entry.cases.Message.make({
+      id: "s6n",
+      at: now - 4 * MINUTE,
+      direction: "out",
+      threadId: ThreadId.make("thr_kill"),
+      title: "Run kill test on Mode B",
+      text: "Pushed to `claude/safari-export`. The export path is stable now; go ahead.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "s7",
+      at: now - 3 * MINUTE,
+      text: "Fixed. Safari ignores `click()` on an anchor that is not in the document, so the link is now appended first and removed after.\n\n```ts\ndocument.body.append(link);\nlink.click();\nlink.remove();\n```\n\nOpened [PR 12](https://github.com/kcc989/farstep/pull/12). All 48 tests pass.",
+    }),
+    Entry.cases.Artifact.make({
+      id: "s8",
+      at: now - 3 * MINUTE,
+      artifactId: "export-timing",
+      title: "Export timing after the fix",
+      version: 2,
+    }),
+  ],
+);
+
+addThread(
+  summary("thr_auth", "Add Codex device sign-in", "WaitingOnYou", 8, {
+    waitingReason: "The Codex credential was rejected. Sign in again to continue.",
+    reauthUrl: "/settings#credential-cred_codex",
+  }),
+  [
+    Entry.cases.User.make({
+      id: "a1",
+      at: now - 30 * MINUTE,
+      text: "Add the Codex device code flow.",
+    }),
+  ],
+);
+
+addThread(
+  summary("thr_perm", "Clean up old build output", "WaitingOnYou", 3, {
+    waitingReason: "A tool call is waiting for your approval.",
+  }),
+  [
+    Entry.cases.User.make({
+      id: "p1",
+      at: now - 6 * MINUTE,
+      text: "Delete the stale dist folders in every package.",
+    }),
+    Entry.cases.Approval.make({
+      id: "p2",
+      at: now - 5 * MINUTE,
+      approvalId: "appr_demo",
+      tool: "bash",
+      input: JSON.stringify({ command: "rm -rf packages/*/dist" }),
+    }),
+  ],
+);
+
+/** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
+const controlLayers = new Map<string, Controls>([
+  ["general", { mode: "auto", webSearch: true }],
+  [projectId, { servers: { sentry: false } }],
+]);
+
+const controlsView = (key: string | null, threadId: string | null) => ({
+  general: controlLayers.get("general") ?? {},
+  project: key === null ? null : (controlLayers.get(key) ?? {}),
+  chat: threadId === null ? null : (controlLayers.get(`chat:${threadId}`) ?? {}),
+});
+
+addThread(summary("thr_kill", "Run kill test on Mode B", "Working", 1), [
+  Entry.cases.User.make({
+    id: "k1",
+    at: now - 6 * MINUTE,
+    text: "Run the kill test 20 times on Mode B.",
+  }),
+  Entry.cases.ToolCall.make({
+    id: "k2",
+    at: now - 1 * MINUTE,
+    callId: "k",
+    name: "Bash",
+    input: '{"command":"bun scripts/kill-test.ts --mode B --runs 20"}',
+  }),
+]);
+
+addThread(summary("thr_docs", "Write failure-mode table", "Resolved", 300), [
+  Entry.cases.User.make({
+    id: "d1",
+    at: now - 320 * MINUTE,
+    text: "Write the failure-mode table.",
+  }),
+]);
+
+addThread(
+  summary("thr_mcp", "Triage Linear inbox", "WaitingOnYou", 2, {
+    waitingReason: "An MCP server needs your input to finish a tool call.",
+  }),
+  [
+    Entry.cases.User.make({
+      id: "m1",
+      at: now - 5 * MINUTE,
+      text: "File the Safari bug in Linear and show me the board.",
+    }),
+    Entry.cases.ToolCall.make({
+      id: "m2",
+      at: now - 4 * MINUTE,
+      callId: "m",
+      name: "linear__show_board",
+      input: '{"team":"WEB"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "m3",
+      at: now - 4 * MINUTE,
+      callId: "m",
+      output: "3 open issues in WEB.",
+      isError: false,
+    }),
+    Entry.cases.McpApp.make({
+      id: "m4",
+      at: now - 4 * MINUTE,
+      appId: "app_board",
+      server: "linear",
+      tool: "show_board",
+    }),
+    Entry.cases.McpInput.make({
+      id: "m5",
+      at: now - 3 * MINUTE,
+      inputId: "in_demo",
+      server: "linear",
+      tool: "create_issue",
+      requests: [
+        {
+          key: "details",
+          mode: "form",
+          message: "Which team and priority should the new issue get?",
+          url: null,
+          schema: JSON.stringify({
+            type: "object",
+            properties: {
+              team: { type: "string", title: "Team", enum: ["WEB", "API", "INFRA"] },
+              priority: { type: "integer", title: "Priority", minimum: 1, maximum: 4 },
+              notify: { type: "boolean", title: "Notify the team", default: true },
+              note: { type: "string", title: "Note", description: "Anything to add" },
+            },
+            required: ["team"],
+          }),
+        },
+        {
+          key: "auth",
+          mode: "url",
+          message: "Allow Farstep to create issues in this workspace.",
+          url: "https://linear.app/oauth/authorize?demo=1",
+          schema: null,
+        },
+      ],
+    }),
+  ],
+);
+
+const DEMO_APP = `<!doctype html><html><body style="font-family:system-ui,sans-serif;margin:0;padding:16px">
+<h3 style="margin:0 0 8px">WEB board</h3><ul id="list"></ul>
+<button id="more">Load more</button><p id="status"></p>
+<script>
+let next = 1;
+const pending = new Map();
+const send = (method, params) => new Promise((resolve) => {
+  const id = next++;
+  pending.set(id, resolve);
+  window.parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+});
+window.addEventListener("message", (event) => {
+  const msg = event.data;
+  if (msg && msg.id !== undefined && pending.has(msg.id)) { pending.get(msg.id)(msg.result ?? msg.error); pending.delete(msg.id); return; }
+  if (msg && msg.method === "ui/notifications/tool-result") {
+    const list = document.getElementById("list");
+    list.textContent = "";
+    for (const item of (msg.params.structuredContent?.issues ?? [])) {
+      const li = document.createElement("li"); li.textContent = item; list.append(li);
+    }
+  }
+});
+document.getElementById("more").addEventListener("click", async () => {
+  const result = await send("tools/call", { name: "show_board", arguments: { team: "WEB", page: 2 } });
+  document.getElementById("status").textContent = JSON.stringify(result).slice(0, 120);
+});
+send("ui/initialize", { appCapabilities: {}, clientInfo: { name: "demo", version: "1" }, protocolVersion: "2026-01-26" })
+  .then(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*"));
+new ResizeObserver(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: document.documentElement.scrollHeight } }, "*")).observe(document.body);
+</script></body></html>`;
+
+let subscriptions: Array<McpEventSubscription> = [];
+
+const notifications: Array<Notification> = [];
+
+/* ---------- Live events ---------- */
+
+const hub = Effect.runSync(PubSub.unbounded<{ threadId: string; event: ThreadEvent }>());
+const notices = Effect.runSync(PubSub.unbounded<Notification>());
+
+const publish = (threadId: string, event: ThreadEvent) =>
+  PubSub.publish(hub, { threadId, event }).pipe(Effect.asVoid);
+
+const append = (threadId: string, entry: Entry) =>
+  Effect.gen(function* () {
+    const thread = threads.get(threadId);
+
+    if (thread === undefined) return;
+
+    thread.entries.push(entry);
+    yield* publish(threadId, ThreadEvent.cases.Appended.make({ entry }));
+  });
+
+const setState = (threadId: string, state: ThreadSummary["state"]) =>
+  Effect.gen(function* () {
+    const thread = threads.get(threadId);
+
+    if (thread === undefined) return;
+
+    thread.summary = { ...thread.summary, state, updatedAt: Date.now() };
+    yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
+  });
+
+const relabel = (threadId: string, patch: { title?: string; starred?: boolean }) =>
+  Effect.gen(function* () {
+    const thread = threads.get(threadId);
+
+    if (thread === undefined) return;
+
+    thread.summary = { ...thread.summary, ...patch, updatedAt: Date.now() };
+    yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
+  });
+
+const reply = (threadId: string, text: string) =>
+  Effect.gen(function* () {
+    yield* setState(threadId, "Working");
+    yield* Effect.sleep("1200 millis");
+
+    const thread = threads.get(threadId);
+
+    const conversation = projects.some(
+      (project) => project.orchestratorId === threadId && project.kind === "conversation",
+    );
+
+    if (thread?.summary.kind === "orchestrator" && !conversation) {
+      const workerId = id("thr");
+      const title = text.split(/\s+/).slice(0, 5).join(" ");
+
+      addThread(summary(workerId, title, "Working", 0), [
+        Entry.cases.User.make({ id: id("e"), at: Date.now(), text }),
+      ]);
+      yield* append(
+        threadId,
+        Entry.cases.Routed.make({
+          id: id("e"),
+          at: Date.now(),
+          threadId: ThreadId.make(workerId),
+          title,
+          action: "started",
+        }),
+      );
+      yield* append(
+        threadId,
+        Entry.cases.Assistant.make({
+          id: id("e"),
+          at: Date.now(),
+          text: `I started a worker thread for this: **${title}**. I'll pass on its report when it finishes.`,
+        }),
+      );
+    } else {
+      yield* append(
+        threadId,
+        Entry.cases.Assistant.make({
+          id: id("e"),
+          at: Date.now(),
+          text: "This is the local dev server, so no agent runs here. On a real deployment this thread's agent answers.",
+        }),
+      );
+    }
+
+    yield* setState(threadId, "Idle");
+  });
+
+const missing = (kind: string, key: string) => Effect.fail(new NotFound({ what: kind, id: key }));
+
+const threadOf = (threadId: string) => {
+  const thread = threads.get(threadId);
+
+  return thread === undefined ? missing("thread", threadId) : Effect.succeed(thread);
+};
+
+const projectOf = (key: string) => {
+  const project = projects.find((item) => item.id === key);
+
+  return project === undefined ? missing("project", key) : Effect.succeed(project);
+};
+
+const patchProject = (key: string, patch: Partial<Project>) =>
+  Effect.map(projectOf(key), (project) => {
+    const next = { ...project, ...patch };
+
+    projects.splice(projects.indexOf(project), 1, next);
+
+    return next;
+  });
+
+/* ---------- Handlers ---------- */
+
+const handlers = Api.toLayer({
+  ListProjects: () => Effect.succeed(projects),
+  CreateProject: ({ id: chosen, name, instructions, repositories, kind }) =>
+    Effect.sync(() => {
+      const known = projects.find((item) => item.id === chosen);
+
+      if (known !== undefined) return known;
+
+      const project: Project = {
+        id: chosen ?? ProjectId.make(id("proj")),
+        name,
+        instructions,
+        repositories,
+        environmentId: null,
+        model: null,
+        orchestratorId: ThreadId.make(id("thr")),
+        mcp: [],
+        createdAt: Date.now(),
+        kind: kind ?? "project",
+      };
+
+      projects.push(project);
+      addThread(
+        {
+          ...summary(
+            project.orchestratorId,
+            kind === "conversation" ? name : "Project chat",
+            "Idle",
+            0,
+          ),
+          projectId: project.id,
+          kind: "orchestrator",
+          branch: null,
+        },
+        [],
+      );
+
+      return project;
+    }),
+  GetProject: ({ projectId: key }) => projectOf(key),
+  UpdateProject: ({ projectId: key, ...patch }) =>
+    patchProject(
+      key,
+      Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)),
+    ),
+  ListThreads: ({ projectId: key }) =>
+    Effect.succeed(
+      [...threads.values()].flatMap((thread) =>
+        thread.summary.projectId === key ? [thread.summary] : [],
+      ),
+    ),
+  WatchThread: ({ threadId }) =>
+    Effect.gen(function* () {
+      const thread = yield* threadOf(threadId);
+
+      const live = Stream.fromPubSub(hub).pipe(
+        Stream.filter((item) => item.threadId === threadId),
+        Stream.map((item) => item.event),
+      );
+
+      const replay: Array<ThreadEvent> = [
+        ThreadEvent.cases.Summary.make({ thread: thread.summary }),
+        ...thread.entries.map((entry): ThreadEvent => ThreadEvent.cases.Appended.make({ entry })),
+      ];
+
+      return Stream.concat(Stream.fromIterable(replay), live);
+    }).pipe(Stream.unwrap),
+  SendMessage: ({ threadId, text, attachments }) =>
+    Effect.gen(function* () {
+      yield* threadOf(threadId);
+      yield* append(
+        threadId,
+        Entry.cases.User.make({
+          id: id("e"),
+          at: Date.now(),
+          text,
+          attachments: [...(attachments ?? [])],
+        }),
+      );
+      yield* Effect.forkDetach(reply(threadId, text));
+    }),
+  StopThread: ({ threadId }) => setState(threadId, "Idle"),
+  ResolveThread: ({ threadId, resolved }) => setState(threadId, resolved ? "Resolved" : "Idle"),
+  RenameThread: ({ threadId, title }) => relabel(threadId, { title: title.trim() }),
+  StarThread: ({ threadId, starred }) => relabel(threadId, { starred }),
+  DeleteThread: ({ threadId }) =>
+    Effect.sync(() => {
+      threads.delete(threadId);
+      shares.delete(threadId);
+    }),
+  LandThread: ({ threadId }) =>
+    Effect.gen(function* () {
+      yield* setState(threadId, "Landing");
+      yield* Effect.forkDetach(
+        Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
+      );
+    }),
+  KillContainer: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
+  ResumeThread: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
+  ProbeContainer: () =>
+    Effect.succeed({
+      threadId: ThreadId.make("thr_probe"),
+      coldStartMs: 0,
+      restartMs: 0,
+      canaryFound: [],
+      listedStatus: 200,
+      unlistedStatus: 403,
+      unlistedDeniedByProxy: true,
+    }),
+  ListPullRequestChecks: ({ threadId }) =>
+    Effect.map(threadOf(threadId), (thread) =>
+      thread.summary.prUrl === null
+        ? []
+        : [
+            { name: "Lint and format", state: "success" as const, seconds: 18 },
+            { name: "Type check", state: "success" as const, seconds: 41 },
+            { name: "Tests", state: "pending" as const, seconds: null },
+          ],
+    ),
+  ShareThread: ({ threadId }) =>
+    Effect.map(threadOf(threadId), (thread) => {
+      const share: ThreadShare = {
+        token:
+          shares.get(threadId)?.token ?? crypto.randomUUID().replaceAll("-", "").padEnd(36, "0"),
+        projectId: thread.summary.projectId,
+        threadId: thread.summary.id,
+        title: thread.summary.title,
+        upTo: thread.entries.length,
+        sharedAt: Date.now(),
+      };
+
+      shares.set(threadId, share);
+
+      return share;
+    }),
+  GetThreadShare: ({ threadId }) =>
+    Effect.map(threadOf(threadId), () => shares.get(threadId) ?? null),
+  UnshareThread: ({ threadId }) =>
+    Effect.map(threadOf(threadId), () => {
+      shares.delete(threadId);
+    }),
+  ForkThread: ({ threadId, upTo }) =>
+    Effect.gen(function* () {
+      const source = yield* threadOf(threadId);
+      const end = upTo === null ? -1 : source.entries.findIndex((entry) => entry.id === upTo);
+      const fork = ThreadId.make(id("thr"));
+
+      threads.set(fork, {
+        summary: {
+          ...source.summary,
+          id: fork,
+          title: `${source.summary.title} (fork)`,
+          state: "Idle",
+          prUrl: null,
+          report: null,
+          updatedAt: Date.now(),
+        },
+        entries: end === -1 ? [...source.entries] : source.entries.slice(0, end + 1),
+      });
+
+      return { projectId: source.summary.projectId, threadId: fork };
+    }),
+  RewindThread: ({ threadId, entryId }) =>
+    Effect.gen(function* () {
+      const thread = yield* threadOf(threadId);
+      const index = thread.entries.findIndex((entry) => entry.id === entryId);
+      const target = thread.entries[index];
+
+      if (target === undefined || !Entry.guards.User(target))
+        return yield* new Invalid({ message: "You can rewind only to one of your messages." });
+
+      thread.entries = thread.entries.slice(0, index);
+      yield* publish(threadId, ThreadEvent.cases.Rewound.make({ from: entryId }));
+      yield* append(
+        threadId,
+        Entry.cases.Notice.make({
+          id: id("e"),
+          at: Date.now(),
+          text: "Rewound to an earlier message. Files and branches did not change.",
+        }),
+      );
+      yield* setState(threadId, "Idle");
+
+      return { text: target.text };
+    }),
+  GetControls: ({ projectId: key, threadId }) => Effect.succeed(controlsView(key, threadId)),
+  SetControls: ({ scope, projectId: key, threadId, patch }) =>
+    Effect.sync(() => {
+      const layers = { general: "general", project: key, chat: `chat:${threadId}` };
+      const layer = layers[scope];
+
+      if (layer !== null)
+        controlLayers.set(layer, patchControls(controlLayers.get(layer) ?? {}, patch));
+
+      return controlsView(key, threadId);
+    }),
+  AnswerApproval: ({ threadId, approvalId, decision }) =>
+    Effect.gen(function* () {
+      yield* append(
+        threadId,
+        Entry.cases.ApprovalDone.make({ id: id("e"), at: Date.now(), approvalId, decision }),
+      );
+      yield* setState(threadId, "Working");
+    }),
+  SetAutoFix: ({ threadId, on }) =>
+    Effect.map(threadOf(threadId), (thread) => {
+      thread.summary = { ...thread.summary, autoFix: on };
+
+      return thread.summary;
+    }),
+  SetThreadModel: ({ threadId, model }) =>
+    Effect.map(threadOf(threadId), (thread) => {
+      thread.summary = { ...thread.summary, model };
+    }),
+  ListArtifacts: ({ projectId: key }) =>
+    Effect.succeed([...artifactSummaries.values()].filter((item) => item.projectId === key)),
+  GetArtifact: ({ artifactId, version }) =>
+    Effect.gen(function* () {
+      const head = artifactSummaries.get(artifactId);
+      const list = artifactVersions.get(artifactId) ?? [];
+      const current = list.find((item) => item.version === (version ?? head?.version));
+
+      if (head === undefined || current === undefined)
+        return yield* new NotFound({ what: "artifact", id: artifactId });
+
+      return { summary: head, current, versions: list.map((item) => item.version) };
+    }),
+  DeleteArtifact: ({ artifactId }) =>
+    Effect.sync(() => {
+      artifactSummaries.delete(artifactId);
+      artifactVersions.delete(artifactId);
+    }),
+  ListMemory: ({ projectId: key }) => Effect.succeed(memory.get(key ?? GENERAL) ?? []),
+  WriteMemory: ({ projectId: scope, file }) =>
+    Effect.sync(() => setMemory(scope ?? GENERAL, file.path, file.content, "Owner")),
+  DeleteMemory: ({ projectId: scope, path }) =>
+    Effect.sync(() => setMemory(scope ?? GENERAL, path, null, "Owner")),
+  MemoryHistory: ({ projectId: scope, path }) =>
+    Effect.sync(() =>
+      (memoryHistory.get(scope ?? GENERAL) ?? [])
+        .filter((item) => path === null || item.path === path)
+        .map(({ commit, at, author, message }) => ({ commit, at, author, message })),
+    ),
+  ReadMemoryVersion: ({ projectId: scope, commit }) =>
+    Effect.sync(
+      () =>
+        (memoryHistory.get(scope ?? GENERAL) ?? []).find((item) => item.commit === commit)
+          ?.content ?? null,
+    ),
+  ListPendingMemory: () => Effect.sync(() => [...pendingMemory]),
+  GetPreferences: () => Effect.sync(() => preferences),
+  ListPlanUsage: () =>
+    Effect.sync(() => {
+      const at = Date.now();
+      const hour = 3_600_000;
+
+      return [
+        {
+          credentialId: "cred_claude",
+          provider: "claude-subscription" as const,
+          label: "Claude",
+          plan: null,
+          windows: [
+            { label: "5-hour", usedPercent: 38, resetsAt: at + 2.4 * hour },
+            { label: "Weekly", usedPercent: 71, resetsAt: at + 52 * hour },
+          ],
+          balance: null,
+          checkedAt: at - 12 * 60_000,
+          note: "From the last Claude turn.",
+        },
+        {
+          credentialId: "cred_codex",
+          provider: "codex-subscription" as const,
+          label: "ChatGPT",
+          plan: "plus",
+          windows: [
+            { label: "5-hour", usedPercent: 12, resetsAt: at + 4.1 * hour },
+            { label: "Weekly", usedPercent: 94, resetsAt: at + 30 * hour },
+          ],
+          balance: null,
+          checkedAt: at,
+          note: null,
+        },
+        {
+          credentialId: "cred_agy",
+          provider: "antigravity-subscription" as const,
+          label: "Antigravity",
+          plan: null,
+          windows: [
+            { label: "Gemini, 5-hour", usedPercent: 20, resetsAt: at + 3 * hour },
+            { label: "Claude and GPT, 5-hour", usedPercent: 55, resetsAt: at + 3 * hour },
+          ],
+          balance: null,
+          checkedAt: at - 4 * 60_000,
+          note: null,
+        },
+        {
+          credentialId: "cred_or",
+          provider: "openrouter-key" as const,
+          label: "OpenRouter",
+          plan: null,
+          windows: [],
+          balance: { remainingUsd: 12.4, limitUsd: 20 },
+          checkedAt: at,
+          note: null,
+        },
+      ];
+    }),
+
+  GetModelSettings: () => Effect.sync(() => modelSettings),
+  ListProviderModels: ({ provider }) =>
+    Effect.sync(() =>
+      provider === "antigravity-subscription"
+        ? {
+            models: [{ id: "gemini-3-pro", name: null }],
+            source: "catalog" as const,
+            note: "this provider has no model list",
+            checkedAt: Date.now() - 3_600_000,
+          }
+        : {
+            models: [
+              ...DEFAULT_MODELS[provider],
+              ...["alpha", "beta", "gamma"].map((name) => `${provider}-${name}`),
+            ].map((model) => ({ id: model, name: null })),
+            source: "provider" as const,
+            note: null,
+            checkedAt: Date.now(),
+          },
+    ),
+  SaveModelSettings: ({ settings }) =>
+    Effect.sync(() => {
+      modelSettings = settings;
+    }),
+  ListUsage: () =>
+    Effect.sync(() =>
+      Array.from({ length: 14 }, (_, index) => {
+        const day = new Date(Date.now() - index * 86_400_000).toISOString().slice(0, 10);
+
+        return [
+          {
+            projectId,
+            day,
+            model: "claude-opus-5-5",
+            inputTokens: 40_000 + index * 9000,
+            outputTokens: 12_000 + index * 2000,
+            cacheReadTokens: 300_000,
+            cacheWriteTokens: 20_000,
+            costUsd: 1.2 + index * 0.3,
+            calls: 6 + index,
+          },
+          {
+            projectId,
+            day,
+            model: "openai/gpt-5.5",
+            inputTokens: 9000,
+            outputTokens: 3000,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            costUsd: 0.08,
+            calls: 2,
+          },
+        ];
+      }).flat(),
+    ),
+  SavePreferences: ({ preferences: next }) =>
+    Effect.sync(() => {
+      preferences = next;
+    }),
+  ResolvePendingMemory: ({ id: changeId, approve }) =>
+    Effect.sync(() => {
+      const index = pendingMemory.findIndex((item) => item.id === changeId);
+      const [change] = index === -1 ? [] : pendingMemory.splice(index, 1);
+
+      if (change !== undefined && approve)
+        setMemory(
+          GENERAL,
+          change.path,
+          change.content,
+          `${change.threadTitle} (approved by owner)`,
+        );
+    }),
+  ListFiles: ({ projectId: key }) =>
+    Effect.sync(() => {
+      const all = [...filesOf(key).values()].map((item) => item.file);
+
+      return {
+        files: all.toSorted((a, b) => b.updatedAt - a.updatedAt),
+        usedBytes: all.reduce((sum, file) => sum + file.size, 0),
+        quotaBytes: STORAGE_QUOTA_BYTES,
+      };
+    }),
+  ListCustomizations: ({ projectId: key }) =>
+    Effect.sync(() => {
+      const all = [...filesOf(key).values()].filter((item) => kindOf(item.file.path) !== null);
+      const settings = all.find((item) => kindOf(item.file.path) === "settings");
+
+      return {
+        items: all.flatMap((item) => {
+          const kind = kindOf(item.file.path);
+
+          return kind === null || kind === "settings"
+            ? []
+            : [parseCustomization(kind, item.file.path, new TextDecoder().decode(item.bytes))];
+        }),
+        settings:
+          settings === undefined
+            ? EMPTY_SETTINGS
+            : parseSettings(new TextDecoder().decode(settings.bytes)),
+        version: String(all.length),
+      };
+    }),
+  WriteTextFile: ({ projectId: key, path, content }) =>
+    Effect.sync(() => {
+      putFile(key, path, new TextEncoder().encode(content), "text/markdown");
+    }),
+  PinFile: ({ projectId: key, path, pinned }) =>
+    Effect.sync(() => {
+      const item = filesOf(key).get(path);
+
+      if (item !== undefined) item.file = { ...item.file, pinned };
+    }),
+  DeleteFile: ({ projectId: key, path }) =>
+    Effect.sync(() => {
+      const store = filesOf(key);
+
+      for (const item of store.keys())
+        if (item === path || item.startsWith(`${path}/`)) store.delete(item);
+    }),
+  ListScheduledTasks: () => Effect.succeed(schedules),
+  SaveScheduledTask: ({ taskId, title, prompt, cron, timeZone }) =>
+    Effect.gen(function* () {
+      const problem = scheduleProblem(cron, timeZone, Date.now());
+
+      if (problem !== null) return yield* new Invalid({ message: problem });
+
+      const existing = taskId === null ? null : yield* scheduleOf(taskId);
+
+      return replaceSchedule({
+        id: ScheduledTaskId.make(id("sch")),
+        paused: false,
+        createdAt: Date.now(),
+        runs: 0,
+        lastRunAt: null,
+        lastThreadId: null,
+        lastError: null,
+        ...existing,
+        title,
+        prompt,
+        cron,
+        timeZone,
+      });
+    }),
+  PauseScheduledTask: ({ taskId, paused }) =>
+    Effect.map(scheduleOf(taskId), (task) => replaceSchedule({ ...task, paused })),
+  DeleteScheduledTask: ({ taskId }) =>
+    Effect.sync(() => {
+      const index = schedules.findIndex((item) => item.id === taskId);
+
+      if (index !== -1) schedules.splice(index, 1);
+    }),
+  RunScheduledTask: ({ taskId }) =>
+    Effect.map(scheduleOf(taskId), (task) =>
+      replaceSchedule({ ...task, runs: task.runs + 1, lastRunAt: Date.now() }),
+    ),
+  ListCredentials: () => Effect.succeed(credentials),
+  StartAuth: ({ provider, label, method, credentialId }) =>
+    Stream.make(
+      provider === "openrouter-key" || method === "token"
+        ? AuthStep.cases.NeedInput.make({
+            sessionId: AuthSessionId.make("auth_dev"),
+            prompt: "OpenRouter API key",
+            secret: true,
+          })
+        : AuthStep.cases.ShowCode.make({ url: "https://example.com/device", code: "WXYZ-1234" }),
+    ).pipe(
+      Stream.concat(
+        Stream.fromEffect(
+          Effect.as(
+            Effect.sleep("3 seconds"),
+            AuthStep.cases.Done.make({
+              credential: {
+                // A sign-in on a credential the owner has keeps its id.
+                id: credentialId ?? CredentialId.make(id("cred")),
+                provider,
+                label,
+                status: "active" as const,
+                expiresAt: null,
+                createdAt: Date.now(),
+              },
+            }),
+          ),
+        ),
+      ),
+      Stream.tap((step) =>
+        Effect.sync(() => {
+          if (!AuthStep.guards.Done(step)) return;
+
+          const index = credentials.findIndex((item) => item.id === step.credential.id);
+
+          if (index >= 0) credentials.splice(index, 1, step.credential);
+          else credentials.push(step.credential);
+        }),
+      ),
+    ),
+  WarmSignIn: ({ credentialId }) => Effect.succeed(credentialId ?? CredentialId.make(id("cred"))),
+  AuthInput: () => Effect.void,
+  DeleteCredential: ({ credentialId }) =>
+    Effect.sync(() => {
+      const index = credentials.findIndex((item) => item.id === credentialId);
+
+      if (index >= 0) credentials.splice(index, 1);
+    }),
+  ListEnvironments: () => Effect.succeed(environments),
+  SaveEnvironment: ({ id: key, secretValues: _values, ...rest }) =>
+    Effect.sync(() => {
+      const environment: Environment = { id: key ?? EnvironmentId.make(id("env")), ...rest };
+      const index = environments.findIndex((item) => item.id === environment.id);
+
+      if (index >= 0) environments.splice(index, 1, environment);
+      else environments.push(environment);
+
+      return environment;
+    }),
+  GetSetupCache: () =>
+    Effect.succeed({ builtAt: Date.now() - 3 * 60 * MINUTE, bytes: 184_000_000 }),
+  ClearSetupCache: () => Effect.void,
+  AddMcpConnection: ({ projectId: key, name, url, token }) =>
+    Effect.flatMap(projectOf(key), (project) =>
+      patchProject(key, {
+        mcp: [
+          ...project.mcp,
+          token === ""
+            ? { id: McpConnectionId.make(id("mcp")), name, url, status: "pending", auth: "oauth" }
+            : {
+                id: McpConnectionId.make(id("mcp")),
+                name,
+                url,
+                status: "active",
+                auth: "token",
+                tools: ["search", "create_issue"],
+              },
+        ],
+      }),
+    ),
+  CheckMcpConnection: ({ projectId: key, connectionId }) =>
+    Effect.flatMap(projectOf(key), (project) =>
+      patchProject(key, {
+        mcp: project.mcp.map((item) =>
+          item.id === connectionId ? { ...item, error: null, checkedAt: Date.now() } : item,
+        ),
+      }),
+    ),
+  StartMcpSignIn: () => Effect.succeed({ url: "https://example.com/authorize" }),
+  GetGitHub: () => Effect.succeed(devGithub),
+  // The dev api has no GitHub: starting acts as if the owner made and installed the App.
+  StartGitHubApp: ({ name }) =>
+    Effect.sync(() => {
+      devGithub = {
+        app: {
+          appId: 1,
+          slug: name.toLowerCase().replaceAll(" ", "-"),
+          name,
+          htmlUrl: "https://github.com/apps/farstep-agents",
+          owner: "kcc989",
+          createdAt: Date.now(),
+        },
+        installations: [
+          {
+            id: 7,
+            account: "kcc989",
+            accountType: "User",
+            repositorySelection: "selected",
+            manageUrl: "https://github.com/settings/installations/7",
+            suspended: false,
+          },
+        ],
+        checkedAt: Date.now(),
+        lastEventAt: Date.now() - 4 * 60_000,
+      };
+
+      return { url: "https://github.com/settings/apps/new" };
+    }),
+  RefreshGitHub: () =>
+    Effect.sync(() => {
+      devGithub = { ...devGithub, checkedAt: Date.now() };
+
+      return devGithub;
+    }),
+  ForgetGitHubApp: () =>
+    Effect.sync(() => {
+      devGithub = { app: null, installations: [], checkedAt: null, lastEventAt: null };
+    }),
+  AnswerMcpInput: ({ threadId, inputId, answers }) =>
+    append(
+      threadId,
+      Entry.cases.McpInputDone.make({
+        id: id("e"),
+        at: Date.now(),
+        inputId,
+        action: Object.values(answers).some((item) => item.action === "accept")
+          ? "accept"
+          : "decline",
+      }),
+    ),
+  GetMcpApp: ({ appId }) =>
+    Effect.succeed({
+      appId,
+      server: "linear",
+      tool: "show_board",
+      html: DEMO_APP,
+      csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] },
+      prefersBorder: true,
+      toolJson: JSON.stringify({ name: "show_board", inputSchema: { type: "object" } }),
+      inputJson: JSON.stringify({ team: "WEB" }),
+      resultJson: JSON.stringify({
+        content: [{ type: "text", text: "3 open issues" }],
+        structuredContent: {
+          issues: ["WEB-12 Safari export", "WEB-13 Dark mode", "WEB-14 Search"],
+        },
+      }),
+    }),
+  McpAppRequest: ({ method, paramsJson }) =>
+    Effect.succeed({
+      resultJson: JSON.stringify({
+        content: [{ type: "text", text: `${method} ${paramsJson}` }],
+        isError: false,
+      }),
+    }),
+  ListMcpCatalog: () =>
+    Effect.succeed([
+      {
+        server: "linear",
+        prompts: [
+          {
+            name: "triage",
+            title: "Triage issues",
+            description: "Sort a team's new issues by priority.",
+            arguments: [{ name: "team", description: "Team key", required: true }],
+          },
+          { name: "standup", title: null, description: "Write today's standup.", arguments: [] },
+        ],
+        resources: [
+          {
+            uri: "linear://issue/WEB-12",
+            name: "WEB-12 Safari export",
+            description: null,
+            mimeType: "text/markdown",
+          },
+          {
+            uri: "linear://team/WEB/roadmap",
+            name: "WEB roadmap",
+            description: "This quarter",
+            mimeType: "text/markdown",
+          },
+        ],
+        templates: [{ uriTemplate: "linear://issue/{id}", name: "Issue by id", description: null }],
+      },
+    ]),
+  GetMcpPrompt: ({ name, arguments: args }) =>
+    Effect.succeed({
+      text: `Triage the new issues of team ${args["team"] ?? "?"} (${name}). List them by priority.`,
+    }),
+  CompleteMcpArgument: ({ value }) =>
+    Effect.succeed(["WEB", "API", "MOBILE"].filter((item) => item.startsWith(value.toUpperCase()))),
+  ListMcpEvents: () =>
+    Effect.succeed([
+      {
+        name: "issue.created",
+        title: "Issue created",
+        description: "A new issue in a team.",
+        delivery: ["poll", "webhook"],
+        inputSchema: JSON.stringify({
+          type: "object",
+          properties: { team: { type: "string" } },
+        }),
+      },
+    ]),
+  ListMcpEventSubscriptions: () => Effect.succeed(subscriptions),
+  SubscribeMcpEvent: ({ connectionId, event, argumentsJson, instructions }) =>
+    Effect.sync(() => {
+      subscriptions = [
+        ...subscriptions,
+        {
+          id: id("sub"),
+          connectionId,
+          server: "linear",
+          event,
+          argumentsJson,
+          instructions,
+          delivery: "poll",
+          lastEventAt: null,
+          error: null,
+          createdAt: Date.now(),
+        },
+      ];
+
+      return subscriptions;
+    }),
+  UnsubscribeMcpEvent: ({ subscriptionId }) =>
+    Effect.sync(() => {
+      subscriptions = subscriptions.filter((item) => item.id !== subscriptionId);
+
+      return subscriptions;
+    }),
+  RemoveMcpConnection: ({ projectId: key, connectionId }) =>
+    Effect.flatMap(projectOf(key), (project) =>
+      patchProject(key, { mcp: project.mcp.filter((item) => item.id !== connectionId) }),
+    ),
+  WatchNotifications: () => Stream.fromPubSub(notices),
+  ListNotifications: () => Effect.succeed(notifications),
+  ListShadow: ({ kind, limit }) =>
+    Effect.succeed(shadow.filter(({ record }) => record.kind === kind).slice(-limit)),
+  LabelShadow: ({ key, label }) =>
+    Effect.sync(() => {
+      shadow = shadow.map((entry) =>
+        entry.key === key ? { ...entry, record: { ...entry.record, label } } : entry,
+      );
+    }),
+});
+
+/* ---------- HTTP ---------- */
+
+/** Set FARSTEP_DEV_TOKEN to start already claimed, as screenshot scripts do. */
+let owner: string | null = process.env["FARSTEP_DEV_TOKEN"] ?? null;
+
+/** Set FARSTEP_CLAIM_CODE to try the claim screen, as `bun run setup` deploys do. */
+const claimCode = process.env["FARSTEP_CLAIM_CODE"] ?? "";
+
+const authorized = (request: Request) => {
+  const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? null;
+
+  return token !== null && token === owner;
+};
+
+const rpcRoutes = RpcServer.layerHttp({ group: Api, path: "/rpc", protocol: "http" }).pipe(
+  Layer.provide([handlers, RpcSerialization.layerNdjson]),
+);
+
+const health = HttpRouter.add("GET", "/health", HttpServerResponse.text("ok"));
+
+const { handler } = HttpRouter.toWebHandler(Layer.mergeAll(rpcRoutes, health), {
+  disableLogger: true,
+});
+
+const cors = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers":
+    "authorization, content-type, traceparent, tracestate, b3, x-claim-code",
+  "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
+};
+
+const withCors = (response: Response) => {
+  for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
+
+  return response;
+};
+
+const port = Number(process.env["PORT"] ?? 8787);
+
+Bun.serve({
+  port,
+  idleTimeout: 0,
+  fetch: async (request) => {
+    const url = new URL(request.url);
+
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+
+    if (url.pathname === "/claimed")
+      return withCors(Response.json({ claimed: owner !== null, needsCode: claimCode !== "" }));
+
+    const sharedToken = /^\/shared\/([a-f0-9]{36})$/.exec(url.pathname)?.[1];
+
+    if (sharedToken !== undefined) {
+      const share = [...shares.values()].find((item) => item.token === sharedToken);
+      const thread = share === undefined ? undefined : threads.get(share.threadId);
+
+      return withCors(
+        share === undefined || thread === undefined
+          ? new Response("Not found\n", { status: 404 })
+          : Response.json({
+              title: share.title,
+              sharedAt: share.sharedAt,
+              entries: sharedEntriesOf(thread.entries.slice(0, share.upTo)),
+            }),
+      );
+    }
+
+    if (url.pathname === MCP_SANDBOX_PATH)
+      return new Response(MCP_SANDBOX_HTML, {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+
+    if (url.pathname === "/claim" && request.method === "POST") {
+      const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+
+      if (owner === null && claimCode !== "" && request.headers.get("x-claim-code") !== claimCode)
+        return withCors(new Response("claim code needed\n", { status: 403 }));
+
+      if (owner === null && token !== "") owner = token;
+
+      return withCors(
+        new Response(token === owner ? "ok" : "already claimed\n", {
+          status: token === owner ? 200 : 403,
+        }),
+      );
+    }
+
+    if (url.pathname !== "/health" && !authorized(request))
+      return withCors(new Response("Unauthorized\n", { status: 401 }));
+
+    const filePath = /^\/files\/([^/]+)\/(.+)$/.exec(url.pathname);
+
+    if (filePath !== null) {
+      const key = decodeURIComponent(filePath[1] ?? "");
+      const path = decodeURIComponent(filePath[2] ?? "");
+
+      if (request.method === "PUT") {
+        const file = putFile(
+          key,
+          path,
+          new Uint8Array(await request.arrayBuffer()),
+          request.headers.get("content-type") ?? "application/octet-stream",
+        );
+
+        return withCors(
+          file === null ? new Response("Bad path\n", { status: 400 }) : Response.json(file),
+        );
+      }
+
+      const item = filesOf(key).get(path);
+
+      return withCors(
+        item === undefined
+          ? new Response("Not found\n", { status: 404 })
+          : new Response(new Blob([item.bytes.slice()]), {
+              headers: { "content-type": item.file.contentType },
+            }),
+      );
+    }
+
+    return withCors(await handler(request));
+  },
+});
+
+console.log(`Farstep dev api on http://localhost:${port}`);

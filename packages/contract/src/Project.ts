@@ -1,0 +1,211 @@
+import * as Schema from "effect/Schema";
+import { ModelChoice } from "./Credential.ts";
+import { EnvironmentId, McpConnectionId, ProjectId, ThreadId } from "./Ids.ts";
+
+export const Repository = Schema.Struct({
+  /** owner/name on GitHub. */
+  slug: Schema.String,
+  defaultBranch: Schema.String,
+});
+
+export type Repository = typeof Repository.Type;
+
+export const McpConnection = Schema.Struct({
+  id: McpConnectionId,
+  name: Schema.String,
+  url: Schema.String,
+  /** pending: added, sign-in not done yet. expired: the server rejected its token. */
+  status: Schema.Literals(["active", "expired", "pending"]),
+  /** How the gateway signs requests. Missing on connections made before OAuth: token. */
+  auth: Schema.optional(Schema.Literals(["none", "token", "oauth"])),
+  /** Tool names from the last check. */
+  tools: Schema.optional(Schema.Array(Schema.String)),
+  /** Why the last check failed, or null when it passed. */
+  error: Schema.optional(Schema.NullOr(Schema.String)),
+  checkedAt: Schema.optional(Schema.Number),
+});
+
+export type McpConnection = typeof McpConnection.Type;
+
+/** An event type from an MCP server (Events extension). */
+export const McpEventType = Schema.Struct({
+  name: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  description: Schema.String,
+  delivery: Schema.Array(Schema.Literals(["poll", "push", "webhook"])),
+  /** The subscription arguments' JSON Schema, as JSON. */
+  inputSchema: Schema.String,
+});
+
+export type McpEventType = typeof McpEventType.Type;
+
+/** A standing subscription: each event starts a thread with these instructions. */
+export const McpEventSubscription = Schema.Struct({
+  id: Schema.String,
+  connectionId: McpConnectionId,
+  server: Schema.String,
+  event: Schema.String,
+  argumentsJson: Schema.String,
+  instructions: Schema.String,
+  delivery: Schema.Literals(["poll", "webhook"]),
+  lastEventAt: Schema.NullOr(Schema.Number),
+  error: Schema.NullOr(Schema.String),
+  createdAt: Schema.Number,
+});
+
+export type McpEventSubscription = typeof McpEventSubscription.Type;
+
+/** Standing context plus the orchestrator thread. */
+/** A project holds repositories and threads; a conversation is a plain chat with no project. */
+export const ProjectKind = Schema.Literals(["project", "conversation"]);
+
+export type ProjectKind = typeof ProjectKind.Type;
+
+export const Project = Schema.Struct({
+  id: ProjectId,
+  name: Schema.String,
+  instructions: Schema.String,
+  repositories: Schema.Array(Repository),
+  environmentId: Schema.NullOr(EnvironmentId),
+  model: Schema.NullOr(ModelChoice),
+  orchestratorId: ThreadId,
+  mcp: Schema.Array(McpConnection),
+  createdAt: Schema.Number,
+  /** Missing on projects made before conversations existed: those are projects. */
+  kind: Schema.optional(ProjectKind),
+});
+
+export type Project = typeof Project.Type;
+
+/** One project memory file. `MEMORY.md` is the index. */
+export const MemoryFile = Schema.Struct({
+  path: Schema.String,
+  content: Schema.String,
+});
+
+export type MemoryFile = typeof MemoryFile.Type;
+
+/** One commit in a memory repository. */
+export const MemoryVersion = Schema.Struct({
+  commit: Schema.String,
+  at: Schema.Number,
+  /** "Owner", or the title of the thread that made the change. */
+  author: Schema.String,
+  message: Schema.String,
+});
+
+export type MemoryVersion = typeof MemoryVersion.Type;
+
+/**
+ * A change a worker thread asked to make to general memory. General memory reaches
+ * every project, so a worker's change waits for the owner: a worker reads untrusted
+ * text (repositories, web pages, tool output) and must not be able to steer them all.
+ */
+export const PendingMemory = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  /** The file as it will be after the change; null deletes it. */
+  content: Schema.NullOr(Schema.String),
+  /** The file when the change was asked for; null if it did not exist. */
+  previous: Schema.NullOr(Schema.String),
+  message: Schema.String,
+  projectId: Schema.String,
+  threadId: Schema.String,
+  threadTitle: Schema.String,
+  at: Schema.Number,
+});
+
+export type PendingMemory = typeof PendingMemory.Type;
+
+/** One file in project storage. Agents read it at any time; a pinned file is in every prompt. */
+export const ProjectFile = Schema.Struct({
+  /** Relative path, such as `notes/plan.md`. Folders are path prefixes. */
+  path: Schema.String,
+  size: Schema.Number,
+  contentType: Schema.String,
+  pinned: Schema.Boolean,
+  updatedAt: Schema.Number,
+});
+
+export type ProjectFile = typeof ProjectFile.Type;
+
+/** Project storage: the files and how much of the quota they use. */
+export const ProjectStorage = Schema.Struct({
+  files: Schema.Array(ProjectFile),
+  usedBytes: Schema.Number,
+  quotaBytes: Schema.Number,
+});
+
+export type ProjectStorage = typeof ProjectStorage.Type;
+
+/** Each project may store this much. */
+export const STORAGE_QUOTA_BYTES = 10_000_000_000;
+
+/** A pinned text file goes into the prompt only up to this size. */
+export const PINNED_TEXT_LIMIT = 100_000;
+
+/** The host agents use, from inside their workspace, to read and save project files. */
+export const CONTEXT_HOST = "context.farstep.internal";
+
+const TEXT_EXTENSIONS = new Set([
+  "md",
+  "markdown",
+  "txt",
+  "json",
+  "yaml",
+  "yml",
+  "toml",
+  "csv",
+  "tsv",
+  "xml",
+  "html",
+  "css",
+  "js",
+  "ts",
+  "tsx",
+  "jsx",
+  "py",
+  "rs",
+  "go",
+  "sh",
+  "sql",
+  "ini",
+  "env",
+]);
+
+/** Whether a file can go into a prompt as text. */
+export const isTextFile = (path: string, contentType: string) => {
+  const type = contentType.toLowerCase();
+
+  if (type.startsWith("text/") || /json|xml|yaml|toml|javascript|typescript/.test(type))
+    return true;
+
+  const extension = path.split(".").at(-1)?.toLowerCase() ?? "";
+
+  return path.includes(".") && TEXT_EXTENSIONS.has(extension);
+};
+
+/**
+ * A storage path is relative, has no empty, `.` or `..` part, and has no control
+ * characters. Returns the path without a leading or trailing slash, or null.
+ */
+export const normalizeFilePath = (raw: string): string | null => {
+  const path = raw.trim().replace(/^\/+|\/+$/g, "");
+
+  if (path === "" || path.length > 512) return null;
+
+  // oxlint-disable-next-line no-control-regex -- control characters are what this rejects
+  if (/[\u0000-\u001f\u007f\\]/.test(path)) return null;
+
+  const parts = path.split("/");
+
+  if (parts.some((part) => part === "" || part === "." || part === "..")) return null;
+
+  return path;
+};
+
+const MEMORY_PATH = /^[\w-]+(?:\/[\w.-]+)*\.md$/;
+
+/** A relative Markdown path such as `MEMORY.md` or `people/casey.md`, at most 120 characters. */
+export const isMemoryPath = (path: string) =>
+  path.length <= 120 && MEMORY_PATH.test(path) && !path.split("/").includes("..");

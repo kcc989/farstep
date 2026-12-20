@@ -1,0 +1,280 @@
+import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
+import * as Schema from "effect/Schema";
+import { Command } from "effect/ui";
+
+const TOKEN_KEY = "farstep.token";
+const API_KEY = "farstep.api";
+const ACCESS_ID_KEY = "farstep.accessId";
+const ACCESS_SECRET_KEY = "farstep.accessSecret";
+
+let served = "";
+let direct = "";
+
+const trimSlash = (url: string) => url.replace(/\/$/, "");
+
+/** The Api Worker's URL: a saved override, else the build's (desktop and mobile shells), else the one the web Worker serves. */
+export const apiUrl = () =>
+  trimSlash(globalThis.localStorage.getItem(API_KEY) ?? import.meta.env.VITE_API_URL ?? served);
+
+/**
+ * The Api Worker's own origin, for the MCP Apps sandbox. It must not be the web
+ * app's origin, so it stays direct when the browser reaches the Api through /api.
+ */
+export const sandboxUrl = () => (direct === "" ? apiUrl() : direct);
+
+const ServedConfig = Schema.Struct({
+  apiUrl: Schema.String,
+  sandboxUrl: Schema.optional(Schema.String),
+});
+
+/**
+ * Learn the Api Worker's URL from the web Worker when nothing else names it.
+ * The web Worker serves the Api on its own origin (/api), so a Cloudflare Access
+ * sign-in on the web app covers the Api too. A saved override that names the
+ * Api's direct URL is dropped: behind Access the browser cannot call it.
+ */
+export const loadServedUrl = Effect.gen(function* () {
+  if (import.meta.env.VITE_API_URL !== undefined) return;
+
+  const response = yield* Effect.tryPromise(() => fetch("/config.json"));
+  const body = yield* Effect.tryPromise(() => response.json());
+  const config = yield* Schema.decodeUnknownEffect(ServedConfig)(body);
+
+  served = new URL(config.apiUrl, globalThis.location.origin).href;
+  direct = trimSlash(config.sandboxUrl ?? "");
+
+  const saved = globalThis.localStorage.getItem(API_KEY);
+
+  if (saved !== null && direct !== "" && trimSlash(saved.trim()) === direct)
+    globalThis.localStorage.removeItem(API_KEY);
+}).pipe(Effect.ignore);
+
+/**
+ * Cloudflare Access service token headers. Apps outside the browser (desktop,
+ * mobile) send them so Access lets them reach the Api; empty when unset.
+ */
+export const accessHeaders = (): Record<string, string> => {
+  const id = globalThis.localStorage.getItem(ACCESS_ID_KEY) ?? "";
+  const secret = globalThis.localStorage.getItem(ACCESS_SECRET_KEY) ?? "";
+
+  return id === "" || secret === ""
+    ? {}
+    : { "cf-access-client-id": id, "cf-access-client-secret": secret };
+};
+
+export const accessClientId = () => globalThis.localStorage.getItem(ACCESS_ID_KEY) ?? "";
+
+/** Save or clear (both empty) this device's Access service token. */
+export const setAccessToken = (id: string, secret: string) => {
+  if (id.trim() === "") {
+    globalThis.localStorage.removeItem(ACCESS_ID_KEY);
+    globalThis.localStorage.removeItem(ACCESS_SECRET_KEY);
+
+    return;
+  }
+
+  globalThis.localStorage.setItem(ACCESS_ID_KEY, id.trim());
+
+  if (secret.trim() !== "") globalThis.localStorage.setItem(ACCESS_SECRET_KEY, secret.trim());
+};
+
+const RELOAD_KEY = "farstep.accessReload";
+
+/**
+ * Reload so Cloudflare Access can sign the browser in again. At most once a
+ * minute, so a sign-in that keeps failing never loops.
+ */
+const signInAgain = () => {
+  const last = Number(globalThis.sessionStorage.getItem(RELOAD_KEY) ?? "0");
+
+  if (Date.now() - last < 60_000) return;
+
+  globalThis.sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
+  globalThis.location.reload();
+};
+
+/**
+ * fetch for Api calls. When the Access sign-in has run out, Access answers an
+ * Api call on this origin with a redirect to its login page, which the browser
+ * would block as a cross-origin call. Not following it shows the expiry, and a
+ * reload takes the browser through the login and back.
+ */
+const fetchFollowingAccess = (input: RequestInfo | URL, init?: RequestInit) =>
+  globalThis.fetch(input, { ...init, redirect: "manual" }).then((response) => {
+    const sameOrigin = new URL(apiUrl() || "/", globalThis.location.href).origin;
+
+    if (response.type === "opaqueredirect" && sameOrigin === globalThis.location.origin)
+      signInAgain();
+
+    return response;
+  });
+
+// Object.assign keeps fetch's own members (Bun's types declare one) on the wrapper.
+export const accessAwareFetch: typeof globalThis.fetch = Object.assign(
+  fetchFollowingAccess,
+  globalThis.fetch,
+);
+
+/** Headers for every Api request: the owner token, plus Access headers when set. */
+export const apiHeaders = (bearer: string = token() ?? "") => ({
+  authorization: `Bearer ${bearer}`,
+  ...accessHeaders(),
+});
+
+export const setApiUrl = (url: string) => globalThis.localStorage.setItem(API_KEY, url.trim());
+
+export const token = () => globalThis.localStorage.getItem(TOKEN_KEY);
+
+export const setToken = (value: string) => globalThis.localStorage.setItem(TOKEN_KEY, value.trim());
+
+export const clearToken = () => globalThis.localStorage.removeItem(TOKEN_KEY);
+
+export const SessionState = Schema.Literals(["ready", "unclaimed", "needs-token", "offline"]);
+
+export type SessionState = typeof SessionState.Type;
+
+const newToken = () => Hex.encode(crypto.getRandomValues(new Uint8Array(32)));
+
+const post = (path: string, bearer: string, claimCode = "") => {
+  const headers: Record<string, string> = apiHeaders(bearer);
+
+  if (claimCode !== "") headers["x-claim-code"] = claimCode;
+
+  return Effect.tryPromise(() =>
+    accessAwareFetch(`${apiUrl()}${path}`, { method: "POST", headers }),
+  );
+};
+
+/**
+ * The claim code from a claim link (`/#claim=<code>`), which `bun run setup`
+ * prints for a new deployment. Read once, then taken off the address bar.
+ */
+const claimCodeFromLink = () => {
+  const match = /(?:^#|&)claim=([^&]+)/.exec(globalThis.location.hash);
+
+  if (match === null) return "";
+
+  globalThis.history.replaceState(
+    null,
+    "",
+    globalThis.location.pathname + globalThis.location.search,
+  );
+
+  return decodeURIComponent(match[1] ?? "");
+};
+
+/** Claim a new deployment with a fresh token. True when this device is now the owner. */
+const claimWith = (claimCode: string) =>
+  Effect.gen(function* () {
+    const fresh = newToken();
+    const result = yield* post("/claim", fresh, claimCode);
+
+    if (result.ok) setToken(fresh);
+
+    return result.ok;
+  });
+
+/**
+ * Where this device stands. With no token on a fresh deployment, it claims the
+ * deployment with a new token. A claimed deployment needs the owner's token.
+ */
+export const resolveSession = Effect.gen(function* () {
+  yield* loadServedUrl;
+
+  const linkCode = claimCodeFromLink();
+
+  const current = token();
+
+  if (current !== null) {
+    const check = yield* post("/claim", current);
+
+    if (check.ok) return "ready" as const;
+
+    return "needs-token" as const;
+  }
+
+  const claimed = yield* Effect.tryPromise(() =>
+    accessAwareFetch(`${apiUrl()}/claimed`, { headers: accessHeaders() }),
+  ).pipe(
+    Effect.flatMap((response) => Effect.tryPromise(() => response.json())),
+    Effect.flatMap(
+      Schema.decodeUnknownEffect(
+        Schema.Struct({ claimed: Schema.Boolean, needsCode: Schema.optional(Schema.Boolean) }),
+      ),
+    ),
+  );
+
+  if (claimed.claimed) return "needs-token" as const;
+
+  // A deployment that wants a claim code and has none from a link asks for it.
+  if (claimed.needsCode === true && linkCode === "") return "unclaimed" as const;
+
+  if (yield* claimWith(linkCode)) return "ready" as const;
+
+  return claimed.needsCode === true ? ("unclaimed" as const) : ("needs-token" as const);
+}).pipe(Effect.orElseSucceed(() => "offline" as const));
+
+/** Claim a new deployment with the claim code that setup printed. */
+export const useClaimCode = (code: string) =>
+  claimWith(code.trim()).pipe(Effect.orElseSucceed(() => false));
+
+/** Use a token from another device. True when the deployment accepts it. */
+export const useToken = (value: string) =>
+  post("/claim", value.trim()).pipe(
+    Effect.map((response) => {
+      if (response.ok) setToken(value);
+
+      return response.ok;
+    }),
+    Effect.orElseSucceed(() => false),
+  );
+
+/** Find where this device stands; claims a fresh deployment. */
+export class CheckSession extends Command.Service<CheckSession>()("farstep/CheckSession", {
+  success: SessionState,
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => resolveSession));
+}
+
+/** Sign this device in with the owner token from another device. */
+export class UseToken extends Command.Service<UseToken>()("farstep/UseToken", {
+  args: { token: Schema.String, claimCode: Schema.Boolean },
+  success: Schema.Boolean,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ token: value, claimCode }) =>
+      claimCode ? useClaimCode(value) : useToken(value),
+    ),
+  );
+}
+
+/** Forget the token on this device and start over. */
+export const SignOut = Command.make("farstep/SignOut", {}, () =>
+  Effect.sync(() => {
+    clearToken();
+    globalThis.location.assign("/");
+  }),
+);
+
+/** Point this device at another server, then reload. */
+/** Save this device's Access service token, then reload so every client uses it. */
+export const SaveAccessToken = Command.make(
+  "farstep/SaveAccessToken",
+  { args: { id: Schema.String, secret: Schema.String } },
+  ({ id, secret }) =>
+    Effect.sync(() => {
+      setAccessToken(id, secret);
+      globalThis.location.reload();
+    }),
+);
+
+export const SaveApiUrl = Command.make(
+  "farstep/SaveApiUrl",
+  { args: { url: Schema.String } },
+  ({ url }) =>
+    Effect.sync(() => {
+      setApiUrl(url);
+      globalThis.location.reload();
+    }),
+);

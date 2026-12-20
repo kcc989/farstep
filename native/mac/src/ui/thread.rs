@@ -1,0 +1,686 @@
+//! One worker thread (`ThreadPage.ts` for a worker): its transcript as blocks, the reply
+//! composer, and the rail with the pull request card and the thread's facts.
+
+use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
+
+use super::parts::button;
+use super::parts::{composer, elevate, icon, icon_button, label, link, user_message};
+use super::prose::prose;
+use crate::app::answer_approval;
+use crate::app::open_share;
+use crate::app::{
+    Route, State, ago, delete_thread, entry_id, fork, model_name, provider_name, rename_thread, rewind, star_thread,
+};
+use crate::generated::color::{Rgba, Shadow};
+use crate::generated::contract::EntryApprovalDoneDecision;
+use crate::generated::contract::{
+    Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadState, ThreadSummary,
+};
+use crate::generated::icons;
+use crate::generated::tokens::{self, Palette};
+use crate::theme::{mono, sans};
+
+/// The transcript as the web app groups it (`blocksOf`).
+enum Block<'a> {
+    User(&'a str, &'a [Attachment]),
+    Agent(&'a str),
+    /// Tool calls and thoughts in a row, collapsed into one summary line.
+    Steps {
+        calls: usize,
+        from: f64,
+        to: f64,
+    },
+    Message {
+        incoming: bool,
+        thread_id: &'a str,
+        title: &'a str,
+        text: &'a str,
+    },
+    Artifact {
+        title: &'a str,
+        version: f64,
+    },
+    Notice(&'a str),
+    /// An agent asked to run a tool, and the answer when there is one.
+    Approval {
+        approval_id: &'a str,
+        tool: &'a str,
+        input: &'a str,
+        done: Option<EntryApprovalDoneDecision>,
+    },
+}
+
+/// Each block with the id of the entry that starts it, which keys it in the view.
+fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
+    let mut blocks: Vec<(&str, Block<'_>)> = Vec::new();
+    let decided: std::collections::HashMap<&str, EntryApprovalDoneDecision> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::ApprovalDone { approval_id, decision, .. } => Some((approval_id.as_str(), *decision)),
+            _ => None,
+        })
+        .collect();
+    for entry in entries {
+        let id = entry_id(entry);
+        match entry {
+            Entry::User { text, attachments, .. } => {
+                blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]))))
+            }
+            Entry::Assistant { text, .. } => blocks.push((id, Block::Agent(text))),
+            Entry::Thinking { at, .. } | Entry::ToolCall { at, .. } => {
+                let call = usize::from(matches!(entry, Entry::ToolCall { .. }));
+                match blocks.last_mut() {
+                    Some((_, Block::Steps { calls, to, .. })) => {
+                        *calls += call;
+                        *to = at.0;
+                    }
+                    _ => blocks.push((id, Block::Steps { calls: call, from: at.0, to: at.0 })),
+                }
+            }
+            Entry::ToolResult { at, .. } => {
+                if let Some((_, Block::Steps { to, .. })) = blocks.last_mut() {
+                    *to = at.0;
+                }
+            }
+            Entry::Message { direction, thread_id, title, text, .. } => blocks.push((
+                id,
+                Block::Message { incoming: *direction == EntryMessageDirection::In, thread_id, title, text },
+            )),
+            Entry::Artifact { title, version, .. } => blocks.push((id, Block::Artifact { title, version: version.0 })),
+            Entry::Notice { text, .. } => blocks.push((id, Block::Notice(text))),
+            Entry::Approval { approval_id, tool, input, .. } => blocks.push((
+                id,
+                Block::Approval { approval_id, tool, input, done: decided.get(approval_id.as_str()).copied() },
+            )),
+            _ => {}
+        }
+    }
+    blocks
+}
+
+/// The web app's `duration`: "42s", "3m 12s", "1h 5m".
+fn duration(ms: f64) -> String {
+    let seconds = (ms / 1000.0).round().max(0.0);
+    if seconds < 60.0 {
+        return format!("{seconds}s");
+    }
+    let minutes = (seconds / 60.0).floor();
+    if minutes < 60.0 {
+        return format!("{minutes}m {}s", seconds % 60.0);
+    }
+    format!("{}h {}m", (minutes / 60.0).floor(), minutes % 60.0)
+}
+
+fn state_label(state: ThreadState) -> &'static str {
+    match state {
+        ThreadState::WaitingOnYou => "Waiting on you",
+        ThreadState::ReadyForReview => "Ready for review",
+        ThreadState::Working => "Working",
+        ThreadState::Landing => "Landing",
+        ThreadState::Idle => "Idle",
+        ThreadState::Resolved => "Resolved",
+    }
+}
+
+pub fn view(s: &State, p: &Palette) -> El {
+    let project = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
+    let Some(thread) = &s.data.thread else {
+        return col().w_full().h_full();
+    };
+    col()
+        .w_full()
+        .h_full()
+        .child(header(s, p, project, &thread.project_id, thread))
+        .child(row().grow(1.0).min_h(0.0).child(main(s, p)).child(rail(s, p, project, thread)))
+}
+
+/// `.thread-head`: crumb, title, state pill and Resolve.
+fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &ThreadSummary) -> El {
+    let glyph = match thread.state {
+        ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(999.0).fill(p.signal.c()),
+        ThreadState::ReadyForReview => icon(&icons::READY_W22, 12.0, p.ink2.c()),
+        _ => icon(&icons::CLOCK_W22, 12.0, p.ink2.c()),
+    };
+    let pill_ink = if thread.state == ThreadState::WaitingOnYou { p.signal.c() } else { p.ink2.c() };
+    let pill = row()
+        .h(24.0)
+        .px(9.0)
+        .gap(6.0)
+        .items_center()
+        .radius(tokens::RADIUS_PILL)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(glyph)
+        .child(label(state_label(thread.state), sans(12.0, 18.0, 500.0), pill_ink));
+    let mut head = row()
+        .h(56.0)
+        .pl(24.0)
+        .pr(16.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .child(link(label(project, sans(13.0, 19.5, 400.0), p.ink3.c()), Route::Project(project_id.to_owned())))
+        .child(el().w(10.0))
+        .child(icon(&icons::FORWARD_W2, 12.0, p.ink3.c()))
+        .child(el().w(10.0))
+        .child(match &s.renaming {
+            // `.thread-rename-input`.
+            Some(edit) => row()
+                .min_w(240.0)
+                .h(32.0)
+                .px(10.0)
+                .items_center()
+                .radius(8.0)
+                .fill(p.sunken.c())
+                .border(1.0, p.line.c())
+                .child(
+                    text_input(edit, sans(15.0, 21.0, 600.0))
+                        .key("thread-rename")
+                        .label("Thread title")
+                        .color(p.ink.c())
+                        .on_edit(|s: &mut State| s.renaming.get_or_insert_with(rune::TextEdit::default))
+                        .on_submit(|s: &mut State, _| rename_thread(s))
+                        .grow(1.0),
+                ),
+            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c()),
+        })
+        .child(el().w(10.0))
+        .child(pill)
+        .child(el().grow(1.0));
+    if thread.state != ThreadState::Resolved {
+        head = head.child(row().h(32.0).px(12.0).items_center().radius(tokens::RADIUS_CONTROL).child(label(
+            "Resolve",
+            sans(13.0, 16.0, 500.0),
+            p.ink2.c(),
+        )));
+    }
+    head.child(el().w(10.0))
+        .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
+        .child(el().w(10.0))
+        .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share))
+        .child(el().w(10.0))
+        .child(icon_button(p, &icons::MORE).key("thread-menu").on_press(thread_menu))
+}
+
+/// `.thread-menu`: Star or Unstar, Rename, and Delete, which asks again before it deletes.
+fn thread_menu(s: &mut State, tx: &mut Tx) {
+    let starred = s.data.thread.as_ref().and_then(|thread| thread.starred).unwrap_or(false);
+    let menu = PopupMenu::new().items([
+        PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
+        PopupItem::new("rename", "Rename"),
+        PopupItem::new("delete", "Delete"),
+    ]);
+    tx.popup_menu(menu, "thread-menu", move |s: &mut State, picked, tx| match picked {
+        Some("star") => star_thread(s, !starred),
+        Some("rename") => {
+            let title = s.data.thread.as_ref().map(|thread| thread.title.clone()).unwrap_or_default();
+            s.renaming = Some(rune::TextEdit::new(title));
+        }
+        Some("delete") => {
+            let confirm = PopupMenu::new().items([
+                PopupItem::new("warn", "Delete this thread and its transcript? This cannot be undone.").enabled(false),
+                PopupItem::new("confirm", "Delete thread"),
+            ]);
+            tx.popup_menu(confirm, "thread-menu", |s: &mut State, picked, _| {
+                if picked == Some("confirm") {
+                    delete_thread(s);
+                }
+            });
+        }
+        _ => {}
+    });
+}
+
+/// `.turn-tools`: a tool under a message, shown while the message is hovered (or, for a
+/// pressed Rewind, until it is confirmed).
+fn turn_tool(p: &Palette, glyph: &'static rune::Icon, text: &str, shown: bool) -> El {
+    let rest = if shown { 1.0 } else { 0.0 };
+    let ink = if shown { p.danger.c() } else { p.ink3.c() };
+    row()
+        .mt(4.0)
+        .h(26.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .hover_fill(p.sunken.c())
+        .group_opacity(rest, 1.0)
+        .child(icon(glyph, 14.0, ink).group_opacity(rest, 1.0))
+        .child(label(text, sans(12.5, 16.0, 500.0), ink).group_opacity(rest, 1.0))
+}
+
+/// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
+fn main(s: &State, p: &Palette) -> El {
+    let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
+    let transcript = blocks_of(&s.data.entries).into_iter().map(|(id, block)| {
+        let view = match block {
+            Block::User(text, attachments) => {
+                let confirming = s.confirm_rewind.as_deref() == Some(id);
+                col().w_full().items_end().hover_group().child(user_message(s, p, text, attachments)).child(
+                    turn_tool(
+                        p,
+                        &icons::REWIND,
+                        if confirming { "Remove this and later messages" } else { "Rewind" },
+                        confirming,
+                    )
+                    .key(format!("rewind-{id}"))
+                    .on_press({
+                        let id = id.to_owned();
+                        move |s: &mut State| {
+                            if s.confirm_rewind.as_deref() == Some(id.as_str()) {
+                                rewind(s, id.clone());
+                            } else {
+                                s.confirm_rewind = Some(id.clone());
+                            }
+                        }
+                    }),
+                )
+            }
+            Block::Agent(text) => col().w_full().hover_group().child(prose(text, p)).child(
+                turn_tool(p, &icons::FORK, "Fork from here", false).key(format!("fork-{id}")).on_press({
+                    let id = id.to_owned();
+                    move |s: &mut State| fork(s, Some(id.clone()))
+                }),
+            ),
+            Block::Steps { calls, from, to } => {
+                let count = match calls {
+                    0 => "Thinking".to_owned(),
+                    1 => "1 step".to_owned(),
+                    n => format!("{n} steps"),
+                };
+                row()
+                    .h(28.0)
+                    .gap(6.0)
+                    .items_center()
+                    .child(label(
+                        format!("Worked for {} · {count}", duration(to - from)),
+                        sans(13.0, 19.5, 400.0),
+                        p.ink3.c(),
+                    ))
+                    .child(icon(&icons::FORWARD_W24, 12.0, p.ink3.c()))
+            }
+            Block::Message { incoming, thread_id, title, text } => {
+                let meta = sans(12.5, 18.75, 400.0);
+                let routed = el().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(label(
+                    title_of(thread_id).unwrap_or(title),
+                    sans(12.5, 18.75, 500.0),
+                    p.ink.c(),
+                ));
+                col()
+                    .w_full()
+                    .py(14.0)
+                    .px(18.0)
+                    .gap(6.0)
+                    .radius(tokens::RADIUS_CARD)
+                    .fill(p.sunken.c())
+                    .border(1.0, p.line.c())
+                    .child(
+                        row()
+                            .gap(6.0)
+                            .items_center()
+                            .child(icon(
+                                if incoming { &icons::BACK_W2 } else { &icons::ARROW_RIGHT_W2 },
+                                14.0,
+                                p.ink3.c(),
+                            ))
+                            .child(label(if incoming { "From" } else { "To" }, meta, p.ink3.c()))
+                            .child(link(
+                                routed,
+                                Route::Thread(
+                                    s.route.project_id().unwrap_or_default().to_owned(),
+                                    thread_id.to_owned(),
+                                ),
+                            )),
+                    )
+                    .child(prose(text, p))
+            }
+            Block::Artifact { title, version } => {
+                let sub = if version == 1.0 { "Artifact".to_owned() } else { format!("Artifact · version {version}") };
+                elevate(
+                    row()
+                        .w_full()
+                        .max_w(460.0)
+                        .pt(10.0)
+                        .pr(14.0)
+                        .pb(10.0)
+                        .pl(10.0)
+                        .gap(12.0)
+                        .items_center()
+                        .radius(tokens::RADIUS_CARD)
+                        .fill(p.raised.c()),
+                    p.group,
+                )
+                .child(
+                    el().size(40.0, 40.0)
+                        .center()
+                        .radius(tokens::RADIUS_CONTROL)
+                        .fill(p.sunken.c())
+                        .border(1.0, p.line.c())
+                        .child(icon(&icons::ARTIFACT, 18.0, p.ink2.c())),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
+                        .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c())),
+                )
+                .child(label("Open", sans(12.5, 18.75, 400.0), p.ink3.c()))
+            }
+            Block::Notice(text) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
+            Block::Approval { approval_id, tool, input, done } => {
+                let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
+                approval_card(s, p, approval_id, tool, input, done)
+            }
+        };
+        view.key(id.to_owned())
+    });
+
+    let scroll = col().key("thread-scroll").w_full().h_full().scroll(ScrollSpec { stick_bottom: true }).child(
+        col()
+            .key(if s.data.entries.is_empty() { "transcript-empty" } else { "transcript" })
+            .w_full()
+            .pt(36.0)
+            .px(40.0)
+            .pb(190.0)
+            .gap(24.0)
+            .children(waiting_banner(s, p))
+            .children(transcript),
+    );
+    let dock = col()
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .pt(40.0)
+        .px(40.0)
+        .pb(20.0)
+        .linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (0.4, p.sheet.c()), (1.0, p.sheet.c())])
+        .child(composer(s, p, "Reply to this thread", "Enter to send · / for commands · @ for resources", 23.0, true));
+    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
+}
+
+/// `.banner`: why the thread waits on you, with Sign in again when a credential expired.
+fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
+    let thread = s.data.thread.as_ref().filter(|thread| thread.state == ThreadState::WaitingOnYou)?;
+    let reason = thread.waiting_reason.clone()?;
+    let mut banner = row()
+        .w_full()
+        .py(10.0)
+        .px(14.0)
+        .gap(10.0)
+        .items_center()
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(el().size(7.0, 7.0).radius(999.0).fill(p.signal.c()))
+        .child(label(reason, sans(13.5, 20.25, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0));
+    if let Some(url) = thread.reauth_url.clone() {
+        banner = banner.child(button(p, "Sign in again", false, 32.0).key("banner-sign-in").on_press(
+            move |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url_redacted(&url);
+            },
+        ));
+    }
+    Some(banner.key("waiting-banner"))
+}
+
+/// What a tool call's input shows: a command as is, other JSON pretty, at most 600 characters.
+fn input_preview(input: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(input) {
+        Ok(serde_json::Value::Object(map)) if map.len() == 1 && map.get("command").is_some_and(|c| c.is_string()) => {
+            map["command"].as_str().unwrap_or_default().to_owned()
+        }
+        Ok(value) => serde_json::to_string_pretty(&value).unwrap_or_default().chars().take(600).collect(),
+        Err(_) => input.chars().take(600).collect(),
+    }
+}
+
+/// `ApprovalCard`: allow a tool call once, for the chat, or deny it.
+fn approval_card(
+    s: &State,
+    p: &Palette,
+    approval_id: &str,
+    tool: &str,
+    input: &str,
+    done: Option<EntryApprovalDoneDecision>,
+) -> El {
+    let name = TOOL_LABELS.iter().find(|(key, _)| *key == tool).map_or(tool, |(_, text)| text);
+    let lock = icon(&icons::LOCK, 15.0, if done.is_some() { p.ink3.c() } else { p.ink.c() });
+    let Some(decision) = done else {
+        let head = row().gap(10.0).items_center().child(lock).child(label(
+            format!("Allow: {name}?"),
+            sans(14.0, 21.0, 600.0),
+            p.ink.c(),
+        ));
+        let preview = label(input_preview(input), mono(12.5, 18.75, 400.0), p.ink.c())
+            .wrap()
+            .w_full()
+            .max_h(180.0)
+            .py(10.0)
+            .px(12.0)
+            .radius(tokens::RADIUS_CONTROL)
+            .fill(p.sunken.c());
+        let answer = |decision: EntryApprovalDoneDecision| {
+            let id = approval_id.to_owned();
+            move |s: &mut State| answer_approval(s, &id, decision)
+        };
+        let mut buttons = row().w_full().pt(4.0).gap(8.0).items_center().child(el().grow(1.0));
+        if let Some(error) = s.approval_error.as_ref().filter(|(id, _)| id == approval_id) {
+            buttons = buttons.child(label(&error.1, sans(13.0, 19.5, 400.0), p.danger.c()));
+        }
+        buttons = buttons
+            .child(
+                row()
+                    .h(32.0)
+                    .px(12.0)
+                    .center()
+                    .radius(tokens::RADIUS_CONTROL)
+                    .hover_fill(p.sunken.c())
+                    .child(label("Deny", sans(13.0, 16.0, 500.0), p.ink2.c()))
+                    .key(format!("deny-{approval_id}"))
+                    .on_press(answer(EntryApprovalDoneDecision::Deny)),
+            )
+            .child(
+                button(p, "Allow in this chat", false, 36.0)
+                    .key(format!("always-{approval_id}"))
+                    .on_press(answer(EntryApprovalDoneDecision::Always)),
+            )
+            .child(
+                button(p, "Allow once", true, 36.0)
+                    .key(format!("once-{approval_id}"))
+                    .on_press(answer(EntryApprovalDoneDecision::Once)),
+            );
+        return elevate(
+            col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()),
+            p.card,
+        )
+        .child(head)
+        .child(preview)
+        .child(buttons);
+    };
+    let text = match decision {
+        EntryApprovalDoneDecision::Once => "allowed once",
+        EntryApprovalDoneDecision::Always => "allowed in this chat",
+        EntryApprovalDoneDecision::Deny => "denied",
+    };
+    row()
+        .w_full()
+        .max_w(640.0)
+        .py(10.0)
+        .px(14.0)
+        .gap(10.0)
+        .items_center()
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(lock)
+        .child(label(format!("{name}: {text}"), sans(14.0, 21.0, 500.0), p.ink3.c()))
+}
+
+/// `TOOL_KEYS`, for the approval card's question.
+const TOOL_LABELS: [(&str, &str); 7] = [
+    ("bash", "Run shell commands"),
+    ("edit", "Edit and write files"),
+    ("read", "Read files"),
+    ("web_search", "Search the web"),
+    ("web_fetch", "Fetch web pages"),
+    ("github", "Read GitHub (issues, pull requests, code)"),
+    ("github_write", "Change GitHub (push, pull requests, comments, reviews)"),
+];
+
+fn check_note(check: &PullRequestCheck) -> String {
+    match check.state {
+        PullRequestCheckState::Pending => "Running".into(),
+        PullRequestCheckState::Failure => "Failed".into(),
+        _ => match check.seconds.map(|n| n.0) {
+            None => String::new(),
+            Some(seconds) if seconds < 60.0 => format!("{seconds}s"),
+            Some(seconds) => format!("{}m", (seconds / 60.0).round()),
+        },
+    }
+}
+
+/// `.switch-knob`'s `0 1px 2px rgb(0 0 0 / 0.2)`.
+const KNOB: &[Shadow] =
+    &[Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, color: Rgba::hex(0x000000, 0.2), inset: false }];
+
+/// `.pr-autofix`: whether the thread fixes failing CI and review comments by itself.
+fn auto_fix_row(p: &Palette, on: bool) -> El {
+    let knob =
+        elevate(el().size(16.0, 16.0).radius(999.0).fill(p.sheet.c()), KNOB).absolute(if on { 17.0 } else { 3.0 }, 3.0);
+    let track = if on { p.ink.c() } else { p.track.c() };
+    let hint = if on { "Fixes CI and review comments" } else { "Off" };
+    row()
+        .pt(10.0)
+        .gap(12.0)
+        .items_center()
+        .justify_between()
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+        .border_layout()
+        .child(col().gap(2.0).child(label("Auto-fix", sans(13.0, 19.5, 600.0), p.ink.c())).child(label(
+            hint,
+            sans(12.0, 18.0, 400.0),
+            p.ink3.c(),
+        )))
+        .child(el().size(36.0, 22.0).radius(999.0).fill(track).child(knob))
+}
+
+/// `.pr-card`: the pull request, its checks and the two actions.
+fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
+    let small = sans(13.0, 19.5, 400.0);
+    let number = url.rsplit('/').next().unwrap_or("");
+    let status = match thread.state {
+        ThreadState::Landing => "Merging",
+        ThreadState::Resolved => "Merged",
+        _ => "Open",
+    };
+    let base = s
+        .data
+        .project
+        .as_ref()
+        .and_then(|project| project.repositories.first())
+        .map(|repo| repo.default_branch.clone())
+        .unwrap_or_else(|| "main".into());
+    let mut card = col()
+        .padding(16.0)
+        .gap(10.0)
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.raised.c())
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(icon(&icons::PULL_REQUEST_W2, 14.0, p.ink3.c()))
+                .child(label(format!("Pull request #{number}"), small, p.ink3.c()))
+                .child(el().grow(1.0))
+                .child(label(status, small, p.ink3.c())),
+        )
+        .child(label(&thread.title, sans(14.5, 19.575, 600.0), p.ink.c()))
+        .child(
+            label(
+                format!("{} → {base}", thread.branch.as_deref().unwrap_or("branch")),
+                mono(12.0, 16.0, 400.0),
+                p.ink3.c(),
+            )
+            .truncate(),
+        );
+    if !s.data.checks.is_empty() {
+        card = card.child(col().mt(2.0).gap(6.0).children(s.data.checks.iter().map(|check| {
+            let (glyph, color) = match check.state {
+                PullRequestCheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
+                PullRequestCheckState::Failure => (&icons::CLOSE_W2, p.danger.c()),
+                PullRequestCheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
+                _ => (&icons::FORWARD_W2, p.ink2.c()),
+            };
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(icon(glyph, 13.0, color))
+                .child(label(&check.name, small, p.ink.c()).grow(1.0).truncate())
+                .child(label(check_note(check), sans(12.0, 18.0, 400.0), p.ink3.c()))
+        })));
+    }
+    card = card.child(auto_fix_row(p, thread.auto_fix == Some(true)));
+    let button = |text: &str, primary: bool| {
+        // `flex: 1` from a zero basis: equal widths unless a label needs more.
+        let base = row().grow(1.0).flex_basis(0.0).px(14.0).h(36.0).center().radius(tokens::RADIUS_BUTTON);
+        let text_ink = if primary { p.on_ink.c() } else { p.ink.c() };
+        let body = if primary { base.fill(p.ink.c()) } else { elevate(base.fill(p.raised.c()), p.control) };
+        body.child(label(text, sans(13.0, 16.0, 500.0), text_ink))
+    };
+    let mut actions = row().pt(4.0).gap(8.0);
+    if thread.state == ThreadState::ReadyForReview {
+        actions = actions.child(button("Merge", true));
+    }
+    card = card.child(actions.child(button("View on GitHub", false)));
+    elevate(card, p.e1)
+}
+
+/// `.rail` for a worker: the pull request, then who started the thread and where it runs.
+fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
+    let fact = |key: &str, value: String| {
+        row()
+            .py(8.0)
+            .gap(12.0)
+            .justify_between()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+            .border_layout()
+            .child(label(key, sans(13.0, 19.5, 400.0), p.ink3.c()))
+            .child(label(value, sans(13.0, 19.5, 400.0), p.ink.c()).shrink().truncate())
+    };
+    let model =
+        thread.model.as_ref().map(|choice| model_name(&choice.model)).unwrap_or_else(|| "Project default".into());
+    let credential = thread
+        .model
+        .as_ref()
+        .and_then(|choice| s.data.credentials.iter().find(|credential| credential.id == choice.credential_id))
+        .map(|credential| provider_name(credential.provider).to_owned())
+        .unwrap_or_else(|| "Project default".into());
+    let facts = col()
+        .child(el().mb(6.0).child(label("Thread", sans(12.5, 18.75, 500.0), p.ink3.c())))
+        .child(fact("Started by", project.to_owned()))
+        .child(fact("Model", model))
+        .child(fact("Credential", credential))
+        .child(fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into())))
+        .child(fact(
+            "Container",
+            if thread.state == ThreadState::Working { "Running".into() } else { "Asleep, resumes on reply".into() },
+        ))
+        .child(fact(
+            "Report",
+            match thread.report {
+                None => "Not sent yet".into(),
+                Some(_) => format!("Sent {} ago", ago(thread.updated_at.0, s.now)),
+            },
+        ));
+    let mut panel = col()
+        .w(tokens::RAIL_WIDTH)
+        .h_full()
+        .pt(20.0)
+        .pl(21.0)
+        .pr(20.0)
+        .gap(22.0)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c());
+    if let Some(url) = &thread.pr_url {
+        panel = panel.child(pr_card(s, p, thread, url));
+    }
+    panel.child(facts)
+}
