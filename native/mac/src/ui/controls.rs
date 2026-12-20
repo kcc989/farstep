@@ -31,7 +31,7 @@ const MODES: [(PermissionMode, &str); 4] = [
 const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
 
 /// `TOOL_KEYS`.
-const TOOL_KEYS: [(&str, &str); 7] = [
+const TOOL_KEYS: [(&str, &str); 9] = [
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
     ("read", "Read files"),
@@ -39,6 +39,8 @@ const TOOL_KEYS: [(&str, &str); 7] = [
     ("web_fetch", "Fetch web pages"),
     ("github", "Read GitHub (issues, pull requests, code)"),
     ("github_write", "Change GitHub (push, pull requests, comments, reviews)"),
+    ("linear", "Read Linear (issues, projects, comments)"),
+    ("linear_write", "Change Linear (create and update issues, comment)"),
 ];
 
 const EFFORT_HINT: &str = "How long the model thinks before it answers. More effort is slower and uses more tokens.";

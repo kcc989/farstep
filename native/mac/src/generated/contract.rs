@@ -1331,6 +1331,49 @@ pub struct StartGitHubAppPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinearWorkspace {
+    #[serde(rename = "organizationId")]
+    pub organization_id: String,
+    pub name: String,
+    #[serde(rename = "urlKey")]
+    pub url_key: String,
+    #[serde(rename = "appUserId")]
+    pub app_user_id: String,
+    #[serde(rename = "appUserName")]
+    pub app_user_name: String,
+    pub scopes: Vec<String>,
+    #[serde(rename = "connectedAt")]
+    pub connected_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LinearStatus {
+    #[serde(rename = "clientId", default)]
+    pub client_id: Option<String>,
+    pub webhooks: bool,
+    #[serde(default)]
+    pub workspace: Option<LinearWorkspace>,
+    #[serde(rename = "projectId", default)]
+    pub project_id: Option<String>,
+    #[serde(rename = "lastEventAt", default)]
+    pub last_event_at: Option<Num>,
+    #[serde(rename = "callbackUrl")]
+    pub callback_url: String,
+    #[serde(rename = "webhookUrl")]
+    pub webhook_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveLinearAppPayload {
+    #[serde(rename = "clientId")]
+    pub client_id: String,
+    #[serde(rename = "clientSecret")]
+    pub client_secret: String,
+    #[serde(rename = "webhookSecret")]
+    pub webhook_secret: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum McpInputAnswerContent {
     V0(String),
@@ -2340,6 +2383,59 @@ pub struct ForgetGitHubApp;
 impl Rpc for ForgetGitHubApp {
     const TAG: &'static str = "ForgetGitHubApp";
     type Payload = ForgetGitHubAppPayload;
+    type Success = ();
+}
+
+pub type GetLinearPayload = EmptyPayload;
+
+/// The `GetLinear` RPC.
+pub struct GetLinear;
+
+impl Rpc for GetLinear {
+    const TAG: &'static str = "GetLinear";
+    type Payload = GetLinearPayload;
+    type Success = LinearStatus;
+}
+
+/// The `SaveLinearApp` RPC.
+pub struct SaveLinearApp;
+
+impl Rpc for SaveLinearApp {
+    const TAG: &'static str = "SaveLinearApp";
+    type Payload = SaveLinearAppPayload;
+    type Success = LinearStatus;
+}
+
+pub type StartLinearSignInPayload = EmptyPayload;
+
+/// The `StartLinearSignIn` RPC.
+pub struct StartLinearSignIn;
+
+impl Rpc for StartLinearSignIn {
+    const TAG: &'static str = "StartLinearSignIn";
+    type Payload = StartLinearSignInPayload;
+    type Success = StartMcpSignInSuccess;
+}
+
+pub type SetLinearProjectPayload = ListMemoryPayload;
+
+/// The `SetLinearProject` RPC.
+pub struct SetLinearProject;
+
+impl Rpc for SetLinearProject {
+    const TAG: &'static str = "SetLinearProject";
+    type Payload = SetLinearProjectPayload;
+    type Success = LinearStatus;
+}
+
+pub type ForgetLinearPayload = EmptyPayload;
+
+/// The `ForgetLinear` RPC.
+pub struct ForgetLinear;
+
+impl Rpc for ForgetLinear {
+    const TAG: &'static str = "ForgetLinear";
+    type Payload = ForgetLinearPayload;
     type Success = ();
 }
 

@@ -10,10 +10,16 @@ import * as Effect from "effect/Effect";
 /**
  * Api paths that must stay reachable without an Access sign-in: the MCP OAuth
  * callback (the provider's redirect), MCP event deliveries (servers post them),
- * the GitHub App's manifest redirects and webhooks, and the MCP Apps sandbox page (an iframe on the Api's own origin). Each
+ * the GitHub App's manifest redirects and webhooks, Linear's OAuth redirect and webhooks, and the MCP Apps sandbox page (an iframe on the Api's own origin). Each
  * checks its own secret, or serves only static HTML.
  */
-const PUBLIC_API_PATHS = ["/mcp/callback", "/mcp/events/*", MCP_SANDBOX_PATH, "/github/*"];
+const PUBLIC_API_PATHS = [
+  "/mcp/callback",
+  "/mcp/events/*",
+  MCP_SANDBOX_PATH,
+  "/github/*",
+  "/linear/*",
+];
 
 export default Alchemy.Stack(
   STACK_NAME,

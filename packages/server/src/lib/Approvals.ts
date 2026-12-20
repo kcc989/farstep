@@ -1,6 +1,6 @@
 import {
   decide,
-  GITHUB_KEYS,
+  PROXY_KEYS,
   mcpToolKey,
   ruleFor,
   type EffectiveControls,
@@ -105,8 +105,8 @@ export const claudeArgs = (
   for (const [name, on] of Object.entries(controls.skill))
     if (!on && controls.skills) denied.add(`Skill(skill:${name})`);
 
-  // GitHub rules are the egress proxy's to enforce; no CLI tool has those names.
-  const rules = Object.entries(controls.rules).filter(([key]) => !GITHUB_KEYS.includes(key));
+  // GitHub and Linear rules are the proxies' to enforce; no CLI tool has those names.
+  const rules = Object.entries(controls.rules).filter(([key]) => !PROXY_KEYS.includes(key));
 
   for (const [key, rule] of rules) {
     if (rule !== "deny") continue;
