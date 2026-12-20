@@ -51,6 +51,21 @@ const CopyText = Command.make("farstep/CopyText", { args: { text: Schema.String 
   Effect.promise(() => globalThis.navigator.clipboard.writeText(text)).pipe(Effect.ignore),
 );
 
+/**
+ * A sign-in code as the provider's page gives it to copy: Claude's `code#state`, or Google's
+ * `4/…`. Only text of this shape is taken from the clipboard.
+ */
+const SIGN_IN_CODE = /^(?:[\w-]{16,}#[\w-]{16,}|4\/[\w-]{20,})$/;
+
+/** The sign-in code on the clipboard, or "": the browser may ask the owner, or refuse. */
+const ReadCopiedCode = Command.make("farstep/ReadCopiedCode", {}, () =>
+  Effect.tryPromise(() => globalThis.navigator.clipboard.readText()).pipe(
+    Effect.map((text) => text.trim()),
+    Effect.map((text) => (SIGN_IN_CODE.test(text) ? text : "")),
+    Effect.orElseSucceed(() => ""),
+  ),
+);
+
 /** How long a sent code may go unanswered before the sign-in gives up. The CLI answers in seconds. */
 const QUIET_LIMIT = "20 seconds";
 
@@ -73,6 +88,7 @@ const AuthFlowMessage = UiSchema.TaggedEnum({
   CheckStalled: {},
   ClickedOpen: { code: Schema.String },
   CameBack: {},
+  FoundCode: { value: Schema.String },
   ClickedToken: {},
   ClickedClose: {},
   ClickedRetry: {},
@@ -202,10 +218,31 @@ export const AuthFlow = Html.component({
         const auth = AsyncResult.getOrElse($.queries.auth, () => null);
         const session = auth?.codeSession ?? null;
 
-        if (auth === null || session === null || auth.done !== null || auth.failed !== null)
-          return $.model;
+        if (auth === null || auth.done !== null || auth.failed !== null) return $.model;
+
+        // Back from Claude or Google with the code copied: take it, with no paste.
+        if (auth.need !== null && auth.url !== null && !$.model.sent && $.model.answer === "")
+          return $.run(
+            ReadCopiedCode.make({}).pipe(
+              Command.map((value) => AuthFlowMessage.FoundCode({ value })),
+            ),
+          );
+
+        if (session === null) return $.model;
 
         return $.run(AnswerAuth.make({ sessionId: session, text: "poll" }).pipe(Command.asNoop));
+      },
+      FoundCode: ($, { value }) => {
+        const auth = AsyncResult.getOrElse($.queries.auth, () => null);
+        const need = auth?.need ?? null;
+
+        if (value === "" || need === null || $.model.sent || $.model.answer !== "") return $.model;
+
+        return $.evolve({ answer: value, sent: true }).run(
+          AnswerAuth.make({ sessionId: need.sessionId, text: value }).pipe(
+            Command.map((result) => AuthFlowMessage.SentAnswer({ ok: result.ok })),
+          ),
+        );
       },
       ClickedToken: ($) =>
         $.evolve({ token: true, answer: "", sent: false, opened: false, stalled: false }),

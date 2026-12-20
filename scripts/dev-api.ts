@@ -60,6 +60,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -72,6 +73,9 @@ let seq = 0;
 const id = (prefix: string) => `${prefix}_${(++seq).toString(36)}${now.toString(36).slice(-4)}`;
 
 /* ---------- Sample data ---------- */
+
+/** What sign-in pages sent with AuthInput: the open sign-in takes the next one. */
+const authInputs = Effect.runSync(Queue.unbounded<string>());
 
 const credentials: Array<Credential> = [
   {
@@ -1468,34 +1472,47 @@ const handlers = Api.toLayer({
       replaceSchedule({ ...task, runs: task.runs + 1, lastRunAt: Date.now() }),
     ),
   ListCredentials: () => Effect.succeed(credentials),
-  StartAuth: ({ provider, label, method, credentialId }) =>
-    Stream.make(
-      provider === "openrouter-key" || method === "token"
-        ? AuthStep.cases.NeedInput.make({
-            sessionId: AuthSessionId.make("auth_dev"),
-            prompt: "OpenRouter API key",
-            secret: true,
-          })
-        : AuthStep.cases.ShowCode.make({ url: "https://example.com/device", code: "WXYZ-1234" }),
-    ).pipe(
-      Stream.concat(
-        Stream.fromEffect(
-          Effect.as(
-            Effect.sleep("3 seconds"),
-            AuthStep.cases.Done.make({
-              credential: {
-                // A sign-in on a credential the owner has keeps its id.
-                id: credentialId ?? CredentialId.make(id("cred")),
-                provider,
-                label,
-                status: "active" as const,
-                expiresAt: null,
-                createdAt: Date.now(),
-              },
-            }),
-          ),
-        ),
-      ),
+  StartAuth: ({ provider, label, method, credentialId }) => {
+    // A sign-in on a credential the owner has keeps its id. As on the real server, the id
+    // also names the sign-in, so a sign-in cut off can start again on it.
+    const key = credentialId ?? CredentialId.make(id("cred"));
+
+    const done = AuthStep.cases.Done.make({
+      credential: {
+        id: key,
+        provider,
+        label,
+        status: "active" as const,
+        expiresAt: null,
+        createdAt: Date.now(),
+      },
+    });
+
+    const ask = AuthStep.cases.NeedInput.make({
+      sessionId: AuthSessionId.make(key),
+      prompt: provider === "openrouter-key" ? "OpenRouter API key" : "Paste the code",
+      secret: provider === "openrouter-key" || method === "token",
+    });
+
+    // Claude and Antigravity in the browser: a page to open, then the code it shows, as on the
+    // real server. ChatGPT: a device code, done after 3 seconds. The rest: one input.
+    const handedIn = provider === "openrouter-key" || method === "token";
+    const pasted = provider === "claude-subscription" || provider === "antigravity-subscription";
+
+    const first: ReadonlyArray<AuthStep> = handedIn
+      ? [ask]
+      : pasted
+        ? [AuthStep.cases.OpenUrl.make({ url: "https://example.com/sign-in" }), ask]
+        : [AuthStep.cases.ShowCode.make({ url: "https://example.com/device", code: "WXYZ-1234" })];
+
+    const last: Effect.Effect<AuthStep> =
+      handedIn || pasted
+        ? Effect.as(Queue.take(authInputs), done)
+        : Effect.as(Effect.sleep("3 seconds"), done);
+
+    const steps = Stream.fromIterable(first).pipe(Stream.concat(Stream.fromEffect(last)));
+
+    return Stream.unwrap(Effect.as(Queue.clear(authInputs), steps)).pipe(
       Stream.tap((step) =>
         Effect.sync(() => {
           if (!AuthStep.guards.Done(step)) return;
@@ -1506,9 +1523,10 @@ const handlers = Api.toLayer({
           else credentials.push(step.credential);
         }),
       ),
-    ),
+    );
+  },
   WarmSignIn: ({ credentialId }) => Effect.succeed(credentialId ?? CredentialId.make(id("cred"))),
-  AuthInput: () => Effect.void,
+  AuthInput: ({ text }) => Effect.asVoid(Queue.offer(authInputs, text)),
   DeleteCredential: ({ credentialId }) =>
     Effect.sync(() => {
       const index = credentials.findIndex((item) => item.id === credentialId);

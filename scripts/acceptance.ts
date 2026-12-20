@@ -413,7 +413,7 @@ const program = Effect.gen(function* () {
     }
 
     case "signin": {
-      // Three sign-ins on one credential, as a person retrying would do them:
+      // Four sign-ins on one credential, as a person retrying would do them:
       // A (browser) is left waiting for its code; B pastes a token and must be stored, not
       // taken by A; A must end as replaced; C (browser) gets a code that cannot be valid
       // and must come back with Anthropic's rejection, not wait forever. C leaves the next
@@ -431,6 +431,9 @@ const program = Effect.gen(function* () {
 
       const elapsed = () => `${Math.round((Date.now() - started) / 1000)}s`;
 
+      /** The sign-in page each sign-in got. The same page means the same vendor CLI run. */
+      const pages = new Map<string, string>();
+
       /** One sign-in. Answers its first NeedInput with `answer` and reports its session. */
       const signIn = (
         name: string,
@@ -446,8 +449,9 @@ const program = Effect.gen(function* () {
           Stream.tap((step) =>
             AuthStep.match(step, {
               Progress: ({ message }) => Effect.log(`${elapsed()} ${name} progress ${message}`),
-              OpenUrl: () =>
+              OpenUrl: ({ url }) =>
                 mark(name, "link").pipe(
+                  Effect.andThen(Effect.sync(() => pages.set(name, url))),
                   Effect.andThen(Effect.log(`${elapsed()} ${name} open-url`)),
                 ),
               ShowCode: () => Effect.log(`${elapsed()} ${name} show-code`),
@@ -535,6 +539,10 @@ const program = Effect.gen(function* () {
         codeRejected: code.startsWith("failed") && /OAuth|code/i.test(code),
         retryRejected: again.startsWith("failed") && /OAuth|code/i.test(again),
         retryPageAtOnce: (ms("D")?.toPage ?? 99_999) < 1500,
+        // A was cut off with no code sent: C must go on with A's CLI run, as after a deploy.
+        // C's run took a code, so D must get a new one.
+        joinedRunLeftOpen: pages.get("A") !== undefined && pages.get("A") === pages.get("C"),
+        newRunAfterAnswer: pages.get("D") !== undefined && pages.get("D") !== pages.get("C"),
       };
 
       console.log(

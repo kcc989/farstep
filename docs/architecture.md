@@ -73,6 +73,14 @@ temporary home, and takes the browser's answer on localhost: no workspace and no
 client sends what the CLI made (a token, `auth.json`, the `.gemini` folder) through the token
 sign-in, and the server keeps it in the same form as a cloud sign-in.
 
+A cloud sign-in outlives a deploy. The CLI runs detached in the workspace, with its output in
+a file and its input on a FIFO, and the credential's object keeps a note of the run in
+storage. A deploy restarts the object and cuts the stream, but not the workspace: the web
+client starts the sign-in again on the same credential, and the server reads the same run
+from its start (same page, same code). A run that already took a code is joined only when it
+has a result. The web page also takes a copied sign-in code from the clipboard when the owner
+comes back to the tab, where the browser lets it.
+
 ## Durability
 
 - Mode A: the Pi Durable harness stores loop, transcript and queue in the `Thread` DO

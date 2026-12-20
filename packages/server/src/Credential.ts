@@ -62,6 +62,17 @@ const AGY_FOLDER_LIMIT = 4_000_000;
 /** A sign-in started ahead (on page open) is handed to Connect while it is this fresh. */
 const PRESTART_FRESH = 8 * 60 * 1000;
 
+/** The CLI sign-in in the workspace: its input FIFO, and its output, pid and exit code beside it. */
+const CLI_RUN = "/tmp/farstep-sign-in";
+
+/** Which CLI sign-in the workspace runs, kept in storage so a restarted object can join it. */
+const CliRun = Schema.Struct({
+  provider: Provider,
+  at: Schema.Number,
+  /** The owner's code went in. A later sign-in joins this run only if it has a result. */
+  answered: Schema.Boolean,
+});
+
 const PROVIDER_CLI: Record<Provider, string> = {
   "claude-subscription": "Claude",
   "codex-subscription": "ChatGPT",
@@ -270,22 +281,84 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
 
                 // Container exec stdin does not reach the process as it is written, so the
                 // CLI reads a FIFO instead. fd 3 holds it open, so the CLI never reads EOF.
-                const inbox = `/tmp/farstep-sign-in-${crypto.randomUUID()}`;
+                const inbox = CLI_RUN;
 
                 // Interactive CLIs print nothing without a terminal: run them under `script`.
                 const cli = pty
                   ? `script -qfec "stty cols 1000 rows 50 2>/dev/null; exec ${command.join(" ")}" /dev/null`
                   : command.join(" ");
 
-                // End any CLI sign-in left from an earlier try. The brackets keep the pattern
-                // from matching this shell's own command line.
-                yield* Box.sh(box, "pkill -f '[s]etup-token|[a]gy login' || true", Box.EXEC_ENV);
+                // The CLI runs apart from this object, with its output in a file. A deploy
+                // restarts the object but not the workspace: the next sign-in reads the same
+                // run from its start, so the page and a pasted code are not lost.
+                const kept = yield* kv.get(CliRun, "cli-run");
 
+                // A run that took a code is joined only for its result: a refused code must not
+                // show again on the next try.
+                const open =
+                  Option.isSome(kept) && !kept.value.answered
+                    ? "true"
+                    : `{ grep -q sk-ant-oat ${inbox}.log || [ "$(cat ${inbox}.exit 2>/dev/null)" = 0 ]; }`;
+
+                const left =
+                  Option.isSome(kept) &&
+                  kept.value.provider === provider &&
+                  Date.now() - kept.value.at < PRESTART_FRESH &&
+                  (yield* Box.sh(box, `[ -s ${inbox}.pid ] && [ -f ${inbox}.log ] && ${open}`))
+                    .exitCode === 0;
+
+                if (left) {
+                  yield* Effect.logInfo(`sign-in ${sessionId}: joined the CLI already running`);
+                } else {
+                  // End any CLI sign-in left from an earlier try. The brackets keep the pattern
+                  // from matching this shell's own command line; the launch below names the CLI
+                  // in its command line, so it must be a different shell.
+                  yield* Box.sh(box, "pkill -f '[s]etup-token|[a]gy login' || true", Box.EXEC_ENV);
+
+                  const launched = yield* Box.sh(
+                    box,
+                    `rm -f ${inbox} ${inbox}.log ${inbox}.pid ${inbox}.exit; ` +
+                      `mkfifo ${inbox} && : > ${inbox}.log && ` +
+                      `(setsid sh -c ${Box.quote(
+                        `echo $$ > ${inbox}.pid; exec 3<>${inbox}; ${cli} < ${inbox} > ${inbox}.log 2>&1; echo $? > ${inbox}.exit`,
+                      )} > /dev/null 2>&1 &); ` +
+                      `for i in $(seq 1 60); do [ -s ${inbox}.pid ] && exit 0; sleep 0.05; done; exit 1`,
+                    Box.EXEC_ENV,
+                  );
+
+                  if (launched.exitCode !== 0) {
+                    return Stream.make(
+                      step(
+                        AuthStep.cases.Failed.make({
+                          reason: `The ${PROVIDER_CLI[provider]} sign-in did not start. Try again.`,
+                        }),
+                      ),
+                    );
+                  }
+
+                  yield* kv.put(CliRun, "cli-run", { provider, at: Date.now(), answered: false });
+                }
+
+                // The run is over for good at Done or Failed: the next sign-in starts a new CLI.
+                const forget = kv
+                  .remove("cli-run")
+                  .pipe(
+                    Effect.andThen(
+                      Box.sh(box, `rm -f ${inbox} ${inbox}.log ${inbox}.pid ${inbox}.exit`),
+                    ),
+                    Effect.ignore,
+                  );
+
+                // Read the output from its start, to the end of the CLI, and leave with its exit code.
                 const process = yield* box.exec(
                   [
                     "sh",
                     "-c",
-                    `rm -f ${inbox} && mkfifo ${inbox} && exec 3<>${inbox} && exec ${cli} < ${inbox}`,
+                    // `tail --pid` did not leave after the CLI ended in the workspace image, so this shell
+                    // watches the CLI and stops `tail` itself.
+                    `tail -c +1 -f ${inbox}.log & reader=$!; ` +
+                      `while kill -0 "$(cat ${inbox}.pid)" 2>/dev/null; do sleep 0.2; done; ` +
+                      `sleep 0.3; kill $reader; exit "$(cat ${inbox}.exit 2>/dev/null || echo 1)"`,
                   ],
                   { env: { ...Box.EXEC_ENV }, stdout: "pipe", stderr: "combined" },
                 );
@@ -294,15 +367,24 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
                 // goes a moment later on its own (see ENTER_GAP); a plain CLI reads a whole line.
                 const feedInputs = Stream.fromQueue(inputs).pipe(
                   Stream.runForEach((text) =>
-                    Box.run(box, [
-                      "sh",
-                      "-c",
-                      pty
-                        ? `printf '%s' "$1" > ${inbox} && sleep ${ENTER_GAP} && printf '\\r' > ${inbox}`
-                        : `printf '%s\\n' "$1" > ${inbox}`,
-                      "sh",
-                      text.trim(),
-                    ]).pipe(
+                    kv.get(CliRun, "cli-run").pipe(
+                      Effect.flatMap(
+                        Option.match({
+                          onNone: () => Effect.void,
+                          onSome: (run) => kv.put(CliRun, "cli-run", { ...run, answered: true }),
+                        }),
+                      ),
+                      Effect.andThen(
+                        Box.run(box, [
+                          "sh",
+                          "-c",
+                          pty
+                            ? `printf '%s' "$1" > ${inbox} && sleep ${ENTER_GAP} && printf '\\r' > ${inbox}`
+                            : `printf '%s\\n' "$1" > ${inbox}`,
+                          "sh",
+                          text.trim(),
+                        ]),
+                      ),
                       Effect.flatMap((result) =>
                         Effect.logInfo(
                           `sign-in ${sessionId}: answer written (exit ${result.exitCode})`,
@@ -436,6 +518,9 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
                     ),
                   ),
                   Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+                  Stream.tap((made) =>
+                    AuthStep.isAnyOf(["Done", "Failed"])(made) ? forget : Effect.void,
+                  ),
                   Stream.mergeEffect(feedInputs),
                 );
               }),
