@@ -354,10 +354,12 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
                   [
                     "sh",
                     "-c",
-                    // `tail --pid` did not leave after the CLI ended in the workspace image, so this shell
-                    // watches the CLI and stops `tail` itself.
-                    `tail -c +1 -f ${inbox}.log & reader=$!; ` +
-                      `while kill -0 "$(cat ${inbox}.pid)" 2>/dev/null; do sleep 0.2; done; ` +
+                    // The CLI's shell has no parent to collect it, so when it ends it stays in the
+                    // process table: `kill -0` and `tail --pid` still see it. This shell waits for
+                    // the exit code file instead, or for a newer run to take the place of this one.
+                    `run="$(cat ${inbox}.pid)"; tail -c +1 -f ${inbox}.log & reader=$!; ` +
+                      `while [ ! -e ${inbox}.exit ] && [ "$(cat ${inbox}.pid 2>/dev/null)" = "$run" ] && ` +
+                      `! grep -qs '^State:[[:space:]]*Z' /proc/$run/status && [ -e /proc/$run ]; do sleep 0.2; done; ` +
                       `sleep 0.3; kill $reader; exit "$(cat ${inbox}.exit 2>/dev/null || echo 1)"`,
                   ],
                   { env: { ...Box.EXEC_ENV }, stdout: "pipe", stderr: "combined" },
