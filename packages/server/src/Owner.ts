@@ -10,6 +10,7 @@ import { ProjectCustomization } from "@farstep/contract/Customization";
 import { DEFAULT_PREFERENCES, Preferences } from "@farstep/contract/Preferences";
 import { Environment } from "@farstep/contract/Environment";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
+import { LinearWorkspace } from "@farstep/contract/Linear";
 import { CredentialId, EnvironmentId, ProjectId, type ThreadId } from "@farstep/contract/Ids";
 import { MemoryFile, PendingMemory } from "@farstep/contract/Project";
 import { Notification, ThreadShare } from "@farstep/contract/Thread";
@@ -63,6 +64,35 @@ const GitHubStart = Schema.Struct({
 export type GitHubStart = typeof GitHubStart.Type;
 
 const GITHUB_START_MS = 15 * 60 * 1000;
+
+/** The Linear OAuth app the owner made; secrets sealed by the data key. Empty webhook secret: no webhooks. */
+export const LinearAppRecord = Schema.Struct({
+  clientId: Schema.String,
+  clientSecret: Schema.String,
+  webhookSecret: Schema.String,
+  /** The web app's origin, for links from Linear to threads; empty when unknown. */
+  webUrl: Schema.optional(Schema.String),
+});
+
+export type LinearAppRecord = typeof LinearAppRecord.Type;
+
+/** The app's sign-in to one workspace; tokens sealed. */
+export const LinearAuthRecord = Schema.Struct({
+  workspace: LinearWorkspace,
+  accessToken: Schema.String,
+  refreshToken: Schema.NullOr(Schema.String),
+  expiresAt: Schema.NullOr(Schema.Number),
+});
+
+export type LinearAuthRecord = typeof LinearAuthRecord.Type;
+
+/** Which thread works on a Linear agent session. */
+export const LinearSessionLink = Schema.Struct({
+  projectId: Schema.String,
+  threadId: Schema.String,
+});
+
+export type LinearSessionLink = typeof LinearSessionLink.Type;
 
 const KEEP_NOTIFICATIONS = 200;
 
@@ -234,6 +264,90 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               Effect.map(Option.filter((value) => Date.now() - value.at < GITHUB_START_MS)),
               Effect.map(Option.getOrNull),
             ),
+
+        /* ---------- Linear ---------- */
+
+        linearApp: () => kv.get(LinearAppRecord, "linear:app").pipe(Effect.map(Option.getOrNull)),
+
+        /** A new app signs the old workspace out: its tokens belong to the old app. */
+        saveLinearApp: (record: LinearAppRecord) =>
+          Effect.gen(function* () {
+            const previous = yield* kv.get(LinearAppRecord, "linear:app");
+
+            if (Option.isSome(previous) && previous.value.clientId !== record.clientId)
+              yield* kv.remove("linear:auth");
+
+            yield* kv.put(LinearAppRecord, "linear:app", record);
+          }),
+
+        linearAuth: () =>
+          kv.get(LinearAuthRecord, "linear:auth").pipe(Effect.map(Option.getOrNull)),
+
+        saveLinearAuth: (record: LinearAuthRecord) =>
+          kv.put(LinearAuthRecord, "linear:auth", record),
+
+        /** Keep the workspace, change the tokens: after a refresh. */
+        saveLinearTokens: (tokens: Omit<LinearAuthRecord, "workspace">) =>
+          Effect.gen(function* () {
+            const current = yield* kv.get(LinearAuthRecord, "linear:auth");
+
+            if (Option.isNone(current)) return;
+
+            yield* kv.put(LinearAuthRecord, "linear:auth", { ...current.value, ...tokens });
+          }),
+
+        signOutLinear: () => kv.remove("linear:auth"),
+
+        forgetLinear: () =>
+          Effect.gen(function* () {
+            yield* kv.remove("linear:app");
+            yield* kv.remove("linear:auth");
+            yield* kv.remove("linear:event");
+          }),
+
+        linearProject: () =>
+          kv.get(Schema.String, "linear:project").pipe(Effect.map(Option.getOrNull)),
+
+        setLinearProject: (projectId: string | null) =>
+          projectId === null
+            ? kv.remove("linear:project")
+            : kv.put(Schema.String, "linear:project", projectId),
+
+        noteLinearEvent: () => kv.put(Schema.Number, "linear:event", Date.now()),
+
+        linearEventAt: () =>
+          kv.get(Schema.Number, "linear:event").pipe(Effect.map(Option.getOrNull)),
+
+        /** A state value for the sign-in; single use, 15 minutes. */
+        startLinear: () =>
+          Effect.gen(function* () {
+            const nonce = crypto.randomUUID().replaceAll("-", "");
+
+            yield* kv.put(Schema.Number, `linear:start:${nonce}`, Date.now());
+
+            return nonce;
+          }),
+
+        takeLinearStart: (nonce: string) =>
+          Effect.gen(function* () {
+            const key = `linear:start:${nonce}`;
+            const at = yield* kv.get(Schema.Number, key);
+
+            yield* kv.remove(key);
+
+            return Option.match(at, {
+              onNone: () => false,
+              onSome: (value) => Date.now() - value < GITHUB_START_MS,
+            });
+          }),
+
+        linkLinearSession: (sessionId: string, link: LinearSessionLink) =>
+          kv.put(LinearSessionLink, `linear:session:${sessionId}`, link),
+
+        linearSession: (sessionId: string) =>
+          kv
+            .get(LinearSessionLink, `linear:session:${sessionId}`)
+            .pipe(Effect.map(Option.getOrNull)),
 
         /** The last model list read for a provider; kept until the owner refreshes it. */
         providerModels: (provider: Provider) =>

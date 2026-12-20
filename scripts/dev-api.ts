@@ -8,6 +8,7 @@
  */
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import type { GitHubStatus } from "@farstep/contract/GitHub";
+import type { LinearStatus } from "@farstep/contract/Linear";
 import {
   EMPTY_SETTINGS,
   kindOf,
@@ -65,6 +66,18 @@ import { HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
 let devGithub: GitHubStatus = { app: null, installations: [], checkedAt: null, lastEventAt: null };
+
+const DEV_LINEAR: LinearStatus = {
+  clientId: null,
+  webhooks: false,
+  workspace: null,
+  projectId: null,
+  lastEventAt: null,
+  callbackUrl: "https://api.farstep.example/linear/callback",
+  webhookUrl: "https://api.farstep.example/linear/webhook",
+};
+
+let devLinear: LinearStatus = DEV_LINEAR;
 
 const now = Date.now();
 const MINUTE = 60_000;
@@ -1594,6 +1607,42 @@ const handlers = Api.toLayer({
   ForgetGitHubApp: () =>
     Effect.sync(() => {
       devGithub = { app: null, installations: [], checkedAt: null, lastEventAt: null };
+    }),
+  GetLinear: () => Effect.succeed(devLinear),
+  SaveLinearApp: ({ clientId, webhookSecret }) =>
+    Effect.sync(() => {
+      devLinear = { ...devLinear, clientId, webhooks: webhookSecret.trim() !== "" };
+
+      return devLinear;
+    }),
+  // The dev api has no Linear: signing in acts as if the owner approved the app.
+  StartLinearSignIn: () =>
+    Effect.sync(() => {
+      devLinear = {
+        ...devLinear,
+        workspace: {
+          organizationId: "org_1",
+          name: "Acme",
+          urlKey: "acme",
+          appUserId: "user_1",
+          appUserName: "Farstep",
+          scopes: ["read", "write", "app:assignable", "app:mentionable"],
+          connectedAt: Date.now(),
+        },
+        lastEventAt: Date.now() - 2 * 60_000,
+      };
+
+      return { url: "https://linear.app/oauth/authorize" };
+    }),
+  SetLinearProject: (payload) =>
+    Effect.sync(() => {
+      devLinear = { ...devLinear, projectId: payload.projectId };
+
+      return devLinear;
+    }),
+  ForgetLinear: () =>
+    Effect.sync(() => {
+      devLinear = DEV_LINEAR;
     }),
   AnswerMcpInput: ({ threadId, inputId, answers }) =>
     append(

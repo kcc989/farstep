@@ -18,13 +18,14 @@ import {
 import { DEFAULT_POLICY, hostAllowed, hostMatches } from "@farstep/contract/Network";
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem } from "@farstep/contract/GitHub";
+import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
   CredentialId,
   EnvironmentId,
   ProjectId,
   type ScheduledTaskId,
-  type ThreadId,
+  ThreadId,
 } from "@farstep/contract/Ids";
 import {
   PINNED_TEXT_LIMIT,
@@ -46,6 +47,7 @@ import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import * as Exit from "effect/Exit";
 import * as Base64 from "effect/encoding/Base64";
@@ -72,13 +74,14 @@ import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
+import * as Linear from "./lib/Linear.ts";
 import {
   GITHUB_PLACEHOLDER,
   GITHUB_SYSTEM_HEADER,
   InterceptProps,
   UpcallBody,
 } from "./lib/Props.ts";
-import Owner from "./Owner.ts";
+import Owner, { type LinearAppRecord } from "./Owner.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import { MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
@@ -164,6 +167,16 @@ const signInPage = (title: string, body: string) =>
   );
 
 const notFound = (what: string, id: string) => new NotFound({ what, id });
+
+/** Where Linear sends the owner back, and where its webhooks go, from the Api's own origin. */
+const linearUrls = (headers: Readonly<Record<string, string | undefined>>) => {
+  const apiUrl = `https://${headers["x-forwarded-host"] ?? headers["host"] ?? ""}`;
+
+  return {
+    callbackUrl: `${apiUrl}${Linear.PATHS.callback}`,
+    webhookUrl: `${apiUrl}${Linear.PATHS.webhook}`,
+  };
+};
 
 const isApiError = Schema.is(ApiError);
 
@@ -448,6 +461,183 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return null;
       });
 
+    /* ---------- Linear ---------- */
+
+    /** The access token each isolate last read or refreshed. */
+    let linearCache: { readonly token: string; readonly expiresAt: number | null } | null = null;
+
+    const linearStore = {
+      auth: owner().linearAuth(),
+      app: owner().linearApp(),
+      unseal,
+      seal,
+      save: (tokens: Parameters<Linear.TokenStore["save"]>[0]) => owner().saveLinearTokens(tokens),
+    };
+
+    /** A working Linear token, or null when Linear is not connected. */
+    const linearToken = Effect.gen(function* () {
+      if (linearCache !== null && !Linear.stale(linearCache.expiresAt)) return linearCache.token;
+
+      const current = yield* Linear.accessToken(linearStore);
+
+      linearCache = current;
+
+      return current?.token ?? null;
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning(`Linear token: ${String(error)}`).pipe(Effect.as(null)),
+      ),
+    );
+
+    /** What this chat's agent may do in Linear; requests without a thread are the system's own. */
+    const linearAccessOf = (threadId: string | null | undefined) =>
+      threadId === null || threadId === undefined || threadId === ""
+        ? Effect.succeed({ read: true, write: "allow" as const })
+        : threads.getByName(threadId).linearAccess();
+
+    const LINEAR_WRITE_OFF =
+      "Linear changes are off for this chat (Agent controls: Change Linear). Tell the owner what you would change and ask.";
+
+    const linearStatus = (headers: Readonly<Record<string, string | undefined>>) =>
+      Effect.gen(function* () {
+        const app = yield* owner().linearApp();
+        const auth = yield* owner().linearAuth();
+
+        const status: LinearStatus = {
+          clientId: app?.clientId ?? null,
+          webhooks: app !== null && app.webhookSecret !== "",
+          workspace: auth?.workspace ?? null,
+          projectId: yield* owner().linearProject(),
+          lastEventAt: yield* owner().linearEventAt(),
+          ...linearUrls(headers),
+        };
+
+        return status;
+      });
+
+    /**
+     * Linear's own MCP server, as the built-in `linear` server: the gateway adds
+     * the app's token and refuses tool calls that change Linear when the chat
+     * does not allow it.
+     */
+    const linearServer = (
+      props: Extract<InterceptProps, { _tag: "Mcp" }>,
+      request: Request,
+      rest: ReadonlyArray<string>,
+      search: string,
+    ) =>
+      Effect.gen(function* () {
+        const access = yield* linearAccessOf(props.threadId);
+
+        if (!access.read) return denied("Linear is turned off for this chat");
+
+        const token = yield* linearToken;
+
+        if (token === null) return denied("Linear is not connected (Settings > Integrations)");
+
+        const body =
+          request.method === "POST"
+            ? yield* Effect.tryPromise(() => request.text()).pipe(Effect.orElseSucceed(() => ""))
+            : null;
+
+        if (body !== null && access.write !== "allow") {
+          const writes = Linear.calledTools(body).filter(Linear.toolWrites);
+
+          if (writes.length > 0) {
+            const id = Schema.decodeUnknownOption(
+              Schema.fromJsonString(
+                Schema.Struct({ id: Schema.Union([Schema.String, Schema.Number]) }),
+              ),
+            )(body).pipe(
+              Option.map((message) => message.id),
+              Option.getOrNull,
+            );
+
+            return yield* HttpServerResponse.json({
+              jsonrpc: "2.0",
+              id,
+              result: { isError: true, content: [{ type: "text", text: LINEAR_WRITE_OFF }] },
+            });
+          }
+        }
+
+        const upstream = new URL(Linear.MCP_URL);
+
+        if (rest.length > 0) upstream.pathname = `${upstream.pathname}/${rest.join("/")}`;
+
+        upstream.search = search;
+
+        const headers = new Headers(request.headers);
+
+        for (const header of HOP_HEADERS) headers.delete(header);
+
+        headers.set("authorization", `Bearer ${token}`);
+
+        const response = yield* forward(
+          new Request(upstream, { method: request.method, body }),
+          headers,
+        );
+
+        if (response.status === 401) {
+          linearCache = null;
+
+          return HttpServerResponse.text("Linear needs sign-in again (Settings > Integrations)\n", {
+            status: 401,
+          });
+        }
+
+        return response;
+      });
+
+    /**
+     * Put the app's token on a container's request to Linear's API, within the
+     * chat's controls. Only requests that carry the placeholder get it. Returns
+     * a refusal, or null to send the request on.
+     */
+    const linearAuth = (
+      props: Extract<InterceptProps, { _tag: "Egress" }>,
+      request: globalThis.Request,
+      headers: Headers,
+    ) =>
+      Effect.gen(function* () {
+        const current = headers.get("authorization") ?? "";
+
+        if (!current.includes(Linear.PLACEHOLDER)) return null;
+
+        const access = yield* linearAccessOf(props.threadId);
+
+        if (!access.read) {
+          headers.delete("authorization");
+
+          return null;
+        }
+
+        const query =
+          request.method === "POST"
+            ? yield* Effect.tryPromise(() => request.clone().text()).pipe(
+                Effect.map((text) =>
+                  Schema.decodeUnknownOption(
+                    Schema.fromJsonString(Schema.Struct({ query: Schema.String })),
+                  )(text).pipe(
+                    Option.map((body) => body.query),
+                    Option.getOrNull,
+                  ),
+                ),
+                Effect.orElseSucceed(() => null),
+              )
+            : "";
+
+        if (Linear.graphqlWrites(query) && access.write !== "allow")
+          return denied(LINEAR_WRITE_OFF);
+
+        const token = yield* linearToken;
+
+        if (token === null) headers.delete("authorization");
+        else headers.set("authorization", `Bearer ${token}`);
+
+        return null;
+      });
+
     /* ---------- egress proxy ---------- */
 
     /** The project's environment (null when it has none) and its first repository's owner. */
@@ -567,7 +757,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const sealed: Readonly<Record<string, string>> =
           environment === null ? {} : yield* owner().sealedSecrets(environment.id);
 
-        if (!hostAllowed(environment ?? DEFAULT_POLICY, url.hostname, props.extraHosts)) {
+        // Linear's API is open to every chat while Linear is connected; the token stays here.
+        const linearHost =
+          url.hostname === Linear.API_HOST && (yield* owner().linearAuth()) !== null;
+
+        if (
+          !linearHost &&
+          !hostAllowed(environment ?? DEFAULT_POLICY, url.hostname, props.extraHosts)
+        ) {
           yield* Effect.logWarning(
             `egress denied: ${url.hostname} (network ${environment?.network ?? "limited"}, extra hosts ${props.extraHosts.join(" ") || "none"})`,
           );
@@ -603,6 +800,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               headers,
               place?.repoOwner ?? null,
             );
+
+            if (refused !== null) return refused;
+          }
+
+          if (linearHost) {
+            const refused = yield* linearAuth(props, request, headers);
 
             if (refused !== null) return refused;
           }
@@ -733,6 +936,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return yield* memoryServer(props, request);
 
         if (name === PermitMcp.SERVER) return yield* permitServer(props, request);
+
+        if (name === LINEAR_SERVER) return yield* linearServer(props, request, rest, url.search);
 
         const target = yield* projects
           .getByName(props.projectId)
@@ -945,6 +1150,186 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (GitHubApp.INSTALL_EVENTS.includes(event)) yield* refreshGithub.pipe(Effect.ignore);
 
         return HttpServerResponse.empty({ status: 204 });
+      });
+
+    /* ---------- Linear: OAuth callback, webhooks ---------- */
+
+    /** GET /linear/callback: Linear sends the owner back with a code. Public: the state is the key. */
+    const linearCallback = (url: URL) =>
+      Effect.gen(function* () {
+        const code = url.searchParams.get("code") ?? "";
+        const state = url.searchParams.get("state") ?? "";
+
+        if (code === "" || state === "" || !(yield* owner().takeLinearStart(state)))
+          return signInPage(
+            "Linear not connected",
+            url.searchParams.get("error_description") ??
+              "The link is not valid or has expired. Start again from Settings > Integrations.",
+          );
+
+        const app = yield* owner().linearApp();
+        const clientSecret = app === null ? null : yield* unseal(app.clientSecret);
+
+        if (app === null || clientSecret === null)
+          return signInPage("Linear not connected", "Save the Linear app in Settings first.");
+
+        return yield* Effect.gen(function* () {
+          const tokens = yield* Linear.exchange(
+            { clientId: app.clientId, clientSecret },
+            code,
+            `${url.origin}${Linear.PATHS.callback}`,
+          );
+
+          const who = yield* Linear.whoAmI(tokens.accessToken);
+
+          yield* owner().saveLinearAuth({
+            workspace: {
+              organizationId: who.organization.id,
+              name: who.organization.name,
+              urlKey: who.organization.urlKey,
+              appUserId: who.viewer.id,
+              appUserName: who.viewer.name,
+              scopes: tokens.scopes,
+              connectedAt: Date.now(),
+            },
+            accessToken: yield* seal(tokens.accessToken),
+            refreshToken: tokens.refreshToken === null ? null : yield* seal(tokens.refreshToken),
+            expiresAt: tokens.expiresAt,
+          });
+
+          linearCache = { token: tokens.accessToken, expiresAt: tokens.expiresAt };
+
+          yield* Effect.logInfo(`Linear connected to ${who.organization.urlKey}`);
+
+          return signInPage(
+            "Linear is connected",
+            `Agents can now work in ${who.organization.name} as ${who.viewer.name}. You can close this window and go back to Farstep.`,
+          );
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed(signInPage("Linear not connected", String(error.message))),
+          ),
+        );
+      });
+
+    /** The project a Linear request starts in: the chosen one, else the first. */
+    const linearProjectId = Effect.gen(function* () {
+      const chosen = yield* owner().linearProject();
+      const all = yield* owner().projects();
+
+      if (chosen !== null && all.some((item) => item.id === chosen)) return chosen;
+
+      return all[0]?.id ?? null;
+    });
+
+    /** Start, continue or stop the thread for a Linear agent session. Runs after the 2xx. */
+    const linearAct = (action: Linear.WebhookAction, webUrl: string | null) =>
+      Match.valueTags(action, {
+        Revoked: () =>
+          Effect.gen(function* () {
+            linearCache = null;
+
+            yield* owner().signOutLinear();
+          }),
+
+        Start: (start) =>
+          Effect.gen(function* () {
+            const token = yield* linearToken;
+            const projectId = yield* linearProjectId;
+
+            if (projectId === null) {
+              if (token !== null)
+                yield* Linear.activity(
+                  token,
+                  start.sessionId,
+                  "error",
+                  "Farstep has no project to work in yet. Make one, then mention me again.",
+                );
+
+              return;
+            }
+
+            // Linear wants a sign of life within 10 seconds.
+            if (token !== null)
+              yield* Linear.activity(
+                token,
+                start.sessionId,
+                "thought",
+                "Starting a Farstep thread.",
+              ).pipe(Effect.ignore);
+
+            const threadId = yield* projects
+              .getByName(projectId)
+              .startFromLinear(start.sessionId, start.title, start.task);
+
+            yield* owner().linkLinearSession(start.sessionId, { projectId, threadId });
+
+            if (token !== null && webUrl !== null)
+              yield* Linear.linkSession(
+                token,
+                start.sessionId,
+                `${webUrl}/p/${encodeURIComponent(projectId)}/t/${encodeURIComponent(threadId)}`,
+              ).pipe(Effect.ignore);
+          }),
+
+        Prompt: (prompt) =>
+          Effect.gen(function* () {
+            const link = yield* owner().linearSession(prompt.sessionId);
+
+            if (link === null) return;
+
+            yield* projects
+              .getByName(link.projectId)
+              .send(ThreadId.make(link.threadId), prompt.text, `linear:${newId("p")}`);
+          }),
+
+        Stop: (stop) =>
+          Effect.gen(function* () {
+            const link = yield* owner().linearSession(stop.sessionId);
+
+            if (link === null) return;
+
+            yield* threads.getByName(link.threadId).stop();
+
+            const token = yield* linearToken;
+
+            if (token !== null)
+              yield* Linear.activity(token, stop.sessionId, "response", "Stopped.").pipe(
+                Effect.ignore,
+              );
+          }),
+
+        Other: () => Effect.void,
+      }).pipe(Effect.catch((error) => Effect.logWarning(`Linear webhook: ${String(error)}`)));
+
+    /** POST /linear/webhook: signed with the app's webhook secret. */
+    const linearWebhook = (request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const app = yield* owner().linearApp();
+
+        if (app === null || app.webhookSecret === "")
+          return HttpServerResponse.text("", { status: 410 });
+
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+        const secret = (yield* unseal(app.webhookSecret)) ?? "";
+
+        const valid = yield* Linear.signatureValid(
+          secret,
+          body,
+          request.headers["linear-signature"] ?? null,
+        );
+
+        const parsed = valid ? Linear.parseWebhook(body) : null;
+
+        if (parsed === null || !Linear.timestampFresh(parsed.webhookTimestamp))
+          return HttpServerResponse.text("bad signature\n", { status: 401 });
+
+        yield* owner().noteLinearEvent();
+
+        // Linear wants an answer within 5 seconds: the work goes on after it.
+        yield* exec.waitUntil(linearAct(Linear.actionOf(parsed), app.webUrl || null));
+
+        return HttpServerResponse.empty({ status: 200 });
       });
 
     /* ---------- thread upcalls ---------- */
@@ -1937,6 +2322,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             });
           }
 
+          if (payload.name === LINEAR_SERVER) {
+            return yield* new Invalid({
+              message: `"${LINEAR_SERVER}" is the built-in Linear server (Settings > Integrations). Pick another name.`,
+            });
+          }
+
           if (payload.name === PermitMcp.SERVER) {
             return yield* new Invalid({
               message: `"${PermitMcp.SERVER}" is a built-in server. Pick another name.`,
@@ -2110,6 +2501,73 @@ export default class Api extends Cloudflare.Worker<Api>()(
           .forgetGithubApp()
           .pipe(Effect.tap(() => Effect.sync(() => githubTokens.clear()))),
 
+      GetLinear: (_payload, { headers }) => linearStatus(headers),
+
+      SaveLinearApp: (payload, { headers }) =>
+        Effect.gen(function* () {
+          const problem =
+            credentialProblem("client ID", payload.clientId) ??
+            credentialProblem("client secret", payload.clientSecret) ??
+            (payload.webhookSecret.trim() === ""
+              ? null
+              : credentialProblem("webhook signing secret", payload.webhookSecret));
+
+          if (problem !== null) return yield* new Invalid({ message: problem });
+
+          const webhookSecret = payload.webhookSecret.trim();
+
+          const record: LinearAppRecord = {
+            clientId: payload.clientId.trim(),
+            clientSecret: yield* seal(payload.clientSecret.trim()),
+            webhookSecret: webhookSecret === "" ? "" : yield* seal(webhookSecret),
+            // The web app's origin, for links from Linear sessions to threads.
+            webUrl: headers["origin"] ?? "",
+          };
+
+          yield* owner().saveLinearApp(record);
+
+          linearCache = null;
+
+          return yield* linearStatus(headers);
+        }),
+
+      StartLinearSignIn: (_payload, { headers }) =>
+        Effect.gen(function* () {
+          const app = yield* owner().linearApp();
+
+          if (app === null) return yield* new Invalid({ message: "Save the Linear app first." });
+
+          const state = yield* owner().startLinear();
+
+          return {
+            url: Linear.authorizeUrl(app.clientId, linearUrls(headers).callbackUrl, state),
+          };
+        }),
+
+      SetLinearProject: (payload, { headers }) =>
+        Effect.gen(function* () {
+          if (payload.projectId !== null) {
+            const known = (yield* owner().projects()).some((item) => item.id === payload.projectId);
+
+            if (!known) return yield* notFound("project", payload.projectId);
+          }
+
+          yield* owner().setLinearProject(payload.projectId);
+
+          return yield* linearStatus(headers);
+        }),
+
+      ForgetLinear: () =>
+        Effect.gen(function* () {
+          const token = yield* linearToken;
+
+          if (token !== null) yield* Linear.revoke(token).pipe(Effect.ignore);
+
+          linearCache = null;
+
+          yield* owner().forgetLinear();
+        }),
+
       WatchNotifications: () => owner().watchNotifications(),
 
       ListNotifications: () => owner().recentNotifications(),
@@ -2178,6 +2636,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       if (url.pathname === GitHubApp.PATHS.webhook && request.method === "POST")
         return yield* githubWebhook(request);
+
+      if (url.pathname === Linear.PATHS.callback && request.method === "GET")
+        return yield* linearCallback(url);
+
+      if (url.pathname === Linear.PATHS.webhook && request.method === "POST")
+        return yield* linearWebhook(request);
 
       if (url.pathname.startsWith(MCP_EVENTS) && request.method === "POST") {
         return yield* mcpEventDelivery(url, request);

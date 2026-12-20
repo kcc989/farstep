@@ -6298,6 +6298,19 @@ button.attach-chip:hover {
   color: var(--ink-2);
 }
 
+.linear-steps {
+  display: flex;
+  max-width: 560px;
+  flex-direction: column;
+  margin: 0;
+  padding-left: 1.25em;
+  gap: 6px;
+}
+
+.linear-project {
+  max-width: 420px;
+}
+
 .github-remove {
   display: inline-flex;
   align-items: center;

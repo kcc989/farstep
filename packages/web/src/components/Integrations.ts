@@ -11,6 +11,7 @@ import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ForgetGitHubApp, GetGitHub, RefreshGitHub, StartGitHubApp } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
+import { LinearSection } from "./Linear.ts";
 import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
 
@@ -348,6 +349,7 @@ export const IntegrationsPage = Html.component({
                   ),
                 ),
             ),
+          LinearSection(h, { key: "linear" }),
         );
     },
   })
