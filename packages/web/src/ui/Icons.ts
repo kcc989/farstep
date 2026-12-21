@@ -12,6 +12,12 @@ const tile = (x: number, y: number, size: number, r: number) =>
 /** Line icons on a 24px grid, stroked with the current color. The native Mac app is generated from this. */
 export const iconPaths = {
   pen: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"],
+  globe: [
+    ring(12, 12, 9),
+    "M3 12h18",
+    "M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9z",
+  ],
+  reload: ["M20 12a8 8 0 1 1-2.3-5.7", "M20 4v5h-5"],
   search: [ring(11, 11, 7), "m20 20-3.5-3.5"],
   overview: [tile(3, 3, 7, 1.5), tile(14, 3, 7, 1.5), tile(3, 14, 7, 1.5), tile(14, 14, 7, 1.5)],
   orchestrator: [

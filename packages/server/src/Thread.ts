@@ -3,6 +3,7 @@ import type { PullRequestCheck } from "@farstep/contract/Api";
 import {
   Controls,
   type ControlsPatch,
+  decide,
   patchControls,
   githubAccess,
   linearAccess,
@@ -12,6 +13,11 @@ import {
   skillOn,
   type EffectiveControls,
 } from "@farstep/contract/Controls";
+import {
+  BROWSER_PROMPT,
+  type BrowserController,
+  type BrowserInput,
+} from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { Repository } from "@farstep/contract/Project";
@@ -60,6 +66,7 @@ import {
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
 import * as Box from "./lib/Box.ts";
+import * as BrowserBox from "./lib/BrowserBox.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
 import * as Kv from "./lib/Kv.ts";
@@ -433,6 +440,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
     const ai = yield* SystemOne.AiBinding;
     const owners = yield* Owner;
     const bucket = yield* Cloudflare.R2.ReadWriteBucket(ProjectFiles);
+    const browserRun = yield* Cloudflare.Browser("BROWSER");
+
+    /** Kitesurf: Browser Run's light engine, free in beta, for pages that need JavaScript. */
+    const render: Web.Render<RuntimeContext> = (url) =>
+      browserRun.markdown({ url, browser: "kitesurf" }).pipe(
+        Effect.map(({ result }) =>
+          result.trim() === ""
+            ? null
+            : `(Rendered in a browser: the page needs JavaScript.)\n\n${result}`,
+        ),
+        Effect.timeout("20 seconds"),
+        Effect.orElseSucceed(() => null),
+      );
 
     const shIn = (script: string, env?: Readonly<Record<string, string>>) =>
       Box.sh(
@@ -943,7 +963,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   extraHosts: [],
                 }),
               ).pipe(
-                Effect.flatMap((proxy) => Web.fetchPage(proxy, url)),
+                Effect.flatMap((proxy) => Web.fetchPage(proxy, url, render)),
                 Effect.catch((error) =>
                   Effect.succeed(
                     `Fetch failed: ${error instanceof Web.WebError ? error.message : String(error)}`,
@@ -1032,6 +1052,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ? ""
                 : skillsFor(current.context?.claude?.skillsPrompt ?? "", controls),
               controlsPrompt(controls),
+              // The browser lives in the workspace, and the agent drives it with a shell command.
+              current.summary.kind === "worker" && decide(controls, "bash", false) !== "deny"
+                ? BROWSER_PROMPT
+                : "",
               githubPrompt(controls),
               linearPrompt(controls, serversOf(current)),
             ]
@@ -2245,6 +2269,38 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Fault test: the container goes away mid-turn; thread state is left as it is. */
         killContainer: () => box.destroy().pipe(Effect.ignore),
 
+        /* ---------- the workspace browser (see lib/BrowserBox.ts) ---------- */
+
+        browserState: () => BrowserBox.state(box),
+
+        browserStart: () => BrowserBox.start(box),
+
+        browserFrame: (after: number) => BrowserBox.frame(box, after),
+
+        /** Take over or hand back; the transcript says so, and the agent reads it next turn. */
+        browserControl: (controller: BrowserController) =>
+          Effect.gen(function* () {
+            const before = yield* BrowserBox.state(box);
+            const after = yield* BrowserBox.control(box, controller);
+
+            if (after.running && before.controller !== after.controller) {
+              yield* append(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text:
+                    controller === "human"
+                      ? "The user took over the browser. The agent's browser commands wait until it is handed back."
+                      : "The user handed the browser back to the agent.",
+                }),
+              );
+            }
+
+            return after;
+          }),
+
+        browserInput: (event: BrowserInput) => BrowserBox.input(box, event),
+
         /** May this chat's agent read the host under the Limited network level? See noteWebHosts. */
         readsHost: (host: string) =>
           kv.get(WebHosts, "web:hosts").pipe(
@@ -2394,5 +2450,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
   }).pipe(
     Effect.provide(Cloudflare.AI.QueryGatewayBinding),
     Effect.provide(Cloudflare.R2.ReadWriteBucketBinding),
+    Effect.provide(Cloudflare.BrowserBinding),
   ),
 ) {}

@@ -1,6 +1,18 @@
 import { formatSearch, isKnownWebHost, linkedHosts, sourcesOf } from "@farstep/contract/Web";
+import * as Effect from "effect/Effect";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { describe, expect, it } from "vitest";
-import { htmlToText } from "./Web.ts";
+import { fetchPage, htmlToText, type Proxy } from "./Web.ts";
+
+const serving = (html: string): Proxy => ({
+  fetch: (request) =>
+    Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        new Response(html, { headers: { "content-type": "text/html" } }),
+      ),
+    ),
+});
 
 describe("web tools", () => {
   it("reads back the sources a search wrote, and Claude Code's format", () => {
@@ -27,5 +39,27 @@ describe("web tools", () => {
     expect(known).toEqual(["espn.com"]);
     expect(isKnownWebHost(known, "www.espn.com")).toBe(true);
     expect(isKnownWebHost(known, "evil.example")).toBe(false);
+  });
+
+  it("renders a near-empty JavaScript shell, and leaves a full page alone", async () => {
+    const shell = '<html><body><div id="root"></div><script src="/app.js"></script></body></html>';
+    const rendered: Array<string> = [];
+
+    const render = (url: string) =>
+      Effect.sync(() => {
+        rendered.push(url);
+
+        return "# Rendered";
+      });
+
+    const thin = await Effect.runPromise(fetchPage(serving(shell), "https://app.dev/", render));
+
+    const full = await Effect.runPromise(
+      fetchPage(serving(`<p>${"word ".repeat(200)}</p>`), "https://docs.dev/", render),
+    );
+
+    expect(thin).toContain("# Rendered");
+    expect(full).not.toContain("# Rendered");
+    expect(rendered).toEqual(["https://app.dev/"]);
   });
 });

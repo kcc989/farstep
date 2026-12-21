@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupSteps, stepsLive, stepsSummary } from "./Steps.ts";
+import { groupSteps, stepNameOf, stepsLive, stepsSummary } from "./Steps.ts";
 
 describe("steps summary", () => {
   it("names each kind of step once, in order", () => {
@@ -25,5 +25,18 @@ describe("steps summary", () => {
       "search:1",
       "command:1",
     ]);
+  });
+});
+
+describe("browser steps", () => {
+  it("reads a browser shell command as a browser step", () => {
+    const open = { name: "Bash", input: '{"command":"browser open https://example.com"}' };
+    const other = { name: "Bash", input: '{"command":"ls"}' };
+
+    expect(stepNameOf(open)).toBe("browser");
+    expect(stepNameOf(other)).toBe("Bash");
+    expect(stepsSummary([open, open, other].map(stepNameOf))).toBe(
+      "Used the browser 2 times, ran a command",
+    );
   });
 });

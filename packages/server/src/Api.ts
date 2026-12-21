@@ -1916,6 +1916,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }),
         ),
 
+      GetBrowser: (payload) =>
+        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserState())),
+
+      StartBrowser: (payload) =>
+        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserStart())),
+
+      GetBrowserFrame: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.browserFrame(payload.after)),
+        ),
+
+      SetBrowserController: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.browserControl(payload.controller)),
+        ),
+
+      SendBrowserInput: (payload) =>
+        threadOf(payload.threadId).pipe(
+          Effect.flatMap(({ stub }) => stub.browserInput(payload.input)),
+          Effect.asVoid,
+        ),
+
       ListPullRequestChecks: (payload) =>
         threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.checks())),
 
