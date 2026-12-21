@@ -1,0 +1,113 @@
+import { triggerOf } from "@farstep/contract/Run";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import type { ThreadSummary } from "@farstep/contract/Thread";
+import { describe, expect, it } from "vitest";
+import { AgentEvent } from "../adapter/Adapter.ts";
+import * as Runs from "./Runs.ts";
+
+const thread: ThreadSummary = {
+  id: ThreadId.make("thr_1"),
+  projectId: ProjectId.make("prj_1"),
+  kind: "worker",
+  title: "Fix export",
+  state: "Working",
+  waitingReason: null,
+  reauthUrl: null,
+  branch: null,
+  prUrl: null,
+  model: null,
+  report: null,
+  updatedAt: 0,
+};
+
+const begin = (requestId: string) =>
+  Runs.start({
+    requestId,
+    text: "  Fix the export button  ",
+    model: "claude-opus-5-5",
+    credentialId: "cred_1",
+    startedAt: 1000,
+    lastEntryId: 4,
+  });
+
+const usage = AgentEvent.cases.Usage.make({
+  inputTokens: 10,
+  outputTokens: 5,
+  cacheReadTokens: 100,
+  cacheWriteTokens: 20,
+  costUsd: 0.25,
+});
+
+const call = (name: string) => AgentEvent.cases.ToolCall.make({ callId: "c", name, input: "{}" });
+
+const after = (draft: Runs.Draft, events: ReadonlyArray<AgentEvent>) =>
+  events.reduce((current, event) => Runs.note(current, event) ?? current, draft);
+
+describe("Runs", () => {
+  it("names what started a run from its request id", () => {
+    expect(triggerOf("sched:task_1:2026-12-21T09:00")).toBe("schedule");
+    expect(triggerOf("autofix:abc:2026")).toBe("auto-fix");
+    expect(triggerOf("route:req_1:2")).toBe("route");
+    expect(triggerOf("relay:req_1:0")).toBe("thread");
+    expect(triggerOf("appr-12")).toBe("approval");
+    expect(triggerOf("0f6c1c1e-owner-message")).toBe("message");
+  });
+
+  it("sums usage and tool calls into the finished record", () => {
+    const draft = after(begin("route:req_1"), [
+      usage,
+      call("bash"),
+      call("read"),
+      call("bash"),
+      AgentEvent.cases.ToolResult.make({ callId: "c", output: "no", isError: true }),
+      usage,
+      AgentEvent.cases.TurnEnded.make({ stopReason: "end", error: null }),
+    ]);
+
+    const run = Runs.finish(draft, { thread, endedAt: 9000, lastEntryId: 12, stopped: false });
+
+    expect(run).toMatchObject({
+      trigger: "route",
+      prompt: "Fix the export button",
+      outcome: "completed",
+      inputTokens: 20,
+      cacheReadTokens: 200,
+      costUsd: 0.5,
+      calls: 2,
+      toolErrors: 1,
+      firstEntryId: 5,
+      lastEntryId: 12,
+    });
+    expect(run.tools).toEqual([
+      { name: "bash", count: 2 },
+      { name: "read", count: 1 },
+    ]);
+  });
+
+  it("marks failed and stopped runs", () => {
+    const failed = after(begin("r"), [
+      AgentEvent.cases.TurnEnded.make({ stopReason: "error", error: "rate limited" }),
+    ]);
+
+    const end = { thread, endedAt: 2000, lastEntryId: 4 };
+
+    expect(Runs.finish(failed, { ...end, stopped: false })).toMatchObject({
+      outcome: "failed",
+      error: "rate limited",
+      lastEntryId: 5,
+    });
+    expect(Runs.finish(failed, { ...end, stopped: true })).toMatchObject({
+      outcome: "stopped",
+      error: null,
+    });
+  });
+
+  it("orders run keys by end time", () => {
+    const early = Runs.runKey({ endedAt: 999, id: "z" });
+    const late = Runs.runKey({ endedAt: 1000, id: "a" });
+
+    expect(early < late).toBe(true);
+    expect(Runs.runKeyBefore(1000) > early).toBe(true);
+    expect(Runs.runKeyBefore(1000) < late).toBe(true);
+  });
+});

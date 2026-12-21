@@ -52,6 +52,7 @@ import {
   type Project,
   type ProjectFile,
 } from "@farstep/contract/Project";
+import type { Run } from "@farstep/contract/Run";
 import { type ScheduledTask, scheduleProblem } from "@farstep/contract/Schedule";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
@@ -597,8 +598,110 @@ let shadow: ReadonlyArray<ShadowEntry> = sampleRoutes.map((sample, index) => ({
   },
 }));
 
-const addThread = (thread: ThreadSummary, entries: Array<Entry>) =>
-  threads.set(thread.id, { summary: thread, entries });
+/** Sample run history: newest first, a few runs per sample thread. */
+const sampleRuns: Array<Run> = [];
+
+const sampleRunKinds: ReadonlyArray<
+  Pick<Run, "trigger" | "prompt" | "outcome" | "error" | "tools"> & {
+    readonly minutes: number;
+    readonly cost: number;
+  }
+> = [
+  {
+    trigger: "route",
+    prompt: "Reproduce the bug in WebKit, fix it, and open a pull request.",
+    outcome: "completed",
+    error: null,
+    minutes: 6,
+    cost: 0.84,
+    tools: [
+      { name: "bash", count: 14 },
+      { name: "edit", count: 6 },
+      { name: "read", count: 9 },
+      { name: "mcp__github__create_pull_request", count: 1 },
+    ],
+  },
+  {
+    trigger: "message",
+    prompt: "Also check iOS Safari, and add a test for the download attribute.",
+    outcome: "completed",
+    error: null,
+    minutes: 3,
+    cost: 0.31,
+    tools: [
+      { name: "bash", count: 5 },
+      { name: "edit", count: 2 },
+    ],
+  },
+  {
+    trigger: "auto-fix",
+    prompt: "CI failed on the pull request: the lint job. Fix it and push.",
+    outcome: "failed",
+    error: "The container stopped 5 times in a row.",
+    minutes: 2,
+    cost: 0.12,
+    tools: [{ name: "bash", count: 3 }],
+  },
+  {
+    trigger: "schedule",
+    prompt: 'Scheduled task "Dependency check" (every day at 09:00).',
+    outcome: "stopped",
+    error: null,
+    minutes: 1,
+    cost: 0.04,
+    tools: [],
+  },
+];
+
+const addThread = (thread: ThreadSummary, entries: Array<Entry>) => {
+  const picked = sampleRunKinds.slice(0, 1 + (threads.size % sampleRunKinds.length));
+
+  picked.forEach((sample, index) => {
+    const endedAt = thread.updatedAt - index * 47 * MINUTE - threads.size * 3 * MINUTE;
+
+    sampleRuns.push({
+      id: `req_${thread.id}_${index}`,
+      projectId: thread.projectId,
+      threadId: thread.id,
+      threadTitle: thread.title,
+      threadKind: thread.kind,
+      trigger: thread.kind === "orchestrator" ? "message" : sample.trigger,
+      prompt: sample.prompt,
+      model: index % 2 === 0 ? "claude-opus-5-5" : "openai/gpt-5.5",
+      credentialId: null,
+      startedAt: endedAt - sample.minutes * MINUTE,
+      endedAt,
+      outcome: sample.outcome,
+      error: sample.error,
+      resumes: index === 2 ? 1 : 0,
+      inputTokens: 4200 + index * 900,
+      outputTokens: 3100 + index * 400,
+      cacheReadTokens: 182_000,
+      cacheWriteTokens: 12_000,
+      costUsd: sample.cost,
+      calls: 4 + index,
+      tools: sample.tools,
+      toolErrors: sample.outcome === "failed" ? 2 : 0,
+      firstEntryId: 1 + index * 12,
+      lastEntryId: 12 + index * 12,
+    });
+  });
+
+  sampleRuns.sort((a, b) => b.endedAt - a.endedAt);
+
+  threads.set(thread.id, {
+    summary: {
+      ...thread,
+      spend: {
+        costUsd: picked.reduce((sum, sample) => sum + sample.cost, 0),
+        inputTokens: picked.length * 198_000,
+        outputTokens: picked.length * 3400,
+        runs: picked.length,
+      },
+    },
+    entries,
+  });
+};
 
 addThread(
   {
@@ -1699,6 +1802,26 @@ const handlers = Api.toLayer({
     Effect.sync(() => {
       modelSettings = settings;
     }),
+  ListRuns: ({ projectId: only, threadId, before, limit }) =>
+    Effect.sync(() =>
+      sampleRuns
+        .filter(
+          (run) =>
+            (only === undefined || run.projectId === only) &&
+            (threadId === undefined || run.threadId === threadId) &&
+            (before === undefined || run.endedAt < before),
+        )
+        .slice(0, limit ?? 50),
+    ),
+  ListThreadSpend: () =>
+    Effect.sync(() =>
+      threads
+        .values()
+        .map((thread) => thread.summary)
+        .filter((thread) => thread.spend !== undefined)
+        .toArray()
+        .toSorted((a, b) => (b.spend?.costUsd ?? 0) - (a.spend?.costUsd ?? 0)),
+    ),
   ListUsage: () =>
     Effect.sync(() =>
       Array.from({ length: 14 }, (_, index) => {
