@@ -39,10 +39,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ArtifactStore from "./lib/ArtifactStore.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as Cards from "./lib/Cards.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Linear from "./lib/Linear.ts";
+import { CARDS_SERVER } from "@farstep/contract/Card";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
 import * as AgentMemory from "./lib/AgentMemory.ts";
@@ -517,13 +519,13 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           if (project.kind === "conversation") {
             const conversation: TurnContext = {
-              systemPrompt: [CONVERSATION_ROLE, prefs, mem, art, mcpPrompt]
+              systemPrompt: [CONVERSATION_ROLE, prefs, mem, art, Cards.CARD_GUIDE, mcpPrompt]
                 .filter((part) => part !== "")
                 .join("\n\n"),
               model,
               repositories: [],
               setupScript: environment?.setupScript ?? "",
-              mcp: [Memory.MEMORY_SERVER, ...servers],
+              mcp: [Memory.MEMORY_SERVER, CARDS_SERVER, ...servers],
               ...environmentContext,
               claude,
               controls: layers,
@@ -543,6 +545,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               : `# Repositories\nEvery thread has these checked out under /workspace:\n${repos}`,
             mem,
             art,
+            kind === "orchestrator" ? Cards.CARD_GUIDE : "",
             mcpPrompt,
             kind === "orchestrator"
               ? `# Worker threads\n${reports || "(none yet)"}`
@@ -554,7 +557,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             model,
             repositories: project.repositories,
             setupScript: environment?.setupScript ?? "",
-            mcp: [Memory.MEMORY_SERVER, ...servers],
+            mcp: [Memory.MEMORY_SERVER, CARDS_SERVER, ...servers],
             ...environmentContext,
             claude,
             controls: layers,

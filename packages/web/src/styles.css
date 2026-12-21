@@ -7625,3 +7625,455 @@ button.review-row:focus-visible .review-add-mark {
     padding-left: 12px;
   }
 }
+
+/* ---------- Cards: a forecast, a scoreboard or a map above an answer ---------- */
+
+.live-card {
+  overflow: hidden;
+  width: 100%;
+  border-radius: var(--radius-sheet);
+  font-size: var(--text-ui);
+  line-height: var(--leading-ui);
+}
+
+.live-card-head {
+  display: flex;
+  align-items: baseline;
+  padding: 12px 16px 10px;
+  gap: 8px;
+}
+
+.live-card-title {
+  font-weight: 600;
+}
+
+.live-card-sub {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.weather {
+  --sky-top: var(--sky-clear-top);
+  --sky-bottom: var(--sky-clear-bottom);
+
+  background: linear-gradient(var(--sky-top), var(--sky-bottom));
+  color: var(--on-sky);
+}
+
+.weather.sky-partly {
+  --sky-top: var(--sky-partly-top);
+  --sky-bottom: var(--sky-partly-bottom);
+}
+
+.weather.sky-cloudy {
+  --sky-top: var(--sky-cloudy-top);
+  --sky-bottom: var(--sky-cloudy-bottom);
+}
+
+.weather.sky-fog {
+  --sky-top: var(--sky-fog-top);
+  --sky-bottom: var(--sky-fog-bottom);
+}
+
+.weather.sky-rain {
+  --sky-top: var(--sky-rain-top);
+  --sky-bottom: var(--sky-rain-bottom);
+}
+
+.weather.sky-snow {
+  --sky-top: var(--sky-snow-top);
+  --sky-bottom: var(--sky-snow-bottom);
+}
+
+.weather.sky-storm {
+  --sky-top: var(--sky-storm-top);
+  --sky-bottom: var(--sky-storm-bottom);
+}
+
+.weather.sky-night {
+  --sky-top: var(--sky-night-top);
+  --sky-bottom: var(--sky-night-bottom);
+}
+
+.weather-now {
+  position: relative;
+  padding: 16px 18px 14px;
+}
+
+/* A soft cloud of light in the corner, as the sky has. */
+.weather-now::before {
+  position: absolute;
+  top: -40px;
+  right: 6%;
+  width: 46%;
+  height: 130px;
+  border-radius: 50%;
+  background: var(--on-sky);
+  content: "";
+  filter: blur(34px);
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.weather.sky-night .weather-now::before,
+.weather.sky-storm .weather-now::before {
+  opacity: 0.08;
+}
+
+.weather-place {
+  position: relative;
+  font-weight: 500;
+}
+
+.weather-temp {
+  position: relative;
+  margin-top: 34px;
+  font-size: 44px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+
+.weather-line {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-top: 2px;
+  gap: 2px 16px;
+}
+
+.weather-source {
+  opacity: 0.85;
+}
+
+.weather-days {
+  position: relative;
+  display: flex;
+  height: 148px;
+  background: color-mix(in srgb, var(--sky-bottom) 70%, black);
+}
+
+.weather-curve {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 96px;
+}
+
+.weather-stroke {
+  fill: none;
+  stroke: var(--on-sky);
+  stroke-opacity: 0.8;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.weather-area {
+  fill: var(--on-sky);
+  fill-opacity: 0.07;
+}
+
+.weather-day {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 10px;
+  gap: 1px;
+}
+
+/* The high sits over the curve; the view sets `top` from the curve's height at this day. */
+.weather-high {
+  position: absolute;
+  font-variant-numeric: tabular-nums;
+}
+
+.weather-name {
+  font-size: var(--text-meta);
+}
+
+.weather-mark {
+  display: inline-flex;
+  height: 18px;
+  align-items: center;
+  font-size: var(--text-meta);
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.scores,
+.map {
+  border: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.scores-one {
+  max-width: 420px;
+}
+
+.games {
+  display: grid;
+  border-top: 1px solid var(--line);
+  background: var(--line);
+  gap: 1px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+}
+
+.game {
+  display: flex;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--raised);
+  color: inherit;
+  gap: 14px;
+  text-decoration: none;
+}
+
+a.game:hover {
+  background: var(--sunken);
+}
+
+.game-sides {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.game-side {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.game-logo {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 600;
+  place-items: center;
+}
+
+.game-logo-letter,
+.game-logo-image {
+  grid-area: 1 / 1;
+}
+
+.game-logo-image {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  font-size: 0;
+  line-height: 0;
+  place-items: center;
+}
+
+/* No fixed size: a logo that did not load then takes no room and shows no broken mark. */
+.game-logo-image img {
+  max-width: 100%;
+  max-height: 100%;
+  background: var(--raised);
+}
+
+a.game:hover .game-logo-image img {
+  background: var(--sunken);
+}
+
+.game-team {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-record {
+  display: none;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+.scores-one .game-record {
+  display: inline;
+}
+
+.game-score {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.game-lost .game-team,
+.game-lost .game-score {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.game-status {
+  display: inline-flex;
+  width: 76px;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  gap: 6px;
+  text-align: right;
+}
+
+.game-live {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.game-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  animation: game-live 1.6s var(--easing) infinite;
+  background: var(--danger);
+}
+
+@keyframes game-live {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.map-view {
+  position: relative;
+  overflow: hidden;
+  height: 260px;
+  background: var(--sunken);
+}
+
+.map-tile {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  background-size: 256px;
+}
+
+.map-pin {
+  position: absolute;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  margin: -32px 0 0 -13px;
+  color: var(--on-sky);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  place-items: center;
+  text-decoration: none;
+}
+
+.map-pin::before {
+  position: absolute;
+  border: 2px solid var(--on-sky);
+  border-radius: 50% 50% 50% 0;
+  background: var(--danger);
+  box-shadow: 0 2px 6px var(--scrim);
+  content: "";
+  inset: 0;
+  transform: rotate(-45deg);
+}
+
+.map-pin span {
+  position: relative;
+}
+
+.map-credit {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--raised) 85%, transparent);
+  color: var(--ink-2);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.map-places {
+  display: flex;
+  flex-direction: column;
+}
+
+.map-place {
+  display: flex;
+  align-items: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  color: inherit;
+  gap: 10px;
+  text-decoration: none;
+}
+
+.map-place:hover {
+  background: var(--sunken);
+}
+
+.map-place > .icon {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.map-number {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  place-items: center;
+}
+
+.map-place-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.map-place-name {
+  font-weight: 500;
+}
+
+.map-place-detail {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (width <= 640px) {
+  .weather-temp {
+    margin-top: 18px;
+  }
+
+  /* Eight days are narrow on a phone: the chance of rain stands without its drop. */
+  .weather-mark .icon-drop {
+    display: none;
+  }
+
+  .map-view {
+    height: 220px;
+  }
+}

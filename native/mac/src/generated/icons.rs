@@ -772,3 +772,163 @@ pub const LINK_W24: Icon = Icon::svg(
     "link_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1\"/><path d=\"M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1\"/></svg>",
 );
+pub const SUN: Icon = Icon::svg(
+    "sun",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\"/><path d=\"M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4\"/></svg>",
+);
+pub const SUN_W2: Icon = Icon::svg(
+    "sun_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\"/><path d=\"M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4\"/></svg>",
+);
+pub const SUN_W22: Icon = Icon::svg(
+    "sun_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\"/><path d=\"M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4\"/></svg>",
+);
+pub const SUN_W24: Icon = Icon::svg(
+    "sun_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 12a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\"/><path d=\"M12 2.5v2M12 19.5v2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M2.5 12h2M19.5 12h2M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4\"/></svg>",
+);
+pub const MOON: Icon = Icon::svg(
+    "moon",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/></svg>",
+);
+pub const MOON_W2: Icon = Icon::svg(
+    "moon_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/></svg>",
+);
+pub const MOON_W22: Icon = Icon::svg(
+    "moon_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/></svg>",
+);
+pub const MOON_W24: Icon = Icon::svg(
+    "moon_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z\"/></svg>",
+);
+pub const CLOUD: Icon = Icon::svg(
+    "cloud",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-.5 8.5z\"/></svg>",
+);
+pub const CLOUD_W2: Icon = Icon::svg(
+    "cloud_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-.5 8.5z\"/></svg>",
+);
+pub const CLOUD_W22: Icon = Icon::svg(
+    "cloud_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-.5 8.5z\"/></svg>",
+);
+pub const CLOUD_W24: Icon = Icon::svg(
+    "cloud_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 18a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 9.5a4.3 4.3 0 0 1-.5 8.5z\"/></svg>",
+);
+pub const CLOUD_SUN: Icon = Icon::svg(
+    "cloudSun",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 4.5V3M3.8 6.3l1 1M2 11h1.5M12.2 6.3l-1 1\"/><path d=\"M5.2 12.4a3.6 3.6 0 0 1 5.7-4\"/><path d=\"M9 20a3.5 3.5 0 0 1-.4-7 5 5 0 0 1 9.7 1.2A3 3 0 0 1 18 20z\"/></svg>",
+);
+pub const CLOUD_SUN_W2: Icon = Icon::svg(
+    "cloudSun_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 4.5V3M3.8 6.3l1 1M2 11h1.5M12.2 6.3l-1 1\"/><path d=\"M5.2 12.4a3.6 3.6 0 0 1 5.7-4\"/><path d=\"M9 20a3.5 3.5 0 0 1-.4-7 5 5 0 0 1 9.7 1.2A3 3 0 0 1 18 20z\"/></svg>",
+);
+pub const CLOUD_SUN_W22: Icon = Icon::svg(
+    "cloudSun_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 4.5V3M3.8 6.3l1 1M2 11h1.5M12.2 6.3l-1 1\"/><path d=\"M5.2 12.4a3.6 3.6 0 0 1 5.7-4\"/><path d=\"M9 20a3.5 3.5 0 0 1-.4-7 5 5 0 0 1 9.7 1.2A3 3 0 0 1 18 20z\"/></svg>",
+);
+pub const CLOUD_SUN_W24: Icon = Icon::svg(
+    "cloudSun_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 4.5V3M3.8 6.3l1 1M2 11h1.5M12.2 6.3l-1 1\"/><path d=\"M5.2 12.4a3.6 3.6 0 0 1 5.7-4\"/><path d=\"M9 20a3.5 3.5 0 0 1-.4-7 5 5 0 0 1 9.7 1.2A3 3 0 0 1 18 20z\"/></svg>",
+);
+pub const CLOUD_RAIN: Icon = Icon::svg(
+    "cloudRain",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"M8 18.5l-1 2.5M12 18.5l-1 2.5M16 18.5l-1 2.5\"/></svg>",
+);
+pub const CLOUD_RAIN_W2: Icon = Icon::svg(
+    "cloudRain_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"M8 18.5l-1 2.5M12 18.5l-1 2.5M16 18.5l-1 2.5\"/></svg>",
+);
+pub const CLOUD_RAIN_W22: Icon = Icon::svg(
+    "cloudRain_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"M8 18.5l-1 2.5M12 18.5l-1 2.5M16 18.5l-1 2.5\"/></svg>",
+);
+pub const CLOUD_RAIN_W24: Icon = Icon::svg(
+    "cloudRain_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"M8 18.5l-1 2.5M12 18.5l-1 2.5M16 18.5l-1 2.5\"/></svg>",
+);
+pub const CLOUD_SNOW: Icon = Icon::svg(
+    "cloudSnow",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"M8 19h.01M12 21h.01M16 19h.01\"/></svg>",
+);
+pub const CLOUD_SNOW_W2: Icon = Icon::svg(
+    "cloudSnow_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"M8 19h.01M12 21h.01M16 19h.01\"/></svg>",
+);
+pub const CLOUD_SNOW_W22: Icon = Icon::svg(
+    "cloudSnow_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"M8 19h.01M12 21h.01M16 19h.01\"/></svg>",
+);
+pub const CLOUD_SNOW_W24: Icon = Icon::svg(
+    "cloudSnow_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"M8 19h.01M12 21h.01M16 19h.01\"/></svg>",
+);
+pub const CLOUD_BOLT: Icon = Icon::svg(
+    "cloudBolt",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"m12.5 13.5-2.5 3.5h3.5l-2 3.5\"/></svg>",
+);
+pub const CLOUD_BOLT_W2: Icon = Icon::svg(
+    "cloudBolt_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"m12.5 13.5-2.5 3.5h3.5l-2 3.5\"/></svg>",
+);
+pub const CLOUD_BOLT_W22: Icon = Icon::svg(
+    "cloudBolt_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"m12.5 13.5-2.5 3.5h3.5l-2 3.5\"/></svg>",
+);
+pub const CLOUD_BOLT_W24: Icon = Icon::svg(
+    "cloudBolt_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M7 15a4 4 0 0 1-.6-7.96A6 6 0 0 1 18 6.5a4.3 4.3 0 0 1-.5 8.5z\"/><path d=\"m12.5 13.5-2.5 3.5h3.5l-2 3.5\"/></svg>",
+);
+pub const FOG: Icon = Icon::svg(
+    "fog",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 8h14M3 12h18M5 16h14\"/></svg>",
+);
+pub const FOG_W2: Icon = Icon::svg(
+    "fog_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 8h14M3 12h18M5 16h14\"/></svg>",
+);
+pub const FOG_W22: Icon = Icon::svg(
+    "fog_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 8h14M3 12h18M5 16h14\"/></svg>",
+);
+pub const FOG_W24: Icon = Icon::svg(
+    "fog_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 8h14M3 12h18M5 16h14\"/></svg>",
+);
+pub const DROP: Icon = Icon::svg(
+    "drop",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z\"/></svg>",
+);
+pub const DROP_W2: Icon = Icon::svg(
+    "drop_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z\"/></svg>",
+);
+pub const DROP_W22: Icon = Icon::svg(
+    "drop_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z\"/></svg>",
+);
+pub const DROP_W24: Icon = Icon::svg(
+    "drop_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 3.5c3 3.6 5.5 6.6 5.5 10a5.5 5.5 0 0 1-11 0c0-3.4 2.5-6.4 5.5-10z\"/></svg>",
+);
+pub const MAP_PIN: Icon = Icon::svg(
+    "mapPin",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z\"/><path d=\"M9.5 9.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0\"/></svg>",
+);
+pub const MAP_PIN_W2: Icon = Icon::svg(
+    "mapPin_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z\"/><path d=\"M9.5 9.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0\"/></svg>",
+);
+pub const MAP_PIN_W22: Icon = Icon::svg(
+    "mapPin_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z\"/><path d=\"M9.5 9.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0\"/></svg>",
+);
+pub const MAP_PIN_W24: Icon = Icon::svg(
+    "mapPin_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z\"/><path d=\"M9.5 9.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0 -5 0\"/></svg>",
+);

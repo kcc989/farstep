@@ -1,4 +1,6 @@
+import { type Card, cardOf } from "@farstep/contract/Card";
 import { Entry, type Attachment, type WorkerReport } from "@farstep/contract/Thread";
+import * as Option from "effect/Option";
 
 /** A thread row under a message: one the project started, or one it wrote to. */
 export type ThreadLink = { readonly id: string; readonly threadId: string; readonly title: string };
@@ -34,6 +36,7 @@ export type ChatItem =
     }
   | { readonly kind: "threads"; readonly id: string; readonly threads: ReadonlyArray<ThreadLink> }
   | { readonly kind: "notice"; readonly id: string; readonly text: string }
+  | { readonly kind: "card"; readonly id: string; readonly card: Card }
   | {
       readonly kind: "artifact";
       readonly id: string;
@@ -112,7 +115,11 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
       },
       Thinking: () => undefined,
       ToolCall: () => undefined,
-      ToolResult: () => undefined,
+      ToolResult: (item) => {
+        const card = item.isError ? Option.none() : cardOf(item.output);
+
+        if (Option.isSome(card)) items.push({ kind: "card", id: item.id, card: card.value });
+      },
       Routed: (item) => hang({ id: item.id, threadId: item.threadId, title: item.title }),
       Report: (item) =>
         items.push({

@@ -258,3 +258,28 @@ versions, opens in a panel beside the chat, and has its own link
   storage or token) and `srcdoc`. A Content-Security-Policy meta tag goes before
   the page: inline and HTTPS scripts, styles, fonts and images only; no fetch, no
   form submits, no frames.
+
+## Cards
+
+A card is a fixed visual block above an answer: a forecast, a scoreboard, a
+map. A card is for a small set of facts that people ask for often and that
+read better as a picture. An artifact is for all other things to look at.
+
+- **Asking for one.** The built-in `cards` MCP server (`lib/Cards.ts`, routed
+  by the MCP gateway like `memory`) has one tool for each card: `weather`,
+  `scores`, `map`. Every thread has the server, in every run mode, and its
+  tools are never asked about. The rule for when to call one is `CARD_GUIDE`,
+  one section of the system prompt for chats and project chats.
+- **Facts.** The tool reads a public source that needs no key (Open-Meteo,
+  ESPN's scoreboard, OpenStreetMap search), so a card never shows numbers a
+  model wrote. When the source fails or finds nothing, the tool says so and the
+  model answers in text.
+- **Transport.** The tool's output is text for the model and one
+  `Card: {json}` line (`contract/Card.ts`). No new transcript entry: a client
+  reads the card from the `ToolResult`, shows it in place of that step, and a
+  client that does not know cards shows the step as before.
+- **A new card.** Add a case to `Card` in the contract, a tool in
+  `lib/Cards.ts`, and a view in `web/src/ui/Cards.ts`. Colors come from the
+  design tokens (`sky` holds the weather skies).
+- **Not done.** The Mac app shows the tool step, not the card. The map does
+  not pan or zoom. Leagues outside the list in `LEAGUES` need a web search.
