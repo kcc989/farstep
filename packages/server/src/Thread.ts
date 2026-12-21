@@ -1680,6 +1680,38 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const kick = drive.schedule("turn", { after: 0, payload: null }).pipe(Effect.orDie);
 
+      /**
+       * Start the workspace of a thread that someone opened, so the platform's boot (up to
+       * 20 s and more) runs while they read and type, not after they send. Only for an
+       * agent that runs in the workspace, and only after a first turn: that turn's context
+       * says what to clone. An unused workspace stops again after its idle time.
+       */
+      const warm = yield* Alchemy.makeCallback(
+        "warm",
+        Effect.fn(function* () {
+          const current = yield* meta;
+          const choice = choiceOf(current);
+
+          if (choice === null || current.context === null) return;
+
+          if (current.summary.state === "Resolved" || current.turn !== null) return;
+
+          const info = yield* credentials.getByName(choice.credentialId).info();
+
+          if (info === null || info.status === "failed") return;
+
+          if (
+            info.provider !== "claude-subscription" &&
+            info.provider !== "antigravity-subscription"
+          )
+            return;
+
+          yield* ensureContainer(info.provider);
+        }, Effect.ignore),
+      );
+
+      const kickWarm = warm.schedule("open", { after: 0, payload: null }).pipe(Effect.ignore);
+
       /** Queue a turn from inside the thread (an MCP result that arrived later). */
       const enqueue = (requestId: string, text: string, shown: Entry) =>
         Effect.gen(function* () {
@@ -2246,6 +2278,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             Effect.gen(function* () {
               const current = yield* meta;
               const replay = yield* entriesAfter(after, 2000);
+
+              yield* kickWarm;
               const last = Number(replay.at(-1)?.id ?? after);
 
               const head = [

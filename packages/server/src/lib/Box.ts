@@ -44,12 +44,12 @@ export const armEgress = (box: ContainerClient, egress: Cloudflare.Fetcher) =>
   });
 
 /**
- * The size of a workspace: 1 vCPU, 6 GiB memory, 12 GB disk. The default ("lite":
- * 1/16 vCPU, 256 MiB, 2 GB disk) cannot hold the image, and a vendor CLI takes most
- * of a minute to start on it. CPU is billed for what is used, so the larger size costs
- * more for its memory and disk only.
+ * The size of a workspace: 1/2 vCPU, 4 GiB memory, 8 GB disk. The default ("lite":
+ * 1/16 vCPU, 256 MiB, 2 GB disk) cannot hold the image. On the speed probe the vendor
+ * CLI started as fast on this size as on "standard-2"; only "standard-4" was faster
+ * (1.3 s against 2 to 3 s), at three times the memory cost.
  */
-export const INSTANCE: WorkspaceSize = "standard-2";
+export const INSTANCE: WorkspaceSize = "standard-1";
 
 /**
  * How long a workspace stays up after its Durable Object went quiet. With no timeout the

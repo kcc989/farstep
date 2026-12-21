@@ -444,6 +444,17 @@ const program = Effect.gen(function* () {
 
       console.log(`live: ${[...seen].join(" ")}`);
 
+      // A second message has no first-time setup (memory repositories, new objects):
+      // how long until the thread shows it is what every later message waits.
+      const before = yield* lastAt(threadId);
+
+      const again = yield* Effect.all(
+        [nextEntry(threadId, before, 30_000, Entry.guards.User), send(threadId, "Say hi again.")],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.catch(() => Effect.succeed(null)));
+
+      console.log(`live: second message shown after ${again === null ? "?" : again[0].ms}ms`);
+
       if (![...seen].some((item) => item.startsWith("Notice")))
         return yield* Effect.fail(
           new Error("live: the open watcher did not get the turn's entries"),
