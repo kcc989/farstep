@@ -5,6 +5,7 @@
 //! `src/generated` from the TypeScript sources by `scripts/native-gen.ts`.
 
 mod app;
+mod audio;
 mod browser;
 mod code;
 mod config;
@@ -78,6 +79,12 @@ const SCENES: &[Scene] = &[
     ("usage-panel", |s| {
         open(s, Route::Project("proj_farstep".into()));
         s.usage_open = true;
+    }),
+    // The project chat while the microphone records, with a meter of sample levels.
+    ("voice", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        let levels = (0..60).map(|bar| 0.12 + 0.5 * ((bar as f32 * 0.7).sin().abs() * (bar as f32 * 0.13).cos().abs()));
+        s.voice = app::Voice::Recording(audio::Recording::silent(), levels.collect(), f64::MAX);
     }),
     ("conversation-steps", |s| {
         open(s, Route::Project("chat_safari".into()));
