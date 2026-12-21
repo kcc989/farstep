@@ -23,7 +23,14 @@ import {
   transcriptMarkdown,
 } from "@farstep/contract/Export";
 import { hostOf, isFetchTool, isSearchTool, sourcesOf, type Source } from "@farstep/contract/Web";
-import { groupSteps, stepGroupLabel, stepKindOf, stepsLive, stepsSummary } from "../ui/Steps.ts";
+import {
+  groupSteps,
+  stepGroupLabel,
+  stepKindOf,
+  stepNameOf,
+  stepsLive,
+  stepsSummary,
+} from "../ui/Steps.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -42,6 +49,7 @@ import {
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
 import { ReviewPanel } from "./Review.ts";
+import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
@@ -122,6 +130,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClosedArtifact: {},
   OpenedReview: {},
   ClosedReview: {},
+  ToggledBrowser: {},
+  ClosedBrowser: {},
   PickedRailTab: { tab: Schema.Literals(["threads", "context"]) },
   ToggledMenu: { id: Schema.String },
   ClosedMenu: {},
@@ -543,7 +553,7 @@ const webStepView = (h: H, call: ToolCall, result: ToolResult | undefined) => {
  * (and the file, for file steps): a command's text is detail for whoever opens the row.
  */
 const stepRow = (h: H, call: ToolCall, result: ToolResult | undefined, abstract: boolean) => {
-  const kind = stepKindOf(call.name);
+  const kind = stepKindOf(stepNameOf(call));
   const failed = result?.isError === true;
 
   return h.details
@@ -581,7 +591,7 @@ const stepsView = (
   results: ReadonlyMap<string, ToolResult>,
   live: boolean,
 ) => {
-  const names = block.calls.map((call) => call.name);
+  const names = block.calls.map(stepNameOf);
 
   return h.details
     .key(block.id)
@@ -926,6 +936,16 @@ const THREAD_MENU = "thread";
 
 /** Fork (workers and chats) and Share (every thread) in the thread's header. */
 const threadTools = (h: H, forkable: boolean) => [
+  // Threads with a workspace (the forkable ones) have a browser.
+  forkable
+    ? h.button
+        .class("icon-button")
+        .attr("type", "button")
+        .attr("aria-label", "Browser")
+        .attr("title", "Browser: watch the agent's browser, or take it over")
+        .on("click", ThreadPageMessage.ToggledBrowser())
+        .children(icon(h, "globe", 17))
+    : null,
   forkable
     ? h.button
         .class("icon-button")
@@ -2185,6 +2205,8 @@ export const ThreadPageNoDeps = Html.component({
     artifact: Schema.NullOr(Schema.Struct({ artifactId: Schema.String, version: Schema.Number })),
     /** The review pane (the branch's diff) is open beside the chat. */
     review: Schema.Boolean,
+    /** The workspace browser is open beside the chat (an open artifact goes first). */
+    browser: Schema.Boolean,
     /** The share dialog is open. */
     share: Schema.Boolean,
     /** The owner message a rewind waits to be confirmed on. */
@@ -2247,6 +2269,7 @@ export const ThreadPageNoDeps = Html.component({
     reactions: loadReactions(),
     artifact: null,
     review: false,
+    browser: false,
     share: false,
     rewind: null,
     slashIndex: 0,
@@ -2620,8 +2643,10 @@ export const ThreadPageNoDeps = Html.component({
     OpenedArtifact: ($, { artifactId, version }) =>
       $.evolve({ artifact: { artifactId, version }, review: false }),
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
-    OpenedReview: ($) => $.evolve({ review: true, artifact: null }),
+    OpenedReview: ($) => $.evolve({ review: true, artifact: null, browser: false }),
     ClosedReview: ($) => $.evolve({ review: false }),
+    ToggledBrowser: ($) => $.evolve({ browser: !$.model.browser, artifact: null, review: false }),
+    ClosedBrowser: ($) => $.evolve({ browser: false }),
     SignedIn: ($) =>
       $.evolve({ signIn: null }).run(
         ResumeThread.make({ threadId: $.props.threadId }).pipe(
@@ -2716,7 +2741,7 @@ export const ThreadPageNoDeps = Html.component({
           h.div
             .class(
               "thread-body",
-              (model.artifact !== null || model.review) && "thread-body-artifact",
+              (model.artifact !== null || model.review || model.browser) && "thread-body-artifact",
               model.review && "thread-body-review",
             )
             .children(
@@ -2922,29 +2947,35 @@ export const ThreadPageNoDeps = Html.component({
                         Sent: () => ThreadPageMessage.ClosedReview(),
                       },
                     })
-                  : summary === null || conversation
-                    ? null
-                    : orchestrator
-                      ? model.railTab === null
-                        ? null
-                        : orchestratorRail(
+                  : model.browser
+                    ? BrowserPanel(h, {
+                        key: `browser-${h.props.threadId}`,
+                        props: { threadId: h.props.threadId },
+                        onEmit: { Closed: () => ThreadPageMessage.ClosedBrowser() },
+                      })
+                    : summary === null || conversation
+                      ? null
+                      : orchestrator
+                        ? model.railTab === null
+                          ? null
+                          : orchestratorRail(
+                              h,
+                              project,
+                              threads,
+                              memory.length,
+                              credentials,
+                              model.railTab,
+                              model.railPicked,
+                              now,
+                            )
+                        : workerRail(
                             h,
+                            summary,
                             project,
-                            threads,
-                            memory.length,
                             credentials,
-                            model.railTab,
-                            model.railPicked,
+                            AsyncResult.getOrElse(h.queries.checks, () => []),
                             now,
-                          )
-                      : workerRail(
-                          h,
-                          summary,
-                          project,
-                          credentials,
-                          AsyncResult.getOrElse(h.queries.checks, () => []),
-                          now,
-                        ),
+                          ),
             ),
           model.menu === null
             ? null

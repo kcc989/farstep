@@ -703,3 +703,44 @@ export class SendReview extends UiRpc.CommandService<SendReview>()("farstep/Send
   tag: "SendReview",
   invalidates: () => [ThreadsTag],
 }) {}
+
+/* ---------- the workspace browser ---------- */
+
+export const BrowserTag = Query.Tag("browser");
+
+export class GetBrowser extends UiRpc.QueryService<GetBrowser>()("farstep/GetBrowser", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetBrowser",
+  tags: [BrowserTag],
+  staleTime: "2 seconds",
+  refetchInterval: "5 seconds",
+}) {}
+
+export class StartBrowser extends UiRpc.CommandService<StartBrowser>()("farstep/StartBrowser", {
+  group: Api,
+  client: ApiClient,
+  tag: "StartBrowser",
+  invalidates: () => [BrowserTag],
+}) {}
+
+export class SetBrowserController extends UiRpc.CommandService<SetBrowserController>()(
+  "farstep/SetBrowserController",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SetBrowserController",
+    invalidates: () => [BrowserTag, ThreadsTag],
+  },
+) {}
+
+/** The next screen picture: a long poll the panel repeats while it is open. */
+export class FetchBrowserFrame extends UiRpc.CommandService<FetchBrowserFrame>()(
+  "farstep/FetchBrowserFrame",
+  { group: Api, client: ApiClient, tag: "GetBrowserFrame", invalidates: () => [] },
+) {}
+
+export class SendBrowserInput extends UiRpc.CommandService<SendBrowserInput>()(
+  "farstep/SendBrowserInput",
+  { group: Api, client: ApiClient, tag: "SendBrowserInput", invalidates: () => [] },
+) {}
