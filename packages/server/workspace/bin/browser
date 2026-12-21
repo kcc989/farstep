@@ -2,7 +2,8 @@
 // The agent's handle on the workspace browser. Starts the browser server when it
 // is not running, sends one command, prints the answer. Run `browser help`.
 import { spawn } from "node:child_process";
-import { openSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, openSync } from "node:fs";
 
 const PORT = Number(process.env.FARSTEP_BROWSER_PORT ?? 9230);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -14,6 +15,22 @@ const up = () =>
     .catch(() => false);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const CHROME = process.env.FARSTEP_CHROME ?? "/usr/bin/chromium";
+
+// The image has no browser, so that every workspace boots fast: the first use installs it.
+if (!existsSync(CHROME)) {
+  console.error("browser: installing Chromium, on first use in this workspace (about a minute)");
+
+  const installed = spawnSync("/opt/farstep/bin/install-browser", { stdio: ["ignore", 2, 2] });
+
+  if (installed.status !== 0 || !existsSync(CHROME)) {
+    console.error(
+      "browser: could not install Chromium. It comes from deb.debian.org, which needs network access Limited (with package managers) or Full.",
+    );
+    process.exit(1);
+  }
+}
 
 if (!(await up())) {
   // Detached, with its output in a log: an exec waits for every open output to close.

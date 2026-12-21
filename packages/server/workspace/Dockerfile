@@ -5,7 +5,7 @@ FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6
 ARG CLAUDE_CODE_VERSION=2.1.353
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl git gh jq procps unzip python3 \
+  && apt-get install -y --no-install-recommends ca-certificates curl git gh jq procps unzip python3 build-essential \
   && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
@@ -18,6 +18,9 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
   && ln -sf /root/.local/bin/agy /usr/local/bin/agy \
   && agy --version
 
+# The workspace browser is not in the image: Chromium with its libraries and fonts adds
+# 740 MB, and a new workspace on a host without the image took 8 to 34 s to boot with it,
+# against 6 to 13 s without. `browser` installs it on first use (bin/install-browser).
 COPY browser/ /opt/farstep/browser/
 COPY bin/ /opt/farstep/bin/
 RUN chmod +x /opt/farstep/bin/*
