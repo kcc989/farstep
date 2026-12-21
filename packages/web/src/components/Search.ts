@@ -24,6 +24,7 @@ const Target = Schema.TaggedUnion({
   ProjectSettings: { projectId: Schema.String },
   Credentials: {},
   NewProject: {},
+  Welcome: {},
 });
 
 type Target = typeof Target.Type;
@@ -63,6 +64,7 @@ const go = (target: Target) =>
     ProjectSettings: ({ projectId }) => Navigation.ProjectSettings.push({ params: { projectId } }),
     Credentials: () => Navigation.Settings.push({}),
     NewProject: () => Navigation.NewProject.push({}),
+    Welcome: () => Navigation.Welcome.push({}),
   });
 
 const matches = (query: string, text: string) =>
@@ -147,6 +149,16 @@ const resultsOf = (
       icon: "plus",
       thread: null,
       target: Target.cases.NewProject.make({}),
+    });
+
+  if (matches(query, "Set up Farstep") || matches(query, "Welcome"))
+    results.push({
+      key: "welcome",
+      label: "Set up Farstep",
+      meta: "Getting started",
+      icon: "check",
+      thread: null,
+      target: Target.cases.Welcome.make({}),
     });
 
   return results.slice(0, RESULT_LIMIT);

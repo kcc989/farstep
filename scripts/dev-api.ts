@@ -4,6 +4,7 @@
  * It runs no agents; a message to a thread gets a canned reply.
  *
  *   bun scripts/dev-api.ts            # listens on :8787
+ *   FARSTEP_DEV_FRESH=1 bun scripts/dev-api.ts   # no model and no chat: the welcome flow
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
@@ -168,6 +169,12 @@ const projects: Array<Project> = [
     createdAt: now - 2 * 24 * 60 * MINUTE,
   },
 ];
+
+// FARSTEP_DEV_FRESH=1: a deployment just claimed, with no model and no chat (the welcome flow).
+if (process.env["FARSTEP_DEV_FRESH"] === "1") {
+  credentials.length = 0;
+  projects.length = 0;
+}
 
 /** The key of general memory in the dev store. */
 const GENERAL = "general";
