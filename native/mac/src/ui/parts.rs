@@ -1,18 +1,14 @@
 //! Pieces many screens share: icons, state glyphs, the composer, elevations.
 
 use rune::tok::TextStyle;
-use rune::{
-    Color, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text, text_input,
-};
+use rune::{Color, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text};
 
-use crate::app::{Effective, effort_label, new_chat_current, new_chat_options, pick_new_chat_model, resolve_controls};
-use crate::app::{
-    Route, State, model_name, navigate, pick_files, picker_models, provider_name, send, set_thread_model, stage_files,
-};
+use crate::app::{Route, State, model_name, navigate, picker_models, provider_name, set_thread_model};
+use crate::app::{new_chat_current, new_chat_options, pick_new_chat_model};
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::Attachment;
-use crate::generated::contract::{ModelChoice, ModelEntry, PermissionMode, Provider, ThreadState};
+use crate::generated::contract::{ModelChoice, ModelEntry, Provider, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{self, sans};
@@ -44,7 +40,7 @@ pub fn underlined(content: impl Into<String>, style: TextStyle, color: Color) ->
 }
 
 /// A circle as SVG path data, scaled from the 24px icon grid.
-fn ring(cx: f32, cy: f32, r: f32, k: f32) -> String {
+pub fn ring(cx: f32, cy: f32, r: f32, k: f32) -> String {
     let (cx, cy, r) = (cx * k, cy * k, r * k);
     format!("M{} {cy}a{r} {r} 0 1 0 {} 0a{r} {r} 0 1 0 {} 0", cx - r, 2.0 * r, -2.0 * r)
 }
@@ -90,16 +86,6 @@ pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) 
 /// A 17px box that centers a glyph, as `.side-icon` does.
 pub fn glyph_box(glyph: El) -> El {
     el().size(17.0, 17.0).center().child(glyph)
-}
-
-/// The send button: a 32px ink circle with an up arrow (`.send-button`), dimmed while empty.
-pub fn send_button(p: &Palette, enabled: bool) -> El {
-    let alpha = if enabled { 1.0 } else { 0.3 };
-    el().size(32.0, 32.0).radius(999.0).fill(theme::mix(p.ink, p.raised, alpha)).center().child(icon(
-        &icons::ARROW_UP_W24,
-        16.0,
-        theme::mix(p.sheet, p.raised, alpha),
-    ))
 }
 
 /// One model a picker menu offers (`ModelOption`): value is "credentialId|model".
@@ -244,23 +230,23 @@ fn menu_id(value: &str) -> String {
     if value.is_empty() { "default".to_owned() } else { value.to_owned() }
 }
 
-/// The picker button: the model's name, the provider's short name only when the same name is on
-/// two providers, and a chevron (`.model-picker`).
+/// The picker below the message box: the model's name, and the provider's short name only when
+/// the same name is on two providers (`.composer-foot .model-picker`).
 fn picker_button(p: &Palette, shown: String, clash: Option<&'static str>) -> El {
-    let style = sans(13.0, 17.0, 500.0);
+    let style = sans(13.0, 16.0, 400.0);
     let mut picker = row()
         .key("model-picker")
-        .h(32.0)
-        .px(10.0)
+        .h(28.0)
+        .px(8.0)
         .gap(6.0)
         .items_center()
-        .radius(tokens::RADIUS_PILL)
-        .hover_fill(p.sunken.c())
-        .child(label(shown, style, p.ink.c()));
+        .radius(tokens::RADIUS_CONTROL)
+        .hover_fill(theme::mix(p.ink, p.sheet, 0.07))
+        .child(label(shown, style, p.ink2.c()));
     if let Some(short) = clash {
         picker = picker.child(label(short, style, p.ink3.c()));
     }
-    picker.child(icon(&icons::CHEVRON_DOWN, 12.0, p.ink2.c()))
+    picker
 }
 
 /// The provider to show beside the current option, when its name clashes.
@@ -305,7 +291,7 @@ fn thread_current(s: &State) -> String {
         .unwrap_or_default()
 }
 
-/// The model picker in the composer: "Opus 5.5 ⌄".
+/// The model picker in the composer: "Opus 5.5".
 pub fn model_picker(s: &State, p: &Palette) -> El {
     let options = thread_options(s);
     let current = thread_current(s);
@@ -319,7 +305,7 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
 }
 
 /// Home's `.model-picker`: the model a new chat starts on, or Connect a model.
-fn home_model_picker(s: &State, p: &Palette) -> El {
+pub fn home_model_picker(s: &State, p: &Palette) -> El {
     let Some((current, model, _)) = new_chat_current(s) else {
         return picker_button(p, "Connect a model".to_owned(), None)
             .on_press(|s: &mut State| navigate(s, Route::Settings));
@@ -381,138 +367,6 @@ pub fn icon_button(p: &Palette, glyph: &'static Icon) -> El {
         17.0,
         p.ink2.c(),
     ))
-}
-
-/// "12k", "1.2M" (`tokenCount`).
-fn token_count(tokens: f64) -> String {
-    if tokens >= 1_000_000.0 {
-        format!("{:.1}M", tokens / 1_000_000.0)
-    } else if tokens >= 1000.0 {
-        format!("{}k", (tokens / 1000.0).round())
-    } else {
-        format!("{}", tokens.round())
-    }
-}
-
-/// `.context-meter`: how full the model's context is after the last call, as a ring and a
-/// share, blue from 80% (`CONTEXT_WARN`). A press puts `/compact` in the composer.
-fn context_meter(s: &State, p: &Palette) -> Option<El> {
-    let context = s.data.thread.as_ref()?.context.as_ref()?;
-    let used = context.used_tokens.0;
-    let share = context.window_tokens.filter(|w| w.0 > 0.0).map(|w| (used / w.0).min(1.0));
-    let ink = if share.is_some_and(|share| share >= 0.8) { p.signal.c() } else { p.ink2.c() };
-    let k = 16.0 / 20.0;
-    let mut shape = Shape::new().stroke_svg(&ring(10.0, 10.0, 8.0, k), 2.4 * k, LineCap::Butt, p.track.c());
-    if let Some(share) = share.filter(|share| *share > 0.0) {
-        let angle = share.min(0.9999) * std::f64::consts::TAU;
-        let (x, y) = (10.0 + 8.0 * angle.sin(), 10.0 - 8.0 * angle.cos());
-        let large = if angle > std::f64::consts::PI { 1 } else { 0 };
-        let arc =
-            format!("M{} {}A{} {} 0 {large} 1 {} {}", 10.0 * k, 2.0 * k, 8.0 * k, 8.0 * k, x as f32 * k, y as f32 * k);
-        shape = shape.stroke_svg(&arc, 2.4 * k, LineCap::Round, ink);
-    }
-    let text = match share {
-        Some(share) => format!("{}%", (share * 100.0).round()),
-        None => token_count(used),
-    };
-    Some(
-        row()
-            .key("context-meter")
-            .h(32.0)
-            .px(8.0)
-            .gap(6.0)
-            .items_center()
-            .radius(tokens::RADIUS_CONTROL)
-            .hover_fill(p.sunken.c())
-            .child(canvas(shape).size(16.0, 16.0))
-            .child(label(text, sans(12.5, 16.0, 500.0), ink))
-            .on_press(|s: &mut State| s.draft = rune::TextEdit::new("/compact ")),
-    )
-}
-
-/// `.composer-tools`: the sliders, blue when a control is narrower than the default, with
-/// the permission mode beside them unless it is Auto (`Controls.ts`).
-fn tools_button(s: &State, p: &Palette) -> El {
-    let effective = s.data.controls.as_ref().map(resolve_controls);
-    let limited = effective.as_ref().is_some_and(Effective::limited);
-    let mode = effective.as_ref().map_or(PermissionMode::Auto, |e| e.mode);
-    let ink = if limited { p.signal.c() } else { p.ink2.c() };
-    let mut button = row()
-        .h(32.0)
-        .px(8.0)
-        .gap(6.0)
-        .items_center()
-        .radius(tokens::RADIUS_CONTROL)
-        .hover_fill(p.sunken.c())
-        .child(icon(&icons::SLIDERS, 16.0, ink))
-        .key("tools-button")
-        .on_press(|s: &mut State| s.tools_open = !s.tools_open);
-    let text = match mode {
-        PermissionMode::Auto => None,
-        PermissionMode::AcceptEdits => Some("Accept edits"),
-        PermissionMode::Ask => Some("Ask"),
-        PermissionMode::Plan => Some("Plan"),
-    };
-    if let Some(text) = text {
-        button = button.child(label(text, sans(12.5, 16.0, 500.0), ink));
-    }
-    if let Some(effort) = effective.and_then(|e| e.effort) {
-        button = button.child(label(effort_label(effort), sans(12.5, 16.0, 500.0), ink));
-    }
-    button
-}
-
-/// `.composer`: a raised, rounded box with the input over a row of hint, picker and send.
-/// Return sends; Shift+Return starts a new line.
-pub fn composer(s: &State, p: &Palette, placeholder: &str, hint: &str, input_height: f32, picker: bool) -> El {
-    let input = text_input(&s.draft, sans(15.0, 22.5, 400.0))
-        .key("composer")
-        .label(placeholder)
-        .w_full()
-        .min_h(input_height)
-        .placeholder(placeholder, p.ink3.c())
-        .color(p.ink.c())
-        .on_edit(|s: &mut State| &mut s.draft)
-        .on_submit(|s: &mut State, _| send(s));
-    let note = match &s.send_error {
-        Some(reason) => label(reason.as_str(), sans(12.0, 18.0, 400.0), p.danger.c()),
-        None => label(hint, sans(12.0, 18.0, 400.0), p.ink3.c()),
-    };
-    // `.composer-attach`: opens the file dialog; files can also be dropped on the composer.
-    let attach = el()
-        .size(32.0, 32.0)
-        .ml(-6.0)
-        .center()
-        .radius(tokens::RADIUS_CONTROL)
-        .hover_fill(p.sunken.c())
-        .child(icon(&icons::PLUS, 17.0, p.ink2.c()))
-        .key("composer-attach")
-        .on_press(pick_files);
-    let mut controls =
-        row().h(32.0).gap(6.0).items_center().child(attach).child(note.shrink().truncate()).child(el().grow(1.0));
-    if picker {
-        controls = controls.children(context_meter(s, p)).child(tools_button(s, p)).child(model_picker(s, p));
-    } else if s.route == Route::Home {
-        controls = controls.child(home_model_picker(s, p));
-    }
-    let ready = !s.draft.text.trim().is_empty() || !s.staged.is_empty();
-    controls = controls.child(send_button(p, ready).on_press(|s: &mut State| send(s)));
-    elevate(
-        col()
-            .pt(14.0)
-            .pr(12.0)
-            .pb(10.0)
-            .pl(18.0)
-            .gap(10.0)
-            .radius(tokens::RADIUS_COMPOSER)
-            .fill(p.raised.c())
-            .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut rune::Tx| stage_files(s, paths))
-            .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
-            .child(input)
-            .child(controls),
-        p.composer,
-    )
-    .key("composer-box")
 }
 
 /// `.button`: 36px (32px small), raised with a control shadow, or ink for `.button-primary`.
@@ -654,7 +508,7 @@ fn file_chip(p: &Palette, name: &str, size: f64) -> El {
 }
 
 /// Files waiting in the composer, each with a round remove button (`.attach-staged`).
-fn staged_files(s: &State, p: &Palette) -> El {
+pub fn staged_files(s: &State, p: &Palette) -> El {
     row().w_full().wrap().gap(6.0).children(s.staged.iter().map(|file| {
         let item = if file.is_image() {
             thumb(p, s.thumbs.get(&format!("staged:{}", file.id)), 56.0)

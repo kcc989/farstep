@@ -1,6 +1,6 @@
 //! The sidebar (`Sidebar.ts`): brand, navigation, threads or settings, account.
 
-use rune::{Color, El, Icon, col, el, row};
+use rune::{Color, El, Icon, ScrollSpec, col, el, row};
 
 use super::parts::{glyph_box, icon, label, link, state_glyph};
 use crate::app::{Route, State, ago};
@@ -50,15 +50,25 @@ pub fn view(s: &State, p: &Palette) -> El {
         .fill(p.canvas.c())
         .child(brand(p))
         .child(col().px(12.0).gap(1.0).children(nav))
-        .child(col().grow(1.0).min_h(0.0).pt(8.0).px(12.0).pb(12.0).children(scroll))
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .pt(8.0)
+                .px(12.0)
+                .pb(12.0)
+                .key("sidebar-scroll")
+                .scroll(ScrollSpec { stick_bottom: false })
+                .children(scroll),
+        )
         .children(update_row(s, p))
         .child(account(p))
 }
 
 /// `.side-brand`: the project switcher and the collapse button.
 fn brand(p: &Palette) -> El {
-    let tile = el().size(24.0, 24.0).radius(7.0).fill(p.ink.c()).center().pb(2.0).child(label(
-        "d",
+    let tile = el().size(24.0, 24.0).radius(7.0).fill(p.ink.c()).center().child(label(
+        "F",
         sans(15.0, 15.0, 600.0),
         p.canvas.c(),
     ));
@@ -115,10 +125,16 @@ fn group(p: &Palette, title: &str, rows: Vec<El>) -> Option<El> {
     )
 }
 
-fn thread_row(p: &Palette, thread: &ThreadSummary, selected: bool, now: f64) -> El {
+fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, selected: bool) -> El {
     let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
-    let trailing =
-        if sign_in { meta("Sign in", p.signal.c()) } else { meta(&ago(thread.updated_at.0, now), p.side_ink3.c()) };
+    let open = Route::Thread(thread.project_id.clone(), thread.id.clone());
+    let trailing = if crate::drafts::waits(s, &open) {
+        meta("Draft", p.side_ink3.c())
+    } else if sign_in {
+        meta("Sign in", p.signal.c())
+    } else {
+        meta(&ago(thread.updated_at.0, s.now), p.side_ink3.c())
+    };
     side_row(p, Some(state_glyph(thread.state, sign_in, p, p.side_ink2.c())), &thread.title, selected, Some(trailing))
 }
 
@@ -141,7 +157,8 @@ fn home_mode(s: &State, p: &Palette, projects: &[(String, String)]) -> (Vec<El>,
         .take(CHAT_LIMIT)
         .map(|chat| {
             let open = Route::Project(chat.id.clone());
-            link(side_row(p, None, &chat.name, s.route == open, None), open)
+            let draft = crate::drafts::waits(s, &open).then(|| meta("Draft", p.side_ink3.c()));
+            link(side_row(p, None, &chat.name, s.route == open, draft), open)
         })
         .collect();
     let scroll = [group(p, "Projects", rows), group(p, "Recents", recents)].into_iter().flatten().collect();
@@ -204,7 +221,7 @@ fn project_mode(s: &State, p: &Palette, id: &str, name: &str) -> (Vec<El>, Vec<E
         threads
             .iter()
             .map(|thread| {
-                let row = thread_row(p, thread, selected_thread == Some(thread.id.as_str()), s.now);
+                let row = thread_row(s, p, thread, selected_thread == Some(thread.id.as_str()));
                 link(row, Route::Thread(id.to_owned(), thread.id.clone()))
             })
             .collect()

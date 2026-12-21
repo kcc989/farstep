@@ -2,6 +2,7 @@
 //! and its rules in packages/web/src/styles.css; sizes in comments are CSS pixels.
 
 mod chat;
+mod composer;
 mod context;
 mod controls;
 mod device;
@@ -65,8 +66,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 
     // `.shell`: the sidebar on the canvas, then the sheet flush beside it past a hairline.
     // The Tools pop-over sits at the root, out of the sheet's clip.
-    let popover = (s.tools_open && matches!(s.route, Route::Thread(..))).then(|| controls::tools_popover(s, &p));
+    let popover = (s.tools_open && crate::app::thread_on_show(s).is_some()).then(|| controls::tools_popover(s, &p));
     let share = share::sheet(s, &p);
+    let usage = composer::usage_panel(s, &p);
     row()
         .w_full()
         .h_full()
@@ -83,5 +85,6 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(sheet),
         )
         .children(popover)
+        .children(usage)
         .children(share)
 }

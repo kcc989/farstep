@@ -5,6 +5,7 @@
 //! `FARSTEP_API_URL`, `FARSTEP_TOKEN` and `FARSTEP_ACCESS_CLIENT_ID` /
 //! `FARSTEP_ACCESS_CLIENT_SECRET` win over it.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -70,6 +71,23 @@ pub fn write(config: &Config) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(path, serde_json::to_vec_pretty(config).map_err(std::io::Error::other)?)
+}
+
+/// `drafts.json` beside the config: the text of each message that is not sent, by chat.
+pub fn read_drafts() -> BTreeMap<String, String> {
+    let bytes = path().and_then(|path| std::fs::read(path.with_file_name("drafts.json")).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn write_drafts(drafts: &BTreeMap<String, String>) -> std::io::Result<()> {
+    let path = path().ok_or_else(|| std::io::Error::other("no home folder"))?.with_file_name("drafts.json");
+    if drafts.is_empty() && !path.exists() {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, serde_json::to_vec_pretty(drafts).map_err(std::io::Error::other)?)
 }
 
 /// The Api's base URL.

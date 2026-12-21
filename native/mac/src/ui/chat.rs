@@ -3,8 +3,9 @@
 
 use rune::{El, col, el, row};
 
+use super::composer::composer;
 use super::parts::{
-    activity_line, composer, icon, icon_button, label, link, spinner, underlined, user_message, waiting_messages,
+    activity_line, icon, icon_button, label, link, spinner, underlined, user_message, waiting_messages,
 };
 use super::prose::{live_prose, prose};
 use crate::app::{Route, State};
@@ -194,14 +195,7 @@ fn main(s: &State, p: &Palette, name: &str) -> El {
                 .children(working.then(|| activity_line(p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         )
-        .child(col().pt(40.0).px(40.0).pb(20.0).child(composer(
-            s,
-            p,
-            &format!("Message {name}"),
-            "Enter to send · / for commands · @ for resources",
-            23.0,
-            true,
-        )))
+        .child(col().pt(40.0).px(40.0).pb(10.0).child(composer(s, p, &format!("Message {name}"))))
 }
 
 /// `.thread-curve`: a 14 × 12 quarter round joining a row to the message above.
