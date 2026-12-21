@@ -28,11 +28,14 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import {
+  CODE_HOST,
   fallbackChatTitle,
+  isCodeRepoName,
   PINNED_TEXT_LIMIT,
   isTextFile,
   normalizeFilePath,
   type ProjectFile,
+  repositoryHost,
 } from "@farstep/contract/Project";
 import { scheduleProblem } from "@farstep/contract/Schedule";
 import {
@@ -68,6 +71,7 @@ import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
@@ -204,6 +208,15 @@ const deviceNameOf = (body: string, request: HttpServerRequest.HttpServerRequest
   return `${browser === "Edg" ? "Edge" : browser}${system === "" ? "" : ` on ${system.replace("Mac OS X", "Mac")}`}`;
 };
 
+/**
+ * The stored name of a space's repository. Names share one namespace, so a
+ * person's repositories carry their space, and nobody can reach another
+ * person's repository by naming it in a project. The first space keeps
+ * plain names (repositories made before people had spaces).
+ */
+const codeName = (space: string, name: string) =>
+  space === Auth.FIRST_SPACE ? name : `${space.toLowerCase().replaceAll("_", "-")}-${name}`;
+
 /** True inside the deployed Worker (Alchemy sets the flag); false while the stack is planned. */
 // oxlint-disable-next-line no-underscore-dangle -- Alchemy's own global, named by Alchemy.
 const isRuntime = () => globalThis.__ALCHEMY_RUNTIME__ === true;
@@ -329,6 +342,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const memoryRepos = yield* MemoryRepo.Binding;
     const agentMemory = yield* AgentMemory.make;
     const claimCode = yield* ClaimCode.make;
+    const codeRepos = yield* CodeRepo.Binding;
+    const codeAccess = CodeRepo.makeAccess(codeRepos);
     const env = yield* WorkerEnvironment;
 
     // Bound only when a sender is set at deploy time; at run time the client just reads the env.
@@ -420,6 +435,55 @@ export default class Api extends Cloudflare.Worker<Api>()(
           : HttpServerResponse.text(view.current.html, {
               headers: { "content-type": "text/html; charset=utf-8" },
             });
+      });
+
+    /* ---------- repositories stored in Farstep ---------- */
+
+    /**
+     * git for a workspace at CODE_HOST: clone, fetch and push of the project's own
+     * Farstep-stored repositories. The token is put on here. An agent's push may
+     * not move the default branch; the thread's own steps (with its key) may.
+     */
+    const codeHost = (
+      props: Extract<InterceptProps, { _tag: "Egress" }>,
+      request: globalThis.Request,
+      url: URL,
+    ) =>
+      Effect.gen(function* () {
+        const target = CodeRepo.route(url);
+
+        if (target === null || props.projectId === null)
+          return HttpServerResponse.text("Not a git request\n", { status: 404 });
+
+        const project = yield* projects.getByName(props.projectId).get();
+
+        const listed = project.repositories.some(
+          (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
+        );
+
+        if (!listed) return denied(`the repository ${target.name} is not in this project`);
+
+        const stored = codeName(yield* spaceOfProject(props.projectId), target.name);
+        const key = props.systemKey ?? null;
+        const system = key !== null && request.headers.get(GITHUB_SYSTEM_HEADER) === key;
+
+        const result = yield* Effect.gen(function* () {
+          const access = yield* codeAccess(stored, target.write);
+
+          if (access === null) return { refused: `no repository ${target.name}` };
+
+          return yield* CodeRepo.proxy(access, request, url, target, system);
+        }).pipe(
+          Effect.catchTag("CodeRepoError", (error) => Effect.succeed({ refused: error.message })),
+        );
+
+        if (result.refused !== undefined) {
+          yield* Effect.logInfo(`code: refused for ${props.threadId}: ${result.refused}`);
+
+          return denied(result.refused);
+        }
+
+        return HttpServerResponse.fromWeb(result.response);
       });
 
     /* ---------- GitHub App ---------- */
@@ -773,7 +837,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return {
           environment,
-          repoOwner: project.repositories[0]?.slug.split("/")[0] ?? null,
+          repoOwner:
+            project.repositories
+              .find((repo) => repositoryHost(repo) === "github")
+              ?.slug.split("/")[0] ?? null,
         };
       });
 
@@ -868,6 +935,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const url = new URL(request.url);
 
         if (url.hostname === Artifacts.ARTIFACTS_HOST) return yield* artifactRead(props, url);
+
+        if (url.hostname === CODE_HOST) return yield* codeHost(props, request, url);
 
         const place = props.projectId === null ? null : yield* environmentOf(props.projectId);
         const environment = place?.environment ?? null;
@@ -2159,9 +2228,75 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap((ok) =>
                 ok
                   ? Effect.void
-                  : Effect.fail(new Invalid({ message: "This thread has no pull request." })),
+                  : Effect.fail(new Invalid({ message: "This thread has nothing to merge." })),
               ),
             ),
+
+          CreateCodeRepo: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const name = payload.name.trim().toLowerCase();
+              const importUrl = payload.importUrl?.trim() ?? "";
+
+              if (!isCodeRepoName(name))
+                return yield* new Invalid({
+                  message: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
+                });
+
+              if (importUrl !== "" && !/^https:\/\/[^\s@]+$/.test(importUrl))
+                return yield* new Invalid({ message: "Import needs a public https git URL." });
+
+              const info = yield* CodeRepo.create(
+                codeRepos,
+                codeName(yield* Spaces.space, name),
+                importUrl === "" ? null : importUrl,
+              ).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
+
+              const project = yield* stub.get();
+
+              return yield* stub.update({
+                repositories: [
+                  ...project.repositories.filter(
+                    (repo) => !(repositoryHost(repo) === "farstep" && repo.slug === name),
+                  ),
+                  { slug: name, defaultBranch: info.defaultBranch, host: "farstep" },
+                ],
+              });
+            }).pipe(asApiError),
+
+          GetCodeRepoAccess: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* (yield* projectOf(payload.projectId)).get();
+
+              const listed = project.repositories.some(
+                (repo) => repositoryHost(repo) === "farstep" && repo.slug === payload.name,
+              );
+
+              const repo = listed
+                ? yield* CodeRepo.find(codeRepos, codeName(yield* Spaces.space, payload.name)).pipe(
+                    Effect.mapError((error) => new Invalid({ message: error.message })),
+                  )
+                : null;
+
+              if (repo === null) return yield* notFound("repository", payload.name);
+
+              const scope = payload.write ? ("write" as const) : ("read" as const);
+
+              const [info, token] = yield* Effect.all([
+                repo.info(),
+                repo.createToken(scope, CodeRepo.OWNER_TOKEN_SECONDS),
+              ]).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
+
+              return {
+                remote: info.remote,
+                token: token.plaintext,
+                expiresAt: Date.parse(token.expiresAt),
+                scope,
+              };
+            }).pipe(asApiError),
+
+          GetChangeDiff: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.changeDiff())),
 
           ProbeContainer: (payload) =>
             projectOf(payload.projectId).pipe(

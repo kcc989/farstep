@@ -1,12 +1,19 @@
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId } from "@farstep/contract/Ids";
-import { type ProjectFile, Repository } from "@farstep/contract/Project";
+import {
+  isCodeRepoName,
+  type ProjectFile,
+  Repository,
+  RepositoryHost,
+  repositoryHost,
+} from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DownloadFile, UploadFiles } from "../client/Files.ts";
 import {
+  CreateCodeRepo,
   DeleteFile,
   GetProject,
   ListFiles,
@@ -30,6 +37,8 @@ const Message = UiSchema.TaggedEnum({
   SubmittedInstructions: {},
   ClickedAddRepo: {},
   ChangedRepoDraft: { value: Schema.String },
+  PickedRepoHost: { host: RepositoryHost },
+  ChangedRepoImport: { value: Schema.String },
   SubmittedRepo: { repos: Schema.Array(Repository) },
   ClickedRemoveRepo: { repos: Schema.Array(Repository), slug: Schema.String },
   ClickedNewNote: {},
@@ -57,6 +66,8 @@ const Model = Schema.Struct({
   editor: Editor,
   instructions: Schema.String,
   repoDraft: Schema.String,
+  repoHost: RepositoryHost,
+  repoImport: Schema.String,
   noteName: Schema.String,
   noteBody: Schema.String,
   /** The open folder, "" for the top. */
@@ -136,11 +147,15 @@ const instructionsCard = (h: H, instructions: string, editing: boolean, draft: s
             ),
         );
 
+const HOST_LABEL = { github: "GitHub", farstep: "Store in Farstep" } as const;
+
 const reposCard = (
   h: H,
   repos: ReadonlyArray<typeof Repository.Type>,
   editing: boolean,
   draft: string,
+  host: typeof RepositoryHost.Type,
+  importUrl: string,
 ) =>
   h.section.class("ctx-card ctx-card-static").children(
     h.div.class("ctx-card-head").children(
@@ -156,7 +171,7 @@ const reposCard = (
     repos.length === 0 && !editing
       ? h.span
           .class("ctx-card-text ctx-placeholder")
-          .children("Add GitHub repositories every thread can read.")
+          .children("Add repositories every thread can read: from GitHub, or stored in Farstep.")
       : h.ul.class("ctx-repos").children(
           repos.map((repo) =>
             h.li
@@ -164,6 +179,12 @@ const reposCard = (
               .class("ctx-repo")
               .children(
                 h.span.class("ctx-repo-slug").children(repo.slug),
+                repositoryHost(repo) === "farstep"
+                  ? h.span
+                      .class("ctx-repo-host")
+                      .attr("title", "This repository is stored in Farstep, not on GitHub")
+                      .children("Farstep")
+                  : null,
                 h.span.class("ctx-repo-branch").children(repo.defaultBranch),
                 h.button
                   .class("icon-button ctx-small ctx-hover")
@@ -178,26 +199,67 @@ const reposCard = (
           .class("ctx-inline-form")
           .on("submit", Message.SubmittedRepo({ repos }), { preventDefault: true })
           .children(
+            h.div
+              .class("segmented")
+              .attr("role", "radiogroup")
+              .attr("aria-label", "Where the code lives")
+              .children(
+                (["github", "farstep"] as const).map((item) =>
+                  h.button
+                    .key(item)
+                    .class("segment", host === item && "selected")
+                    .attr("type", "button")
+                    .attr("role", "radio")
+                    .attr("aria-checked", host === item ? "true" : "false")
+                    .on("click", Message.PickedRepoHost({ host: item }))
+                    .children(HOST_LABEL[item]),
+                ),
+              ),
             h.input
-              .attr("aria-label", "Repository")
-              .attr("placeholder", "owner/name or owner/name@branch")
+              .attr("aria-label", host === "farstep" ? "Repository name" : "Repository")
+              .attr(
+                "placeholder",
+                host === "farstep"
+                  ? "name, such as field-notes"
+                  : "owner/name or owner/name@branch",
+              )
               .attr("autofocus", "autofocus")
               .value(draft)
               .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
-            h.div
-              .class("ctx-actions")
-              .children(
-                h.button
-                  .class("button button-quiet")
-                  .attr("type", "button")
-                  .on("click", Message.ClickedCancel())
-                  .children("Cancel"),
-                h.button
-                  .class("button button-primary")
-                  .attr("type", "submit")
-                  .disabled(h.isRunning(UpdateProject))
-                  .children("Add"),
-              ),
+            host === "farstep"
+              ? h.input
+                  .attr("aria-label", "Import from a public git URL (optional)")
+                  .attr("placeholder", "Import from a public https git URL (optional)")
+                  .value(importUrl)
+                  .on("input", ({ value }) => Message.ChangedRepoImport({ value }))
+              : null,
+            host === "farstep"
+              ? h.p
+                  .class("ctx-hint")
+                  .children(
+                    "The code is kept in this Farstep. Threads work on branches; you read and merge each change in its thread.",
+                  )
+              : null,
+            h.div.class("ctx-actions").children(
+              h.button
+                .class("button button-quiet")
+                .attr("type", "button")
+                .on("click", Message.ClickedCancel())
+                .children("Cancel"),
+              h.button
+                .class("button button-primary")
+                .attr("type", "submit")
+                .disabled(h.isRunning(UpdateProject) || h.isRunning(CreateCodeRepo))
+                .children(
+                  h.isRunning(CreateCodeRepo)
+                    ? importUrl.trim() === ""
+                      ? "Creating"
+                      : "Importing"
+                    : host === "farstep"
+                      ? "Create"
+                      : "Add",
+                ),
+            ),
           )
       : null,
   );
@@ -346,6 +408,8 @@ const ContextPanelNoDeps = Html.component({
     editor: "none" as const,
     instructions: "",
     repoDraft: "",
+    repoHost: "github" as const,
+    repoImport: "",
     noteName: "",
     noteBody: "",
     folder: "",
@@ -364,9 +428,41 @@ const ContextPanelNoDeps = Html.component({
           instructions: $.model.instructions,
         }).pipe(finish),
       ),
-    ClickedAddRepo: ($) => $.evolve({ editor: "repo", repoDraft: "", notice: null }),
+    ClickedAddRepo: ($) =>
+      $.evolve({ editor: "repo", repoDraft: "", repoImport: "", notice: null }),
     ChangedRepoDraft: ($, { value }) => $.evolve({ repoDraft: value }),
+    PickedRepoHost: ($, { host }) => $.evolve({ repoHost: host, notice: null }),
+    ChangedRepoImport: ($, { value }) => $.evolve({ repoImport: value }),
     SubmittedRepo: ($, { repos }) => {
+      if ($.model.repoHost === "farstep") {
+        const name = $.model.repoDraft.trim().toLowerCase();
+
+        if (!isCodeRepoName(name))
+          return $.evolve({
+            notice: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
+          });
+
+        const importUrl = $.model.repoImport.trim();
+
+        // The form stays open while the repository is made: an import can take a while.
+        return $.evolve({ notice: null }).run(
+          CreateCodeRepo.make(
+            importUrl === ""
+              ? { projectId: ProjectId.make($.props.projectId), name }
+              : { projectId: ProjectId.make($.props.projectId), name, importUrl },
+          ).pipe(
+            Command.match({
+              onSuccess: () => Message.Finished({ ok: true, error: null }),
+              onFailure: (error) =>
+                Message.Finished({
+                  ok: false,
+                  error: error instanceof Invalid ? error.message : "The repository was not made.",
+                }),
+            }),
+          ),
+        );
+      }
+
       const repo = parseRepo($.model.repoDraft);
 
       if (repo === null) return $.evolve({ notice: "Use owner/name, or owner/name@branch." });
@@ -420,7 +516,10 @@ const ContextPanelNoDeps = Html.component({
       );
     },
     ClickedCancel: ($) => $.evolve({ editor: "none", notice: null }),
-    Finished: ($, { ok, error }) => $.evolve({ notice: ok ? null : error }),
+    Finished: ($, { ok, error }) =>
+      ok && $.model.editor === "repo"
+        ? $.evolve({ editor: "none", repoDraft: "", repoImport: "", notice: null })
+        : $.evolve({ notice: ok ? null : error }),
     ChoseFiles: ($, { files }) =>
       files.length === 0
         ? $.model
@@ -481,7 +580,14 @@ const ContextPanelNoDeps = Html.component({
         model.editor === "instructions",
         model.instructions,
       ),
-      reposCard(h, project?.repositories ?? [], model.editor === "repo", model.repoDraft),
+      reposCard(
+        h,
+        project?.repositories ?? [],
+        model.editor === "repo",
+        model.repoDraft,
+        model.repoHost,
+        model.repoImport,
+      ),
       model.notice === null
         ? null
         : h.p.class("ctx-notice").attr("role", "alert").children(model.notice),
@@ -609,6 +715,7 @@ export const ContextPanel = ContextPanelNoDeps.pipe(
     GetProject.layer,
     ListFiles.layer,
     UpdateProject.layer,
+    CreateCodeRepo.layer,
     WriteTextFile.layer,
     PinFile.layer,
     DeleteFile.layer,

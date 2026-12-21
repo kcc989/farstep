@@ -10,7 +10,8 @@ import {
   Project as ProjectInfo,
   STORAGE_QUOTA_BYTES,
   type ProjectStorage,
-  type Repository,
+  Repository,
+  repositoryHost,
 } from "@farstep/contract/Project";
 import type { ArtifactId } from "@farstep/contract/Artifact";
 import {
@@ -143,7 +144,7 @@ export const ProjectInit = Schema.Struct({
   id: ProjectId,
   name: Schema.String,
   instructions: Schema.String,
-  repositories: Schema.Array(Schema.Struct({ slug: Schema.String, defaultBranch: Schema.String })),
+  repositories: Schema.Array(Repository),
   kind: ProjectKind,
   /** The space (Owner object) the project belongs to; absent: the first space. */
   space: Schema.optional(Schema.String),
@@ -413,7 +414,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           };
 
           const repos = project.repositories
-            .map((repo) => `- ${repo.slug} (default branch ${repo.defaultBranch})`)
+            .map(
+              (repo) =>
+                `- ${repo.slug} (default branch ${repo.defaultBranch}${repositoryHost(repo) === "farstep" ? ", stored in Farstep, not on GitHub" : ""})`,
+            )
             .join("\n");
 
           // Paused and unsigned connections are left out: threads work on without them.

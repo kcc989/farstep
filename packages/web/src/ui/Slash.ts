@@ -69,7 +69,7 @@ const BUILTINS: ReadonlyArray<{
 }> = [
   { name: "stop", detail: "Stop the current turn", worker: false },
   { name: "resolve", detail: "Mark this thread resolved", worker: false },
-  { name: "land", detail: "Merge this thread's pull request", worker: true },
+  { name: "land", detail: "Merge this thread's pull request or change", worker: true },
   { name: "context", detail: "Open the project's context panel", worker: false },
 ];
 

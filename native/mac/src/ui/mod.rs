@@ -8,6 +8,7 @@ mod device;
 mod environment;
 mod general;
 mod home;
+mod integrations;
 mod mcp;
 mod memory;
 mod models;
@@ -21,10 +22,13 @@ mod settings;
 mod share;
 mod sidebar;
 mod skills;
+mod steps;
 mod thread;
 mod usage;
 
 use rune::{Cx, El, col, row};
+
+pub use thread::favicon_hosts;
 
 use crate::app::{Route, State};
 use crate::theme;
@@ -56,6 +60,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         Route::Models => models::view(s, &p),
         Route::Usage => usage::view(s, &p),
         Route::Preferences => preferences::view(s, &p),
+        Route::Integrations => integrations::view(s, &p),
     };
 
     // `.shell`: the sidebar on the canvas, then the sheet flush beside it past a hairline.
