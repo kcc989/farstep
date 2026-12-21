@@ -517,8 +517,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /* ---------- Linear agent sessions ---------- */
 
       const linearToken = Linear.accessToken({
-        auth: owner.linearAuth(),
-        app: owner.linearApp(),
+        auth: Effect.suspend(() => owner.linearAuth()),
+        app: Effect.suspend(() => owner.linearApp()),
         unseal: (sealed) =>
           Crypto.decrypt(dataKey(), sealed).pipe(
             Effect.map(Redacted.value),
