@@ -1,0 +1,139 @@
+//! Two chats side by side: the page on the left and a second thread on the right.
+//!
+//! Each side is a whole `State` with its own loader, so the two never share an answer. The app
+//! holds the side that is in use and keeps the other in `State::beside`; `turn` trades them.
+//! The side in use is the one under the pointer, so a press lands on what it was made for.
+//! The keys go to the side whose message box has the focus, and `on_side` runs them there.
+
+use std::sync::atomic::Ordering;
+
+use crate::app::{Route, State, navigate};
+
+/// The narrowest window with room for two.
+pub const ROOM: f32 = 1100.0;
+
+/// Puts the side `right` in use. With one chat on show this does nothing.
+fn turn(s: &mut State, right: bool) {
+    if s.right == right {
+        return;
+    }
+    let Some(mut other) = s.beside.take() else { return };
+    std::mem::swap(s, &mut *other);
+    // These belong to the app and not to a side.
+    std::mem::swap(&mut s.drafts, &mut other.drafts);
+    std::mem::swap(&mut s.new_chat_model, &mut other.new_chat_model);
+    std::mem::swap(&mut s.notifications_seen, &mut other.notifications_seen);
+    std::mem::swap(&mut s.connect, &mut other.connect);
+    std::mem::swap(&mut s.update, &mut other.update);
+    std::mem::swap(&mut s.layer, &mut other.layer);
+    std::mem::swap(&mut s.chat_name, &mut other.chat_name);
+    (s.appearance, s.inbox_filter, s.pointer) = (other.appearance, other.inbox_filter, other.pointer);
+    (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
+    s.beside = Some(other);
+}
+
+/// Runs `act` on one side, then puts the side that was in use back.
+pub fn on_side<T>(s: &mut State, right: bool, act: impl FnOnce(&mut State) -> T) -> T {
+    let was = s.right;
+    turn(s, right);
+    let done = act(s);
+    turn(s, was);
+    done
+}
+
+/// The pointer is over a side now.
+pub fn point(s: &mut State, right: bool) {
+    s.pointer = right;
+    follow(s);
+}
+
+/// Puts the side under the pointer in use, unless something of the other side is open over the app.
+pub fn follow(s: &mut State) {
+    if s.layer.is_none() && s.share.is_none() && !s.tools_open && !s.usage_open {
+        turn(s, s.pointer);
+    }
+}
+
+/// The side the keys go to: the one whose message box has the focus, else the one in use.
+pub fn keys_side(s: &State) -> bool {
+    let other = s.beside.as_ref().is_some_and(|other| other.draft.focused) && !s.draft.focused;
+    s.right != other
+}
+
+/// Opens `route` on the page: links and the sidebar change the left side only.
+pub fn go(s: &mut State, route: Route) {
+    on_side(s, false, |s| navigate(s, route));
+}
+
+/// Shows a thread beside the page (`OpenedBeside`).
+pub fn open(s: &mut State, project_id: String, thread_id: String) {
+    on_side(s, false, |s| {
+        if s.beside.is_none() {
+            let mut other = State { right: true, ..State::default() };
+            // What the page knows of the project shows until the thread's own data comes.
+            other.route = Route::Overview(project_id.clone());
+            other.data.project = s.data.project.clone();
+            other.data.projects = s.data.projects.clone();
+            other.data.threads = s.data.threads.clone();
+            other.live.follow(&s.live);
+            s.beside = Some(Box::new(other));
+        }
+        on_side(s, true, |s| navigate(s, Route::Thread(project_id, thread_id)));
+    });
+}
+
+/// Closes the right side; what is typed there stays with its thread.
+pub fn close(s: &mut State) {
+    turn(s, false);
+    s.pointer = false;
+    if let Some(mut other) = s.beside.take() {
+        // Its loader and its stream stop at their next event.
+        other.live.generation.fetch_add(1, Ordering::SeqCst);
+        crate::drafts::put_away(s, &mut other);
+    }
+}
+
+/// The page goes to `route`: a second thread stays only beside another chat (`besideFits`).
+pub fn page_goes(s: &mut State, route: &Route) {
+    let fits = matches!(route, Route::Thread(..) | Route::Project(_));
+    if !s.right && s.beside.as_ref().is_some_and(|other| !fits || other.route == *route) {
+        close(s);
+    }
+}
+
+impl State {
+    /// One side's state, also when the other is in use.
+    pub fn side(&mut self, right: bool) -> &mut State {
+        if self.right != right && self.beside.is_some() {
+            return self.beside.as_deref_mut().expect("the other side is there");
+        }
+        self
+    }
+
+    /// The name of a control of this side: both sides have the same controls.
+    pub fn at(&self, key: &str) -> String {
+        if self.right { format!("{key}-right") } else { key.to_owned() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{on_side, turn};
+    use crate::app::{Route, State};
+
+    #[test]
+    fn a_turn_keeps_what_belongs_to_the_app() {
+        let mut s = State { all_steps: true, ..State::default() };
+        s.set_draft("left".into());
+        let mut other = State { right: true, route: Route::Settings, ..State::default() };
+        other.set_draft("right".into());
+        s.beside = Some(Box::new(other));
+
+        turn(&mut s, true);
+        assert_eq!((s.draft.text.as_str(), s.all_steps, s.right), ("right", true, true));
+        assert_eq!(s.side(false).draft.text, "left");
+        on_side(&mut s, false, |s| s.set_draft("new".into()));
+        assert_eq!(s.draft.text, "right");
+        assert_eq!(s.side(false).draft.text, "new");
+    }
+}

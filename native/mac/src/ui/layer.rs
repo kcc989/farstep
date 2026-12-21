@@ -5,7 +5,8 @@ use rune::{El, Key, ScrollSpec, col, el, row, text_input};
 
 use super::parts::{button, elevate, icon, label, spinner, state_glyph};
 use super::prose::prose;
-use crate::app::{State, navigate};
+use crate::app::State;
+use crate::beside::go;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{Answer, Found, Layer, Mark, ask_aside, delete_chat, marked, pick, results, step};
@@ -67,7 +68,7 @@ fn found_row(p: &Palette, found: Found, index: usize, selected: bool) -> El {
         .child(label(found.label, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
         .child(label(found.meta, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
         .key(format!("found-{index}"))
-        .on_press(move |s: &mut State| navigate(s, route.clone()))
+        .on_press(move |s: &mut State| go(s, route.clone()))
 }
 
 fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {

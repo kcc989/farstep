@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
-use crate::app::{Route, State, Update, conversation_on_show, navigate, report, resolve_thread, stop_thread};
+use crate::app::{Route, State, Update, conversation_on_show, report, resolve_thread, stop_thread};
 use crate::app::{run_job, thread_on_show};
+use crate::beside::go;
 use crate::generated::contract::{
     CompleteMcpArgument, CompleteMcpArgumentPayload, Customization, CustomizationKind, GetMcpPrompt,
     GetMcpPromptPayload, GetProjectPayload, LandThread, ListFiles, ListMcpCatalog, ListRepoFiles, McpCatalog,
@@ -244,7 +245,7 @@ pub fn marked(s: &State, count: usize) -> usize {
 /// Esc: closes the list or the form of a prompt.
 pub fn close(s: &mut State, tx: &mut Tx) -> bool {
     if s.slash.prompt.take().is_some() {
-        tx.focus("composer", false);
+        tx.focus(s.at("composer"), false);
         return true;
     }
     let open = !rows(s).is_empty();
@@ -273,12 +274,12 @@ pub fn key(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     };
     s.slash.marked = (s.draft.text.clone(), to);
-    tx.scroll_into_view(format!("slash-{to}"));
+    tx.scroll_into_view(s.at(&format!("slash-{to}")));
     true
 }
 
 pub fn pick(s: &mut State, tx: &mut Tx, pick: Pick) {
-    tx.focus("composer", false);
+    tx.focus(s.at("composer"), false);
     if let Pick::Insert(text) = pick {
         s.set_draft(replace(&s.draft.text, &text));
         return;
@@ -297,7 +298,7 @@ pub fn pick(s: &mut State, tx: &mut Tx, pick: Pick) {
         }
         Pick::Context => {
             if let Some(id) = s.route.project_id().map(str::to_owned) {
-                navigate(s, Route::Context(id));
+                go(s, Route::Context(id));
             }
         }
         Pick::Prompt(server, prompt) => {
@@ -313,7 +314,7 @@ pub fn pick(s: &mut State, tx: &mut Tx, pick: Pick) {
                 busy: false,
             });
             if first {
-                tx.focus("prompt-0", false);
+                tx.focus(s.at("prompt-0"), false);
             } else {
                 submit(s);
             }
@@ -350,7 +351,7 @@ pub fn got_prompt(s: &mut State, tx: &mut Tx, text: Option<String>) {
         Some(text) => {
             s.slash.prompt = None;
             s.set_draft(text);
-            tx.focus("composer", false);
+            tx.focus(s.at("composer"), false);
         }
         None => {
             form.busy = false;
@@ -427,6 +428,13 @@ fn complete(s: &mut State) {
     run_job(s, move |client| {
         Update::PromptValues(at, text, client.call::<CompleteMcpArgument>(&payload).unwrap_or_default())
     });
+}
+
+impl State {
+    /// The field of a prompt's argument.
+    pub fn prompt_text(&mut self, at: usize) -> &mut TextEdit {
+        self.slash.prompt.as_mut().and_then(|form| form.fields.get_mut(at)).unwrap_or(&mut self.unused_edit)
+    }
 }
 
 #[cfg(test)]

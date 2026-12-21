@@ -14,6 +14,7 @@ use super::tasks::over_composer;
 use crate::app::answer_approval;
 use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, star_thread};
 use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submit_edit};
+use crate::beside::on_side;
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::EntryApprovalDoneDecision;
 use crate::generated::contract::{
@@ -131,21 +132,25 @@ pub fn state_label(state: ThreadState) -> &'static str {
     }
 }
 
-pub fn view(s: &State, p: &Palette) -> El {
+/// With `split` another chat stands beside this one, and there is no room for the rail.
+pub fn view(s: &State, p: &Palette, split: bool) -> El {
     let project = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
     let Some(thread) = &s.data.thread else {
         return col().w_full().h_full();
     };
-    col()
-        .w_full()
-        .h_full()
-        .child(header(s, p, project, &thread.project_id, thread))
-        .child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply to this thread")).child(rail(s, p, project, thread)))
+    col().w_full().h_full().child(header(s, p, project, &thread.project_id, thread)).child(
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(main(s, p, "Reply to this thread", split))
+            .children((!split).then(|| rail(s, p, project, thread))),
+    )
 }
 
 /// A standalone chat (`conversation` in `ThreadPage.ts`): its title, fork
 /// and share, then the transcript at reading width with its steps. It has no rail.
-pub fn conversation(s: &State, p: &Palette) -> El {
+pub fn conversation(s: &State, p: &Palette, split: bool) -> El {
     let name = crate::app::conversation_on_show(s).map(|project| project.name.as_str()).unwrap_or("Chat");
     let head = row()
         .h(56.0)
@@ -158,7 +163,7 @@ pub fn conversation(s: &State, p: &Palette) -> El {
         .child(el().grow(1.0))
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
-    col().w_full().h_full().child(head).child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply")))
+    col().w_full().h_full().child(head).child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply", split)))
 }
 
 /// `.thread-head`: crumb, title, state pill and Resolve.
@@ -179,16 +184,24 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .border(1.0, p.line.c())
         .child(glyph)
         .child(label(state_label(thread.state), sans(12.0, 18.0, 500.0), pill_ink));
+    let right = s.right;
+    // The thread beside the page has its Close button there, and no way up to the project.
+    let crumb = (!right).then(|| {
+        [
+            link(label(project, sans(13.0, 19.5, 400.0), p.ink3.c()), Route::Project(project_id.to_owned())),
+            el().w(10.0),
+            icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
+            el().w(10.0),
+        ]
+    });
     let mut head = row()
+        .w_full()
         .h(56.0)
-        .pl(24.0)
+        .pl(if right { 54.0 } else { 24.0 })
         .pr(16.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
-        .child(link(label(project, sans(13.0, 19.5, 400.0), p.ink3.c()), Route::Project(project_id.to_owned())))
-        .child(el().w(10.0))
-        .child(icon(&icons::FORWARD_W2, 12.0, p.ink3.c()))
-        .child(el().w(10.0))
+        .children(crumb.into_iter().flatten())
         .child(match &s.renaming {
             // `.thread-rename-input`.
             Some(edit) => row()
@@ -201,14 +214,16 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
                 .border(1.0, p.line.c())
                 .child(
                     text_input(edit, sans(15.0, 21.0, 600.0))
-                        .key("thread-rename")
+                        .key(s.at("thread-rename"))
                         .label("Thread title")
                         .color(p.ink.c())
-                        .on_edit(|s: &mut State| s.renaming.get_or_insert_with(rune::TextEdit::default))
-                        .on_submit(|s: &mut State, _| rename_thread(s))
+                        .on_edit(move |s: &mut State| {
+                            s.side(right).renaming.get_or_insert_with(rune::TextEdit::default)
+                        })
+                        .on_submit(move |s: &mut State, _| on_side(s, right, rename_thread))
                         .grow(1.0),
                 ),
-            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c()),
+            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate(),
         })
         .child(el().w(10.0))
         .child(pill)
@@ -224,7 +239,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .child(el().w(10.0))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share))
         .child(el().w(10.0))
-        .child(icon_button(p, &icons::MORE).key("thread-menu").on_press(thread_menu))
+        .child(icon_button(p, &icons::MORE).key(s.at("thread-menu")).on_press(thread_menu))
 }
 
 /// `.thread-menu`: Star or Unstar, Rename, and Delete, which asks again before it deletes.
@@ -235,9 +250,12 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         PopupItem::new("rename", "Rename"),
         PopupItem::new("delete", "Delete"),
     ]);
-    tx.popup_menu(menu, "thread-menu", move |s: &mut State, picked, tx| match picked {
-        Some("star") => star_thread(s, !starred),
+    let right = s.right;
+    let anchor = s.at("thread-menu");
+    tx.popup_menu(menu, anchor.clone(), move |s: &mut State, picked, tx| match picked {
+        Some("star") => on_side(s, right, |s| star_thread(s, !starred)),
         Some("rename") => {
+            let s = s.side(right);
             let title = s.data.thread.as_ref().map(|thread| thread.title.clone()).unwrap_or_default();
             s.renaming = Some(rune::TextEdit::new(title));
         }
@@ -246,9 +264,9 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
                 PopupItem::new("warn", "Delete this thread and its transcript? This cannot be undone.").enabled(false),
                 PopupItem::new("confirm", "Delete thread"),
             ]);
-            tx.popup_menu(confirm, "thread-menu", |s: &mut State, picked, _| {
+            tx.popup_menu(confirm, anchor.clone(), move |s: &mut State, picked, _| {
                 if picked == Some("confirm") {
-                    delete_thread(s);
+                    on_side(s, right, delete_thread);
                 }
             });
         }
@@ -267,16 +285,17 @@ fn turn_time(p: &Palette, at: f64) -> El {
 }
 
 /// An owner message while it is edited, in its own place (`editBox`).
-fn edit_box(p: &Palette, text: &rune::TextEdit) -> El {
+fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
+    let right = s.right;
     let input = text_input(text, sans(14.5, 22.475, 400.0))
-        .key("turn-edit")
+        .key(s.at("turn-edit"))
         .label("Edit message")
         .w_full()
         .max_h(320.0)
         .px(4.0)
         .color(p.ink.c())
-        .on_edit(State::edit_text)
-        .on_submit(|s: &mut State, _| submit_edit(s));
+        .on_edit(move |s: &mut State| s.side(right).edit_text())
+        .on_submit(move |s: &mut State, _| on_side(s, right, submit_edit));
     let note = "Removes the messages after this one. Files and branches do not change.";
     let foot = row()
         .w_full()
@@ -291,7 +310,8 @@ fn edit_box(p: &Palette, text: &rune::TextEdit) -> El {
 }
 
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
-fn main(s: &State, p: &Palette, placeholder: &str) -> El {
+fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
+    let right = s.right;
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
     let entries = shown(&s.answer, &s.data.entries);
     let live = writing(&s.answer, &s.data.entries);
@@ -308,13 +328,13 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
             Block::User(text, attachments) => match s.editing.as_ref().filter(|(edited, _)| edited == id) {
-                Some((_, draft)) => row().w_full().justify_end().child(edit_box(p, draft)),
+                Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
                 None => {
                     let edit = tool_button(p, &icons::PEN, "Edit").key(format!("edit-{id}")).on_press({
                         let (id, text) = (id.to_owned(), text.to_owned());
                         move |s: &mut State, tx: &mut Tx| {
                             s.editing = Some((id.clone(), rune::TextEdit::new(text.clone())));
-                            tx.focus("turn-edit", false);
+                            tx.focus(s.at("turn-edit"), false);
                         }
                     });
                     col()
@@ -443,25 +463,26 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
 
     // `.transcript`: at most the reading width, centred in a wide sheet.
     let scroll = col()
-        .key("thread-scroll")
+        .key(s.at("thread-scroll"))
         .w_full()
         .h_full()
         .items_center()
         .pt(36.0)
-        .px(40.0)
+        .px(if split { 24.0 } else { 40.0 })
         .pb(190.0)
         .scroll(ScrollSpec { stick_bottom: true })
-        .on_far_from_bottom(120.0, |s: &mut State, far| s.far_up = far)
+        .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).far_up = far)
         .child(column);
     let column = col().w_full().max_w(tokens::COMPOSER_WIDTH);
-    let dock = dock(p, column.children(over_composer(s, p)).child(composer(s, p, placeholder)));
+    let dock = dock(p, split, column.children(over_composer(s, p)).child(composer(s, p, placeholder)));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
 /// `.composer-dock`: the message box over the foot of the transcript, which fades out above it.
-pub fn dock(p: &Palette, content: El) -> El {
+pub fn dock(p: &Palette, split: bool, content: El) -> El {
     let fade = el().w_full().h(40.0).linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (1.0, p.sheet.c())]);
-    let body = col().w_full().px(40.0).pb(10.0).items_center().fill(p.sheet.c()).child(content);
+    let body =
+        col().w_full().px(if split { 20.0 } else { 40.0 }).pb(10.0).items_center().fill(p.sheet.c()).child(content);
     col().pin(Some(0.0), None, Some(0.0), Some(0.0)).child(fade).child(body)
 }
 
@@ -577,13 +598,14 @@ fn approval_card(
             .fill(p.sunken.c())
     };
     let error = s.approval_error.as_ref().filter(|(id, _)| id == approval_id);
+    let right = s.right;
     let mut buttons = row().w_full().pt(4.0).gap(8.0).items_center();
     buttons = buttons.children(error.map(|(_, text)| label(text, sans(13.0, 19.5, 400.0), p.danger.c())));
     buttons = match s.denying.as_ref().filter(|(id, _)| id == approval_id) {
         Some((_, reason)) => buttons
             .child(
                 text_input(reason, sans(14.0, 21.0, 400.0))
-                    .key("deny-reason")
+                    .key(s.at("deny-reason"))
                     .label(hint)
                     .placeholder(hint, p.ink3.c())
                     .color(p.ink.c())
@@ -596,8 +618,8 @@ fn approval_card(
                     .radius(10.0)
                     .fill(p.sunken.c())
                     .border(1.0, p.line.c())
-                    .on_edit(State::deny_text)
-                    .on_submit(|s: &mut State, _| submit_deny(s)),
+                    .on_edit(move |s: &mut State| s.side(right).deny_text())
+                    .on_submit(move |s: &mut State, _| on_side(s, right, submit_deny)),
             )
             .child(button(p, "Cancel", false, 36.0).key("deny-cancel").on_press(|s: &mut State| s.denying = None))
             .child(button(p, if plan { "Send" } else { "Deny" }, true, 36.0).key("deny-send").on_press(submit_deny)),
@@ -635,7 +657,7 @@ fn approval_card(
 /// Asks what to tell the agent before the question is denied.
 pub fn start_deny(s: &mut State, tx: &mut Tx, approval_id: &str) {
     s.denying = Some((approval_id.to_owned(), rune::TextEdit::default()));
-    tx.focus("deny-reason", false);
+    tx.focus(s.at("deny-reason"), false);
 }
 
 /// Edits the last owner message in its place; false when there is none.
@@ -649,7 +671,7 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
         _ => None,
     });
     s.editing = last;
-    tx.focus("turn-edit", false);
+    tx.focus(s.at("turn-edit"), false);
     s.editing.is_some()
 }
 

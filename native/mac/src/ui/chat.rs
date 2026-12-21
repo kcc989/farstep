@@ -95,16 +95,16 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
     items
 }
 
-pub fn view(s: &State, p: &Palette, _dark: bool) -> El {
+pub fn view(s: &State, p: &Palette, split: bool) -> El {
     if crate::app::conversation_on_show(s).is_some() {
-        return super::thread::conversation(s, p);
+        return super::thread::conversation(s, p, split);
     }
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
     col()
         .w_full()
         .h_full()
         .child(header(p, name))
-        .child(row().grow(1.0).min_h(0.0).child(main(s, p, name)).child(rail(s, p)))
+        .child(row().grow(1.0).min_h(0.0).child(main(s, p, name, split)).children((!split).then(|| rail(s, p))))
 }
 
 /// `.thread-head`: title, subtitle and the rail tabs, over a hairline.
@@ -132,7 +132,12 @@ fn header(p: &Palette, name: &str) -> El {
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .child(label(name, sans(14.0, 21.0, 600.0), p.ink.c()))
-        .child(label("Project chat · starts threads and reads their reports", sans(12.5, 18.75, 400.0), p.ink3.c()))
+        .child(
+            label("Project chat · starts threads and reads their reports", sans(12.5, 18.75, 400.0), p.ink3.c())
+                .shrink()
+                .min_w(0.0)
+                .truncate(),
+        )
         .child(el().grow(1.0))
         .child(icon_button(p, &icons::SHARE))
         .child(row().ml(6.0).gap(5.0).child(tab(&icons::ORCHESTRATOR, "Threads", true)).child(tab(
@@ -142,7 +147,8 @@ fn header(p: &Palette, name: &str) -> El {
         )))
 }
 
-fn main(s: &State, p: &Palette, name: &str) -> El {
+fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
+    let right = s.right;
     let by_id = |id: &str| s.data.threads.iter().find(|thread| thread.id == id);
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
     let open = |thread_id: &str| Route::Thread(project_id.clone(), thread_id.to_owned());
@@ -195,14 +201,14 @@ fn main(s: &State, p: &Palette, name: &str) -> El {
 
     // The transcript runs under the dock, pinned to its newest message.
     let scroll = col()
-        .key("thread-scroll")
+        .key(s.at("thread-scroll"))
         .w_full()
         .h_full()
         .pt(31.0)
-        .px(40.0)
+        .px(if split { 24.0 } else { 40.0 })
         .pb(170.0)
         .scroll(ScrollSpec { stick_bottom: true })
-        .on_far_from_bottom(120.0, |s: &mut State, far| s.far_up = far)
+        .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).far_up = far)
         .child(
             col()
                 .w_full()
@@ -211,7 +217,8 @@ fn main(s: &State, p: &Palette, name: &str) -> El {
                 .children(working.then(|| activity_line(p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         );
-    let dock = dock(p, col().w_full().children(over_composer(s, p)).child(composer(s, p, &format!("Message {name}"))));
+    let dock =
+        dock(p, split, col().w_full().children(over_composer(s, p)).child(composer(s, p, &format!("Message {name}"))));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
@@ -245,7 +252,7 @@ fn message(s: &State, p: &Palette, at: &At, text: &str, own: bool, body: El) -> 
 fn write(s: &mut State, tx: &mut Tx, text: String) {
     let typed = s.draft.text.trim();
     s.set_draft(if typed.is_empty() { text } else { format!("{text}\n{typed}") });
-    tx.focus("composer", false);
+    tx.focus(s.at("composer"), false);
 }
 
 /// `.thread-curve`: a 14 × 12 quarter round joining a row to the message above.

@@ -3,9 +3,8 @@
 
 use rune::{Key, KeyEvent, Tx};
 
-use crate::app::{
-    Route, State, Voice, answer_approval, cancel_voice, flip_detail, navigate, stop_thread, thread_on_show,
-};
+use crate::app::{Route, State, Voice, answer_approval, cancel_voice, flip_detail, stop_thread, thread_on_show};
+use crate::beside::{go, keys_side, on_side};
 use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ProjectKind, ThreadState};
 use crate::layer::{Layer, neighbor, open_aside, open_search, take_suggestion};
 use crate::ui::controls::pick_chat_mode;
@@ -28,9 +27,10 @@ fn open_approval(s: &State) -> Option<String> {
 pub fn new_chat(s: &mut State, tx: &mut Tx) {
     let project = s.data.project.as_ref().filter(|project| project.kind != Some(Some(ProjectKind::Conversation)));
     let route = project.map_or(Route::Home, |project| Route::Project(project.id.clone()));
-    if route != s.route {
-        navigate(s, route);
+    if on_side(s, false, |s| route != s.route) {
+        go(s, route);
     }
+    // The page has the new chat, also when the keys were on the right side.
     tx.focus("composer", false);
 }
 
@@ -66,8 +66,12 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
     stops
 }
 
-/// The keys that work also while the person types.
+/// The keys that work also while the person types, on the side that has them.
 pub fn first(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    on_side(s, keys_side(s), |s| first_here(s, ev, tx))
+}
+
+fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let chat = thread_on_show(s).is_some() && s.layer.is_none();
     match &ev.key {
         Key::Escape => return escape(s, tx),
@@ -88,8 +92,8 @@ pub fn first(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('.') if chat => pick_thread_model(s, tx),
         Key::Up | Key::Down if ev.mods.alt && s.layer.is_none() => {
             let by = if ev.key == Key::Up { -1 } else { 1 };
-            if let Some(route) = neighbor(s, by) {
-                navigate(s, route);
+            if let Some(route) = on_side(s, false, |s| neighbor(s, by)) {
+                go(s, route);
             }
         }
         _ => return false,

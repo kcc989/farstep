@@ -3,7 +3,8 @@
 
 use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 
-use crate::app::{Route, State, Update, navigate, report, thread_on_show};
+use crate::app::{Route, State, Update, report, thread_on_show};
+use crate::beside::go;
 use crate::generated::contract::{
     AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, ProjectKind, SuggestNext,
     SuggestNextPayload, ThreadKind, ThreadState, UpdateProject, UpdateProjectPayload,
@@ -130,7 +131,7 @@ pub fn step(s: &mut State, down: bool) {
 pub fn pick(s: &mut State) {
     let Some(Layer::Search { query, marked: mark }) = &s.layer else { return };
     if let Some(found) = results(s, &query.text).into_iter().nth(marked(query, mark)) {
-        navigate(s, found.route);
+        go(s, found.route);
     }
 }
 
@@ -197,7 +198,7 @@ pub fn suggested(s: &State) -> Option<&str> {
 pub fn take_suggestion(s: &mut State, tx: &mut Tx) -> bool {
     let Some(text) = suggested(s).map(str::to_owned) else { return false };
     s.set_draft(text);
-    tx.focus("composer", false);
+    tx.focus(s.at("composer"), false);
     true
 }
 
@@ -246,7 +247,7 @@ pub fn delete_chat(s: &mut State) {
 pub fn chat_deleted(s: &mut State, id: &str) {
     s.data.projects.retain(|chat| chat.id != id);
     if s.route == Route::Project(id.to_owned()) {
-        navigate(s, Route::Home);
+        go(s, Route::Home);
     }
 }
 
