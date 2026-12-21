@@ -7,15 +7,14 @@ use super::parts::label;
 use crate::generated::tokens::Palette;
 use crate::theme::{mono, sans};
 
-/// 15.5px / 1.65 for prose; paragraphs and lists are 0.75em apart.
+/// 15.5px / 1.65 for prose; paragraphs and lists are 0.75em of the font size apart.
 const SIZE: f32 = 15.5;
-const LEADING: f32 = 25.575;
-const GAP: f32 = SIZE * 0.75;
 /// `.prose pre` is 12.5px, so its bottom margin is 0.75 × 12.5.
 const CODE_GAP: f32 = 12.5 * 0.75;
 
-#[derive(Default)]
 struct Inline {
+    /// The font size; the line is 1.65 of it.
+    size: f32,
     text: String,
     spans: Vec<Span>,
     /// Inline code boxes: `.prose code`'s sunken fill and hairline ring.
@@ -77,15 +76,28 @@ impl Inline {
         let text = std::mem::take(&mut self.text);
         let spans = std::mem::take(&mut self.spans);
         let boxes = std::mem::take(&mut self.boxes);
-        Some(rich(text, spans).font(sans(SIZE, LEADING, 400.0)).color(p.prose.c()).wrap().text_highlights(boxes))
+        Some(
+            rich(text, spans)
+                .font(sans(self.size, self.size * 1.65, 400.0))
+                .color(p.prose.c())
+                .wrap()
+                .text_highlights(boxes),
+        )
     }
 }
 
 /// The blocks of `markdown`, stacked with the prose spacing.
 pub fn prose(markdown: &str, p: &Palette) -> El {
+    prose_sized(markdown, p, SIZE)
+}
+
+/// `prose` at another font size (`.mem-prose` is 15px).
+pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
+    let gap = size * 0.75;
     // Each block with its bottom margin: 0.75em of its own font size.
     let mut blocks: Vec<(El, f32)> = Vec::new();
-    let mut inline = Inline::default();
+    let mut inline =
+        Inline { size, text: String::new(), spans: Vec::new(), boxes: Vec::new(), bold: 0, italic: 0, link: 0 };
     let mut list: Option<Vec<El>> = None;
     let mut code: Option<String> = None;
     let mut ends_with_list = false;
@@ -118,7 +130,7 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
                 if let Some(block) = inline.take(p) {
                     match list.as_mut() {
                         Some(items) => items.push(block),
-                        None => blocks.push((block, GAP)),
+                        None => blocks.push((block, gap)),
                     }
                 }
             }
@@ -133,7 +145,7 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
             }
             Event::End(TagEnd::List(_)) => {
                 if let Some(items) = list.take() {
-                    blocks.push((bullets(items, p), GAP));
+                    blocks.push((bullets(items, p, size), gap));
                     ends_with_list = true;
                 }
             }
@@ -141,7 +153,7 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
         }
     }
     if let Some(block) = inline.take(p) {
-        blocks.push((block, GAP));
+        blocks.push((block, gap));
     }
     // A loose list keeps its last paragraph's bottom margin at the end of the prose: the
     // empty block adds one more gap.
@@ -157,13 +169,13 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
 }
 
 /// A bulleted list: 1.3em indent, a disc in the gutter, items 0.75em apart (loose list).
-fn bullets(items: Vec<El>, p: &Palette) -> El {
-    col().w_full().gap(GAP).children(items.into_iter().map(|item| {
+fn bullets(items: Vec<El>, p: &Palette, size: f32) -> El {
+    col().w_full().gap(size * 0.75).children(items.into_iter().map(|item| {
         row()
             .w_full()
             .child(
-                el().w(SIZE * 1.3)
-                    .h(LEADING)
+                el().w(size * 1.3)
+                    .h(size * 1.65)
                     .items_center()
                     .pl(7.0)
                     .child(el().size(5.0, 5.0).radius(999.0).fill(p.prose.c())),

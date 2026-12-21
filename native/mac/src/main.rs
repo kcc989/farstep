@@ -14,6 +14,7 @@ mod export;
 mod files;
 mod generated;
 mod integrations;
+mod memory;
 mod rpc;
 mod theme;
 mod ui;

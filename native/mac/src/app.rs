@@ -152,6 +152,8 @@ pub struct Data {
     pub schedules: Vec<ScheduledTask>,
     /// General memory files, on the Memory screen.
     pub general_memory: Vec<MemoryFile>,
+    /// Every commit of the memory on show (general, or the project's), newest first.
+    pub memory_activity: Vec<crate::generated::contract::MemoryVersion>,
     pub memory_files: usize,
     /// Skills, subagents, commands and settings, on Skills and plugins.
     pub customization: Option<ProjectCustomization>,
@@ -282,6 +284,8 @@ pub struct State {
     pub confirm_rewind: Option<String>,
     /// The forms on Settings > Integrations.
     pub integrations: crate::integrations::Forms,
+    /// The memory browser on Settings, Memory and on a project's settings.
+    pub memory: crate::memory::Browser,
 }
 
 /// What a `farstep://connect?api=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -492,6 +496,7 @@ impl Default for State {
             confirm_delete: None,
             confirm_rewind: None,
             integrations: crate::integrations::Forms::default(),
+            memory: crate::memory::Browser::default(),
             task_form: None,
             project_model: None,
             renaming: None,
@@ -567,6 +572,24 @@ pub enum Update {
     GitHubStarted(Result<String, String>),
     /// The GitHub integration as it is after a change, or why the change failed.
     GitHub(Result<GitHubStatus, String>),
+    /// A memory save ended: the files and commits as they are now, or it failed.
+    Memory(Result<(Vec<MemoryFile>, Vec<crate::generated::contract::MemoryVersion>), ()>),
+    /// One memory file's commits, for its history.
+    MemoryVersions(String, Vec<crate::generated::contract::MemoryVersion>),
+    /// A memory file's text at one commit (`None`: deleted in it).
+    MemoryVersion(String, Option<String>),
+    /// An old version was saved as the newest: files, commits and the file's commits.
+    #[allow(clippy::type_complexity)]
+    MemoryRestored(
+        Result<
+            (
+                Vec<MemoryFile>,
+                Vec<crate::generated::contract::MemoryVersion>,
+                Vec<crate::generated::contract::MemoryVersion>,
+            ),
+            (),
+        >,
+    ),
     /// Linear's consent page is ready to open, or why it is not.
     LinearStarted(Result<String, String>),
     /// The Linear integration after a change (`true`: the app form closes), or why it failed.
@@ -624,6 +647,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.confirm_rewind = None;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
+        s.memory = crate::memory::Browser::default();
         s.task_form = None;
         s.renaming = None;
         s.tools_open = false;
@@ -1165,6 +1189,30 @@ pub fn poll(s: &mut State, _: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.github_notice = Some(reason),
                 }
             }
+            Update::Memory(result) => crate::memory::saved(s, result),
+            Update::MemoryVersions(path, versions) => {
+                if s.memory.selected.as_deref() == Some(path.as_str()) {
+                    s.memory.versions = versions;
+                }
+            }
+            Update::MemoryVersion(commit, content) => {
+                if s.memory.picked.as_deref() == Some(commit.as_str()) {
+                    s.memory.version = Some((commit, content));
+                }
+            }
+            Update::MemoryRestored(result) => {
+                s.memory.busy = false;
+                s.memory.picked = None;
+                s.memory.version = None;
+                match result {
+                    Ok((files, activity, versions)) => {
+                        crate::memory::store(s, files, activity);
+                        s.memory.versions = versions;
+                        s.memory.history_notice = Some("Restored as a new version.");
+                    }
+                    Err(()) => s.memory.history_notice = Some("Could not restore."),
+                }
+            }
             Update::GitHub(status) => {
                 s.integrations.github_busy = None;
                 match status {
@@ -1438,6 +1486,20 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.pending = client.call::<ListPendingMemory>(&Default::default()).unwrap_or_default();
         data_out.general_memory =
             client.call::<ListMemory>(&ListMemoryPayload { project_id: None }).unwrap_or_default();
+    }
+
+    let memory_scope = match route {
+        Route::Memory => Some(None),
+        Route::ProjectSettings(id) => Some(Some(id.clone())),
+        _ => None,
+    };
+    if let Some(project_id) = memory_scope {
+        data_out.memory_activity = client
+            .call::<crate::generated::contract::MemoryHistory>(&crate::generated::contract::MemoryHistoryPayload {
+                project_id,
+                path: None,
+            })
+            .unwrap_or_default();
     }
 
     if let Route::Notifications(_) = route {
