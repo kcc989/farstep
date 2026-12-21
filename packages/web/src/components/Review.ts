@@ -1,0 +1,561 @@
+import { ThreadId } from "@farstep/contract/Ids";
+import {
+  anchorOf,
+  type BranchDiff,
+  commentKey,
+  type DiffFile,
+  type DiffRow,
+  MAX_REVIEW_COMMENTS,
+  MAX_REVIEW_TEXT,
+  ReviewComment,
+  rowsOf,
+} from "@farstep/contract/Review";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { AsyncResult } from "effect/reactivity";
+import { Command, Component, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { DiffTag, GetThreadDiff, SendReview } from "../client/Rpc.ts";
+import { icon, spinner } from "../ui/Icons.ts";
+
+/**
+ * The review pane: the diff of a thread's branch beside the chat. The owner
+ * clicks a line to comment on it; the comments wait in the pane (and on this
+ * device) until "Send review" gives them to the agent as one message.
+ */
+
+const Message = UiSchema.TaggedEnum({
+  ClickedLine: { comment: ReviewComment },
+  ChangedComment: { text: Schema.String },
+  SavedComment: {},
+  CancelledComment: {},
+  RemovedComment: { key: Schema.String },
+  ChangedNote: { text: Schema.String },
+  ToggledFile: { path: Schema.String },
+  ClickedRefresh: {},
+  ClickedSend: {},
+  Sent: {},
+  Failed: { reason: Schema.String },
+  Noop: {},
+  ClickedClose: {},
+});
+
+const Events = UiSchema.TaggedEnum({ Closed: {}, Sent: {} });
+
+type Msg = typeof Message.Type;
+
+type H = Html.H<Msg>;
+
+/* ---------- Comments kept on this device until they are sent ---------- */
+
+const Saved = Schema.Struct({ comments: Schema.Array(ReviewComment), note: Schema.String });
+
+type Saved = typeof Saved.Type;
+
+const SavedJson = Schema.fromJsonString(Saved);
+
+const storageKey = (threadId: string) => `farstep.review.${threadId}`;
+
+const loadSaved = (threadId: string): Saved => {
+  try {
+    return Option.getOrElse(
+      Schema.decodeUnknownOption(SavedJson)(globalThis.localStorage.getItem(storageKey(threadId))),
+      () => ({ comments: [], note: "" }),
+    );
+  } catch {
+    return { comments: [], note: "" };
+  }
+};
+
+const SaveReview = Command.make(
+  "farstep/SaveReview",
+  { args: { threadId: Schema.String, saved: Saved } },
+  ({ threadId, saved }) =>
+    Effect.sync(() => {
+      try {
+        if (saved.comments.length === 0 && saved.note === "")
+          globalThis.localStorage.removeItem(storageKey(threadId));
+        else globalThis.localStorage.setItem(storageKey(threadId), JSON.stringify(saved));
+      } catch {
+        // Private mode: the comments stay in the open pane only.
+      }
+    }),
+);
+
+/** Refetch the diff, after the agent pushed. */
+class RefreshDiff extends Command.Service<RefreshDiff>()("farstep/RefreshDiff", {
+  args: {},
+  success: Schema.Void,
+  invalidates: () => [DiffTag],
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
+
+/* ---------- View ---------- */
+
+/** A file with more rows than this opens only when asked, to keep the pane fast. */
+const LARGE_FILE_ROWS = 800;
+
+const statusLabel: Record<DiffFile["status"], string> = {
+  added: "Added",
+  modified: "",
+  removed: "Deleted",
+  renamed: "Renamed",
+};
+
+const SIGN = { add: "+", del: "−", context: "" } as const;
+
+const pendingHint = (pending: number) => {
+  if (pending === 0) return "Click a line to comment on it.";
+
+  return pending === 1 ? "1 comment waits to be sent." : `${pending} comments wait to be sent.`;
+};
+
+const counts = (h: H, additions: number, deletions: number) =>
+  h.span
+    .class("review-counts")
+    .children(
+      h.span.class("review-plus").children(`+${additions}`),
+      h.span.class("review-minus").children(`−${deletions}`),
+    );
+
+const commentBox = (h: H, text: string) =>
+  h.div.class("review-compose").children(
+    h.textarea
+      .class("review-input")
+      .attr("rows", "3")
+      .attr("autofocus", "autofocus")
+      .attr("maxlength", String(MAX_REVIEW_TEXT))
+      .attr("placeholder", "Tell the agent what to change on this line")
+      .attr("aria-label", "Comment")
+      .value(text)
+      .on("input", ({ value }) => Message.ChangedComment({ text: value }))
+      .on(
+        "keydown",
+        ({ key, meta, ctrl, composing }) =>
+          composing
+            ? undefined
+            : key === "Enter" && (meta || ctrl)
+              ? Message.SavedComment()
+              : key === "Escape"
+                ? Message.CancelledComment()
+                : undefined,
+        { preventDefault: true },
+      ),
+    h.div.class("review-compose-foot").children(
+      h.span.class("review-hint").children("⌘ Enter to add"),
+      h.span.class("spacer"),
+      h.button
+        .class("button button-small")
+        .attr("type", "button")
+        .on("click", Message.CancelledComment())
+        .children("Cancel"),
+      h.button
+        .class("button button-small button-primary")
+        .attr("type", "button")
+        .disabled(text.trim() === "")
+        .on("click", Message.SavedComment())
+        .children("Add comment"),
+    ),
+  );
+
+const savedComment = (h: H, comment: ReviewComment) =>
+  h.div.class("review-comment").children(
+    h.div.class("review-comment-text").children(comment.text),
+    h.div.class("review-comment-foot").children(
+      h.button
+        .class("button-quiet")
+        .attr("type", "button")
+        .on("click", Message.ClickedLine({ comment }))
+        .children("Edit"),
+      h.button
+        .class("button-quiet")
+        .attr("type", "button")
+        .on("click", Message.RemovedComment({ key: commentKey(comment) }))
+        .children("Remove"),
+    ),
+  );
+
+type Drafts = {
+  readonly comments: ReadonlyArray<ReviewComment>;
+  readonly editing: ReviewComment | null;
+};
+
+const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts) => {
+  const anchor = anchorOf(row);
+
+  if (row.kind === "hunk" || anchor === null)
+    return [
+      h.div
+        .key(`h${index}`)
+        .class("review-row review-hunk")
+        .children(
+          h.span.class("review-num"),
+          h.span.class("review-num"),
+          h.span.class("review-code").children(row.text),
+        ),
+    ];
+
+  const key = commentKey({ path, ...anchor });
+  const saved = drafts.comments.find((item) => commentKey(item) === key);
+  const editing = drafts.editing !== null && commentKey(drafts.editing) === key;
+  const sign = SIGN[row.kind];
+
+  return [
+    h.button
+      .key(`r${index}`)
+      .class(
+        "review-row",
+        row.kind === "add" && "review-add",
+        row.kind === "del" && "review-del",
+        (saved !== undefined || editing) && "review-row-noted",
+      )
+      .attr("type", "button")
+      .attr("title", "Comment on this line")
+      .on(
+        "click",
+        Message.ClickedLine({
+          comment: { path, ...anchor, code: row.text, text: saved?.text ?? "" },
+        }),
+      )
+      .children(
+        h.span.class("review-num").children(row.old === null ? "" : String(row.old)),
+        h.span.class("review-num").children(row.new === null ? "" : String(row.new)),
+        h.span
+          .class("review-code")
+          .children(h.span.class("review-sign").children(sign), row.text === "" ? " " : row.text),
+        h.span
+          .class("review-add-mark")
+          .attr("aria-hidden", "true")
+          .children(icon(h, "plus", 12, 2.4)),
+      ),
+    editing && drafts.editing !== null
+      ? h.div.key(`e${index}`).class("review-thread").children(commentBox(h, drafts.editing.text))
+      : saved === undefined
+        ? null
+        : h.div.key(`c${index}`).class("review-thread").children(savedComment(h, saved)),
+  ];
+};
+
+const fileView = (h: H, file: DiffFile, collapsed: ReadonlyArray<string>, drafts: Drafts) => {
+  const rows = file.patch === null ? [] : rowsOf(file.patch);
+  const noted = drafts.comments.filter((item) => item.path === file.path).length;
+
+  // A large file starts closed; a click on its head opens it like any other.
+  const large = rows.length > LARGE_FILE_ROWS;
+  const closed = collapsed.includes(file.path) !== large;
+
+  return h.section
+    .key(file.path)
+    .class("review-file")
+    .children(
+      h.button
+        .class("review-file-head")
+        .attr("type", "button")
+        .attr("aria-expanded", closed ? "false" : "true")
+        .on("click", Message.ToggledFile({ path: file.path }))
+        .children(
+          icon(h, closed ? "chevronRight" : "chevronDown", 14, 2.2),
+          h.span
+            .class("review-file-path")
+            .attr("title", file.path)
+            .children(
+              file.previousPath === null ? file.path : `${file.previousPath} → ${file.path}`,
+            ),
+          statusLabel[file.status] === ""
+            ? null
+            : h.span.class("review-file-status").children(statusLabel[file.status]),
+          noted === 0
+            ? null
+            : h.span
+                .class("review-file-noted")
+                .children(noted === 1 ? "1 comment" : `${noted} comments`),
+          h.span.class("spacer"),
+          counts(h, file.additions, file.deletions),
+        ),
+      closed
+        ? null
+        : file.patch === null
+          ? h.div
+              .class("review-file-empty")
+              .children("No text diff: a binary file, or one too large to show.")
+          : rows.length === 0
+            ? h.div.class("review-file-empty").children("No changed lines.")
+            : h.div
+                .class("review-rows")
+                .children(
+                  h.div
+                    .class("review-rows-inner")
+                    .children(
+                      rows.flatMap((row, index) => rowView(h, file.path, row, index, drafts)),
+                    ),
+                ),
+    );
+};
+
+const summaryLine = (diff: BranchDiff) => {
+  const additions = diff.files.reduce((sum, file) => sum + file.additions, 0);
+  const deletions = diff.files.reduce((sum, file) => sum + file.deletions, 0);
+  const files = diff.files.length === 1 ? "1 file" : `${diff.files.length} files`;
+
+  return { additions, deletions, files };
+};
+
+export const ReviewPanel = Html.component({
+  name: "ReviewPanel",
+  props: Schema.Struct({ threadId: Schema.String }),
+  model: Schema.Struct({
+    /** Comments added and not sent yet. */
+    comments: Schema.Array(ReviewComment),
+    /** The line whose comment box is open, with the text typed so far. */
+    editing: Schema.NullOr(ReviewComment),
+    /** A note for the whole review. */
+    note: Schema.String,
+    /** Files whose head was clicked: closed, or opened when large. */
+    collapsed: Schema.Array(Schema.String),
+    notice: Schema.NullOr(Schema.String),
+  }),
+  message: Message,
+  events: Events,
+  queries: {
+    diff: {
+      query: GetThreadDiff,
+      args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+    },
+  },
+})
+  .make({
+    init: ($) => ({
+      ...loadSaved($.props.threadId),
+      editing: null,
+      collapsed: [],
+      notice: null,
+    }),
+    update: {
+      ClickedLine: ($, { comment }) => $.evolve({ editing: comment, notice: null }),
+      ChangedComment: ($, { text }) =>
+        $.evolve({ editing: (editing) => (editing === null ? null : { ...editing, text }) }),
+      CancelledComment: ($) => $.evolve({ editing: null }),
+      SavedComment: ($) => {
+        const editing = $.model.editing;
+
+        if (editing === null || editing.text.trim() === "") return $.model;
+
+        const key = commentKey(editing);
+        const others = $.model.comments.filter((item) => commentKey(item) !== key);
+
+        if (others.length >= MAX_REVIEW_COMMENTS)
+          return $.evolve({
+            notice: `A review holds at most ${MAX_REVIEW_COMMENTS} comments. Send these first.`,
+          });
+
+        const comments = [...others, { ...editing, text: editing.text.trim() }];
+
+        return $.evolve({ comments, editing: null }).run(
+          SaveReview.make({
+            threadId: $.props.threadId,
+            saved: { comments, note: $.model.note },
+          }).pipe(Command.asNoop),
+        );
+      },
+      RemovedComment: ($, { key }) => {
+        const comments = $.model.comments.filter((item) => commentKey(item) !== key);
+
+        return $.evolve({ comments }).run(
+          SaveReview.make({
+            threadId: $.props.threadId,
+            saved: { comments, note: $.model.note },
+          }).pipe(Command.asNoop),
+        );
+      },
+      ChangedNote: ($, { text }) =>
+        $.evolve({ note: text }).run(
+          SaveReview.make({
+            threadId: $.props.threadId,
+            saved: { comments: $.model.comments, note: text },
+          }).pipe(Command.asNoop),
+        ),
+      ToggledFile: ($, { path }) =>
+        $.evolve({
+          collapsed: (collapsed) =>
+            collapsed.includes(path)
+              ? collapsed.filter((item) => item !== path)
+              : [...collapsed, path],
+        }),
+      ClickedRefresh: ($) => $.run(RefreshDiff.make({}).pipe(Command.map(() => Message.Noop()))),
+      ClickedSend: ($) =>
+        $.model.comments.length === 0 && $.model.note.trim() === ""
+          ? $.model
+          : $.evolve({ notice: null }).run(
+              SendReview.make({
+                threadId: ThreadId.make($.props.threadId),
+                requestId: crypto.randomUUID(),
+                comments: $.model.comments,
+                note: $.model.note,
+              }).pipe(
+                Command.match({
+                  onSuccess: () => Message.Sent(),
+                  onFailure: () =>
+                    Message.Failed({ reason: "The review was not sent. Try again." }),
+                }),
+              ),
+            ),
+      Sent: ($) =>
+        $.evolve({ comments: [], note: "", editing: null })
+          .run(
+            SaveReview.make({
+              threadId: $.props.threadId,
+              saved: { comments: [], note: "" },
+            }).pipe(Command.asNoop),
+          )
+          .emit(Events.Sent()),
+      Failed: ($, { reason }) => $.evolve({ notice: reason }),
+      Noop: ($) => $.model,
+      ClickedClose: ($) => $.emit(Events.Closed()),
+    },
+    view: (h, model) => {
+      const result = AsyncResult.getOrElse(h.queries.diff, () => null);
+      const diff = result?.diff ?? null;
+      const drafts = { comments: model.comments, editing: model.editing };
+      const pending = model.comments.length;
+      const sending = h.isRunning(SendReview);
+      const total = diff === null ? null : summaryLine(diff);
+
+      // Comments on lines the newest diff no longer has are still sent; say so.
+      const keys =
+        diff === null
+          ? null
+          : new Set(
+              diff.files.flatMap((file) =>
+                file.patch === null
+                  ? []
+                  : rowsOf(file.patch).flatMap((row) => {
+                      const anchor = anchorOf(row);
+
+                      return anchor === null ? [] : [commentKey({ path: file.path, ...anchor })];
+                    }),
+              ),
+            );
+
+      const orphans =
+        keys === null ? [] : model.comments.filter((item) => !keys.has(commentKey(item)));
+
+      return h.section.class("review").children(
+        h.header.class("review-head").children(
+          icon(h, "pullRequest", 16),
+          h.div
+            .class("review-title-block")
+            .children(
+              h.h2.class("review-title").children("Review changes"),
+              diff === null || total === null
+                ? null
+                : h.span
+                    .class("review-sub")
+                    .children(
+                      `${diff.head} → ${diff.base} · ${total.files}`,
+                      counts(h, total.additions, total.deletions),
+                    ),
+            ),
+          h.span.class("spacer"),
+          h.button
+            .class("icon-button")
+            .attr("type", "button")
+            .attr("aria-label", "Read the diff again")
+            .attr("title", "Read the diff again")
+            .disabled(AsyncResult.isWaiting(h.queries.diff))
+            .on("click", Message.ClickedRefresh())
+            .children(
+              AsyncResult.isWaiting(h.queries.diff) ? spinner(h, 14) : icon(h, "rewind", 15),
+            ),
+          diff === null || diff.url === null
+            ? null
+            : h.a
+                .class("icon-button review-external")
+                .attr("href", diff.url)
+                .attr("target", "_blank")
+                .attr("rel", "noreferrer")
+                .attr("aria-label", "Open on the code host")
+                .attr("title", "Open on the code host")
+                .children(icon(h, "external", 16)),
+          h.button
+            .class("icon-button")
+            .attr("type", "button")
+            .attr("aria-label", "Close")
+            .on("click", Message.ClickedClose())
+            .children(icon(h, "close", 16)),
+        ),
+        AsyncResult.match(h.queries.diff, {
+          onInitial: () => h.div.class("review-empty").children("Reading the diff"),
+          onFailure: () => h.div.class("review-empty").children("The diff could not be read."),
+          onSuccess: ({ value }) =>
+            value.diff === null
+              ? h.div.class("review-empty").children(value.problem ?? "There is no diff yet.")
+              : value.diff.files.length === 0
+                ? h.div
+                    .class("review-empty")
+                    .children(`No changes on ${value.diff.head} against ${value.diff.base} yet.`)
+                : h.div.class("review-files").children(
+                    value.diff.truncated
+                      ? h.p
+                          .class("review-note")
+                          .children(
+                            "This diff is large. Only the first files are shown here; the code host has the rest.",
+                          )
+                      : null,
+                    value.diff.files.map((file) => fileView(h, file, model.collapsed, drafts)),
+                  ),
+        }),
+        h.footer.class("review-foot").children(
+          orphans.length === 0
+            ? null
+            : h.div.class("review-orphans").children(
+                h.span
+                  .class("review-hint")
+                  .children(
+                    orphans.length === 1
+                      ? "1 comment is on a line the diff no longer shows. It is still sent."
+                      : `${orphans.length} comments are on lines the diff no longer shows. They are still sent.`,
+                  ),
+                orphans.map((comment) =>
+                  h.div
+                    .key(commentKey(comment))
+                    .class("review-orphan")
+                    .children(
+                      h.span
+                        .class("review-orphan-where")
+                        .children(`${comment.path}:${comment.line}`),
+                      h.span.class("review-orphan-text").children(comment.text),
+                      h.button
+                        .class("button-quiet")
+                        .attr("type", "button")
+                        .on("click", Message.RemovedComment({ key: commentKey(comment) }))
+                        .children("Remove"),
+                    ),
+                ),
+              ),
+          h.textarea
+            .class("review-note-input")
+            .attr("rows", "1")
+            .attr("maxlength", String(MAX_REVIEW_TEXT))
+            .attr("placeholder", "Add a note for the whole review (optional)")
+            .attr("aria-label", "Note for the whole review")
+            .value(model.note)
+            .on("input", ({ value }) => Message.ChangedNote({ text: value })),
+          h.div.class("review-foot-row").children(
+            model.notice === null
+              ? h.span.class("review-hint").children(pendingHint(pending))
+              : h.span.class("review-hint danger").attr("role", "alert").children(model.notice),
+            h.span.class("spacer"),
+            h.button
+              .class("button button-primary")
+              .attr("type", "button")
+              .disabled(sending || (pending === 0 && model.note.trim() === ""))
+              .on("click", Message.ClickedSend())
+              .children(sending ? "Sending" : "Send review"),
+          ),
+        ),
+      );
+    },
+  })
+  .pipe(Component.provide([GetThreadDiff.layer, SendReview.layer, RefreshDiff.layer]));

@@ -55,6 +55,7 @@ import Owner from "./Owner.ts";
 import * as Box from "./lib/Box.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
+import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
@@ -1589,15 +1590,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }, Effect.orDie),
       );
 
-      /** A GitHub API reader for the thread's pull request, through Egress so the token stays there. */
-      const githubOf = (current: Meta) =>
+      /** A GitHub API reader for one repository, through Egress so the token stays there. */
+      const githubRepo = (current: Meta, repo: string) =>
         Effect.gen(function* () {
-          const match = PR_URL.exec(current.summary.prUrl ?? "");
-
-          if (match === null) return null;
-
-          const [, repo = "", number = ""] = match;
-
           const proxy = yield* loopback(
             InterceptProps.cases.Egress.make({
               projectId: current.summary.projectId,
@@ -1610,14 +1605,68 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             HttpClient.filterStatusOk,
           );
 
-          const get = <S extends Schema.Top>(schema: S, path: string) =>
+          return <S extends Schema.Top>(schema: S, path: string) =>
             client
               .get(`https://api.github.com/repos/${repo}/${path}`, {
                 headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
               })
               .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)));
+        });
 
-          return { number, get };
+      /** A GitHub API reader for the thread's pull request. */
+      const githubOf = (current: Meta) =>
+        Effect.gen(function* () {
+          const match = PR_URL.exec(current.summary.prUrl ?? "");
+
+          if (match === null) return null;
+
+          const [, repo = "", number = ""] = match;
+
+          return { repo, number, get: yield* githubRepo(current, repo) };
+        });
+
+      /**
+       * The branch's diff for review. With a pull request, its files (they stay
+       * after a merge deletes the branch); without one, the branch against the
+       * repository's default branch.
+       */
+      const readDiff = (current: Meta) =>
+        Effect.gen(function* () {
+          const github = yield* githubOf(current);
+
+          if (github !== null) {
+            const pull = yield* github.get(Diff.GitHubPull, `pulls/${github.number}`);
+
+            const pages = yield* Effect.forEach(
+              Array.from({ length: Diff.MAX_PAGES }, (_, index) => index + 1),
+              (page) =>
+                github.get(
+                  Schema.Array(Diff.GitHubFile),
+                  `pulls/${github.number}/files?per_page=${Diff.PAGE}&page=${page}`,
+                ),
+              { concurrency: "unbounded" },
+            );
+
+            return { diff: Diff.ofPull(github.repo, pull, pages.flat()), problem: null };
+          }
+
+          const primary = current.context?.repositories[0];
+          const branch = current.summary.branch;
+
+          if (primary === undefined)
+            return { diff: null, problem: "This thread has no repository." };
+
+          if (branch === null) return { diff: null, problem: "This thread has no branch yet." };
+
+          const base = primary.defaultBranch;
+          const get = yield* githubRepo(current, primary.slug);
+
+          const compare = yield* get(
+            Diff.GitHubCompare,
+            `compare/${Diff.refPath(base)}...${Diff.refPath(branch)}`,
+          );
+
+          return { diff: Diff.ofCompare(primary.slug, base, branch, compare), problem: null };
         });
 
       /** One look at the pull request for auto-fix; queues a turn when CI failed or a review came in. */
@@ -2215,6 +2264,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             return runs.check_runs.map(checkOf);
           }).pipe(Effect.catch(() => Effect.succeed([]))),
+
+        /** The branch's diff for the review pane; a problem instead when it cannot be read. */
+        diff: () =>
+          meta.pipe(
+            Effect.flatMap(readDiff),
+            Effect.catch(() =>
+              Effect.succeed({
+                diff: null,
+                problem:
+                  "The diff could not be read from GitHub. The branch may not be pushed yet, or GitHub access is off for this thread.",
+              }),
+            ),
+          ),
 
         /** A paused turn (or queued work) waiting on the owner runs again. */
         resume: () =>

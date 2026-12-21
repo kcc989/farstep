@@ -41,6 +41,7 @@ import {
   workingLine,
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
+import { ReviewPanel } from "./Review.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
@@ -119,6 +120,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   SignedIn: {},
   OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
   ClosedArtifact: {},
+  OpenedReview: {},
+  ClosedReview: {},
   PickedRailTab: { tab: Schema.Literals(["threads", "context"]) },
   ToggledMenu: { id: Schema.String },
   ClosedMenu: {},
@@ -1236,13 +1239,19 @@ const prCard = (
                 .on("click", ThreadPageMessage.ClickedLand())
                 .children("Merge")
             : null,
-          h.a
+          h.button
             .class("button")
-            .attr("href", summary.prUrl)
-            .attr("target", "_blank")
-            .attr("rel", "noreferrer")
-            .children("View on GitHub"),
+            .attr("type", "button")
+            .attr("title", "Read the diff and comment on lines")
+            .on("click", ThreadPageMessage.OpenedReview())
+            .children("Review changes"),
         ),
+      h.a
+        .class("pr-card-link")
+        .attr("href", summary.prUrl)
+        .attr("target", "_blank")
+        .attr("rel", "noreferrer")
+        .children("View on GitHub"),
     );
 };
 
@@ -1259,38 +1268,45 @@ const workerRail = (
       ? undefined
       : credentials.find((item) => item.id === summary.model?.credentialId);
 
-  return h.aside
-    .class("rail")
-    .children(
-      prCard(h, summary, project, checks, false),
-      h.section
-        .class("rail-section")
-        .children(
-          h.h2.class("rail-label").children("Thread"),
-          factRow(h, "Started by", project?.name ?? "Project chat"),
-          factRow(
-            h,
-            "Model",
-            summary.model === null ? "Project default" : modelName(summary.model.model),
-          ),
-          factRow(
-            h,
-            "Credential",
-            credential === undefined ? "Project default" : providerName[credential.provider],
-          ),
-          factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
-          factRow(
-            h,
-            "Container",
-            summary.state === "Working" ? "Running" : "Asleep, resumes on reply",
-          ),
-          factRow(
-            h,
-            "Report",
-            summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
-          ),
+  return h.aside.class("rail").children(
+    prCard(h, summary, project, checks, false),
+    // Before there is a pull request, the pushed branch can be reviewed.
+    summary.prUrl === null && summary.branch !== null
+      ? h.button
+          .class("button rail-review")
+          .attr("type", "button")
+          .attr("title", "Read the diff and comment on lines")
+          .on("click", ThreadPageMessage.OpenedReview())
+          .children("Review changes")
+      : null,
+    h.section
+      .class("rail-section")
+      .children(
+        h.h2.class("rail-label").children("Thread"),
+        factRow(h, "Started by", project?.name ?? "Project chat"),
+        factRow(
+          h,
+          "Model",
+          summary.model === null ? "Project default" : modelName(summary.model.model),
         ),
-    );
+        factRow(
+          h,
+          "Credential",
+          credential === undefined ? "Project default" : providerName[credential.provider],
+        ),
+        factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
+        factRow(
+          h,
+          "Container",
+          summary.state === "Working" ? "Running" : "Asleep, resumes on reply",
+        ),
+        factRow(
+          h,
+          "Report",
+          summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
+        ),
+      ),
+  );
 };
 
 const contextRow = (h: H, href: string, key: string, value: string) =>
@@ -2167,6 +2183,8 @@ export const ThreadPageNoDeps = Html.component({
     reactions: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     /** The artifact open in the panel beside the chat, or null. */
     artifact: Schema.NullOr(Schema.Struct({ artifactId: Schema.String, version: Schema.Number })),
+    /** The review pane (the branch's diff) is open beside the chat. */
+    review: Schema.Boolean,
     /** The share dialog is open. */
     share: Schema.Boolean,
     /** The owner message a rewind waits to be confirmed on. */
@@ -2228,6 +2246,7 @@ export const ThreadPageNoDeps = Html.component({
     copied: null,
     reactions: loadReactions(),
     artifact: null,
+    review: false,
     share: false,
     rewind: null,
     slashIndex: 0,
@@ -2598,8 +2617,11 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: text }).run(FocusComposer.make({}).pipe(Command.asNoop)),
     ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
-    OpenedArtifact: ($, { artifactId, version }) => $.evolve({ artifact: { artifactId, version } }),
+    OpenedArtifact: ($, { artifactId, version }) =>
+      $.evolve({ artifact: { artifactId, version }, review: false }),
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
+    OpenedReview: ($) => $.evolve({ review: true, artifact: null }),
+    ClosedReview: ($) => $.evolve({ review: false }),
     SignedIn: ($) =>
       $.evolve({ signIn: null }).run(
         ResumeThread.make({ threadId: $.props.threadId }).pipe(
@@ -2691,215 +2713,239 @@ export const ThreadPageNoDeps = Html.component({
                   confirmDelete: model.confirmDelete,
                 },
               ),
-          h.div.class("thread-body", model.artifact !== null && "thread-body-artifact").children(
-            h.div.class("thread-main").children(
-              h.div.class("thread-scroll").children(
-                h.div.class("transcript", orchestrator && "transcript-chat").children(
-                  waiting ? h.div.class("banner banner-quiet").children("Reconnecting") : null,
-                  summary === null ? null : waitingBanner(h, summary, credential !== undefined),
-                  pending === null ? null : pendingBlock(h, pending),
-                  pending === null || summary?.state === "Working" ? null : workingLine(h),
-                  value.entries.length === 0 && pending === null
-                    ? h.div
-                        .class("thread-empty")
-                        .children(
-                          h.h2
-                            .class("thread-empty-title")
-                            .children(orchestrator ? "What should we work on?" : "No messages yet"),
-                          h.p.children(
-                            orchestrator
-                              ? "Describe a task. The project starts a thread for it, or answers from its own context."
-                              : "Write to this worker directly.",
-                          ),
-                        )
-                    : null,
-                  ...(orchestrator
-                    ? chatTranscript(
-                        h,
-                        h.props.projectId,
-                        h.props.threadId,
-                        value.entries,
-                        threads,
-                        model,
-                        model.artifact,
-                      )
-                    : transcript(
-                        h,
-                        h.props.projectId,
-                        h.props.threadId,
-                        value,
-                        threads,
-                        credentials,
-                        model.artifact,
-                        { confirming: model.rewind },
-                      )),
-                  summary?.state === "Working" &&
-                    (orchestrator || !isToolCall(value.entries.at(-1)))
-                    ? h.div
-                        .class("block")
-                        .attr("aria-live", "polite")
-                        .children(h.div.class("working-line").children(spinner(h, 13), "Working"))
-                    : null,
-                  summary === null || orchestrator || conversation
-                    ? null
-                    : prCard(
-                        h,
-                        summary,
-                        project,
-                        AsyncResult.getOrElse(h.queries.checks, () => []),
-                        true,
-                      ),
-                ),
-              ),
-              h.form
-                .class("composer-dock")
-                .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
-                .children(
-                  h.div
-                    .class("composer", model.dragging && "composer-over")
-                    .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-                    .on("dragenter", ThreadPageMessage.DraggedOver({ over: true }))
-                    .on("dragleave", ThreadPageMessage.DraggedOver({ over: false }))
-                    .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }))
-                    .children(
-                      model.prompt === null ? null : promptForm(h, model.prompt),
-                      rows.length === 0 ? null : slashMenu(h, rows, active),
-                      stagedFiles(h, model.files, (file) =>
-                        ThreadPageMessage.RemovedFile({ file }),
-                      ),
-                      h.textarea
-                        .class("composer-input")
-                        .attr("rows", "1")
-                        .attr(
-                          "placeholder",
-                          orchestrator
-                            ? `Message ${projectName}`
-                            : conversation
-                              ? "Reply"
-                              : "Reply to this thread",
-                        )
-                        .attr(
-                          "aria-label",
-                          orchestrator ? `Message ${projectName}` : "Reply to this thread",
-                        )
-                        .value(model.draft)
-                        .on("input", ({ value: text }) => ThreadPageMessage.ChangedDraft({ text }))
-                        .on(
-                          "paste",
-                          ({ files }) =>
-                            files.length > 0 ? ThreadPageMessage.AddedFiles({ files }) : undefined,
-                          { preventDefault: true },
-                        )
-                        .on(
-                          "keydown",
-                          ({ key, shift, composing }) => {
-                            const row = rows[active];
-
-                            if (row !== undefined && !composing) {
-                              if (key === "ArrowDown")
-                                return ThreadPageMessage.MovedSlash({ delta: 1 });
-
-                              if (key === "ArrowUp")
-                                return ThreadPageMessage.MovedSlash({ delta: -1 });
-
-                              if (key === "Escape") return ThreadPageMessage.ClosedSlash();
-
-                              if ((key === "Enter" && !shift) || key === "Tab")
-                                return ThreadPageMessage.PickedSlash({ item: row.item });
-                            }
-
-                            return key === "Enter" && !shift && !composing
-                              ? ThreadPageMessage.SubmittedDraft()
-                              : undefined;
-                          },
-                          { preventDefault: true },
-                        ),
-                      h.div.class("composer-row").children(
-                        h.label
-                          .class("icon-button composer-attach")
-                          .attr("aria-label", "Add files or images")
-                          .attr("title", "Add files or images")
+          h.div
+            .class(
+              "thread-body",
+              (model.artifact !== null || model.review) && "thread-body-artifact",
+              model.review && "thread-body-review",
+            )
+            .children(
+              h.div.class("thread-main").children(
+                h.div.class("thread-scroll").children(
+                  h.div.class("transcript", orchestrator && "transcript-chat").children(
+                    waiting ? h.div.class("banner banner-quiet").children("Reconnecting") : null,
+                    summary === null ? null : waitingBanner(h, summary, credential !== undefined),
+                    pending === null ? null : pendingBlock(h, pending),
+                    pending === null || summary?.state === "Working" ? null : workingLine(h),
+                    value.entries.length === 0 && pending === null
+                      ? h.div
+                          .class("thread-empty")
                           .children(
-                            icon(h, "plus", 17),
-                            h.input
-                              .attr("type", "file")
-                              .attr("multiple", "multiple")
-                              .class("composer-file-input")
-                              .value("")
-                              .on("change", ({ files }) => ThreadPageMessage.AddedFiles({ files })),
-                          ),
-                        model.notice === null
-                          ? h.span
-                              .class("composer-hint")
-                              .children("Enter to send · / for commands · @ for resources")
-                          : h.span
-                              .class("composer-hint danger")
-                              .attr("role", "alert")
-                              .children(model.notice),
-                        h.span.class("spacer"),
-                        contextMeter(h, summary?.context),
-                        ToolsMenu(h, {
-                          key: `tools-${h.props.threadId}`,
-                          props: { projectId: h.props.projectId, threadId: h.props.threadId },
-                        }),
-                        summary === null
-                          ? null
-                          : modelPicker(h, summary, project, credentials, modelSettings),
-                        canDictate()
-                          ? h.button
-                              .class("dictate-button", h.isRunning(Dictate) && "listening")
-                              .attr("type", "button")
-                              .attr("aria-label", h.isRunning(Dictate) ? "Listening" : "Dictate")
-                              .attr("title", h.isRunning(Dictate) ? "Listening" : "Dictate")
-                              .disabled(h.isRunning(Dictate))
-                              .on("click", ThreadPageMessage.ClickedDictate())
-                              .children(icon(h, "mic", 16))
-                          : null,
-                        h.button
-                          .class("send-button")
-                          .attr("type", "submit")
-                          .attr("aria-label", "Send")
-                          .disabled(model.draft.trim() === "" && model.files.length === 0)
-                          .children(icon(h, "arrowUp", 16, 2.4)),
-                      ),
-                    ),
+                            h.h2
+                              .class("thread-empty-title")
+                              .children(
+                                orchestrator ? "What should we work on?" : "No messages yet",
+                              ),
+                            h.p.children(
+                              orchestrator
+                                ? "Describe a task. The project starts a thread for it, or answers from its own context."
+                                : "Write to this worker directly.",
+                            ),
+                          )
+                      : null,
+                    ...(orchestrator
+                      ? chatTranscript(
+                          h,
+                          h.props.projectId,
+                          h.props.threadId,
+                          value.entries,
+                          threads,
+                          model,
+                          model.artifact,
+                        )
+                      : transcript(
+                          h,
+                          h.props.projectId,
+                          h.props.threadId,
+                          value,
+                          threads,
+                          credentials,
+                          model.artifact,
+                          { confirming: model.rewind },
+                        )),
+                    summary?.state === "Working" &&
+                      (orchestrator || !isToolCall(value.entries.at(-1)))
+                      ? h.div
+                          .class("block")
+                          .attr("aria-live", "polite")
+                          .children(h.div.class("working-line").children(spinner(h, 13), "Working"))
+                      : null,
+                    summary === null || orchestrator || conversation
+                      ? null
+                      : prCard(
+                          h,
+                          summary,
+                          project,
+                          AsyncResult.getOrElse(h.queries.checks, () => []),
+                          true,
+                        ),
+                  ),
                 ),
-            ),
-            model.artifact !== null
-              ? ArtifactPanel(h, {
-                  key: `panel-${model.artifact.artifactId}-${model.artifact.version}`,
-                  props: {
-                    projectId: h.props.projectId,
-                    artifactId: model.artifact.artifactId,
-                    version: model.artifact.version,
-                    standalone: false,
-                  },
-                  onEmit: { Closed: () => ThreadPageMessage.ClosedArtifact() },
-                })
-              : summary === null || conversation
-                ? null
-                : orchestrator
-                  ? model.railTab === null
+                h.form
+                  .class("composer-dock")
+                  .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
+                  .children(
+                    h.div
+                      .class("composer", model.dragging && "composer-over")
+                      .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+                      .on("dragenter", ThreadPageMessage.DraggedOver({ over: true }))
+                      .on("dragleave", ThreadPageMessage.DraggedOver({ over: false }))
+                      .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }))
+                      .children(
+                        model.prompt === null ? null : promptForm(h, model.prompt),
+                        rows.length === 0 ? null : slashMenu(h, rows, active),
+                        stagedFiles(h, model.files, (file) =>
+                          ThreadPageMessage.RemovedFile({ file }),
+                        ),
+                        h.textarea
+                          .class("composer-input")
+                          .attr("rows", "1")
+                          .attr(
+                            "placeholder",
+                            orchestrator
+                              ? `Message ${projectName}`
+                              : conversation
+                                ? "Reply"
+                                : "Reply to this thread",
+                          )
+                          .attr(
+                            "aria-label",
+                            orchestrator ? `Message ${projectName}` : "Reply to this thread",
+                          )
+                          .value(model.draft)
+                          .on("input", ({ value: text }) =>
+                            ThreadPageMessage.ChangedDraft({ text }),
+                          )
+                          .on(
+                            "paste",
+                            ({ files }) =>
+                              files.length > 0
+                                ? ThreadPageMessage.AddedFiles({ files })
+                                : undefined,
+                            { preventDefault: true },
+                          )
+                          .on(
+                            "keydown",
+                            ({ key, shift, composing }) => {
+                              const row = rows[active];
+
+                              if (row !== undefined && !composing) {
+                                if (key === "ArrowDown")
+                                  return ThreadPageMessage.MovedSlash({ delta: 1 });
+
+                                if (key === "ArrowUp")
+                                  return ThreadPageMessage.MovedSlash({ delta: -1 });
+
+                                if (key === "Escape") return ThreadPageMessage.ClosedSlash();
+
+                                if ((key === "Enter" && !shift) || key === "Tab")
+                                  return ThreadPageMessage.PickedSlash({ item: row.item });
+                              }
+
+                              return key === "Enter" && !shift && !composing
+                                ? ThreadPageMessage.SubmittedDraft()
+                                : undefined;
+                            },
+                            { preventDefault: true },
+                          ),
+                        h.div.class("composer-row").children(
+                          h.label
+                            .class("icon-button composer-attach")
+                            .attr("aria-label", "Add files or images")
+                            .attr("title", "Add files or images")
+                            .children(
+                              icon(h, "plus", 17),
+                              h.input
+                                .attr("type", "file")
+                                .attr("multiple", "multiple")
+                                .class("composer-file-input")
+                                .value("")
+                                .on("change", ({ files }) =>
+                                  ThreadPageMessage.AddedFiles({ files }),
+                                ),
+                            ),
+                          model.notice === null
+                            ? h.span
+                                .class("composer-hint")
+                                .children("Enter to send · / for commands · @ for resources")
+                            : h.span
+                                .class("composer-hint danger")
+                                .attr("role", "alert")
+                                .children(model.notice),
+                          h.span.class("spacer"),
+                          contextMeter(h, summary?.context),
+                          ToolsMenu(h, {
+                            key: `tools-${h.props.threadId}`,
+                            props: { projectId: h.props.projectId, threadId: h.props.threadId },
+                          }),
+                          summary === null
+                            ? null
+                            : modelPicker(h, summary, project, credentials, modelSettings),
+                          canDictate()
+                            ? h.button
+                                .class("dictate-button", h.isRunning(Dictate) && "listening")
+                                .attr("type", "button")
+                                .attr("aria-label", h.isRunning(Dictate) ? "Listening" : "Dictate")
+                                .attr("title", h.isRunning(Dictate) ? "Listening" : "Dictate")
+                                .disabled(h.isRunning(Dictate))
+                                .on("click", ThreadPageMessage.ClickedDictate())
+                                .children(icon(h, "mic", 16))
+                            : null,
+                          h.button
+                            .class("send-button")
+                            .attr("type", "submit")
+                            .attr("aria-label", "Send")
+                            .disabled(model.draft.trim() === "" && model.files.length === 0)
+                            .children(icon(h, "arrowUp", 16, 2.4)),
+                        ),
+                      ),
+                  ),
+              ),
+              model.artifact !== null
+                ? ArtifactPanel(h, {
+                    key: `panel-${model.artifact.artifactId}-${model.artifact.version}`,
+                    props: {
+                      projectId: h.props.projectId,
+                      artifactId: model.artifact.artifactId,
+                      version: model.artifact.version,
+                      standalone: false,
+                    },
+                    onEmit: { Closed: () => ThreadPageMessage.ClosedArtifact() },
+                  })
+                : model.review
+                  ? ReviewPanel(h, {
+                      key: `review-${h.props.threadId}`,
+                      props: { threadId: h.props.threadId },
+                      // The sent review shows in the chat, so the pane gives the room back.
+                      onEmit: {
+                        Closed: () => ThreadPageMessage.ClosedReview(),
+                        Sent: () => ThreadPageMessage.ClosedReview(),
+                      },
+                    })
+                  : summary === null || conversation
                     ? null
-                    : orchestratorRail(
-                        h,
-                        project,
-                        threads,
-                        memory.length,
-                        credentials,
-                        model.railTab,
-                        model.railPicked,
-                        now,
-                      )
-                  : workerRail(
-                      h,
-                      summary,
-                      project,
-                      credentials,
-                      AsyncResult.getOrElse(h.queries.checks, () => []),
-                      now,
-                    ),
-          ),
+                    : orchestrator
+                      ? model.railTab === null
+                        ? null
+                        : orchestratorRail(
+                            h,
+                            project,
+                            threads,
+                            memory.length,
+                            credentials,
+                            model.railTab,
+                            model.railPicked,
+                            now,
+                          )
+                      : workerRail(
+                          h,
+                          summary,
+                          project,
+                          credentials,
+                          AsyncResult.getOrElse(h.queries.checks, () => []),
+                          now,
+                        ),
+            ),
           model.menu === null
             ? null
             : h.button

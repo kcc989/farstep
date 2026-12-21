@@ -105,6 +105,20 @@ traffic and DNS for other hosts are denied by the platform.
 
 Exception, Mode B only: the subscription credential of the CLI that runs in the container.
 
+## Review pane
+
+"Review changes" on a worker thread opens the diff of its branch beside the chat. The owner
+clicks a line to comment on it; comments wait in the pane (and in the browser's storage)
+until "Send review" gives them to the agent as one message, each with its file, line and
+the line's text. The agent then works on them like on any other message.
+
+The diff comes from the code host through `Egress`, so the token stays there. With a pull
+request it is the request's files; before one, the pushed branch against the default
+branch. `@farstep/contract/Review` holds the shapes (`BranchDiff`, `ReviewComment`) and
+names no host; `lib/Diff.ts` maps GitHub's answer to them. Another source (repositories in
+Cloudflare Artifacts) needs only its own mapping and a branch in `Thread.readDiff`.
+Comments are not posted to the pull request on GitHub.
+
 ## MCP
 
 Connections belong to the project. Tokens live in the `Project` DO, encrypted.
