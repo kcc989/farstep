@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -402,6 +403,55 @@ const program = Effect.gen(function* () {
       break;
     }
 
+    case "live": {
+      // A watcher that is open before the message must get the turn's entries as they
+      // are written, not on its next connection. With no credential the turn ends in a notice.
+      const project = yield* client.CreateProject({
+        name: `acceptance-live-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+        kind: "conversation",
+      });
+
+      const threadId = project.orchestratorId;
+      const sentAt = yield* Ref.make(0);
+
+      const seen = yield* client.WatchThread({ threadId }).pipe(
+        Stream.tap((event) =>
+          ThreadEvent.guards.Summary(event) && event.thread.state === "Idle"
+            ? Ref.get(sentAt).pipe(
+                Effect.flatMap((at) =>
+                  at === 0
+                    ? Effect.forkDetach(
+                        Effect.andThen(Ref.set(sentAt, Date.now()), send(threadId, "Say hi.")),
+                      )
+                    : Effect.void,
+                ),
+              )
+            : Effect.void,
+        ),
+        Stream.filter(ThreadEvent.guards.Appended),
+        Stream.mapEffect(({ entry }) =>
+          Ref.get(sentAt).pipe(
+            Effect.map(
+              (at) => `${Entry.guards.Notice(entry) ? "Notice" : "entry"}@${Date.now() - at}ms`,
+            ),
+          ),
+        ),
+        Stream.interruptWhen(Effect.sleep("30 seconds")),
+        Stream.runCollect,
+      );
+
+      console.log(`live: ${[...seen].join(" ")}`);
+
+      if (![...seen].some((item) => item.startsWith("Notice")))
+        return yield* Effect.fail(
+          new Error("live: the open watcher did not get the turn's entries"),
+        );
+
+      break;
+    }
+
     case "probe": {
       const project = yield* newProject(`acceptance-probe-${Date.now()}`);
       const canary = `canary_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -441,6 +491,11 @@ const program = Effect.gen(function* () {
         unlistedDenied: result.unlistedStatus === 403 && result.unlistedDeniedByProxy,
         coldStartUnder2m: result.coldStartMs < 2 * MINUTE,
         restartUnder30s: result.restartMs < 30_000,
+        // Turn output must reach the thread as it is written: line 5 lands about 4 s after line 1.
+        outputStreamsLive:
+          result.streamLagMs !== undefined &&
+          result.streamLagMs.length === 5 &&
+          (result.streamLagMs[4] ?? 0) > 2500,
       };
 
       console.log(

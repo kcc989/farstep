@@ -7,5 +7,6 @@ id="$1"; shift
 log="/var/farstep/turn-$id.jsonl"
 done_file="/var/farstep/turn-$id.exit"
 rm -f "$done_file"
-( "$@" > "$log" 2> "/var/farstep/turn-$id.err"; echo $? > "$done_file" ) &
+# stdin is /dev/null: a CLI that waits for piped input (Claude Code waits 3 s) starts at once.
+( "$@" < /dev/null > "$log" 2> "/var/farstep/turn-$id.err"; echo $? > "$done_file" ) &
 echo started

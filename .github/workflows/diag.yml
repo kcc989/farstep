@@ -65,6 +65,9 @@ jobs:
       - name: New chat starts a turn
         if: always()
         run: bun scripts/acceptance.ts chat
+      - name: An open page gets the turn live
+        if: always()
+        run: bun scripts/acceptance.ts live
       - name: Egress probe
         run: bun scripts/acceptance.ts probe
         continue-on-error: true

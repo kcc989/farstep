@@ -1186,8 +1186,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const text = raw?.summary ?? "";
           const routes = Routing.parseRouteBlocks(text);
 
-          yield* learnTurn(current, turn, Routing.withoutRouteBlock(text));
-
           if (routes.length > 0 || Routing.hasRouteBlock(text)) {
             yield* upcall(
               current.summary.projectId,
@@ -1201,7 +1199,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           }
 
+          // The answer is out: the chat is idle before memory learns from the turn.
           yield* setState("Idle");
+          yield* learnTurn(current, turn, Routing.withoutRouteBlock(text));
         });
 
       /** Run the current turn to its end, or resume it after a crash. */
@@ -2093,6 +2093,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const listed = yield* status(listedHost);
             const unlisted = yield* status(unlistedHost);
 
+            // A turn's output path with a writer that is known to flush: five lines, a second apart.
+            const probeTurn = `probe-${startedAt}`;
+
+            yield* Box.sh(
+              box,
+              `/opt/farstep/bin/turn ${quote(probeTurn)} sh -c 'for i in 1 2 3 4 5; do echo "{\\"n\\":$i}"; sleep 1; done'`,
+            );
+
+            const arrivals = yield* Box.lines(box, [
+              "/opt/farstep/bin/tail-turn",
+              probeTurn,
+              "1",
+            ]).pipe(
+              Stream.filter((line) => line.includes('"n"')),
+              Stream.map(() => Date.now()),
+              Stream.take(5),
+              Stream.runCollect,
+              Effect.timeout("30 seconds"),
+              Effect.catch(() => Effect.succeed([])),
+            );
+
+            const [firstArrival = 0] = arrivals;
+
             yield* box.destroy().pipe(Effect.ignore);
 
             const restartedAt = Date.now();
@@ -2113,6 +2136,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               listedStatus: listed.status,
               unlistedStatus: unlisted.status,
               unlistedDeniedByProxy: unlisted.denied,
+              streamLagMs: [...arrivals].map((at) => at - firstArrival),
             };
           }).pipe(Effect.ensuring(box.destroy().pipe(Effect.ignore))),
 

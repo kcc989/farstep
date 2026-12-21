@@ -491,6 +491,8 @@ pub struct ProbeResult {
     pub unlisted_status: Num,
     #[serde(rename = "unlistedDeniedByProxy")]
     pub unlisted_denied_by_proxy: bool,
+    #[serde(rename = "streamLagMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub stream_lag_ms: Option<Option<Vec<Num>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

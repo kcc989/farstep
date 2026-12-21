@@ -1140,6 +1140,7 @@ const handlers = Api.toLayer({
       listedStatus: 200,
       unlistedStatus: 403,
       unlistedDeniedByProxy: true,
+      streamLagMs: [0, 1000, 2000, 3000, 4000],
     }),
   ListPullRequestChecks: ({ threadId }) =>
     Effect.map(threadOf(threadId), (thread) =>

@@ -84,6 +84,13 @@ const skillsPrompt = (custom: ProjectCustomization) => {
 /** The text of a pinned file, kept here so a prompt never waits on storage. */
 const PinnedText = Schema.Struct({ text: Schema.String });
 
+/** One finished turn waiting for Agent Memory to learn from it. */
+const LearnJob = Schema.Struct({
+  threadId: Schema.String,
+  user: Schema.String,
+  assistant: Schema.String,
+});
+
 const PINNED_PROMPT_LIMIT = 48_000;
 const FILE_LIST_LIMIT = 200;
 
@@ -637,6 +644,37 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           );
         });
 
+      /**
+       * Agent Memory learns from a finished turn here, off the thread's turn: an ingest can take
+       * a minute, and the thread must not show Working for that time.
+       */
+      const learn = yield* Alchemy.makeCallback(
+        "learnTurn",
+        Effect.fn(function* (payload: { readonly id: string }) {
+          const key = `learn:${payload.id}`;
+          const job = Option.getOrNull(yield* kv.get(LearnJob, key));
+
+          if (job === null) return;
+
+          const project = yield* info;
+          const summary = (yield* summaries).find((item) => item.id === job.threadId);
+
+          if (summary !== undefined) {
+            const messages: ReadonlyArray<AgentMemory.Message> = [
+              { role: "user", content: job.user },
+              { role: "assistant", content: job.assistant },
+            ];
+
+            yield* agentMemory.ingest(project.id, job.threadId, messages);
+
+            if (summary.kind === "orchestrator")
+              yield* agentMemory.ingest(null, job.threadId, messages);
+          }
+
+          yield* kv.remove(key);
+        }),
+      );
+
       const tick = yield* Alchemy.makeCallback(
         "scheduledTask",
         Effect.fn(function* (payload: { readonly taskId: string }) {
@@ -1137,24 +1175,15 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               Effect.map((rows) => rows.map(([, row]) => row).filter((row) => row.day >= since)),
             ),
 
+        /** Returns at once: the turn is learned from in a durable callback, not in the thread's turn. */
         ingestTurn: (threadId: string, user: string, assistant: string) =>
           Effect.gen(function* () {
             if (!agentMemory.enabled()) return;
 
-            const project = yield* info;
-            const summary = (yield* summaries).find((item) => item.id === threadId);
+            const id = crypto.randomUUID();
 
-            if (summary === undefined) return;
-
-            const messages: ReadonlyArray<AgentMemory.Message> = [
-              { role: "user", content: user },
-              { role: "assistant", content: assistant },
-            ];
-
-            yield* agentMemory.ingest(project.id, threadId, messages);
-
-            if (summary.kind === "orchestrator")
-              yield* agentMemory.ingest(null, threadId, messages);
+            yield* kv.put(LearnJob, `learn:${id}`, { threadId, user, assistant });
+            yield* learn.schedule(id, { after: 0, payload: { id } }).pipe(Effect.orDie);
           }),
 
         storage: () =>
