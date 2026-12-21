@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use rune::Waker;
 
+use crate::beside::on_side;
 use crate::files::Staged;
 
 use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
@@ -192,6 +193,14 @@ const METER_STEP: f64 = 0.07;
 pub const METER_BARS: usize = 160;
 
 pub struct State {
+    /// The other side while two chats stand side by side (`beside.rs`).
+    pub beside: Option<Box<State>>,
+    /// This state is the right side.
+    pub right: bool,
+    /// The pointer is over the right side.
+    pub pointer: bool,
+    /// Where the page goes after something the right side did.
+    pub goes: Option<Route>,
     pub route: Route,
     pub data: Data,
     /// Milliseconds since the epoch, for "3m ago" text.
@@ -507,6 +516,10 @@ impl State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            beside: None,
+            right: false,
+            pointer: false,
+            goes: None,
             route: Route::Home,
             data: Data::default(),
             now: now_ms(),
@@ -695,7 +708,14 @@ pub struct Live {
     waker: Option<Waker>,
     sender: Sender<(u64, Update)>,
     inbox: Receiver<(u64, Update)>,
-    generation: Arc<AtomicU64>,
+    pub generation: Arc<AtomicU64>,
+}
+
+impl Live {
+    /// Wakes the same window as `other`.
+    pub fn follow(&mut self, other: &Live) {
+        self.waker.clone_from(&other.waker);
+    }
 }
 
 impl Default for Live {
@@ -728,6 +748,7 @@ pub fn open_now(s: &mut State, route: Route) {
 
 /// Shows `route` at once with what is cached, and loads it in the background.
 pub fn navigate(s: &mut State, route: Route) {
+    crate::beside::page_goes(s, &route);
     let generation = s.live.generation.fetch_add(1, Ordering::SeqCst) + 1;
     crate::drafts::swap(s, &route);
     if route.project_id() != s.route.project_id() {
@@ -1110,12 +1131,15 @@ pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
 }
 
 /// Opens the system file dialog for the composer's + button.
-pub fn pick_files(_: &mut State, tx: &mut rune::Tx) {
+pub fn pick_files(s: &mut State, tx: &mut rune::Tx) {
+    let right = s.right;
     let options = rune::FileDialogOptions { title: "Add files or images".into(), ..Default::default() };
-    tx.open_files(options, |s: &mut State, result, _| match result {
-        Ok(Some(paths)) => stage_files(s, &paths),
-        Ok(None) => {}
-        Err(e) => s.send_error = Some(format!("Could not open the file dialog: {e}")),
+    tx.open_files(options, move |s: &mut State, result, _| {
+        on_side(s, right, |s| match result {
+            Ok(Some(paths)) => stage_files(s, &paths),
+            Ok(None) => {}
+            Err(e) => s.send_error = Some(format!("Could not open the file dialog: {e}")),
+        });
     });
 }
 
@@ -1243,8 +1267,28 @@ fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<Model
 
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
-/// `AppSpec::poll`: applies what the loaders sent since the last frame.
+/// `AppSpec::poll`: both sides, then where the right side sends the page.
 pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
+    crate::beside::follow(s);
+    let mut changed = false;
+    for right in [false, true] {
+        if s.right == right || s.beside.is_some() {
+            changed |= on_side(s, right, |s| poll_side(s, clock, tx));
+        }
+    }
+    let goes = s.goes.take().or_else(|| s.beside.as_mut().and_then(|other| other.goes.take()));
+    match goes {
+        // A fork opens as the page.
+        Some(route @ Route::Thread(..)) => crate::beside::go(s, route),
+        // The thread beside was deleted.
+        Some(_) => crate::beside::close(s),
+        None => {}
+    }
+    changed
+}
+
+/// Applies what the loaders of one side sent since the last frame.
+fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let current = s.live.generation.load(Ordering::SeqCst);
     let mut changed = false;
     while let Ok((generation, update)) = s.live.inbox.try_recv() {
@@ -1317,6 +1361,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 fill_forms(s);
             }
             Update::Event(event) => apply(&mut s.data, *event),
+            Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
             Update::Thumb(..) | Update::Favicon(..) => {}
             Update::GitHubStarted(started) => {
@@ -1457,7 +1502,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     match result {
                         Ok(text) => {
                             s.set_draft(with_heard(&s.draft.text, &text));
-                            tx.focus("composer", false);
+                            tx.focus(s.at("composer"), false);
                         }
                         Err(reason) => s.send_error = Some(reason),
                     }

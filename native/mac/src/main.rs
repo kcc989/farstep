@@ -6,6 +6,7 @@
 
 mod app;
 mod audio;
+mod beside;
 mod browser;
 mod code;
 mod config;

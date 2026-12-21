@@ -5,6 +5,7 @@ use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcu
 
 use crate::app::{Route, State, model_name, navigate, picker_models, provider_name, set_thread_model};
 use crate::app::{new_chat_current, new_chat_options, pick_new_chat_model};
+use crate::beside::{go, on_side};
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::Attachment;
@@ -289,10 +290,10 @@ fn menu_id(value: &str) -> String {
 
 /// The picker below the message box: the model's name, and the provider's short name only when
 /// the same name is on two providers (`.composer-foot .model-picker`).
-fn picker_button(p: &Palette, shown: String, clash: Option<&'static str>) -> El {
+fn picker_button(s: &State, p: &Palette, shown: String, clash: Option<&'static str>) -> El {
     let style = sans(13.0, 16.0, 400.0);
     let mut picker = row()
-        .key("model-picker")
+        .key(s.at("model-picker"))
         .h(28.0)
         .px(8.0)
         .gap(6.0)
@@ -357,18 +358,18 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
         Some(option) => model_name(&option.model),
         None => project_model.map_or_else(|| "Choose a model".to_owned(), |choice| model_name(&choice.model)),
     };
-    let picker = picker_button(p, shown, clash(&options, &current));
+    let picker = picker_button(s, p, shown, clash(&options, &current));
     picker.on_press(pick_thread_model)
 }
 
 /// Home's `.model-picker`: the model a new chat starts on, or Connect a model.
 pub fn home_model_picker(s: &State, p: &Palette) -> El {
     let Some((current, model, _)) = new_chat_current(s) else {
-        return picker_button(p, "Connect a model".to_owned(), None)
+        return picker_button(s, p, "Connect a model".to_owned(), None)
             .on_press(|s: &mut State| navigate(s, Route::Settings));
     };
     let options = home_options(s);
-    picker_button(p, model_name(&model), clash(&options, &current)).on_press(|s: &mut State, tx: &mut Tx| {
+    picker_button(s, p, model_name(&model), clash(&options, &current)).on_press(|s: &mut State, tx: &mut Tx| {
         let selected = new_chat_current(s).map(|option| option.0).unwrap_or_default();
         let note = "New chats start on this model. Change the list in Settings > Models.";
         tx.popup_menu(
@@ -404,7 +405,8 @@ pub fn pick_thread_model(s: &mut State, tx: &mut Tx) {
     };
     let note = "Applies to this thread. Change the list in Settings > Models.";
     let menu = model_menu(&thread_options(s), favorites(s), &thread_current(s), Some(default), note);
-    tx.popup_menu(menu, "model-picker", |s: &mut State, picked, _| {
+    let right = s.right;
+    tx.popup_menu(menu, s.at("model-picker"), move |s: &mut State, picked, _| {
         let Some(value) = picked else { return };
         let model = match value {
             "default" => None,
@@ -413,7 +415,7 @@ pub fn pick_thread_model(s: &mut State, tx: &mut Tx) {
                 None => return,
             },
         };
-        set_thread_model(s, model);
+        on_side(s, right, |s| set_thread_model(s, model));
     });
 }
 
@@ -444,7 +446,7 @@ pub fn progress(p: &Palette, width: f32) -> El {
 
 /// Opens `route` when the element is pressed, as a link in the web app does.
 pub fn link(element: El, route: Route) -> El {
-    element.on_press(move |s: &mut State| navigate(s, route.clone()))
+    element.on_press(move |s: &mut State| go(s, route.clone()))
 }
 
 /// `.page.settings-page`: the centred 824px column of a settings screen.

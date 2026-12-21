@@ -14,7 +14,9 @@ const ROW_H: f32 = 34.0;
 const RECENT_LIMIT: usize = 8;
 const CHAT_LIMIT: usize = 30;
 
-pub fn view(s: &State, p: &Palette) -> El {
+/// `app` is the side in use, which holds the drafts, the open rename field and the update; `s` is
+/// the page. With `room`, a thread can open beside it.
+pub fn view(app: &State, s: &State, p: &Palette, room: bool) -> El {
     let projects: Vec<_> =
         s.data.projects.iter().filter(|project| project.kind != Some(Some(ProjectKind::Conversation))).collect();
     let in_settings = matches!(
@@ -40,9 +42,14 @@ pub fn view(s: &State, p: &Palette) -> El {
     let (nav, scroll) = if in_settings {
         settings(s, p, current.is_some())
     } else if let Some(project) = current.filter(|_| crate::app::conversation_on_show(s).is_none()) {
-        project_mode(s, p, &project.id, &project.name)
+        project_mode(app, s, p, room, &project.id, &project.name)
     } else {
-        home_mode(s, p, &projects.iter().map(|project| (project.id.clone(), project.name.clone())).collect::<Vec<_>>())
+        home_mode(
+            app,
+            s,
+            p,
+            &projects.iter().map(|project| (project.id.clone(), project.name.clone())).collect::<Vec<_>>(),
+        )
     };
 
     col()
@@ -62,7 +69,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .scroll(ScrollSpec { stick_bottom: false })
                 .children(scroll),
         )
-        .children(update_row(s, p))
+        .children(update_row(app, p))
         .child(account(p))
 }
 
@@ -122,10 +129,10 @@ fn group(p: &Palette, title: &str, rows: Vec<El>) -> Option<El> {
     )
 }
 
-fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, selected: bool) -> El {
+fn thread_row(app: &State, s: &State, p: &Palette, thread: &ThreadSummary, selected: bool) -> El {
     let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
     let open = Route::Thread(thread.project_id.clone(), thread.id.clone());
-    let trailing = if crate::drafts::waits(s, &open) {
+    let trailing = if crate::drafts::waits(app, &open) {
         meta("Draft", p.side_ink3.c())
     } else if sign_in {
         meta("Sign in", p.signal.c())
@@ -183,9 +190,21 @@ pub fn rows(s: &State) -> Vec<Route> {
     }
 }
 
+/// `.side-more`: a small button at the end of a row, shown while the row is hovered.
+fn row_button(p: &Palette, glyph: &'static Icon, selected: bool, help: &str) -> El {
+    el().size(26.0, 26.0)
+        .center()
+        .radius(6.0)
+        .fill(if selected { p.side_selected.c() } else { p.side_hover.c() })
+        .child(icon(glyph, 15.0, p.side_ink2.c()))
+        .help(help)
+        .group_opacity(0.0, 1.0)
+        .pin(Some(4.0), Some(4.0), None, None)
+}
+
 /// One chat: its name, and on hover a menu to rename or delete it.
-fn chat_row(s: &State, p: &Palette, chat: &Project) -> El {
-    if let Some((_, name)) = s.chat_name.as_ref().filter(|(id, _)| *id == chat.id) {
+fn chat_row(app: &State, s: &State, p: &Palette, chat: &Project) -> El {
+    if let Some((_, name)) = app.chat_name.as_ref().filter(|(id, _)| *id == chat.id) {
         return text_input(name, UI)
             .key("chat-name")
             .label("Chat name")
@@ -201,26 +220,18 @@ fn chat_row(s: &State, p: &Palette, chat: &Project) -> El {
             .on_submit(|s: &mut State, _| rename_chat(s));
     }
     let open = Route::Project(chat.id.clone());
-    let draft = crate::drafts::waits(s, &open).then(|| meta("Draft", p.side_ink3.c()));
+    let draft = crate::drafts::waits(app, &open).then(|| meta("Draft", p.side_ink3.c()));
     let anchor = format!("chat-menu-{}", chat.id);
     let (id, name) = (chat.id.clone(), chat.name.clone());
     let selected = s.route == open;
-    let more = el()
-        .size(26.0, 26.0)
-        .center()
-        .radius(6.0)
-        .fill(if selected { p.side_selected.c() } else { p.side_hover.c() })
-        .child(icon(&icons::MORE, 15.0, p.side_ink2.c()))
-        .help("Rename or delete")
-        .group_opacity(0.0, 1.0)
+    let more = row_button(p, &icons::MORE, selected, "Rename or delete")
         .key(anchor.clone())
-        .on_press(move |_: &mut State, tx: &mut Tx| chat_menu(tx, &anchor, id.clone(), name.clone()))
-        .pin(Some(4.0), Some(4.0), None, None);
+        .on_press(move |_: &mut State, tx: &mut Tx| chat_menu(tx, &anchor, id.clone(), name.clone()));
     let line = link(side_row(p, None, &chat.name, selected, draft), open);
     col().w_full().key(format!("chat-{}", chat.id)).hover_group().child(line).child(more)
 }
 
-fn home_mode(s: &State, p: &Palette, projects: &[(String, String)]) -> (Vec<El>, Vec<El>) {
+fn home_mode(app: &State, s: &State, p: &Palette, projects: &[(String, String)]) -> (Vec<El>, Vec<El>) {
     let nav = vec![
         link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
         search_row(p),
@@ -231,12 +242,12 @@ fn home_mode(s: &State, p: &Palette, projects: &[(String, String)]) -> (Vec<El>,
         .iter()
         .map(|(id, name)| link(nav_row(p, &icons::CHAT, name, false, None), Route::Project(id.clone())))
         .collect();
-    let recents = chats(s).into_iter().map(|chat| chat_row(s, p, chat)).collect();
+    let recents = chats(s).into_iter().map(|chat| chat_row(app, s, p, chat)).collect();
     let scroll = [group(p, "Projects", rows), group(p, "Recents", recents)].into_iter().flatten().collect();
     (nav, scroll)
 }
 
-fn project_mode(s: &State, p: &Palette, id: &str, name: &str) -> (Vec<El>, Vec<El>) {
+fn project_mode(app: &State, s: &State, p: &Palette, room: bool, id: &str, name: &str) -> (Vec<El>, Vec<El>) {
     let project = || Route::Project(id.to_owned());
     let (needs_you, recent) = (needs_you(s), recent(s));
     let unread = s
@@ -286,8 +297,16 @@ fn project_mode(s: &State, p: &Palette, id: &str, name: &str) -> (Vec<El>, Vec<E
         threads
             .iter()
             .map(|thread| {
-                let row = thread_row(s, p, thread, selected_thread == Some(thread.id.as_str()));
-                link(row, Route::Thread(id.to_owned(), thread.id.clone()))
+                let selected = selected_thread == Some(thread.id.as_str());
+                let row = thread_row(app, s, p, thread, selected);
+                let line = link(row, Route::Thread(id.to_owned(), thread.id.clone()));
+                let (project_id, thread_id) = (id.to_owned(), thread.id.clone());
+                let open = move |s: &mut State| crate::beside::open(s, project_id.clone(), thread_id.clone());
+                let key = format!("beside-{}", thread.id);
+                // The page cannot stand beside itself, and only a chat has room for a thread.
+                let fits = room && !selected && matches!(s.route, Route::Thread(..) | Route::Project(_));
+                let button = fits.then(|| row_button(p, &icons::COLUMNS, false, "Open beside").key(key).on_press(open));
+                col().w_full().key(format!("thread-{}", thread.id)).hover_group().child(line).children(button)
             })
             .collect()
     };

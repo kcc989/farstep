@@ -72,6 +72,14 @@ pub fn waits(s: &State, route: &Route) -> bool {
     key_of(route).is_some_and(|key| s.drafts.0.contains_key(&key))
 }
 
+/// Puts away what is typed on a side that closes.
+pub fn put_away(s: &mut State, side: &mut State) {
+    if let Some(key) = key_of(&side.route) {
+        put(s, key, (std::mem::take(&mut side.draft), std::mem::take(&mut side.staged)));
+        save(s);
+    }
+}
+
 /// Reads what the last run left. Files are not kept: they may have moved.
 pub fn restore(s: &mut State) {
     let texts = crate::config::read_drafts();
@@ -89,9 +97,11 @@ pub fn save(s: &State) {
 /// `shown` is the chat whose draft is in the message box now.
 fn write(s: &State, shown: Option<String>) {
     let shown = shown.map(|key| (key, s.draft.text.clone()));
+    let beside = s.beside.as_ref().and_then(|other| Some((key_of(&other.route)?, other.draft.text.clone())));
     let texts: BTreeMap<String, String> = (s.drafts.0.iter())
         .map(|(key, (text, _))| (key.clone(), text.text.clone()))
         .chain(shown)
+        .chain(beside)
         .filter(|(_, text)| !text.trim().is_empty())
         .collect();
     if let Err(e) = crate::config::write_drafts(&texts) {

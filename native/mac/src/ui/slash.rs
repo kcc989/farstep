@@ -5,6 +5,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::{button, elevate, icon, label};
 use crate::app::State;
+use crate::beside::on_side;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::slash::{Prompt, Row, marked, pick, prompt_command, rows, submit};
@@ -13,13 +14,13 @@ use crate::theme::sans;
 /// The most values of a server that show under a field.
 const VALUES_SHOWN: usize = 8;
 
-fn item(p: &Palette, row_: Row, at: usize, on: bool) -> El {
+fn item(s: &State, p: &Palette, row_: Row, at: usize, on: bool) -> El {
     let line = row().w_full().min_h(34.0).px(10.0).gap(12.0).items_center().radius(tokens::RADIUS_BUTTON);
     let line = if on { line.fill(p.sunken.c()) } else { line.hover_fill(p.sunken.c()) };
     let Row { label: name, detail, pick: picked, .. } = row_;
     line.child(label(name, sans(14.0, 18.2, 550.0), p.ink.c()).max_w(420.0).truncate())
         .child(label(detail, sans(13.0, 16.9, 400.0), p.ink3.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
-        .key(format!("slash-{at}"))
+        .key(s.at(&format!("slash-{at}")))
         .on_press(move |s: &mut State, tx: &mut Tx| pick(s, tx, picked.clone()))
 }
 
@@ -38,7 +39,7 @@ fn menu(s: &State, p: &Palette) -> Option<El> {
             let name = label(group.to_uppercase(), sans(11.0, 16.5, 600.0).tracking(0.44), p.ink3.c());
             list = list.child(name.pt(8.0).pb(4.0).px(10.0));
         }
-        list = list.child(item(p, row, at, at == on));
+        list = list.child(item(s, p, row, at, at == on));
     }
     Some(
         col()
@@ -48,11 +49,12 @@ fn menu(s: &State, p: &Palette) -> Option<El> {
     )
 }
 
-fn argument(p: &Palette, form: &Prompt, at: usize) -> El {
+fn argument(s: &State, p: &Palette, form: &Prompt, at: usize) -> El {
     let (argument, field) = (&form.arguments[at], &form.fields[at]);
     let name = format!("{}{}", argument.name, if argument.required { "" } else { " (optional)" });
+    let right = s.right;
     let input = text_input(field, sans(14.0, 21.0, 400.0))
-        .key(format!("prompt-{at}"))
+        .key(s.at(&format!("prompt-{at}")))
         .label(name.as_str())
         .placeholder(argument.description.as_deref().unwrap_or_default(), p.ink3.c())
         .color(p.ink.c())
@@ -61,11 +63,8 @@ fn argument(p: &Palette, form: &Prompt, at: usize) -> El {
         .px(12.0)
         .radius(tokens::RADIUS_CONTROL)
         .fill(p.sunken.c())
-        .on_edit(move |s: &mut State| match s.slash.prompt.as_mut().and_then(|form| form.fields.get_mut(at)) {
-            Some(field) => field,
-            None => &mut s.unused_edit,
-        })
-        .on_submit(|s: &mut State, _| submit(s));
+        .on_edit(move |s: &mut State| s.side(right).prompt_text(at))
+        .on_submit(move |s: &mut State, _| on_side(s, right, submit));
     let values = form.values.iter().filter(|(field, _)| *field == at).flat_map(|(_, values)| values);
     let chips: Vec<El> = values
         .take(VALUES_SHOWN)
@@ -87,7 +86,7 @@ fn argument(p: &Palette, form: &Prompt, at: usize) -> El {
 }
 
 /// `.prompt-form`: a field for each argument of the prompt.
-fn prompt(p: &Palette, form: &Prompt) -> El {
+fn prompt(s: &State, p: &Palette, form: &Prompt) -> El {
     let cancel = el()
         .size(28.0, 28.0)
         .center()
@@ -105,13 +104,13 @@ fn prompt(p: &Palette, form: &Prompt) -> El {
         .gap(10.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .child(row().w_full().items_center().justify_between().child(name).child(cancel))
-        .children((0..form.arguments.len()).map(|at| argument(p, form, at)))
+        .children((0..form.arguments.len()).map(|at| argument(s, p, form, at)))
         .child(row().w_full().justify_end().child(act))
 }
 
 pub fn view(s: &State, p: &Palette) -> Option<El> {
     match &s.slash.prompt {
-        Some(form) => Some(prompt(p, form)),
+        Some(form) => Some(prompt(s, p, form)),
         None => menu(s, p),
     }
 }

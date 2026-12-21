@@ -102,16 +102,17 @@ fn plan_row(p: &Palette) -> El {
 }
 
 /// `.jump-latest`: shown when the newest message is far below.
-fn jump(p: &Palette) -> El {
+fn jump(s: &State, p: &Palette) -> El {
+    let transcript = s.at("thread-scroll");
     let circle = elevate(el().size(34.0, 34.0).radius(999.0).center().fill(p.raised.c()), p.control)
         .child(icon(&icons::ARROW_DOWN_W2, 16.0, p.ink2.c()))
         .key("jump-latest")
-        .on_press(|_: &mut State, tx: &mut Tx| tx.scroll_to_bottom("thread-scroll"));
+        .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()));
     row().w_full().justify_center().mb(8.0).child(circle)
 }
 
 pub fn over_composer(s: &State, p: &Palette) -> Vec<El> {
-    let jump = s.far_up.then(|| jump(p));
+    let jump = s.far_up.then(|| jump(s, p));
     let plan = plan_waits(s).then(|| plan_row(p));
     [jump, task_list(s, p), plan].into_iter().flatten().collect()
 }

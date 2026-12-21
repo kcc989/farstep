@@ -10,9 +10,11 @@ use crate::app::{
     METER_BARS, Route, State, Voice, cancel_voice, effort_label, finish_voice, hears, mode_label, pick_files,
     read_plan_usage, resolve_controls, send, send_text, stage_files, start_voice, stop_thread,
 };
+use crate::beside::on_side;
 use crate::generated::contract::{ContextUsage, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::keys::in_box;
 use crate::theme::{self, sans};
 
 /// Share of the window above which the chat says that the context is almost full.
@@ -59,7 +61,7 @@ fn send_button(p: &Palette, enabled: bool) -> El {
 }
 
 /// Everything a message can take with it: files, skills, resources, and which tools are on.
-fn plus_menu(_: &mut State, tx: &mut Tx) {
+fn plus_menu(s: &mut State, tx: &mut Tx) {
     let menu = PopupMenu::new()
         .items([
             PopupItem::new("files", "Files or images…"),
@@ -68,12 +70,15 @@ fn plus_menu(_: &mut State, tx: &mut Tx) {
         ])
         .separator()
         .item(PopupItem::new("tools", "Tools and connections"));
-    tx.popup_menu(menu, "composer-attach", |s: &mut State, picked, tx| match picked {
-        Some("files") => pick_files(s, tx),
-        Some("skills") => start(s, tx, "/"),
-        Some("resources") => start(s, tx, "@"),
-        Some("tools") => s.tools_open = true,
-        _ => {}
+    let right = s.right;
+    tx.popup_menu(menu, s.at("composer-attach"), move |s: &mut State, picked, tx| {
+        on_side(s, right, |s| match picked {
+            Some("files") => pick_files(s, tx),
+            Some("skills") => start(s, tx, "/"),
+            Some("resources") => start(s, tx, "@"),
+            Some("tools") => s.tools_open = true,
+            _ => {}
+        });
     });
 }
 
@@ -87,7 +92,7 @@ fn start(s: &mut State, tx: &mut Tx, sign: &str) {
         (false, _) => format!("{typed} {sign}"),
     };
     s.set_draft(text);
-    tx.focus("composer", false);
+    tx.focus(s.at("composer"), false);
 }
 
 fn plus(s: &State, p: &Palette) -> El {
@@ -97,7 +102,7 @@ fn plus(s: &State, p: &Palette) -> El {
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
         .child(icon(&icons::PLUS, 17.0, p.ink2.c()))
-        .key("composer-attach");
+        .key(s.at("composer-attach"));
     // With one thing to add, the button is that thing.
     if s.route == Route::Home { button.on_press(pick_files) } else { button.on_press(plus_menu) }
 }
@@ -127,7 +132,7 @@ fn usage_ring(s: &State, p: &Palette) -> El {
         let arc = format!("M{} {}A{} {} 0 {large} 1 {x} {y}", 9.0 * k, 2.0 * k, 7.0 * k, 7.0 * k);
         shape = shape.stroke_svg(&arc, width, LineCap::Butt, p.ink3.c());
     }
-    foot_button(p, canvas(shape).size(14.0, 14.0)).key("usage-ring").on_press(|s: &mut State| {
+    foot_button(p, canvas(shape).size(14.0, 14.0)).key(s.at("usage-ring")).on_press(|s: &mut State| {
         s.usage_open = !s.usage_open;
         if s.usage_open {
             read_plan_usage(s);
@@ -198,7 +203,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         .child(compact);
     Some(
         elevate(panel, p.group)
-            .anchored("usage-ring", Side::Top, Align::End, 6.0)
+            .anchored(s.at("usage-ring"), Side::Top, Align::End, 6.0)
             .modal(true, |s: &mut State| s.usage_open = false)
             .key("usage-panel"),
     )
@@ -234,8 +239,8 @@ fn foot(s: &State, p: &Palette) -> El {
     foot = foot.child(model_picker(s, p));
     if let Some(controls) = s.data.controls.as_ref().map(resolve_controls) {
         let effort = controls.effort.map_or("Default effort", effort_label).to_owned();
-        foot = foot.child(foot_button(p, word(effort)).key("foot-effort").on_press(pick_chat_effort)).child(
-            foot_button(p, word(mode_label(controls.mode).to_owned())).key("foot-mode").on_press(pick_chat_mode),
+        foot = foot.child(foot_button(p, word(effort)).key(s.at("foot-effort")).on_press(pick_chat_effort)).child(
+            foot_button(p, word(mode_label(controls.mode).to_owned())).key(s.at("foot-mode")).on_press(pick_chat_mode),
         );
     }
     foot.child(usage_ring(s, p))
@@ -316,8 +321,9 @@ fn voice_bar(s: &State, p: &Palette) -> El {
 pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let suggestion = crate::layer::suggested(s);
     let placeholder = suggestion.unwrap_or(placeholder);
+    let right = s.right;
     let input = text_input(&s.draft, sans(15.0, 22.5, 400.0))
-        .key("composer")
+        .key(s.at("composer"))
         .label(placeholder)
         .grow(1.0)
         .flex_basis(0.0)
@@ -327,9 +333,9 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
         .px(4.0)
         .placeholder(placeholder, p.ink3.c())
         .color(p.ink.c())
-        .on_edit(|s: &mut State| &mut s.draft)
-        .on_key_preview(crate::keys::in_box)
-        .on_submit(|s: &mut State, _| send(s));
+        .on_edit(move |s: &mut State| &mut s.side(right).draft)
+        .on_key_preview(move |s: &mut State, ev, tx| on_side(s, right, |s| in_box(s, ev, tx)))
+        .on_submit(move |s: &mut State, _| on_side(s, right, send));
     let empty = s.draft.text.trim().is_empty() && s.staged.is_empty();
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let act = if working && empty {
@@ -379,6 +385,6 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .child(line.key("composer-line")),
         p.composer,
     )
-    .key("composer-box");
+    .key(s.at("composer-box"));
     col().w_full().children(almost_full(s, p)).child(card).child(foot(s, p))
 }
