@@ -68,11 +68,7 @@ pub fn view(s: &State, p: &Palette) -> El {
 
 /// `.side-brand`: the project switcher and the collapse button.
 fn brand(p: &Palette) -> El {
-    let tile = el().size(24.0, 24.0).radius(7.0).fill(p.ink.c()).center().child(label(
-        "F",
-        sans(15.0, 15.0, 600.0),
-        p.canvas.c(),
-    ));
+    let tile = el().size(24.0, 24.0).radius(7.0).fill(p.ink.c()).center().child(icon(&icons::MARK, 24.0, p.canvas.c()));
     let button = row()
         .key("brand")
         .h(40.0)

@@ -4,6 +4,10 @@
 
 use rune::Icon;
 
+pub const MARK: Icon = Icon::svg(
+    "mark",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path fill=\"currentColor\" d=\"M2 12a10 10 0 1 1 20 0a10 10 0 1 1 -20 0ZM5.61 17H8V14H12V11H16V8H18.59A0.35 0.35 0 0 0 18.89 7.46A8.25 8.25 0 0 0 5.33 16.86A0.35 0.35 0 0 0 5.61 17Z\"/></svg>",
+);
 pub const PEN: Icon = Icon::svg(
     "pen",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z\"/></svg>",

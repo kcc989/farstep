@@ -237,12 +237,9 @@ button {
   width: 24px;
   height: 24px;
   flex: none;
-  padding-bottom: 2px;
   border-radius: 7px;
   background: var(--ink);
   color: var(--canvas);
-  font: 600 15px/1 var(--font-sans);
-  place-items: center;
 }
 
 .brand-name {

@@ -118,6 +118,24 @@ export const iconPaths = {
   mapPin: ["M12 21s7-6.2 7-11.5a7 7 0 0 0-14 0C5 14.8 12 21 12 21z", ring(12, 9.5, 2.5)],
 } as const;
 
+/**
+ * The Farstep mark: three steps in a circle, filled, on the 24px grid of the sidebar tile.
+ * `public/icon.svg` and `public/favicon.svg` hold the same mark drawn for other sizes.
+ */
+export const markPath =
+  "M2 12a10 10 0 1 1 20 0a10 10 0 1 1 -20 0ZM5.61 17H8V14H12V11H16V8H18.59A0.35 0.35 0 0 0 18.89 7.46A8.25 8.25 0 0 0 5.33 16.86A0.35 0.35 0 0 0 5.61 17Z";
+
+export const mark = <Msg>(h: Html.H<Msg>, size = 24) =>
+  h.svg
+    .attrs({
+      width: String(size),
+      height: String(size),
+      viewBox: "0 0 24 24",
+      fill: "currentColor",
+      "aria-hidden": "true",
+    })
+    .children(h.path.attr("d", markPath));
+
 export type IconName = keyof typeof iconPaths;
 
 export const icon = <Msg>(h: Html.H<Msg>, name: IconName, size = 17, strokeWidth = 1.8) =>
