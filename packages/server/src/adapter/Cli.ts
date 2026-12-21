@@ -62,8 +62,8 @@ export const parseTurnRead = (text: string) => {
 const READ_EVERY = "700 millis";
 
 /**
- * A turn's log lines from line `from`, as they are written. Container exec output arrives
- * only when the command ends, so the log is read with short commands, not one long tail.
+ * A turn's log lines from line `from`, as they are written. The log is read with short
+ * commands, which do not depend on how the container delivers a long command's output.
  * The exit line comes last and is not a log line.
  */
 export const turnLines = (

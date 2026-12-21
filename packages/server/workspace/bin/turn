@@ -1,12 +1,14 @@
 #!/bin/sh
-# Run one vendor CLI turn detached, writing stream output to a log the Thread DO tails.
+# Run one vendor CLI turn detached, writing stream output to a log the Thread DO reads.
 # Usage: turn <turn-id> <command...>
-# The log survives Thread DO eviction; the DO re-attaches with `tail`.
+# The log survives Thread DO eviction; the DO reads on from its saved line with `read-turn`.
 set -u
 id="$1"; shift
 log="/var/farstep/turn-$id.jsonl"
 done_file="/var/farstep/turn-$id.exit"
 rm -f "$done_file"
+# The background job must not keep this command's output open: the caller waits for the output to
+# close, so it would wait for the whole turn and see every step only at the end.
 # stdin is /dev/null: a CLI that waits for piped input (Claude Code waits 3 s) starts at once.
-( "$@" < /dev/null > "$log" 2> "/var/farstep/turn-$id.err"; echo $? > "$done_file" ) &
+( "$@" < /dev/null > "$log" 2> "/var/farstep/turn-$id.err"; echo $? > "$done_file" ) > /dev/null 2>&1 &
 echo started

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Print a turn log from line <from> to its end, once, then a marker line when the turn has exited.
 # Usage: read-turn <turn-id> <from-line>
-# The Thread DO calls this again and again: container exec output arrives only when the
-# command ends, so a long-running `tail -f` would hold every line back until the turn is over.
+# The Thread DO calls this again and again. Short reads do not depend on how the container
+# delivers the output of a long-running command.
 set -u
 exec 2>/dev/null
 id="$1"; from="$2"
