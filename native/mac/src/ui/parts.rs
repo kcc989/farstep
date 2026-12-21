@@ -676,3 +676,37 @@ fn staged_files(s: &State, p: &Palette) -> El {
         el().key(file.id.clone()).child(item).child(remove)
     }))
 }
+
+/// Messages the agent has not taken yet, each with Send now, Edit and Remove (`waitingMessages`).
+pub fn waiting_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
+    let waiting = s.data.thread.as_ref().and_then(|thread| thread.waiting.as_deref()).unwrap_or_default();
+    waiting
+        .iter()
+        .map(|message| {
+            let act = |name: &str| {
+                label(name, sans(12.5, 18.75, 500.0), p.ink2.c()).key(format!("{name}-{}", message.request_id))
+            };
+            let id = || message.request_id.clone();
+            let (now, edit, remove) = (id(), id(), id());
+            let text = message.text.clone();
+            let mut actions = row()
+                .w_full()
+                .justify_end()
+                .mt(6.0)
+                .gap(12.0)
+                .child(label("Waiting", sans(12.5, 18.75, 400.0), p.ink3.c()))
+                .child(act("Send now").on_press(move |s: &mut State| crate::app::send_now(s, now.clone())));
+            // A file that is already in storage cannot go back in the composer here.
+            if message.attachments.is_empty() {
+                actions = actions.child(act("Edit").on_press(move |s: &mut State| {
+                    crate::app::take_back(s, edit.clone(), text.clone(), true);
+                }));
+            }
+            actions = actions.child(act("Remove").on_press(move |s: &mut State| {
+                crate::app::take_back(s, remove.clone(), String::new(), false);
+            }));
+            let body = user_message(s, p, &message.text, &message.attachments).opacity(0.6);
+            (format!("waiting-{}", message.request_id), col().w_full().child(body).child(actions))
+        })
+        .collect()
+}

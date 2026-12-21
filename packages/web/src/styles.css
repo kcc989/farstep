@@ -8107,3 +8107,31 @@ a.game:hover .game-logo-image img {
     height: 220px;
   }
 }
+
+/* ---------- Waiting messages ---------- */
+
+.block-waiting .msg-user-body {
+  opacity: 0.6;
+}
+
+.waiting-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  gap: 12px;
+}
+
+.waiting-action {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  font: 500 12.5px var(--font-sans);
+}
+
+.waiting-action:hover {
+  color: var(--ink);
+}

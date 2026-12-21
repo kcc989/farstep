@@ -190,6 +190,19 @@ export class StopThread extends UiRpc.CommandService<StopThread>()("farstep/Stop
   invalidates: () => [ThreadsTag],
 }) {}
 
+export class SendNow extends UiRpc.CommandService<SendNow>()("farstep/SendNow", {
+  group: Api,
+  client: ApiClient,
+  tag: "SendNow",
+  invalidates: () => [ThreadsTag],
+}) {}
+
+export class RemoveWaiting extends UiRpc.CommandService<RemoveWaiting>()("farstep/RemoveWaiting", {
+  group: Api,
+  client: ApiClient,
+  tag: "RemoveWaiting",
+}) {}
+
 export class ResolveThread extends UiRpc.CommandService<ResolveThread>()("farstep/ResolveThread", {
   group: Api,
   client: ApiClient,

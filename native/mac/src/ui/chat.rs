@@ -3,7 +3,9 @@
 
 use rune::{El, col, el, row};
 
-use super::parts::{activity_line, composer, icon, icon_button, label, link, spinner, underlined, user_message};
+use super::parts::{
+    activity_line, composer, icon, icon_button, label, link, spinner, underlined, user_message, waiting_messages,
+};
 use super::prose::{live_prose, prose};
 use crate::app::{Route, State};
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection, ThreadState, ThreadSummary, WorkerReport};
@@ -189,7 +191,8 @@ fn main(s: &State, p: &Palette, name: &str) -> El {
                 .px(40.0)
                 .gap(30.0)
                 .children(transcript)
-                .children(working.then(|| activity_line(p, activity))),
+                .children(working.then(|| activity_line(p, activity)))
+                .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         )
         .child(col().pt(40.0).px(40.0).pb(20.0).child(composer(
             s,

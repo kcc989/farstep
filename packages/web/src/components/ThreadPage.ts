@@ -16,6 +16,7 @@ import {
   type ThreadSummary,
   type WorkerReport,
   type ContextUsage,
+  WaitingMessage,
 } from "@farstep/contract/Thread";
 import {
   type ExportDetail,
@@ -39,7 +40,13 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles, Markdown, MarkdownParser } from "effect/ui/html";
-import { SendWithFiles, StagedFile, StageFiles, UnstageFile } from "../client/Attachments.ts";
+import {
+  SendWithFiles,
+  StagedFile,
+  stagedAgain,
+  StageFiles,
+  UnstageFile,
+} from "../client/Attachments.ts";
 import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
 import { GlideOnGrowth } from "../client/Glide.ts";
 import { steadyMarkdown } from "../ui/LiveText.ts";
@@ -84,6 +91,8 @@ import {
   SetThreadModel,
   ShareThread,
   StopThread,
+  SendNow,
+  RemoveWaiting,
   UnshareThread,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
@@ -119,8 +128,16 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   SubmittedDraft: {},
   SucceededSend: {},
   FailedSend: { reason: Schema.String },
-  /** A send with files failed: the files go back in the composer. */
-  FailedSendFiles: { reason: Schema.String, files: Schema.Array(StagedFile) },
+  /** A send failed: the text and the files go back in the composer. */
+  FailedSendFiles: {
+    reason: Schema.String,
+    text: Schema.String,
+    files: Schema.Array(StagedFile),
+  },
+  ClickedSendNow: { requestId: Schema.String },
+  /** Take a waiting message back; with `edit`, its text and files go in the composer. */
+  ClickedTakeBack: { message: WaitingMessage, edit: Schema.Boolean },
+  TookBack: { message: WaitingMessage, edit: Schema.Boolean, removed: Schema.Boolean },
   AddedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   StagedFiles: { files: Schema.Array(StagedFile), error: Schema.NullOr(Schema.String) },
   RemovedFile: { file: StagedFile },
@@ -2164,6 +2181,37 @@ const FocusComposer = Command.make("farstep/FocusComposer", { args: {} }, () =>
   }),
 );
 
+/** Text that comes back to the composer goes before what was typed meanwhile. */
+const joinDrafts = (back: string, draft: string) =>
+  draft.trim() === "" ? back : back.trim() === "" ? draft : `${back.trimEnd()}\n\n${draft}`;
+
+/** Messages the agent has not taken yet, after the last block of the transcript. */
+const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>) =>
+  waiting.map((message) => {
+    const act = (text: string, onClick: Msg) =>
+      h.button.class("waiting-action").attr("type", "button").on("click", onClick).children(text);
+
+    return h.div
+      .key(`waiting-${message.requestId}`)
+      .class("block", "block-user", "block-waiting")
+      .children(
+        h.div
+          .class("msg-user-body")
+          .children(
+            stagedFiles(h, stagedAgain(message.attachments)),
+            message.text.trim() === "" ? null : h.div.class("bubble").children(message.text),
+          ),
+        h.div
+          .class("waiting-actions")
+          .children(
+            h.span.children("Waiting"),
+            act("Send now", ThreadPageMessage.ClickedSendNow({ requestId: message.requestId })),
+            act("Edit", ThreadPageMessage.ClickedTakeBack({ message, edit: true })),
+            act("Remove", ThreadPageMessage.ClickedTakeBack({ message, edit: false })),
+          ),
+      );
+  });
+
 const timeTitle = (at: number) =>
   new Date(at).toLocaleString(undefined, {
     dateStyle: "medium",
@@ -2734,15 +2782,15 @@ export const ThreadPageNoDeps = Html.component({
         }).pipe(Command.asNoop),
       ),
     SubmittedDraft: ($) => {
-      const files = $.model.files;
+      const { files, draft: text } = $.model;
 
-      return $.model.draft.trim() === "" && files.length === 0
+      return text.trim() === "" && files.length === 0
         ? $.model
         : $.evolve({ draft: "", notice: null, files: [] }).run(
             SendWithFiles.make({
               projectId: $.props.projectId,
               threadId: $.props.threadId,
-              text: $.model.draft,
+              text,
               files,
             }).pipe(
               Command.map((result) =>
@@ -2750,6 +2798,7 @@ export const ThreadPageNoDeps = Html.component({
                   ? ThreadPageMessage.SucceededSend()
                   : ThreadPageMessage.FailedSendFiles({
                       reason: result.error ?? "Send failed",
+                      text,
                       files,
                     }),
               ),
@@ -2757,9 +2806,41 @@ export const ThreadPageNoDeps = Html.component({
           );
     },
     SucceededSend: ($) => $.model,
-    FailedSend: ($, { reason }) => $.evolve({ notice: `Not sent: ${reason}` }),
-    FailedSendFiles: ($, { reason, files }) =>
-      $.evolve({ notice: `Not sent: ${reason}`, files: (current) => [...files, ...current] }),
+    FailedSend: ($, { reason }) => $.evolve({ notice: reason }),
+    FailedSendFiles: ($, { reason, text, files }) =>
+      $.evolve({
+        notice: `Not sent. ${reason}`,
+        draft: (draft) => joinDrafts(text, draft),
+        files: (current) => [...files, ...current],
+      }),
+    ClickedSendNow: ($, { requestId }) =>
+      $.run(
+        SendNow.make({ threadId: $.props.threadId, requestId }).pipe(
+          Command.match({
+            onSuccess: done,
+            onFailure: failed("Could not send it now. Try again."),
+          }),
+        ),
+      ),
+    ClickedTakeBack: ($, { message, edit }) =>
+      $.evolve({ notice: null }).run(
+        RemoveWaiting.make({ threadId: $.props.threadId, requestId: message.requestId }).pipe(
+          Command.match({
+            onSuccess: ({ removed }) => ThreadPageMessage.TookBack({ message, edit, removed }),
+            onFailure: failed("Could not take the message back. Try again."),
+          }),
+        ),
+      ),
+    TookBack: ($, { message, edit, removed }) => {
+      if (!removed) return $.evolve({ notice: "The agent already has this message." });
+
+      if (!edit) return $.model;
+
+      return $.evolve({
+        draft: (draft) => joinDrafts(message.text, draft),
+        files: (current) => [...stagedAgain(message.attachments), ...current],
+      }).run(FocusComposer.make({}).pipe(Command.asNoop));
+    },
     AddedFiles: ($, { files }) =>
       files.length === 0
         ? $.evolve({ dragging: false })
@@ -3050,6 +3131,7 @@ export const ThreadPageNoDeps = Html.component({
                       summary?.state === "Working"
                         ? activityLine(h, activityOf(value, !orchestrator))
                         : null,
+                      ...waitingMessages(h, summary?.waiting ?? []),
                       summary === null || orchestrator || conversation
                         ? null
                         : prCard(
@@ -3314,6 +3396,8 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     SendWithFiles.layer,
     Dictate.layer,
     StopThread.layer,
+    SendNow.layer,
+    RemoveWaiting.layer,
     ResolveThread.layer,
     RenameThread.layer,
     StarThread.layer,
