@@ -698,6 +698,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           Effect.catch((error) => Effect.logWarning(`Linear reply: ${String(error)}`)),
         );
 
+      /** Start a worker thread. Tried again with the same `requestId`, it is the same thread. */
       const startWorker = (
         title: string,
         task: string,
@@ -706,7 +707,13 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
-          const id = ThreadId.make(newId("thr"));
+          const started = `starting:${requestId}`;
+          const before = yield* kv.get(ThreadId, started);
+          const id = Option.getOrElse(before, () => ThreadId.make(newId("thr")));
+
+          // Kept before the thread exists: a try that fails half way leaves its id to the next.
+          if (Option.isNone(before)) yield* kv.put(ThreadId, started, id);
+
           const worker = threads.getByName(id);
           const summary = yield* worker.init({ id, projectId: project.id, kind: "worker", title });
 
@@ -1031,9 +1038,15 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             const orchestrator = threads.getByName(project.orchestratorId);
 
-            const routed = (threadId: ThreadId, title: string, action: "started" | "followed-up") =>
+            const routed = (
+              requestId: string,
+              threadId: ThreadId,
+              title: string,
+              action: "started" | "followed-up",
+            ) =>
               orchestrator.note(
                 Entry.cases.Routed.make({ id: "", at: 0, threadId, title, action }),
+                requestId,
               );
 
             yield* Effect.forEach(
@@ -1069,8 +1082,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                       attachments,
                     );
 
+                    yield* routed(requestId, summary.id, summary.title, "started");
                     yield* kv.put(Schema.String, taken, summary.id);
-                    yield* routed(summary.id, summary.title, "started");
 
                     return;
                   }
@@ -1085,8 +1098,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                       attachments,
                     );
 
+                  yield* routed(requestId, target.id, target.title, "followed-up");
                   yield* kv.put(Schema.String, taken, target.id);
-                  yield* routed(target.id, target.title, "followed-up");
                 }),
               { discard: true },
             );
@@ -1114,6 +1127,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                   at: 0,
                   text: `Message not sent: no other thread has the id ${to}.`,
                 }),
+                requestId,
               );
 
               return;
@@ -1129,19 +1143,27 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             const senderThread = threads.getByName(sender.id);
 
-            if (window.length >= RELAY_LIMIT) {
+            // The sender tries again when it got no answer. One message counts once.
+            const counted = `relayed:${requestId}`;
+            const again = Option.isSome(yield* kv.get(Schema.Number, counted));
+
+            if (!again && window.length >= RELAY_LIMIT) {
               yield* senderThread.note(
                 Entry.cases.Notice.make({
                   id: "",
                   at: 0,
                   text: `Message to ${target.title} not sent: at most ${RELAY_LIMIT} messages an hour.`,
                 }),
+                requestId,
               );
 
               return;
             }
 
-            yield* kv.put(RelayLog, `relay:${sender.id}`, { at: [...window, now] });
+            if (!again) {
+              yield* kv.put(RelayLog, `relay:${sender.id}`, { at: [...window, now] });
+              yield* kv.put(Schema.Number, counted, now);
+            }
 
             const body = text.trim().slice(0, RELAY_TEXT_LIMIT);
 
@@ -1154,6 +1176,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                 title: target.title,
                 text: body,
               }),
+              requestId,
             );
 
             const kind = target.kind === "orchestrator" ? "orchestrator" : "worker";
