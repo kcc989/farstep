@@ -180,6 +180,9 @@ pub struct State {
     /// Milliseconds since the epoch, for "3m ago" text.
     pub now: f64,
     pub live: Live,
+    /// The answer that is being written, and how much of it shows.
+    pub answer: Option<crate::reveal::Answer>,
+    pub opening: crate::reveal::Opening,
     /// The composer's text.
     pub draft: rune::TextEdit,
     /// Home's picked model as `credentialId|model`, kept in config.json between runs.
@@ -455,6 +458,8 @@ impl Default for State {
             data: Data::default(),
             now: now_ms(),
             live: Live::default(),
+            answer: None,
+            opening: crate::reveal::Opening::default(),
             draft: rune::TextEdit::default(),
             send_error: None,
             staged: Vec::new(),
@@ -659,6 +664,8 @@ pub fn navigate(s: &mut State, route: Route) {
         s.controls_error = None;
     }
     s.data.entries.clear();
+    s.answer = None;
+    s.opening = crate::reveal::Opening::default();
     s.data.checks.clear();
     // The thread's summary from the list shows its header and rail before the load lands.
     s.data.thread = match &route {
@@ -1114,7 +1121,7 @@ fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<Model
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// `AppSpec::poll`: applies what the loaders sent since the last frame.
-pub fn poll(s: &mut State, _: f64, tx: &mut rune::Tx) -> bool {
+pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let current = s.live.generation.load(Ordering::SeqCst);
     let mut changed = false;
     while let Ok((generation, update)) = s.live.inbox.try_recv() {
@@ -1319,7 +1326,17 @@ pub fn poll(s: &mut State, _: f64, tx: &mut rune::Tx) -> bool {
         ask_thumbs(s, false);
         ask_favicons(s, false);
     }
-    changed
+    let (more_text, text_next) = crate::reveal::track(&mut s.answer, &s.data.entries, clock);
+    let (opened, open_next) = s.opening.track(!s.data.entries.is_empty(), clock);
+    for next in [text_next, open_next] {
+        match next {
+            // Zero is the next frame of the display.
+            crate::reveal::Next::Frame => tx.wake_after(std::time::Duration::ZERO),
+            crate::reveal::Next::After(seconds) => tx.wake_after(std::time::Duration::from_secs_f64(seconds)),
+            crate::reveal::Next::Nothing => {}
+        }
+    }
+    changed || more_text || opened
 }
 
 /// One `WatchThread` event. A stream starts by replaying the thread, so entries already held
@@ -1540,7 +1557,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 }
 
 /// The id prefix of the entry that shows an answer while the model writes it.
-const DRAFT_ID: &str = "draft:";
+pub const DRAFT_ID: &str = "draft:";
 
 /// Show partial answer text (`applyLive` in the web app): one more assistant entry, which the
 /// next stored entry replaces. `offset` 0 starts the text again, as after a reconnect.

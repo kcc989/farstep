@@ -62,6 +62,16 @@ pub fn spinner(size: f32, p: &Palette, ink: Color) -> El {
     .size(size, size)
 }
 
+/// `.working-line`: what the agent does now. It keeps its place while it has nothing to say, so
+/// the text above it does not move when it comes and goes.
+pub fn activity_line(p: &Palette, text: Option<&str>) -> El {
+    let line = row().key("working-line").h(20.0).gap(8.0).items_center();
+    match text {
+        Some(text) => line.child(spinner(13.0, p, p.ink3.c())).child(label(text, sans(13.0, 19.5, 400.0), p.ink3.c())),
+        None => line,
+    }
+}
+
 /// The state glyph every view uses (`stateGlyph` in Icons.ts), 15px.
 pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) -> El {
     if sign_in {

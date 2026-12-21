@@ -15,6 +15,7 @@ mod files;
 mod generated;
 mod integrations;
 mod memory;
+mod reveal;
 mod rpc;
 mod theme;
 mod ui;
