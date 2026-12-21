@@ -278,12 +278,9 @@ const forkable = (entry: Entry) =>
 
 const CARRY_LIMIT = 60_000;
 
-/**
- * The earlier conversation as text for a new provider session, after a rewind or a fork.
- * Keeps the newest part when it is too long.
- */
-export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked" | "switched") => {
-  const lines = entries.flatMap((entry): ReadonlyArray<string> =>
+/** The conversation as text, one item for each entry that says something. */
+const conversationLines = (entries: ReadonlyArray<Entry>) =>
+  entries.flatMap((entry): ReadonlyArray<string> =>
     Entry.match(entry, {
       User: (value) => [`Owner: ${value.text}`],
       Assistant: (value) => [`You: ${value.text}`],
@@ -308,6 +305,13 @@ export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked"
     }),
   );
 
+/**
+ * The earlier conversation as text for a new provider session, after a rewind or a fork.
+ * Keeps the newest part when it is too long.
+ */
+export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked" | "switched") => {
+  const lines = conversationLines(entries);
+
   if (lines.length === 0) return "";
 
   let body = lines.join("\n\n");
@@ -316,6 +320,8 @@ export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked"
 
   return `<earlier-conversation>\n${CARRY_HEADS[why]}\n\n${body}\n</earlier-conversation>\n\n`;
 };
+
+const Suggestion = Schema.Struct({ after: Schema.String, text: Schema.NullOr(Schema.String) });
 
 const CARRY_HEADS = {
   rewound:
@@ -3427,6 +3433,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             return runs.check_runs.map(checkOf);
           }).pipe(Effect.catch(() => Effect.succeed([]))),
+
+        /** The conversation as text, for a model that only reads it. */
+        conversationText: () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            // A long thread's newest part is enough to answer from.
+            const entries = yield* entriesAfter(Math.max(0, current.seq - 400), 500);
+
+            return conversationLines(entries).join("\n\n");
+          }),
+
+        /** The guess at the owner's next message after `after`: undefined when none was made. */
+        suggestion: (after: string) =>
+          kv
+            .get(Suggestion, "suggestion")
+            .pipe(
+              Effect.map((kept) =>
+                Option.isSome(kept) && kept.value.after === after ? kept.value.text : undefined,
+              ),
+            ),
+
+        keepSuggestion: (after: string, text: string | null) =>
+          kv.put(Suggestion, "suggestion", { after, text }),
 
         /** The files of the thread's first repository on GitHub, for the composer's @ menu. */
         repoFiles: () =>

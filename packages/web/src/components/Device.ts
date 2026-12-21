@@ -1,6 +1,14 @@
 import * as Schema from "effect/Schema";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import {
+  Detail,
+  detail,
+  detailLabel,
+  SaveDetail,
+  SaveSuggests,
+  suggests,
+} from "../client/Reading.ts";
 import { AskNotifications } from "../client/Feeds.ts";
 import * as Session from "../client/Session.ts";
 import { connectLink } from "../client/MacApp.ts";
@@ -8,6 +16,8 @@ import { Push, pushPermission, SetTheme, Theme, theme } from "../client/Theme.ts
 
 const Message = UiSchema.TaggedEnum({
   PickedTheme: { theme: Theme },
+  PickedDetail: { detail: Detail },
+  ToggledSuggests: {},
   ClickedPush: {},
   AskedPush: {},
   ToggledToken: {},
@@ -32,6 +42,8 @@ export const DevicePage = Html.component({
   name: "DevicePage",
   model: Schema.Struct({
     theme: Theme,
+    detail: Detail,
+    suggests: Schema.Boolean,
     push: Push,
     showToken: Schema.Boolean,
     apiUrl: Schema.String,
@@ -42,6 +54,8 @@ export const DevicePage = Html.component({
 }).make({
   init: () => ({
     theme: theme(),
+    detail: detail(),
+    suggests: suggests(),
     push: pushPermission(),
     showToken: false,
     apiUrl: Session.apiUrl(),
@@ -51,6 +65,12 @@ export const DevicePage = Html.component({
   update: {
     PickedTheme: ($, { theme: value }) =>
       $.evolve({ theme: value }).run(SetTheme.make({ theme: value }).pipe(Command.asNoop)),
+    PickedDetail: ($, { detail: value }) =>
+      $.evolve({ detail: value }).run(SaveDetail.make({ detail: value }).pipe(Command.asNoop)),
+    ToggledSuggests: ($) =>
+      $.evolve({ suggests: (on) => !on }).run(
+        SaveSuggests.make({ on: !$.model.suggests }).pipe(Command.asNoop),
+      ),
     ClickedPush: ($) => $.run(AskNotifications.make().pipe(Command.map(() => Message.AskedPush()))),
     AskedPush: ($) => $.evolve({ push: pushPermission() }),
     ToggledToken: ($) => $.evolve({ showToken: (value) => !value }),
@@ -109,6 +129,45 @@ export const DevicePage = Html.component({
                 .children(themeLabel[value]),
             ),
           ),
+      ),
+
+      h.div.class("setting").children(
+        h.div
+          .class("setting-head")
+          .children(
+            h.div.children(
+              h.h2.class("setting-title").children("Chats"),
+              h.p
+                .class("setting-sub")
+                .children(
+                  "How much of the agent's work shows. A small model on your own key can suggest your next message.",
+                ),
+            ),
+          ),
+        h.div
+          .class("segmented")
+          .attr("role", "radiogroup")
+          .attr("aria-label", "Detail")
+          .children(
+            Detail.literals.map((value) =>
+              h.button
+                .key(value)
+                .class("segment", model.detail === value && "selected")
+                .attr("role", "radio")
+                .attr("aria-checked", model.detail === value ? "true" : "false")
+                .on("click", Message.PickedDetail({ detail: value }))
+                .children(detailLabel[value]),
+            ),
+          ),
+        h.div.class("setting-row").children(
+          h.span.class("setting-row-label").children("Suggest the next message"),
+          h.span.class("setting-row-meta").children(model.suggests ? "On" : "Off"),
+          h.button
+            .class("button")
+            .attr("type", "button")
+            .on("click", Message.ToggledSuggests())
+            .children(model.suggests ? "Turn off" : "Turn on"),
+        ),
       ),
 
       h.div

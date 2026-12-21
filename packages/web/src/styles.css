@@ -8668,3 +8668,115 @@ a.game:hover .game-logo-image img {
   max-height: 180px;
   color: var(--ink-3);
 }
+
+/* ---------- Side question, suggested message, thoughts ---------- */
+
+.aside-sheet {
+  width: min(560px, calc(100% - 32px));
+  max-height: min(640px, calc(100% - 48px));
+}
+
+.aside-busy {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  gap: 8px;
+}
+
+.aside-answer {
+  overflow: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.aside-answer .prose > :last-child {
+  margin-bottom: 0;
+}
+
+.composer-tab {
+  height: 24px;
+  flex: none;
+  align-self: center;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--sunken);
+  color: var(--ink-3);
+  font: 500 11.5px var(--font-sans);
+}
+
+.steps-and-thoughts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.thought {
+  margin: 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+/* ---------- Two threads side by side ---------- */
+
+.sheet-split {
+  flex-direction: row;
+}
+
+.sheet-split > * {
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.sheet-split > .expand-sidebar {
+  flex: none;
+}
+
+.sheet-split .rail,
+.beside .thread-back,
+.beside .crumb,
+.beside .crumb-sep {
+  display: none;
+}
+
+.sheet-split .thread-scroll {
+  padding-right: 24px;
+  padding-left: 24px;
+}
+
+.sheet-split .composer-dock {
+  padding-right: 20px;
+  padding-left: 20px;
+}
+
+.beside {
+  position: relative;
+  border-left: 1px solid var(--line);
+}
+
+.beside-close {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  left: 14px;
+}
+
+.beside .thread-head {
+  padding-left: 54px;
+}
+
+/* On a touch screen, and on a narrow page, there is room for one. */
+@media (max-width: 1099px), (hover: none) {
+  .side-thread .side-more,
+  .beside {
+    display: none;
+  }
+
+  .side-thread .side-row {
+    padding-right: 10px;
+  }
+}

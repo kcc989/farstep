@@ -70,6 +70,8 @@ const AppMessage = UiSchema.TaggedEnum({
   OpenedSearch: {},
   ClosedSearch: {},
   ToggledKeys: {},
+  OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
+  ClosedBeside: {},
   PressedKey: { what: Pressed },
   ChangedToken: { value: Schema.String },
   SubmittedToken: {},
@@ -88,6 +90,10 @@ const loadSignIn = LoadSignIn.make().pipe(
 );
 
 const providerLabel: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
+
+/** The pages with a chat: another thread can stand beside them. */
+const besideFits = (route: AppRoute) =>
+  AppRoute.guards.Thread(route) || AppRoute.guards.Project(route) || AppRoute.guards.Chat(route);
 
 /** A key that presses a control of the page, also while the person types. */
 const pressed = (
@@ -108,6 +114,8 @@ export const App = Html.component({
     drawer: Schema.Boolean,
     collapsed: Schema.Boolean,
     search: Schema.Boolean,
+    /** A second thread, shown beside the page. */
+    beside: Schema.NullOr(Schema.Struct({ projectId: Schema.String, threadId: Schema.String })),
     /** The list of keyboard shortcuts is open. */
     keys: Schema.Boolean,
     token: Schema.String,
@@ -136,6 +144,7 @@ export const App = Html.component({
         drawer: false,
         collapsed: false,
         search: false,
+        beside: null,
         keys: false,
         token: "",
         tokenError: null,
@@ -150,7 +159,20 @@ export const App = Html.component({
     },
     update: {
       ChangedRoute: ($, { route }) => {
-        const next = $.evolve({ route, drawer: false, search: false });
+        const { beside } = $.model;
+
+        // The page now shows the thread that was beside it, or is no place for one.
+        const keeps =
+          beside !== null &&
+          besideFits(route) &&
+          !(AppRoute.guards.Thread(route) && route.params.threadId === beside.threadId);
+
+        const next = $.evolve({
+          route,
+          drawer: false,
+          search: false,
+          beside: keeps ? beside : null,
+        });
 
         // Leaving a shared link for the app: check the session it skipped.
         return isShared($.model.route) && !isShared(route) && $.model.session === "checking"
@@ -158,6 +180,12 @@ export const App = Html.component({
           : next;
       },
       OpenedSearch: ($) => $.evolve({ search: true, drawer: false }),
+      OpenedBeside: ($, beside) =>
+        $.evolve({
+          drawer: false,
+          beside: { projectId: beside.projectId, threadId: beside.threadId },
+        }),
+      ClosedBeside: ($) => $.evolve({ beside: null }),
       ToggledKeys: ($) => $.evolve({ keys: (open) => !open, search: false }),
       PressedKey: ($, { what }) => $.run(Press.make({ what }).pipe(Command.asNoop)),
       ClosedSearch: ($) => $.evolve({ search: false }),
@@ -558,22 +586,44 @@ export const App = Html.component({
                 Navigated: () => AppMessage.ClosedDrawer(),
                 Collapsed: () => AppMessage.ToggledCollapsed(),
                 Searched: () => AppMessage.OpenedSearch(),
+                Beside: ({ projectId, threadId }) =>
+                  AppMessage.OpenedBeside({ projectId, threadId }),
               },
             }),
           ),
           h.div.class("scrim").attr("aria-hidden", "true").on("click", AppMessage.ClosedDrawer()),
-          h.main
-            .class("sheet")
-            .children(
-              model.collapsed
-                ? h.button
-                    .class("icon-button expand-sidebar")
-                    .attr("aria-label", "Show sidebar")
-                    .on("click", AppMessage.ToggledCollapsed())
-                    .children(icon(h, "panel"))
-                : null,
-              page,
-            ),
+          h.main.class("sheet", model.beside !== null && "sheet-split").children(
+            model.collapsed
+              ? h.button
+                  .class("icon-button expand-sidebar")
+                  .attr("aria-label", "Show sidebar")
+                  .on("click", AppMessage.ToggledCollapsed())
+                  .children(icon(h, "panel"))
+              : null,
+            page,
+            model.beside === null
+              ? null
+              : h.div
+                  .key("beside")
+                  .class("beside")
+                  .children(
+                    h.button
+                      .class("icon-button beside-close")
+                      .attr("type", "button")
+                      .attr("aria-label", "Close this side")
+                      .attr("title", "Close this side")
+                      .on("click", AppMessage.ClosedBeside())
+                      .children(icon(h, "close", 16, 2)),
+                    ThreadPage(h, {
+                      key: `beside-${model.beside.threadId}`,
+                      props: {
+                        projectId: model.beside.projectId,
+                        threadId: ThreadId.make(model.beside.threadId),
+                        beside: true,
+                      },
+                    }),
+                  ),
+          ),
           model.search
             ? SearchPalette(h, {
                 key: "search",

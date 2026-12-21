@@ -790,6 +790,25 @@ pub struct PullRequestCheck {
     pub seconds: Option<Num>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskAsidePayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub question: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskAsideSuccess {
+    pub answer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SuggestNextPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub after: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DiffFileStatus {
     #[serde(rename = "added")]
@@ -2564,6 +2583,24 @@ impl Rpc for ListPullRequestChecks {
     const TAG: &'static str = "ListPullRequestChecks";
     type Payload = ListPullRequestChecksPayload;
     type Success = Vec<PullRequestCheck>;
+}
+
+/// The `AskAside` RPC.
+pub struct AskAside;
+
+impl Rpc for AskAside {
+    const TAG: &'static str = "AskAside";
+    type Payload = AskAsidePayload;
+    type Success = AskAsideSuccess;
+}
+
+/// The `SuggestNext` RPC.
+pub struct SuggestNext;
+
+impl Rpc for SuggestNext {
+    const TAG: &'static str = "SuggestNext";
+    type Payload = SuggestNextPayload;
+    type Success = Option<String>;
 }
 
 pub type ListRepoFilesPayload = WatchThreadPayload;

@@ -322,6 +322,20 @@ const ListPullRequestChecks = Rpc.make("ListPullRequestChecks", {
 });
 
 /** The diff of the thread's branch against its base, read from the code host. */
+/** Ask about a thread without adding to it: a small model reads the thread and answers. */
+const AskAside = Rpc.make("AskAside", {
+  payload: { threadId: ThreadId, question: Schema.String },
+  success: Schema.Struct({ answer: Schema.String }),
+  error: ApiError,
+});
+
+/** What the owner may want to send next, after the entry `after`. Null when nothing fits. */
+const SuggestNext = Rpc.make("SuggestNext", {
+  payload: { threadId: ThreadId, after: Schema.String },
+  success: Schema.NullOr(Schema.String),
+  error: ApiError,
+});
+
 const ListRepoFiles = Rpc.make("ListRepoFiles", {
   payload: { threadId: ThreadId },
   success: Schema.Array(Schema.String),
@@ -1173,6 +1187,8 @@ export class Api extends RpcGroup.make(
   ResumeThread,
   ProbeContainer,
   ListPullRequestChecks,
+  AskAside,
+  SuggestNext,
   ListRepoFiles,
   GetThreadDiff,
   SendReview,
