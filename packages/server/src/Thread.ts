@@ -268,7 +268,7 @@ const CARRY_LIMIT = 60_000;
  * The earlier conversation as text for a new provider session, after a rewind or a fork.
  * Keeps the newest part when it is too long.
  */
-export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked") => {
+export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked" | "switched") => {
   const lines = entries.flatMap((entry): ReadonlyArray<string> =>
     Entry.match(entry, {
       User: (value) => [`Owner: ${value.text}`],
@@ -300,13 +300,28 @@ export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked"
 
   if (body.length > CARRY_LIMIT) body = `(Older turns left out.)\n\n${body.slice(-CARRY_LIMIT)}`;
 
-  const head =
-    why === "rewound"
-      ? "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. Files and branches were not changed."
-      : "The owner forked this thread from another one. Here is the conversation so far; continue from it.";
-
-  return `<earlier-conversation>\n${head}\n\n${body}\n</earlier-conversation>\n\n`;
+  return `<earlier-conversation>\n${CARRY_HEADS[why]}\n\n${body}\n</earlier-conversation>\n\n`;
 };
+
+const CARRY_HEADS = {
+  rewound:
+    "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. Files and branches were not changed.",
+  forked:
+    "The owner forked this thread from another one. Here is the conversation so far; continue from it.",
+  switched:
+    "This thread now runs on another model or credential, which has not seen the conversation. Here it is so far; continue from it.",
+};
+
+/** Whether a provider's conversation is stored in the thread itself (Mode A), whatever the model. */
+const inThread = (provider: Provider | undefined) =>
+  provider === "openrouter-key" ||
+  provider === "codex-subscription" ||
+  provider === "anthropic-key";
+
+/** The key of a thread's provider session: a new key is a new session with no earlier turns. */
+const sessionKeyOf = (choice: ModelChoice, generation: number) =>
+  // Generation 0 keeps the old key, so threads from before rewinds keep their sessions.
+  `${choice.credentialId}|${choice.model}${generation === 0 ? "" : `|g${generation}`}`;
 
 const slug = (text: string) =>
   text
@@ -1139,8 +1154,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const generation = current.generation ?? 0;
 
-          // Generation 0 keeps the old key, so threads from before rewinds keep their sessions.
-          const key = `${choice.credentialId}|${choice.model}${generation === 0 ? "" : `|g${generation}`}`;
+          const key = sessionKeyOf(choice, generation);
           const controls = controlsOf(current);
           // A change of controls opens a new session (new tools, new CLI flags), not a new provider session.
           const liveKey = `${key}|${JSON.stringify(controls)}|${serversOf(current).join(",")}`;
@@ -1743,6 +1757,46 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           else {
             if (current.carry !== undefined && current.carry !== "")
               turn = { ...turn, prefix: current.carry };
+            else {
+              // Another model or credential (the owner's pick, or the routing between the
+              // Anthropic key and the Claude subscription) opens a session that knows nothing.
+              const choice = choiceOf(current);
+
+              const switched =
+                choice !== null &&
+                current.sessionKey !== null &&
+                current.sessionKey !== sessionKeyOf(choice, current.generation ?? 0);
+
+              // Mode A keeps one conversation per thread for all its providers: nothing is lost there.
+              const lost = !switched
+                ? false
+                : yield* Effect.all(
+                    [
+                      credentials.getByName(current.sessionKey?.split("|")[0] ?? "").info(),
+                      credentials.getByName(choice.credentialId).info(),
+                    ],
+                    { concurrency: 2 },
+                  ).pipe(
+                    Effect.map(
+                      ([was, now]) => !(inThread(was?.provider) && inThread(now?.provider)),
+                    ),
+                    Effect.catchCause(() => Effect.succeed(true)),
+                  );
+
+              if (lost) {
+                const said = yield* entriesUpTo(current.seq);
+
+                // The message of this turn is in the transcript already; the model gets it as the prompt.
+                const own = said.findLastIndex(
+                  (entry) => Entry.guards.User(entry) && entry.text === next.text,
+                );
+
+                turn = {
+                  ...turn,
+                  prefix: carryOf(own < 0 ? said : said.slice(0, own), "switched"),
+                };
+              }
+            }
 
             const { carry: _taken, ...withoutCarry } = current;
 
