@@ -711,6 +711,16 @@ const SetLinearProject = Rpc.make("SetLinearProject", {
   error: ApiError,
 });
 
+/**
+ * The owner changed the app's callback and webhook URLs in Linear to the ones
+ * GetLinear shows now (after the deployment moved to a new domain).
+ */
+const MovedLinearApp = Rpc.make("MovedLinearApp", {
+  payload: {},
+  success: LinearStatus,
+  error: ApiError,
+});
+
 /** Sign out of the workspace and forget the app. The app stays in Linear until the owner deletes it. */
 const ForgetLinear = Rpc.make("ForgetLinear", {
   payload: {},
@@ -919,6 +929,7 @@ export class Api extends RpcGroup.make(
   SaveLinearApp,
   StartLinearSignIn,
   SetLinearProject,
+  MovedLinearApp,
   ForgetLinear,
   AnswerMcpInput,
   GetMcpApp,

@@ -23,6 +23,11 @@ delegate an issue to it to start a thread.
 The Api paths `/linear/*` stay open behind Cloudflare Access (the single-use
 OAuth state and the webhook signature are the checks).
 
+The URLs name the Api's address. After a move to a new domain
+(`FARSTEP_API_DOMAIN`), Settings shows the new callback and webhook URLs: edit
+the app in Linear (Settings > API), paste them, and press **I changed them**.
+Linear has no API to change them for you.
+
 ## How it works
 
 - Scopes: `read`, `write`, `app:assignable`, `app:mentionable`. The client secret,

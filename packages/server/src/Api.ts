@@ -168,9 +168,16 @@ const signInPage = (title: string, body: string) =>
 
 const notFound = (what: string, id: string) => new NotFound({ what, id });
 
+/**
+ * The Api's public origin. Through the web app's /api proxy, x-forwarded-host
+ * names the Api's own host (its custom domain when FARSTEP_API_DOMAIN is set).
+ */
+const apiOrigin = (headers: Readonly<Record<string, string | undefined>>) =>
+  `https://${headers["x-forwarded-host"] ?? headers["host"] ?? ""}`;
+
 /** Where Linear sends the owner back, and where its webhooks go, from the Api's own origin. */
 const linearUrls = (headers: Readonly<Record<string, string | undefined>>) => {
-  const apiUrl = `https://${headers["x-forwarded-host"] ?? headers["host"] ?? ""}`;
+  const apiUrl = apiOrigin(headers);
 
   return {
     callbackUrl: `${apiUrl}${Linear.PATHS.callback}`,
@@ -331,23 +338,35 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return yield* GitHubApp.appJwt(pem, record.info.appId);
     });
 
-    /** Read the installations from GitHub and keep them. */
-    const refreshGithub = Effect.gen(function* () {
-      const jwt = yield* githubJwt.pipe(
-        Effect.mapError((error) => new Invalid({ message: error.message })),
-      );
+    /** Read the installations from GitHub and keep them. apiUrl: this Api's origin, for the status. */
+    const refreshGithub = (apiUrl: string) =>
+      Effect.gen(function* () {
+        const jwt = yield* githubJwt.pipe(
+          Effect.mapError((error) => new Invalid({ message: error.message })),
+        );
 
-      if (jwt === null) return yield* new Invalid({ message: "Create the GitHub App first." });
+        if (jwt === null) return yield* new Invalid({ message: "Create the GitHub App first." });
 
-      const list = yield* GitHubApp.listInstallations(jwt).pipe(
-        Effect.mapError((error) => new Invalid({ message: error.message })),
-      );
+        const list = yield* GitHubApp.listInstallations(jwt).pipe(
+          Effect.mapError((error) => new Invalid({ message: error.message })),
+        );
 
-      yield* owner().saveGithubInstallations(list);
-      githubTokens.clear();
+        // The deployment moved (a new Api domain): move the App's webhook with it.
+        const record = yield* owner().githubApp();
 
-      return yield* owner().githubStatus();
-    });
+        if (record !== null && apiUrl !== "" && record.apiUrl !== apiUrl) {
+          yield* GitHubApp.setWebhookUrl(jwt, apiUrl).pipe(
+            Effect.mapError((error) => new Invalid({ message: error.message })),
+          );
+          yield* owner().moveGithubApp(apiUrl);
+          yield* Effect.logInfo(`GitHub App webhook moved to ${apiUrl}`);
+        }
+
+        yield* owner().saveGithubInstallations(list);
+        githubTokens.clear();
+
+        return yield* owner().githubStatus(apiUrl);
+      });
 
     /** An installation token for a repository owner, or null when the App does not reach it. */
     const githubToken = (repoOwner: string | null) =>
@@ -510,6 +529,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           projectId: yield* owner().linearProject(),
           lastEventAt: yield* owner().linearEventAt(),
           ...linearUrls(headers),
+          appWebhookUrl: app?.webhookUrl ?? null,
         };
 
         return status;
@@ -1061,7 +1081,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             GitHubApp.manifest({
               name: start.name,
               apiUrl: start.apiUrl,
-              homepage: "https://farstep.dev",
+              // The owner's own deployment, not anyone else's site.
+              homepage: start.homepage || start.apiUrl,
             }),
           ),
         ).pipe(HttpServerResponse.setHeader("cache-control", "no-store"));
@@ -1073,7 +1094,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const code = url.searchParams.get("code") ?? "";
         const state = url.searchParams.get("state") ?? "";
 
-        if (code === "" || state === "" || !(yield* owner().takeGithubStart(state)))
+        const start = code === "" || state === "" ? null : yield* owner().takeGithubStart(state);
+
+        if (start === null)
           return signInPage(
             "GitHub App not saved",
             "The link is not valid or has expired. Start again from Settings > Integrations.",
@@ -1088,6 +1111,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 webhookSecret: yield* seal(created.webhookSecret),
                 clientId: created.clientId,
                 clientSecret: yield* seal(created.clientSecret),
+                apiUrl: start.apiUrl,
               });
               githubTokens.clear();
 
@@ -1109,7 +1133,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** GET /github/installed: back from an install or a change to one. */
     const githubInstalled = Effect.gen(function* () {
-      const result = yield* refreshGithub.pipe(Effect.option);
+      const result = yield* refreshGithub("").pipe(Effect.option);
 
       return Option.match(result, {
         onNone: () =>
@@ -1147,7 +1171,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         yield* owner().noteGithubEvent();
 
-        if (GitHubApp.INSTALL_EVENTS.includes(event)) yield* refreshGithub.pipe(Effect.ignore);
+        if (GitHubApp.INSTALL_EVENTS.includes(event)) yield* refreshGithub("").pipe(Effect.ignore);
 
         return HttpServerResponse.empty({ status: 204 });
       });
@@ -2472,7 +2496,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             );
         }),
 
-      GetGitHub: () => owner().githubStatus(),
+      GetGitHub: (_payload, { headers }) => owner().githubStatus(apiOrigin(headers)),
 
       StartGitHubApp: (payload, { headers }) =>
         Effect.gen(function* () {
@@ -2482,19 +2506,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           if (problem !== null) return yield* new Invalid({ message: problem });
 
-          const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
-          const apiUrl = `https://${host}`;
+          const apiUrl = apiOrigin(headers);
 
           const state = yield* owner().startGithub({
             name: payload.name.trim(),
             organization: payload.organization?.trim() ?? null,
             apiUrl,
+            homepage: headers["origin"] ?? "",
           });
 
           return { url: `${apiUrl}${GitHubApp.PATHS.start}?state=${state}` };
         }),
 
-      RefreshGitHub: () => refreshGithub,
+      RefreshGitHub: (_payload, { headers }) => refreshGithub(apiOrigin(headers)),
 
       ForgetGitHubApp: () =>
         owner()
@@ -2522,6 +2546,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             webhookSecret: webhookSecret === "" ? "" : yield* seal(webhookSecret),
             // The web app's origin, for links from Linear sessions to threads.
             webUrl: headers["origin"] ?? "",
+            // What the owner was shown to paste in Linear, to spot a later move.
+            webhookUrl: linearUrls(headers).webhookUrl,
           };
 
           yield* owner().saveLinearApp(record);
@@ -2542,6 +2568,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return {
             url: Linear.authorizeUrl(app.clientId, linearUrls(headers).callbackUrl, state),
           };
+        }),
+
+      MovedLinearApp: (_payload, { headers }) =>
+        Effect.gen(function* () {
+          yield* owner().moveLinearApp(linearUrls(headers).webhookUrl);
+
+          return yield* linearStatus(headers);
         }),
 
       SetLinearProject: (payload, { headers }) =>

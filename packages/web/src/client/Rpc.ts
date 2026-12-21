@@ -674,6 +674,11 @@ export class SetLinearProject extends UiRpc.CommandService<SetLinearProject>()(
   { group: Api, client: ApiClient, tag: "SetLinearProject", invalidates: () => [LinearTag] },
 ) {}
 
+export class MovedLinearApp extends UiRpc.CommandService<MovedLinearApp>()(
+  "farstep/MovedLinearApp",
+  { group: Api, client: ApiClient, tag: "MovedLinearApp", invalidates: () => [LinearTag] },
+) {}
+
 export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/ForgetLinear", {
   group: Api,
   client: ApiClient,

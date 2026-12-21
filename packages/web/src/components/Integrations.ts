@@ -1,6 +1,7 @@
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import {
   appNameProblem,
+  defaultAppName,
   type GitHubInstallation,
   type GitHubStatus,
   loginProblem,
@@ -34,8 +35,6 @@ const Message = UiSchema.TaggedEnum({
 type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
-
-const DEFAULT_NAME = "Farstep agents";
 
 const errorText = (error: ApiError | UiRpc.UiRpcError, fallback: string) =>
   error instanceof Invalid ? error.message : fallback;
@@ -90,7 +89,8 @@ export const IntegrationsPage = Html.component({
 })
   .make({
     init: () => ({
-      name: DEFAULT_NAME,
+      // GitHub App names are global: a fixed default would be taken after the first deployment.
+      name: defaultAppName(),
       owner: "me" as const,
       org: "",
       startUrl: null,
@@ -256,6 +256,16 @@ export const IntegrationsPage = Html.component({
                 .children(refreshing ? "Refreshing" : "Refresh"),
             ),
           ),
+          status.appApiUrl === null || status.appApiUrl === status.apiUrl
+            ? null
+            : h.div
+                .class("github-next")
+                .attr("role", "status")
+                .children(
+                  h.p.children(
+                    `Farstep has a new address. The App still sends webhooks to ${status.appApiUrl}. Press Refresh to move them to ${status.apiUrl}.`,
+                  ),
+                ),
           status.installations.length === 0
             ? h.div
                 .class("github-next")

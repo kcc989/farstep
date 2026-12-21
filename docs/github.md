@@ -5,8 +5,8 @@ Nothing is hard-coded: a self-hosted Farstep makes its own App.
 
 ## Set up
 
-1. Settings > Integrations > GitHub. Enter an App name (GitHub names are global, so
-   pick another if it is taken), choose your account or an organization, press
+1. Settings > Integrations > GitHub. Keep the suggested App name or enter your own
+   (GitHub names are global, so the suggestion has a random suffix), choose your account or an organization, press
    **Create on GitHub**, then **Continue on GitHub**.
 2. On GitHub, press **Create GitHub App**. GitHub sends you back; Farstep saves the
    App's key and opens the install page.
@@ -15,6 +15,14 @@ Nothing is hard-coded: a self-hosted Farstep makes its own App.
 
 The Api paths `/github/*` stay open behind Cloudflare Access (the manifest flow's
 single-use state and the webhook signature are the checks).
+
+The App's homepage on GitHub is your deployment's web address. Its webhook,
+callback and setup URLs name the Api's address when the App was made. After a
+move to a new domain (`FARSTEP_API_DOMAIN`), Settings shows a notice; press
+**Refresh** and Farstep points the App's webhook at the new address
+(`PATCH /app/hook/config`). The callback and setup URLs are only used while
+making and installing the App; change them in the App's settings on GitHub
+if you install it again.
 
 ## How it works
 

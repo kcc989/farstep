@@ -38,6 +38,13 @@ export const LinearStatus = Schema.Struct({
   /** What to paste in Linear's app form, from this Api's origin. */
   callbackUrl: Schema.String,
   webhookUrl: Schema.String,
+  /**
+   * The webhook URL shown when the app was saved, so the one pasted in Linear;
+   * null without an app or for one saved before this was kept. When it is not
+   * webhookUrl, the deployment moved (a new domain) and the app's callback and
+   * webhook URLs must be changed in Linear.
+   */
+  appWebhookUrl: Schema.NullOr(Schema.String),
 });
 
 export type LinearStatus = typeof LinearStatus.Type;
