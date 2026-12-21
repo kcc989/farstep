@@ -470,8 +470,9 @@ const antigravity: CliSpec = {
     "stream-json",
     "--model",
     model,
-    "--yolo",
-    ...(sessionId === null ? [] : ["--resume", sessionId]),
+    // The CLI's names since it dropped `--yolo` (its help, read on the diag stage 2026-12-21).
+    "--dangerously-skip-permissions",
+    ...(sessionId === null ? [] : ["--conversation", sessionId]),
   ],
   prepare: (host, grant) =>
     AccessGrant.guards.AgyCache(grant)

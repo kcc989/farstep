@@ -2909,7 +2909,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             // that a newer CLI refuses shows here, not first in a person's chat.
             const agyTry = yield* Box.sh(
               box,
-              "cd /workspace/scratch && AGY_CLI_DISABLE_AUTO_UPDATE=true timeout 20 agy -p hi --output-format stream-json --model gemini-3-pro --yolo </dev/null 2>&1 | head -c 700",
+              "cd /workspace/scratch && export AGY_CLI_DISABLE_AUTO_UPDATE=true; timeout 20 agy -p hi --output-format stream-json --model gemini-3-pro --dangerously-skip-permissions --conversation none </dev/null 2>&1 | head -c 400; echo; echo ---; timeout 20 agy --help </dev/null 2>&1 | head -c 5000",
             ).pipe(
               Effect.map((out) => out.stdout),
               Effect.catch(() => Effect.succeed("")),
