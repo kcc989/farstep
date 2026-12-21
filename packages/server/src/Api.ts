@@ -88,6 +88,7 @@ import * as ChatTitle from "./lib/ChatTitle.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
 import { AdapterError } from "./adapter/Adapter.ts";
+import * as Aside from "./lib/Aside.ts";
 import { completeOnce } from "./adapter/Pi.ts";
 import {
   GITHUB_PLACEHOLDER,
@@ -197,6 +198,9 @@ const forward = (request: globalThis.Request, headers: Headers) =>
   );
 
 /** Where MCP authorization servers redirect after an OAuth sign-in. */
+/** How long after an answer the owner may want a suggested next message. */
+const SUGGEST_WITHIN_MS = 60 * 60 * 1000;
+
 const MCP_CALLBACK = "/mcp/callback";
 
 /** Where MCP servers POST webhook events: /mcp/events/{projectId}/{subscriptionId}. */
@@ -1874,25 +1878,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /**
-     * A small model on the owner's own Mode A credential writes a chat's title
-     * from its first message. Each usable credential is tried in turn. A chat
-     * that gets no title (no credential could write one) keeps its first line
-     * and is tried again by the sweep. The owner's own rename always wins.
+     * One short text from a small model on the owner's own Mode A credentials, each tried in
+     * turn. `accept` gives null for an answer that is of no use. Null when none could write it.
      */
-    const writeChatTitle = (projectId: ProjectId) =>
+    const askSmall = <A>(
+      chosen: string | null,
+      prompt: { readonly system: string; readonly user: string; readonly maxTokens: number },
+      accept: (raw: string) => A | null,
+    ) =>
       Effect.gen(function* () {
-        const stub = projects.getByName(projectId);
-        const project = yield* stub.get();
-
-        if (project.kind !== "conversation" || (yield* stub.titleDone())) return;
-
-        const text = yield* threads.getByName(project.orchestratorId).firstUserText();
-
-        if (text === null || text.trim() === "") return;
-
-        // Renamed by the owner, or titled before titles were recorded.
-        if (project.name !== fallbackChatTitle(text)) return yield* stub.markTitleDone();
-
         const ids = yield* owner().credentialIds();
 
         const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
@@ -1900,11 +1894,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
         });
 
         const candidates = ChatTitle.titleCandidates(
-          project.model?.credentialId ?? null,
+          chosen,
           infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info])),
         );
-
-        let title: string | null = null;
 
         for (const credential of candidates) {
           const provider = credential.provider;
@@ -1930,27 +1922,52 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
             );
 
-          const raw = yield* completeOnce(provider, model, grant, {
-            system: ChatTitle.TITLE_SYSTEM,
-            user: ChatTitle.titlePrompt(text),
-            maxTokens: 64,
-          }).pipe(
+          const raw = yield* completeOnce(provider, model, grant, prompt).pipe(
             Effect.catchCause((cause) =>
-              Effect.logWarning(`chat title: ${provider} failed`, cause).pipe(Effect.as("")),
+              Effect.logWarning(`small model: ${provider} failed`, cause).pipe(Effect.as(null)),
             ),
           );
 
-          title = ChatTitle.cleanTitle(raw);
+          const answer = raw === null ? null : accept(raw);
 
-          if (title !== null) break;
+          if (answer !== null) return answer;
         }
 
-        if (title === null) {
-          if (candidates.length === 0)
-            yield* Effect.logInfo("chat title: no API-key or Codex credential, first line kept");
+        return null;
+      });
 
-          return;
-        }
+    /**
+     * A small model on the owner's own Mode A credential writes a chat's title
+     * from its first message. Each usable credential is tried in turn. A chat
+     * that gets no title (no credential could write one) keeps its first line
+     * and is tried again by the sweep. The owner's own rename always wins.
+     */
+    const writeChatTitle = (projectId: ProjectId) =>
+      Effect.gen(function* () {
+        const stub = projects.getByName(projectId);
+        const project = yield* stub.get();
+
+        if (project.kind !== "conversation" || (yield* stub.titleDone())) return;
+
+        const text = yield* threads.getByName(project.orchestratorId).firstUserText();
+
+        if (text === null || text.trim() === "") return;
+
+        // Renamed by the owner, or titled before titles were recorded.
+        if (project.name !== fallbackChatTitle(text)) return yield* stub.markTitleDone();
+
+        const title = yield* askSmall(
+          project.model?.credentialId ?? null,
+          {
+            system: ChatTitle.TITLE_SYSTEM,
+            user: ChatTitle.titlePrompt(text),
+            maxTokens: 64,
+          },
+          ChatTitle.cleanTitle,
+        );
+
+        if (title === null)
+          return yield* Effect.logInfo("chat title: no credential wrote one, first line kept");
 
         const latest = yield* stub.get();
 
@@ -2500,6 +2517,61 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListPullRequestChecks: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.checks())),
+
+          AskAside: (payload) =>
+            Effect.gen(function* () {
+              const question = payload.question.trim();
+
+              if (question === "" || question.length > Aside.ASIDE_QUESTION_LIMIT)
+                return yield* new Invalid({ message: "The question is empty or too long." });
+
+              const { stub, summary } = yield* threadOf(payload.threadId);
+
+              const answer = yield* askSmall(
+                summary.model?.credentialId ?? null,
+                {
+                  system: Aside.ASIDE_SYSTEM,
+                  user: Aside.asidePrompt(yield* stub.conversationText(), question),
+                  maxTokens: 800,
+                },
+                (raw) => (raw.trim() === "" ? null : raw.trim()),
+              );
+
+              if (answer === null)
+                return yield* new Invalid({
+                  message:
+                    "No answer. Side questions need a ChatGPT sign-in, an OpenRouter key or an Anthropic key.",
+                });
+
+              return { answer };
+            }).pipe(asApiError),
+
+          SuggestNext: (payload) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+              const kept = yield* stub.suggestion(payload.after);
+
+              if (kept !== undefined) return kept;
+
+              // An old chat that is only opened to read needs no guess.
+              if (summary.state !== "Idle" || Date.now() - summary.updatedAt > SUGGEST_WITHIN_MS)
+                return null;
+
+              const text = yield* askSmall(
+                summary.model?.credentialId ?? null,
+                {
+                  system: Aside.SUGGEST_SYSTEM,
+                  user: Aside.suggestPrompt(yield* stub.conversationText()),
+                  maxTokens: 40,
+                },
+                // "NONE" is an answer too: the next credential is not asked.
+                (raw) => ({ text: Aside.cleanSuggestion(raw) }),
+              );
+
+              yield* stub.keepSuggestion(payload.after, text?.text ?? null);
+
+              return text?.text ?? null;
+            }).pipe(asApiError),
 
           ListRepoFiles: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.repoFiles())),

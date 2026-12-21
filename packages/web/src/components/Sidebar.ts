@@ -26,6 +26,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
   ClickedCollapse: {},
   ClickedSearch: {},
+  ClickedBeside: { projectId: Schema.String, threadId: Schema.String },
   /** A chat's own menu: rename it or delete it. */
   ToggledChatMenu: { id: Schema.String },
   ClosedChatMenu: {},
@@ -40,7 +41,13 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   Failed: { reason: Schema.String },
 });
 
-export const SidebarEvents = UiSchema.TaggedEnum({ Navigated: {}, Collapsed: {}, Searched: {} });
+export const SidebarEvents = UiSchema.TaggedEnum({
+  Navigated: {},
+  Collapsed: {},
+  Searched: {},
+  /** Show this thread beside the page. */
+  Beside: { projectId: Schema.String, threadId: Schema.String },
+});
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -83,8 +90,7 @@ const navRow = (
 const threadRow = (h: H, thread: ThreadSummary, selected: boolean, now: number) => {
   const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
 
-  return h.a
-    .key(thread.id)
+  const row = h.a
     .class("side-row", selected && "selected")
     .attr(
       "href",
@@ -101,6 +107,26 @@ const threadRow = (h: H, thread: ThreadSummary, selected: boolean, now: number) 
       signIn
         ? h.span.class("side-meta signal").children("Sign in")
         : h.span.class("side-meta").children(ago(thread.updatedAt, now)),
+    );
+
+  // The page itself cannot stand beside itself.
+  if (selected) return h.div.key(thread.id).class("side-chat").children(row);
+
+  return h.div
+    .key(thread.id)
+    .class("side-chat side-thread")
+    .children(
+      row,
+      h.button
+        .class("side-more")
+        .attr("type", "button")
+        .attr("aria-label", `Open ${thread.title} beside this page`)
+        .attr("title", "Open beside")
+        .on(
+          "click",
+          SidebarMessage.ClickedBeside({ projectId: thread.projectId, threadId: thread.id }),
+        )
+        .children(icon(h, "columns", 15)),
     );
 };
 
@@ -353,6 +379,8 @@ export const SidebarNoDeps = Html.component({
     ToggledMenu: ($) => $.evolve({ menu: (open) => !open }),
     ClickedLink: ($) => $.evolve({ menu: false }).emit(SidebarEvents.Navigated()),
     ClickedCollapse: ($) => $.emit(SidebarEvents.Collapsed()),
+    ClickedBeside: ($, { projectId, threadId }) =>
+      $.emit(SidebarEvents.Beside({ projectId, threadId })),
     ClickedSearch: ($) => $.evolve({ menu: false }).emit(SidebarEvents.Searched()),
   },
   view: (h, model) => {

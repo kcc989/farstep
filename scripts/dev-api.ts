@@ -2100,6 +2100,11 @@ const handlers = Api.toLayer({
             { name: "Tests", state: "pending" as const, seconds: null },
           ],
     ),
+  AskAside: ({ question }) =>
+    Effect.succeed({
+      answer: `You asked: *${question}*\n\nThis is the local dev server, so no model reads the chat.`,
+    }).pipe(Effect.delay("900 millis")),
+  SuggestNext: () => Effect.succeed("Write the ending too").pipe(Effect.delay("600 millis")),
   ListRepoFiles: () =>
     Effect.succeed([
       "README.md",

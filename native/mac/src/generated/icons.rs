@@ -260,6 +260,22 @@ pub const PANEL_W24: Icon = Icon::svg(
     "panel_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M9 4v16\"/></svg>",
 );
+pub const COLUMNS: Icon = Icon::svg(
+    "columns",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M12 4v16\"/></svg>",
+);
+pub const COLUMNS_W2: Icon = Icon::svg(
+    "columns_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M12 4v16\"/></svg>",
+);
+pub const COLUMNS_W22: Icon = Icon::svg(
+    "columns_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M12 4v16\"/></svg>",
+);
+pub const COLUMNS_W24: Icon = Icon::svg(
+    "columns_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M12 4v16\"/></svg>",
+);
 pub const MORE: Icon = Icon::svg(
     "more",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4.2 12a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0-1.6 0\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.6\"/><path d=\"M11.2 12a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0-1.6 0\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.6\"/><path d=\"M18.2 12a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0-1.6 0\" fill=\"currentColor\" stroke=\"currentColor\" stroke-width=\"1.6\"/></svg>",

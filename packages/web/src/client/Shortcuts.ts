@@ -52,13 +52,20 @@ export const KEY_GROUPS: ReadonlyArray<{
       { keys: `${MOD}.`, does: "Model" },
       { keys: `${SHIFT}${MOD}.`, does: "Permission mode" },
       { keys: `${MOD}\\`, does: "Review changes" },
+      { keys: `${MOD};`, does: "Side question, which adds nothing to the chat" },
+      { keys: `${MOD}'`, does: "More or less detail of the agent's work" },
+      { keys: "Tab", does: "Use the suggested message, in an empty box" },
       { keys: "1  2  3", does: "Answer a permission question" },
     ],
   },
 ];
 
+/** With two threads side by side, a key works on the one the person types in. */
 const click = (selector: string) => {
-  globalThis.document.querySelector<HTMLElement>(selector)?.click();
+  const { activeElement } = globalThis.document;
+  const here = activeElement?.closest(".thread")?.querySelector<HTMLElement>(selector);
+
+  (here ?? globalThis.document.querySelector<HTMLElement>(selector))?.click();
 };
 
 const isTyping = () =>
