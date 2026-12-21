@@ -48,7 +48,7 @@ There are two ways to deploy. Both end with the same claim link.
 ## Path A: one command
 
 ```sh
-git clone <this repository> && cd <its folder>
+git clone https://github.com/kcc989/farstep && cd farstep
 bun install
 bun run setup
 ```
@@ -82,7 +82,7 @@ and asks nothing.
 
 ## Path B: fork and let GitHub Actions deploy
 
-1. Fork the repository. In the fork, open Actions and turn workflows on.
+1. Fork [kcc989/farstep](https://github.com/kcc989/farstep/fork). In the fork, open Actions and turn workflows on.
 2. Settings > Secrets and variables > Actions:
    - Secret `CLOUDFLARE_API_TOKEN`: the token from above.
    - Secret `FARSTEP_CLAIM_CODE`: any long random string, for example the

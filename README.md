@@ -13,7 +13,7 @@ bun install
 bun run setup     # signs in to Cloudflare in the browser, deploys, prints your claim link
 ```
 
-No Docker or Bun? Fork the repo and let GitHub Actions deploy it. See
+No Docker or Bun? [Fork the repo](https://github.com/kcc989/farstep/fork) and let GitHub Actions deploy it. See
 [docs/self-host.md](docs/self-host.md) for both paths, the token permissions
 and what it costs.
 
