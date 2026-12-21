@@ -1,0 +1,134 @@
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it } from "vitest";
+import * as Auth from "./Auth.ts";
+
+/** SqlStorage's exec, on node:sqlite. */
+const memorySql = (): Auth.SqlLike => {
+  const db = new DatabaseSync(":memory:");
+
+  return {
+    exec: (query, ...bindings) => {
+      const statement = db.prepare(query);
+
+      const params = bindings.map((value) =>
+        value instanceof ArrayBuffer ? new Uint8Array(value) : value,
+      );
+
+      if (statement.columns().length > 0) {
+        const rows = statement.all(...params);
+
+        // SAFETY: node:sqlite returns the same scalar kinds SqlStorage does.
+        const out = rows.map((row) => ({ ...row })) as Array<Record<string, SqlStorageValue>>;
+
+        return { toArray: () => out, rowsWritten: 0 };
+      }
+
+      const result = statement.run(...params);
+
+      return { toArray: () => [], rowsWritten: Number(result.changes) };
+    },
+  };
+};
+
+const site = { origin: "https://farstep.test", prefix: "/api" };
+
+describe("Auth", () => {
+  it("makes the first person the admin of the existing space, then invites others", async () => {
+    const sql = memorySql();
+
+    Auth.migrate(sql);
+
+    const first = Auth.addMember(sql, { name: "", email: "", role: "member" });
+
+    expect(first.ok).toBe(true);
+
+    if (!first.ok) return;
+
+    Auth.addDevice(sql, "legacyhash", first.userId, "First device");
+
+    expect(Auth.resolve(sql, "legacyhash")).toMatchObject({ role: "admin", space: "owner" });
+
+    const second = Auth.addMember(sql, { name: "Ana", email: "Ana@Example.com", role: "member" });
+
+    expect(second.ok).toBe(true);
+
+    if (!second.ok) return;
+
+    expect(Auth.member(sql, second.userId)).toMatchObject({
+      email: "ana@example.com",
+      joined: false,
+    });
+
+    const code = await Auth.newInvite(sql, second.userId);
+    const token = await Auth.acceptInvite(sql, code, "Phone");
+
+    expect(token).not.toBeNull();
+    expect(await Auth.acceptInvite(sql, code, "Again")).toBeNull();
+
+    const caller = Auth.resolve(sql, await Auth.sha256(token ?? ""));
+
+    expect(caller).toMatchObject({ role: "member", space: `u_${second.userId}` });
+    expect(Auth.removeMember(sql, first.userId)).toBe("Someone must stay an admin.");
+    expect(Auth.removeMember(sql, second.userId)).toBeNull();
+    expect(Auth.resolve(sql, await Auth.sha256(token ?? ""))).toBeNull();
+  });
+
+  it("signs in by magic link and trades the session for a device token", async () => {
+    const sql = memorySql();
+
+    Auth.migrate(sql);
+
+    const added = Auth.addMember(sql, { name: "Casey", email: "casey@example.com", role: "admin" });
+
+    if (!added.ok) throw new Error(added.reason);
+
+    const outbox: Array<Auth.Mail> = [];
+
+    const auth = Auth.makeAuth(sql, {
+      secret: "s".repeat(64),
+      site,
+      providers: [],
+      email: true,
+      outbox,
+    });
+
+    const unknown = await auth.handler(
+      new Request(`${site.origin}/api/auth/sign-in/magic-link`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: site.origin },
+        body: JSON.stringify({ email: "stranger@example.com", callbackURL: "/" }),
+      }),
+    );
+
+    // No sign-up: a stranger gets no link (better-auth still answers ok, so addresses do not leak).
+    expect(unknown.status).toBeLessThan(500);
+    expect(outbox).toHaveLength(0);
+
+    const sent = await auth.handler(
+      new Request(`${site.origin}/api/auth/sign-in/magic-link`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: site.origin },
+        body: JSON.stringify({ email: "casey@example.com", callbackURL: "/#signed-in" }),
+      }),
+    );
+
+    expect(sent.status).toBe(200);
+    expect(outbox[0]?.url.startsWith(`${site.origin}/api/auth/magic-link/verify`)).toBe(true);
+
+    const verified = await auth.handler(new Request(outbox[0]?.url ?? ""));
+
+    expect(verified.status).toBe(302);
+
+    const cookie = verified.headers
+      .getSetCookie()
+      .map((item) => item.split(";")[0])
+      .join("; ");
+
+    const token = await Auth.exchange(sql, auth, new Headers({ cookie }), "Browser");
+
+    expect(token).not.toBeNull();
+    expect(Auth.resolve(sql, await Auth.sha256(token ?? ""))?.userId).toBe(added.userId);
+    // The session is spent.
+    expect(await Auth.exchange(sql, auth, new Headers({ cookie }), "Browser")).toBeNull();
+  });
+});

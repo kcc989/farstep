@@ -51,3 +51,14 @@ const domain = (name: string) =>
 export const WEB_DOMAIN = domain("FARSTEP_DOMAIN");
 
 export const API_DOMAIN = domain("FARSTEP_API_DOMAIN");
+
+/**
+ * The sender of sign-in emails (magic links and invites), e.g.
+ * "Farstep <signin@example.com>". Its domain must be set up for sending in
+ * Cloudflare Email Service. Empty turns magic links off: people then sign in
+ * with a passkey or OAuth, and invites are links the admin passes on.
+ */
+export const EMAIL_FROM = read("FARSTEP_EMAIL_FROM");
+
+/** The address part of a sender like `Name <a@b.c>`. */
+export const senderAddress = (from: string) => /<([^>]+)>/.exec(from)?.[1] ?? from.trim();
