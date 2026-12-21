@@ -655,6 +655,20 @@ pub struct SendBrowserInputPayload {
     pub input: BrowserInput,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorkspaceSize {
+    #[serde(rename = "basic")]
+    Basic,
+    #[serde(rename = "standard-1")]
+    Standard1,
+    #[serde(rename = "standard-2")]
+    Standard2,
+    #[serde(rename = "standard-3")]
+    Standard3,
+    #[serde(rename = "standard-4")]
+    Standard4,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProbeContainerPayload {
     #[serde(rename = "projectId")]
@@ -664,6 +678,8 @@ pub struct ProbeContainerPayload {
     pub listed_host: String,
     #[serde(rename = "unlistedHost")]
     pub unlisted_host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub size: Option<Option<WorkspaceSize>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

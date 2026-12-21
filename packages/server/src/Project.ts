@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { WorkspaceSize } from "@farstep/contract/Api";
 import { Controls, type ControlsPatch, patchControls } from "@farstep/contract/Controls";
 import type { ModelChoice } from "@farstep/contract/Credential";
 import { McpConnectionId, ProjectId, ScheduledTaskId, ThreadId } from "@farstep/contract/Ids";
@@ -244,18 +245,25 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const memoryPrompt = Effect.gen(function* () {
         const project = yield* info;
 
-        const general = yield* MemoryRepo.open(
-          memoryRepos,
-          Spaces.generalMemory(spaceName),
-          owner.legacyMemory(),
+        // Two repositories, each an open and a read over the network: both at once.
+        const [general, own] = yield* Effect.all(
+          [
+            MemoryRepo.open(
+              memoryRepos,
+              Spaces.generalMemory(spaceName),
+              owner.legacyMemory(),
+            ).pipe(Effect.flatMap((repo) => repo.read(Memory.MEMORY_INDEX))),
+            MemoryRepo.open(memoryRepos, project.id, memory).pipe(
+              Effect.flatMap((repo) => repo.read(Memory.MEMORY_INDEX)),
+            ),
+          ],
+          { concurrency: "unbounded" },
         );
-
-        const own = yield* MemoryRepo.open(memoryRepos, project.id, memory);
 
         return [
           Memory.MEMORY_GUIDE,
-          Memory.renderIndex("General memory", yield* general.read(Memory.MEMORY_INDEX)),
-          Memory.renderIndex("Project memory", yield* own.read(Memory.MEMORY_INDEX)),
+          Memory.renderIndex("General memory", general),
+          Memory.renderIndex("Project memory", own),
         ].join("\n\n");
       }).pipe(
         Effect.catch(() =>
@@ -1096,7 +1104,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           }),
 
         /** A probe thread for the container fault test. It ends Resolved. */
-        probe: (canary: string, listedHost: string, unlistedHost: string) =>
+        probe: (canary: string, listedHost: string, unlistedHost: string, size?: WorkspaceSize) =>
           Effect.gen(function* () {
             const project = yield* info;
             const id = ThreadId.make(newId("thr"));
@@ -1112,7 +1120,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             yield* kv.put(ThreadSummary, `thread:${id}`, summary);
 
             const result = yield* thread
-              .probe(canary, listedHost, unlistedHost)
+              .probe(canary, listedHost, unlistedHost, size)
               .pipe(Effect.ensuring(thread.resolve().pipe(Effect.ignore)));
 
             return { threadId: id, ...result };

@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { PullRequestCheck } from "@farstep/contract/Api";
+import type { PullRequestCheck, WorkspaceSize } from "@farstep/contract/Api";
 import {
   Controls,
   type ControlsPatch,
@@ -522,6 +522,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        */
       let prepared: { readonly armed: string; readonly config: string } | null = null;
 
+      /** The size the speed probe asked for; a thread's own workspace has the default size. */
+      let probeSize: WorkspaceSize | undefined;
+
       /** The parts of the last workspace start, for the speed probe. */
       let lastStart: (Box.StartTimes & { readonly prepareMs: number }) | null = null;
 
@@ -886,18 +889,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           prepared = null;
 
-          const { started, times } = yield* Box.startTimed(box, {
-            egress: yield* egress(current.summary.projectId, current.summary.id, provider),
-            mcp: yield* loopback(
-              InterceptProps.cases.Mcp.make({
-                projectId: current.summary.projectId,
-                threadId: current.summary.id,
-              }),
-            ),
-            context: yield* loopback(
-              InterceptProps.cases.Context.make({ projectId: current.summary.projectId }),
-            ),
-          });
+          const { started, times } = yield* Box.startTimed(
+            box,
+            {
+              egress: yield* egress(current.summary.projectId, current.summary.id, provider),
+              mcp: yield* loopback(
+                InterceptProps.cases.Mcp.make({
+                  projectId: current.summary.projectId,
+                  threadId: current.summary.id,
+                }),
+              ),
+              context: yield* loopback(
+                InterceptProps.cases.Context.make({ projectId: current.summary.projectId }),
+              ),
+            },
+            probeSize,
+          );
 
           const preparing = Date.now();
 
@@ -2482,9 +2489,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** See ProbeContainer in the contract. Runs no agent and needs no credential. */
-        probe: (canary: string, listedHost: string, unlistedHost: string) =>
+        probe: (canary: string, listedHost: string, unlistedHost: string, size?: WorkspaceSize) =>
           Effect.gen(function* () {
             const startedAt = Date.now();
+
+            probeSize = size;
 
             yield* ensureContainer("openrouter-key");
 

@@ -283,12 +283,25 @@ const SetAutoFix = Rpc.make("SetAutoFix", {
   error: ApiError,
 });
 
+/** The sizes a workspace can have; the probe can start one of each to compare them. */
+export const WorkspaceSize = Schema.Literals([
+  "basic",
+  "standard-1",
+  "standard-2",
+  "standard-3",
+  "standard-4",
+]);
+
+export type WorkspaceSize = typeof WorkspaceSize.Type;
+
 const ProbeContainer = Rpc.make("ProbeContainer", {
   payload: {
     projectId: ProjectId,
     canary: Schema.String,
     listedHost: Schema.String,
     unlistedHost: Schema.String,
+    /** Start the probe's workspace at this size, not the deployment's own. */
+    size: Schema.optional(WorkspaceSize),
   },
   success: ProbeResult,
   error: ApiError,

@@ -8063,6 +8063,27 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "size",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "basic",
+                  "standard-1",
+                  "standard-2",
+                  "standard-3",
+                  "standard-4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -8359,6 +8380,23 @@
           },
           "unlistedHost": {
             "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "basic",
+                  "standard-1",
+                  "standard-2",
+                  "standard-3",
+                  "standard-4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

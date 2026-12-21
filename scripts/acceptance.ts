@@ -509,6 +509,41 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "speed": {
+      // Where a workspace start spends its time, per size. Each run is a new thread, so
+      // each start is a cold one; the first size runs twice to show a second start.
+      const sizes = ["standard-2", "standard-2", "basic", "standard-1", "standard-4"] as const;
+
+      for (const size of sizes) {
+        const project = yield* newProject(`acceptance-speed-${Date.now()}`);
+
+        const result = yield* client
+          .ProbeContainer({
+            projectId: project.id,
+            canary: `canary_${crypto.randomUUID().replaceAll("-", "")}`,
+            listedHost: PROBE_LISTED_HOST,
+            unlistedHost: PROBE_UNLISTED_HOST,
+            size,
+          })
+          .pipe(Effect.catch((error) => Effect.succeed({ error: String(error) })));
+
+        console.log(
+          JSON.stringify({
+            size,
+            ...("error" in result
+              ? result
+              : {
+                  coldStartMs: result.coldStartMs,
+                  restartMs: result.restartMs,
+                  speed: result.speed,
+                }),
+          }),
+        );
+      }
+
+      return;
+    }
+
     case "signin": {
       // Four sign-ins on one credential, as a person retrying would do them:
       // A (browser) is left waiting for its code; B pastes a token and must be stored, not

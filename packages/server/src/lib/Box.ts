@@ -1,4 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
+import type { WorkspaceSize } from "@farstep/contract/Api";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -48,7 +49,7 @@ export const armEgress = (box: ContainerClient, egress: Cloudflare.Fetcher) =>
  * of a minute to start on it. CPU is billed for what is used, so the larger size costs
  * more for its memory and disk only.
  */
-export const INSTANCE = "standard-2";
+export const INSTANCE: WorkspaceSize = "standard-2";
 
 /**
  * How long a workspace stays up after its Durable Object went quiet. With no timeout the
@@ -95,7 +96,11 @@ export const start = (box: ContainerClient, intercepts: Intercepts) =>
   Effect.map(startTimed(box, intercepts), ({ started }) => started);
 
 /** `start`, with the time each part took. */
-export const startTimed = (box: ContainerClient, intercepts: Intercepts) =>
+export const startTimed = (
+  box: ContainerClient,
+  intercepts: Intercepts,
+  size: WorkspaceSize = INSTANCE,
+) =>
   Effect.gen(function* () {
     const t0 = Date.now();
 
@@ -110,7 +115,7 @@ export const startTimed = (box: ContainerClient, intercepts: Intercepts) =>
     const started = !(yield* box.running);
     const t1 = Date.now();
 
-    if (started) yield* box.start({ enableInternet: false, instance: INSTANCE });
+    if (started) yield* box.start({ enableInternet: false, instance: size });
 
     // Set on every call: a restarted Durable Object starts without a timeout.
     yield* box
