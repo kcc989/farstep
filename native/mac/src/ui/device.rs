@@ -5,7 +5,8 @@ use rune::{El, col, row, text_input};
 
 use super::parts::{button, elevate, label, page_head, segmented, setting_head, settings_page};
 use crate::app::{
-    Appearance, State, accept_connect, save_access, save_server, save_token, sign_in_with_browser, sign_out,
+    Appearance, State, accept_connect, flip_suggests, save_access, save_server, save_token, sign_in_with_browser,
+    sign_out,
 };
 use crate::config;
 use crate::generated::tokens::{self, Palette};
@@ -25,6 +26,19 @@ pub fn view(s: &State, p: &Palette) -> El {
         .gap(12.0)
         .child(row().w_full().child(setting_head(p, "Appearance", "System follows the device setting.")))
         .child(row().child(segmented(p, &choices, s.appearance, |s, choice| s.appearance = choice)));
+
+    let suggests = row()
+        .w_full()
+        .items_center()
+        .child(
+            setting_head(
+                p,
+                "Suggest the next message",
+                "After an answer, the message box shows what you could say next. Tab uses it.",
+            )
+            .grow(1.0),
+        )
+        .child(super::controls::switch(p, s.suggests).key("suggests").on_press(flip_suggests));
 
     let push = col()
         .w_full()
@@ -213,7 +227,7 @@ pub fn view(s: &State, p: &Palette) -> El {
             .child(button(p, "Connect", true, 36.0).key("connect-accept").on_press(accept_connect)),
         );
     }
-    items.extend([appearance, push, owner, server, access]);
+    items.extend([appearance, suggests, push, owner, server, access]);
     if let Some(notice) = &s.device_notice {
         items.push(label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
     }

@@ -243,6 +243,8 @@ fn foot(s: &State, p: &Palette) -> El {
 
 /// `.composer` over `.composer-foot`. Return sends; Shift+Return starts a new line.
 pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
+    let suggestion = crate::layer::suggested(s);
+    let placeholder = suggestion.unwrap_or(placeholder);
     let input = text_input(&s.draft, sans(15.0, 22.5, 400.0))
         .key("composer")
         .label(placeholder)
@@ -255,6 +257,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
         .placeholder(placeholder, p.ink3.c())
         .color(p.ink.c())
         .on_edit(|s: &mut State| &mut s.draft)
+        .on_key_preview(crate::keys::in_empty_box)
         .on_submit(|s: &mut State, _| send(s));
     let empty = s.draft.text.trim().is_empty() && s.staged.is_empty();
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
@@ -264,7 +267,20 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     } else {
         send_button(p, !empty).key("send").on_press(|s: &mut State| send(s))
     };
-    let line = row().w_full().min_h(32.0).gap(6.0).items_end().child(plus(s, p)).child(input).child(act);
+    let tab = suggestion.map(|_| {
+        el().h(24.0)
+            .px(7.0)
+            .mb(4.0)
+            .center()
+            .radius(6.0)
+            .fill(p.sunken.c())
+            .child(label("Tab", sans(11.5, 14.0, 500.0), p.ink3.c()))
+            .key("suggested")
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                crate::layer::take_suggestion(s, tx);
+            })
+    });
+    let line = row().w_full().min_h(32.0).gap(6.0).items_end().child(plus(s, p)).child(input).children(tab).child(act);
     let card = elevate(
         col()
             .w_full()

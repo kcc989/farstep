@@ -120,7 +120,7 @@ pub fn favicon_hosts(s: &State) -> Vec<String> {
         .collect()
 }
 
-fn state_label(state: ThreadState) -> &'static str {
+pub fn state_label(state: ThreadState) -> &'static str {
     match state {
         ThreadState::WaitingOnYou => "Waiting on you",
         ThreadState::ReadyForReview => "Ready for review",
@@ -275,7 +275,7 @@ fn edit_box(p: &Palette, text: &rune::TextEdit) -> El {
         .max_h(320.0)
         .px(4.0)
         .color(p.ink.c())
-        .on_edit(|s: &mut State| &mut s.editing.get_or_insert_with(Default::default).1)
+        .on_edit(State::edit_text)
         .on_submit(|s: &mut State, _| submit_edit(s));
     let note = "Removes the messages after this one. Files and branches do not change.";
     let foot = row()
@@ -599,7 +599,7 @@ fn approval_card(
                     .radius(10.0)
                     .fill(p.sunken.c())
                     .border(1.0, p.line.c())
-                    .on_edit(|s: &mut State| &mut s.denying.get_or_insert_with(Default::default).1)
+                    .on_edit(State::deny_text)
                     .on_submit(|s: &mut State, _| submit_deny(s)),
             )
             .child(button(p, "Cancel", false, 36.0).key("deny-cancel").on_press(|s: &mut State| s.denying = None))
@@ -639,6 +639,21 @@ fn approval_card(
 pub fn start_deny(s: &mut State, tx: &mut Tx, approval_id: &str) {
     s.denying = Some((approval_id.to_owned(), rune::TextEdit::default()));
     tx.focus("deny-reason", false);
+}
+
+/// Edits the last owner message in its place; false when there is none.
+pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
+    // The project chat has no edit in place.
+    if !matches!(s.route, Route::Thread(..)) && crate::app::conversation_on_show(s).is_none() {
+        return false;
+    }
+    let last = s.data.entries.iter().rev().find_map(|entry| match entry {
+        Entry::User { id, text, .. } => Some((id.clone(), rune::TextEdit::new(text.clone()))),
+        _ => None,
+    });
+    s.editing = last;
+    tx.focus("turn-edit", false);
+    s.editing.is_some()
 }
 
 /// The tool name of a question that asks to leave plan mode (`PLAN_KEY`).

@@ -17,6 +17,7 @@ mod files;
 mod generated;
 mod integrations;
 mod keys;
+mod layer;
 mod memory;
 mod reveal;
 mod rpc;
