@@ -470,6 +470,7 @@ pub enum ThreadEvent {
         #[serde(rename = "entryId")]
         entry_id: String,
         text: String,
+        offset: Num,
     },
     #[serde(rename = "Summary")]
     Summary { thread: ThreadSummary },

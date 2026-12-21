@@ -1336,7 +1336,7 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
                 data.entries.push(entry);
             }
         }
-        ThreadEvent::Delta { entry_id, text } => append_delta(&mut data.entries, &entry_id, &text),
+        ThreadEvent::Delta { entry_id, text, .. } => append_delta(&mut data.entries, &entry_id, &text),
         // A rewind drops its entry and every later one.
         ThreadEvent::Rewound { from } => {
             if let Some(index) = data.entries.iter().position(|known| entry_id(known) == from) {

@@ -146,6 +146,17 @@ const Line = Schema.Struct({
   modelUsage: Schema.optional(
     Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.optional(Schema.Number) })),
   ),
+  /** Claude Code `--include-partial-messages`: one raw model stream event. */
+  event: Schema.optional(
+    Schema.Struct({
+      delta: Schema.optional(
+        Schema.Struct({
+          type: Schema.optional(Schema.String),
+          text: Schema.optional(Schema.String),
+        }),
+      ),
+    }),
+  ),
   // Gemini-lineage fields
   role: Schema.optional(Schema.String),
   content: Schema.optional(Schema.Json),
@@ -189,6 +200,9 @@ const stringOf = (value: Schema.Json | undefined): string =>
 
 const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
 
+/** How a Claude Code partial-message line starts. */
+const PARTIAL = '{"type":"stream_event"';
+
 /** Map one CLI output line to agent events. Unknown lines are dropped. */
 export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
   Option.match(decodeLine(raw), {
@@ -198,6 +212,18 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
 
       if (line.session_id !== undefined && (line.type === "system" || line.type === "init")) {
         events.push(AgentEvent.cases.Session.make({ sessionId: line.session_id }));
+      }
+
+      // Text as the model writes it. A subagent's text is not part of the answer.
+      if (line.type === "stream_event") {
+        const delta = line.event?.delta;
+
+        return delta?.type === "text_delta" &&
+          delta.text !== undefined &&
+          delta.text !== "" &&
+          (line.parent_tool_use_id ?? null) === null
+          ? [AgentEvent.cases.TextDelta.make({ text: delta.text })]
+          : [];
       }
 
       const blocks = Array.isArray(line.message?.content) ? line.message.content : [];
@@ -358,6 +384,7 @@ const claude: CliSpec = {
     "--output-format",
     "stream-json",
     "--verbose",
+    "--include-partial-messages",
     "--model",
     model,
     ...claudeEffort(controls),
@@ -536,7 +563,9 @@ const cliAdapter =
 
                 line += 1;
 
-                return host.saveOffset(id, line);
+                // Partial text comes many lines a second, and a reader that starts again
+                // loses nothing by reading those lines twice.
+                return raw.text.startsWith(PARTIAL) ? Effect.void : host.saveOffset(id, line);
               }),
               Stream.mapEffect((raw) => {
                 const events = eventsOfLine(raw.text);

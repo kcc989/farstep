@@ -2748,12 +2748,28 @@
                 },
                 "text": {
                   "type": "string"
+                },
+                "offset": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
                 }
               },
               "required": [
                 "_tag",
                 "entryId",
-                "text"
+                "text",
+                "offset"
               ],
               "additionalProperties": false
             },
@@ -4192,12 +4208,28 @@
                     },
                     "text": {
                       "type": "string"
+                    },
+                    "offset": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "_tag",
                     "entryId",
-                    "text"
+                    "text",
+                    "offset"
                   ],
                   "additionalProperties": false
                 },
@@ -5633,12 +5665,28 @@
                   },
                   "text": {
                     "type": "string"
+                  },
+                  "offset": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
                   }
                 },
                 "required": [
                   "_tag",
                   "entryId",
-                  "text"
+                  "text",
+                  "offset"
                 ],
                 "additionalProperties": false
               },

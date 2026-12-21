@@ -91,6 +91,7 @@ import {
 } from "./lib/Props.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as Routing from "./lib/Routing.ts";
+import * as Draft from "./lib/Draft.ts";
 import * as Runs from "./lib/Runs.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -532,6 +533,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const runtime = yield* Effect.context<RuntimeContext>();
 
       let live: { readonly key: string; readonly session: AgentSession } | null = null;
+      // The answer the model is writing now. In memory only: a restart loses the partial
+      // text, and the finished entry still arrives.
+      let writing: Draft.Draft | null = null;
 
       /**
        * What this object last set up in the running container: the egress it armed and
@@ -673,6 +677,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // SAFETY: a draft plus id and time is exactly one Entry case.
           const entry = { ...draft, id: String(seq), at: Date.now() } as Entry;
 
+          writing = null;
           yield* kv.put(Entry, entryKey(seq), entry);
           yield* saveMeta({ ...current, seq });
           yield* noteWebHosts(entry);
@@ -1297,11 +1302,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           TextDelta: () => Effect.void,
           Usage: (value) => recordUsage(value),
           Text: (value) => {
-            const text = Artifacts.withoutArtifactBlocks(
-              SystemOne.withoutMessageBlocks(
-                SystemOne.withoutRouteBlock(SystemOne.withoutReportBlock(value.text)),
-              ),
-            );
+            const text = Draft.shown(value.text);
+
+            writing = null;
 
             return Effect.andThen(
               text === ""
@@ -1364,9 +1367,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ),
         }).pipe(Effect.asVoid);
 
+      /** Show partial text to the watchers. Nothing is stored. */
+      const recordDelta = (text: string) =>
+        Effect.gen(function* () {
+          const before = writing ?? { entryId: String((yield* meta).seq + 1), raw: "", sent: "" };
+          const [next, send] = Draft.grow(before, text);
+
+          writing = next;
+
+          if (send === "") return;
+
+          yield* PubSub.publish(
+            events,
+            ThreadEvent.cases.Delta.make({
+              entryId: next.entryId,
+              text: send,
+              offset: next.sent.length - send.length,
+            }),
+          );
+        });
+
       const record = (event: AgentEvent) =>
         AgentEvent.guards.TextDelta(event)
-          ? Effect.void
+          ? recordDelta(event.text)
           : Effect.andThen(
               changeRun((draft) => Runs.note(draft, event)),
               recordEvent(event),
@@ -2494,6 +2517,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ? []
                   : [ThreadEvent.cases.Rewound.make({ from: String(current.rewoundFrom) })]),
                 ...replay.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
+                ...(writing === null || writing.sent === ""
+                  ? []
+                  : [
+                      ThreadEvent.cases.Delta.make({
+                        entryId: writing.entryId,
+                        text: writing.sent,
+                        offset: 0,
+                      }),
+                    ]),
               ];
 
               const tail = Stream.fromSubscription(subscription).pipe(
