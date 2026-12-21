@@ -1,3 +1,4 @@
+import { fallbackChatTitle } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import type { Html } from "effect/ui/html";
 import { StagedFile } from "../client/Attachments.ts";
@@ -13,12 +14,8 @@ export const PendingMessage = Schema.Struct({
 
 export type PendingMessage = typeof PendingMessage.Type;
 
-/** A conversation's title: its first line, cut to fit the sidebar. */
-export const chatTitle = (text: string) => {
-  const line = text.trim().split("\n")[0]?.trim() ?? "";
-
-  return line.length > 48 ? `${line.slice(0, 45)}...` : line || "New chat";
-};
+/** A conversation's title until the server writes a better one. */
+export const chatTitle = fallbackChatTitle;
 
 /** The pending message as a transcript block, the same markup as a sent one. */
 export const pendingBlock = <M>(h: Html.H<M>, pending: PendingMessage) =>

@@ -794,6 +794,49 @@ export const sample = (
     catch: (cause) => new AdapterError({ message: `sampling: ${String(cause)}`, retryable: false }),
   });
 
+/**
+ * One short completion on an owner credential with no thread, such as a chat
+ * title. No tools and no reasoning.
+ */
+export const completeOnce = (
+  provider: "openrouter-key" | "codex-subscription",
+  modelId: string,
+  grant: PiHost["grant"],
+  prompt: { readonly system: string; readonly user: string; readonly maxTokens: number },
+) =>
+  Effect.gen(function* () {
+    const runtime = yield* Effect.context<RuntimeContext>();
+
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const models = modelsFor(provider, {
+          grant,
+          runPromise: (effect) => Effect.runPromiseWith(runtime)(effect),
+        });
+
+        const model = models.getModel(piProviderId[provider], modelId);
+
+        if (model === undefined) throw new Error(`unknown model ${modelId}`);
+
+        const answer = await models.completeSimple(
+          model,
+          {
+            systemPrompt: prompt.system,
+            messages: [{ role: "user", content: prompt.user, timestamp: Date.now() }],
+          },
+          { maxTokens: prompt.maxTokens },
+        );
+
+        return answer.content
+          .map((part) => (part.type === "text" ? part.text : ""))
+          .join("")
+          .trim();
+      },
+      catch: (cause) =>
+        new AdapterError({ message: `completion: ${String(cause)}`, retryable: false }),
+    });
+  });
+
 const quoteSh = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /** Mode A: the loop, transcript and queue live in the Thread DO, in Pi Durable. */

@@ -28,6 +28,7 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import {
+  fallbackChatTitle,
   PINNED_TEXT_LIMIT,
   isTextFile,
   normalizeFilePath,
@@ -75,6 +76,9 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as Linear from "./lib/Linear.ts";
+import * as ChatTitle from "./lib/ChatTitle.ts";
+import { AdapterError } from "./adapter/Adapter.ts";
+import { completeOnce } from "./adapter/Pi.ts";
 import {
   GITHUB_PLACEHOLDER,
   GITHUB_SYSTEM_HEADER,
@@ -1641,6 +1645,75 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return { general, project, chat: yield* stub.controls() };
       });
 
+    /**
+     * After a chat's first message, a small model on the owner's own Mode A
+     * credential writes its title. The first line stays when no credential can,
+     * when the call fails, or when the owner renamed the chat meanwhile.
+     */
+    const writeChatTitle = (projectId: ProjectId, text: string) =>
+      Effect.gen(function* () {
+        const stub = projects.getByName(projectId);
+        const project = yield* stub.get();
+
+        // Only a chat still named by its first line: the first message, not renamed.
+        if (
+          project.kind !== "conversation" ||
+          text.trim() === "" ||
+          project.name !== fallbackChatTitle(text)
+        )
+          return;
+
+        const ids = yield* owner().credentialIds();
+
+        const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
+          concurrency: 8,
+        });
+
+        const credential = ChatTitle.pickTitleCredential(
+          project.model?.credentialId ?? null,
+          infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info])),
+        );
+
+        if (credential === null) return;
+
+        const provider = credential.provider;
+        const model = ChatTitle.TITLE_MODELS[provider];
+
+        if (
+          model === undefined ||
+          (provider !== "codex-subscription" && provider !== "openrouter-key")
+        )
+          return;
+
+        const grant = credentials
+          .getByName(credential.id)
+          .access()
+          .pipe(
+            Effect.mapError(
+              () =>
+                new AdapterError({ message: "The credential is not available.", retryable: false }),
+            ),
+          );
+
+        const raw = yield* completeOnce(provider, model, grant, {
+          system: ChatTitle.TITLE_SYSTEM,
+          user: ChatTitle.titlePrompt(text),
+          maxTokens: 64,
+        });
+
+        const title = ChatTitle.cleanTitle(raw);
+
+        if (title === null) return;
+
+        const latest = yield* stub.get();
+
+        if (latest.name !== project.name) return;
+
+        const renamed = yield* stub.update({ name: title });
+
+        yield* owner().renameProject(renamed.id, renamed.name);
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title not written", cause)));
+
     const handlers = ApiGroup.toLayer({
       ListProjects: () =>
         Effect.gen(function* () {
@@ -1737,6 +1810,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
 
           yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
+
+          // The reply does not wait for the title.
+          if (summary.kind === "orchestrator")
+            yield* exec.waitUntil(writeChatTitle(summary.projectId, payload.text));
         }).pipe(asApiError),
 
       StopThread: (payload) =>
