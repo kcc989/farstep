@@ -59,6 +59,24 @@ const failed = (what: string) => (cause: unknown) =>
 
 const isNotFound = (cause: { readonly code?: string | undefined }) => cause.code === "NOT_FOUND";
 
+/**
+ * A scope's index for the prompt, with the fewest calls: no repository is made and none is
+ * filled. `ready` is false while the repository or its index does not exist yet; `open`
+ * makes them, and the index of such a scope is empty.
+ */
+export const readIndex = (client: Client, projectId: string | null) =>
+  client.get(repoName(projectId)).pipe(
+    Effect.flatMap((repo) =>
+      repo.readFile({ ref: BRANCH, path: MEMORY_INDEX }).pipe(
+        Effect.flatMap(textOf),
+        Effect.catch(() => Effect.succeed(null)),
+      ),
+    ),
+    Effect.map((index) => ({ index, ready: index !== null })),
+    Effect.catchIf(isNotFound, () => Effect.succeed({ index: null, ready: false })),
+    Effect.mapError(failed(`index ${repoName(projectId)}`)),
+  );
+
 /** One scope's repository. `seed` fills a new repository (older memory, or a fresh index). */
 export const open = <R>(
   client: Client,
