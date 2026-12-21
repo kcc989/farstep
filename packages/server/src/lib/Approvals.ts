@@ -208,7 +208,7 @@ export const make = (deps: Deps) => {
       return asked;
     }).pipe(Effect.orDie);
 
-  const answer = (approvalId: string, decision: Decision) =>
+  const answer = (approvalId: string, decision: Decision, reason = "") =>
     Effect.gen(function* () {
       const stored = yield* deps.kv.get(PendingApproval, key(approvalId));
 
@@ -231,7 +231,7 @@ export const make = (deps: Deps) => {
 
       const text =
         decision === "deny"
-          ? `The owner denied the ${pending.tool} call. Do not call it again with that input; go on another way, or ask the owner.`
+          ? `The owner denied the ${pending.tool} call. Do not call it again with that input; ${reason.trim() === "" ? "go on another way, or ask the owner." : `the owner says: ${reason.trim()}`}`
           : `The owner approved the ${pending.tool} call${decision === "always" ? ", and every later call of it in this chat" : ""}. Run it again now with the same input and go on with the task.`;
 
       yield* deps.enqueue(

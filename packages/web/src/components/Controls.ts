@@ -14,10 +14,11 @@ import {
 import type { ProjectCustomization } from "@farstep/contract/Customization";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { McpConnection } from "@farstep/contract/Project";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema, type View } from "effect/ui";
+import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   AnswerApproval,
@@ -606,6 +607,10 @@ export const ProjectControlsPage = Html.component({
 
 const ApprovalMessage = UiSchema.TaggedEnum({
   Answered: { decision: Schema.Literals(["once", "always", "deny"]) },
+  /** Deny asks for a reason first; an empty one is fine. */
+  ClickedDeny: {},
+  ChangedReason: { text: Schema.String },
+  CancelledDeny: {},
   Sent: { ok: Schema.Boolean },
 });
 
@@ -626,6 +631,56 @@ const inputPreview = (input: string) =>
       }),
   });
 
+const answerOf = (key: string) => {
+  switch (key) {
+    case "1":
+      return ApprovalMessage.Answered({ decision: "once" });
+    case "2":
+      return ApprovalMessage.Answered({ decision: "always" });
+    case "3":
+      return ApprovalMessage.ClickedDeny();
+    default:
+      return undefined;
+  }
+};
+
+/** One answer, with the number key that picks it. */
+const choice = (
+  h: Html.H<typeof ApprovalMessage.Type>,
+  label: string,
+  number: number,
+  look: string | null,
+  answer: typeof ApprovalMessage.Type,
+) =>
+  h.button
+    .key(label)
+    .class("button", look)
+    .attr("type", "button")
+    .on("click", answer)
+    .children(label, h.kbd.class("button-key").children(String(number)));
+
+/** A question that comes in takes the focus, so 1, 2 and 3 answer it. Not from half a message. */
+const FocusQuestion = Mount.make("FocusQuestion", {}, (card: HTMLDivElement) =>
+  // On a chat that opens, the message box takes the focus first.
+  Effect.map(Effect.sleep(50), () => {
+    const at = globalThis.document.activeElement;
+    const typing = at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement;
+
+    if (!typing || (at.matches(".composer-input") && at.value.trim() === ""))
+      card.focus({ preventScroll: true });
+
+    return Component.noop;
+  }),
+);
+
+const FocusField = Mount.make("FocusField", {}, (field: HTMLInputElement) =>
+  Effect.sync(() => {
+    field.focus();
+
+    return Component.noop;
+  }),
+);
+
 /** An agent asked to run a tool: allow it once, for the chat, or deny it. */
 export const ApprovalCard = Html.component({
   name: "ApprovalCard",
@@ -639,18 +694,24 @@ export const ApprovalCard = Html.component({
   model: Schema.Struct({
     sent: Schema.NullOr(Schema.Literals(["once", "always", "deny"])),
     error: Schema.NullOr(Schema.String),
+    /** What to tell the agent, while the owner denies the call. */
+    reason: Schema.NullOr(Schema.String),
   }),
   message: ApprovalMessage,
 })
   .make({
-    init: () => ({ sent: null, error: null }),
+    init: () => ({ sent: null, error: null, reason: null }),
     update: {
+      ClickedDeny: ($) => $.evolve({ reason: "" }),
+      ChangedReason: ($, { text }) => $.evolve({ reason: text }),
+      CancelledDeny: ($) => $.evolve({ reason: null }),
       Answered: ($, { decision }) =>
         $.evolve({ sent: decision, error: null }).run(
           AnswerApproval.make({
             threadId: ThreadId.make($.props.threadId),
             approvalId: $.props.approvalId,
             decision,
+            reason: $.model.reason ?? undefined,
           }).pipe(
             Command.match({
               onSuccess: () => ApprovalMessage.Sent({ ok: true }),
@@ -668,7 +729,19 @@ export const ApprovalCard = Html.component({
       const label =
         Object.entries(TOOL_KEYS).find(([key]) => key === props.tool)?.[1] ?? props.tool;
 
-      return h.div.class("mcp-input approval", done !== null && "closed").children(
+      const card = h.div.class("mcp-input approval", done !== null && "closed");
+
+      const asking =
+        done !== null
+          ? card
+          : card
+              .attr("tabindex", "-1")
+              .onMount(FocusQuestion())
+              .on("keydown", ({ key }) => (model.reason === null ? answerOf(key) : undefined), {
+                preventDefault: true,
+              });
+
+      return asking.children(
         h.div
           .class("mcp-input-head")
           .children(
@@ -684,21 +757,53 @@ export const ApprovalCard = Html.component({
               model.error === null
                 ? null
                 : h.span.class("save-notice bad").attr("role", "alert").children(model.error),
-              h.button
-                .class("button button-quiet")
-                .attr("type", "button")
-                .on("click", ApprovalMessage.Answered({ decision: "deny" }))
-                .children("Deny"),
-              h.button
-                .class("button")
-                .attr("type", "button")
-                .on("click", ApprovalMessage.Answered({ decision: "always" }))
-                .children("Allow in this chat"),
-              h.button
-                .class("button button-primary")
-                .attr("type", "button")
-                .on("click", ApprovalMessage.Answered({ decision: "once" }))
-                .children("Allow once"),
+              ...(model.reason === null
+                ? [
+                    choice(h, "Deny", 3, "button-quiet", ApprovalMessage.ClickedDeny()),
+                    choice(
+                      h,
+                      "Allow in this chat",
+                      2,
+                      null,
+                      ApprovalMessage.Answered({ decision: "always" }),
+                    ),
+                    choice(
+                      h,
+                      "Allow once",
+                      1,
+                      "button-primary",
+                      ApprovalMessage.Answered({ decision: "once" }),
+                    ),
+                  ]
+                : [
+                    h.input
+                      .key("reason")
+                      .class("input approval-reason")
+                      .onMount(FocusField())
+                      .attr("placeholder", "What to do instead (optional)")
+                      .attr("aria-label", "What to do instead (optional)")
+                      .value(model.reason)
+                      .on("input", ({ value }) => ApprovalMessage.ChangedReason({ text: value }))
+                      .on(
+                        "keydown",
+                        ({ key, composing }) => {
+                          if (composing) return undefined;
+
+                          if (key === "Escape") return ApprovalMessage.CancelledDeny();
+
+                          return key === "Enter"
+                            ? ApprovalMessage.Answered({ decision: "deny" })
+                            : undefined;
+                        },
+                        { preventDefault: true },
+                      ),
+                    h.button
+                      .key("deny")
+                      .class("button button-primary")
+                      .attr("type", "button")
+                      .on("click", ApprovalMessage.Answered({ decision: "deny" }))
+                      .children("Deny"),
+                  ]),
             ),
       );
     },

@@ -499,6 +499,8 @@ const AnswerApproval = Rpc.make("AnswerApproval", {
     threadId: ThreadId,
     approvalId: Schema.String,
     decision: Schema.Literals(["once", "always", "deny"]),
+    /** With "deny": what the agent must do in place of the call. */
+    reason: Schema.optional(Schema.String),
   },
   success: Schema.Void,
   error: ApiError,

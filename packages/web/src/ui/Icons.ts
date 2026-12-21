@@ -39,6 +39,7 @@ export const iconPaths = {
   panel: ["M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z", "M9 4v16"],
   more: [],
   plus: ["M12 5v14M5 12h14"],
+  arrowDown: ["M12 5v14M5 12l7 7 7-7"],
   arrowUp: ["M12 19V5M5 12l7-7 7 7"],
   mic: ["M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z", "M5 11a7 7 0 0 0 14 0", "M12 18v3"],
   arrowRight: ["M5 12h11M12 6l6 6-6 6"],

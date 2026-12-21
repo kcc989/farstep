@@ -27,7 +27,7 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { stagedFiles } from "./Attachments.ts";
-import { FocusOnOpen, PlusMenu } from "./Composer.ts";
+import { ComposerFocus, PlusMenu } from "./Composer.ts";
 import { holdChat, newProjectId, takeChat } from "../client/PendingChat.ts";
 import {
   doneSteps,
@@ -279,7 +279,7 @@ export const NewChatPage = Html.component({
                   h.textarea
                     .class("composer-input")
                     .attr("rows", "1")
-                    .onMount(FocusOnOpen())
+                    .onMount(ComposerFocus())
                     .attr("placeholder", "How can I help you today?")
                     .attr("aria-label", "Message")
                     .value(model.draft)

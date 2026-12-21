@@ -1,10 +1,8 @@
 import { ThreadId } from "@farstep/contract/Ids";
-import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Html, type HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
 import { NotificationFeed } from "./client/Feeds.ts";
 import { SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts";
 import {
@@ -43,7 +41,8 @@ import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { SchedulesPage } from "./components/Schedules.ts";
 import { NotificationsPage } from "./components/Notifications.ts";
 import { SearchPalette } from "./components/Search.ts";
-import { Shortcuts } from "./client/Shortcuts.ts";
+import { Press, Pressed } from "./client/Shortcuts.ts";
+import { KeysSheet } from "./components/Keys.ts";
 import { Sidebar } from "./components/Sidebar.ts";
 import { SharedPage } from "./components/Shared.ts";
 import { ThreadPage } from "./components/ThreadPage.ts";
@@ -70,6 +69,8 @@ const AppMessage = UiSchema.TaggedEnum({
   ToggledCollapsed: {},
   OpenedSearch: {},
   ClosedSearch: {},
+  ToggledKeys: {},
+  PressedKey: { what: Pressed },
   ChangedToken: { value: Schema.String },
   SubmittedToken: {},
   CheckedToken: { ok: Schema.Boolean },
@@ -88,6 +89,12 @@ const loadSignIn = LoadSignIn.make().pipe(
 
 const providerLabel: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
+/** A key that presses a control of the page, also while the person types. */
+const pressed = (
+  what: typeof Pressed.Type,
+  key: Omit<HtmlKeyboard.Shortcut<never>, "message" | "whileTyping">,
+) => ({ ...key, whileTyping: true, message: AppMessage.PressedKey({ what }) });
+
 /** A shared link is for visitors: it never checks, claims or asks for the owner token. */
 const isShared = (route: AppRoute) => AppRoute.guards.Shared(route);
 
@@ -101,6 +108,8 @@ export const App = Html.component({
     drawer: Schema.Boolean,
     collapsed: Schema.Boolean,
     search: Schema.Boolean,
+    /** The list of keyboard shortcuts is open. */
+    keys: Schema.Boolean,
     token: Schema.String,
     tokenError: Schema.NullOr(Schema.String),
     server: Schema.String,
@@ -127,6 +136,7 @@ export const App = Html.component({
         drawer: false,
         collapsed: false,
         search: false,
+        keys: false,
         token: "",
         tokenError: null,
         server: apiUrl(),
@@ -148,6 +158,8 @@ export const App = Html.component({
           : next;
       },
       OpenedSearch: ($) => $.evolve({ search: true, drawer: false }),
+      ToggledKeys: ($) => $.evolve({ keys: (open) => !open, search: false }),
+      PressedKey: ($, { what }) => $.run(Press.make({ what }).pipe(Command.asNoop)),
       ClosedSearch: ($) => $.evolve({ search: false }),
       ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
       CheckedSession: ($, { session, notice }) => {
@@ -225,15 +237,21 @@ export const App = Html.component({
     subscriptions: ({ model }) => [
       Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
       model.session === "ready" &&
-        Subscription.make(
-          "search-shortcut",
-          Stream.unwrap(
-            Effect.gen(function* () {
-              const shortcuts = yield* Shortcuts;
-
-              return shortcuts.search.pipe(Stream.as(AppMessage.OpenedSearch()));
-            }),
-          ),
+        HtmlSubscription.shortcuts(
+          [
+            { key: "k", mod: true, whileTyping: true, message: AppMessage.OpenedSearch() },
+            { key: "/", mod: true, whileTyping: true, message: AppMessage.ToggledKeys() },
+            pressed("model", { key: ".", mod: true, shift: false }),
+            pressed("mode", { key: ".", mod: true, shift: true }),
+            pressed("mode", { key: ">", mod: true }),
+            pressed("review", { key: "\\", mod: true }),
+            pressed("new", { key: "o", mod: true, shift: true }),
+            pressed("new", { key: "O", mod: true, shift: true }),
+            pressed("previous", { key: "ArrowUp", alt: true }),
+            pressed("next", { key: "ArrowDown", alt: true }),
+            { ...pressed("close", { key: "Escape" }), whileModal: true },
+          ],
+          { preventDefault: true },
         ),
     ],
     view: (h, model) => {
@@ -559,6 +577,13 @@ export const App = Html.component({
                 onEmit: { Closed: () => AppMessage.ClosedSearch() },
               })
             : null,
+          model.keys
+            ? KeysSheet(h, {
+                key: "keys",
+                props: {},
+                onEmit: { Closed: () => AppMessage.ToggledKeys() },
+              })
+            : null,
         );
     },
   })
@@ -571,6 +596,5 @@ export const App = Html.component({
       ProviderSignIn.layer,
       UseToken.layer,
       NotificationFeed.layer,
-      Shortcuts.layer,
     ]),
   );

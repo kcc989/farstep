@@ -8,6 +8,7 @@ import { Html } from "effect/ui/html";
 import { GetMe, ListPendingMemory, ListProjects, ListThreads } from "../client/Rpc.ts";
 import { AppRoute, Section } from "../routes.ts";
 import { seenAt } from "./Notifications.ts";
+import { MOD, NEW_KEYS } from "../client/Shortcuts.ts";
 import { icon, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
 
@@ -36,7 +37,8 @@ const navRow = (
     readonly label: string;
     readonly glyph: IconName;
     readonly active: boolean;
-    readonly hint?: string;
+    /** Starts a new chat or thread: the shortcut presses this row. */
+    readonly fresh?: boolean;
     readonly count?: number;
   },
 ) =>
@@ -44,11 +46,12 @@ const navRow = (
     .class("side-row", options.active && "selected")
     .attr("href", options.href)
     .attr("aria-current", options.active ? "page" : undefined)
+    .attr("data-new", options.fresh === true ? "" : undefined)
     .on("click", SidebarMessage.ClickedLink())
     .children(
       h.span.class("side-icon").children(icon(h, options.glyph)),
       h.span.class("side-label").children(options.label),
-      options.hint === undefined ? null : h.span.class("side-hint").children(options.hint),
+      options.fresh === true ? h.span.class("side-hint").children(NEW_KEYS) : null,
       options.count === undefined || options.count === 0
         ? null
         : h.span.class("side-count").children(h.span.class("dot-signal"), String(options.count)),
@@ -215,7 +218,7 @@ export const SidebarNoDeps = Html.component({
         .attr("aria-label", "Switch project")
         .on("click", SidebarMessage.ToggledMenu())
         .children(
-          h.span.class("brand-tile").attr("aria-hidden", "true").children("d"),
+          h.span.class("brand-tile").attr("aria-hidden", "true").children("F"),
           h.span.class("brand-name").children("Farstep"),
           h.span.class("brand-updown").children(icon(h, "updown", 14, 2)),
         ),
@@ -386,6 +389,7 @@ export const SidebarNoDeps = Html.component({
             label: "New chat",
             glyph: "pen",
             active: section === "home",
+            fresh: true,
           }),
           h.button
             .class("side-row")
@@ -393,7 +397,7 @@ export const SidebarNoDeps = Html.component({
             .children(
               h.span.class("side-icon").children(icon(h, "search")),
               h.span.class("side-label").children("Search"),
-              h.span.class("side-hint").children("⌘K"),
+              h.span.class("side-hint").children(`${MOD}K`),
             ),
           navRow(h, {
             href: AppRoute.Projects.href(),
@@ -455,7 +459,7 @@ export const SidebarNoDeps = Html.component({
           label: "New thread",
           glyph: "pen",
           active: false,
-          hint: "⌘N",
+          fresh: true,
         }),
         h.button
           .class("side-row")
@@ -463,7 +467,7 @@ export const SidebarNoDeps = Html.component({
           .children(
             h.span.class("side-icon").children(icon(h, "search")),
             h.span.class("side-label").children("Search"),
-            h.span.class("side-hint").children("⌘K"),
+            h.span.class("side-hint").children(`${MOD}K`),
           ),
         navRow(h, {
           href: AppRoute.Overview.href({ params: { projectId } }),
