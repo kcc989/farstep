@@ -38,6 +38,7 @@ import {
   type ProjectFile,
   repositoryHost,
 } from "@farstep/contract/Project";
+import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { scheduleProblem } from "@farstep/contract/Schedule";
 import {
   ATTACHMENTS_FOLDER,
@@ -2363,6 +2364,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListPullRequestChecks: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.checks())),
+
+          GetThreadDiff: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.diff())),
+
+          SendReview: (payload) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+
+              const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
+
+              if (comments.length === 0 && payload.note.trim() === "")
+                return yield* new Invalid({ message: "The review is empty." });
+
+              if (comments.some((comment) => comment.text.length > MAX_REVIEW_TEXT))
+                return yield* new Invalid({ message: "A comment is too long." });
+
+              // The branch and commit the owner looked at, when the code host still has them.
+              const { diff } = yield* stub.diff();
+
+              yield* projects
+                .getByName(summary.projectId)
+                .send(
+                  payload.threadId,
+                  reviewMessage(comments, payload.note, diff),
+                  payload.requestId,
+                  [],
+                );
+            }).pipe(asApiError),
 
           SetAutoFix: (payload) =>
             threadOf(payload.threadId).pipe(

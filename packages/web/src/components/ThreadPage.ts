@@ -49,6 +49,7 @@ import {
   workingLine,
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
+import { ReviewPanel } from "./Review.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type { ApiClient } from "../client/ApiClient.ts";
@@ -131,6 +132,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   SignedIn: {},
   OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
   ClosedArtifact: {},
+  OpenedReview: {},
+  ClosedReview: {},
   ToggledBrowser: {},
   ClosedBrowser: {},
   PickedRailTab: { tab: Schema.Literals(["threads", "context"]) },
@@ -1272,8 +1275,9 @@ const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline:
           h.button
             .class("button")
             .attr("type", "button")
-            .on("click", ThreadPageMessage.ClickedViewChange())
-            .children("View changes"),
+            .attr("title", "Read the diff and comment on lines")
+            .on("click", ThreadPageMessage.OpenedReview())
+            .children("Review changes"),
         ),
     );
 
@@ -1398,13 +1402,19 @@ const prCard = (
                 .on("click", ThreadPageMessage.ClickedLand())
                 .children("Merge")
             : null,
-          h.a
+          h.button
             .class("button")
-            .attr("href", summary.prUrl)
-            .attr("target", "_blank")
-            .attr("rel", "noreferrer")
-            .children("View on GitHub"),
+            .attr("type", "button")
+            .attr("title", "Read the diff and comment on lines")
+            .on("click", ThreadPageMessage.OpenedReview())
+            .children("Review changes"),
         ),
+      h.a
+        .class("pr-card-link")
+        .attr("href", summary.prUrl)
+        .attr("target", "_blank")
+        .attr("rel", "noreferrer")
+        .children("View on GitHub"),
     );
 };
 
@@ -1421,56 +1431,59 @@ const workerRail = (
       ? undefined
       : credentials.find((item) => item.id === summary.model?.credentialId);
 
-  return h.aside
-    .class("rail")
-    .children(
-      prCard(h, summary, project, checks, false),
-      h.section
-        .class("rail-section")
-        .children(
-          h.h2.class("rail-label").children("Thread"),
-          factRow(h, "Started by", project?.name ?? "Project chat"),
-          factRow(
-            h,
-            "Model",
-            summary.model === null ? "Project default" : modelName(summary.model.model),
-          ),
-          factRow(
-            h,
-            "Credential",
-            credential === undefined ? "Project default" : providerName[credential.provider],
-          ),
-          factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
-          factRow(
-            h,
-            "Container",
-            summary.state === "Working" ? "Running" : "Asleep, resumes on reply",
-          ),
-          factRow(
-            h,
-            "Report",
-            summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
-          ),
+  return h.aside.class("rail").children(
+    prCard(h, summary, project, checks, false),
+    // Before there is a pull request, the pushed branch can be reviewed.
+    summary.prUrl === null && summary.change === undefined && summary.branch !== null
+      ? h.button
+          .class("button rail-review")
+          .attr("type", "button")
+          .attr("title", "Read the diff and comment on lines")
+          .on("click", ThreadPageMessage.OpenedReview())
+          .children("Review changes")
+      : null,
+    h.section
+      .class("rail-section")
+      .children(
+        h.h2.class("rail-label").children("Thread"),
+        factRow(h, "Started by", project?.name ?? "Project chat"),
+        factRow(
+          h,
+          "Model",
+          summary.model === null ? "Project default" : modelName(summary.model.model),
         ),
-      h.section
-        .class("rail-section")
-        .children(
-          h.h2.class("rail-label").children("Spend"),
-          factRow(
-            h,
-            "Cost",
-            summary.spend === undefined ? "None yet" : money(summary.spend.costUsd),
-          ),
-          factRow(
-            h,
-            "Tokens",
-            summary.spend === undefined
-              ? "None yet"
-              : `${tokenCount(summary.spend.inputTokens)} in, ${tokenCount(summary.spend.outputTokens)} out`,
-          ),
-          contextRow(h, runsHref(summary), "Runs", `${summary.spend?.runs ?? 0}, view history`),
+        factRow(
+          h,
+          "Credential",
+          credential === undefined ? "Project default" : providerName[credential.provider],
         ),
-    );
+        factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
+        factRow(
+          h,
+          "Container",
+          summary.state === "Working" ? "Running" : "Asleep, resumes on reply",
+        ),
+        factRow(
+          h,
+          "Report",
+          summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
+        ),
+      ),
+    h.section
+      .class("rail-section")
+      .children(
+        h.h2.class("rail-label").children("Spend"),
+        factRow(h, "Cost", summary.spend === undefined ? "None yet" : money(summary.spend.costUsd)),
+        factRow(
+          h,
+          "Tokens",
+          summary.spend === undefined
+            ? "None yet"
+            : `${tokenCount(summary.spend.inputTokens)} in, ${tokenCount(summary.spend.outputTokens)} out`,
+        ),
+        contextRow(h, runsHref(summary), "Runs", `${summary.spend?.runs ?? 0}, view history`),
+      ),
+  );
 };
 
 const contextRow = (h: H, href: string, key: string, value: string) =>
@@ -2356,6 +2369,8 @@ export const ThreadPageNoDeps = Html.component({
     reactions: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     /** The artifact open in the panel beside the chat, or null. */
     artifact: Schema.NullOr(Schema.Struct({ artifactId: Schema.String, version: Schema.Number })),
+    /** The review pane (the branch's diff) is open beside the chat. */
+    review: Schema.Boolean,
     /** The workspace browser is open beside the chat (an open artifact goes first). */
     browser: Schema.Boolean,
     /** The share dialog is open. */
@@ -2426,6 +2441,7 @@ export const ThreadPageNoDeps = Html.component({
     copied: null,
     reactions: loadReactions(),
     artifact: null,
+    review: false,
     browser: false,
     share: false,
     change: false,
@@ -2799,9 +2815,12 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: text }).run(FocusComposer.make({}).pipe(Command.asNoop)),
     ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
-    OpenedArtifact: ($, { artifactId, version }) => $.evolve({ artifact: { artifactId, version } }),
+    OpenedArtifact: ($, { artifactId, version }) =>
+      $.evolve({ artifact: { artifactId, version }, review: false }),
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
-    ToggledBrowser: ($) => $.evolve({ browser: !$.model.browser, artifact: null }),
+    OpenedReview: ($) => $.evolve({ review: true, artifact: null, browser: false }),
+    ClosedReview: ($) => $.evolve({ review: false }),
+    ToggledBrowser: ($) => $.evolve({ browser: !$.model.browser, artifact: null, review: false }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
     SignedIn: ($) =>
       $.evolve({ signIn: null }).run(
@@ -2897,7 +2916,8 @@ export const ThreadPageNoDeps = Html.component({
           h.div
             .class(
               "thread-body",
-              (model.artifact !== null || model.browser) && "thread-body-artifact",
+              (model.artifact !== null || model.review || model.browser) && "thread-body-artifact",
+              model.review && "thread-body-review",
             )
             .children(
               h.div.class("thread-main").children(
@@ -3093,35 +3113,45 @@ export const ThreadPageNoDeps = Html.component({
                     },
                     onEmit: { Closed: () => ThreadPageMessage.ClosedArtifact() },
                   })
-                : model.browser
-                  ? BrowserPanel(h, {
-                      key: `browser-${h.props.threadId}`,
+                : model.review
+                  ? ReviewPanel(h, {
+                      key: `review-${h.props.threadId}`,
                       props: { threadId: h.props.threadId },
-                      onEmit: { Closed: () => ThreadPageMessage.ClosedBrowser() },
+                      // The sent review shows in the chat, so the pane gives the room back.
+                      onEmit: {
+                        Closed: () => ThreadPageMessage.ClosedReview(),
+                        Sent: () => ThreadPageMessage.ClosedReview(),
+                      },
                     })
-                  : summary === null || conversation
-                    ? null
-                    : orchestrator
-                      ? model.railTab === null
-                        ? null
-                        : orchestratorRail(
+                  : model.browser
+                    ? BrowserPanel(h, {
+                        key: `browser-${h.props.threadId}`,
+                        props: { threadId: h.props.threadId },
+                        onEmit: { Closed: () => ThreadPageMessage.ClosedBrowser() },
+                      })
+                    : summary === null || conversation
+                      ? null
+                      : orchestrator
+                        ? model.railTab === null
+                          ? null
+                          : orchestratorRail(
+                              h,
+                              project,
+                              threads,
+                              memory.length,
+                              credentials,
+                              model.railTab,
+                              model.railPicked,
+                              now,
+                            )
+                        : workerRail(
                             h,
+                            summary,
                             project,
-                            threads,
-                            memory.length,
                             credentials,
-                            model.railTab,
-                            model.railPicked,
+                            AsyncResult.getOrElse(h.queries.checks, () => []),
                             now,
-                          )
-                      : workerRail(
-                          h,
-                          summary,
-                          project,
-                          credentials,
-                          AsyncResult.getOrElse(h.queries.checks, () => []),
-                          now,
-                        ),
+                          ),
             ),
           model.menu === null
             ? null

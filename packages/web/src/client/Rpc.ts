@@ -735,6 +735,24 @@ export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/
   invalidates: () => [LinearTag],
 }) {}
 
+/** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
+export const DiffTag = Query.Tag("diff");
+
+export class GetThreadDiff extends UiRpc.QueryService<GetThreadDiff>()("farstep/GetThreadDiff", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetThreadDiff",
+  tags: [DiffTag],
+  staleTime: "30 seconds",
+}) {}
+
+export class SendReview extends UiRpc.CommandService<SendReview>()("farstep/SendReview", {
+  group: Api,
+  client: ApiClient,
+  tag: "SendReview",
+  invalidates: () => [ThreadsTag],
+}) {}
+
 /* ---------- people ---------- */
 
 export const MeTag = Query.Tag("me");

@@ -7,6 +7,7 @@
  *   FARSTEP_DEV_FRESH=1 bun scripts/dev-api.ts   # no model and no chat: the welcome flow
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
+import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import type { GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
@@ -1312,6 +1313,87 @@ const patchProject = (key: string, patch: Partial<Project>) =>
 
 /* ---------- Handlers ---------- */
 
+/** A sample branch diff for the review pane. */
+const SAMPLE_DIFF: ReadonlyArray<DiffFile> = [
+  {
+    path: "packages/server/src/lib/Retry.ts",
+    previousPath: null,
+    status: "modified",
+    additions: 9,
+    deletions: 4,
+    patch: [
+      '@@ -12,14 +12,19 @@ import * as Schedule from "effect/Schedule";',
+      " /** How a failed provider call is tried again. */",
+      " export const policy = (attempts: number) =>",
+      '   Schedule.exponential("200 millis").pipe(',
+      "-    Schedule.compose(Schedule.recurs(attempts)),",
+      "-    Schedule.jittered,",
+      "+    Schedule.both(Schedule.recurs(attempts)),",
+      "+    Schedule.jittered({ min: 0.8, max: 1.2 }),",
+      "   );",
+      " ",
+      "-export const retryable = (status: number) => status >= 500;",
+      "+/** Rate limits and server errors are worth another try; client errors are not. */",
+      "+export const retryable = (status: number) => status === 429 || status >= 500;",
+      "+",
+      "+/** The wait a 429 asks for, in milliseconds; null when the header is missing or not a number. */",
+      "+export const retryAfter = (header: string | null) => {",
+      "+  const seconds = Number(header);",
+      " ",
+      "-export const MAX_ATTEMPTS = 3;",
+      "+  return header === null || Number.isNaN(seconds) ? null : seconds * 1000;",
+      "+};",
+      "@@ -48,6 +53,7 @@ export const withRetry = <A, E, R>(",
+      "   effect.pipe(",
+      "     Effect.retry({",
+      "       schedule: policy(attempts),",
+      "+      while: (error) => isHttp(error) && retryable(error.status),",
+      "     }),",
+      "   );",
+    ].join("\n"),
+  },
+  {
+    path: "packages/server/src/lib/Retry.test.ts",
+    previousPath: null,
+    status: "added",
+    additions: 8,
+    deletions: 0,
+    patch: [
+      "@@ -0,0 +1,8 @@",
+      '+import { expect, it } from "vitest";',
+      '+import { retryable, retryAfter } from "./Retry.ts";',
+      "+",
+      '+it("retries rate limits and server errors only", () => {',
+      "+  expect([400, 404, 429, 500, 503].map(retryable)).toEqual([false, false, true, true, true]);",
+      '+  expect(retryAfter("2")).toBe(2000);',
+      "+  expect(retryAfter(null)).toBeNull();",
+      "+});",
+    ].join("\n"),
+  },
+  {
+    path: "docs/failure-modes.md",
+    previousPath: "docs/failures.md",
+    status: "renamed",
+    additions: 1,
+    deletions: 1,
+    patch: [
+      "@@ -30,3 +30,3 @@ The thread waits on the owner.",
+      " ## Provider errors",
+      "-A failed call is tried 3 times.",
+      "+A failed call is tried again only for a rate limit (429) or a server error.",
+      " The fourth failure pauses the thread.",
+    ].join("\n"),
+  },
+  {
+    path: "docs/retry.png",
+    previousPath: null,
+    status: "added",
+    additions: 0,
+    deletions: 0,
+    patch: null,
+  },
+];
+
 /* ---------- people ---------- */
 
 let members: Array<Member> = [
@@ -1597,6 +1679,41 @@ const handlers = Api.toLayer({
             { name: "Tests", state: "pending" as const, seconds: null },
           ],
     ),
+  GetThreadDiff: ({ threadId }) =>
+    Effect.map(threadOf(threadId), (thread) =>
+      thread.summary.branch === null
+        ? { diff: null, problem: "This thread has no branch yet." }
+        : {
+            diff: {
+              repository: "kcc989/farstep",
+              base: "main",
+              head: thread.summary.branch,
+              headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+              files: SAMPLE_DIFF,
+              truncated: false,
+              url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
+            },
+            problem: null,
+          },
+    ),
+  SendReview: ({ threadId, comments, note }) =>
+    Effect.gen(function* () {
+      const thread = yield* threadOf(threadId);
+
+      const text = reviewMessage(
+        comments,
+        note,
+        thread.summary.branch === null
+          ? null
+          : { head: thread.summary.branch, headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192" },
+      );
+
+      yield* append(
+        threadId,
+        Entry.cases.User.make({ id: id("e"), at: Date.now(), text, attachments: [] }),
+      );
+      yield* Effect.forkDetach(reply(threadId, text));
+    }),
   ShareThread: ({ threadId }) =>
     Effect.map(threadOf(threadId), (thread) => {
       const share: ThreadShare = {
