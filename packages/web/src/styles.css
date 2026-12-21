@@ -941,6 +941,17 @@ button.side-row {
   overflow-wrap: break-word;
 }
 
+/* A word of an answer that is being written. */
+.word {
+  animation: word-in 220ms ease-out;
+}
+
+@keyframes word-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .prose > :first-child {
   margin-top: 0;
 }
@@ -1454,7 +1465,8 @@ button.side-row {
 }
 
 .working-line {
-  display: inline-flex;
+  display: flex;
+  height: 20px;
   align-items: center;
   color: var(--ink-3);
   font-size: 13px;

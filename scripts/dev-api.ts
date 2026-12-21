@@ -1244,6 +1244,72 @@ const relabel = (threadId: string, patch: { title?: string; starred?: boolean })
     yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
   });
 
+const SAMPLE_ANSWER = `This is the local dev server, so no agent runs here. The answer below comes in pieces, as a model writes it.
+
+**The Lighthouse Keeper's Last Lamp**
+
+Maren kept the lighthouse at Gull's End for forty-one years. In all that time, no ship had ever thanked her.
+
+She didn't mind. A lighthouse isn't a thing you thank. Ships passed in the night, saw the beam, turned away from the rocks, and went on toward *harbors she'd never see*. What she needed each night:
+
+- **Oil**, two full cans
+- A dry cloth and the [tide table](https://example.com/tides)
+- \`matches\`, kept away from the window
+
+| Hour | Task |
+| --- | --- |
+| Dusk | Light the lamp |
+| Midnight | Turn the glass |
+
+\`\`\`ts
+const lamp = { lit: true, oil: 2 };
+\`\`\`
+
+In her last autumn, the Harbor Authority sent a letter. The light would be automated, and a box of circuits would replace her. A young technician named Teo came to install it. He was polite and a little nervous, and he kept apologizing for the cables.
+
+"You don't have to be sorry," Maren said, handing him tea. "It's a good lamp, but it's only a lamp."`;
+
+/** One step, then an answer in uneven clumps, as they come from a workspace. */
+const streamedAnswer = (threadId: string) =>
+  Effect.gen(function* () {
+    const callId = id("call");
+    const input = JSON.stringify({ command: "ls lighthouse" });
+
+    yield* append(
+      threadId,
+      Entry.cases.ToolCall.make({ id: id("e"), at: Date.now(), callId, name: "Bash", input }),
+    );
+    yield* Effect.sleep("1500 millis");
+    yield* append(
+      threadId,
+      Entry.cases.ToolResult.make({
+        id: id("e"),
+        at: Date.now(),
+        callId,
+        output: "lamp.txt",
+        isError: false,
+      }),
+    );
+    yield* Effect.sleep("1200 millis");
+
+    // The clients compare entry IDs as numbers, as the server writes them.
+    const entryId = String(Date.now());
+
+    for (let offset = 0, turn = 0; offset < SAMPLE_ANSWER.length; turn += 1) {
+      const text = SAMPLE_ANSWER.slice(offset, offset + 30 + ((turn * 37) % 60));
+
+      yield* publish(threadId, ThreadEvent.cases.Delta.make({ entryId, text, offset }));
+      offset += text.length;
+      yield* Effect.sleep(200 + ((turn * 83) % 250));
+    }
+
+    yield* append(
+      threadId,
+      Entry.cases.Assistant.make({ id: entryId, at: Date.now(), text: SAMPLE_ANSWER }),
+    );
+    yield* Effect.sleep("300 millis");
+  });
+
 const reply = (threadId: string, text: string) =>
   Effect.gen(function* () {
     yield* setState(threadId, "Working");
@@ -1280,16 +1346,7 @@ const reply = (threadId: string, text: string) =>
           text: `I started a worker thread for this: **${title}**. I'll pass on its report when it finishes.`,
         }),
       );
-    } else {
-      yield* append(
-        threadId,
-        Entry.cases.Assistant.make({
-          id: id("e"),
-          at: Date.now(),
-          text: "This is the local dev server, so no agent runs here. On a real deployment this thread's agent answers.",
-        }),
-      );
-    }
+    } else yield* streamedAnswer(threadId);
 
     yield* setState(threadId, "Idle");
   });

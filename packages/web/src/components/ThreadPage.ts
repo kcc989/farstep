@@ -40,13 +40,15 @@ import { Command, Component, Router, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles, Markdown, MarkdownParser } from "effect/ui/html";
 import { SendWithFiles, StagedFile, StageFiles, UnstageFile } from "../client/Attachments.ts";
 import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
+import { GlideOnGrowth } from "../client/Glide.ts";
+import { steadyMarkdown } from "../ui/LiveText.ts";
 import { messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
+  activityLine,
   chatTitle,
   PendingMessage,
   pendingBlock,
   pendingThread,
-  workingLine,
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
 import { ReviewPanel } from "./Review.ts";
@@ -312,9 +314,6 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   return blocks;
 };
 
-const isToolCall = (entry: Entry | undefined) =>
-  entry !== undefined && Entry.guards.ToolCall(entry);
-
 const blockKey = (block: Block) => {
   if (block.kind === "steps" || block.kind === "started") return block.id;
 
@@ -323,10 +322,59 @@ const blockKey = (block: Block) => {
 
 /* ---------- Pieces ---------- */
 
-const prose = (h: H, text: string) =>
-  Markdown.view(h, MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document).class(
-    "prose",
-  );
+const parse = (text: string) => MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document;
+
+const storedProse = (h: H, _id: string, text: string) =>
+  Markdown.view(h, parse(text)).class("prose");
+
+/** Prose that does not change: built once, not on each frame of the answer under it. */
+const prose = (h: H, id: string, text: string) => h.lazy(storedProse, id, text);
+
+/** Each word of the text that was written last is an element of its own, so it fades in once. */
+const fadingWords = {
+  Text: (h: H, { value }: { readonly value: string }) =>
+    h.span.children(
+      (value.match(/\s*\S+|\s+$/g) ?? []).map((word, index) =>
+        h.span.key(String(index)).class("word").children(word),
+      ),
+    ),
+};
+
+/** How many blocks at the end of an answer can still have words that fade in. */
+const FADING_BLOCKS = 2;
+
+/** An answer while the model writes it. */
+const liveProse = (h: H, text: string) => {
+  const document = parse(steadyMarkdown(text));
+  const from = Math.max(0, document.blocks.length - FADING_BLOCKS);
+
+  return h.div
+    .class("prose")
+    .children(
+      Markdown.viewBlocks(h, { ...document, blocks: document.blocks.slice(0, from) }),
+      Markdown.viewBlocks(
+        h,
+        { ...document, blocks: document.blocks.slice(from) },
+        { views: fadingWords },
+      ),
+    );
+};
+
+/**
+ * What the agent does now, for the line under the transcript. Null while its answer is being
+ * written, or while a block of steps is last: each of them says it itself.
+ */
+const activityOf = (view: ThreadView, stepsShown: boolean): string | null => {
+  if (view.live !== null && !view.live.quiet) return null;
+
+  const last = view.entries.at(-1);
+
+  if (last === undefined) return stepsLive([], false);
+
+  if (stepsShown && blocksOf(view.entries).at(-1)?.kind === "steps") return null;
+
+  return Entry.guards.ToolCall(last) ? stepsLive([stepNameOf(last)], true) : stepsLive([], false);
+};
 
 const verbs = new Map([
   ["bash", "Ran"],
@@ -606,14 +654,17 @@ const stepsView = (
     .key(block.id)
     .class("steps")
     .children(
-      h.summary
-        .class("steps-summary")
-        .children(
-          live ? spinner(h, 13) : null,
-          live ? stepsLive(names) : stepsSummary(names),
-          sourceStrip(h, blockSources(block, results)),
-          icon(h, "chevronRight", 12, 2.4),
-        ),
+      h.summary.class("steps-summary").children(
+        live ? spinner(h, 13) : null,
+        live
+          ? stepsLive(
+              names,
+              block.calls.some((call) => !results.has(call.callId)),
+            )
+          : stepsSummary(names),
+        sourceStrip(h, blockSources(block, results)),
+        icon(h, "chevronRight", 12, 2.4),
+      ),
       h.div.class("steps-list").children(
         groupSteps(block.calls).map((group) => {
           const [first] = group.steps;
@@ -1896,7 +1947,9 @@ const transcript = (
                 : h.div.class("bubble").children(block.entry.text),
             );
         case "agent":
-          return prose(h, block.entry.text);
+          return view.live?.entryId === block.entry.id
+            ? liveProse(h, block.entry.text)
+            : prose(h, block.entry.id, block.entry.text);
         case "steps":
           return stepsView(h, block, results, live);
         case "started":
@@ -1977,7 +2030,7 @@ const transcript = (
                 )
                 .children(titleOf(block.entry.threadId) ?? block.entry.title),
             ),
-            prose(h, block.entry.text),
+            prose(h, block.entry.id, block.entry.text),
           );
         }
       }
@@ -2228,6 +2281,8 @@ const chatTranscript = (
   projectId: string,
   currentThreadId: string,
   entries: ReadonlyArray<Entry>,
+  /** The ID of the answer that is being written. */
+  live: string | null,
   threads: ReadonlyArray<ThreadSummary>,
   ui: ChatUi,
   open: { readonly artifactId: string; readonly version: number } | null,
@@ -2259,7 +2314,7 @@ const chatTranscript = (
           .class("msg msg-agent")
           .children(
             messageActions(h, ui, item, null, now),
-            prose(h, item.text),
+            live === item.id ? liveProse(h, item.text) : prose(h, item.id, item.text),
             reactionChips(h, item.id, ui.reactions[item.id]),
             item.threads.length === 0
               ? null
@@ -2284,7 +2339,7 @@ const chatTranscript = (
               item.threadId,
               byId.get(item.threadId)?.title ?? (item.title || "A thread"),
             ),
-            prose(h, item.text),
+            prose(h, item.id, item.text),
             item.report === null ? null : reportMeta(h, item.report),
             reactionChips(h, item.id, ui.reactions[item.id]),
           );
@@ -2923,64 +2978,66 @@ export const ThreadPageNoDeps = Html.component({
             .children(
               h.div.class("thread-main").children(
                 h.div.class("thread-scroll").children(
-                  h.div.class("transcript", orchestrator && "transcript-chat").children(
-                    waiting ? h.div.class("banner banner-quiet").children("Reconnecting") : null,
-                    summary === null ? null : waitingBanner(h, summary, credential !== undefined),
-                    pending === null ? null : pendingBlock(h, pending),
-                    pending === null || summary?.state === "Working" ? null : workingLine(h),
-                    value.entries.length === 0 && pending === null
-                      ? h.div
-                          .class("thread-empty")
-                          .children(
-                            h.h2
-                              .class("thread-empty-title")
-                              .children(
-                                orchestrator ? "What should we work on?" : "No messages yet",
+                  h.div
+                    .class("transcript", orchestrator && "transcript-chat")
+                    .onMount(GlideOnGrowth())
+                    .children(
+                      waiting ? h.div.class("banner banner-quiet").children("Reconnecting") : null,
+                      summary === null ? null : waitingBanner(h, summary, credential !== undefined),
+                      pending === null ? null : pendingBlock(h, pending),
+                      pending === null || summary?.state === "Working"
+                        ? null
+                        : activityLine(h, "Thinking"),
+                      value.entries.length === 0 && pending === null
+                        ? h.div
+                            .class("thread-empty")
+                            .children(
+                              h.h2
+                                .class("thread-empty-title")
+                                .children(
+                                  orchestrator ? "What should we work on?" : "No messages yet",
+                                ),
+                              h.p.children(
+                                orchestrator
+                                  ? "Describe a task. The project starts a thread for it, or answers from its own context."
+                                  : "Write to this worker directly.",
                               ),
-                            h.p.children(
-                              orchestrator
-                                ? "Describe a task. The project starts a thread for it, or answers from its own context."
-                                : "Write to this worker directly.",
-                            ),
+                            )
+                        : null,
+                      ...(orchestrator
+                        ? chatTranscript(
+                            h,
+                            h.props.projectId,
+                            h.props.threadId,
+                            value.entries,
+                            value.live?.entryId ?? null,
+                            threads,
+                            model,
+                            model.artifact,
                           )
-                      : null,
-                    ...(orchestrator
-                      ? chatTranscript(
-                          h,
-                          h.props.projectId,
-                          h.props.threadId,
-                          value.entries,
-                          threads,
-                          model,
-                          model.artifact,
-                        )
-                      : transcript(
-                          h,
-                          h.props.projectId,
-                          h.props.threadId,
-                          value,
-                          threads,
-                          credentials,
-                          model.artifact,
-                          { confirming: model.rewind },
-                        )),
-                    summary?.state === "Working" &&
-                      (orchestrator || !isToolCall(value.entries.at(-1)))
-                      ? h.div
-                          .class("block")
-                          .attr("aria-live", "polite")
-                          .children(h.div.class("working-line").children(spinner(h, 13), "Working"))
-                      : null,
-                    summary === null || orchestrator || conversation
-                      ? null
-                      : prCard(
-                          h,
-                          summary,
-                          project,
-                          AsyncResult.getOrElse(h.queries.checks, () => []),
-                          true,
-                        ),
-                  ),
+                        : transcript(
+                            h,
+                            h.props.projectId,
+                            h.props.threadId,
+                            value,
+                            threads,
+                            credentials,
+                            model.artifact,
+                            { confirming: model.rewind },
+                          )),
+                      summary?.state === "Working"
+                        ? activityLine(h, activityOf(value, !orchestrator))
+                        : null,
+                      summary === null || orchestrator || conversation
+                        ? null
+                        : prCard(
+                            h,
+                            summary,
+                            project,
+                            AsyncResult.getOrElse(h.queries.checks, () => []),
+                            true,
+                          ),
+                    ),
                 ),
                 h.form
                   .class("composer-dock")

@@ -347,7 +347,9 @@ fn group(s: &State, p: &Palette, kind: StepKind, steps: &[Call<'_>], results: &R
 pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], results: &Results<'_>, live: bool) -> El {
     let open = s.open_steps.contains(block_id);
     let text = if live {
-        steps_live(calls.last().map(|call| call.name)).to_owned()
+        // Between two steps the model thinks: a step that is over does not run any more.
+        let running = calls.iter().any(|call| !results.contains_key(call.call_id));
+        steps_live(calls.last().filter(|_| running).map(|call| call.name)).to_owned()
     } else {
         steps_summary(calls.iter().map(|call| call.name))
     };

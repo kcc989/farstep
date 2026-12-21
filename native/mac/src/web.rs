@@ -201,8 +201,8 @@ pub fn step_group_label(kind: StepKind, count: usize) -> String {
 }
 
 /// What the block says while its last step runs.
-pub fn steps_live(last: Option<&str>) -> &'static str {
-    match last.map(step_kind_of) {
+pub fn steps_live(running: Option<&str>) -> &'static str {
+    match running.map(step_kind_of) {
         None => "Thinking",
         Some(StepKind::Search) => "Searching the web",
         Some(StepKind::Page) => "Reading a page",

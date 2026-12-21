@@ -1,17 +1,16 @@
 //! One worker thread (`ThreadPage.ts` for a worker): its transcript as blocks, the reply
 //! composer, and the rail with the pull request card and the thread's facts.
 
-use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
+use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::button;
-use super::parts::{composer, elevate, icon, icon_button, label, link, spinner, user_message};
-use super::prose::prose;
+use super::parts::{activity_line, composer, elevate, icon, icon_button, label, link, user_message};
+use super::prose::{live_prose, prose};
 use super::steps::{self, Call, Results};
 use crate::app::answer_approval;
 use crate::app::open_share;
 use crate::app::{
-    Route, State, ago, delete_thread, entry_id, fork, model_name, provider_name, rename_thread, rewind, star_thread,
-    stop_thread,
+    Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, rewind, star_thread, stop_thread,
 };
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::EntryApprovalDoneDecision;
@@ -20,7 +19,9 @@ use crate::generated::contract::{
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::reveal::{shown, steady_id, writing};
 use crate::theme::{mono, sans};
+use crate::web::steps_live;
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
@@ -59,7 +60,7 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         })
         .collect();
     for entry in entries {
-        let id = entry_id(entry);
+        let id = steady_id(entry);
         match entry {
             Entry::User { text, attachments, .. } => {
                 blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]))))
@@ -293,11 +294,14 @@ fn turn_tool(p: &Palette, glyph: &'static rune::Icon, text: &str, shown: bool) -
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
 fn main(s: &State, p: &Palette, placeholder: &str) -> El {
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
-    let results = results_of(&s.data.entries);
-    let blocks = blocks_of(&s.data.entries);
+    let entries = shown(&s.answer, &s.data.entries);
+    let live = writing(&s.answer, &s.data.entries);
+    let results = results_of(&entries);
+    let blocks = blocks_of(&entries);
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let last = blocks.len().saturating_sub(1);
-    let ends_in_call = matches!(s.data.entries.last(), Some(Entry::ToolCall { .. }));
+    // Null while the answer is written or a block of steps is last: each says it itself.
+    let silent = live.is_some() || matches!(blocks.last(), Some((_, Block::Steps(_))));
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
             Block::User(text, attachments) => {
@@ -322,12 +326,14 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
                     }),
                 )
             }
-            Block::Agent(text) => col().w_full().hover_group().child(prose(text, p)).child(
-                turn_tool(p, &icons::FORK, "Fork from here", false).key(format!("fork-{id}")).on_press({
+            Block::Agent(text) => col()
+                .w_full()
+                .hover_group()
+                .child(if live == Some(id) { live_prose(text, p) } else { prose(text, p) })
+                .child(turn_tool(p, &icons::FORK, "Fork from here", false).key(format!("fork-{id}")).on_press({
                     let id = id.to_owned();
                     move |s: &mut State| fork(s, Some(id.clone()))
-                }),
-            ),
+                })),
             Block::Steps(calls) => steps::view(s, p, id, &calls, &results, working && index == last),
             Block::Message { incoming, thread_id, title, text } => {
                 let meta = sans(12.5, 18.75, 400.0);
@@ -404,8 +410,29 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
                 approval_card(s, p, approval_id, tool, input, done)
             }
         };
-        view.key(id.to_owned())
+        (id.to_owned(), view.key(id.to_owned()))
     });
+
+    let activity = working.then(|| activity_line(p, (!silent).then(|| steps_live(None))));
+    // `.transcript` has a gap of 24px. Here each row has it in its own height: the stack glides
+    // heights as rows grow, come and go, and a gap would jump.
+    let rows = waiting_banner(s, p)
+        .map(|banner| ("banner".to_owned(), banner))
+        .into_iter()
+        .chain(transcript)
+        .chain(activity.map(|line| ("activity".to_owned(), line)))
+        .enumerate()
+        .map(|(index, (id, row))| {
+            let above = if index == 0 { 0.0 } else { 24.0 };
+            col().key(format!("row-{id}")).w_full().pt(above).child(row)
+        });
+    let column = col()
+        .key(if s.data.entries.is_empty() { "transcript-empty" } else { "transcript" })
+        .w_full()
+        .max_w(tokens::READING_WIDTH)
+        .children(rows);
+    // A thread that opens shows its newest text at once; what comes after that glides in.
+    let column = if s.opening.is_done() { column.growth(GrowthSpec::default()) } else { column };
 
     // `.transcript`: at most the reading width, centred in a wide sheet.
     let scroll = col()
@@ -417,23 +444,7 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
         .px(40.0)
         .pb(190.0)
         .scroll(ScrollSpec { stick_bottom: true })
-        .child(
-            col()
-                .key(if s.data.entries.is_empty() { "transcript-empty" } else { "transcript" })
-                .w_full()
-                .max_w(tokens::READING_WIDTH)
-                .gap(24.0)
-                .children(waiting_banner(s, p))
-                .children(transcript)
-                // `.working-line`: the agent runs and its last entry is not a step that says so.
-                .children((working && !ends_in_call).then(|| {
-                    row().key("working-line").gap(8.0).items_center().child(spinner(13.0, p, p.ink3.c())).child(label(
-                        "Working",
-                        sans(13.0, 19.5, 400.0),
-                        p.ink3.c(),
-                    ))
-                })),
-        );
+        .child(column);
     let dock = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .pt(40.0)

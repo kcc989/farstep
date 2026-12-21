@@ -23,7 +23,7 @@ mod share;
 mod sidebar;
 mod skills;
 mod steps;
-mod thread;
+pub(crate) mod thread;
 mod usage;
 
 use rune::{Cx, El, col, row};
