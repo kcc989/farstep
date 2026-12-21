@@ -1,7 +1,7 @@
 //! Pieces many screens share: icons, state glyphs, the composer, elevations.
 
 use rune::tok::TextStyle;
-use rune::{Color, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text};
+use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text};
 
 use crate::app::{Route, State, model_name, navigate, picker_models, provider_name, set_thread_model};
 use crate::app::{new_chat_current, new_chat_options, pick_new_chat_model};
@@ -45,17 +45,74 @@ pub fn ring(cx: f32, cy: f32, r: f32, k: f32) -> String {
     format!("M{} {cy}a{r} {r} 0 1 0 {} 0a{r} {r} 0 1 0 {} 0", cx - r, 2.0 * r, -2.0 * r)
 }
 
-/// The spinner ring for a working thread: a track and a quarter arc (`spinner` in Icons.ts).
+/// How many places the spinner's arc has in one turn.
+const TURN: usize = 16;
+
+/// Shows an element in one of the `TURN` places, and only there.
+const ONE_PLACE: &[(f32, f32)] =
+    &[(0.0, 1.0), (1.0 / TURN as f32 - 0.0001, 1.0), (1.0 / TURN as f32, 0.0), (0.9999, 0.0), (1.0, 1.0)];
+
+/// The spinner ring for a working thread: a track and a quarter arc that goes round
+/// (`spinner` in Icons.ts). The arc is drawn once in each place, and one of them shows.
 pub fn spinner(size: f32, p: &Palette, ink: Color) -> El {
     let k = size / 24.0;
-    let arc = format!("M{} {}a{} {} 0 0 1 {} {}", 12.0 * k, 4.0 * k, 8.0 * k, 8.0 * k, 8.0 * k, 8.0 * k);
-    canvas(Shape::new().stroke_svg(&ring(12.0, 12.0, 8.0, k), 2.6 * k, LineCap::Butt, p.track.c()).stroke_svg(
-        &arc,
-        2.6 * k,
-        LineCap::Round,
-        ink,
-    ))
-    .size(size, size)
+    let ring = canvas(Shape::new().stroke_svg(&ring(12.0, 12.0, 8.0, k), 2.6 * k, LineCap::Butt, p.track.c()));
+    let places = (0..TURN).map(|place| {
+        let turn = place as f32 / TURN as f32;
+        let at = |angle: f32| (k * (12.0 + 8.0 * angle.sin()), k * (12.0 - 8.0 * angle.cos()));
+        let start = turn * std::f32::consts::TAU;
+        let ((x0, y0), (x1, y1)) = (at(start), at(start + std::f32::consts::FRAC_PI_2));
+        let arc = format!("M{x0} {y0}A{r} {r} 0 0 1 {x1} {y1}", r = 8.0 * k);
+        canvas(Shape::new().stroke_svg(&arc, 2.6 * k, LineCap::Round, ink)).size(size, size).absolute(0.0, 0.0).cycle(
+            Cycle {
+                period: 0.9,
+                phase: turn,
+                stops: ONE_PLACE,
+                still: if place == 0 { 1.0 } else { 0.0 },
+                fps: TURN as f32 / 0.9,
+            },
+        )
+    });
+    el().size(size, size).child(ring.size(size, size)).children(places)
+}
+
+/// `.thread-dots`: four dots that light up in turn while a thread works.
+pub fn working_dots(ink: Color) -> El {
+    const STOPS: &[(f32, f32)] = &[(0.0, 0.3), (0.3, 1.0), (0.6, 0.3), (1.0, 0.3)];
+    row().gap(3.0).items_center().children((0..4).map(|index| {
+        let phase = index as f32 * 0.125;
+        el().size(3.5, 3.5).radius(999.0).fill(ink).cycle(Cycle {
+            period: 1.2,
+            phase,
+            stops: STOPS,
+            still: 0.7,
+            fps: 30.0,
+        })
+    }))
+}
+
+/// The time of a message today, or its date before that (`clockTime`).
+pub fn clock_time(at: f64) -> String {
+    let zone = jiff::tz::TimeZone::system();
+    let Ok(stamp) = jiff::Timestamp::from_millisecond(at as i64) else { return String::new() };
+    let time = stamp.to_zoned_datetime(zone.clone());
+    let today = jiff::Timestamp::now().to_zoned_datetime(zone).date() == time.date();
+    time.strftime(if today { "%-I:%M %p" } else { "%b %-d" }).to_string()
+}
+
+/// `.turn-tool`: a 28px icon under a message, or in its toolbar.
+pub fn tool_button(p: &Palette, glyph: &'static Icon, name: &str) -> El {
+    el().size(28.0, 28.0).center().radius(6.0).hover_fill(p.sunken.c()).child(icon(glyph, 15.0, p.ink3.c())).help(name)
+}
+
+/// Copies a message; a check stands in its place for a moment.
+pub fn copy_button(s: &State, p: &Palette, id: &str, text: &str) -> El {
+    let done = s.copied_id() == Some(id);
+    let (glyph, name) = if done { (&icons::CHECK, "Copied") } else { (&icons::COPY, "Copy") };
+    let (id, text) = (id.to_owned(), text.to_owned());
+    tool_button(p, glyph, name)
+        .key(format!("copy-{id}"))
+        .on_press(move |s: &mut State, tx: &mut Tx| crate::app::copy(s, tx, id.clone(), text.clone()))
 }
 
 /// `.working-line`: what the agent does now. It keeps its place while it has nothing to say, so
@@ -473,7 +530,7 @@ pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachmen
                 .px(16.0)
                 .radius(18.0)
                 .fill(p.bubble.c())
-                .child(label(text, sans(14.5, 22.475, 400.0), p.ink.c()).wrap()),
+                .child(label(text, sans(14.5, 22.475, 400.0), p.ink.c()).wrap().selectable(true)),
         );
     }
     row().w_full().justify_end().child(body)

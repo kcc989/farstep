@@ -6,6 +6,7 @@
 
 mod app;
 mod browser;
+mod code;
 mod config;
 mod connect;
 mod cron;
@@ -15,9 +16,11 @@ mod export;
 mod files;
 mod generated;
 mod integrations;
+mod keys;
 mod memory;
 mod reveal;
 mod rpc;
+mod tasks;
 mod theme;
 mod ui;
 mod update;
@@ -58,6 +61,7 @@ const SCENES: &[Scene] = &[
     ("mcp", |s| open(s, Route::Mcp("proj_farstep".into()))),
     ("skills", |s| open(s, Route::Skills("proj_farstep".into()))),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
+    ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("models", |s| open(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),
     ("preferences", |s| open(s, Route::Preferences)),
@@ -118,8 +122,10 @@ fn main() -> std::process::ExitCode {
         families: (tokens::FONT_SANS, tokens::FONT_MONO),
         setup: Some(app::setup),
         poll: Some(app::poll),
+        on_key: Some(keys::rest),
         ..AppSpec::new("Farstep", (1280.0, 820.0), State::default, ui::view)
     })
+    .on_key_capture(keys::first)
     .on_open_url(app::open_url)
     .on_quit(|s: &mut State, _| drafts::save(s))
     .run();

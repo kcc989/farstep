@@ -24,6 +24,7 @@ mod share;
 mod sidebar;
 mod skills;
 mod steps;
+mod tasks;
 pub(crate) mod thread;
 mod usage;
 

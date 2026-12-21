@@ -1,14 +1,16 @@
 //! The project chat (`ThreadPage.ts` for the orchestrator, `Chat.ts`): replies with the
 //! threads they started hanging under them, the composer, and the Threads rail.
 
-use rune::{El, col, el, row};
+use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::composer::composer;
 use super::parts::{
-    activity_line, icon, icon_button, label, link, spinner, underlined, user_message, waiting_messages,
+    activity_line, copy_button, elevate, icon, icon_button, label, link, spinner, tool_button, underlined,
+    user_message, waiting_messages, working_dots,
 };
-use super::prose::{live_prose, prose};
-use crate::app::{Route, State};
+use super::prose::{live_prose, message_prose};
+use super::tasks::over_composer;
+use crate::app::{Route, State, ago, entry_at};
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection, ThreadState, ThreadSummary, WorkerReport};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -24,17 +26,23 @@ struct Link {
 
 /// The project chat as people read it (`chatItemsOf`).
 enum Item {
-    User(String, Vec<Attachment>),
-    Agent(String, Vec<Link>),
-    FromThread { thread_id: String, title: String, text: String, report: Option<WorkerReport> },
+    User(At, String, Vec<Attachment>),
+    Agent(At, String, Vec<Link>),
+    FromThread { at: At, thread_id: String, title: String, text: String, report: Option<WorkerReport> },
     Threads(Vec<Link>),
     Notice(String),
+}
+
+/// The entry an item shows, and its time.
+struct At {
+    id: String,
+    ms: f64,
 }
 
 fn items_of(entries: &[Entry]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     let hang = |items: &mut Vec<Item>, link: Link| match items.last_mut() {
-        Some(Item::Agent(_, links) | Item::Threads(links)) => {
+        Some(Item::Agent(_, _, links) | Item::Threads(links)) => {
             if !links.iter().any(|known| known.thread_id == link.thread_id) {
                 links.push(link);
             }
@@ -42,9 +50,10 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
         _ => items.push(Item::Threads(vec![link])),
     };
     for entry in entries {
+        let at = At { id: steady_id(entry).to_owned(), ms: entry_at(entry) };
         match entry {
             Entry::User { text, attachments, .. } => {
-                items.push(Item::User(text.clone(), attachments.clone().unwrap_or_default()))
+                items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default()))
             }
             Entry::Assistant { text, .. } => {
                 let held = match items.last() {
@@ -54,12 +63,13 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     },
                     _ => Vec::new(),
                 };
-                items.push(Item::Agent(text.clone(), held));
+                items.push(Item::Agent(at, text.clone(), held));
             }
             Entry::Routed { thread_id, title, .. } => {
                 hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
             }
             Entry::Report { thread_id, report, .. } => items.push(Item::FromThread {
+                at,
                 thread_id: thread_id.clone(),
                 title: String::new(),
                 text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
@@ -67,6 +77,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             }),
             Entry::Message { direction, thread_id, title, text, .. } => match direction {
                 EntryMessageDirection::In => items.push(Item::FromThread {
+                    at,
                     thread_id: thread_id.clone(),
                     title: title.clone(),
                     text: text.clone(),
@@ -149,53 +160,98 @@ fn main(s: &State, p: &Palette, name: &str) -> El {
     };
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
-        Item::User(text, attachments) => user_message(s, p, &text, &attachments),
-        Item::Agent(text, links) => {
-            let mut message = col().w_full().child(if live && newest == Some(index) {
+        Item::User(at, text, attachments) => message(s, p, &at, &text, true, user_message(s, p, &text, &attachments)),
+        Item::Agent(at, text, links) => {
+            let mut body = col().w_full().child(if live && newest == Some(index) {
                 live_prose(&text, p)
             } else {
-                prose(&text, p)
+                message_prose(s, &text, p)
             });
             if !links.is_empty() {
-                message = message.child(col().mt(10.0).children(links.iter().map(row_of)));
+                body = body.child(col().mt(10.0).children(links.iter().map(row_of)));
             }
-            message
+            message(s, p, &at, &text, false, body)
         }
-        Item::FromThread { thread_id, title, text, report } => {
+        Item::FromThread { at, thread_id, title, text, report } => {
             let title = by_id(&thread_id).map(|thread| thread.title.clone()).unwrap_or(if title.is_empty() {
                 "A thread".into()
             } else {
                 title
             });
-            let mut message = col()
+            let mut body = col()
                 .w_full()
                 .child(link(from_thread_head(p, &title), open(&thread_id)))
                 .child(el().h(4.0))
-                .child(prose(&text, p));
+                .child(message_prose(s, &text, p));
             if let Some(report) = report {
-                message = message.child(report_meta(p, &report));
+                body = body.child(report_meta(p, &report));
             }
-            message
+            message(s, p, &at, &text, false, body)
         }
         Item::Threads(links) => col().children(links.iter().map(row_of)),
         Item::Notice(text) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
     });
 
-    col()
-        .grow(1.0)
-        .min_w(0.0)
+    // The transcript runs under the dock, pinned to its newest message.
+    let scroll = col()
+        .key("thread-scroll")
+        .w_full()
+        .h_full()
+        .pt(31.0)
+        .px(40.0)
+        .pb(170.0)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .on_far_from_bottom(120.0, |s: &mut State, far| s.far_up = far)
         .child(
             col()
-                .grow(1.0)
-                .min_h(0.0)
-                .pt(31.0)
-                .px(40.0)
+                .w_full()
                 .gap(30.0)
                 .children(transcript)
                 .children(working.then(|| activity_line(p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
-        )
-        .child(col().pt(40.0).px(40.0).pb(10.0).child(composer(s, p, &format!("Message {name}"))))
+        );
+    let dock = col()
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .pt(40.0)
+        .px(40.0)
+        .pb(10.0)
+        .linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (0.4, p.sheet.c()), (1.0, p.sheet.c())])
+        .children(over_composer(s, p))
+        .child(composer(s, p, &format!("Message {name}")));
+    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
+}
+
+/// A message with its toolbar over it while it is hovered (`msgActions`): the time, Reply,
+/// Copy, and for an own message Edit and send again.
+fn message(s: &State, p: &Palette, at: &At, text: &str, own: bool, body: El) -> El {
+    let when = ago(at.ms, s.now);
+    let when = if when == "now" { when } else { format!("{when} ago") };
+    let quote: String = text.lines().map(|line| format!("> {line}\n")).collect();
+    let reply = move |s: &mut State, tx: &mut Tx| write(s, tx, format!("{quote}\n"));
+    let again = own.then(|| {
+        let text = text.to_owned();
+        tool_button(p, &icons::PEN, "Edit and send again")
+            .key(format!("again-{}", at.id))
+            .on_press(move |s: &mut State, tx: &mut Tx| write(s, tx, text.clone()))
+    });
+    let bar = elevate(
+        row().padding(3.0).gap(1.0).items_center().radius(tokens::RADIUS_CONTROL).fill(p.raised.c()),
+        p.control,
+    )
+    .child(label(when, sans(12.5, 18.75, 400.0), p.ink3.c()).pl(6.0).pr(8.0))
+    .child(tool_button(p, &icons::REPLY, "Reply").key(format!("reply-{}", at.id)).on_press(reply))
+    .child(copy_button(s, p, &at.id, text))
+    .children(again)
+    .group_opacity(0.0, 1.0)
+    .pin(None, Some(-33.0), Some(0.0), None);
+    col().key(format!("msg-{}", at.id)).w_full().hover_group().child(body).child(bar)
+}
+
+/// Puts text in the message box before what is typed there.
+fn write(s: &mut State, tx: &mut Tx, text: String) {
+    let typed = s.draft.text.trim();
+    s.draft = rune::TextEdit::new(if typed.is_empty() { text } else { format!("{text}\n{typed}") });
+    tx.focus("composer", false);
 }
 
 /// `.thread-curve`: a 14 × 12 quarter round joining a row to the message above.
@@ -209,7 +265,7 @@ fn curve(p: &Palette, up: bool) -> El {
     }
 }
 
-/// `.thread-row`: curve, bubble mark, title, and a check once the thread is done.
+/// `.thread-row`: curve, bubble mark, title, and the thread's state (`threadStatus`).
 fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
     let title = thread.map(|thread| thread.title.as_str()).unwrap_or(&link.title);
     let mut r = row()
@@ -221,10 +277,14 @@ fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
         .child(icon(&icons::THREAD, 15.0, p.ink3.c()))
         .child(el().w(7.0))
         .child(label(title, sans(15.0, 22.5, 400.0), p.ink3.c()));
-    if let Some(thread) = thread
-        && matches!(thread.state, ThreadState::Resolved | ThreadState::ReadyForReview)
-    {
-        r = r.child(el().w(7.0)).child(icon(&icons::READY, 14.0, p.ink3.c()));
+    let mark = thread.and_then(|thread| match thread.state {
+        ThreadState::Working | ThreadState::Landing => Some(working_dots(p.ink3.c())),
+        ThreadState::Resolved | ThreadState::ReadyForReview => Some(icon(&icons::READY, 14.0, p.ink3.c())),
+        ThreadState::WaitingOnYou => Some(el().size(6.0, 6.0).radius(999.0).fill(p.signal.c())),
+        ThreadState::Idle => None,
+    });
+    if let Some(mark) = mark {
+        r = r.child(el().w(7.0)).child(mark);
     }
     r
 }
