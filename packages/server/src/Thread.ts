@@ -2851,6 +2851,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* Box.sh(box, "/opt/farstep/bin/chat-turn --end || true").pipe(Effect.ignore);
 
+            // A turn's command as the Antigravity adapter builds it, with no sign-in: a flag
+            // that a newer CLI refuses shows here, not first in a person's chat.
+            const agyTry = yield* Box.sh(
+              box,
+              "cd /workspace/scratch && AGY_CLI_DISABLE_AUTO_UPDATE=true timeout 20 agy -p hi --output-format stream-json --model gemini-3-pro --yolo </dev/null 2>&1 | head -c 700",
+            ).pipe(
+              Effect.map((out) => out.stdout),
+              Effect.catch(() => Effect.succeed("")),
+            );
+
             const search = yield* Box.sh(
               box,
               [
@@ -2917,6 +2927,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return {
               coldStartMs,
               restartMs,
+              agyTry,
               canaryFound: search.stdout
                 .split("\n")
                 .map((line) => line.trim())

@@ -8209,6 +8209,16 @@
                 "type": "string"
               }
             },
+            "agyTry": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "listedStatus": {
               "anyOf": [
                 {

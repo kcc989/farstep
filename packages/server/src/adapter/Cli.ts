@@ -220,6 +220,12 @@ const stringOf = (value: Schema.Json | undefined): string =>
 
 const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
 
+/** A CLI's help text names `login` too; a refused argument is no fault of the credential. */
+const usagePattern = /Available subcommands|^usage:|unknown (option|flag|argument)|unrecognized/im;
+
+/** Whether a turn's error says that the credential was refused. */
+export const isAuthError = (error: string) => authPattern.test(error) && !usagePattern.test(error);
+
 /** What marks a Claude Code partial-message line. */
 const PARTIAL = '"type":"stream_event"';
 
@@ -591,11 +597,16 @@ const cliAdapter =
             .pipe(Effect.map((result) => result.exitCode === 0));
 
         /** The end of what the CLI wrote to stderr: why it stopped, when its output does not say. */
+        // The start too: a CLI that refuses its arguments says why first, then prints its help.
         const stderrTail = (id: string) =>
-          host.sh(`tail -c 1500 /var/farstep/turn-${quote(id)}.err 2>/dev/null || true`).pipe(
-            Effect.map((out) => out.output.trim()),
-            Effect.catch(() => Effect.succeed("")),
-          );
+          host
+            .sh(
+              `f=/var/farstep/turn-${quote(id)}.err; if [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -gt 1600 ]; then head -c 500 "$f"; printf '\n[...]\n'; tail -c 1000 "$f"; else cat "$f" 2>/dev/null || true; fi`,
+            )
+            .pipe(
+              Effect.map((out) => out.output.trim()),
+              Effect.catch(() => Effect.succeed("")),
+            );
 
         /**
          * The lines an earlier reader of this turn already took, read again without events:
@@ -706,7 +717,7 @@ const cliAdapter =
               Stream.mapEffect((event) =>
                 AgentEvent.guards.TurnEnded(event) &&
                 event.error !== null &&
-                authPattern.test(event.error)
+                isAuthError(event.error)
                   ? Effect.fail(new CredentialRejected({ reason: event.error }))
                   : Effect.succeed(event),
               ),

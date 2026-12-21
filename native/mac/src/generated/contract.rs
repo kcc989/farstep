@@ -719,6 +719,8 @@ pub struct ProbeResult {
     pub restart_ms: Num,
     #[serde(rename = "canaryFound")]
     pub canary_found: Vec<String>,
+    #[serde(rename = "agyTry", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub agy_try: Option<Option<String>>,
     #[serde(rename = "listedStatus")]
     pub listed_status: Num,
     #[serde(rename = "unlistedStatus")]

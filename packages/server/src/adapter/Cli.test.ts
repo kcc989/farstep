@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "./Adapter.ts";
-import { eventsOfLine, exitMessage, parseTurnRead, turnCost } from "./Cli.ts";
+import { eventsOfLine, exitMessage, isAuthError, parseTurnRead, turnCost } from "./Cli.ts";
 
 describe("turn log reads", () => {
   it("keeps a line that is still being written for the next read", () => {
@@ -20,6 +20,11 @@ describe("a CLI that stops without a result", () => {
   it("says the exit and the last of stderr", () => {
     expect(exitMessage("exit 1", "")).toBe("The agent's CLI stopped (exit 1).");
     expect(exitMessage("exit 1", "unknown model")).toContain("unknown model");
+  });
+
+  it("does not blame the credential for a refused argument", () => {
+    expect(isAuthError("401 Unauthorized")).toBe(true);
+    expect(isAuthError("Available subcommands:\n  login  Sign in\n  logout")).toBe(false);
   });
 });
 

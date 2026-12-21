@@ -232,6 +232,8 @@ export const ProbeResult = Schema.Struct({
   restartMs: Schema.Number,
   /** Files or environment variables in the container that hold the canary value. */
   canaryFound: Schema.Array(Schema.String),
+  /** What the Antigravity CLI prints for a turn's command with no sign-in: shows a refused flag. */
+  agyTry: Schema.optional(Schema.String),
   /** HTTP status of a request to the listed host, from inside the container. */
   listedStatus: Schema.Number,
   /** HTTP status of a request to an unlisted host; the proxy should answer 403. */
