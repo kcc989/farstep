@@ -23,6 +23,7 @@ import {
   transcriptMarkdown,
 } from "@farstep/contract/Export";
 import { hostOf, isFetchTool, isSearchTool, sourcesOf, type Source } from "@farstep/contract/Web";
+import { stepsLive, stepsSummary } from "../ui/Steps.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -85,7 +86,6 @@ import { ModelMenu } from "./ModelMenu.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import {
   ago,
-  duration,
   modelLabel,
   modelName,
   prNumber,
@@ -183,7 +183,7 @@ type Routed = Extract<Entry, { _tag: "Routed" }>;
 
 /**
  * The transcript as people read it: consecutive tool calls fold into one
- * "Worked for 3m · 4 steps" block, consecutive started workers into one list.
+ * "Searched the web, read a page" block, consecutive started workers into one list.
  */
 type Block =
   | { readonly kind: "user"; readonly entry: Extract<Entry, { _tag: "User" }> }
@@ -487,18 +487,24 @@ const webStepView = (h: H, call: ToolCall, result: ToolResult | undefined) => {
       h.summary
         .class("step-row")
         .children(
-          h.span.class("step-verb").children(search ? "Searched" : "Fetched"),
+          h.span
+            .class("step-verb")
+            .children(search ? "Searched the web" : url === "" ? "Read" : `Read ${hostOf(url)}`),
           h.span
             .class("step-target", "step-target-web")
-            .children(
-              search ? targetOf(call.input) : url === "" ? targetOf(call.input) : hostOf(url),
-            ),
-          h.span.class("step-result").children(status),
+            .children(search || url === "" ? targetOf(call.input) : url),
+          status === "running" || status === "failed"
+            ? h.span.class("step-result").children(status)
+            : null,
+          icon(h, "chevronRight", 12, 2.4),
         ),
       search
         ? sources.length === 0
           ? h.pre.class("code").children(result?.output ?? "")
-          : h.div.class("sources").children(sources.map((source) => sourceLink(h, source)))
+          : h.div.class("sources").children(
+              h.div.class("sources-head").children("Results"),
+              sources.map((source) => sourceLink(h, source)),
+            )
         : h.div
             .class("sources")
             .children(
@@ -516,12 +522,7 @@ const stepsView = (
   results: ReadonlyMap<string, ToolResult>,
   live: boolean,
 ) => {
-  const count = block.calls.length;
-
-  const label = [
-    live ? "Working" : `Worked for ${duration(block.to - block.from)}`,
-    count === 0 ? "Thinking" : `${count} ${count === 1 ? "step" : "steps"}`,
-  ].join(" · ");
+  const names = block.calls.map((call) => call.name);
 
   return h.details
     .key(block.id)
@@ -531,9 +532,9 @@ const stepsView = (
         .class("steps-summary")
         .children(
           live ? spinner(h, 13) : null,
-          label,
+          live ? stepsLive(names) : stepsSummary(names),
           sourceStrip(h, blockSources(block, results)),
-          icon(h, "forward", 12, 2.4),
+          icon(h, "chevronRight", 12, 2.4),
         ),
       h.div.class("steps-list").children(
         block.calls.map((call) => {
@@ -552,6 +553,7 @@ const stepsView = (
                   h.span.class("step-verb").children(verbOf(call.name)),
                   h.span.class("step-target").children(targetOf(call.input)),
                   h.span.class("step-result").children(resultOf(result)),
+                  icon(h, "chevronRight", 12, 2.4),
                 ),
               h.pre.class("code").children(call.input),
               result === undefined

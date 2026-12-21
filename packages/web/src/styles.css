@@ -1027,7 +1027,7 @@ button.side-row {
   text-align: left;
 }
 
-/* Steps: "Worked for 3m 12s · 4 steps". */
+/* Steps: "Searched the web, read a page", which opens to one row a step, each of which opens. */
 .steps summary,
 .step summary {
   cursor: pointer;
@@ -1041,10 +1041,10 @@ button.side-row {
 
 .steps-summary {
   display: inline-flex;
-  height: 28px;
+  min-height: 28px;
   align-items: center;
   color: var(--ink-3);
-  font-size: 13px;
+  font-size: 14px;
   gap: 6px;
 }
 
@@ -1052,29 +1052,37 @@ button.side-row {
   color: var(--ink-2);
 }
 
-.steps-summary .icon-forward {
+.steps-summary .icon-chevronRight,
+.step-row .icon-chevronRight {
+  flex: none;
   transition: transform var(--duration) var(--easing);
 }
 
-.steps[open] > .steps-summary .icon-forward {
+.steps[open] > .steps-summary .icon-chevronRight,
+.step[open] > .step-row .icon-chevronRight {
   transform: rotate(90deg);
 }
 
 .steps-list {
   display: flex;
+  overflow: hidden;
   flex-direction: column;
-  margin-top: 6px;
-  padding-left: 10px;
-  border-left: 1px solid var(--line);
+  margin-top: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.step + .step {
+  border-top: 1px solid var(--line);
 }
 
 .step-row {
   display: flex;
-  height: 32px;
+  min-height: 40px;
   align-items: center;
-  padding-left: 10px;
-  border-radius: var(--radius-control);
-  font-size: 13px;
+  padding: 0 14px;
+  color: var(--ink-3);
+  font-size: 13.5px;
   gap: 10px;
 }
 
@@ -1083,17 +1091,14 @@ button.side-row {
 }
 
 .step-verb {
-  width: 92px;
   flex: none;
-  color: var(--ink-2);
-  font-weight: 500;
+  color: var(--ink-3);
 }
 
 .step-target {
   overflow: hidden;
   min-width: 0;
-  flex: 1;
-  color: var(--ink-3);
+  color: var(--ink);
   font: var(--text-code) var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1102,11 +1107,16 @@ button.side-row {
 .step-result {
   overflow: hidden;
   max-width: 180px;
-  padding-right: 8px;
+  flex: none;
+  margin-left: auto;
   color: var(--ink-3);
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.step-result + .icon-chevronRight {
+  margin-left: 0;
 }
 
 .step-failed .step-result {
@@ -1135,26 +1145,42 @@ button.side-row {
 
 .source-mark {
   display: inline-grid;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex: none;
   border: 1px solid var(--line);
-  border-radius: 50%;
+  border-radius: 5px;
   background: var(--raised);
   color: var(--ink-2);
-  font: 600 9px/1 var(--font-sans);
+  font: 600 10px/1 var(--font-sans);
   place-items: center;
 }
 
+.source-strip .source-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 9px;
+}
+
 .step-target-web {
-  font: 13px var(--font-sans);
+  font: 13.5px var(--font-sans);
 }
 
 .sources {
   display: flex;
   flex-direction: column;
-  margin: 4px 0 10px 10px;
+  margin: 0 10px 10px;
+  padding: 8px 6px;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
   gap: 2px;
+}
+
+.sources-head {
+  padding: 2px 8px 4px;
+  color: var(--ink-3);
+  font-size: 12.5px;
 }
 
 .sources > .code {
@@ -1164,18 +1190,18 @@ button.side-row {
 .source {
   display: flex;
   min-width: 0;
-  height: 30px;
+  height: 32px;
   align-items: center;
   padding: 0 8px;
   border-radius: var(--radius-control);
   color: var(--ink-2);
-  font-size: 13px;
-  gap: 8px;
+  font-size: 13.5px;
+  gap: 10px;
   text-decoration: none;
 }
 
 .source:hover {
-  background: var(--sunken);
+  background: var(--raised);
 }
 
 .source-title {
@@ -1193,7 +1219,7 @@ button.side-row {
 
 .step > .code,
 .step > .diff {
-  margin: 4px 0 10px 10px;
+  margin: 0 10px 10px;
 }
 
 .code {
@@ -4880,8 +4906,8 @@ li > .ctx-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .step-verb {
-    width: 64px;
+  .step-result {
+    display: none;
   }
 }
 
