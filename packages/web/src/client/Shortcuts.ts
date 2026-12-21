@@ -1,18 +1,99 @@
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
+import { Command } from "effect/ui";
 
-/** App-wide keyboard shortcuts, as streams. ⌘K or Ctrl+K opens search. */
-export class Shortcuts extends Context.Service<
-  Shortcuts,
-  { readonly search: Stream.Stream<void> }
->()("farstep/Shortcuts") {
-  static readonly layer = Layer.succeed(Shortcuts, {
-    search: Stream.fromEventListener<KeyboardEvent>(document, "keydown").pipe(
-      Stream.filter((event) => (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k"),
-      Stream.tap((event) => Effect.sync(() => event.preventDefault())),
-      Stream.as(undefined),
-    ),
-  });
-}
+/** What a key does on the page. Each one presses the control that does it with a click. */
+export const Pressed = Schema.Literals([
+  "close",
+  "model",
+  "mode",
+  "review",
+  "previous",
+  "next",
+  "new",
+]);
+
+type Pressed = typeof Pressed.Type;
+
+const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.userAgent ?? "");
+
+/** ⌘ on a Mac, Ctrl elsewhere. */
+export const MOD = isMac ? "⌘" : "Ctrl ";
+
+const ALT = isMac ? "⌥" : "Alt ";
+
+const SHIFT = isMac ? "⇧" : "Shift ";
+
+export const NEW_KEYS = `${SHIFT}${MOD}O`;
+
+/** The keys, as the list in the app shows them. */
+export const KEY_GROUPS: ReadonlyArray<{
+  readonly title: string;
+  readonly keys: ReadonlyArray<{ readonly keys: string; readonly does: string }>;
+}> = [
+  {
+    title: "Anywhere",
+    keys: [
+      { keys: `${MOD}K`, does: "Search" },
+      { keys: NEW_KEYS, does: "New chat, or new thread in a project" },
+      { keys: `${ALT}↑  ${ALT}↓`, does: "Previous or next chat" },
+      { keys: `${MOD}/`, does: "This list" },
+      { keys: "Esc", does: "Close what is on top, or stop the agent" },
+    ],
+  },
+  {
+    title: "Chat",
+    keys: [
+      { keys: "Enter", does: "Send. While the agent works, the message waits" },
+      { keys: `${SHIFT}Enter`, does: "New line" },
+      { keys: "↑", does: "Edit the last message, in an empty box" },
+      { keys: "/", does: "Skills and commands" },
+      { keys: "@", does: "Files, threads and connections" },
+      { keys: `${MOD}.`, does: "Model" },
+      { keys: `${SHIFT}${MOD}.`, does: "Permission mode" },
+      { keys: `${MOD}\\`, does: "Review changes" },
+      { keys: "1  2  3", does: "Answer a permission question" },
+    ],
+  },
+];
+
+const click = (selector: string) => {
+  globalThis.document.querySelector<HTMLElement>(selector)?.click();
+};
+
+const isTyping = () =>
+  globalThis.document.activeElement?.closest("input, textarea, select, [contenteditable]") !== null;
+
+/** Every layer has a scrim behind it that closes it. The last one on the page is on top. */
+const closeTop = () => {
+  const scrims = globalThis.document.querySelectorAll<HTMLElement>(
+    ".menu-scrim, .model-menu-scrim, .sheet-scrim",
+  );
+
+  const top = scrims.item(scrims.length - 1);
+
+  if (top !== null) top.click();
+  else if (!isTyping()) click(".stop-button");
+};
+
+const step = (by: number) => {
+  const rows = [...globalThis.document.querySelectorAll<HTMLElement>(".side-scroll a.side-row")];
+  const at = rows.findIndex((row) => row.getAttribute("aria-current") === "page");
+
+  // From a page that is not a chat, either key opens the first one.
+  rows[at === -1 ? 0 : at + by]?.click();
+};
+
+const actions: Record<Pressed, () => void> = {
+  close: closeTop,
+  model: () => click(".composer-foot .model-picker"),
+  mode: () => click(".foot-mode"),
+  review: () => click(".review [aria-label='Close'], [data-review]"),
+  previous: () => step(-1),
+  next: () => step(1),
+  new: () => click("[data-new]"),
+};
+
+export const Press = Command.make("farstep/Press", { args: { what: Pressed } }, ({ what }) =>
+  Effect.sync(actions[what]),
+);

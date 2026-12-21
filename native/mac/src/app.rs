@@ -2166,7 +2166,7 @@ pub fn answer_approval(s: &mut State, approval_id: &str, decision: EntryApproval
     let Some(thread_id) = thread_on_show(s) else { return };
     s.approvals_sent.insert(approval_id.to_owned(), decision);
     s.approval_error = None;
-    let payload = AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision };
+    let payload = AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision, reason: None };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     std::thread::spawn(move || {

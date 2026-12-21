@@ -33,12 +33,47 @@ import { ControlsEditor, modeHint, modeLabel, skillNames } from "./Controls.ts";
 /** A chat that opens is ready to type in. On a touch screen that would open the keyboard. */
 export const FocusOnOpen = Mount.make("FocusOnOpen", {}, (input: HTMLTextAreaElement) =>
   Effect.sync(() => {
-    if (globalThis.matchMedia("(hover: hover)").matches) {
-      input.focus({ preventScroll: true });
-      input.setSelectionRange(input.value.length, input.value.length);
-    }
+    if (globalThis.matchMedia("(hover: hover)").matches) toEnd(input);
 
     return Component.noop;
+  }),
+);
+
+const toEnd = (input: HTMLTextAreaElement) => {
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(input.value.length, input.value.length);
+};
+
+/** A key for the page itself: an open menu or dialog, a field, or a button that Space presses. */
+const isTaken = (event: KeyboardEvent) => {
+  const at = globalThis.document.activeElement;
+
+  if (at?.closest("input, textarea, select, iframe, [contenteditable], [role=menu]")) return true;
+
+  if (globalThis.document.querySelector("[aria-modal=true]") !== null) return true;
+
+  return event.key === " " && at !== null && at !== globalThis.document.body;
+};
+
+/** The message box of a chat: ready on open, and what is typed elsewhere on the page goes in it. */
+export const ComposerFocus = Mount.make("ComposerFocus", {}, (input: HTMLTextAreaElement) =>
+  Effect.gen(function* () {
+    if (globalThis.matchMedia("(hover: hover)").matches) toEnd(input);
+
+    const typed = (event: KeyboardEvent) => {
+      const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.isComposing;
+
+      // The key goes on to the box that has the focus now.
+      if (event.key.length === 1 && plain && !event.defaultPrevented && !isTaken(event))
+        toEnd(input);
+    };
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() => globalThis.document.addEventListener("keydown", typed)),
+      () => Effect.sync(() => globalThis.document.removeEventListener("keydown", typed)),
+    );
+
+    return yield* Effect.never;
   }),
 );
 

@@ -85,3 +85,56 @@ export const GlideOnGrowth = Mount.make("GlideOnGrowth", {}, (transcript: HTMLEl
     return yield* Effect.never;
   }),
 );
+
+/** Farther up than this, the reader has left the newest text. */
+const AWAY = 240;
+
+/**
+ * The round arrow over the message box: it shows while the reader is far up, and gets a dot
+ * when new text arrives there. Lives inside `.thread-main`, beside the scroll box.
+ */
+export const JumpToLatest = Mount.make("JumpToLatest", {}, (button: HTMLButtonElement) =>
+  Effect.gen(function* () {
+    const box = button.closest(".thread-main")?.querySelector<HTMLElement>(".thread-scroll");
+    const transcript = box?.querySelector<HTMLElement>(".transcript");
+
+    if (box === undefined || box === null || transcript === undefined || transcript === null)
+      return Component.noop;
+
+    let height = transcript.offsetHeight;
+
+    const place = () => {
+      const away = box.scrollTop < -AWAY;
+
+      button.toggleAttribute("data-shown", away);
+
+      if (!away) button.removeAttribute("data-fresh");
+    };
+
+    const sizes = new ResizeObserver(() => {
+      if (transcript.offsetHeight > height + 4 && box.scrollTop < -AWAY)
+        button.setAttribute("data-fresh", "");
+
+      height = transcript.offsetHeight;
+      place();
+    });
+
+    const jump = () => box.scrollTo({ top: 0, behavior: "smooth" });
+
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        box.addEventListener("scroll", place, { passive: true });
+        button.addEventListener("click", jump);
+        sizes.observe(transcript);
+      }),
+      () =>
+        Effect.sync(() => {
+          box.removeEventListener("scroll", place);
+          button.removeEventListener("click", jump);
+          sizes.disconnect();
+        }),
+    );
+
+    return yield* Effect.never;
+  }),
+);

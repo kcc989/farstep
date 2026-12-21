@@ -9,6 +9,7 @@ import {
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { MemoryFile, Project } from "@farstep/contract/Project";
 import {
+  type Attachment,
   Entry,
   type ThreadShare,
   type ChangeRequest,
@@ -48,7 +49,9 @@ import {
   UnstageFile,
 } from "../client/Attachments.ts";
 import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
-import { GlideOnGrowth } from "../client/Glide.ts";
+import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
+import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
+import { languageOfPath } from "../ui/Code.ts";
 import { steadyMarkdown } from "../ui/LiveText.ts";
 import { messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
@@ -64,7 +67,14 @@ import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
-import { ChatModes, FocusOnOpen, isAlmostFull, PlusMenu, UsageRing } from "./Composer.ts";
+import {
+  ChatModes,
+  ComposerFocus,
+  FocusOnOpen,
+  isAlmostFull,
+  PlusMenu,
+  UsageRing,
+} from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
@@ -109,7 +119,7 @@ import {
 } from "../ui/Slash.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { icon, spinner } from "../ui/Icons.ts";
+import { type IconName, icon, spinner } from "../ui/Icons.ts";
 import {
   ago,
   modelLabel,
@@ -127,6 +137,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   SubmittedDraft: {},
+  /** Up in an empty composer: the last message again, or the one that still waits. */
+  RecalledLast: {},
   SucceededSend: {},
   FailedSend: { reason: Schema.String },
   /** A send failed: the text and the files go back in the composer. */
@@ -168,6 +180,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedReply: { text: Schema.String },
   ClickedCopy: { id: Schema.String, text: Schema.String },
   ClickedCopyLink: { id: Schema.String },
+  /** The "Copied" mark has shown long enough. */
+  CopiedPassed: { id: Schema.String },
   ClickedShare: {},
   ClosedShare: {},
   ClickedViewChange: {},
@@ -187,10 +201,16 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedExport: { name: Schema.String, text: Schema.String, type: Schema.String },
   ClickedFork: { upTo: Schema.NullOr(Schema.String) },
   Forked: { projectId: Schema.String, threadId: Schema.String, chat: Schema.Boolean },
-  AskedRewind: { entryId: Schema.String },
-  CancelledRewind: {},
-  ClickedRewind: {},
-  Rewound: { text: Schema.String },
+  /** Edit an earlier message in its place; sending it drops what came after. */
+  StartedEdit: { entryId: Schema.String, text: Schema.String },
+  ChangedEdit: { text: Schema.String },
+  CancelledEdit: {},
+  SubmittedEdit: {},
+  /** Put an earlier message in the composer again, as a new message. */
+  ClickedReuse: { text: Schema.String },
+  ClickedRetry: {},
+  /** The thread is back before the message: send this in its place. */
+  Rewound: { text: Schema.String, files: Schema.Array(StagedFile) },
   Failed: { reason: Schema.String },
   MovedSlash: { delta: Schema.Number },
   PickedSlash: { item: SlashItem },
@@ -363,8 +383,13 @@ const blockKey = (block: Block) => {
 
 const parse = (text: string) => MarkdownParser.parseMarkdownLenient(text, { islands: {} }).document;
 
-const storedProse = (h: H, _id: string, text: string) =>
-  Markdown.view(h, parse(text)).class("prose");
+/** Code blocks with a copy button, which needs a key of its own on the whole page. */
+const codeViews = (id: string): Partial<Markdown.Views<Msg>> => ({
+  CodeBlock: (h, block, index) => codeBlock(h, block, `${id}-${index}`),
+});
+
+const storedProse = (h: H, id: string, text: string) =>
+  Markdown.view(h, parse(text), { views: codeViews(id) }).class("prose");
 
 /** Prose that does not change: built once, not on each frame of the answer under it. */
 const prose = (h: H, id: string, text: string) => h.lazy(storedProse, id, text);
@@ -383,18 +408,22 @@ const fadingWords = {
 const FADING_BLOCKS = 2;
 
 /** An answer while the model writes it. */
-const liveProse = (h: H, text: string) => {
+const liveProse = (h: H, id: string, text: string) => {
   const document = parse(steadyMarkdown(text));
   const from = Math.max(0, document.blocks.length - FADING_BLOCKS);
 
   return h.div
     .class("prose")
     .children(
-      Markdown.viewBlocks(h, { ...document, blocks: document.blocks.slice(0, from) }),
+      Markdown.viewBlocks(
+        h,
+        { ...document, blocks: document.blocks.slice(0, from) },
+        { views: codeViews(id) },
+      ),
       Markdown.viewBlocks(
         h,
         { ...document, blocks: document.blocks.slice(from) },
-        { views: fadingWords },
+        { views: { ...codeViews(`${id}-end`), ...fadingWords } },
       ),
     );
 };
@@ -491,7 +520,7 @@ const resultOf = (result: ToolResult | undefined) => {
 
 const isDiff = (text: string) => /^@@ /m.test(text);
 
-const diffView = (h: H, text: string) =>
+const diffView = (h: H, text: string, language: string | null) =>
   h.div.class("diff").children(
     h.div.class("diff-body").children(
       text.split("\n").map((line, index) => {
@@ -507,7 +536,9 @@ const diffView = (h: H, text: string) =>
           )
           .children(
             h.span.class("diff-sign").children(sign),
-            sign === "" && !line.startsWith(" ") ? line : line.slice(1),
+            ...(sign === "" && !line.startsWith(" ")
+              ? [line]
+              : codeSpans(h, line.slice(1), language)),
           );
       }),
     ),
@@ -676,7 +707,7 @@ const stepRow = (h: H, call: ToolCall, result: ToolResult | undefined, abstract:
       result === undefined
         ? null
         : isDiff(result.output)
-          ? diffView(h, result.output)
+          ? diffView(h, result.output, languageOfPath(targetOf(call.input)))
           : h.pre.class("code").children(result.output),
     );
 };
@@ -1054,56 +1085,100 @@ const threadTools = (h: H, forkable: boolean) => [
     .children(icon(h, "share", 17)),
 ];
 
-/** Below a message: rewind to it (owner messages) or fork from it (agent replies). */
-const turnTools = (h: H, block: Block, confirming: string | null): Content | null => {
-  if (block.kind === "user") {
-    if (confirming === block.entry.id)
-      return h.div
-        .class("turn-confirm")
-        .attr("role", "group")
-        .attr("aria-label", "Rewind")
-        .children(
-          h.span.children(
-            "Remove this message and everything after it? Files and branches stay as they are.",
-          ),
-          h.div
-            .class("turn-confirm-actions")
-            .children(
-              h.button
-                .class("button-quiet")
-                .attr("type", "button")
-                .on("click", ThreadPageMessage.CancelledRewind())
-                .children("Cancel"),
-              h.button
-                .class("button button-primary turn-confirm-go")
-                .attr("type", "button")
-                .on("click", ThreadPageMessage.ClickedRewind())
-                .children("Rewind"),
-            ),
-        );
+/** An icon button under a message. */
+const turnTool = (h: H, glyph: IconName, label: string, onClick: Msg) =>
+  h.button
+    .key(label)
+    .class("turn-tool")
+    .attr("type", "button")
+    .attr("aria-label", label)
+    .attr("title", label)
+    .on("click", onClick)
+    .children(icon(h, glyph, 15));
 
-    return h.div.class("turn-tools").children(
-      h.button
-        .class("turn-tool")
-        .attr("type", "button")
-        .attr("title", "Remove this message and later ones, then edit it")
-        .on("click", ThreadPageMessage.AskedRewind({ entryId: block.entry.id }))
-        .children(icon(h, "rewind", 14), "Rewind"),
-    );
-  }
+const copyTool = (h: H, ui: TurnUi, id: string, text: string) =>
+  ui.copied === id
+    ? turnTool(h, "check", "Copied", ThreadPageMessage.CopiedPassed({ id }))
+    : turnTool(h, "copy", "Copy", ThreadPageMessage.ClickedCopy({ id, text }));
+
+/** What the tools under a message show: the "Copied" mark, and the message being edited. */
+type TurnUi = {
+  readonly copied: string | null;
+  readonly editing: { readonly entryId: string; readonly text: string } | null;
+};
+
+/** Below a message: copy it, edit it (the owner's), try again (the last reply) or fork. */
+const turnTools = (h: H, block: Block, ui: TurnUi, last: boolean): Content | null => {
+  if (block.kind === "user")
+    return h.div
+      .class("turn-tools")
+      .children(
+        h.span.class("turn-time").children(clockTime(block.entry.at)),
+        copyTool(h, ui, block.entry.id, block.entry.text),
+        turnTool(
+          h,
+          "pen",
+          "Edit",
+          ThreadPageMessage.StartedEdit({ entryId: block.entry.id, text: block.entry.text }),
+        ),
+      );
 
   if (block.kind === "agent")
-    return h.div.class("turn-tools").children(
-      h.button
-        .class("turn-tool")
-        .attr("type", "button")
-        .attr("title", "A new thread with the conversation up to here")
-        .on("click", ThreadPageMessage.ClickedFork({ upTo: block.entry.id }))
-        .children(icon(h, "fork", 14), "Fork from here"),
-    );
+    return h.div
+      .class("turn-tools", last && "turn-tools-shown")
+      .children(
+        copyTool(h, ui, block.entry.id, block.entry.text),
+        last ? turnTool(h, "reload", "Retry", ThreadPageMessage.ClickedRetry()) : null,
+        turnTool(
+          h,
+          "fork",
+          "Fork from here",
+          ThreadPageMessage.ClickedFork({ upTo: block.entry.id }),
+        ),
+        h.span.class("turn-time").children(clockTime(block.entry.at)),
+      );
 
   return null;
 };
+
+/** An owner message while it is edited, in its own place. */
+const editBox = (h: H, text: string) =>
+  h.div.class("turn-edit").children(
+    h.textarea
+      .class("turn-edit-input")
+      .onMount(FocusOnOpen())
+      .attr("rows", "2")
+      .attr("aria-label", "Edit message")
+      .value(text)
+      .on("input", ({ value }) => ThreadPageMessage.ChangedEdit({ text: value }))
+      .on(
+        "keydown",
+        ({ key, shift, composing }) => {
+          if (composing) return undefined;
+
+          if (key === "Escape") return ThreadPageMessage.CancelledEdit();
+
+          return key === "Enter" && !shift ? ThreadPageMessage.SubmittedEdit() : undefined;
+        },
+        { preventDefault: true },
+      ),
+    h.div.class("turn-edit-foot").children(
+      h.span
+        .class("turn-edit-note")
+        .children("Removes the messages after this one. Files and branches do not change."),
+      h.button
+        .class("button button-small")
+        .attr("type", "button")
+        .on("click", ThreadPageMessage.CancelledEdit())
+        .children("Cancel"),
+      h.button
+        .class("button button-small button-primary")
+        .attr("type", "button")
+        .disabled(text.trim() === "")
+        .on("click", ThreadPageMessage.SubmittedEdit())
+        .children("Send"),
+    ),
+  );
 
 /** One export button: builds the file from the entries the page already shows. */
 const exportButton = (
@@ -1357,6 +1432,7 @@ const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline:
             .class("button")
             .attr("type", "button")
             .attr("title", "Read the diff and comment on lines")
+            .attr("data-review", "")
             .on("click", ThreadPageMessage.OpenedReview())
             .children("Review changes"),
         ),
@@ -1435,7 +1511,7 @@ const changeSheet = (
                           h.span.class("change-file-path").children(file.path),
                           file.note === "" ? null : h.span.class("repo-host").children(file.note),
                         ),
-                      file.body === "" ? null : diffView(h, file.body),
+                      file.body === "" ? null : diffView(h, file.body, languageOfPath(file.path)),
                     ),
                 ),
           diff !== null && diff.truncated
@@ -1487,6 +1563,7 @@ const prCard = (
             .class("button")
             .attr("type", "button")
             .attr("title", "Read the diff and comment on lines")
+            .attr("data-review", "")
             .on("click", ThreadPageMessage.OpenedReview())
             .children("Review changes"),
         ),
@@ -1520,6 +1597,7 @@ const workerRail = (
           .class("button rail-review")
           .attr("type", "button")
           .attr("title", "Read the diff and comment on lines")
+          .attr("data-review", "")
           .on("click", ThreadPageMessage.OpenedReview())
           .children("Review changes")
       : null,
@@ -1875,8 +1953,7 @@ const transcript = (
   threads: ReadonlyArray<ThreadSummary>,
   credentials: ReadonlyArray<Credential>,
   open: { readonly artifactId: string; readonly version: number } | null,
-  /** Rewind and fork controls, or null where they do not apply (the project chat). */
-  tools: { readonly confirming: string | null } | null,
+  ui: TurnUi,
 ): ReadonlyArray<TranscriptContent> => {
   const now = Date.now();
   const results = new Map<string, ToolResult>();
@@ -1887,6 +1964,9 @@ const transcript = (
   const blocks = blocksOf(view.entries);
   const working = view.summary?.state === "Working";
 
+  // The newest reply keeps its tools in view, once the agent is done.
+  const lastReply = working ? -1 : blocks.findLastIndex((block) => block.kind === "agent");
+
   const titleOf = (threadId: string) => threads.find((thread) => thread.id === threadId)?.title;
 
   return blocks.map((block, index) => {
@@ -1895,6 +1975,14 @@ const transcript = (
     const body: TranscriptContent = (() => {
       switch (block.kind) {
         case "user":
+          if (ui.editing?.entryId === block.entry.id)
+            return h.div
+              .class("msg-user-body")
+              .children(
+                messageAttachments(h, projectId, block.entry.attachments),
+                editBox(h, ui.editing.text),
+              );
+
           return h.div
             .class("msg-user-body")
             .children(
@@ -1905,7 +1993,7 @@ const transcript = (
             );
         case "agent":
           return view.live?.entryId === block.entry.id
-            ? liveProse(h, block.entry.text)
+            ? liveProse(h, block.entry.id, block.entry.text)
             : prose(h, block.entry.id, block.entry.text);
         case "steps":
           return stepsView(h, block, results, live);
@@ -1998,7 +2086,12 @@ const transcript = (
     return h.div
       .key(blockKey(block))
       .class("block", `block-${block.kind}`)
-      .children(body, tools === null ? null : turnTools(h, block, tools.confirming));
+      .children(
+        body,
+        view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
+          ? null
+          : turnTools(h, block, ui, index === lastReply),
+      );
   });
 };
 
@@ -2080,12 +2173,9 @@ const SaveReactions = Command.make(
     Effect.sync(() => globalThis.localStorage.setItem(REACTIONS_KEY, JSON.stringify(reactions))),
 );
 
-const CopyText = Command.make(
-  "farstep/CopyChatText",
-  { args: { text: Schema.String } },
-  ({ text }) =>
-    Effect.promise(() => globalThis.navigator.clipboard.writeText(text)).pipe(Effect.ignore),
-);
+/** Copy text; the mark on what was copied goes after a moment. */
+const copied = (id: string, text: string) =>
+  CopyForAMoment.make({ text }).pipe(Command.map(() => ThreadPageMessage.CopiedPassed({ id })));
 
 const DownloadText = Command.make(
   "farstep/DownloadThreadExport",
@@ -2134,6 +2224,15 @@ const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>) =>
       );
   });
 
+/** The time of a message today, or its date before that. */
+const clockTime = (at: number) => {
+  const date = new Date(at);
+
+  return date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
+
 const timeTitle = (at: number) =>
   new Date(at).toLocaleString(undefined, {
     dateStyle: "medium",
@@ -2151,6 +2250,8 @@ const messageActions = (
   h: H,
   ui: ChatUi,
   item: { readonly id: string; readonly at: number; readonly text: string },
+  /** The owner's own message can be edited and sent again. */
+  own: boolean,
   thread: { readonly href: string } | null,
   now: number,
 ) => {
@@ -2183,6 +2284,15 @@ const messageActions = (
       .attr("aria-label", ui.copied === item.id ? "Copied" : "Copy")
       .on("click", ThreadPageMessage.ClickedCopy({ id: item.id, text: item.text }))
       .children(icon(h, ui.copied === item.id ? "check" : "copy", 16)),
+    own
+      ? h.button
+          .class("msg-action")
+          .attr("type", "button")
+          .attr("aria-label", "Edit and send again")
+          .attr("title", "Edit and send again")
+          .on("click", ThreadPageMessage.ClickedReuse({ text: item.text }))
+          .children(icon(h, "pen", 16))
+      : null,
     h.button
       .class("msg-action")
       .attr("type", "button")
@@ -2292,7 +2402,7 @@ const chatTranscript = (
           .attr("id", `m-${item.id}`)
           .class("msg msg-user")
           .children(
-            messageActions(h, ui, item, null, now),
+            messageActions(h, ui, item, true, null, now),
             messageAttachments(h, projectId, item.attachments),
             item.text.trim() === "" ? null : h.div.class("bubble").children(item.text),
             reactionChips(h, item.id, ui.reactions[item.id]),
@@ -2303,8 +2413,8 @@ const chatTranscript = (
           .attr("id", `m-${item.id}`)
           .class("msg msg-agent")
           .children(
-            messageActions(h, ui, item, null, now),
-            live === item.id ? liveProse(h, item.text) : prose(h, item.id, item.text),
+            messageActions(h, ui, item, false, null, now),
+            live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
             reactionChips(h, item.id, ui.reactions[item.id]),
             item.threads.length === 0
               ? null
@@ -2322,7 +2432,7 @@ const chatTranscript = (
           .attr("id", `m-${item.id}`)
           .class("msg msg-agent msg-from-thread")
           .children(
-            messageActions(h, ui, item, { href: threadHref(item.threadId) }, now),
+            messageActions(h, ui, item, false, { href: threadHref(item.threadId) }, now),
             threadHeader(
               h,
               projectId,
@@ -2390,6 +2500,55 @@ const chatTranscript = (
   });
 };
 
+const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
+  Option.getOrUndefined(AsyncResult.value(feed));
+
+/** Send a message. When that fails, its text and files go back in the composer. */
+const sendMessage = (
+  chat: { readonly projectId: string; readonly threadId: ThreadId },
+  text: string,
+  files: ReadonlyArray<StagedFile>,
+) =>
+  SendWithFiles.make({
+    projectId: chat.projectId,
+    threadId: chat.threadId,
+    text,
+    files,
+  }).pipe(
+    Command.map((result) =>
+      result.ok
+        ? ThreadPageMessage.SucceededSend()
+        : ThreadPageMessage.FailedSendFiles({
+            reason: result.error ?? "Send failed",
+            text,
+            files,
+          }),
+    ),
+  );
+
+/** Go back to before an owner message, then send `text` in its place. */
+const sendInstead = (
+  threadId: ThreadId,
+  entryId: string,
+  text: string,
+  attachments: ReadonlyArray<Attachment> | undefined,
+) =>
+  RewindThread.make({ threadId, entryId }).pipe(
+    Command.match({
+      onSuccess: () => ThreadPageMessage.Rewound({ text, files: stagedAgain(attachments ?? []) }),
+      onFailure: () =>
+        ThreadPageMessage.Failed({ reason: "Could not change the message. Try again." }),
+    }),
+  );
+
+const takeBack = (threadId: ThreadId, message: WaitingMessage, edit: boolean) =>
+  RemoveWaiting.make({ threadId, requestId: message.requestId }).pipe(
+    Command.match({
+      onSuccess: ({ removed }) => ThreadPageMessage.TookBack({ message, edit, removed }),
+      onFailure: failed("Could not take the message back. Try again."),
+    }),
+  );
+
 export const ThreadPageNoDeps = Html.component({
   name: "ThreadPage",
   props: Schema.Struct({
@@ -2425,8 +2584,8 @@ export const ThreadPageNoDeps = Html.component({
     share: Schema.Boolean,
     /** The diff of the thread's change request is open. */
     change: Schema.Boolean,
-    /** The owner message a rewind waits to be confirmed on. */
-    rewind: Schema.NullOr(Schema.String),
+    /** The owner message that is edited in its place, with the text typed so far. */
+    editing: Schema.NullOr(Schema.Struct({ entryId: Schema.String, text: Schema.String })),
     /** The highlighted row of the / or @ menu; Escape closes it until the draft changes. */
     slashIndex: Schema.Number,
     slashClosed: Schema.Boolean,
@@ -2493,7 +2652,7 @@ export const ThreadPageNoDeps = Html.component({
     browser: false,
     share: false,
     change: false,
-    rewind: null,
+    editing: null,
     slashIndex: 0,
     slashClosed: false,
     prompt: null,
@@ -2690,37 +2849,30 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: quoteOf(text, $.model.draft), menu: null }).run(
         FocusComposer.make({}).pipe(Command.asNoop),
       ),
-    ClickedCopy: ($, { id, text }) =>
-      $.evolve({ copied: id, menu: null }).run(CopyText.make({ text }).pipe(Command.asNoop)),
+    ClickedCopy: ($, { id, text }) => $.evolve({ copied: id, menu: null }).run(copied(id, text)),
+    CopiedPassed: ($, { id }) => ($.model.copied === id ? $.evolve({ copied: null }) : $.model),
     ClickedCopyLink: ($, { id }) =>
       $.evolve({ copied: id, menu: null }).run(
-        CopyText.make({
-          text: `${globalThis.location.origin}${globalThis.location.pathname}#m-${id}`,
-        }).pipe(Command.asNoop),
+        copied(id, `${globalThis.location.origin}${globalThis.location.pathname}#m-${id}`),
       ),
     SubmittedDraft: ($) => {
       const { files, draft: text } = $.model;
 
       return text.trim() === "" && files.length === 0
         ? $.model
-        : $.evolve({ draft: "", notice: null, files: [] }).run(
-            SendWithFiles.make({
-              projectId: $.props.projectId,
-              threadId: $.props.threadId,
-              text,
-              files,
-            }).pipe(
-              Command.map((result) =>
-                result.ok
-                  ? ThreadPageMessage.SucceededSend()
-                  : ThreadPageMessage.FailedSendFiles({
-                      reason: result.error ?? "Send failed",
-                      text,
-                      files,
-                    }),
-              ),
-            ),
-          );
+        : $.evolve({ draft: "", notice: null, files: [] }).run(sendMessage($.props, text, files));
+    },
+    RecalledLast: ($) => {
+      const view = viewOf($.queries.feed);
+      const waiting = view?.summary?.waiting?.at(-1);
+
+      if (waiting !== undefined) return $.run(takeBack($.props.threadId, waiting, true));
+
+      const last = view?.entries.findLast((entry) => Entry.guards.User(entry));
+
+      return last === undefined
+        ? $.model
+        : $.evolve({ draft: last.text }).run(FocusComposer.make({}).pipe(Command.asNoop));
     },
     SucceededSend: ($) => $.model,
     FailedSend: ($, { reason }) => $.evolve({ notice: reason }),
@@ -2740,14 +2892,7 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     ClickedTakeBack: ($, { message, edit }) =>
-      $.evolve({ notice: null }).run(
-        RemoveWaiting.make({ threadId: $.props.threadId, requestId: message.requestId }).pipe(
-          Command.match({
-            onSuccess: ({ removed }) => ThreadPageMessage.TookBack({ message, edit, removed }),
-            onFailure: failed("Could not take the message back. Try again."),
-          }),
-        ),
-      ),
+      $.evolve({ notice: null }).run(takeBack($.props.threadId, message, edit)),
     TookBack: ($, { message, edit, removed }) => {
       if (!removed) return $.evolve({ notice: "The agent already has this message." });
 
@@ -2871,8 +3016,7 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     ClickedExport: ($, file) => $.run(DownloadText.make(file).pipe(Command.asNoop)),
-    ClickedCopyShare: ($, { url }) =>
-      $.evolve({ copied: "share" }).run(CopyText.make({ text: url }).pipe(Command.asNoop)),
+    ClickedCopyShare: ($, { url }) => $.evolve({ copied: "share" }).run(copied("share", url)),
     ClickedFork: ($, { upTo }) =>
       $.evolve({ notice: null }).run(
         ForkThread.make({ threadId: $.props.threadId, upTo }).pipe(
@@ -2894,22 +3038,39 @@ export const ThreadPageNoDeps = Html.component({
           : Navigation.Thread.push({ params: { projectId, threadId } })
         ).pipe(Command.map(() => ThreadPageMessage.FinishedAction())),
       ),
-    AskedRewind: ($, { entryId }) => $.evolve({ rewind: entryId }),
-    CancelledRewind: ($) => $.evolve({ rewind: null }),
-    ClickedRewind: ($) =>
-      $.model.rewind === null
+    StartedEdit: ($, { entryId, text }) => $.evolve({ editing: { entryId, text } }),
+    ChangedEdit: ($, { text }) =>
+      $.model.editing === null
         ? $.model
-        : $.evolve({ rewind: null, notice: null }).run(
-            RewindThread.make({ threadId: $.props.threadId, entryId: $.model.rewind }).pipe(
-              Command.match({
-                onSuccess: ({ text }) => ThreadPageMessage.Rewound({ text }),
-                onFailure: () =>
-                  ThreadPageMessage.Failed({ reason: "Could not rewind the thread." }),
-              }),
-            ),
-          ),
-    Rewound: ($, { text }) =>
-      $.evolve({ draft: text }).run(FocusComposer.make({}).pipe(Command.asNoop)),
+        : $.evolve({ editing: { entryId: $.model.editing.entryId, text } }),
+    CancelledEdit: ($) => $.evolve({ editing: null }),
+    SubmittedEdit: ($) => {
+      const { editing } = $.model;
+
+      if (editing === null || editing.text.trim() === "") return $.model;
+
+      const target = viewOf($.queries.feed)
+        ?.entries.filter((entry) => Entry.guards.User(entry))
+        .find((entry) => entry.id === editing.entryId);
+
+      return $.evolve({ editing: null, notice: null }).run(
+        sendInstead($.props.threadId, editing.entryId, editing.text, target?.attachments),
+      );
+    },
+    ClickedReuse: ($, { text }) =>
+      $.evolve({ draft: (draft) => joinDrafts(text, draft), menu: null }).run(
+        FocusComposer.make({}).pipe(Command.asNoop),
+      ),
+    ClickedRetry: ($) => {
+      const last = viewOf($.queries.feed)?.entries.findLast((entry) => Entry.guards.User(entry));
+
+      return last === undefined
+        ? $.model
+        : $.evolve({ notice: null }).run(
+            sendInstead($.props.threadId, last.id, last.text, last.attachments),
+          );
+    },
+    Rewound: ($, { text, files }) => $.run(sendMessage($.props, text, files)),
     ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
     OpenedArtifact: ($, { artifactId, version }) =>
@@ -3071,7 +3232,7 @@ export const ThreadPageNoDeps = Html.component({
                             threads,
                             credentials,
                             model.artifact,
-                            { confirming: model.rewind },
+                            model,
                           )),
                       summary?.state === "Working"
                         ? activityLine(h, activityOf(value, !orchestrator))
@@ -3092,6 +3253,13 @@ export const ThreadPageNoDeps = Html.component({
                   .class("composer-dock")
                   .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
                   .children(
+                    h.button
+                      .class("jump-latest")
+                      .attr("type", "button")
+                      .attr("aria-label", "Jump to the latest message")
+                      .attr("title", "Jump to the latest message")
+                      .onMount(JumpToLatest())
+                      .children(icon(h, "arrowDown", 16, 2)),
                     isAlmostFull(summary?.context)
                       ? h.div
                           .class("composer-almost-full")
@@ -3127,7 +3295,7 @@ export const ThreadPageNoDeps = Html.component({
                           }),
                           h.textarea
                             .class("composer-input")
-                            .onMount(FocusOnOpen())
+                            .onMount(ComposerFocus())
                             .attr("rows", "1")
                             .attr(
                               "placeholder",
@@ -3171,8 +3339,15 @@ export const ThreadPageNoDeps = Html.component({
                                     return ThreadPageMessage.PickedSlash({ item: row.item });
                                 }
 
-                                if (key === "Escape" && !composing && summary?.state === "Working")
-                                  return ThreadPageMessage.ClickedStop();
+                                if (key === "Escape" && !composing) {
+                                  if (model.menu !== null) return ThreadPageMessage.ClosedMenu();
+
+                                  if (summary?.state === "Working")
+                                    return ThreadPageMessage.ClickedStop();
+                                }
+
+                                if (key === "ArrowUp" && empty && !composing)
+                                  return ThreadPageMessage.RecalledLast();
 
                                 return key === "Enter" && !shift && !composing
                                   ? ThreadPageMessage.SubmittedDraft()

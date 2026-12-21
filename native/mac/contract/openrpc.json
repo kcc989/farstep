@@ -11048,6 +11048,20 @@
             ]
           },
           "required": true
+        },
+        {
+          "name": "reason",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -11071,6 +11085,16 @@
               "once",
               "always",
               "deny"
+            ]
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },

@@ -1031,6 +1031,8 @@ pub struct AnswerApprovalPayload {
     #[serde(rename = "approvalId")]
     pub approval_id: String,
     pub decision: EntryApprovalDoneDecision,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub reason: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

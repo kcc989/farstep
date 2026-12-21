@@ -17,6 +17,8 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DiffTag, GetThreadDiff, SendReview } from "../client/Rpc.ts";
+import { languageOfPath } from "../ui/Code.ts";
+import { codeSpans } from "./Code.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 
 /**
@@ -224,7 +226,10 @@ const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts
         h.span.class("review-num").children(row.new === null ? "" : String(row.new)),
         h.span
           .class("review-code")
-          .children(h.span.class("review-sign").children(sign), row.text === "" ? " " : row.text),
+          .children(
+            h.span.class("review-sign").children(sign),
+            ...(row.text === "" ? [" "] : codeSpans(h, row.text, languageOfPath(path))),
+          ),
         h.span
           .class("review-add-mark")
           .attr("aria-hidden", "true")

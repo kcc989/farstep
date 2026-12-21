@@ -2898,8 +2898,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** The owner answered a tool approval. */
-        answerApproval: (approvalId: string, decision: Approvals.Decision) =>
-          approvals.answer(approvalId, decision),
+        answerApproval: (approvalId: string, decision: Approvals.Decision, reason?: string) =>
+          approvals.answer(approvalId, decision, reason),
 
         /** Claude Code's permission prompt tool: may this call run? */
         permit: (toolName: string, input: string) => {

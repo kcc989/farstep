@@ -2670,7 +2670,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           AnswerApproval: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) =>
-                stub.answerApproval(payload.approvalId, payload.decision),
+                stub.answerApproval(payload.approvalId, payload.decision, payload.reason),
               ),
             ),
 
