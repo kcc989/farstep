@@ -247,7 +247,14 @@ const Competitor = Schema.Struct({
 });
 
 const Scoreboard = Schema.Struct({
-  leagues: Schema.optional(Schema.Array(Schema.Struct({ name: Schema.optional(Schema.String) }))),
+  leagues: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.optional(Schema.String),
+        abbreviation: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   day: Schema.optional(Schema.Struct({ date: Schema.optional(Schema.String) })),
   events: Schema.Array(
     Schema.Struct({
@@ -333,7 +340,7 @@ export const scoresCard = (league: string, board: Scoreboard, team: string, date
         )
   ).slice(0, MAX_GAMES);
 
-  const name = board.leagues?.[0]?.name ?? league.toUpperCase();
+  const name = board.leagues?.[0]?.abbreviation ?? board.leagues?.[0]?.name ?? league.toUpperCase();
   const day = date !== "" ? date : (board.day?.date ?? all[0]?.start.slice(0, 10) ?? "");
 
   if (games.length === 0)
@@ -418,7 +425,13 @@ const map = (input: typeof MapInput.Type) =>
       const [first = query, ...rest] = hit.display_name.split(", ");
       const name = hit.name === undefined || hit.name === "" ? first : hit.name;
 
-      return [{ name, detail: rest.slice(0, 4).join(", "), lat, lon }];
+      // "4, Jersey Street, Fenway" reads as "4 Jersey Street, Fenway".
+      const detail = rest
+        .slice(0, 4)
+        .join(", ")
+        .replace(/^(\d+\w?), /, "$1 ");
+
+      return [{ name, detail, lat, lon }];
     });
 
     const missing = found.filter(({ hit }) => hit === undefined).map(({ query }) => query);
