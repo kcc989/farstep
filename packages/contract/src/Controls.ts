@@ -217,6 +217,9 @@ export const ruleFor = (controls: EffectiveControls, key: string): ToolRule | nu
   return server === undefined ? null : (controls.rules[server] ?? null);
 };
 
+/** The controls key of a finished plan, which the owner approves before work starts. */
+export const PLAN_KEY = "plan";
+
 /**
  * Whether one call may run. `readOnly` is true for tools that change nothing
  * (file reads, MCP tools marked readOnlyHint). A rule wins over the mode;

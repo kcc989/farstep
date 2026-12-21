@@ -34,6 +34,11 @@ const KINDS: ReadonlyMap<string, StepKind> = new Map([
   ["search", "code"],
   ["ls", "code"],
   ["todowrite", "plan"],
+  ["taskcreate", "plan"],
+  ["taskupdate", "plan"],
+  ["tasklist", "plan"],
+  ["update_plan", "plan"],
+  ["exitplanmode", "plan"],
   ["browser", "browser"],
 ]);
 
@@ -81,7 +86,7 @@ const PHRASES: Record<StepKind, { done: (count: number) => string; live: string 
     live: "Editing a file",
   },
   code: { done: () => "searched the code", live: "Searching the code" },
-  plan: { done: () => "updated the plan", live: "Planning" },
+  plan: { done: () => "updated the task list", live: "Planning" },
   card: { done: () => "looked up live facts", live: "Looking up live facts" },
   tool: {
     done: (count) => (count === 1 ? "used a tool" : `used ${count} tools`),

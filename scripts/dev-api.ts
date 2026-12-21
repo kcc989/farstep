@@ -969,6 +969,28 @@ addThread(
 );
 
 addThread(
+  summary("thr_plan", "Cache the export files", "WaitingOnYou", 2, {
+    waitingReason: "A plan is waiting for your approval.",
+  }),
+  [
+    Entry.cases.User.make({
+      id: "pl1",
+      at: now - 4 * MINUTE,
+      text: "Plan how to cache the export files.",
+    }),
+    Entry.cases.Approval.make({
+      id: "pl2",
+      at: now - 2 * MINUTE,
+      approvalId: "appr_plan",
+      tool: "plan",
+      input: JSON.stringify({
+        plan: "**Goal**: an export that did not change is not made again.\n\n1. Hash the rows of an export and use the hash as the key.\n2. Keep each file in R2 for 30 days.\n3. Add a test for a changed row.\n\nFiles: `packages/server/src/Export.ts`, `packages/web/src/Export.ts`.",
+      }),
+    }),
+  ],
+);
+
+addThread(
   summary("thr_perm", "Clean up old build output", "WaitingOnYou", 3, {
     waitingReason: "A tool call is waiting for your approval.",
   }),
@@ -1510,7 +1532,34 @@ const streamedAnswer = (threadId: string) =>
   Effect.gen(function* () {
     const callId = id("call");
     const input = JSON.stringify({ command: "ls lighthouse" });
+    const planId = id("call");
 
+    yield* append(
+      threadId,
+      Entry.cases.ToolCall.make({
+        id: id("e"),
+        at: Date.now(),
+        callId: planId,
+        name: "update_plan",
+        input: JSON.stringify({
+          plan: [
+            { step: "Look in the lighthouse", status: "completed" },
+            { step: "Write the story", status: "in_progress" },
+            { step: "Read it again", status: "pending" },
+          ],
+        }),
+      }),
+    );
+    yield* append(
+      threadId,
+      Entry.cases.ToolResult.make({
+        id: id("e"),
+        at: Date.now(),
+        callId: planId,
+        output: "The list is shown.",
+        isError: false,
+      }),
+    );
     yield* append(
       threadId,
       Entry.cases.ToolCall.make({ id: id("e"), at: Date.now(), callId, name: "Bash", input }),

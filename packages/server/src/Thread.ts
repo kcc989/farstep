@@ -2294,6 +2294,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         grants: meta.pipe(Effect.map((current) => current.grants ?? { always: [], once: [] })),
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
+        setMode: (mode) =>
+          meta.pipe(
+            Effect.flatMap((current) =>
+              saveMeta({ ...current, controls: patchControls(current.controls ?? {}, { mode }) }),
+            ),
+          ),
         append: (entry) => append(entry),
         enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
       });

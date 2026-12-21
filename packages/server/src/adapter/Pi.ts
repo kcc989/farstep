@@ -29,7 +29,7 @@ import {
   type Submission,
 } from "@earendil-works/pi-durable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
-import { obj, opt, str, unsafe, type Schema as PiSchema } from "@earendil-works/pi-schema";
+import { arr, obj, opt, str, unsafe, type Schema as PiSchema } from "@earendil-works/pi-schema";
 import { decide, mcpToolKey, type EffectiveControls } from "@farstep/contract/Controls";
 import { frontmatter } from "@farstep/contract/Customization";
 import { CONTEXT_HOST, isTextFile, PINNED_TEXT_LIMIT } from "@farstep/contract/Project";
@@ -570,6 +570,23 @@ PY`;
   });
 };
 
+/** The task list the owner sees over the message box while the agent works. */
+const planTools = defineExtension({
+  name: "farstep.plan",
+  tools: [
+    defineTool({
+      name: "update_plan",
+      description:
+        "Show the owner your task list. Use it for work with three or more steps: send the whole list each time, mark one task in_progress before you start it, and mark it completed as soon as it is done. Not for short answers.",
+      parameters: obj({
+        plan: arr(obj({ step: str(), status: str() })),
+      }),
+      replay: "safe",
+      execute: async () => text("The list is shown."),
+    }),
+  ],
+});
+
 /** Web search and fetch, the same names and output format in every Mode A thread. */
 const webTools = (host: PiHost, controls: EffectiveControls) =>
   defineExtension({
@@ -988,7 +1005,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           : null;
 
       const extensions = [
-        ...(worker ? [workspace] : []),
+        ...(worker ? [workspace, planTools] : []),
         mcp,
         web,
         ...(worker && host.hooks.includes("Stop") ? [hooks] : []),
