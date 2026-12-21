@@ -2,6 +2,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Api as ApiGroup } from "@farstep/contract/Api";
 import { authStepKind, MODEL_SETTINGS_LIMIT } from "@farstep/contract/Credential";
 import { PREFERENCES_LIMIT } from "@farstep/contract/Preferences";
+import { RUNS_LIMIT, RUNS_PAGE, SPEND_THREADS } from "@farstep/contract/Run";
 import { USAGE_DAYS } from "@farstep/contract/Usage";
 import {
   CLAUDE_DIR,
@@ -1387,6 +1388,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         yield* UpcallBody.match(body, {
           Changed: (value) => project.threadChanged(value.summary),
           Usage: (value) => project.recordUsage(value),
+          Run: (value) => project.recordRun(value.run),
           Route: (value) =>
             project.route(
               value.threadId,
@@ -2171,6 +2173,52 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
 
           return rows.flat();
+        }),
+
+      ListRuns: (payload) =>
+        Effect.gen(function* () {
+          const limit = Math.max(1, Math.min(payload.limit ?? RUNS_PAGE, RUNS_LIMIT));
+
+          const query = {
+            threadId: payload.threadId ?? null,
+            before: payload.before ?? null,
+            limit,
+          };
+
+          if (payload.projectId !== undefined)
+            return yield* (yield* projectOf(payload.projectId)).runs(query);
+
+          const list = yield* owner().projects();
+
+          const rows = yield* Effect.forEach(
+            list,
+            (item) => projects.getByName(item.id).runs(query),
+            { concurrency: 8 },
+          );
+
+          return rows
+            .flat()
+            .toSorted((a, b) => b.endedAt - a.endedAt)
+            .slice(0, limit);
+        }),
+
+      ListThreadSpend: () =>
+        Effect.gen(function* () {
+          const list = yield* owner().projects();
+
+          const rows = yield* Effect.forEach(
+            list,
+            (item) => projects.getByName(item.id).threads(),
+            {
+              concurrency: 8,
+            },
+          );
+
+          return rows
+            .flat()
+            .filter((thread) => thread.spend !== undefined)
+            .toSorted((a, b) => (b.spend?.costUsd ?? 0) - (a.spend?.costUsd ?? 0))
+            .slice(0, SPEND_THREADS);
         }),
 
       SavePreferences: (payload) =>

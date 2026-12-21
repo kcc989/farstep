@@ -18,6 +18,7 @@ import { Repository } from "@farstep/contract/Project";
 import {
   Attachment,
   Entry,
+  NO_SPEND,
   RESUMED_NOTICE,
   ThreadEvent,
   ThreadKind,
@@ -72,6 +73,7 @@ import {
 } from "./lib/Props.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as Routing from "./lib/Routing.ts";
+import * as Runs from "./lib/Runs.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
 import { isFetchTool, isKnownWebHost, isSearchTool, linkedHosts } from "@farstep/contract/Web";
@@ -1007,26 +1009,99 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
       };
 
-      const record = (event: AgentEvent) =>
+      /** The run in progress, opened when a turn is taken from the queue. */
+      const openRun = (turn: Turn) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const choice = choiceOf(current);
+
+          yield* kv.put(
+            Runs.Draft,
+            "run",
+            Runs.start({
+              requestId: turn.requestId,
+              text: turn.text,
+              model: choice?.model ?? "unknown",
+              credentialId: choice?.credentialId ?? null,
+              startedAt: Date.now(),
+              lastEntryId: current.seq,
+            }),
+          );
+        });
+
+      const changeRun = (change: (draft: Runs.Draft) => Runs.Draft | null) =>
+        Effect.gen(function* () {
+          const draft = yield* kv.get(Runs.Draft, "run");
+
+          if (Option.isNone(draft)) return;
+
+          const next = change(draft.value);
+
+          if (next !== null) yield* kv.put(Runs.Draft, "run", next);
+        });
+
+      /** End the run in progress: its record goes to the project's run history. */
+      const closeRun = (stopped: boolean) =>
+        Effect.gen(function* () {
+          const draft = yield* kv.get(Runs.Draft, "run");
+
+          if (Option.isNone(draft)) return;
+
+          yield* kv.remove("run");
+
+          const current = yield* meta;
+          const spend = current.summary.spend ?? NO_SPEND;
+          const thread = yield* setSummary({ spend: { ...spend, runs: spend.runs + 1 } });
+
+          yield* upcall(
+            thread.projectId,
+            UpcallBody.cases.Run.make({
+              run: Runs.finish(draft.value, {
+                thread,
+                endedAt: Date.now(),
+                lastEntryId: current.seq,
+                stopped,
+              }),
+            }),
+          );
+        });
+
+      const recordUsage = (value: Extract<AgentEvent, { _tag: "Usage" }>) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const spend = current.summary.spend ?? NO_SPEND;
+
+          yield* setSummary({
+            spend: {
+              ...spend,
+              costUsd: spend.costUsd + value.costUsd,
+              inputTokens:
+                spend.inputTokens +
+                value.inputTokens +
+                value.cacheReadTokens +
+                value.cacheWriteTokens,
+              outputTokens: spend.outputTokens + value.outputTokens,
+            },
+          });
+
+          yield* upcall(
+            current.summary.projectId,
+            UpcallBody.cases.Usage.make({
+              threadId: current.summary.id,
+              model: choiceOf(current)?.model ?? "unknown",
+              inputTokens: value.inputTokens,
+              outputTokens: value.outputTokens,
+              cacheReadTokens: value.cacheReadTokens,
+              cacheWriteTokens: value.cacheWriteTokens,
+              costUsd: value.costUsd,
+            }),
+          );
+        });
+
+      const recordEvent = (event: AgentEvent) =>
         AgentEvent.match(event, {
           TextDelta: () => Effect.void,
-          Usage: (value) =>
-            meta.pipe(
-              Effect.flatMap((current) =>
-                upcall(
-                  current.summary.projectId,
-                  UpcallBody.cases.Usage.make({
-                    threadId: current.summary.id,
-                    model: choiceOf(current)?.model ?? "unknown",
-                    inputTokens: value.inputTokens,
-                    outputTokens: value.outputTokens,
-                    cacheReadTokens: value.cacheReadTokens,
-                    cacheWriteTokens: value.cacheWriteTokens,
-                    costUsd: value.costUsd,
-                  }),
-                ),
-              ),
-            ),
+          Usage: (value) => recordUsage(value),
           Text: (value) => {
             const text = Artifacts.withoutArtifactBlocks(
               SystemOne.withoutMessageBlocks(
@@ -1094,6 +1169,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   Entry.cases.Notice.make({ id: "", at: 0, text: `Turn ended: ${value.error}` }),
                 ),
         }).pipe(Effect.asVoid);
+
+      const record = (event: AgentEvent) =>
+        AgentEvent.guards.TextDelta(event)
+          ? Effect.void
+          : Effect.andThen(
+              changeRun((draft) => Runs.note(draft, event)),
+              recordEvent(event),
+            );
 
       // Auto-fix queues turns, so the turn code reaches its job through this holder.
       const autoFixArm: AutoFixHooks = { run: Effect.void, stop: Effect.void };
@@ -1274,6 +1357,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (turn.attempt === 0) yield* session.send(input);
           else {
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
+            yield* changeRun((draft) => ({ ...draft, resumes: draft.resumes + 1 }));
             yield* session.resume(input);
           }
 
@@ -1325,6 +1409,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* saveMeta({ ...withoutCarry, turn, queue: rest });
           }
+
+          yield* openRun(turn);
         }
 
         if (current.summary.state !== "Working") yield* setState("Working");
@@ -1364,6 +1450,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               }
 
               yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: error.message }));
+              yield* changeRun((draft) => ({ ...draft, stop: "error", error: error.message }));
               yield* setState("WaitingOnYou", error.message);
 
               return true;
@@ -1376,6 +1463,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* saveMeta({ ...after, turn: null });
           yield* state.storage.delete(`off:${turn.requestId}`).pipe(Effect.ignore);
+          yield* closeRun(false);
 
           const open = yield* McpThread.openInputs(kv);
           const asks = yield* approvals.open;
@@ -1944,6 +2032,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* saveMeta({ ...current, turn: null, queue: [] });
             yield* drive.cancel("turn").pipe(Effect.ignore);
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Stopped." }));
+            yield* closeRun(true);
             yield* setState("Idle");
           }),
 
@@ -1957,6 +2046,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* saveMeta({ ...current, turn: null, queue: [] });
             yield* drive.cancel("turn").pipe(Effect.ignore);
+            yield* closeRun(true);
             yield* setState("Resolved");
             yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
             yield* box.destroy().pipe(Effect.ignore);
