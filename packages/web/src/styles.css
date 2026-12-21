@@ -8426,10 +8426,6 @@ a.game:hover .game-logo-image img {
   outline: none;
 }
 
-.approval:focus-visible {
-  outline: 2px solid var(--signal);
-}
-
 .button-key {
   margin-left: 7px;
   font: 500 11.5px var(--font-sans);
@@ -8549,4 +8545,126 @@ a.game:hover .game-logo-image img {
   padding: 8px 10px;
   color: var(--danger);
   font-size: var(--text-meta);
+}
+
+/* ---------- The agent's tasks, over the message box ---------- */
+
+.tasks,
+.plan-row {
+  max-width: var(--composer-width);
+  margin: 0 auto 8px;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-control);
+  pointer-events: auto;
+}
+
+.tasks-now {
+  display: flex;
+  height: 38px;
+  align-items: center;
+  padding: 0 14px;
+  cursor: pointer;
+  font-size: 13.5px;
+  gap: 9px;
+  list-style: none;
+}
+
+.tasks-now::-webkit-details-marker {
+  display: none;
+}
+
+.tasks-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasks-count,
+.tasks-time {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.tasks-now .icon-chevronUp {
+  color: var(--ink-3);
+  transition: transform var(--duration) var(--easing);
+}
+
+.tasks[open] .icon-chevronUp {
+  transform: rotate(180deg);
+}
+
+.tasks-list {
+  overflow: auto;
+  max-height: 40vh;
+  margin: 0;
+  padding: 2px 14px 12px;
+  list-style: none;
+}
+
+.task {
+  display: flex;
+  align-items: flex-start;
+  padding: 4px 0;
+  color: var(--ink-2);
+  font-size: 13.5px;
+  gap: 9px;
+}
+
+.task-mark {
+  display: grid;
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin-top: 3px;
+  border: 1.5px solid var(--ink-3);
+  border-radius: var(--pill);
+  place-items: center;
+}
+
+.task-working {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.task-working .task-mark {
+  border-color: var(--ink);
+  border-width: 4px;
+}
+
+.task-done {
+  color: var(--ink-3);
+}
+
+.task-done .task-mark {
+  border: 0;
+}
+
+.plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 8px 8px 8px 14px;
+  gap: 8px;
+}
+
+.plan-row-text {
+  min-width: 180px;
+  flex: 1;
+  color: var(--ink-2);
+  font-size: 13.5px;
+}
+
+.approval-plan {
+  overflow: auto;
+  max-height: 60vh;
+}
+
+.approval.closed .approval-plan {
+  max-height: 180px;
+  color: var(--ink-3);
 }

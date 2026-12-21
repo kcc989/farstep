@@ -8,6 +8,7 @@ import {
   mcpToolKey,
   PermissionMode,
   resolveControls,
+  PLAN_KEY,
   TOOL_KEYS,
   ToolRule,
 } from "@farstep/contract/Controls";
@@ -19,7 +20,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import {
   AnswerApproval,
   GetControls,
@@ -615,6 +616,21 @@ const ApprovalMessage = UiSchema.TaggedEnum({
   Sent: { ok: Schema.Boolean },
 });
 
+/** The plan in the call that ends plan mode. The agent may have kept it in a file. */
+const PlanInput = Schema.fromJsonString(Schema.Struct({ plan: Schema.String }));
+
+const planOf = (input: string) =>
+  Option.match(Schema.decodeUnknownOption(PlanInput)(input), {
+    onNone: () => "The plan is in the messages above.",
+    onSome: ({ plan }) => plan,
+  });
+
+const planText = {
+  once: "Plan approved",
+  always: "Plan approved, edits accepted",
+  deny: "Plan: changes asked",
+};
+
 const decisionText = { once: "Allowed once", always: "Allowed in this chat", deny: "Denied" };
 
 /** Show a tool call's input as the owner reads it: a command, or a short JSON. */
@@ -631,6 +647,26 @@ const inputPreview = (input: string) =>
         onNone: () => input.slice(0, 600),
       }),
   });
+
+const CALL_WORDS = {
+  once: "Allow once",
+  always: "Allow in this chat",
+  deny: "Deny",
+  reason: "What to do instead (optional)",
+};
+
+const PLAN_WORDS = {
+  once: "Approve",
+  always: "Approve and accept edits",
+  deny: "Change the plan",
+  reason: "What to change",
+};
+
+const headOf = (plan: boolean, label: string, done: "once" | "always" | "deny" | null) => {
+  if (plan) return done === null ? "The plan" : planText[done];
+
+  return done === null ? `Allow: ${label}?` : `${label}: ${decisionText[done].toLowerCase()}`;
+};
 
 const answerOf = (key: string) => {
   switch (key) {
@@ -718,6 +754,8 @@ export const ApprovalCard = Html.component({
     view: (h, model) => {
       const props = h.props;
       const done = props.done ?? model.sent;
+      const plan = props.tool === PLAN_KEY;
+      const words = plan ? PLAN_WORDS : CALL_WORDS;
 
       const label =
         Object.entries(TOOL_KEYS).find(([key]) => key === props.tool)?.[1] ?? props.tool;
@@ -738,12 +776,17 @@ export const ApprovalCard = Html.component({
         h.div
           .class("mcp-input-head")
           .children(
-            icon(h, "lock", 15),
-            h.span.children(
-              done === null ? `Allow: ${label}?` : `${label}: ${decisionText[done].toLowerCase()}`,
-            ),
+            icon(h, plan ? "report" : "lock", 15),
+            h.span.children(headOf(plan, label, done)),
           ),
-        done !== null ? null : h.pre.class("approval-input").children(inputPreview(props.input)),
+        plan
+          ? Markdown.view(
+              h,
+              MarkdownParser.parseMarkdownLenient(planOf(props.input), { islands: {} }).document,
+            ).class("prose approval-plan")
+          : done !== null
+            ? null
+            : h.pre.class("approval-input").children(inputPreview(props.input)),
         done !== null
           ? null
           : h.div.class("button-row end").children(
@@ -752,17 +795,17 @@ export const ApprovalCard = Html.component({
                 : h.span.class("save-notice bad").attr("role", "alert").children(model.error),
               ...(model.reason === null
                 ? [
-                    choice(h, "Deny", 3, "button-quiet", ApprovalMessage.ClickedDeny()),
+                    choice(h, words.deny, 3, "button-quiet", ApprovalMessage.ClickedDeny()),
                     choice(
                       h,
-                      "Allow in this chat",
+                      words.always,
                       2,
                       null,
                       ApprovalMessage.Answered({ decision: "always" }),
                     ),
                     choice(
                       h,
-                      "Allow once",
+                      words.once,
                       1,
                       "button-primary",
                       ApprovalMessage.Answered({ decision: "once" }),
@@ -773,8 +816,8 @@ export const ApprovalCard = Html.component({
                       .key("reason")
                       .class("input approval-reason")
                       .onMount(FocusField())
-                      .attr("placeholder", "What to do instead (optional)")
-                      .attr("aria-label", "What to do instead (optional)")
+                      .attr("placeholder", words.reason)
+                      .attr("aria-label", words.reason)
                       .value(model.reason)
                       .on("input", ({ value }) => ApprovalMessage.ChangedReason({ text: value }))
                       .on(
@@ -795,7 +838,7 @@ export const ApprovalCard = Html.component({
                       .class("button button-primary")
                       .attr("type", "button")
                       .on("click", ApprovalMessage.Answered({ decision: "deny" }))
-                      .children("Deny"),
+                      .children(plan ? "Send" : "Deny"),
                   ]),
             ),
       );

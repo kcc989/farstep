@@ -7,6 +7,7 @@ import {
   pickerModels,
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { resolveControls } from "@farstep/contract/Controls";
 import type { MemoryFile, Project } from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
@@ -53,6 +54,8 @@ import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
+import { tasksOf } from "../ui/Tasks.ts";
+import { taskList } from "./Tasks.ts";
 import { steadyMarkdown } from "../ui/LiveText.ts";
 import { messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
@@ -84,6 +87,7 @@ import {
   DeleteThread,
   RenameThread,
   StarThread,
+  GetControls,
   GetMcpPrompt,
   GetModelSettings,
   GetProject,
@@ -102,6 +106,7 @@ import {
   ResolveThread,
   ResumeThread,
   RewindThread,
+  SetControls,
   SetThreadModel,
   ShareThread,
   StopThread,
@@ -160,6 +165,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
   ClickedStop: {},
+  /** Leave plan mode for `mode`, and tell the agent to start. */
+  ClickedApprovePlan: { mode: Schema.Literals(["ask", "acceptEdits"]) },
+  ApprovedPlan: {},
   ClickedCompact: {},
   /** The plus menu opens the "/" or "@" list. */
   StartedToken: { text: Schema.String },
@@ -1144,6 +1152,33 @@ const turnTools = (h: H, block: Block, ui: TurnUi, last: boolean): Content | nul
 
   return null;
 };
+
+/** Whether a question to the owner is still open: it stands for the plan itself. */
+const hasOpenApproval = (entries: ReadonlyArray<Entry>) => {
+  const last = entries.findLast(
+    (entry) => Entry.guards.Approval(entry) || Entry.guards.ApprovalDone(entry),
+  );
+
+  return last !== undefined && Entry.guards.Approval(last);
+};
+
+/** In plan mode, when the agent has answered: start the work, or write what to change. */
+const planRow = (h: H) =>
+  h.div.class("plan-row").children(
+    h.span.class("plan-row-text").children("Start this plan? Or write what to change."),
+    h.button
+      .class("button button-small")
+      .attr("type", "button")
+      .attr("title", "Start, and run file edits without asking")
+      .on("click", ThreadPageMessage.ClickedApprovePlan({ mode: "acceptEdits" }))
+      .children("Approve and accept edits"),
+    h.button
+      .class("button button-small button-primary")
+      .attr("type", "button")
+      .attr("title", "Start, and ask before each change")
+      .on("click", ThreadPageMessage.ClickedApprovePlan({ mode: "ask" }))
+      .children("Approve"),
+  );
 
 /** An owner message while it is edited, in its own place. */
 const editBox = (h: H, text: string) =>
@@ -2644,6 +2679,13 @@ export const ThreadPageNoDeps = Html.component({
           ? { projectId: ProjectId.make(props.projectId) }
           : undefined,
     },
+    controls: {
+      query: GetControls,
+      args: ({ props }) => ({
+        projectId: ProjectId.make(props.projectId),
+        threadId: ThreadId.make(props.threadId),
+      }),
+    },
     catalog: {
       query: ListMcpCatalog,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
@@ -2957,6 +2999,22 @@ export const ThreadPageNoDeps = Html.component({
           ),
         ),
       ),
+    ClickedApprovePlan: ($, { mode }) =>
+      $.evolve({ notice: null }).run(
+        SetControls.make({
+          scope: "chat",
+          projectId: ProjectId.make($.props.projectId),
+          threadId: $.props.threadId,
+          patch: { mode },
+        }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.ApprovedPlan(),
+            onFailure: failed("Could not leave plan mode. Try again."),
+          }),
+        ),
+      ),
+    ApprovedPlan: ($) =>
+      $.run(sendMessage($.props, "The plan is approved. Start the work now.", [])),
     ClickedStop: ($) =>
       $.run(
         StopThread.make({ threadId: $.props.threadId }).pipe(
@@ -3202,6 +3260,23 @@ export const ThreadPageNoDeps = Html.component({
               },
             );
 
+        const tasks = tasksOf(value.entries);
+
+        const mode = AsyncResult.match(h.queries.controls, {
+          onInitial: () => null,
+          onFailure: () => null,
+          onSuccess: ({ value: layers }) =>
+            resolveControls(layers.general, layers.project, layers.chat).mode,
+        });
+
+        // The last word in plan mode is the plan, whichever way the agent gave it.
+        const planWaits =
+          mode === "plan" &&
+          summary?.state === "Idle" &&
+          (summary.waiting ?? []).length === 0 &&
+          blocksOf(value.entries).at(-1)?.kind === "agent" &&
+          !hasOpenApproval(value.entries);
+
         const empty = model.draft.trim() === "" && model.files.length === 0;
 
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
@@ -3304,6 +3379,14 @@ export const ThreadPageNoDeps = Html.component({
                       .attr("title", "Jump to the latest message")
                       .onMount(JumpToLatest())
                       .children(icon(h, "arrowDown", 16, 2)),
+                    summary?.state === "Working" && tasks.length > 0
+                      ? taskList(
+                          h,
+                          tasks,
+                          value.entries.findLast((entry) => Entry.guards.User(entry))?.at ?? now,
+                        )
+                      : null,
+                    planWaits ? planRow(h) : null,
                     isAlmostFull(summary?.context)
                       ? h.div
                           .class("composer-almost-full")
@@ -3614,6 +3697,8 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListPullRequestChecks.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
+    GetControls.layer,
+    SetControls.layer,
     ListRepoFiles.layer,
     ListFiles.layer,
     ListCustomizations.layer,

@@ -1,9 +1,11 @@
 import {
   decide,
+  PLAN_KEY,
   PROXY_KEYS,
   mcpToolKey,
   ruleFor,
   type EffectiveControls,
+  type PermissionMode,
 } from "@farstep/contract/Controls";
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
@@ -39,6 +41,11 @@ export type Verdict = { readonly ok: true } | { readonly ok: false; readonly mes
 
 export type Decision = "once" | "always" | "deny";
 
+/** How much of a call's input is kept for the question. A plan is read as a whole. */
+const INPUT_LIMIT = 4000;
+
+const PLAN_LIMIT = 40_000;
+
 const ALLOW: Verdict = { ok: true };
 
 const refuse = (message: string): Verdict => ({ ok: false, message });
@@ -64,7 +71,7 @@ export const claudeKey = (name: string): ToolKey => {
     return { key: "read", readOnly: true };
 
   // Leaving plan mode means starting to change things: in plan mode the owner decides that.
-  if (name === "ExitPlanMode") return { key: "edit", readOnly: false };
+  if (name === "ExitPlanMode") return { key: PLAN_KEY, readOnly: false };
 
   if (name === "WebSearch") return { key: "web_search", readOnly: false };
 
@@ -145,6 +152,8 @@ export interface Deps {
   readonly controls: Effect.Effect<EffectiveControls, never, RuntimeContext>;
   readonly grants: Effect.Effect<Grants, never, RuntimeContext>;
   readonly saveGrants: (grants: Grants) => Effect.Effect<void, never, RuntimeContext>;
+  /** Set the chat's permission mode: an approved plan leaves plan mode. */
+  readonly setMode: (mode: PermissionMode) => Effect.Effect<unknown, never, RuntimeContext>;
   readonly append: (entry: Entry) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Queue a message for the agent, shown as `shown`. */
   readonly enqueue: (
@@ -157,6 +166,22 @@ export interface Deps {
 const key = (approvalId: string) => `appr:${approvalId}`;
 
 export const make = (deps: Deps) => {
+  /** File the question for the owner, and tell the agent to wait for the answer. */
+  const ask = (tool: string, input: string, limit: number) =>
+    Effect.gen(function* () {
+      const approvalId = crypto.randomUUID();
+      const shown = input.slice(0, limit);
+
+      yield* deps.kv.put(PendingApproval, key(approvalId), { approvalId, tool, input: shown });
+      yield* deps.append(
+        Entry.cases.Approval.make({ id: "", at: 0, approvalId, tool, input: shown }),
+      );
+
+      return refuse(
+        "This call needs the owner's approval, and they have been asked. Do not retry it now: end your turn with one short line saying what you are waiting for. Their answer arrives as your next message.",
+      );
+    });
+
   /** Whether one call may run now. An "ask" files an Approval and refuses this call. */
   const gate = (tool: string, input: string, readOnly: boolean) =>
     Effect.gen(function* () {
@@ -166,6 +191,10 @@ export const make = (deps: Deps) => {
 
       const controls = yield* deps.controls;
       const grants = yield* deps.grants;
+
+      // Outside plan mode there is nothing to approve: the agent goes on.
+      if (tool === PLAN_KEY)
+        return controls.mode === "plan" ? yield* ask(tool, input, PLAN_LIMIT) : ALLOW;
 
       if (grants.always.includes(tool) && ruleFor(controls, tool) !== "deny") {
         return controls.mode === "plan" && !readOnly ? refuse(denyText(tool, "plan")) : ALLOW;
@@ -189,23 +218,7 @@ export const make = (deps: Deps) => {
         return ALLOW;
       }
 
-      const approvalId = crypto.randomUUID();
-
-      yield* deps.kv.put(PendingApproval, key(approvalId), {
-        approvalId,
-        tool,
-        input: input.slice(0, 4000),
-      });
-      yield* deps.append(
-        Entry.cases.Approval.make({ id: "", at: 0, approvalId, tool, input: input.slice(0, 4000) }),
-      );
-
-      const asked: Verdict = {
-        ok: false,
-        message: `This call needs the owner's approval, and they have been asked. Do not retry it now: end your turn with one short line saying what you are waiting for. Their answer arrives as your next message.`,
-      };
-
-      return asked;
+      return yield* ask(tool, input, INPUT_LIMIT);
     }).pipe(Effect.orDie);
 
   const answer = (approvalId: string, decision: Decision, reason = "") =>
@@ -217,6 +230,16 @@ export const make = (deps: Deps) => {
       const pending = stored.value;
 
       yield* deps.kv.remove(key(approvalId));
+
+      if (pending.tool === PLAN_KEY) {
+        if (decision !== "deny") yield* deps.setMode(decision === "always" ? "acceptEdits" : "ask");
+
+        return yield* deps.enqueue(
+          `appr-${approvalId}`,
+          planAnswer(decision, reason),
+          Entry.cases.ApprovalDone.make({ id: "", at: 0, approvalId, decision }),
+        );
+      }
 
       const grants = yield* deps.grants;
 
@@ -247,6 +270,16 @@ export const make = (deps: Deps) => {
   );
 
   return { gate, answer, open };
+};
+
+/** What the agent hears about its plan. */
+const planAnswer = (decision: Decision, reason: string) => {
+  if (decision !== "deny")
+    return "The owner approved your plan, and plan mode is off. Start the work now and follow the plan.";
+
+  return reason.trim() === ""
+    ? "The owner wants a different plan. Ask what to change, or read more and present a new plan."
+    : `The owner wants changes to the plan: ${reason.trim()}\n\nChange the plan and present it again.`;
 };
 
 const denyText = (tool: string, why: "plan" | "off") =>
