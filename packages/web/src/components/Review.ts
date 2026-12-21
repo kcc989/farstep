@@ -279,7 +279,9 @@ const fileView = (h: H, file: DiffFile, collapsed: ReadonlyArray<string>, drafts
         : file.patch === null
           ? h.div
               .class("review-file-empty")
-              .children("No text diff: a binary file, or one too large to show.")
+              .children(
+                "No text diff: a binary file, a rename with no edits, or a file too large to show.",
+              )
           : rows.length === 0
             ? h.div.class("review-file-empty").children("No changed lines.")
             : h.div

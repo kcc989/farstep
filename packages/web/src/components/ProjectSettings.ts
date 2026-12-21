@@ -4,13 +4,28 @@ import {
   ModelSettings,
   pickerModels,
 } from "@farstep/contract/Credential";
+import { Invalid } from "@farstep/contract/Errors";
 import { CredentialId, ProjectId } from "@farstep/contract/Ids";
-import { Project, Repository } from "@farstep/contract/Project";
+import {
+  isCodeRepoName,
+  Project,
+  Repository,
+  RepositoryHost,
+  repositoryHost,
+} from "@farstep/contract/Project";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetModelSettings, GetProject, ListCredentials, UpdateProject } from "../client/Rpc.ts";
+import {
+  CreateCodeRepo,
+  GetCodeRepoAccess,
+  GetModelSettings,
+  GetProject,
+  ListCredentials,
+  UpdateProject,
+} from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { MemoryBrowser } from "./Memory.ts";
 import { modelName, providerName } from "../ui/View.ts";
@@ -20,6 +35,14 @@ const Message = UiSchema.TaggedEnum({
   ChangedInstructions: { value: Schema.String },
   ClickedAddRepo: {},
   ChangedRepoDraft: { value: Schema.String },
+  PickedRepoHost: { host: RepositoryHost },
+  ChangedRepoImport: { value: Schema.String },
+  CreatedRepo: { repos: Schema.Array(Repository) },
+  FailedRepo: { error: Schema.String },
+  ClickedClone: { name: Schema.String },
+  GotClone: { name: Schema.String, command: Schema.String },
+  ClickedCopyClone: {},
+  ClosedClone: {},
   SubmittedRepo: {},
   ClosedRepo: {},
   ClickedRemoveRepo: { slug: Schema.String },
@@ -40,6 +63,11 @@ const Draft = Schema.Struct({
   repos: Schema.Array(Repository),
   repoOpen: Schema.Boolean,
   repoDraft: Schema.String,
+  repoHost: RepositoryHost,
+  repoImport: Schema.String,
+  /** The clone command the owner asked for, for one stored repository. */
+  clone: Schema.NullOr(Schema.Struct({ name: Schema.String, command: Schema.String })),
+  cloneCopied: Schema.Boolean,
   credentialId: Schema.String,
   model: Schema.String,
   notice: Schema.NullOr(Schema.String),
@@ -67,10 +95,28 @@ const draftOf = (project: Project): Draft => ({
   repos: project.repositories,
   repoOpen: false,
   repoDraft: "",
+  repoHost: "github",
+  repoImport: "",
+  clone: null,
+  cloneCopied: false,
   credentialId: project.model?.credentialId ?? "",
   model: project.model?.model ?? "",
   notice: null,
 });
+
+const CopyClone = Command.make(
+  "farstep/CopyCloneCommand",
+  { args: { text: Schema.String } },
+  ({ text }) =>
+    Effect.promise(() => globalThis.navigator.clipboard.writeText(text)).pipe(Effect.ignore),
+);
+
+/** A clone command that carries the token: the secret is the part before `?expires=`. */
+export const cloneCommand = (remote: string, token: string) => {
+  const secret = token.split("?expires=")[0] ?? token;
+
+  return `git clone ${remote.replace(/^https:\/\//, `https://x:${secret}@`)}`;
+};
 
 const done = (ok: boolean) => (ok ? "Saved" : "Could not save");
 
@@ -108,9 +154,61 @@ const ProjectEditor = Html.component({
     update: {
       ChangedName: ($, { value }) => $.evolve({ name: value }),
       ChangedInstructions: ($, { value }) => $.evolve({ instructions: value }),
-      ClickedAddRepo: ($) => $.evolve({ repoOpen: true, repoDraft: "" }),
+      ClickedAddRepo: ($) => $.evolve({ repoOpen: true, repoDraft: "", repoImport: "" }),
       ChangedRepoDraft: ($, { value }) => $.evolve({ repoDraft: value }),
+      PickedRepoHost: ($, { host }) => $.evolve({ repoHost: host, notice: null }),
+      ChangedRepoImport: ($, { value }) => $.evolve({ repoImport: value }),
+      // A stored repository is made at once, so the draft takes the saved list.
+      CreatedRepo: ($, { repos }) =>
+        $.evolve({ repos, repoOpen: false, repoDraft: "", repoImport: "", notice: null }),
+      FailedRepo: ($, { error }) => $.evolve({ notice: error }),
+      ClickedClone: ($, { name }) =>
+        $.evolve({ clone: null, cloneCopied: false }).run(
+          GetCodeRepoAccess.make({ projectId: $.props.project.id, name, write: true }).pipe(
+            Command.match({
+              onSuccess: (access) =>
+                Message.GotClone({ name, command: cloneCommand(access.remote, access.token) }),
+              onFailure: () => Message.FailedRepo({ error: "Could not make a clone command." }),
+            }),
+          ),
+        ),
+      GotClone: ($, { name, command }) => $.evolve({ clone: { name, command } }),
+      ClickedCopyClone: ($) =>
+        $.model.clone === null
+          ? $.model
+          : $.evolve({ cloneCopied: true }).run(
+              CopyClone.make({ text: $.model.clone.command }).pipe(Command.asNoop),
+            ),
+      ClosedClone: ($) => $.evolve({ clone: null, cloneCopied: false }),
       SubmittedRepo: ($) => {
+        if ($.model.repoHost === "farstep") {
+          const name = $.model.repoDraft.trim().toLowerCase();
+
+          if (!isCodeRepoName(name))
+            return $.evolve({
+              notice: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
+            });
+
+          const importUrl = $.model.repoImport.trim();
+
+          return $.evolve({ notice: null }).run(
+            CreateCodeRepo.make(
+              importUrl === ""
+                ? { projectId: $.props.project.id, name }
+                : { projectId: $.props.project.id, name, importUrl },
+            ).pipe(
+              Command.match({
+                onSuccess: (project) => Message.CreatedRepo({ repos: project.repositories }),
+                onFailure: (error) =>
+                  Message.FailedRepo({
+                    error:
+                      error instanceof Invalid ? error.message : "The repository was not made.",
+                  }),
+              }),
+            ),
+          );
+        }
+
         const repo = parseRepo($.model.repoDraft);
 
         if (repo === null) return $.evolve({ notice: "Use owner/name, or owner/name@branch." });
@@ -174,6 +272,7 @@ const ProjectEditor = Html.component({
           : [model.model, ...suggestions];
 
       const saving = h.isRunning(UpdateProject);
+      const creating = h.isRunning(CreateCodeRepo);
 
       return h.section.class("page settings-page").children(
         h.div.class("page-head").children(
@@ -227,7 +326,7 @@ const ProjectEditor = Html.component({
           settingHead(
             h,
             "Repositories",
-            "Each worker thread clones these into its own workspace.",
+            "Each worker thread clones these into its own workspace. A repository can be on GitHub or stored in this Farstep.",
             {
               label: "Add repository",
               message: Message.ClickedAddRepo(),
@@ -235,21 +334,74 @@ const ProjectEditor = Html.component({
           ),
           model.repoOpen
             ? h.form
-                .class("cred-key-row")
+                .class("repo-form")
                 .on("submit", Message.SubmittedRepo(), { preventDefault: true })
                 .children(
-                  h.input
-                    .class("mono")
-                    .attr("aria-label", "Repository")
-                    .attr("placeholder", "owner/name or owner/name@branch")
-                    .value(model.repoDraft)
-                    .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
-                  h.button
-                    .class("button button-quiet")
-                    .attr("type", "button")
-                    .on("click", Message.ClosedRepo())
-                    .children("Cancel"),
-                  h.button.class("button button-primary").attr("type", "submit").children("Add"),
+                  h.div
+                    .class("segmented")
+                    .attr("role", "radiogroup")
+                    .attr("aria-label", "Where the code lives")
+                    .children(
+                      (["github", "farstep"] as const).map((item) =>
+                        h.button
+                          .key(item)
+                          .class("segment", model.repoHost === item && "selected")
+                          .attr("type", "button")
+                          .attr("role", "radio")
+                          .attr("aria-checked", model.repoHost === item ? "true" : "false")
+                          .on("click", Message.PickedRepoHost({ host: item }))
+                          .children(item === "github" ? "GitHub" : "Store in Farstep"),
+                      ),
+                    ),
+                  h.div.class("cred-key-row").children(
+                    h.input
+                      .class("mono")
+                      .attr(
+                        "aria-label",
+                        model.repoHost === "farstep" ? "Repository name" : "Repository",
+                      )
+                      .attr(
+                        "placeholder",
+                        model.repoHost === "farstep"
+                          ? "name, such as field-notes"
+                          : "owner/name or owner/name@branch",
+                      )
+                      .value(model.repoDraft)
+                      .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
+                    h.button
+                      .class("button button-quiet")
+                      .attr("type", "button")
+                      .on("click", Message.ClosedRepo())
+                      .children("Cancel"),
+                    h.button
+                      .class("button button-primary")
+                      .attr("type", "submit")
+                      .disabled(creating)
+                      .children(
+                        creating
+                          ? model.repoImport.trim() === ""
+                            ? "Creating"
+                            : "Importing"
+                          : model.repoHost === "farstep"
+                            ? "Create"
+                            : "Add",
+                      ),
+                  ),
+                  model.repoHost === "farstep"
+                    ? h.input
+                        .class("mono")
+                        .attr("aria-label", "Import from a public git URL (optional)")
+                        .attr("placeholder", "Import from a public https git URL (optional)")
+                        .value(model.repoImport)
+                        .on("input", ({ value }) => Message.ChangedRepoImport({ value }))
+                    : null,
+                  model.repoHost === "farstep"
+                    ? h.p
+                        .class("setting-sub")
+                        .children(
+                          "The code is kept in this Farstep, in Cloudflare Artifacts. Threads work on branches; you read and merge each change in its thread. It is created at once, without Save.",
+                        )
+                    : null,
                 )
             : null,
           model.repos.length === 0
@@ -262,7 +414,19 @@ const ProjectEditor = Html.component({
                     .children(
                       h.span.class("set-row-icon").children(icon(h, "book", 16)),
                       h.span.class("set-row-name").children(repo.slug),
+                      repositoryHost(repo) === "farstep"
+                        ? h.span.class("repo-host").children("Farstep")
+                        : null,
                       h.span.class("set-row-meta mono").children(repo.defaultBranch),
+                      repositoryHost(repo) === "farstep" &&
+                        h.props.project.repositories.some((saved) => saved.slug === repo.slug)
+                        ? h.button
+                            .class("button button-quiet button-small")
+                            .attr("title", "A git clone command for your own machine")
+                            .disabled(h.isRunning(GetCodeRepoAccess))
+                            .on("click", Message.ClickedClone({ name: repo.slug }))
+                            .children("Clone")
+                        : null,
                       h.button
                         .class("button button-quiet button-small")
                         .on("click", Message.ClickedRemoveRepo({ slug: repo.slug }))
@@ -271,6 +435,32 @@ const ProjectEditor = Html.component({
                 ),
               ),
         ),
+
+        model.clone === null
+          ? null
+          : h.div.class("setting clone-box").children(
+              h.div.class("setting-head").children(
+                h.div.children(
+                  h.h2.class("setting-title").children(`Clone ${model.clone.name}`),
+                  h.p
+                    .class("setting-sub")
+                    .children(
+                      "Run this on your machine. The command holds a token that reads and pushes for one hour: do not share it.",
+                    ),
+                ),
+                h.div.class("button-row").children(
+                  h.button
+                    .class("button")
+                    .on("click", Message.ClickedCopyClone())
+                    .children(model.cloneCopied ? "Copied" : "Copy"),
+                  h.button
+                    .class("button button-quiet")
+                    .on("click", Message.ClosedClone())
+                    .children("Close"),
+                ),
+              ),
+              h.pre.class("clone-command").children(model.clone.command),
+            ),
 
         h.div.class("field-pair").children(
           h.label.class("field").children(
@@ -372,4 +562,12 @@ export const ProjectSettingsPage = Html.component({
           }),
       }),
   })
-  .pipe(Component.provide([GetProject.layer, ListCredentials.layer, GetModelSettings.layer]));
+  .pipe(
+    Component.provide([
+      GetProject.layer,
+      ListCredentials.layer,
+      GetModelSettings.layer,
+      CreateCodeRepo.layer,
+      GetCodeRepoAccess.layer,
+    ]),
+  );

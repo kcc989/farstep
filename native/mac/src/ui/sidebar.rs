@@ -31,13 +31,14 @@ pub fn view(s: &State, p: &Palette) -> El {
             | Route::ProjectControls(_)
             | Route::Models
             | Route::Usage
+            | Route::Integrations
             | Route::Preferences
     );
     let current = s.data.project.as_ref().filter(|_| s.route.project_id().is_some() || in_settings);
 
     let (nav, scroll) = if in_settings {
         settings(s, p, current.is_some())
-    } else if let Some(project) = current {
+    } else if let Some(project) = current.filter(|_| crate::app::conversation_on_show(s).is_none()) {
         project_mode(s, p, &project.id, &project.name)
     } else {
         home_mode(s, p, &projects.iter().map(|project| (project.id.clone(), project.name.clone())).collect::<Vec<_>>())
@@ -138,7 +139,10 @@ fn home_mode(s: &State, p: &Palette, projects: &[(String, String)]) -> (Vec<El>,
     let recents = chats
         .iter()
         .take(CHAT_LIMIT)
-        .map(|chat| link(side_row(p, None, &chat.name, false, None), Route::Project(chat.id.clone())))
+        .map(|chat| {
+            let open = Route::Project(chat.id.clone());
+            link(side_row(p, None, &chat.name, s.route == open, None), open)
+        })
         .collect();
     let scroll = [group(p, "Projects", rows), group(p, "Recents", recents)].into_iter().flatten().collect();
     (nav, scroll)
@@ -259,6 +263,7 @@ fn settings(s: &State, p: &Palette, has_project: bool) -> (Vec<El>, Vec<El>) {
             link(plain("Memory", s.route == Route::Memory, pending), Route::Memory),
             link(plain("Agent controls", s.route == Route::Controls, None), Route::Controls),
             link(plain("Skills and plugins", s.route == Route::GeneralSkills, None), Route::GeneralSkills),
+            link(plain("Integrations", s.route == Route::Integrations, None), Route::Integrations),
             link(plain("Usage", s.route == Route::Usage, None), Route::Usage),
             link(plain("This device", s.route == Route::Device, None), Route::Device),
         ],

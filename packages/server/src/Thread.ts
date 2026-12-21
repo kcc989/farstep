@@ -20,9 +20,10 @@ import {
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { Repository } from "@farstep/contract/Project";
+import { codeRemote, Repository, repositoryHost } from "@farstep/contract/Project";
 import {
   Attachment,
+  type ChangeRequest,
   Entry,
   RESUMED_NOTICE,
   ThreadEvent,
@@ -59,6 +60,7 @@ import { piAdapter, type PiConversationId, type PiHost, sample } from "./adapter
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
 import * as Box from "./lib/Box.ts";
+import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
@@ -411,6 +413,30 @@ const checkOf = (run: typeof GithubCheckRun.Type): PullRequestCheck => {
 
 const repoDir = (repo: Repository) => repo.slug.split("/").at(-1) ?? "repo";
 
+/** The remote a workspace clones: GitHub, or the proxy's host for a repository stored in Farstep. */
+const repoRemote = (repo: Repository) =>
+  repositoryHost(repo) === "farstep"
+    ? codeRemote(repo.slug)
+    : `https://github.com/${repo.slug}.git`;
+
+/** What an agent must know about repositories that are stored in Farstep, not on GitHub. */
+const codePrompt = (repos: ReadonlyArray<Repository>) => {
+  const stored = repos.filter((repo) => repositoryHost(repo) === "farstep");
+
+  if (stored.length === 0) return "";
+
+  return [
+    "# Repositories stored in Farstep",
+    `These repositories are not on GitHub: ${stored.map((repo) => `${repo.slug} (default branch ${repo.defaultBranch})`).join(", ")}. Their git remote goes through the network proxy, which signs in for you. Never use \`gh\` for them: they have no pull requests, issues or CI.`,
+    "Commit on your branch. Your work is pushed for you at the end of each turn, and the owner reads and merges the change in the app. A push to the default branch is refused.",
+  ].join("\n");
+};
+
+const DIFF_MARK = "--farstep-change-diff--";
+const CHANGE_DIFF_LIMIT = 300_000;
+
+const StoredDiff = Schema.Struct({ patch: Schema.String, truncated: Schema.Boolean });
+
 /**
  * One thread: transcript, queue, provider session ID, and the durable turn
  * driver. A turn runs from a durable callback, so a crash, eviction or deploy
@@ -701,6 +727,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
+      /** The thread's working repository, when it is stored in Farstep. */
+      const storedPrimary = (current: Meta) => {
+        const primary = current.context?.repositories[0];
+
+        return primary !== undefined && repositoryHost(primary) === "farstep" ? primary : null;
+      };
+
       const prepareWorkspace = (current: Meta) => {
         const repos = current.context?.repositories ?? [];
         const primary = repos[0];
@@ -710,7 +743,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const clones = repos
           .map(
             (repo) =>
-              `[ -d /workspace/${quote(repoDir(repo))}/.git ] || git clone -q https://github.com/${quote(repo.slug)}.git /workspace/${quote(repoDir(repo))}`,
+              `[ -d /workspace/${quote(repoDir(repo))}/.git ] || git clone -q ${quote(repoRemote(repo))} /workspace/${quote(repoDir(repo))}`,
           )
           .join("\n");
 
@@ -992,6 +1025,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ? BROWSER_PROMPT
                 : "",
               githubPrompt(controls),
+              codePrompt(current.context?.repositories ?? []),
               linearPrompt(controls, serversOf(current)),
             ]
               .filter((part) => part !== "")
@@ -1130,12 +1164,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (branch === null || (current.context?.repositories.length ?? 0) === 0) return null;
 
+          const stored = storedPrimary(current) !== null;
+
           const out = yield* shIn(
             [
               "git add -A",
               `git diff --cached --quiet || git commit -q -m ${quote(`WIP: ${current.summary.title}`)}`,
               `git push -q origin HEAD:refs/heads/${quote(branch)} 2>&1 || echo "push failed"`,
-              `gh pr view ${quote(branch)} --json url -q .url 2>/dev/null || true`,
+              stored
+                ? "true"
+                : `gh pr view ${quote(branch)} --json url -q .url 2>/dev/null || true`,
             ].join("\n"),
             yield* systemEnv,
           );
@@ -1145,12 +1183,61 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return url;
         }).pipe(Effect.catch(() => Effect.succeed(null)));
 
+      /**
+       * The thread's change to a repository stored in Farstep: its pushed branch
+       * against the default branch. The diff is kept for the owner to read. Null
+       * when the branch has no commit of its own, or the repository is on GitHub.
+       */
+      const readChange = (current: Meta) =>
+        Effect.gen(function* () {
+          const primary = storedPrimary(current);
+          const branch = current.summary.branch;
+
+          if (primary === null || branch === null) return null;
+
+          const base = quote(`origin/${primary.defaultBranch}`);
+
+          const out = yield* shIn(
+            [
+              `git fetch -q origin ${quote(primary.defaultBranch)}`,
+              `git rev-list --count ${base}..HEAD`,
+              `git diff --shortstat ${base}...HEAD`,
+              `echo ${DIFF_MARK}`,
+              `git diff ${base}...HEAD | head -c ${CHANGE_DIFF_LIMIT + 1}`,
+            ].join("\n"),
+            yield* systemEnv,
+          );
+
+          const [head = "", patch = ""] = out.output.split(`${DIFF_MARK}\n`);
+          const commits = Number(head.split("\n")[0]?.trim() ?? "");
+
+          if (!Number.isSafeInteger(commits) || commits === 0) return null;
+
+          yield* kv.put(StoredDiff, "change-diff", {
+            patch: patch.slice(0, CHANGE_DIFF_LIMIT),
+            truncated: patch.length > CHANGE_DIFF_LIMIT,
+          });
+
+          const change: ChangeRequest = {
+            repository: primary.slug,
+            branch,
+            base: primary.defaultBranch,
+            commits,
+            ...CodeRepo.shortStat(head),
+            state: "open",
+          };
+
+          return change;
+        }).pipe(Effect.catch(() => Effect.succeed(null)));
+
       const openPr = (current: Meta, report: WorkerReport) =>
         Effect.gen(function* () {
           const primary = current.context?.repositories[0];
           const branch = current.summary.branch;
 
           if (primary === undefined || branch === null) return null;
+
+          if (repositoryHost(primary) === "farstep") return null;
 
           const out = yield* shIn(
             `gh pr create --head ${quote(branch)} --base ${quote(primary.defaultBranch)} --title ${quote(current.summary.title)} --body ${quote(report.summary.slice(0, 60_000))} 2>&1 || true`,
@@ -1235,7 +1322,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             report = { ...report, prUrl: yield* openPr(current, report) };
           }
 
-          const summary = yield* setSummary({ report, prUrl: report.prUrl });
+          const change = yield* readChange(current);
+
+          const summary = yield* setSummary(
+            change === null
+              ? { report, prUrl: report.prUrl }
+              : { report, prUrl: report.prUrl, change },
+          );
 
           if (summary.autoFix === true && summary.prUrl !== null) yield* autoFixArm.run;
 
@@ -1534,11 +1627,58 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * auto-merge and check again each minute. Merged → Resolved; refused →
        * Waiting on you with GitHub's reason.
        */
+      /**
+       * Merge the thread's change into the default branch of a repository stored
+       * in Farstep: one squashed commit from a fresh clone, pushed with the
+       * thread's own key. A change that does not merge cleanly goes back to the owner.
+       */
+      const landChange = (current: Meta, change: ChangeRequest, env: Record<string, string>) =>
+        Effect.gen(function* () {
+          const message = `${current.summary.title}\n\n${current.summary.report?.summary.slice(0, 4000) ?? ""}`;
+
+          const out = yield* Box.sh(
+            box,
+            [
+              "rm -rf /tmp/farstep-land",
+              `git clone -q ${quote(codeRemote(change.repository))} /tmp/farstep-land 2>&1 || exit 3`,
+              "cd /tmp/farstep-land",
+              `git checkout -q -B ${quote(change.base)} ${quote(`origin/${change.base}`)} 2>&1 || exit 3`,
+              `git merge -q --squash ${quote(`origin/${change.branch}`)} >/dev/null 2>&1 || exit 4`,
+              `git diff --cached --quiet || git -c user.name=Farstep -c user.email=farstep@farstep.internal commit -q -m ${quote(message)} 2>&1 || exit 3`,
+              `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
+              `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
+              "cd / && rm -rf /tmp/farstep-land",
+            ].join("\n"),
+            env,
+          );
+
+          if (out.exitCode === 0) {
+            yield* setSummary({ change: { ...change, state: "merged" } });
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Merged." }));
+            yield* setState("Resolved");
+            yield* box.destroy().pipe(Effect.ignore);
+
+            return;
+          }
+
+          const detail = `${out.stdout}${out.stderr}`.trim().slice(0, 400);
+
+          yield* setState(
+            "WaitingOnYou",
+            out.exitCode === 4
+              ? `The change does not merge cleanly into ${change.base}. Ask the thread to bring its branch up to date with ${change.base}, then merge again.`
+              : `The merge did not finish: ${detail || `exit ${out.exitCode}`}`,
+          );
+        });
+
       const landOnce = Effect.gen(function* () {
         const current = yield* meta;
         const url = current.summary.prUrl;
+        const change = current.summary.change;
+        const open = change !== undefined && change.state === "open" ? change : null;
 
-        if (current.summary.state !== "Landing" || url === null) return "done" as const;
+        if (current.summary.state !== "Landing" || (url === null && open === null))
+          return "done" as const;
 
         yield* Box.start(box, {
           egress: yield* loopback(
@@ -1546,6 +1686,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               projectId: current.summary.projectId,
               threadId: current.summary.id,
               extraHosts: [],
+              systemKey: yield* systemKey,
             }),
           ),
           mcp: yield* loopback(
@@ -1557,6 +1698,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
         const github = yield* systemEnv;
+
+        if (url === null) {
+          if (open !== null) yield* landChange(current, open, github);
+
+          return "done" as const;
+        }
 
         const status = yield* Box.sh(
           box,
@@ -1674,11 +1821,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return { diff: Diff.ofPull(github.repo, pull, pages.flat()), problem: null };
           }
 
+          // A repository stored in Farstep: the diff the thread kept at its last push.
+          const change = current.summary.change;
+
+          if (change !== undefined) {
+            const stored = yield* kv
+              .get(StoredDiff, "change-diff")
+              .pipe(Effect.map(Option.getOrElse(() => ({ patch: "", truncated: false }))));
+
+            return { diff: Diff.ofPatch(change, stored.patch, stored.truncated), problem: null };
+          }
+
           const primary = current.context?.repositories[0];
           const branch = current.summary.branch;
 
           if (primary === undefined)
             return { diff: null, problem: "This thread has no repository." };
+
+          if (repositoryHost(primary) !== "github")
+            return { diff: null, problem: "There are no pushed changes to review yet." };
 
           if (branch === null) return { diff: null, problem: "This thread has no branch yet." };
 
@@ -2143,10 +2304,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Effect.gen(function* () {
             const current = yield* meta;
 
-            if (current.summary.kind !== "worker" || current.summary.prUrl === null) return false;
+            const change = current.summary.change;
+            const pr = current.summary.prUrl !== null;
+
+            if (current.summary.kind !== "worker" || (!pr && change?.state !== "open"))
+              return false;
 
             yield* append(
-              Entry.cases.Notice.make({ id: "", at: 0, text: "Landing the pull request." }),
+              Entry.cases.Notice.make({
+                id: "",
+                at: 0,
+                text: pr
+                  ? "Landing the pull request."
+                  : `Merging the change into ${change?.base ?? "the default branch"}.`,
+              }),
             );
             yield* setState("Landing");
             yield* landing.schedule("land", { after: 0, payload: null }).pipe(Effect.orDie);
@@ -2329,10 +2500,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.succeed({
                 diff: null,
                 problem:
-                  "The diff could not be read from GitHub. The branch may not be pushed yet, or GitHub access is off for this thread.",
+                  "The diff could not be read. The branch may not be pushed yet, or GitHub access is off for this thread.",
               }),
             ),
           ),
+
+        /** The diff of the thread's change request, as last pushed. */
+        changeDiff: () =>
+          kv
+            .get(StoredDiff, "change-diff")
+            .pipe(Effect.map(Option.getOrElse(() => ({ patch: "", truncated: false })))),
 
         /** A paused turn (or queued work) waiting on the owner runs again. */
         resume: () =>

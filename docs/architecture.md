@@ -112,11 +112,12 @@ clicks a line to comment on it; comments wait in the pane (and in the browser's 
 until "Send review" gives them to the agent as one message, each with its file, line and
 the line's text. The agent then works on them like on any other message.
 
-The diff comes from the code host through `Egress`, so the token stays there. With a pull
-request it is the request's files; before one, the pushed branch against the default
-branch. `@farstep/contract/Review` holds the shapes (`BranchDiff`, `ReviewComment`) and
-names no host; `lib/Diff.ts` maps GitHub's answer to them. Another source (repositories in
-Cloudflare Artifacts) needs only its own mapping and a branch in `Thread.readDiff`.
+There are two diff sources. For a GitHub repository the diff comes from GitHub through
+`Egress`, so the token stays there: with a pull request it is the request's files; before
+one, the pushed branch against the default branch. For a repository stored in Farstep it is
+the `git diff` text the thread keeps with its change request. `@farstep/contract/Review`
+holds the shapes (`BranchDiff`, `ReviewComment`) and names no host; `lib/Diff.ts` maps both
+sources to them.
 Comments are not posted to the pull request on GitHub.
 
 ## MCP
