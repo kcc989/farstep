@@ -98,11 +98,13 @@ import {
   ago,
   modelLabel,
   modelName,
+  money,
   prNumber,
   providerLogo,
   providerName,
   stateLabel,
   statePill,
+  tokenCount,
 } from "../ui/View.ts";
 
 export const ThreadPageMessage = UiSchema.TaggedEnum({
@@ -1154,6 +1156,9 @@ const waitingBanner = (h: H, summary: ThreadSummary, inPlace: boolean) =>
                   .children("Sign in again"),
         );
 
+const runsHref = (summary: ThreadSummary) =>
+  AppRoute.ThreadRuns.href({ params: { projectId: summary.projectId, threadId: summary.id } });
+
 const factRow = (h: H, key: string, value: string) =>
   h.div
     .key(key)
@@ -1447,6 +1452,24 @@ const workerRail = (
             summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
           ),
         ),
+      h.section
+        .class("rail-section")
+        .children(
+          h.h2.class("rail-label").children("Spend"),
+          factRow(
+            h,
+            "Cost",
+            summary.spend === undefined ? "None yet" : money(summary.spend.costUsd),
+          ),
+          factRow(
+            h,
+            "Tokens",
+            summary.spend === undefined
+              ? "None yet"
+              : `${tokenCount(summary.spend.inputTokens)} in, ${tokenCount(summary.spend.outputTokens)} out`,
+          ),
+          contextRow(h, runsHref(summary), "Runs", `${summary.spend?.runs ?? 0}, view history`),
+        ),
     );
 };
 
@@ -1586,13 +1609,6 @@ const approvalCard = (
     props: { threadId, approvalId: entry.approvalId, tool: entry.tool, input: entry.input, done },
   });
 
-const tokenCount = (tokens: number) =>
-  tokens >= 1_000_000
-    ? `${(tokens / 1_000_000).toFixed(1)}M`
-    : tokens >= 1000
-      ? `${Math.round(tokens / 1000)}k`
-      : String(tokens);
-
 /** Share of the window above which the meter warns, as Claude Code does near auto-compact. */
 const CONTEXT_WARN = 0.8;
 
@@ -1648,6 +1664,22 @@ const contextMeter = (h: H, context: ContextUsage | undefined) => {
         .class("context-meter-label")
         .children(share === null ? tokenCount(context.usedTokens) : `${Math.round(share * 100)}%`),
     );
+};
+
+/** What the thread spent so far; opens its run history. */
+const spendLink = (h: H, summary: ThreadSummary | null) => {
+  const spend = summary?.spend;
+
+  if (summary === null || spend === undefined) return null;
+
+  const title = `${money(spend.costUsd)} spent in ${spend.runs === 1 ? "1 run" : `${spend.runs} runs`}: ${tokenCount(spend.inputTokens)} tokens in, ${tokenCount(spend.outputTokens)} out. Open the run history.`;
+
+  return h.a
+    .class("context-meter spend-link")
+    .attr("href", runsHref(summary))
+    .attr("aria-label", title)
+    .attr("title", title)
+    .children(money(spend.costUsd));
 };
 
 const modelPicker = (
@@ -3021,6 +3053,7 @@ export const ThreadPageNoDeps = Html.component({
                                 .attr("role", "alert")
                                 .children(model.notice),
                           h.span.class("spacer"),
+                          spendLink(h, summary),
                           contextMeter(h, summary?.context),
                           ToolsMenu(h, {
                             key: `tools-${h.props.threadId}`,

@@ -1,10 +1,19 @@
 import { type PlanUsage, USAGE_DAYS, type UsageRow } from "@farstep/contract/Usage";
 import type { Project } from "@farstep/contract/Project";
+import { NO_SPEND, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { ListPlanUsage, ListProjects, ListUsage, RefreshPlanUsage } from "../client/Rpc.ts";
+import {
+  ListPlanUsage,
+  ListProjects,
+  ListThreadSpend,
+  ListUsage,
+  RefreshPlanUsage,
+} from "../client/Rpc.ts";
+import { AppRoute } from "../routes.ts";
+import { money, tokenCount } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedRefresh: {},
@@ -43,15 +52,6 @@ const checkedAgo = (at: number, now: number) => {
 
   return hours < 48 ? `Checked ${hours} h ago` : `Checked ${Math.round(hours / 24)} days ago`;
 };
-
-const tokens = (value: number) =>
-  value >= 1_000_000
-    ? `${(value / 1_000_000).toFixed(1)}M`
-    : value >= 1000
-      ? `${Math.round(value / 1000)}k`
-      : String(value);
-
-const dollars = (value: number) => `$${value.toFixed(value >= 100 ? 0 : 2)}`;
 
 interface Total {
   readonly key: string;
@@ -96,6 +96,7 @@ export const UsagePage = Html.component({
     plans: { query: ListPlanUsage, args: () => ({ refresh: false }) },
     usage: { query: ListUsage, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) },
+    threads: { query: ListThreadSpend, args: () => ({}) },
   },
 })
   .make({
@@ -169,11 +170,11 @@ export const UsagePage = Html.component({
               : h.div
                   .class("plan-balance")
                   .children(
-                    h.span.class("plan-balance-value").children(dollars(plan.balance.remainingUsd)),
+                    h.span.class("plan-balance-value").children(money(plan.balance.remainingUsd)),
                     h.span.children(
                       plan.balance.limitUsd === null
                         ? " left"
-                        : ` left of ${dollars(plan.balance.limitUsd)}`,
+                        : ` left of ${money(plan.balance.limitUsd)}`,
                     ),
                   ),
             h.p
@@ -237,15 +238,86 @@ export const UsagePage = Html.component({
                       .key(total.key)
                       .children(
                         h.td.children(label(total.key)),
-                        h.td.class("num").children(tokens(total.input)),
-                        h.td.class("num").children(tokens(total.output)),
+                        h.td.class("num").children(tokenCount(total.input)),
+                        h.td.class("num").children(tokenCount(total.output)),
                         h.td.class("num").children(String(total.calls)),
-                        h.td.class("num").children(dollars(total.cost)),
+                        h.td.class("num").children(money(total.cost)),
                       ),
                   ),
                 ),
               ),
           );
+
+      const threads = AsyncResult.getOrElse(
+        h.queries.threads,
+        (): ReadonlyArray<ThreadSummary> => [],
+      );
+
+      const kindOf = (id: string) => projects.find((project) => project.id === id)?.kind;
+
+      const threadsSection =
+        threads.length === 0
+          ? null
+          : h.div.class("setting").children(
+              h.div
+                .class("plan-section-head")
+                .children(
+                  h.h2.class("setting-title").children("By thread"),
+                  h.a
+                    .class("button button-quiet")
+                    .attr("href", AppRoute.Runs.href())
+                    .children("Run history"),
+                ),
+              h.p
+                .class("plan-note")
+                .children(
+                  "What each thread spent since it started. Threads from before this view have no numbers.",
+                ),
+              h.table.class("usage-table").children(
+                h.thead.children(
+                  h.tr.children(
+                    h.th.children("Thread"),
+                    h.th.class("num").children("Input"),
+                    h.th.class("num").children("Output"),
+                    h.th.class("num").children("Runs"),
+                    h.th.class("num").children("Cost"),
+                  ),
+                ),
+                h.tbody.children(
+                  threads.map((thread) => {
+                    const spend = thread.spend ?? NO_SPEND;
+                    const chat = kindOf(thread.projectId) === "conversation";
+
+                    // A chat's one thread carries the name "Project chat"; its project has the title.
+                    const title =
+                      thread.kind === "worker" ? thread.title : nameOf(thread.projectId);
+
+                    return h.tr.key(thread.id).children(
+                      h.td.children(
+                        h.a
+                          .class("usage-thread")
+                          .attr(
+                            "href",
+                            AppRoute.ThreadRuns.href({
+                              params: { projectId: thread.projectId, threadId: thread.id },
+                            }),
+                          )
+                          .children(title),
+                        thread.kind === "worker"
+                          ? h.span.class("usage-thread-sub").children(nameOf(thread.projectId))
+                          : h.span
+                              .class("usage-thread-sub")
+                              .children(chat ? "Chat" : "Project chat"),
+                      ),
+                      h.td.class("num").children(tokenCount(spend.inputTokens)),
+                      h.td.class("num").children(tokenCount(spend.outputTokens)),
+                      h.td.class("num").children(String(spend.runs)),
+                      h.td.class("num").children(money(spend.costUsd)),
+                    );
+                  }),
+                ),
+              ),
+            );
 
       return h.section.class("page settings-page").children(
         h.div
@@ -265,9 +337,9 @@ export const UsagePage = Html.component({
         plansSection,
         h.div.class("usage-tiles").children(
           [
-            ["Cost", dollars(all?.cost ?? 0)],
-            ["Input tokens", tokens(all?.input ?? 0)],
-            ["Output tokens", tokens(all?.output ?? 0)],
+            ["Cost", money(all?.cost ?? 0)],
+            ["Input tokens", tokenCount(all?.input ?? 0)],
+            ["Output tokens", tokenCount(all?.output ?? 0)],
             ["Model calls", String(all?.calls ?? 0)],
           ].map(([label = "", value = ""]) =>
             h.div
@@ -292,7 +364,7 @@ export const UsagePage = Html.component({
                 return h.div
                   .key(day)
                   .class("usage-bar-slot")
-                  .attr("title", `${day}: ${dollars(cost)}`)
+                  .attr("title", `${day}: ${money(cost)}`)
                   .children(
                     h.div
                       .class("usage-bar")
@@ -319,6 +391,7 @@ export const UsagePage = Html.component({
               totalsBy(rows, (row) => row.projectId),
               nameOf,
             ),
+        threadsSection,
         rows.length === 0
           ? null
           : table(
@@ -335,5 +408,6 @@ export const UsagePage = Html.component({
       RefreshPlanUsage.layer,
       ListUsage.layer,
       ListProjects.layer,
+      ListThreadSpend.layer,
     ]),
   );
