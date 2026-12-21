@@ -177,6 +177,8 @@ const Turn = Schema.Struct({
   update: Schema.optionalKey(Schema.String),
   /** The newest entry id when the turn began: a reply is an agent entry after it. */
   startSeq: Schema.optionalKey(Schema.Number),
+  /** When the turn asked for its credential: a rejection says nothing about a later sign-in. */
+  grantedAt: Schema.optionalKey(Schema.Number),
 });
 
 type Turn = typeof Turn.Type;
@@ -591,6 +593,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // The answer the model is writing now. In memory only: a restart loses the partial
       // text, and the finished entry still arrives.
       let writing: Draft.Draft | null = null;
+      // The turn the owner stopped, resolved or rewound last: what its agent still says is not shown.
+      let dropped: string | null = null;
 
       /**
        * What this object last set up in the running container: the egress it armed and
@@ -1304,12 +1308,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* session.start;
 
-          if (current.sessionKey !== key)
-            yield* saveMeta({ ...current, sessionKey: key, sessionId: null });
+          const opened = { key: liveKey, session, provider: info.provider, promptKey };
+          // The start can take long: messages, a stop or a rewind may have come meanwhile.
+          const latest = yield* meta;
 
-          live = { key: liveKey, session, provider: info.provider, promptKey };
+          // A rewind under this start: the session belongs to the conversation it dropped.
+          if ((latest.generation ?? 0) !== generation) return opened;
 
-          return live;
+          if (latest.sessionKey !== key)
+            yield* saveMeta({ ...latest, sessionKey: key, sessionId: null });
+
+          live = opened;
+
+          return opened;
         });
 
       /** Hand a message's farstep-artifact blocks to the project, which stores and notes them. */
@@ -1652,6 +1663,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
         );
 
+      /**
+       * False once the owner stopped, rewound or resolved the thread under this turn. Storage
+       * calls let no other request in, but a call to another object or the container does. So
+       * after each such call the turn asks this, and reads `meta` again, before it writes.
+       */
+      const stands = (turn: Turn) =>
+        meta.pipe(Effect.map((now) => now.turn?.requestId === turn.requestId));
+
+      /** Take the turn and the queue away. The turn code sees it at its next `stands`. */
+      const dropTurn = Effect.gen(function* () {
+        const current = yield* meta;
+
+        if (current.turn !== null) dropped = current.turn.requestId;
+
+        yield* saveMeta({ ...current, turn: null, queue: [] });
+        yield* drive.cancel("turn").pipe(Effect.ignore);
+      });
+
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
@@ -1695,11 +1724,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             prUrl: extracted.prUrl ?? pushedPr,
           };
 
+          if (!(yield* stands(turn))) return;
+
           if (report.outcome === "done" && report.prUrl === null) {
             report = { ...report, prUrl: yield* openPr(current, report) };
           }
 
           const change = yield* readChange(current);
+
+          if (!(yield* stands(turn))) {
+            // The pull request is open all the same: the thread keeps its link.
+            if (report.prUrl !== null) yield* setSummary({ prUrl: report.prUrl });
+
+            return;
+          }
 
           const summary = yield* setSummary(
             change === null
@@ -1709,7 +1747,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (summary.autoFix === true && summary.prUrl !== null) yield* autoFixArm.run;
 
+          if (!(yield* stands(turn))) return;
+
           yield* setState(stateOfReport(report), waitingReasonOf(report));
+
+          if (!(yield* stands(turn))) return;
+
           yield* relayMessages(current, raw?.summary ?? "", turn);
           yield* learnTurn(current, turn, raw?.summary ?? "");
         });
@@ -1721,6 +1764,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
           const text = raw?.summary ?? "";
           const routes = Routing.parseRouteBlocks(text);
+
+          if (!(yield* stands(turn))) return;
 
           let routed = true;
 
@@ -1737,6 +1782,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               }),
             );
           }
+
+          if (!(yield* stands(turn))) return;
 
           // A route that did not start is said in the chat: the answer alone would promise work.
           if (!routed) {
@@ -1776,6 +1823,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // Check the credential before any work, so a failure lands in WaitingOnYou.
           const choice = choiceOf(current);
+          const grantedAt = turn.grantedAt ?? Date.now();
 
           if (choice !== null) {
             yield* grantOf(choice.credentialId).pipe(
@@ -1783,11 +1831,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           }
 
+          const now = yield* meta;
+
+          if (now.turn?.requestId !== turn.requestId) return;
+
           const startSeq = turn.startSeq ?? current.seq;
 
           yield* saveMeta({
-            ...current,
-            turn: { ...turn, attempt: turn.attempt + 1, startSeq, update },
+            ...now,
+            turn: { ...turn, attempt: turn.attempt + 1, startSeq, update, grantedAt },
           });
 
           if (turn.attempt === 0) yield* session.send(input);
@@ -1797,19 +1849,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* session.resume(input);
           }
 
+          // A stop that came while the agent started found nothing to end.
+          if (!(yield* stands(turn))) return yield* session.stop;
+
           // Whether this delivery saw text from the model, or the turn's end with an error.
           let said = false;
           let failed = false;
 
           compacted = compacting;
 
-          /** False once the owner stopped, rewound or resolved the thread under this turn. */
-          const stillCurrent = meta.pipe(
-            Effect.map((now) => now.turn !== null && now.turn.requestId === turn.requestId),
-          );
-
           yield* session.stream.pipe(
             Stream.runForEach((event) => {
+              // The agent of a dropped turn talks until its stop arrives. Its cost still counts.
+              if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
+
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
 
               if (!AgentEvent.guards.TurnEnded(event)) return record(event);
@@ -1820,15 +1873,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               }
 
               // The end of a stopped turn is the stop itself, not a failure to show.
-              return Effect.flatMap(stillCurrent, (stands) =>
-                stands ? record(event) : Effect.void,
+              return Effect.flatMap(stands(turn), (standing) =>
+                standing ? record(event) : Effect.void,
               );
             }),
           );
 
           // A failed or stopped turn may not have reached the model: the next one tells it again.
           // A summary keeps the first prompt only, so what came later is told again too.
-          if (keepsPrompt(provider) && !failed && (yield* stillCurrent)) {
+          if (keepsPrompt(provider) && !failed && (yield* stands(turn))) {
             const told = yield* toldAt(promptKey);
 
             if (told !== null)
@@ -1839,7 +1892,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           // Stopped turns end here: no report, no push, and the state the owner's action set.
-          if (!(yield* stillCurrent)) return;
+          if (!(yield* stands(turn))) return;
 
           // A turn that ends with nothing to show must not look like a chat that never answered.
           if (!compacting && !said && !(yield* repliedAfter(startSeq)))
@@ -1891,9 +1944,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               // Anthropic key and the Claude subscription) opens a session that knows nothing.
               const choice = choiceOf(current);
 
+              // A session id without its key is from a version that lost the key: same result.
               const switched =
                 choice !== null &&
-                current.sessionKey !== null &&
+                (current.sessionKey !== null || current.sessionId !== null) &&
                 current.sessionKey !== sessionKeyOf(choice, current.generation ?? 0);
 
               // Mode A keeps one conversation per thread for all its providers: nothing is lost there.
@@ -1927,15 +1981,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               }
             }
 
-            const { carry: _taken, ...withoutCarry } = current;
+            const now = yield* meta;
 
-            yield* saveMeta({ ...withoutCarry, turn, queue: rest });
+            // The owner stopped, rewound or resolved the thread meanwhile: look at it again.
+            if (now.summary.state === "Resolved" || now.queue[0]?.requestId !== next.requestId)
+              return true;
+
+            const { carry: _taken, ...withoutCarry } = now;
+
+            yield* saveMeta({ ...withoutCarry, turn, queue: now.queue.slice(1) });
           }
 
           yield* openRun(turn);
         }
 
         if (current.summary.state !== "Working") yield* setState("Working");
+
+        const began = Date.now();
 
         const ended = yield* runTurn(turn).pipe(
           Effect.as(true),
@@ -1956,12 +2018,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
           Effect.catchTag("CredentialRejected", (error) =>
             Effect.gen(function* () {
-              const choice = choiceOf(yield* meta);
-
-              if (choice !== null)
-                yield* credentials.getByName(choice.credentialId).reject(error.reason);
+              const failed = yield* meta;
+              const choice = choiceOf(failed);
 
               live = null;
+
+              if (choice !== null)
+                yield* credentials
+                  .getByName(choice.credentialId)
+                  .reject(error.reason, failed.turn?.grantedAt ?? began);
+
+              if (!(yield* stands(turn))) return true;
 
               yield* setState(
                 "WaitingOnYou",
@@ -2009,10 +2076,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const open = yield* McpThread.openInputs(kv);
           const asks = yield* approvals.open;
+          const now = yield* meta;
+          const idle = now.queue.length === 0 && now.summary.state !== "Resolved";
 
-          if (asks > 0 && after.queue.length === 0) {
+          if (asks > 0 && idle) {
             yield* setState("WaitingOnYou", "A tool call is waiting for your approval.");
-          } else if (open > 0 && after.queue.length === 0) {
+          } else if (open > 0 && idle) {
             yield* setState(
               "WaitingOnYou",
               "An MCP server needs your input to finish a tool call.",
@@ -2455,8 +2524,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           current.summary.prUrl,
         );
 
+        // GitHub took its time: the owner may have turned this off, resolved the thread or written.
+        const now = yield* meta;
+
+        if (now.summary.autoFix !== true || now.summary.state === "Resolved")
+          return "stop" as const;
+
+        if (
+          now.autoFix?.since !== current.autoFix?.since ||
+          now.turn !== null ||
+          now.queue.length > 0 ||
+          now.summary.state === "Landing"
+        )
+          return "again" as const;
+
         const keep = (next: AutoFix.Seen) =>
-          meta.pipe(Effect.flatMap((now) => saveMeta({ ...now, autoFix: next })));
+          meta.pipe(Effect.flatMap((latest) => saveMeta({ ...latest, autoFix: next })));
 
         const gaveUp = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and CI still fails.`;
 
@@ -2687,8 +2770,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           params: Schema.JsonObject,
         ) => mcp.appRequest(appId, method, params),
 
-        /** Add a system entry (routing, reports, notices) without running a turn. */
-        note: (draft: EntryDraft) => append(draft).pipe(Effect.asVoid),
+        /**
+         * Add a system entry (routing, reports, notices) without running a turn. A caller that
+         * may try again gives a `noteId`, and the entry is added once.
+         */
+        note: (draft: EntryDraft, noteId?: string) =>
+          Effect.gen(function* () {
+            if (noteId !== undefined) {
+              const seen = yield* state.storage.get<boolean>(`note:${noteId}`).pipe(Effect.orDie);
+
+              if (seen === true) return;
+
+              yield* state.storage.put(`note:${noteId}`, true).pipe(Effect.orDie);
+            }
+
+            yield* append(draft);
+          }),
 
         entries: (after: number) => entriesAfter(after),
 
@@ -2739,29 +2836,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         stop: () =>
           Effect.gen(function* () {
-            if (live !== null) yield* live.session.stop;
+            const running = live?.session;
 
-            const current = yield* meta;
-
-            yield* saveMeta({ ...current, turn: null, queue: [] });
-            yield* drive.cancel("turn").pipe(Effect.ignore);
+            // The stop is saved before the agent hears of it, so no new work starts in between.
+            yield* dropTurn;
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Stopped." }));
-            yield* closeRun(true);
-            yield* setState("Idle");
+
+            const settle = Effect.gen(function* () {
+              yield* closeRun(true);
+
+              const now = yield* meta;
+
+              // A message sent since then goes on, and a thread resolved since then stays so.
+              if (now.turn === null && now.queue.length === 0 && now.summary.state !== "Resolved")
+                yield* setState("Idle");
+            });
+
+            yield* Effect.all([settle, running?.stop ?? Effect.void], {
+              concurrency: 2,
+              discard: true,
+            });
           }),
 
         resolve: () =>
           Effect.gen(function* () {
-            if (live !== null) yield* live.session.stop;
+            const running = live?.session;
 
             live = null;
 
-            const current = yield* meta;
-
-            yield* saveMeta({ ...current, turn: null, queue: [] });
-            yield* drive.cancel("turn").pipe(Effect.ignore);
-            yield* closeRun(true);
-            yield* setState("Resolved");
+            yield* dropTurn;
+            yield* Effect.all(
+              [
+                closeRun(true).pipe(Effect.andThen(setState("Resolved"))),
+                running?.stop ?? Effect.void,
+              ],
+              { concurrency: 2, discard: true },
+            );
             yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
             yield* dropBox;
           }),
@@ -2808,11 +2918,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (Option.isNone(target) || !Entry.guards.User(target.value)) return null;
 
-            if (live !== null) yield* live.session.stop;
+            const running = live?.session;
 
             live = null;
 
-            yield* drive.cancel("turn").pipe(Effect.ignore);
+            yield* dropTurn;
 
             const kept = yield* entriesUpTo(from - 1);
 
@@ -2822,8 +2932,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* saveMeta({
               ...current,
-              turn: null,
-              queue: [],
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
               carry: carryOf(kept, "rewound"),
@@ -2837,7 +2945,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 text: "Rewound to an earlier message. Files and branches did not change.",
               }),
             );
-            yield* setState("Idle");
+            yield* Effect.all([setState("Idle"), running?.stop ?? Effect.void], {
+              concurrency: 2,
+              discard: true,
+            });
 
             return target.value.text;
           }),

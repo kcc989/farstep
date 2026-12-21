@@ -125,6 +125,27 @@ export class CredentialError extends Schema.TaggedError<CredentialError>()("Cred
   reason: Schema.String,
 }) {}
 
+const seal = (hexKey: Redacted.Redacted<string>, secret: StoredSecret) =>
+  Schema.encodeEffect(Schema.fromJsonString(StoredSecret))(secret).pipe(
+    Effect.flatMap((json) => Crypto.encrypt(hexKey, json)),
+    Effect.orDie,
+  );
+
+const toGrant = (stored: StoredSecret): AccessGrant =>
+  StoredSecret.match(stored, {
+    ApiKey: (secret): AccessGrant => AccessGrant.cases.ApiKey.make({ key: secret.key }),
+    ClaudeToken: (secret): AccessGrant =>
+      AccessGrant.cases.ClaudeToken.make({ token: secret.token }),
+    AgyCache: (secret): AccessGrant =>
+      AccessGrant.cases.AgyCache.make({ tarBase64: secret.tarBase64 }),
+    OAuth: (secret): AccessGrant =>
+      AccessGrant.cases.Bearer.make({
+        token: secret.access,
+        expires: secret.expires,
+        accountId: secret.accountId,
+      }),
+  });
+
 /**
  * One credential. The only component that reads its refresh token or
  * refreshes it, so parallel containers never refresh the same credential.
@@ -156,15 +177,10 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
 
       const info = kv.get(CredentialInfo, "info");
 
-      const saveSecret = (secret: StoredSecret) =>
-        Schema.encodeEffect(Schema.fromJsonString(StoredSecret))(secret).pipe(
-          Effect.flatMap((json) => Crypto.encrypt(dataKey(), json)),
-          Effect.flatMap((sealed) => state.storage.put("secret", sealed)),
-          Effect.orDie,
-        );
+      const sealedSecret = state.storage.get<string>("secret").pipe(Effect.orDie);
 
       const loadSecret = Effect.gen(function* () {
-        const sealed = yield* state.storage.get<string>("secret").pipe(Effect.orDie);
+        const sealed = yield* sealedSecret;
 
         if (sealed === undefined) return yield* new CredentialError({ reason: "not signed in" });
 
@@ -196,7 +212,11 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
 
       const finish = (secret: StoredSecret, expiresAt: number | null) =>
         Effect.gen(function* () {
-          yield* saveSecret(secret);
+          const sealed = yield* seal(dataKey(), secret);
+
+          yield* state.storage
+            .put({ secret: sealed, "signed-in-at": Date.now() })
+            .pipe(Effect.orDie);
           yield* setStatus("active", expiresAt);
 
           if (expiresAt !== null) yield* armWarning(expiresAt);
@@ -808,46 +828,32 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
       /** A short-lived grant for one session. Refreshes OAuth here, under a lock. */
       const grant = refreshLock.withPermits(1)(
         Effect.gen(function* () {
+          const before = yield* sealedSecret;
           const stored = yield* loadSecret;
 
-          if (!StoredSecret.guards.OAuth(stored)) {
-            return StoredSecret.match(stored, {
-              ApiKey: (secret): AccessGrant => AccessGrant.cases.ApiKey.make({ key: secret.key }),
-              ClaudeToken: (secret): AccessGrant =>
-                AccessGrant.cases.ClaudeToken.make({ token: secret.token }),
-              AgyCache: (secret): AccessGrant =>
-                AccessGrant.cases.AgyCache.make({ tarBase64: secret.tarBase64 }),
-              OAuth: (secret): AccessGrant =>
-                AccessGrant.cases.Bearer.make({
-                  token: secret.access,
-                  expires: secret.expires,
-                  accountId: secret.accountId,
-                }),
-            });
-          }
+          if (!StoredSecret.guards.OAuth(stored) || stored.expires - Date.now() > REFRESH_MARGIN)
+            return toGrant(stored);
 
-          const secret = stored;
-
-          if (secret.expires - Date.now() > REFRESH_MARGIN) {
-            return AccessGrant.cases.Bearer.make({
-              token: secret.access,
-              expires: secret.expires,
-              accountId: secret.accountId,
-            });
-          }
-
-          const next = yield* Codex.refresh(secret.refresh).pipe(
-            Effect.tapError(() => setStatus("failed")),
-            Effect.mapError(() => new CredentialError({ reason: "refresh failed" })),
+          const next = yield* Codex.refresh(stored.refresh).pipe(
+            Effect.map((tokens) => StoredSecret.cases.OAuth.make(tokens)),
+            Effect.option,
           );
 
-          yield* saveSecret(StoredSecret.cases.OAuth.make(next));
+          const sealed = Option.isSome(next) ? yield* seal(dataKey(), next.value) : null;
 
-          return AccessGrant.cases.Bearer.make({
-            token: next.access,
-            expires: next.expires,
-            accountId: next.accountId,
-          });
+          // The owner signed in again during the refresh: that sign-in stands, and the answer
+          // for the old one, good or bad, says nothing about it.
+          if ((yield* sealedSecret) !== before) return toGrant(yield* loadSecret);
+
+          if (Option.isNone(next) || sealed === null) {
+            yield* setStatus("failed");
+
+            return yield* new CredentialError({ reason: "refresh failed" });
+          }
+
+          yield* state.storage.put("secret", sealed).pipe(Effect.orDie);
+
+          return toGrant(next.value);
         }),
       );
 
@@ -1170,9 +1176,20 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
         /** How much of this plan is left. Cached for a few minutes unless refresh. */
         planUsage: (refresh: boolean) => planUsage(refresh),
 
-        /** An adapter saw the provider reject this credential. */
-        reject: (reason: string) =>
-          setStatus("failed").pipe(Effect.andThen(Effect.logWarning("credential failed", reason))),
+        /**
+         * An adapter saw the provider reject the credential it asked for at `since`. After a
+         * newer sign-in this is about the old one, and changes nothing.
+         */
+        reject: (reason: string, since: number) =>
+          Effect.gen(function* () {
+            const signedInAt =
+              (yield* state.storage.get<number>("signed-in-at").pipe(Effect.orDie)) ?? 0;
+
+            if (signedInAt > since) return;
+
+            yield* setStatus("failed");
+            yield* Effect.logWarning("credential failed", reason);
+          }),
 
         alarm: () =>
           Effect.gen(function* () {
