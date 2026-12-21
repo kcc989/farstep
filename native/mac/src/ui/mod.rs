@@ -4,12 +4,13 @@
 mod chat;
 mod composer;
 mod context;
-mod controls;
+pub(crate) mod controls;
 mod device;
 mod environment;
 mod general;
 mod home;
 mod integrations;
+mod layer;
 mod mcp;
 mod memory;
 mod models;
@@ -21,7 +22,7 @@ mod prose;
 mod schedules;
 mod settings;
 mod share;
-mod sidebar;
+pub(crate) mod sidebar;
 mod skills;
 mod steps;
 mod tasks;
@@ -88,4 +89,5 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(popover)
         .children(usage)
         .children(share)
+        .children(layer::view(s, &p))
 }

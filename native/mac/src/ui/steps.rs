@@ -56,8 +56,8 @@ pub fn block_sources(calls: &[Call<'_>], results: &Results<'_>) -> Vec<Source> {
 pub fn hosts_on_show(s: &State, block_id: &str, calls: &[Call<'_>], results: &Results<'_>) -> Vec<String> {
     let mut hosts: Vec<String> =
         block_sources(calls, results).iter().take(4).map(|source| host_of(&source.url)).collect();
-    if s.open_steps.contains(block_id) {
-        for call in calls.iter().filter(|call| s.open_steps.contains(&step_key(call.id))) {
+    if s.step_open(block_id) {
+        for call in calls.iter().filter(|call| s.step_open(&step_key(call.id))) {
             if is_search_tool(call.name) {
                 let found = results.get(call.call_id).filter(|(_, failed)| !failed);
                 hosts.extend(found.iter().flat_map(|(output, _)| sources_of(output)).map(|s| host_of(&s.url)));
@@ -238,7 +238,7 @@ fn web_step(s: &State, p: &Palette, call: &Call<'_>, results: &Results<'_>) -> E
         Some(_) => None,
     };
     let key = step_key(call.id);
-    let open = s.open_steps.contains(&key);
+    let open = s.step_open(&key);
     let verb = if search {
         "Searched the web".to_owned()
     } else if url.is_empty() {
@@ -286,7 +286,7 @@ fn plain_step(s: &State, p: &Palette, call: &Call<'_>, results: &Results<'_>, ab
     let result = results.get(call.call_id);
     let failed = result.is_some_and(|(_, failed)| *failed);
     let key = step_key(call.id);
-    let open = s.open_steps.contains(&key);
+    let open = s.step_open(&key);
     let verb = if abstract_row { step_group_label(kind, 1) } else { verb_of(call.name) };
     let target = (!abstract_row || matches!(kind, StepKind::File | StepKind::Edit))
         .then(|| label(target_of(call.input), mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()));
@@ -323,7 +323,7 @@ fn group(s: &State, p: &Palette, kind: StepKind, steps: &[Call<'_>], results: &R
     let status =
         if running { Some(("running".to_owned(), false)) } else { failed.then(|| ("failed".to_owned(), true)) };
     let key = group_key(first.id);
-    let open = s.open_steps.contains(&key);
+    let open = s.step_open(&key);
     let head = step_row(p, step_group_label(kind, steps.len()), None, status, open, false)
         .key(key.clone())
         .on_press(toggle(key));
@@ -345,7 +345,7 @@ fn group(s: &State, p: &Palette, kind: StepKind, steps: &[Call<'_>], results: &R
 
 /// `.steps`: the summary line, and under it the list of steps when it is open.
 pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], results: &Results<'_>, live: bool) -> El {
-    let open = s.open_steps.contains(block_id);
+    let open = s.step_open(block_id);
     let text = if live {
         // Between two steps the model thinks: a step that is over does not run any more.
         let running = calls.iter().any(|call| !results.contains_key(call.call_id));

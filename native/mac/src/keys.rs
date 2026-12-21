@@ -1,10 +1,16 @@
-//! What the keys do outside the controls that have the focus (`Shortcuts.ts`).
+//! What the keys do outside the controls that have the focus (`Shortcuts.ts`). The list that
+//! the person sees is in `ui/layer.rs`.
 
 use rune::{Key, KeyEvent, Tx};
 
-use crate::app::{State, answer_approval, stop_thread, thread_on_show};
-use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ThreadState};
-use crate::ui::thread::start_deny;
+use crate::app::{
+    Route, State, Voice, answer_approval, cancel_voice, flip_detail, navigate, stop_thread, thread_on_show,
+};
+use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ProjectKind, ThreadState};
+use crate::layer::{Layer, neighbor, open_aside, open_search, take_suggestion};
+use crate::ui::controls::pick_chat_mode;
+use crate::ui::parts::pick_thread_model;
+use crate::ui::thread::{start_deny, start_edit};
 
 /// The oldest question in the thread on show that has no answer yet.
 fn open_approval(s: &State) -> Option<String> {
@@ -18,12 +24,31 @@ fn open_approval(s: &State) -> Option<String> {
     })
 }
 
-/// Esc, also while the person types: closes an open answer or edit, else stops the agent.
-pub fn first(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
-    if ev.key != Key::Escape || thread_on_show(s).is_none() {
-        return false;
+/// The project's chat, where a new thread starts, or Home for a new chat.
+pub fn new_chat(s: &mut State, tx: &mut Tx) {
+    let project = s.data.project.as_ref().filter(|project| project.kind != Some(Some(ProjectKind::Conversation)));
+    let route = project.map_or(Route::Home, |project| Route::Project(project.id.clone()));
+    if route != s.route {
+        navigate(s, route);
     }
-    if s.denying.take().is_some() || s.editing.take().is_some() {
+    tx.focus("composer", false);
+}
+
+/// Closes what is on top, else stops the agent.
+fn escape(s: &mut State, tx: &mut Tx) -> bool {
+    if s.layer.take().is_some()
+        || s.chat_name.take().is_some()
+        || s.denying.take().is_some()
+        || s.editing.take().is_some()
+        || s.renaming.take().is_some()
+        || s.share.take().is_some()
+    {
+        // The field that had the keys is gone.
+        tx.blur();
+        return true;
+    }
+    if !matches!(s.voice, Voice::Idle) {
+        cancel_voice(s);
         return true;
     }
     if s.tools_open || s.usage_open {
@@ -31,16 +56,61 @@ pub fn first(s: &mut State, ev: &KeyEvent, _tx: &mut Tx) -> bool {
         return true;
     }
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    if working {
+    let stops = working && thread_on_show(s).is_some();
+    if stops {
         stop_thread(s);
     }
-    working
+    stops
+}
+
+/// The keys that work also while the person types.
+pub fn first(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let chat = thread_on_show(s).is_some() && s.layer.is_none();
+    match &ev.key {
+        Key::Escape => return escape(s, tx),
+        Key::Command('k') => match s.layer {
+            Some(Layer::Search { .. }) => s.layer = None,
+            _ => open_search(s, tx),
+        },
+        Key::Command('/') => s.layer = if s.layer == Some(Layer::Keys) { None } else { Some(Layer::Keys) },
+        Key::Command('n') if s.layer.is_none() => new_chat(s, tx),
+        Key::Command('o') if ev.mods.shift && s.layer.is_none() => new_chat(s, tx),
+        Key::Command(';') => match s.layer {
+            Some(Layer::Aside { .. }) => s.layer = None,
+            _ => open_aside(s, tx),
+        },
+        Key::Command('\'') if chat => flip_detail(s),
+        // Shift makes "." a ">" on some keyboards.
+        Key::Command('.' | '>') if chat && ev.mods.shift => pick_chat_mode(s, tx),
+        Key::Command('.') if chat => pick_thread_model(s, tx),
+        Key::Up | Key::Down if ev.mods.alt && s.layer.is_none() => {
+            let by = if ev.key == Key::Up { -1 } else { 1 };
+            if let Some(route) = neighbor(s, by) {
+                navigate(s, route);
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Tab and the up arrow in an empty message box.
+pub fn in_empty_box(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if !s.draft.text.is_empty() || ev.mods != rune::Mods::NONE {
+        return false;
+    }
+    match ev.key {
+        Key::Tab => take_suggestion(s, tx),
+        Key::Up => start_edit(s, tx),
+        _ => false,
+    }
 }
 
 /// 1, 2 and 3 answer the open question, when no text field has the focus.
 pub fn rest(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Key::Text(text) = &ev.key else { return false };
-    let Some(id) = open_approval(s).filter(|_| s.denying.is_none()) else { return false };
+    let free = s.denying.is_none() && s.layer.is_none();
+    let Some(id) = open_approval(s).filter(|_| free) else { return false };
     match text.as_str() {
         "1" => answer_approval(s, &id, EntryApprovalDoneDecision::Once),
         "2" => answer_approval(s, &id, EntryApprovalDoneDecision::Always),

@@ -33,6 +33,12 @@ pub struct Config {
     /// The model a new chat starts on, as `credentialId|model`: the last pick on Home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_chat_model: Option<String>,
+    /// The person turned off "Suggest the next message" on this Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_suggestions: Option<bool>,
+    /// The person wants every step of the agent's work open on this Mac.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_steps: Option<bool>,
 }
 
 /// `FARSTEP_<name>` from the environment.

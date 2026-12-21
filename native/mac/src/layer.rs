@@ -1,0 +1,259 @@
+//! What stands over the app for a moment: search, a side question, the list of keys, and the
+//! menu actions of a chat (`Search.ts`, `asideSheet`, `Keys.ts`, `Sidebar.ts`).
+
+use rune::{PopupItem, PopupMenu, TextEdit, Tx};
+
+use crate::app::{Route, State, Update, navigate, report, thread_on_show};
+use crate::generated::contract::{
+    AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, ProjectKind, SuggestNext,
+    SuggestNextPayload, ThreadKind, ThreadState, UpdateProject, UpdateProjectPayload,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Layer {
+    /// The words typed, and the row the arrows went to with those words. New words start at
+    /// the first row again.
+    Search {
+        query: TextEdit,
+        marked: (String, usize),
+    },
+    Aside {
+        question: TextEdit,
+        answer: Answer,
+    },
+    Keys,
+    /// A chat to delete, by id and name.
+    Delete(String, String),
+}
+
+/// How far a side question is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    None,
+    Reading,
+    Said(String),
+    Failed,
+}
+
+/// The mark in front of a result.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mark {
+    Thread(ThreadState, bool),
+    Chat,
+    Overview,
+    Bell,
+    Sliders,
+    Key,
+}
+
+pub struct Found {
+    pub label: String,
+    pub meta: &'static str,
+    pub mark: Mark,
+    pub route: Route,
+}
+
+const RESULT_LIMIT: usize = 12;
+
+/// Threads, then this project's pages, then chats and projects that match (`resultsOf`).
+pub fn results(s: &State, query: &str) -> Vec<Found> {
+    let query = query.trim().to_lowercase();
+    let is_chat = |kind: &Option<Option<ProjectKind>>| *kind == Some(Some(ProjectKind::Conversation));
+    let current = s.data.project.as_ref();
+    let mut threads: Vec<_> = s.data.threads.iter().filter(|thread| thread.kind == ThreadKind::Worker).collect();
+    threads.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
+    let threads = threads.into_iter().map(|thread| Found {
+        label: thread.title.clone(),
+        meta: crate::ui::thread::state_label(thread.state),
+        mark: Mark::Thread(thread.state, thread.reauth_url.is_some()),
+        route: Route::Thread(thread.project_id.clone(), thread.id.clone()),
+    });
+    let pages = current.filter(|project| !is_chat(&project.kind)).map(|project| {
+        let page = |label: String, mark, route: fn(String) -> Route| Found {
+            label,
+            meta: "Page",
+            mark,
+            route: route(project.id.clone()),
+        };
+        [
+            page(format!("{} chat", project.name), Mark::Chat, Route::Project),
+            page("Overview".into(), Mark::Overview, Route::Overview),
+            page("Notifications".into(), Mark::Bell, Route::Notifications),
+            page("Project settings".into(), Mark::Sliders, Route::ProjectSettings),
+        ]
+    });
+    let here = current.map(|project| project.id.as_str());
+    let projects = s.data.projects.iter().filter(|project| Some(project.id.as_str()) != here).map(|project| Found {
+        label: project.name.clone(),
+        meta: if is_chat(&project.kind) { "Chat" } else { "Project" },
+        mark: Mark::Chat,
+        route: Route::Project(project.id.clone()),
+    });
+    let credentials = Found { label: "Credentials".into(), meta: "Settings", mark: Mark::Key, route: Route::Settings };
+    threads
+        .chain(pages.into_iter().flatten())
+        .chain(projects)
+        .chain([credentials])
+        .filter(|found| found.label.to_lowercase().contains(&query))
+        .take(RESULT_LIMIT)
+        .collect()
+}
+
+pub fn open_search(s: &mut State, tx: &mut Tx) {
+    s.layer = Some(Layer::Search { query: TextEdit::default(), marked: Default::default() });
+    tx.focus("search", false);
+}
+
+pub fn open_aside(s: &mut State, tx: &mut Tx) {
+    if thread_on_show(s).is_some() {
+        s.layer = Some(Layer::Aside { question: TextEdit::default(), answer: Answer::None });
+        tx.focus("aside", false);
+    }
+}
+
+/// The row that Return opens.
+pub fn marked(query: &TextEdit, marked: &(String, usize)) -> usize {
+    if query.text == marked.0 { marked.1 } else { 0 }
+}
+
+/// Moves the mark in the results.
+pub fn step(s: &mut State, down: bool) {
+    let Some(Layer::Search { query, .. }) = &s.layer else { return };
+    let last = results(s, &query.text).len().saturating_sub(1);
+    if let Some(Layer::Search { query, marked: mark }) = &mut s.layer {
+        let at = marked(query, mark);
+        *mark = (query.text.clone(), if down { (at + 1).min(last) } else { at.saturating_sub(1) });
+    }
+}
+
+/// Opens the marked result.
+pub fn pick(s: &mut State) {
+    let Some(Layer::Search { query, marked: mark }) = &s.layer else { return };
+    if let Some(found) = results(s, &query.text).into_iter().nth(marked(query, mark)) {
+        navigate(s, found.route);
+    }
+}
+
+/// Asks the side question. Nothing of it goes in the chat.
+pub fn ask_aside(s: &mut State) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    let Some(Layer::Aside { question, answer }) = &mut s.layer else { return };
+    let text = question.text.trim().to_owned();
+    if text.is_empty() || *answer == Answer::Reading {
+        return;
+    }
+    *answer = Answer::Reading;
+    let payload = AskAsidePayload { thread_id, question: text.clone() };
+    report(s, "", move |client| {
+        let said = client.call::<AskAside>(&payload).ok().map(|success| success.answer);
+        Ok(Some(Update::Aside(text, said)))
+    });
+}
+
+/// The answer to `asked` came. A question that was closed or changed for another drops it.
+pub fn answered(s: &mut State, asked: &str, said: Option<String>) {
+    if let Some(Layer::Aside { question, answer }) = &mut s.layer
+        && *answer == Answer::Reading
+        && question.text.trim() == asked
+    {
+        *answer = said.map_or(Answer::Failed, Answer::Said);
+    } else if let Some(Layer::Aside { answer, .. }) = &mut s.layer
+        && *answer == Answer::Reading
+    {
+        // The words changed while it read: the person asks again.
+        *answer = Answer::None;
+    }
+}
+
+/// The answer that a next message follows: the last entry of a thread that rests.
+fn rests_after(s: &State) -> Option<String> {
+    let idle = s.data.thread.as_ref()?.state == ThreadState::Idle && s.answer.is_none();
+    match s.data.entries.last() {
+        Some(Entry::Assistant { id, .. }) if idle && s.draft.text.is_empty() => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// Asks once for each answer what the person could say next (`SuggestNext`).
+pub fn suggest(s: &mut State) {
+    let Some(after) = rests_after(s).filter(|_| s.suggests) else { return };
+    let Some(thread_id) = thread_on_show(s) else { return };
+    if s.suggestion.as_ref().is_some_and(|(known, _)| *known == after) {
+        return;
+    }
+    s.suggestion = Some((after.clone(), None));
+    let payload = SuggestNextPayload { thread_id, after: after.clone() };
+    report(s, "", move |client| {
+        Ok(Some(Update::Suggested(after, client.call::<SuggestNext>(&payload).ok().flatten())))
+    });
+}
+
+/// The suggested message, while the box is empty and the answer it follows is the last word.
+pub fn suggested(s: &State) -> Option<&str> {
+    let (after, text) = s.suggestion.as_ref()?;
+    text.as_deref().filter(|_| s.staged.is_empty() && rests_after(s).as_ref() == Some(after))
+}
+
+pub fn take_suggestion(s: &mut State, tx: &mut Tx) -> bool {
+    let Some(text) = suggested(s).map(str::to_owned) else { return false };
+    s.draft = TextEdit::new(text);
+    tx.focus("composer", false);
+    true
+}
+
+/// A chat's own menu in the sidebar: rename it or delete it.
+pub fn chat_menu(tx: &mut Tx, anchor: &str, id: String, name: String) {
+    let menu =
+        PopupMenu::new().item(PopupItem::new("rename", "Rename")).separator().item(PopupItem::new("delete", "Delete…"));
+    tx.popup_menu(menu, anchor, move |s: &mut State, picked, tx| match picked {
+        Some("rename") => {
+            s.chat_name = Some((id, TextEdit::new(name)));
+            tx.focus("chat-name", false);
+        }
+        Some("delete") => s.layer = Some(Layer::Delete(id, name)),
+        _ => {}
+    });
+}
+
+/// Saves a chat's new name; an empty one changes nothing.
+pub fn rename_chat(s: &mut State) {
+    let Some((id, name)) = s.chat_name.take() else { return };
+    let name = name.text.trim().to_owned();
+    let Some(chat) = s.data.projects.iter_mut().find(|chat| chat.id == id && !name.is_empty()) else { return };
+    chat.name.clone_from(&name);
+    let payload = UpdateProjectPayload {
+        project_id: id,
+        name: Some(Some(name)),
+        instructions: None,
+        repositories: None,
+        environment_id: None,
+        model: None,
+    };
+    report(s, "Could not rename the chat. Try again.", move |client| {
+        client.call::<UpdateProject>(&payload).map(|_| None).map_err(|_| ())
+    });
+}
+
+pub fn delete_chat(s: &mut State) {
+    let Some(Layer::Delete(id, _)) = s.layer.take() else { return };
+    let payload = DeleteProjectPayload { project_id: id.clone() };
+    report(s, "Could not delete the chat. Try again.", move |client| {
+        client.call::<DeleteProject>(&payload).map(|()| Some(Update::ChatDeleted(id))).map_err(|_| ())
+    });
+}
+
+/// The chat is gone: so is its row, and its page if that is on show.
+pub fn chat_deleted(s: &mut State, id: &str) {
+    s.data.projects.retain(|chat| chat.id != id);
+    if s.route == Route::Project(id.to_owned()) {
+        navigate(s, Route::Home);
+    }
+}
+
+/// The routes of the sidebar's rows, in the order they stand, for the next and previous chat.
+pub fn neighbor(s: &State, by: isize) -> Option<Route> {
+    let rows = crate::ui::sidebar::rows(s);
+    let at = rows.iter().position(|route| *route == s.route);
+    let next = at.map_or(Some(0), |at| at.checked_add_signed(by))?;
+    rows.into_iter().nth(next)
+}

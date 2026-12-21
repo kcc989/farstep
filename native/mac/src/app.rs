@@ -313,6 +313,17 @@ pub struct State {
     pub editing: Option<(String, rune::TextEdit)>,
     /// The question whose Deny was pressed, and what to tell the agent.
     pub denying: Option<(String, rune::TextEdit)>,
+    /// What stands over the app: search, a side question, the keys, or a delete to confirm.
+    pub layer: Option<crate::layer::Layer>,
+    /// The chat that is renamed in the sidebar, and the name typed so far.
+    pub chat_name: Option<(String, rune::TextEdit)>,
+    /// The entry a suggested message follows, and the message when it came.
+    pub suggestion: Option<(String, Option<String>)>,
+    pub suggests: bool,
+    /// Every step of the agent's work shows, not only what the person opened.
+    pub all_steps: bool,
+    /// Takes the keys of a field whose layer closed in the same frame.
+    pub unused_edit: rune::TextEdit,
     /// The task list over the message box is open.
     pub tasks_open: bool,
     /// The newest message is far below what is on show.
@@ -536,6 +547,12 @@ impl Default for State {
             copied: None,
             editing: None,
             denying: None,
+            layer: None,
+            chat_name: None,
+            suggestion: None,
+            suggests: crate::config::read().no_suggestions != Some(true),
+            all_steps: crate::config::read().all_steps == Some(true),
+            unused_edit: rune::TextEdit::default(),
             tasks_open: false,
             far_up: false,
             integrations: crate::integrations::Forms::default(),
@@ -598,6 +615,12 @@ pub enum Update {
     Favicon(String, Vec<u8>),
     /// A change on Skills and plugins finished: the form closes, or says why it failed.
     SkillsDone(Result<(), String>),
+    /// The answer to this side question, or none came.
+    Aside(String, Option<String>),
+    /// What the person could say after this entry.
+    Suggested(String, Option<String>),
+    /// A chat was deleted.
+    ChatDeleted(String),
     /// The text of a waiting message that was taken back to edit.
     TakenBack(String),
     /// `.claude/settings.json` was read for its editor.
@@ -691,10 +714,13 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.project = None;
         s.data.threads.clear();
     }
+    s.layer = None;
     if route != s.route {
         // The words would go to another chat's message box.
         s.voice = Voice::Idle;
         close_skills_editor(s);
+        s.chat_name = None;
+        s.suggestion = None;
         s.confirm_delete = None;
         s.editing = None;
         s.denying = None;
@@ -1396,6 +1422,9 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_notice = None;
             }
             Update::SendFailed(reason, text, files) => put_back(s, reason, text, files),
+            Update::Aside(asked, said) => crate::layer::answered(s, &asked, said),
+            Update::Suggested(after, text) => s.suggestion = Some((after, text)),
+            Update::ChatDeleted(id) => crate::layer::chat_deleted(s, &id),
             Update::Heard(result) => {
                 // Cancelled while the model was writing: the words are not wanted any more.
                 if matches!(s.voice, Voice::Hearing) {
@@ -1412,6 +1441,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         }
         changed = true;
     }
+    crate::layer::suggest(s);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
     if copied {
         s.copied = None;
@@ -2124,7 +2154,7 @@ pub fn take_back(s: &mut State, request_id: String, text: String, edit: bool) {
 }
 
 /// Runs a call off the UI thread; what it returns, or `failure`, comes back as an update.
-fn report(
+pub fn report(
     s: &State,
     failure: &'static str,
     work: impl FnOnce(&crate::rpc::Client) -> Result<Option<Update>, ()> + Send + 'static,
@@ -2343,10 +2373,45 @@ pub fn save_web_url(s: &mut State) {
 }
 
 impl State {
+    /// Whether a step or a block of steps is open. A press turns it round, whatever the default.
+    pub fn step_open(&self, key: &str) -> bool {
+        self.open_steps.contains(key) != self.all_steps
+    }
+
+    /// The text of the message that is edited in its place.
+    pub fn edit_text(&mut self) -> &mut rune::TextEdit {
+        self.editing.as_mut().map_or(&mut self.unused_edit, |(_, text)| text)
+    }
+
+    pub fn deny_text(&mut self) -> &mut rune::TextEdit {
+        self.denying.as_mut().map_or(&mut self.unused_edit, |(_, text)| text)
+    }
+
+    pub fn chat_name_text(&mut self) -> &mut rune::TextEdit {
+        self.chat_name.as_mut().map_or(&mut self.unused_edit, |(_, text)| text)
+    }
+
     /// The name of what was copied a moment ago.
     pub fn copied_id(&self) -> Option<&str> {
         self.copied.as_ref().map(|(id, _)| id.as_str())
     }
+}
+
+/// Shows every step of the agent's work, or only what the person opens, and keeps the choice.
+pub fn flip_detail(s: &mut State) {
+    s.all_steps = !s.all_steps;
+    let mut saved = crate::config::read();
+    saved.all_steps = s.all_steps.then_some(true);
+    let _unsaved = crate::config::write(&saved);
+}
+
+/// Turns the suggested next message on or off on this Mac.
+pub fn flip_suggests(s: &mut State) {
+    s.suggests = !s.suggests;
+    s.suggestion = None;
+    let mut saved = crate::config::read();
+    saved.no_suggestions = (!s.suggests).then_some(true);
+    let _unsaved = crate::config::write(&saved);
 }
 
 /// How long a button says "Copied" (ms).

@@ -397,7 +397,7 @@ fn home_options(s: &State) -> Vec<ModelOption> {
 }
 
 /// The composer's model menu: the project default, then the current provider's models.
-fn pick_thread_model(s: &mut State, tx: &mut Tx) {
+pub fn pick_thread_model(s: &mut State, tx: &mut Tx) {
     let default = match s.data.project.as_ref().and_then(|project| project.model.as_ref()) {
         Some(choice) => format!("Default ({})", model_name(&choice.model)),
         None => "Default".to_owned(),
