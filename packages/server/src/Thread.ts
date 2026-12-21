@@ -46,6 +46,7 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -58,7 +59,13 @@ import {
   type SessionContext,
 } from "./adapter/Adapter.ts";
 import { antigravityAdapter, claudeAdapter, turnLines, type CliHost } from "./adapter/Cli.ts";
-import { piAdapter, type PiConversationId, type PiHost, sample } from "./adapter/Pi.ts";
+import {
+  piAdapter,
+  type PiConversationId,
+  type PiEntryId,
+  type PiHost,
+  sample,
+} from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
 import * as Box from "./lib/Box.ts";
@@ -66,6 +73,7 @@ import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
+import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
@@ -154,6 +162,8 @@ const Turn = Schema.Struct({
   failures: Schema.Number,
   /** The earlier conversation, sent ahead of `text` on the first turn after a rewind or fork. */
   prefix: Schema.optionalKey(Schema.String),
+  /** The newest entry id when the turn began: a reply is an agent entry after it. */
+  startSeq: Schema.optionalKey(Schema.Number),
 });
 
 type Turn = typeof Turn.Type;
@@ -212,6 +222,14 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 export type EntryDraft = DistributiveOmit<Entry, "id" | "at">;
 
 const MAX_FAILURES = 5;
+
+/** A route or relay the project did not take is tried this many times before the chat says so. */
+const UPCALL_TRIES = 3;
+
+/** What the chat shows when a turn ends with no text from the model and no error. */
+export const NO_REPLY_NOTICE =
+  "The model ended the turn without a reply. Send the message again, or choose another model.";
+
 const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`;
 
 /** The environment's variables as `export` lines, sourced before each agent command. */
@@ -573,6 +591,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         }).pipe(Effect.ignore);
 
+      /**
+       * Tell the project something the turn depends on (a route, a message to a thread).
+       * A refusal or an error is tried again; false when the project never took it.
+       */
+      const upcallChecked = (projectId: string, what: string, message: UpcallBody) =>
+        Effect.gen(function* () {
+          const project = yield* loopback(InterceptProps.cases.Upcall.make({ projectId }));
+          const body = yield* Schema.encodeEffect(Schema.fromJsonString(UpcallBody))(message);
+
+          const response = yield* project.fetch(
+            HttpClientRequest.post("https://farstep.internal/upcall").pipe(
+              HttpClientRequest.bodyText(body, "application/json"),
+            ),
+          );
+
+          if (response.status >= 300)
+            return yield* Effect.fail(new Error(`${what}: ${response.status}`));
+        }).pipe(
+          Effect.retry({ schedule: Schedule.exponential("1 second"), times: UPCALL_TRIES - 1 }),
+          Effect.as(true),
+          Effect.catchCause((cause) =>
+            Effect.logError(`${what} failed`, cause).pipe(Effect.as(false)),
+          ),
+        );
+
       const setSummary = (patch: Partial<ThreadSummary>) =>
         Effect.gen(function* () {
           const current = yield* meta;
@@ -678,6 +721,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           return out;
+        });
+
+      /** Whether the agent wrote text after entry `seq` (an earlier delivery of the turn counts). */
+      const repliedAfter = (seq: number) =>
+        Effect.gen(function* () {
+          let after = seq;
+
+          for (;;) {
+            const page = yield* entriesAfter(after, 500);
+
+            if (page.some(Entry.guards.Assistant)) return true;
+
+            const last = page.at(-1);
+
+            if (last === undefined || page.length < 500) return false;
+
+            after = Number(last.id);
+          }
         });
 
       /** Delete every stored entry from id `from` on. */
@@ -965,6 +1026,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               state.storage.get<PiConversationId>(`pi:conv:${generation}`).pipe(Effect.orDie),
             put: (generation, id) =>
               state.storage.put(`pi:conv:${generation}`, id).pipe(Effect.orDie),
+          },
+          cursor: {
+            get: (turnId) =>
+              state.storage.get<PiEntryId | null>(`pi:cur:${turnId}`).pipe(Effect.orDie),
+            put: (turnId, entryId) =>
+              state.storage.put(`pi:cur:${turnId}`, entryId).pipe(Effect.orDie),
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
@@ -1403,14 +1470,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.forEach(
           SystemOne.parseMessageBlocks(output),
           (message, index) =>
-            upcall(
+            upcallChecked(
               current.summary.projectId,
+              "relay upcall",
               UpcallBody.cases.Relay.make({
                 from: current.summary.id,
                 to: message.to,
                 text: message.text,
                 requestId: `relay:${turn.requestId}:${index}`,
               }),
+            ).pipe(
+              Effect.flatMap((sent) =>
+                sent
+                  ? Effect.void
+                  : append(
+                      Entry.cases.Notice.make({
+                        id: "",
+                        at: 0,
+                        text: `Message to ${message.to} was not sent: the project did not answer.`,
+                      }),
+                    ),
+              ),
             ),
           { discard: true },
         );
@@ -1496,9 +1576,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const text = raw?.summary ?? "";
           const routes = Routing.parseRouteBlocks(text);
 
+          let routed = true;
+
           if (routes.length > 0 || Routing.hasRouteBlock(text)) {
-            yield* upcall(
+            routed = yield* upcallChecked(
               current.summary.projectId,
+              "route upcall",
               UpcallBody.cases.Route.make({
                 threadId: current.summary.id,
                 requestId: turn.requestId,
@@ -1509,8 +1592,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           }
 
+          // A route that did not start is said in the chat: the answer alone would promise work.
+          if (!routed) {
+            const reason = "The threads for this message did not start. Send the message again.";
+
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
+            yield* setState("WaitingOnYou", reason);
+          }
           // The answer is out: the chat is idle before memory learns from the turn.
-          yield* setState("Idle");
+          else yield* setState("Idle");
+
           yield* learnTurn(current, turn, Routing.withoutRouteBlock(text));
         });
 
@@ -1538,7 +1629,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           }
 
-          yield* saveMeta({ ...current, turn: { ...turn, attempt: turn.attempt + 1 } });
+          const startSeq = turn.startSeq ?? current.seq;
+
+          yield* saveMeta({ ...current, turn: { ...turn, attempt: turn.attempt + 1, startSeq } });
 
           if (turn.attempt === 0) yield* session.send(input);
           else {
@@ -1547,7 +1640,35 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* session.resume(input);
           }
 
-          yield* session.stream.pipe(Stream.runForEach(record));
+          // Whether this delivery saw text from the model, or the turn's end with an error.
+          let said = false;
+
+          /** False once the owner stopped, rewound or resolved the thread under this turn. */
+          const stillCurrent = meta.pipe(
+            Effect.map((now) => now.turn !== null && now.turn.requestId === turn.requestId),
+          );
+
+          yield* session.stream.pipe(
+            Stream.runForEach((event) => {
+              if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
+
+              if (!AgentEvent.guards.TurnEnded(event)) return record(event);
+
+              if (event.error !== null) said = true;
+
+              // The end of a stopped turn is the stop itself, not a failure to show.
+              return Effect.flatMap(stillCurrent, (stands) =>
+                stands ? record(event) : Effect.void,
+              );
+            }),
+          );
+
+          // Stopped turns end here: no report, no push, and the state the owner's action set.
+          if (!(yield* stillCurrent)) return;
+
+          // A turn that ends with nothing to show must not look like a chat that never answered.
+          if (!compacting && !said && !(yield* repliedAfter(startSeq)))
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: NO_REPLY_NOTICE }));
 
           // `/compact` changes only the context: no report, push or memory, and the state goes back.
           if (compacting) {
@@ -1603,6 +1724,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const ended = yield* runTurn(turn).pipe(
           Effect.as(true),
+          // A defect in a turn (storage, a library, a bug) is tried again like an adapter
+          // failure, and after MAX_FAILURES the chat says so. Unbounded, the thread would
+          // show Working for ever.
+          Effect.catchDefect((defect) =>
+            Effect.logError("turn defect", defect).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new AdapterError({
+                    message: `The turn failed: ${defect instanceof Error ? defect.message : String(defect)}`,
+                    retryable: true,
+                  }),
+                ),
+              ),
+            ),
+          ),
           Effect.catchTag("CredentialRejected", (error) =>
             Effect.gen(function* () {
               const choice = choiceOf(yield* meta);
@@ -1628,7 +1764,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               live = null;
 
-              if (error.retryable && failures < MAX_FAILURES && now.turn !== null) {
+              // The owner stopped the turn while it failed: the stop stands, with no notice.
+              if (now.turn === null || now.turn.requestId !== turn.requestId) return true;
+
+              if (error.retryable && failures < MAX_FAILURES) {
                 yield* saveMeta({ ...now, turn: { ...now.turn, failures } });
 
                 // A defect makes the durable callback redeliver with backoff.
@@ -1648,7 +1787,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const after = yield* meta;
 
           yield* saveMeta({ ...after, turn: null });
-          yield* state.storage.delete(`off:${turn.requestId}`).pipe(Effect.ignore);
+          yield* state.storage
+            .delete([`off:${turn.requestId}`, `pi:cur:${turn.requestId}`])
+            .pipe(Effect.ignore);
           yield* closeRun(false);
 
           const open = yield* McpThread.openInputs(kv);
@@ -1952,15 +2093,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }, Effect.orDie),
       );
 
-      /** A GitHub API reader for the thread's pull request, through Egress so the token stays there. */
-      const githubOf = (current: Meta) =>
+      /** A GitHub API reader for one repository, through Egress so the token stays there. */
+      const githubRepo = (current: Meta, repo: string) =>
         Effect.gen(function* () {
-          const match = PR_URL.exec(current.summary.prUrl ?? "");
-
-          if (match === null) return null;
-
-          const [, repo = "", number = ""] = match;
-
           const proxy = yield* loopback(
             InterceptProps.cases.Egress.make({
               projectId: current.summary.projectId,
@@ -1973,14 +2108,82 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             HttpClient.filterStatusOk,
           );
 
-          const get = <S extends Schema.Top>(schema: S, path: string) =>
+          return <S extends Schema.Top>(schema: S, path: string) =>
             client
               .get(`https://api.github.com/repos/${repo}/${path}`, {
                 headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
               })
               .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)));
+        });
 
-          return { number, get };
+      /** A GitHub API reader for the thread's pull request. */
+      const githubOf = (current: Meta) =>
+        Effect.gen(function* () {
+          const match = PR_URL.exec(current.summary.prUrl ?? "");
+
+          if (match === null) return null;
+
+          const [, repo = "", number = ""] = match;
+
+          return { repo, number, get: yield* githubRepo(current, repo) };
+        });
+
+      /**
+       * The branch's diff for review. With a pull request, its files (they stay
+       * after a merge deletes the branch); without one, the branch against the
+       * repository's default branch.
+       */
+      const readDiff = (current: Meta) =>
+        Effect.gen(function* () {
+          const github = yield* githubOf(current);
+
+          if (github !== null) {
+            const pull = yield* github.get(Diff.GitHubPull, `pulls/${github.number}`);
+
+            const pages = yield* Effect.forEach(
+              Array.from({ length: Diff.MAX_PAGES }, (_, index) => index + 1),
+              (page) =>
+                github.get(
+                  Schema.Array(Diff.GitHubFile),
+                  `pulls/${github.number}/files?per_page=${Diff.PAGE}&page=${page}`,
+                ),
+              { concurrency: "unbounded" },
+            );
+
+            return { diff: Diff.ofPull(github.repo, pull, pages.flat()), problem: null };
+          }
+
+          // A repository stored in Farstep: the diff the thread kept at its last push.
+          const change = current.summary.change;
+
+          if (change !== undefined) {
+            const stored = yield* kv
+              .get(StoredDiff, "change-diff")
+              .pipe(Effect.map(Option.getOrElse(() => ({ patch: "", truncated: false }))));
+
+            return { diff: Diff.ofPatch(change, stored.patch, stored.truncated), problem: null };
+          }
+
+          const primary = current.context?.repositories[0];
+          const branch = current.summary.branch;
+
+          if (primary === undefined)
+            return { diff: null, problem: "This thread has no repository." };
+
+          if (repositoryHost(primary) !== "github")
+            return { diff: null, problem: "There are no pushed changes to review yet." };
+
+          if (branch === null) return { diff: null, problem: "This thread has no branch yet." };
+
+          const base = primary.defaultBranch;
+          const get = yield* githubRepo(current, primary.slug);
+
+          const compare = yield* get(
+            Diff.GitHubCompare,
+            `compare/${Diff.refPath(base)}...${Diff.refPath(branch)}`,
+          );
+
+          return { diff: Diff.ofCompare(primary.slug, base, branch, compare), problem: null };
         });
 
       /** One look at the pull request for auto-fix; queues a turn when CI failed or a review came in. */
@@ -2276,6 +2479,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         watch: (after: number) =>
           Stream.unwrap(
             Effect.gen(function* () {
+              // Subscribe before the replay is read: an entry written between the read and the
+              // subscription would reach this watcher only on its next connection.
+              const subscription = yield* PubSub.subscribe(events);
               const current = yield* meta;
               const replay = yield* entriesAfter(after, 2000);
 
@@ -2290,7 +2496,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ...replay.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
               ];
 
-              const tail = Stream.fromPubSub(events).pipe(
+              const tail = Stream.fromSubscription(subscription).pipe(
                 Stream.filter(
                   (event) => !ThreadEvent.guards.Appended(event) || Number(event.entry.id) > last,
                 ),
@@ -2672,6 +2878,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             return runs.check_runs.map(checkOf);
           }).pipe(Effect.catch(() => Effect.succeed([]))),
+
+        /** The branch's diff for the review pane; a problem instead when it cannot be read. */
+        diff: () =>
+          meta.pipe(
+            Effect.flatMap(readDiff),
+            Effect.catch(() =>
+              Effect.succeed({
+                diff: null,
+                problem:
+                  "The diff could not be read. The branch may not be pushed yet, or GitHub access is off for this thread.",
+              }),
+            ),
+          ),
 
         /** The diff of the thread's change request, as last pushed. */
         changeDiff: () =>

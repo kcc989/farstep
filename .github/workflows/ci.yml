@@ -25,6 +25,7 @@ jobs:
     env:
       # Only whether the secret is set, never its value.
       HAS_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+      HAS_CHECK_TOKEN: ${{ secrets.FARSTEP_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -50,6 +51,7 @@ jobs:
       # Deploy stage prod on a push to main, in the same job. Alchemy builds the
       # workspace image during the deploy, so a broken image fails it here too.
       - name: Deploy (stage prod)
+        id: deploy
         # The upstream repo deploys only once FARSTEP_NAME is set, so a fresh copy never makes a second stack.
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_DEPLOY_TOKEN == 'true' && (github.repository_owner != 'kcc989' || vars.FARSTEP_NAME != '')
         env:
@@ -75,3 +77,34 @@ jobs:
           FARSTEP_DOMAIN: ${{ vars.FARSTEP_DOMAIN }}
           FARSTEP_API_DOMAIN: ${{ vars.FARSTEP_API_DOMAIN }}
         run: bun alchemy deploy --stage prod --yes
+
+      # After the deploy: one real message per signed-in provider, watched live, in a chat
+      # that is deleted after (docs/deploy-check.md). A chat that does not answer fails the
+      # run, so a silent failure is seen at the deploy and not by the next person who writes.
+      - name: Check the deployment
+        if: steps.deploy.outcome == 'success' && env.HAS_CHECK_TOKEN == 'true' && vars.FARSTEP_DEPLOY_CHECK != 'off'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
+          FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
+          FARSTEP_API_DOMAIN: ${{ vars.FARSTEP_API_DOMAIN }}
+          FARSTEP_TOKEN: ${{ secrets.FARSTEP_TOKEN }}
+          FARSTEP_ACCESS_CLIENT_ID: ${{ secrets.FARSTEP_ACCESS_CLIENT_ID }}
+          FARSTEP_ACCESS_CLIENT_SECRET: ${{ secrets.FARSTEP_ACCESS_CLIENT_SECRET }}
+          # Optional: a comma list of providers to check, such as "openrouter-key,codex-subscription".
+          FARSTEP_SMOKE_PROVIDERS: ${{ vars.FARSTEP_DEPLOY_CHECK_PROVIDERS }}
+        run: |
+          if [ -n "$FARSTEP_API_DOMAIN" ]; then
+            export FARSTEP_API="https://$FARSTEP_API_DOMAIN"
+          else
+            name=$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts" \
+              | jq -r --arg prefix "$(echo "$FARSTEP_NAME" | tr A-Z a-z)" '.result[].id | select(startswith($prefix + "-api-prod-"))' | head -1)
+            sub=$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain')
+            export FARSTEP_API="https://$name.$sub.workers.dev"
+          fi
+          bun scripts/acceptance.ts smoke
+      - name: Deploy check is not set up
+        if: steps.deploy.outcome == 'success' && env.HAS_CHECK_TOKEN != 'true'
+        run: echo "::notice::The deployment was not checked. Add the FARSTEP_TOKEN secret to check each deploy (docs/deploy-check.md)."

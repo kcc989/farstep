@@ -41,6 +41,7 @@ import {
   ProjectStorage,
   Repository,
 } from "./Project.ts";
+import { MAX_REVIEW_COMMENTS, MAX_REVIEW_TEXT, ReviewComment, ThreadDiff } from "./Review.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { AuthSettings, Device, Invite, Me, Member, OAuthProvider, Passkey, Role } from "./User.ts";
 import { ShadowEntry } from "./SystemOne.ts";
@@ -100,6 +101,17 @@ const UpdateProject = Rpc.make("UpdateProject", {
     model: Schema.optional(Schema.NullOr(ModelChoice)),
   },
   success: Project,
+  error: ApiError,
+});
+
+/**
+ * Delete a project or chat: every thread with its transcript and container, the
+ * project's files, scheduled tasks and share links. Its memory repository stays.
+ * Cannot be undone.
+ */
+const DeleteProject = Rpc.make("DeleteProject", {
+  payload: { projectId: ProjectId },
+  success: Schema.Void,
   error: ApiError,
 });
 
@@ -273,6 +285,28 @@ export type PullRequestCheck = typeof PullRequestCheck.Type;
 const ListPullRequestChecks = Rpc.make("ListPullRequestChecks", {
   payload: { threadId: ThreadId },
   success: Schema.Array(PullRequestCheck),
+  error: ApiError,
+});
+
+/** The diff of the thread's branch against its base, read from the code host. */
+const GetThreadDiff = Rpc.make("GetThreadDiff", {
+  payload: { threadId: ThreadId },
+  success: ThreadDiff,
+  error: ApiError,
+});
+
+/**
+ * Send a review to the thread's agent: comments on lines of the diff and an
+ * optional note, as one message. One of the two must have text.
+ */
+const SendReview = Rpc.make("SendReview", {
+  payload: {
+    threadId: ThreadId,
+    requestId: Schema.String,
+    comments: Schema.Array(ReviewComment).check(Schema.isMaxLength(MAX_REVIEW_COMMENTS)),
+    note: Schema.String.check(Schema.isMaxLength(MAX_REVIEW_TEXT)),
+  },
+  success: Schema.Void,
   error: ApiError,
 });
 
@@ -1073,6 +1107,7 @@ export class Api extends RpcGroup.make(
   CreateProject,
   GetProject,
   UpdateProject,
+  DeleteProject,
   ListThreads,
   WatchThread,
   SendMessage,
@@ -1094,6 +1129,8 @@ export class Api extends RpcGroup.make(
   ResumeThread,
   ProbeContainer,
   ListPullRequestChecks,
+  GetThreadDiff,
+  SendReview,
   SetAutoFix,
   SetThreadModel,
   ShareThread,
