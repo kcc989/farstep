@@ -1355,6 +1355,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const drive = yield* Alchemy.makeCallback(
         "drive",
         Effect.fn(function* () {
+          yield* Effect.logInfo(`thread ${(yield* meta).summary.id}: drive started`);
+
           let more = yield* driveOnce;
 
           while (more) more = yield* driveOnce;
@@ -1752,6 +1754,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             });
             yield* setSummary({ model });
             yield* kick;
+            yield* Effect.logInfo(`thread ${current.summary.id}: turn scheduled for ${requestId}`);
           }),
 
         /** The owner answered an MCP server's request for input. */
