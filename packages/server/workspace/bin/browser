@@ -1,0 +1,48 @@
+#!/usr/bin/env node
+// The agent's handle on the workspace browser. Starts the browser server when it
+// is not running, sends one command, prints the answer. Run `browser help`.
+import { spawn } from "node:child_process";
+import { openSync } from "node:fs";
+
+const PORT = Number(process.env.FARSTEP_BROWSER_PORT ?? 9230);
+const BASE = `http://127.0.0.1:${PORT}`;
+const DAEMON = process.env.FARSTEP_BROWSERD ?? "/opt/farstep/browser/browserd.mjs";
+
+const up = () =>
+  fetch(`${BASE}/state`)
+    .then((response) => response.ok)
+    .catch(() => false);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+if (!(await up())) {
+  // Detached, with its output in a log: an exec waits for every open output to close.
+  const log = openSync("/tmp/browserd.log", "a");
+  spawn(process.execPath, [DAEMON], { detached: true, stdio: ["ignore", log, log] }).unref();
+  let ready = false;
+  for (let i = 0; i < 50 && !ready; i++) {
+    await sleep(200);
+    ready = await up();
+  }
+  if (!ready) {
+    console.error("browser: the browser server did not start; see /tmp/browserd.log");
+    process.exit(1);
+  }
+}
+
+const [cmd = "help", ...args] = process.argv.slice(2);
+
+const response = await fetch(`${BASE}/cmd`, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ cmd, args }),
+});
+
+const body = await response.text();
+
+if (response.ok) {
+  console.log(body);
+} else {
+  console.error(body);
+  process.exit(1);
+}

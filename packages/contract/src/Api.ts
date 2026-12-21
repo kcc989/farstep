@@ -16,6 +16,7 @@ import { Preferences } from "./Preferences.ts";
 import { PlanUsage, UsageRow } from "./Usage.ts";
 import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
+import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHubStatus } from "./GitHub.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
@@ -241,6 +242,41 @@ const ProbeContainer = Rpc.make("ProbeContainer", {
 /** Run a thread's paused turn again, after the owner fixed what it waited on (a sign-in). */
 const ResumeThread = Rpc.make("ResumeThread", {
   payload: { threadId: ThreadId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** The thread's workspace browser: where it is and who drives it. */
+const GetBrowser = Rpc.make("GetBrowser", {
+  payload: { threadId: ThreadId },
+  success: BrowserState,
+  error: ApiError,
+});
+
+/** Start the workspace browser of a thread whose workspace runs. */
+const StartBrowser = Rpc.make("StartBrowser", {
+  payload: { threadId: ThreadId },
+  success: BrowserState,
+  error: ApiError,
+});
+
+/** The next screen picture after `after`; null when the browser is not running. Waits up to 1.5 s. */
+const GetBrowserFrame = Rpc.make("GetBrowserFrame", {
+  payload: { threadId: ThreadId, after: Schema.Number },
+  success: Schema.NullOr(BrowserFrame),
+  error: ApiError,
+});
+
+/** Take the browser over ("human") or hand it back to the agent ("agent"). */
+const SetBrowserController = Rpc.make("SetBrowserController", {
+  payload: { threadId: ThreadId, controller: BrowserController },
+  success: BrowserState,
+  error: ApiError,
+});
+
+/** The person's clicks and keys; refused unless they took the browser over. */
+const SendBrowserInput = Rpc.make("SendBrowserInput", {
+  payload: { threadId: ThreadId, input: BrowserInput },
   success: Schema.Void,
   error: ApiError,
 });
@@ -873,6 +909,11 @@ export class Api extends RpcGroup.make(
   DeleteThread,
   LandThread,
   KillContainer,
+  GetBrowser,
+  StartBrowser,
+  GetBrowserFrame,
+  SetBrowserController,
+  SendBrowserInput,
   ResumeThread,
   ProbeContainer,
   ListPullRequestChecks,
