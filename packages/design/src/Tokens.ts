@@ -89,6 +89,24 @@ export const font = {
   href: "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap",
 } as const;
 
+/**
+ * The skies of a weather card, top then bottom. A weather card is a picture of
+ * the sky, so it keeps these colors in light and dark, with white text.
+ */
+export const sky = {
+  clear: ["#3F7FDB", "#2A5CB4"],
+  partly: ["#4A78C6", "#30589C"],
+  cloudy: ["#63748D", "#46566D"],
+  fog: ["#7B8595", "#5A6370"],
+  rain: ["#4B6585", "#31455E"],
+  snow: ["#7289A8", "#506682"],
+  storm: ["#414A66", "#282F44"],
+  night: ["#222F54", "#151D36"],
+} as const;
+
+/** White text on a sky, and the pin of a map. */
+export const onSky = "#FFFFFF";
+
 export const type = {
   title: "26px",
   titleOverview: "28px",
@@ -176,7 +194,10 @@ export const cssVariables = () =>
     `--radius-sheet: ${corners.sheet}; --radius-composer: ${corners.composer}; --pill: ${corners.pill};`,
     `--duration: ${motion.duration}; --easing: ${motion.easing};`,
     `--sidebar-width: ${layout.sidebarWidth}; --reading-width: ${layout.readingWidth}; --composer-width: ${layout.composerWidth};`,
-    `--rail-width: ${layout.railWidth}; --inset: ${layout.inset}; }`,
+    `--rail-width: ${layout.railWidth}; --inset: ${layout.inset};`,
+    `${Object.entries(sky)
+      .map(([name, [top, bottom]]) => `--sky-${name}-top: ${top}; --sky-${name}-bottom: ${bottom};`)
+      .join(" ")} --on-sky: ${onSky}; }`,
     `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; ${vars(color.dark)} } }`,
     `:root[data-theme="light"] { color-scheme: light; ${vars(color.light)} }`,
     `:root[data-theme="dark"] { color-scheme: dark; ${vars(color.dark)} }`,

@@ -1,3 +1,4 @@
+import { isCardTool } from "@farstep/contract/Card";
 import { isFetchTool, isSearchTool } from "@farstep/contract/Web";
 
 /**
@@ -13,6 +14,7 @@ export type StepKind =
   | "edit"
   | "code"
   | "plan"
+  | "card"
   | "tool";
 
 const KINDS: ReadonlyMap<string, StepKind> = new Map([
@@ -50,6 +52,8 @@ export const stepKindOf = (name: string): StepKind => {
 
   if (isFetchTool(name)) return "page";
 
+  if (isCardTool(name)) return "card";
+
   return KINDS.get((name.split("__").at(-1) ?? name).toLowerCase()) ?? "tool";
 };
 
@@ -78,6 +82,7 @@ const PHRASES: Record<StepKind, { done: (count: number) => string; live: string 
   },
   code: { done: () => "searched the code", live: "Searching the code" },
   plan: { done: () => "updated the plan", live: "Planning" },
+  card: { done: () => "looked up live facts", live: "Looking up live facts" },
   tool: {
     done: (count) => (count === 1 ? "used a tool" : `used ${count} tools`),
     live: "Using a tool",

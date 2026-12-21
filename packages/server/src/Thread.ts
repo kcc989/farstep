@@ -74,6 +74,7 @@ import {
 } from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
+import * as Cards from "./lib/Cards.ts";
 import * as Box from "./lib/Box.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
@@ -85,6 +86,7 @@ import * as Customize from "./lib/Customize.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as Mcp from "./lib/Mcp.ts";
 import * as Linear from "./lib/Linear.ts";
+import { CARDS_SERVER } from "@farstep/contract/Card";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as McpThread from "./lib/McpThread.ts";
@@ -1211,6 +1213,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             key: "code-host",
             workspace: true,
             text: codePrompt(current.context?.repositories ?? []),
+          },
+          {
+            key: "cards",
+            // Not for workers, and not when the chat's controls turn the server off.
+            text:
+              kind !== "worker" && serversOf(current).includes(CARDS_SERVER)
+                ? Cards.CARD_GUIDE
+                : "",
           },
           { key: "linear", text: linearPrompt(controls, serversOf(current), workspace) },
           { key: "controls", text: controlsPrompt(controls) },

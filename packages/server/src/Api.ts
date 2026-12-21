@@ -19,6 +19,7 @@ import {
 import { DEFAULT_POLICY, hostAllowed, hostMatches } from "@farstep/contract/Network";
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem } from "@farstep/contract/GitHub";
+import { CARDS_SERVER } from "@farstep/contract/Card";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
@@ -77,6 +78,7 @@ import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
+import * as Cards from "./lib/Cards.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
@@ -138,6 +140,27 @@ export const renderTemplate = (template: string, secret: string) =>
       Base64.encode(new TextEncoder().encode(`${user}:${secret}`)),
     )
     .replaceAll("{secret}", secret);
+
+/** The built-in cards server: weather, scores and maps from public sources, no token. */
+const cardsServer = (request: Request) =>
+  Effect.gen(function* () {
+    if (request.method !== "POST")
+      return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+    const text = yield* Effect.tryPromise(() => request.text()).pipe(
+      Effect.catch(() => Effect.succeed("")),
+    );
+
+    const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+    if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+    const reply = yield* Cards.handle(body.value);
+
+    if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+    return yield* HttpServerResponse.json(reply);
+  });
 
 const denied = (reason: string) =>
   HttpServerResponse.text(`farstep egress: ${reason}\n`, {
@@ -1149,6 +1172,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return yield* memoryServer(props, request);
 
         if (name === PermitMcp.SERVER) return yield* permitServer(props, request);
+
+        if (name === CARDS_SERVER) return yield* cardsServer(request);
 
         if (name === LINEAR_SERVER) return yield* linearServer(props, request, rest, url.search);
 
@@ -3061,6 +3086,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.name === LINEAR_SERVER) {
                 return yield* new Invalid({
                   message: `"${LINEAR_SERVER}" is the built-in Linear server (Settings > Integrations). Pick another name.`,
+                });
+              }
+
+              if (payload.name === CARDS_SERVER) {
+                return yield* new Invalid({
+                  message: `"${CARDS_SERVER}" is the built-in cards server. Pick another name.`,
                 });
               }
 

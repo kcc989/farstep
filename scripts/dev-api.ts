@@ -39,6 +39,8 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
+import { Card, formatCard } from "@farstep/contract/Card";
+import { scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
 import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
@@ -193,6 +195,43 @@ const projects: Array<Project> = [
     orchestratorId: ThreadId.make("thr_chat_safari"),
     mcp: [],
     createdAt: now - 30 * MINUTE,
+    kind: "conversation",
+  },
+  // Standalone chats whose answers carry a card: a forecast, a scoreboard, a map.
+  {
+    id: ProjectId.make("chat_weather"),
+    name: "Boston weather next week",
+    instructions: "",
+    repositories: [],
+    environmentId: null,
+    model: null,
+    orchestratorId: ThreadId.make("thr_chat_weather"),
+    mcp: [],
+    createdAt: now - 12 * MINUTE,
+    kind: "conversation",
+  },
+  {
+    id: ProjectId.make("chat_scores"),
+    name: "NBA scores tonight",
+    instructions: "",
+    repositories: [],
+    environmentId: null,
+    model: null,
+    orchestratorId: ThreadId.make("thr_chat_scores"),
+    mcp: [],
+    createdAt: now - 9 * MINUTE,
+    kind: "conversation",
+  },
+  {
+    id: ProjectId.make("chat_map"),
+    name: "Where to eat near Fenway",
+    instructions: "",
+    repositories: [],
+    environmentId: null,
+    model: null,
+    orchestratorId: ThreadId.make("thr_chat_map"),
+    mcp: [],
+    createdAt: now - 6 * MINUTE,
     kind: "conversation",
   },
 ];
@@ -973,6 +1012,198 @@ addThread(summary("thr_kill", "Run kill test on Mode B", "Working", 1), [
     input: '{"command":"bun scripts/kill-test.ts --mode B --runs 20"}',
   }),
 ]);
+
+const cardChat = (
+  chatId: string,
+  title: string,
+  minutesAgo: number,
+  tool: string,
+  input: string,
+  output: string,
+  answer: string,
+) =>
+  addThread(
+    {
+      ...summary(`thr_${chatId}`, title, "Idle", minutesAgo),
+      projectId: ProjectId.make(chatId),
+      kind: "orchestrator",
+      branch: null,
+    },
+    [
+      Entry.cases.User.make({ id: `${chatId}-1`, at: now - minutesAgo * MINUTE, text: title }),
+      Entry.cases.ToolCall.make({
+        id: `${chatId}-2`,
+        at: now - minutesAgo * MINUTE,
+        callId: `${chatId}-call`,
+        name: `mcp__cards__${tool}`,
+        input,
+      }),
+      Entry.cases.ToolResult.make({
+        id: `${chatId}-3`,
+        at: now - minutesAgo * MINUTE,
+        callId: `${chatId}-call`,
+        output,
+        isError: false,
+      }),
+      Entry.cases.Assistant.make({
+        id: `${chatId}-4`,
+        at: now - minutesAgo * MINUTE,
+        text: answer,
+      }),
+    ],
+  );
+
+const sampleDay = (offset: number) => new Date(now + offset * 24 * 60 * MINUTE).toISOString();
+
+cardChat(
+  "chat_weather",
+  "What is the weather in Boston for the next week?",
+  12,
+  "weather",
+  '{"location":"Boston, MA","days":8}',
+  weatherCard("Boston, MA", "F", {
+    current: {
+      temperature_2m: 40.3,
+      apparent_temperature: 33.8,
+      weather_code: 2,
+      is_day: 1,
+      wind_speed_10m: 11,
+      relative_humidity_2m: 58,
+    },
+    daily: {
+      time: [0, 1, 2, 3, 4, 5, 6, 7].map((offset) => sampleDay(offset).slice(0, 10)),
+      weather_code: [1, 3, 3, 65, 63, 3, 3, 61],
+      temperature_2m_max: [47, 42, 56, 61, 51, 46, 48, 43],
+      temperature_2m_min: [33, 31, 38, 52, 40, 34, 35, 36],
+      precipitation_probability_max: [5, 10, 30, 85, 75, 20, 15, 55],
+      precipitation_sum: [0, 0, 0.1, 3.2, 1.9, 0, 0, 0.4],
+    },
+  }),
+  "A warm storm is the main event. Heavy rain and wind arrive Wednesday night and stay through Thursday, with more than 3 inches of rain possible. Rain continues on Friday, then it clears and gets colder.\n\n- **Nights:** lows are mostly in the 30s. Thursday night stays in the 50s.\n- **Good days to go out:** Tuesday, Wednesday in the daytime, and Saturday are the driest.\n\nIf you travel on Thursday, expect flooded roads and delays.",
+);
+
+const sampleSide = (
+  name: string,
+  abbreviation: string,
+  score: string,
+  record: string,
+  winner: boolean,
+  homeAway: string,
+) => ({
+  homeAway,
+  score,
+  winner,
+  team: {
+    displayName: name,
+    abbreviation,
+    logo: `https://a.espncdn.com/i/teamlogos/nba/500/${abbreviation.toLowerCase()}.png`,
+  },
+  records: [{ summary: record }],
+});
+
+const sampleGame = (
+  gameId: string,
+  state: string,
+  detail: string,
+  away: ReturnType<typeof sampleSide>,
+  home: ReturnType<typeof sampleSide>,
+) => ({
+  id: gameId,
+  date: new Date(now + 90 * MINUTE).toISOString(),
+  links: [{ href: `https://www.espn.com/nba/game/_/gameId/${gameId}` }],
+  status: { type: { state, shortDetail: detail } },
+  competitions: [{ competitors: [home, away] }],
+});
+
+cardChat(
+  "chat_scores",
+  "What are the NBA scores tonight?",
+  9,
+  "scores",
+  '{"league":"nba"}',
+  scoresCard(
+    "nba",
+    {
+      leagues: [{ name: "NBA" }],
+      day: { date: sampleDay(0).slice(0, 10) },
+      events: [
+        sampleGame(
+          "401810001",
+          "post",
+          "Final",
+          sampleSide("Boston Celtics", "BOS", "118", "21-7", true, "away"),
+          sampleSide("New York Knicks", "NY", "109", "19-9", false, "home"),
+        ),
+        sampleGame(
+          "401810002",
+          "post",
+          "Final/OT",
+          sampleSide("Miami Heat", "MIA", "121", "15-13", false, "away"),
+          sampleSide("Orlando Magic", "ORL", "124", "17-12", true, "home"),
+        ),
+        sampleGame(
+          "401810003",
+          "in",
+          "Q3 4:12",
+          sampleSide("Denver Nuggets", "DEN", "78", "20-8", false, "away"),
+          sampleSide("Minnesota Timberwolves", "MIN", "81", "18-10", false, "home"),
+        ),
+        sampleGame(
+          "401810004",
+          "pre",
+          "10:00 PM ET",
+          sampleSide("Golden State Warriors", "GS", "0", "14-14", false, "away"),
+          sampleSide("Los Angeles Lakers", "LAL", "0", "19-8", false, "home"),
+        ),
+      ],
+    },
+    "",
+    "",
+  ),
+  "Two games are final: the Celtics won in New York, and Orlando beat Miami in overtime. Minnesota leads Denver by 3 late in the third quarter. Warriors at Lakers starts later tonight.",
+);
+
+cardChat(
+  "chat_map",
+  "Show me three good places to eat near Fenway Park",
+  6,
+  "map",
+  '{"places":["Fenway Park, Boston","Sweet Cheeks Q, Boston","Eventide Fenway, Boston","Time Out Market Boston"],"title":"Food near Fenway Park"}',
+  formatCard(
+    Card.cases.Map.make({
+      title: "Food near Fenway Park",
+      places: [
+        {
+          name: "Fenway Park",
+          detail: "4 Jersey Street, Fenway, Boston",
+          lat: 42.34665,
+          lon: -71.09715,
+        },
+        {
+          name: "Sweet Cheeks Q",
+          detail: "1381 Boylston Street, Fenway, Boston",
+          lat: 42.34447,
+          lon: -71.09873,
+        },
+        {
+          name: "Eventide Fenway",
+          detail: "1321 Boylston Street, Fenway, Boston",
+          lat: 42.34463,
+          lon: -71.09716,
+        },
+        {
+          name: "Time Out Market Boston",
+          detail: "401 Park Drive, Fenway, Boston",
+          lat: 42.34497,
+          lon: -71.10247,
+        },
+      ],
+      source: "OpenStreetMap",
+    }),
+    "Fenway Park and three places to eat near it.",
+  ),
+  "All three are a 5 minute walk from the park. **Sweet Cheeks Q** is Texas barbecue with big trays. **Eventide Fenway** is a counter for lobster rolls and oysters. **Time Out Market** is a food hall, so it is the best choice for a group that can't agree.",
+);
 
 addThread(
   {

@@ -1,0 +1,108 @@
+import { cardOf, isCardTool, mapFrame } from "@farstep/contract/Card";
+import * as Option from "effect/Option";
+import { describe, expect, it } from "vitest";
+import { type Scoreboard, scoresCard, weatherCard } from "./Cards.ts";
+
+const side = (name: string, abbreviation: string, score: string, homeAway: string) => ({
+  homeAway,
+  score,
+  winner: score === "118",
+  team: { displayName: name, abbreviation },
+});
+
+const board: Scoreboard = {
+  leagues: [{ name: "NBA" }],
+  day: { date: "2026-12-21" },
+  events: [
+    {
+      id: "1",
+      date: "2026-12-22T00:30Z",
+      status: { type: { state: "post", shortDetail: "Final" } },
+      competitions: [
+        {
+          competitors: [
+            side("New York Knicks", "NY", "109", "home"),
+            side("Boston Celtics", "BOS", "118", "away"),
+          ],
+        },
+      ],
+    },
+    {
+      id: "2",
+      date: "2026-12-22T03:00Z",
+      status: { type: { state: "pre", shortDetail: "10:00 PM ET" } },
+      competitions: [
+        {
+          competitors: [
+            side("Los Angeles Lakers", "LAL", "0", "home"),
+            side("Golden State Warriors", "GS", "0", "away"),
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+describe("cards", () => {
+  it("puts a card the clients can read in a tool's output", () => {
+    const output = weatherCard("Boston, MA", "F", {
+      current: {
+        temperature_2m: 40.3,
+        apparent_temperature: 33.8,
+        weather_code: 2,
+        is_day: 1,
+        wind_speed_10m: 11,
+        relative_humidity_2m: 58,
+      },
+      daily: {
+        time: ["2026-12-21", "2026-12-22"],
+        weather_code: [1, null],
+        temperature_2m_max: [47.4, null],
+        temperature_2m_min: [33.1, 30],
+      },
+    });
+
+    expect(output).toContain("2026-12-21: high 47°, low 33°, mostly clear.");
+    expect(Option.getOrNull(cardOf(output))).toMatchObject({
+      place: "Boston, MA",
+      now: { temp: 40, day: true },
+      days: [{ date: "2026-12-21", high: 47, low: 33, code: 1, wet: null }],
+    });
+    expect(Option.isNone(cardOf("Card: not json"))).toBe(true);
+    expect(isCardTool("mcp__cards__weather") && isCardTool("cards__map")).toBe(true);
+    expect(isCardTool("mcp__memory__memory_view")).toBe(false);
+  });
+
+  it("keeps one team's game, and shows no card when that team does not play", () => {
+    const one = Option.getOrNull(cardOf(scoresCard("nba", board, "celtics", "")));
+
+    expect(one).toMatchObject({
+      date: "2026-12-21",
+      games: [{ state: "final", away: { short: "BOS", score: "118", winner: true } }],
+    });
+
+    const all = Option.getOrNull(cardOf(scoresCard("nba", board, "", "")));
+
+    expect(all).toMatchObject({ games: [{}, { state: "before", home: { score: "" } }] });
+
+    const none = scoresCard("nba", board, "Bulls", "");
+
+    expect(Option.isNone(cardOf(none))).toBe(true);
+    expect(none).toContain('No NBA team named "Bulls"');
+  });
+
+  it("frames a map so that every place is in view", () => {
+    expect(mapFrame([{ name: "a", detail: "", lat: 42.35, lon: -71.06 }], 300, 150).zoom).toBe(14);
+
+    const far = mapFrame(
+      [
+        { name: "Boston", detail: "", lat: 42.36, lon: -71.06 },
+        { name: "New York", detail: "", lat: 40.71, lon: -74.01 },
+      ],
+      300,
+      150,
+    );
+
+    expect(far.zoom).toBe(6);
+  });
+});

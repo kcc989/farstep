@@ -23,6 +23,7 @@ import {
   transcriptJson,
   transcriptMarkdown,
 } from "@farstep/contract/Export";
+import { type Card, cardOf } from "@farstep/contract/Card";
 import { hostOf, isFetchTool, isSearchTool, sourcesOf, type Source } from "@farstep/contract/Web";
 import {
   groupSteps,
@@ -86,6 +87,7 @@ import {
   UnshareThread,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
+import { cardView } from "../ui/Cards.ts";
 import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
 import {
   type MenuRow,
@@ -222,6 +224,7 @@ type Block =
   | { readonly kind: "report"; readonly entry: Extract<Entry, { _tag: "Report" }> }
   | { readonly kind: "notice"; readonly entry: Extract<Entry, { _tag: "Notice" }> }
   | { readonly kind: "artifact"; readonly entry: Extract<Entry, { _tag: "Artifact" }> }
+  | { readonly kind: "card"; readonly entry: ToolResult; readonly card: Card }
   | { readonly kind: "message"; readonly entry: Extract<Entry, { _tag: "Message" }> }
   | {
       readonly kind: "input";
@@ -280,9 +283,24 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
       ToolCall: (item) => pushStep(item.id, item.at, item),
       ToolResult: (item) => {
         const last = blocks.at(-1);
+        const card = item.isError ? Option.none() : cardOf(item.output);
 
-        if (last !== undefined && last.kind === "steps")
-          blocks[blocks.length - 1] = { ...last, to: item.at };
+        if (Option.isNone(card)) {
+          if (last !== undefined && last.kind === "steps")
+            blocks[blocks.length - 1] = { ...last, to: item.at };
+
+          return;
+        }
+
+        // The card stands for its own step: the step leaves the folded block.
+        if (last !== undefined && last.kind === "steps") {
+          const calls = last.calls.filter((call) => call.callId !== item.callId);
+
+          if (calls.length === 0 && last.thoughts === 0) blocks.pop();
+          else blocks[blocks.length - 1] = { ...last, calls, to: item.at };
+        }
+
+        blocks.push({ kind: "card", entry: item, card: card.value });
       },
       Routed: (item) => {
         const last = blocks.at(-1);
@@ -2013,6 +2031,8 @@ const transcript = (
           });
         case "artifact":
           return artifactCard(h, block.entry, open);
+        case "card":
+          return cardView(h, block.card);
         case "message": {
           const incoming = block.entry.direction === "in";
 
@@ -2355,6 +2375,8 @@ const chatTranscript = (
           .key(item.id)
           .class("msg")
           .children(artifactCard(h, item.entry, open));
+      case "card":
+        return h.div.key(item.id).class("msg").children(cardView(h, item.card));
       case "notice":
         return h.div.key(item.id).class("notice").children(item.text);
       case "approval":

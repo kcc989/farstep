@@ -11,6 +11,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { RuntimeContext } from "alchemy";
 import type * as Kv from "./Kv.ts";
+import { CARDS_SERVER } from "@farstep/contract/Card";
 import { MEMORY_SERVER } from "./Memory.ts";
 
 /**
@@ -43,7 +44,7 @@ const ALLOW: Verdict = { ok: true };
 const refuse = (message: string): Verdict => ({ ok: false, message });
 
 /** The thread's own MCP servers: always on, never asked about. */
-const INTERNAL = new Set([MEMORY_SERVER, "farstep"]);
+const INTERNAL = new Set([MEMORY_SERVER, CARDS_SERVER, "farstep"]);
 
 /** A controls key, and whether the tool changes nothing. */
 export interface ToolKey {
