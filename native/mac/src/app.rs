@@ -39,7 +39,8 @@ use crate::generated::contract::{
     UpdateProjectPayload,
 };
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
-use crate::generated::contract::{GetThreadShare, ShareThread, ThreadShare, UnshareThread};
+use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread};
+use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
 use crate::rpc::Client;
 use std::collections::BTreeMap;
@@ -87,6 +88,8 @@ pub enum Route {
     Models,
     /// `/p/:projectId/controls`: the project's agent controls.
     ProjectControls(String),
+    /// `/settings/integrations`: the GitHub App and the Linear app agents act as.
+    Integrations,
 }
 
 impl Route {
@@ -111,6 +114,7 @@ impl Route {
             | Route::Controls
             | Route::Models
             | Route::Usage
+            | Route::Integrations
             | Route::Preferences => None,
         }
     }
@@ -161,6 +165,10 @@ pub struct Data {
     pub usage: Vec<UsageRow>,
     /// The owner's saved preferences, on the Preferences screen.
     pub preferences: Option<Preferences>,
+    /// The GitHub App and its installations, on Integrations: `None` while it loads, `Err` when it could not.
+    pub github: Option<Result<GitHubStatus, ()>>,
+    /// The Linear app and its workspace, on Integrations.
+    pub linear: Option<Result<LinearStatus, ()>>,
 }
 
 pub struct State {
@@ -182,6 +190,11 @@ pub struct State {
     /// Decoded thumbnails, by attachment path (or `staged:<id>`), and those on their way.
     pub thumbs: HashMap<String, rune::Image>,
     pub thumbs_asked: HashSet<String>,
+    /// Site icons for the sources of web steps, by host, and the hosts already asked for.
+    pub favicons: HashMap<String, rune::Image>,
+    pub favicons_asked: HashSet<String>,
+    /// The steps blocks, groups and single steps that are open, by key (`ui/steps.rs`).
+    pub open_steps: HashSet<String>,
     /// The inbox's filter.
     pub inbox_filter: Filter,
     /// When the owner last pressed "Mark all read" (ms). Kept for this run of the app.
@@ -267,6 +280,8 @@ pub struct State {
     pub task_form: Option<TaskForm>,
     /// The owner message whose Rewind was pressed once.
     pub confirm_rewind: Option<String>,
+    /// The forms on Settings > Integrations.
+    pub integrations: crate::integrations::Forms,
 }
 
 /// What a `farstep://connect?api=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -441,6 +456,9 @@ impl Default for State {
             images: None,
             thumbs: HashMap::new(),
             thumbs_asked: HashSet::new(),
+            favicons: HashMap::new(),
+            favicons_asked: HashSet::new(),
+            open_steps: HashSet::new(),
             inbox_filter: Filter::All,
             notifications_seen: 0.0,
             appearance: Appearance::System,
@@ -473,6 +491,7 @@ impl Default for State {
             skills_notice: None,
             confirm_delete: None,
             confirm_rewind: None,
+            integrations: crate::integrations::Forms::default(),
             task_form: None,
             project_model: None,
             renaming: None,
@@ -522,6 +541,8 @@ pub enum Update {
     SendFailed(String, String, Vec<Staged>),
     /// An attachment's bytes arrived, for the thumbnail with this key.
     Thumb(String, Vec<u8>),
+    /// A site's icon arrived, for this host.
+    Favicon(String, Vec<u8>),
     /// A change on Skills and plugins finished: the form closes, or says why it failed.
     SkillsDone(Result<(), String>),
     /// A rewind finished: reload the thread and edit the removed message.
@@ -542,6 +563,14 @@ pub enum Update {
     PreferencesSaved(Result<Preferences, String>),
     /// Sign in with browser ended: saved, cancelled (empty reason), or why not.
     BrowserSignedIn(Result<(), String>),
+    /// GitHub's page that creates the App is ready to open, or why it is not.
+    GitHubStarted(Result<String, String>),
+    /// The GitHub integration as it is after a change, or why the change failed.
+    GitHub(Result<GitHubStatus, String>),
+    /// Linear's consent page is ready to open, or why it is not.
+    LinearStarted(Result<String, String>),
+    /// The Linear integration after a change (`true`: the app form closes), or why it failed.
+    Linear(Result<LinearStatus, String>, bool),
 }
 
 /// Loads each screen off the UI thread, then follows its thread's events as they happen.
@@ -578,6 +607,7 @@ pub fn open_now(s: &mut State, route: Route) {
     s.route = route;
     fill_forms(s);
     ask_thumbs(s, true);
+    ask_favicons(s, true);
     s.now = now_ms();
 }
 
@@ -592,6 +622,8 @@ pub fn navigate(s: &mut State, route: Route) {
         close_skills_editor(s);
         s.confirm_delete = None;
         s.confirm_rewind = None;
+        s.open_steps.clear();
+        s.integrations = crate::integrations::Forms::default();
         s.task_form = None;
         s.renaming = None;
         s.tools_open = false;
@@ -764,6 +796,21 @@ pub fn run_then_reload(s: &mut State, job: impl FnOnce(&Client) -> bool + Send +
             eprintln!("Farstep: the Api refused a change");
         }
         if sender.send((generation, Update::Open(route))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Runs `job` against the Api off the UI thread and hands its result to `poll`. A result
+/// that lands after the owner left the screen is dropped.
+pub fn run_job(s: &mut State, job: impl FnOnce(&Client) -> Update + Send + 'static) {
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let update = job(&client());
+        if sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
         {
             wake();
@@ -961,6 +1008,52 @@ fn ask_thumbs(s: &mut State, wait: bool) {
     }
 }
 
+/// Where a site's icon comes from: Google's favicon service, by host name only, as in the
+/// web app (`faviconOf`). A site with no icon answers 404, and its first letter stays.
+fn fetch_favicon(host: &str) -> Option<Vec<u8>> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
+    let url = format!("https://www.google.com/s2/favicons?sz=64&domain={host}");
+    agent.get(url).call().ok()?.body_mut().with_config().limit(512 * 1024).read_to_vec().ok()
+}
+
+/// Fetches the site icons the steps on show need and do not have yet.
+pub fn ask_favicons(s: &mut State, wait: bool) {
+    if !matches!(s.route, Route::Thread(..) | Route::Project(_)) {
+        return;
+    }
+    let is_host =
+        |host: &String| host.contains('.') && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    let wanted: Vec<String> = crate::ui::favicon_hosts(s)
+        .into_iter()
+        .map(|host| host.to_lowercase())
+        .filter(is_host)
+        .filter(|host| !s.favicons_asked.contains(host))
+        .collect();
+    for host in wanted {
+        if !s.favicons_asked.insert(host.clone()) {
+            continue;
+        }
+        if wait {
+            // Headless scenes draw once: fetch and decode now.
+            if let Some(bytes) = fetch_favicon(&host) {
+                let image = image_cache(s).load(bytes);
+                let _ = image.wait();
+                s.favicons.insert(host, image);
+            }
+            continue;
+        }
+        let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+        std::thread::spawn(move || {
+            if let Some(bytes) = fetch_favicon(&host)
+                && sender.send((0, Update::Favicon(host, bytes))).is_ok()
+                && let Some(wake) = &waker
+            {
+                wake();
+            }
+        });
+    }
+}
+
 /// A new conversation, named from the first line of its first message (`chatTitle`).
 fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<ModelChoice>) -> Result<Route, String> {
     let line = text.lines().next().unwrap_or("").trim();
@@ -996,13 +1089,19 @@ fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<Model
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// `AppSpec::poll`: applies what the loaders sent since the last frame.
-pub fn poll(s: &mut State, _: f64, _: &mut rune::Tx) -> bool {
+pub fn poll(s: &mut State, _: f64, tx: &mut rune::Tx) -> bool {
     let current = s.live.generation.load(Ordering::SeqCst);
     let mut changed = false;
     while let Ok((generation, update)) = s.live.inbox.try_recv() {
         if let Update::Thumb(path, bytes) = update {
             let image = image_cache(s).load(bytes);
             s.thumbs.insert(path, image);
+            changed = true;
+            continue;
+        }
+        if let Update::Favicon(host, bytes) = update {
+            let image = image_cache(s).load(bytes);
+            s.favicons.insert(host, image);
             changed = true;
             continue;
         }
@@ -1054,7 +1153,47 @@ pub fn poll(s: &mut State, _: f64, _: &mut rune::Tx) -> bool {
             }
             Update::Event(event) => apply(&mut s.data, *event),
             Update::Open(route) => navigate(s, route),
-            Update::Thumb(..) => {}
+            Update::Thumb(..) | Update::Favicon(..) => {}
+            Update::GitHubStarted(started) => {
+                s.integrations.github_busy = None;
+                match started {
+                    Ok(url) => {
+                        // GitHub asks the owner to confirm the App there; the page says to come back.
+                        let _ = tx.open_url_redacted(&url);
+                        s.integrations.github_start = Some(url);
+                    }
+                    Err(reason) => s.integrations.github_notice = Some(reason),
+                }
+            }
+            Update::GitHub(status) => {
+                s.integrations.github_busy = None;
+                match status {
+                    Ok(status) => s.data.github = Some(Ok(status)),
+                    Err(reason) => s.integrations.github_notice = Some(reason),
+                }
+            }
+            Update::LinearStarted(started) => {
+                s.integrations.linear_busy = None;
+                match started {
+                    Ok(url) => {
+                        let _ = tx.open_url_redacted(&url);
+                        s.integrations.linear_start = Some(url);
+                    }
+                    Err(reason) => s.integrations.linear_notice = Some(reason),
+                }
+            }
+            Update::Linear(status, close) => {
+                s.integrations.linear_busy = None;
+                match status {
+                    Ok(status) => {
+                        s.data.linear = Some(Ok(status));
+                        if close {
+                            crate::integrations::close_linear_form(s);
+                        }
+                    }
+                    Err(reason) => s.integrations.linear_notice = Some(reason),
+                }
+            }
             Update::Rewound(route, text) => {
                 s.draft = rune::TextEdit::new(text);
                 navigate(s, route);
@@ -1129,6 +1268,7 @@ pub fn poll(s: &mut State, _: f64, _: &mut rune::Tx) -> bool {
     if changed {
         s.now = now_ms();
         ask_thumbs(s, false);
+        ask_favicons(s, false);
     }
     changed
 }
@@ -1190,6 +1330,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
                 | Route::Controls
                 | Route::Models
                 | Route::Usage
+                | Route::Integrations
                 | Route::Preferences
         ) {
             data_out
@@ -1315,6 +1456,9 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     ) {
         data_out.credentials = client.call::<ListCredentials>(&()).unwrap_or_default();
     }
+    if *route == Route::Integrations {
+        crate::integrations::load(client, &mut data_out);
+    }
     if *route == Route::Preferences {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();
     }
@@ -1393,7 +1537,7 @@ pub fn credential_name(credential: &Credential) -> String {
 
 /// Sets the thread's own model, or `None` for the project default.
 pub fn set_thread_model(s: &mut State, model: Option<ModelChoice>) {
-    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    let Some(thread_id) = thread_on_show(s) else { return };
     if let Some(thread) = s.data.thread.as_mut() {
         thread.model = model.clone();
     }
@@ -1596,7 +1740,8 @@ pub fn delete_thread(s: &mut State) {
 
 /// Forks the thread on show (up to an entry, or all of it) and opens the new thread.
 pub fn fork(s: &mut State, up_to: Option<String>) {
-    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    let Some(thread_id) = thread_on_show(s) else { return };
+    let here = s.route.project_id().map(str::to_owned);
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     std::thread::spawn(move || {
@@ -1604,7 +1749,12 @@ pub fn fork(s: &mut State, up_to: Option<String>) {
             eprintln!("Farstep: the Api refused the fork");
             return;
         };
-        let route = Route::Thread(forked.project_id, forked.thread_id);
+        // A fork of a chat is a new chat, which opens as its own page.
+        let route = if Some(&forked.project_id) == here.as_ref() {
+            Route::Thread(forked.project_id, forked.thread_id)
+        } else {
+            Route::Project(forked.project_id)
+        };
         if sender.send((generation, Update::Open(route))).is_ok()
             && let Some(wake) = &waker
         {
@@ -1613,9 +1763,40 @@ pub fn fork(s: &mut State, up_to: Option<String>) {
     });
 }
 
+/// The thread whose transcript is on show: a worker thread, or a project's own chat.
+pub fn thread_on_show(s: &State) -> Option<String> {
+    match &s.route {
+        Route::Thread(_, thread_id) => Some(thread_id.clone()),
+        Route::Project(_) => s.data.project.as_ref().map(|project| project.orchestrator_id.clone()),
+        _ => None,
+    }
+}
+
+/// The standalone chat on show (`kind: "conversation"`), not a project with threads. The
+/// project list answers before the project itself has loaded.
+pub fn conversation_on_show(s: &State) -> Option<&Project> {
+    let Route::Project(id) = &s.route else { return None };
+    s.data
+        .project
+        .as_ref()
+        .filter(|project| &project.id == id)
+        .or_else(|| s.data.projects.iter().find(|project| &project.id == id))
+        .filter(|project| project.kind == Some(Some(ProjectKind::Conversation)))
+}
+
+/// Stops the agent's turn on the thread on show (`ClickedStop`). The thread's events say when it stopped.
+pub fn stop_thread(s: &mut State) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    std::thread::spawn(move || {
+        if client().call::<StopThread>(&WatchThreadPayload { thread_id }).is_err() {
+            eprintln!("Farstep: the Api refused the stop");
+        }
+    });
+}
+
 /// Removes an owner message and everything after it, then puts its text back in the composer.
 pub fn rewind(s: &mut State, entry_id: String) {
-    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    let Some(thread_id) = thread_on_show(s) else { return };
     s.confirm_rewind = None;
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
@@ -1776,7 +1957,7 @@ pub struct ShareSheet {
 
 /// Runs one share call off the UI thread; `Update::Shared` brings back the link.
 fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<ThreadShare>, ()> + Send + 'static) {
-    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    let Some(thread_id) = thread_on_show(s) else { return };
     if let Some(sheet) = s.share.as_mut() {
         sheet.loading = sheet.link.is_none();
     }
@@ -1832,7 +2013,7 @@ pub fn save_web_url(s: &mut State) {
 
 /// Answers an approval card; the card closes at once and opens again if the call fails.
 pub fn answer_approval(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision) {
-    let Route::Thread(_, thread_id) = s.route.clone() else { return };
+    let Some(thread_id) = thread_on_show(s) else { return };
     s.approvals_sent.insert(approval_id.to_owned(), decision);
     s.approval_error = None;
     let payload = AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision };

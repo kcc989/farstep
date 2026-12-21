@@ -13,10 +13,12 @@ mod customize;
 mod export;
 mod files;
 mod generated;
+mod integrations;
 mod rpc;
 mod theme;
 mod ui;
 mod update;
+mod web;
 
 use app::{Route, State};
 use generated::tokens;
@@ -56,12 +58,26 @@ const SCENES: &[Scene] = &[
     ("models", |s| open(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),
     ("preferences", |s| open(s, Route::Preferences)),
+    ("integrations", |s| open(s, Route::Integrations)),
     ("controls", |s| open(s, Route::ProjectControls("proj_farstep".into()))),
     ("general-controls", |s| open(s, Route::Controls)),
     ("context", |s| open(s, Route::Context("proj_farstep".into()))),
     ("overview", |s| open(s, Route::Overview("proj_farstep".into()))),
     ("settings", |s| open(s, Route::Settings)),
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
+    // A standalone chat that searched the web, closed and with its steps open.
+    ("conversation", |s| open(s, Route::Project("chat_safari".into()))),
+    ("conversation-steps", |s| {
+        open(s, Route::Project("chat_safari".into()));
+        s.open_steps.extend(["cs2", "step-cs2"].map(String::from));
+        app::ask_favicons(s, true);
+    }),
+    // The thread with its steps block open, and one row of each kind open in it.
+    ("steps", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        s.open_steps.extend(["s2", "group-s3", "step-s3", "step-s4w", "step-s4y", "step-s5"].map(String::from));
+        app::ask_favicons(s, true);
+    }),
 ];
 
 /// `farstep-mac --probe <api-url> [token]` lists the projects over RPC and exits: a check of
