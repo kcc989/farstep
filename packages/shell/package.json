@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "icons": "tauri icon ../web/public/icon.svg",
+    "icons": "tauri icon icon/icon.json && tauri icon icon/mac.svg -o dist/mac && cp dist/mac/icon.icns src-tauri/icons/icon.icns && cp src-tauri/icons/ios/AppIcon-60x60@3x.png ../web/public/apple-touch-icon.png",
     "dev": "tauri dev",
     "build": "tauri build",
     "android:init": "tauri android init",

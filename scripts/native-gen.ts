@@ -15,7 +15,7 @@
 import { Api } from "@farstep/contract/Api";
 import { PACKAGE_MANAGER_HOSTS } from "@farstep/contract/Network";
 import * as Tokens from "@farstep/design/Tokens";
-import { iconPaths } from "@farstep/web/ui/Icons";
+import { iconPaths, markPath } from "@farstep/web/ui/Icons";
 import * as Schema from "effect/Schema";
 import { OpenRpc } from "effect/rpc";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -646,6 +646,7 @@ const iconsRs = [
   "",
   "use rune::Icon;",
   "",
+  `pub const MARK: Icon = Icon::svg("mark", ${JSON.stringify(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="${markPath}"/></svg>`)});`,
   ...Object.entries(iconPaths).flatMap(([name, d]) =>
     strokeWidths.map(
       ([suffix, width]) =>

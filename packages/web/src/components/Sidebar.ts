@@ -18,7 +18,7 @@ import { FocusField } from "./Focus.ts";
 import { AppRoute, Section } from "../routes.ts";
 import { seenAt } from "./Notifications.ts";
 import { MOD, NEW_KEYS } from "../client/Shortcuts.ts";
-import { icon, type IconName, stateGlyph } from "../ui/Icons.ts";
+import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
 
 export const SidebarMessage = UiSchema.TaggedEnum({
@@ -446,7 +446,7 @@ export const SidebarNoDeps = Html.component({
         .attr("aria-label", "Switch project")
         .on("click", SidebarMessage.ToggledMenu())
         .children(
-          h.span.class("brand-tile").attr("aria-hidden", "true").children("F"),
+          h.span.class("brand-tile").attr("aria-hidden", "true").children(mark(h)),
           h.span.class("brand-name").children("Farstep"),
           h.span.class("brand-updown").children(icon(h, "updown", 14, 2)),
         ),
