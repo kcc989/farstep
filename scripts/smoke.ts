@@ -12,6 +12,8 @@ export interface SmokeRun {
   state: string;
   /** From the send to the first entry the agent or the thread wrote, on the open watcher. */
   firstStepMs: number | null;
+  /** From the send to the first text of the answer in progress; null when none was streamed. */
+  firstTextMs: number | null;
   /** From the send to the reply, on the open watcher. */
   replyMs: number | null;
   notices: Array<string>;

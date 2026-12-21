@@ -18,11 +18,12 @@ const OPENROUTER: Icon =
     Icon::svg("logo-openrouter", include_str!("../../../../packages/web/public/logos/openrouter.svg"));
 
 /// Subscriptions first, then the key.
-const ORDER: [Provider; 4] = [
+const ORDER: [Provider; 5] = [
     Provider::ClaudeSubscription,
     Provider::CodexSubscription,
     Provider::AntigravitySubscription,
     Provider::OpenrouterKey,
+    Provider::AnthropicKey,
 ];
 
 const DAY: f64 = 86_400_000.0;
@@ -33,6 +34,7 @@ fn about(provider: Provider) -> &'static str {
         Provider::CodexSubscription => "Plus or Pro plan. Runs Codex.",
         Provider::AntigravitySubscription => "Your Google account. Runs the agy CLI.",
         Provider::OpenrouterKey => "Any model, billed to your OpenRouter account.",
+        Provider::AnthropicKey => "Claude models, billed to your API credits. No workspace needed for chat.",
     }
 }
 
@@ -42,6 +44,7 @@ fn logo(provider: Provider) -> &'static Icon {
         Provider::CodexSubscription => &CHATGPT,
         Provider::AntigravitySubscription => &ANTIGRAVITY,
         Provider::OpenrouterKey => &OPENROUTER,
+        Provider::AnthropicKey => &CLAUDE,
     }
 }
 
@@ -119,7 +122,7 @@ fn under(p: &Palette, text: &str, gap: f32) -> El {
 /// Connect, wired where the sign-in runs on this Mac (the three subscriptions).
 fn connect_button(p: &Palette, provider: Provider, text: &str, renew: Option<String>) -> El {
     let plain = button(p, text, true, 32.0);
-    if provider == Provider::OpenrouterKey {
+    if matches!(provider, Provider::OpenrouterKey | Provider::AnthropicKey) {
         return plain;
     }
     plain.key(format!("connect-{}", connect_card(provider, renew.as_deref()))).on_press(move |s: &mut State| {
@@ -159,7 +162,7 @@ fn waiting(p: &Palette) -> El {
 
 fn credential_card(p: &Palette, credential: &Credential, now: f64, connect: Option<&Connect>) -> El {
     let provider = credential.provider;
-    let key = provider == Provider::OpenrouterKey;
+    let key = matches!(provider, Provider::OpenrouterKey | Provider::AnthropicKey);
     let (status, ok) = match (credential.status, credential.expires_at) {
         (CredentialStatus::Failed, _) => {
             (if key { "Key stopped working".to_owned() } else { "Not signed in".to_owned() }, false)

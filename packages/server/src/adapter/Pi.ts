@@ -9,6 +9,7 @@ import type {
   TextContent,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai/models";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import {
@@ -21,6 +22,8 @@ import {
   hook,
   type AgentChange,
   type Conversation,
+  type ConversationView,
+  type ConversationWatch,
   type EntryRecord,
   type Extension,
   type Submission,
@@ -189,9 +192,20 @@ export const userContent = (
   return [{ type: "text", text: `${text}${attachmentNote(elsewhere)}` }, ...parts];
 };
 
+/** The providers that run in the Thread DO with no vendor CLI. */
+export type PiProvider = "openrouter-key" | "codex-subscription" | "anthropic-key";
+
 const piProviderId = {
   "openrouter-key": "openrouter",
   "codex-subscription": "openai-codex",
+  "anthropic-key": "anthropic",
+} as const;
+
+const piProviderOf = {
+  "openrouter-key": openrouterProvider,
+  "codex-subscription": openaiCodexProvider,
+  // The owner's own API key: the tool names stay as Farstep gives them.
+  "anthropic-key": () => anthropicProvider({ claudeCodeToolNames: false }),
 } as const;
 
 const textOf = (message: Message) =>
@@ -202,6 +216,36 @@ const textOf = (message: Message) =>
     : "";
 
 /** Map one Pi transcript entry to agent events. `window` is the model's context window. */
+/** The part of the harness's live document that holds the answer in progress. */
+const LivePartial = EffectSchema.Struct({
+  generation: EffectSchema.optional(
+    EffectSchema.Struct({
+      message: EffectSchema.optional(
+        EffectSchema.Struct({
+          content: EffectSchema.Array(
+            EffectSchema.Struct({
+              type: EffectSchema.String,
+              text: EffectSchema.optional(EffectSchema.String),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+});
+
+const decodeLivePartial = EffectSchema.decodeUnknownOption(LivePartial);
+
+/** The text of the answer the model is writing now, from the harness's `pi.live` document. */
+export const partialText = (live: ConversationView["docs"][string] | undefined): string =>
+  Option.match(decodeLivePartial(live), {
+    onNone: () => "",
+    onSome: (doc) =>
+      (doc.generation?.message?.content ?? [])
+        .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
+        .join(""),
+  });
+
 const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
   (record.model ?? []).flatMap((message): ReadonlyArray<AgentEvent> => {
     if (message.role === "assistant") {
@@ -772,10 +816,7 @@ const subagentExtension = (
 };
 
 /** Pi's model registry with the thread's own credential. Refresh stays in the Credential DO. */
-const modelsFor = (
-  provider: "openrouter-key" | "codex-subscription",
-  host: Pick<PiHost, "grant" | "runPromise">,
-) => {
+const modelsFor = (provider: PiProvider, host: Pick<PiHost, "grant" | "runPromise">) => {
   const providerId = piProviderId[provider];
 
   const models = createModels({
@@ -786,14 +827,14 @@ const modelsFor = (
           : host.runPromise(host.grant.pipe(Effect.map(piCredentialOf))),
       list: () =>
         Promise.resolve([
-          { providerId, type: provider === "openrouter-key" ? "api_key" : "oauth" },
+          { providerId, type: provider === "codex-subscription" ? "oauth" : "api_key" },
         ]),
       modify: (_provider, fn) => fn(undefined),
       delete: () => Promise.resolve(),
     },
   });
 
-  models.setProvider(provider === "openrouter-key" ? openrouterProvider() : openaiCodexProvider());
+  models.setProvider(piProviderOf[provider]());
 
   return models;
 };
@@ -803,7 +844,7 @@ const modelsFor = (
  * owner approved it. The messages go as one user message, so no tools run.
  */
 export const sample = (
-  provider: "openrouter-key" | "codex-subscription",
+  provider: PiProvider,
   modelId: string,
   host: Pick<PiHost, "grant" | "runPromise">,
   request: SamplingRequest,
@@ -851,7 +892,7 @@ export const sample = (
  * title. No tools and no reasoning.
  */
 export const completeOnce = (
-  provider: "openrouter-key" | "codex-subscription",
+  provider: PiProvider,
   modelId: string,
   grant: PiHost["grant"],
   prompt: { readonly system: string; readonly user: string; readonly maxTokens: number },
@@ -892,10 +933,7 @@ export const completeOnce = (
 const quoteSh = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 /** Mode A: the loop, transcript and queue live in the Thread DO, in Pi Durable. */
-export const piAdapter = (
-  provider: "openrouter-key" | "codex-subscription",
-  host: PiHost,
-): Adapter => ({
+export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
   provider,
   mode: "A",
   open: (context: SessionContext) =>
@@ -1049,6 +1087,59 @@ export const piAdapter = (
           .flatMap((item) => eventsOf(item, null))
           .flatMap((event) => (AgentEvent.guards.Text(event) ? [event.text] : []))
           .join("\n\n");
+      };
+
+      // The answer in progress. The harness commits it about ten times a second; a watch
+      // keeps the newest copy here, and each poll sends on what is new.
+      let partial = "";
+      let partialSent = "";
+      /** Partial text went out and was then taken back: wait for the entry before more. */
+      let partialHeld = false;
+      let watching: ConversationWatch | undefined;
+
+      const watchPartial = Effect.tryPromise(async () => {
+        if (watching !== undefined) return;
+
+        const handle = await conversation.watch(ctx, { min: 1 });
+
+        handle.start((call) => {
+          if (call.kind === "value") partial = partialText(call.value.docs["pi.live"]);
+
+          return Promise.resolve();
+        });
+        watching = handle;
+      }).pipe(Effect.ignore);
+
+      const unwatchPartial = Effect.promise(async () => {
+        const handle = watching;
+
+        watching = undefined;
+        partial = "";
+        partialSent = "";
+        partialHeld = false;
+        await handle?.stop().catch(() => undefined);
+      });
+
+      /** The new part of the answer in progress, after the entries of this poll went out. */
+      const partialEvents = (wroteText: boolean): ReadonlyArray<AgentEvent> => {
+        const now = partial;
+
+        if (wroteText || now === "") {
+          // An entry took the place of the partial text, or the harness dropped it.
+          partialHeld = !wroteText && (partialHeld || partialSent !== "");
+          partialSent = "";
+
+          return [];
+        }
+
+        if (partialHeld || now.length <= partialSent.length || !now.startsWith(partialSent))
+          return [];
+
+        const added = now.slice(partialSent.length);
+
+        partialSent = now;
+
+        return [AgentEvent.cases.TextDelta.make({ text: added })];
       };
 
       // SessionStart hooks run before the first message this session sends.
@@ -1214,7 +1305,7 @@ export const piAdapter = (
 
       const polled: AgentSession["stream"] = Stream.fromEffectSchedule(
         Effect.zip(newEntries, settled),
-        Schedule.spaced("250 millis"),
+        Schedule.spaced("100 millis"),
       ).pipe(
         Stream.takeUntil(([, done]) => Option.isSome(done)),
         // Kept before the entries go on: a reader that starts again takes none twice.
@@ -1224,7 +1315,8 @@ export const piAdapter = (
             : host.cursor.put(activeTurn, lastEntryId),
         ),
         Stream.flatMap(([entries, done]) => {
-          const events = entries.flatMap((entry) => eventsOf(entry, window));
+          const written = entries.flatMap((entry) => eventsOf(entry, window));
+          const events = [...written, ...partialEvents(written.some(AgentEvent.guards.Text))];
 
           const end = Option.match(done, {
             onNone: (): ReadonlyArray<AgentEvent> => [],
@@ -1267,7 +1359,12 @@ export const piAdapter = (
       );
 
       const stream: AgentSession["stream"] = Stream.suspend(() =>
-        compacted === undefined ? polled : Stream.fromIterable(compacted),
+        compacted === undefined
+          ? Stream.fromEffect(watchPartial).pipe(
+              Stream.flatMap(() => polled),
+              Stream.ensuring(unwatchPartial),
+            )
+          : Stream.fromIterable(compacted),
       );
 
       const session: AgentSession = {

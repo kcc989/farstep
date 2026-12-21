@@ -20,6 +20,7 @@ export const providerShort: Record<Provider, string> = {
   "codex-subscription": "Codex",
   "antigravity-subscription": "Antigravity",
   "openrouter-key": "OpenRouter",
+  "anthropic-key": "Anthropic API",
 };
 
 /** Full provider names, for settings and pickers. */
@@ -28,6 +29,7 @@ export const providerName: Record<Provider, string> = {
   "codex-subscription": "ChatGPT subscription",
   "antigravity-subscription": "Google Antigravity",
   "openrouter-key": "OpenRouter",
+  "anthropic-key": "Anthropic API key",
 };
 
 /** Logo files under public/logos, one per provider. */
@@ -36,6 +38,7 @@ const providerLogoFile: Record<Provider, string> = {
   "codex-subscription": "/logos/chatgpt.svg",
   "antigravity-subscription": "/logos/antigravity.svg",
   "openrouter-key": "/logos/openrouter.svg",
+  "anthropic-key": "/logos/claude.svg",
 };
 
 /** The provider's own logo on a white tile, the same in light and dark. */

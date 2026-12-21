@@ -72,6 +72,12 @@ import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
+/** What the paste-a-key sign-ins ask for. */
+const KEY_PROMPTS: Partial<Record<Credential["provider"], string>> = {
+  "openrouter-key": "OpenRouter API key",
+  "anthropic-key": "Paste your Anthropic API key",
+};
+
 const DEV_API = "https://api.farstep.example";
 
 const NO_GITHUB: GitHubStatus = {
@@ -2098,13 +2104,13 @@ const handlers = Api.toLayer({
 
     const ask = AuthStep.cases.NeedInput.make({
       sessionId: AuthSessionId.make(key),
-      prompt: provider === "openrouter-key" ? "OpenRouter API key" : "Paste the code",
-      secret: provider === "openrouter-key" || method === "token",
+      prompt: KEY_PROMPTS[provider] ?? "Paste the code",
+      secret: provider.endsWith("-key") || method === "token",
     });
 
     // Claude and Antigravity in the browser: a page to open, then the code it shows, as on the
     // real server. ChatGPT: a device code, done after 3 seconds. The rest: one input.
-    const handedIn = provider === "openrouter-key" || method === "token";
+    const handedIn = provider.endsWith("-key") || method === "token";
     const pasted = provider === "claude-subscription" || provider === "antigravity-subscription";
 
     const first: ReadonlyArray<AuthStep> = handedIn

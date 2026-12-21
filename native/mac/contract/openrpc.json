@@ -11183,7 +11183,8 @@
                       "claude-subscription",
                       "antigravity-subscription",
                       "codex-subscription",
-                      "openrouter-key"
+                      "openrouter-key",
+                      "anthropic-key"
                     ]
                   },
                   "model": {
@@ -11208,7 +11209,8 @@
                       "claude-subscription",
                       "antigravity-subscription",
                       "codex-subscription",
-                      "openrouter-key"
+                      "openrouter-key",
+                      "anthropic-key"
                     ]
                   },
                   "model": {
@@ -11256,7 +11258,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "model": {
@@ -11281,7 +11284,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "model": {
@@ -11328,7 +11332,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "model": {
@@ -11353,7 +11358,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "model": {
@@ -11393,7 +11399,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "required": true
@@ -11495,7 +11502,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "refresh": {
@@ -12585,7 +12593,8 @@
                   "claude-subscription",
                   "antigravity-subscription",
                   "codex-subscription",
-                  "openrouter-key"
+                  "openrouter-key",
+                  "anthropic-key"
                 ]
               },
               "label": {
@@ -14281,7 +14290,8 @@
                   "claude-subscription",
                   "antigravity-subscription",
                   "codex-subscription",
-                  "openrouter-key"
+                  "openrouter-key",
+                  "anthropic-key"
                 ]
               },
               "label": {
@@ -14354,7 +14364,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "required": true
@@ -14414,7 +14425,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "label": {
@@ -14574,7 +14586,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "label": {
@@ -14785,7 +14798,8 @@
                             "claude-subscription",
                             "antigravity-subscription",
                             "codex-subscription",
-                            "openrouter-key"
+                            "openrouter-key",
+                            "anthropic-key"
                           ]
                         },
                         "label": {
@@ -14993,7 +15007,8 @@
                           "claude-subscription",
                           "antigravity-subscription",
                           "codex-subscription",
-                          "openrouter-key"
+                          "openrouter-key",
+                          "anthropic-key"
                         ]
                       },
                       "label": {
@@ -15248,7 +15263,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "required": true
@@ -15283,7 +15299,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "credentialId": {

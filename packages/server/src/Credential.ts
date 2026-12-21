@@ -78,6 +78,7 @@ const PROVIDER_CLI: Record<Provider, string> = {
   "codex-subscription": "ChatGPT",
   "antigravity-subscription": "Antigravity",
   "openrouter-key": "OpenRouter",
+  "anthropic-key": "Anthropic",
 };
 
 /* oxlint-disable no-control-regex -- Terminal escape sequences begin with ESC (0x1b); matching that control character is the purpose of terminalLine. */
@@ -624,6 +625,42 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
           ),
         );
 
+      /** A key from the Claude Console. The model list is the cheapest call that proves it. */
+      const anthropicKeySignIn = (inputs: Queue.Queue<string>) =>
+        Stream.make(
+          step(
+            AuthStep.cases.NeedInput.make({
+              sessionId,
+              prompt: "Paste your Anthropic API key",
+              secret: true,
+            }),
+          ),
+        ).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Effect.gen(function* () {
+                const key = (yield* Queue.take(inputs)).trim();
+
+                const check = yield* Effect.tryPromise(() =>
+                  fetch("https://api.anthropic.com/v1/models?limit=1", {
+                    headers: { "x-api-key": key, "anthropic-version": "2023-06-01" },
+                  }),
+                ).pipe(Effect.orElseSucceed(() => new Response(null, { status: 599 })));
+
+                if (!check.ok) {
+                  return step(
+                    AuthStep.cases.Failed.make({ reason: `key rejected (${check.status})` }),
+                  );
+                }
+
+                const credential = yield* finish(StoredSecret.cases.ApiKey.make({ key }), null);
+
+                return step(AuthStep.cases.Done.make({ credential }));
+              }),
+            ),
+          ),
+        );
+
       /** A token the owner made with `claude setup-token` on their own machine. */
       const claudeTokenSignIn = (inputs: Queue.Queue<string>) =>
         Stream.make(
@@ -1059,17 +1096,19 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
                 ? Stream.fromPubSub(taken.value.steps)
                 : provider === "openrouter-key"
                   ? settle(openRouterSignIn(inputs))
-                  : provider === "codex-subscription"
-                    ? method === "token"
-                      ? settle(codexFileSignIn(inputs))
-                      : settle(codexSignIn(inputs))
-                    : method === "token"
-                      ? settle(
-                          provider === "claude-subscription"
-                            ? claudeTokenSignIn(inputs)
-                            : agyFolderSignIn(inputs),
-                        )
-                      : settle(cliFor(inputs, provider));
+                  : provider === "anthropic-key"
+                    ? settle(anthropicKeySignIn(inputs))
+                    : provider === "codex-subscription"
+                      ? method === "token"
+                        ? settle(codexFileSignIn(inputs))
+                        : settle(codexSignIn(inputs))
+                      : method === "token"
+                        ? settle(
+                            provider === "claude-subscription"
+                              ? claudeTokenSignIn(inputs)
+                              : agyFolderSignIn(inputs),
+                          )
+                        : settle(cliFor(inputs, provider));
 
               const finished = yield* Ref.make(false);
 

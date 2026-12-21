@@ -363,6 +363,8 @@ interface CliSpec {
     readonly controls: EffectiveControls;
     readonly servers: ReadonlyArray<string>;
   }) => ReadonlyArray<string>;
+  /** The CLI writes its answer in pieces with no whole text after them. */
+  readonly joinsPieces: boolean;
   /** Put the subscription credential where only the CLI reads it. */
   readonly prepare: (
     host: CliHost,
@@ -377,6 +379,7 @@ const claudeEffort = (controls: EffectiveControls) =>
 const claude: CliSpec = {
   provider: "claude-subscription",
   compacts: true,
+  joinsPieces: false,
   command: ({ prompt, model, systemPrompt, sessionId, controls, servers }) => [
     "claude",
     "-p",
@@ -405,6 +408,7 @@ const antigravity: CliSpec = {
   provider: "antigravity-subscription",
   // No confirmed agy command or flag for compaction or effort yet.
   compacts: false,
+  joinsPieces: true,
   // No agy flag for tool rules is confirmed yet, so its limits reach it only through
   // the system prompt's Controls section (asked of the model, not enforced).
   command: ({ prompt, model, systemPrompt, sessionId }) => [
@@ -549,6 +553,35 @@ const cliAdapter =
               Effect.catch(() => Effect.void),
             );
 
+        // A CLI that writes its answer only in pieces (Gemini lineage) gives no whole text
+        // to store. The pieces are joined here, and stored when the answer's next step comes.
+        let pieces = "";
+
+        const whole = (event: AgentEvent): ReadonlyArray<AgentEvent> => {
+          if (!spec.joinsPieces) return [event];
+
+          if (AgentEvent.guards.TextDelta(event)) {
+            pieces += event.text;
+
+            return [event];
+          }
+
+          if (AgentEvent.guards.Text(event) || pieces === "") {
+            pieces = AgentEvent.guards.Text(event) ? "" : pieces;
+
+            return [event];
+          }
+
+          if (!AgentEvent.isAnyOf(["ToolCall", "ToolResult", "Usage", "TurnEnded"])(event))
+            return [event];
+
+          const text = pieces;
+
+          pieces = "";
+
+          return [AgentEvent.cases.Text.make({ text }), event];
+        };
+
         const tailed: AgentSession["stream"] = Stream.unwrap(
           Effect.gen(function* () {
             const id = turnId;
@@ -586,7 +619,7 @@ const cliAdapter =
                         : Effect.succeed(event),
                     );
               }),
-              Stream.flatMap((events) => Stream.fromIterable(events)),
+              Stream.flatMap((events) => Stream.fromIterable(events.flatMap(whole))),
               Stream.tap((event) =>
                 Effect.sync(() => {
                   if (AgentEvent.guards.Session(event)) sessionId = event.sessionId;

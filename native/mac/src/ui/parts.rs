@@ -122,6 +122,7 @@ fn provider_short(provider: Provider) -> &'static str {
         Provider::CodexSubscription => "Codex",
         Provider::AntigravitySubscription => "Antigravity",
         Provider::OpenrouterKey => "OpenRouter",
+        Provider::AnthropicKey => "Anthropic API",
     }
 }
 

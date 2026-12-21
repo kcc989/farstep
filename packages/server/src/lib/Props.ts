@@ -57,6 +57,7 @@ export const vendorHosts = {
   ],
   "codex-subscription": [],
   "openrouter-key": [],
+  "anthropic-key": [],
 } as const;
 
 /** What a thread sends its project through the Upcall loopback. */

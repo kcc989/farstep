@@ -1100,6 +1100,8 @@ pub enum Provider {
     CodexSubscription,
     #[serde(rename = "openrouter-key")]
     OpenrouterKey,
+    #[serde(rename = "anthropic-key")]
+    AnthropicKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

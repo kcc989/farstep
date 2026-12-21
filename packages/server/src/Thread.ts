@@ -1108,6 +1108,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         switch (provider) {
           case "openrouter-key":
           case "codex-subscription":
+          case "anthropic-key":
             return piAdapter(provider, piHost);
           case "claude-subscription":
             return claudeAdapter(cliHost);
@@ -1947,7 +1948,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (
               info === null ||
-              (info.provider !== "openrouter-key" && info.provider !== "codex-subscription")
+              info.provider === "claude-subscription" ||
+              info.provider === "antigravity-subscription"
             ) {
               return yield* new McpThread.McpThreadError({
                 message: "Sampling needs an API-key or Codex credential on this thread.",

@@ -28,7 +28,7 @@ fn sign_in_command(provider: Provider) -> Option<&'static str> {
             Some("CODEX_HOME=\"$FARSTEP_CONNECT_HOME\" exec codex -c cli_auth_credentials_store=file login")
         }
         Provider::AntigravitySubscription => Some("HOME=\"$FARSTEP_CONNECT_HOME\" exec agy login"),
-        Provider::OpenrouterKey => None,
+        Provider::OpenrouterKey | Provider::AnthropicKey => None,
     }
 }
 

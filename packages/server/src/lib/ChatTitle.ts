@@ -10,12 +10,14 @@ import type { Provider } from "@farstep/contract/Credential";
 export const TITLE_MODELS: Partial<Record<Provider, string>> = {
   "codex-subscription": "gpt-6-luna",
   "openrouter-key": "openai/gpt-6-luna",
+  "anthropic-key": "claude-haiku-5-5",
 };
 
 /** Codex first: a subscription costs the owner nothing per call. */
 export const TITLE_PROVIDER_ORDER: ReadonlyArray<Provider> = [
   "codex-subscription",
   "openrouter-key",
+  "anthropic-key",
 ];
 
 export const TITLE_MAX_LENGTH = 60;
