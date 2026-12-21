@@ -1,0 +1,250 @@
+import { passkeyClient } from "@better-auth/passkey/client";
+import { AuthConfig, type OAuthProvider } from "@farstep/contract/User";
+import { createAuthClient } from "better-auth/client";
+import { magicLinkClient } from "better-auth/client/plugins";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Command } from "effect/ui";
+import { MeTag, MembersTag, PasskeysTag } from "./Rpc.ts";
+import * as Session from "./Session.ts";
+
+/**
+ * Sign-in for people: passkeys, magic links and OAuth through better-auth on
+ * the Api (under /auth), then a device token for this browser, which every Api
+ * call sends from then on (see Session).
+ */
+
+const makeClient = () =>
+  createAuthClient({
+    baseURL: `${Session.apiUrl()}/auth`,
+    fetchOptions: { credentials: "include", headers: Session.accessHeaders() },
+    plugins: [passkeyClient(), magicLinkClient()],
+  });
+
+let client: ReturnType<typeof makeClient> | null = null;
+
+const auth = () => {
+  client ??= makeClient();
+
+  return client;
+};
+
+/** Where OAuth and magic links bring the browser back. */
+const returnUrl = (hash: string) => `${globalThis.location.origin}/#${hash}`;
+
+const SIGNED_IN = "signed-in";
+const FAILED = "sign-in-failed";
+
+export class SignInError extends Schema.TaggedError<SignInError>()("SignInError", {
+  message: Schema.String,
+}) {}
+
+const failWith = (message: string) => new SignInError({ message });
+
+/** What the sign-in page offers. */
+export const loadConfig = Effect.tryPromise(() =>
+  Session.accessAwareFetch(`${Session.apiUrl()}/auth-config`, {
+    headers: Session.accessHeaders(),
+  }).then((response) => response.json()),
+).pipe(
+  Effect.flatMap(Schema.decodeUnknownEffect(AuthConfig)),
+  Effect.orElseSucceed((): AuthConfig => ({
+    claimed: true,
+    needsCode: false,
+    passkey: true,
+    magicLink: false,
+    providers: [],
+  })),
+);
+
+const TokenBody = Schema.Struct({ token: Schema.String });
+
+const postForToken = (path: string, body: string, init: RequestInit = {}) =>
+  Effect.tryPromise({
+    try: () =>
+      Session.accessAwareFetch(`${Session.apiUrl()}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...Session.accessHeaders() },
+        body,
+        ...init,
+      }).then(async (response) => ({ ok: response.ok, text: await response.text() })),
+    catch: () => failWith("Can't reach the server."),
+  }).pipe(
+    Effect.flatMap(({ ok, text }) =>
+      ok
+        ? Schema.decodeUnknownEffect(Schema.fromJsonString(TokenBody))(text).pipe(
+            Effect.map((value) => value.token),
+            Effect.mapError(() => failWith("The server's answer was not understood.")),
+          )
+        : Effect.fail(failWith(text.trim() || "Sign-in did not finish.")),
+    ),
+  );
+
+/** Trade the finished sign-in (better-auth's cookie) for this browser's device token. */
+const exchange = postForToken("/auth-exchange", "{}", { credentials: "include" }).pipe(
+  Effect.tap((token) => Effect.sync(() => Session.setToken(token))),
+  Effect.asVoid,
+);
+
+const fromResult = <A>(
+  run: () => Promise<{ error: { message?: string | undefined } | null; data: A }>,
+) =>
+  Effect.tryPromise({
+    try: run,
+    catch: () => failWith("Sign-in did not finish."),
+  }).pipe(
+    Effect.flatMap((result) =>
+      result.error === null
+        ? Effect.succeed(result.data)
+        : Effect.fail(failWith(result.error.message ?? "Sign-in did not finish.")),
+    ),
+  );
+
+export const signInWithPasskey = fromResult(() => auth().signIn.passkey()).pipe(
+  Effect.andThen(exchange),
+);
+
+export const sendMagicLink = (email: string) =>
+  fromResult(() =>
+    auth().signIn.magicLink({
+      email: email.trim(),
+      callbackURL: returnUrl(SIGNED_IN),
+      errorCallbackURL: returnUrl(FAILED),
+    }),
+  ).pipe(Effect.asVoid);
+
+/** Leaves the page for the provider; the browser comes back to #signed-in. */
+export const signInWithProvider = (provider: OAuthProvider) =>
+  fromResult(() =>
+    auth().signIn.social({
+      provider,
+      callbackURL: returnUrl(SIGNED_IN),
+      errorCallbackURL: returnUrl(FAILED),
+    }),
+  ).pipe(Effect.asVoid);
+
+/** Add a passkey for the person signed in on this device (its device token says who). */
+export const addPasskey = (name: string) =>
+  fromResult(() => {
+    const fetchOptions = { headers: Session.apiHeaders() };
+
+    return name.trim() === ""
+      ? auth().passkey.addPasskey({ fetchOptions })
+      : auth().passkey.addPasskey({ name: name.trim(), fetchOptions });
+  }).pipe(Effect.asVoid);
+
+const takeHash = (pattern: RegExp) => {
+  const match = pattern.exec(globalThis.location.hash);
+
+  if (match === null) return null;
+
+  globalThis.history.replaceState(
+    null,
+    "",
+    globalThis.location.pathname + globalThis.location.search,
+  );
+
+  return decodeURIComponent(match[1] ?? "");
+};
+
+/**
+ * Finish what the address bar carries: an invite link (#invite=<code>), the
+ * return from OAuth or a magic link (#signed-in), or a failed one. Returns a
+ * message to show when something failed, else null.
+ */
+export const finishFromLink = Effect.gen(function* () {
+  const invite = takeHash(/^#invite=([^&]+)/);
+
+  if (invite !== null) {
+    const token = yield* postForToken("/invite-accept", JSON.stringify({ code: invite })).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+
+    if (token === null) return "This invite link is not valid any more. Ask for a new one.";
+
+    Session.setToken(token);
+    // A new person adds a passkey first, on their account page.
+    globalThis.location.replace("/settings/account#welcome");
+
+    return null;
+  }
+
+  if (takeHash(/^#(signed-in)/) !== null) {
+    return yield* exchange.pipe(
+      Effect.as(null),
+      Effect.orElseSucceed(() => "Sign-in did not finish. Try again."),
+    );
+  }
+
+  if (takeHash(/^#(sign-in-failed)/) !== null)
+    return "That sign-in did not work. Use the email address an admin invited, or ask them for an invite.";
+
+  return null;
+});
+
+/* ---------- commands ---------- */
+
+export class LoadSignIn extends Command.Service<LoadSignIn>()("farstep/LoadSignIn", {
+  success: AuthConfig,
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => loadConfig));
+}
+
+const outcome = (effect: Effect.Effect<void, SignInError>) =>
+  effect.pipe(
+    Effect.match({
+      onSuccess: () => null,
+      onFailure: (error) => error.message,
+    }),
+  );
+
+/** Sign in with a passkey; null on success, else the message to show. */
+export class PasskeySignIn extends Command.Service<PasskeySignIn>()("farstep/PasskeySignIn", {
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => outcome(signInWithPasskey)));
+}
+
+export class MagicLink extends Command.Service<MagicLink>()("farstep/MagicLink", {
+  args: { email: Schema.String },
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ email }) => outcome(sendMagicLink(email))),
+  );
+}
+
+export class ProviderSignIn extends Command.Service<ProviderSignIn>()("farstep/ProviderSignIn", {
+  args: { provider: Schema.Literals(["github", "google"]) },
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ provider }) => outcome(signInWithProvider(provider))),
+  );
+}
+
+export class AddPasskey extends Command.Service<AddPasskey>()("farstep/AddPasskey", {
+  args: { name: Schema.String },
+  success: Schema.NullOr(Schema.String),
+  invalidates: () => [PasskeysTag, MeTag, MembersTag],
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(({ name }) => outcome(addPasskey(name))));
+}
+
+/** Where this device stands, after finishing any sign-in the address bar carries. */
+export class StartSession extends Command.Service<StartSession>()("farstep/StartSession", {
+  success: Schema.Struct({ session: Session.SessionState, notice: Schema.NullOr(Schema.String) }),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      Effect.gen(function* () {
+        yield* Session.loadServedUrl;
+
+        const notice = yield* finishFromLink.pipe(Effect.orElseSucceed(() => null));
+        const session = yield* Session.resolveSession;
+
+        return { session, notice };
+      }),
+    ),
+  );
+}

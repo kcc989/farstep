@@ -6,7 +6,17 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { NotificationFeed } from "./client/Feeds.ts";
-import { CheckSession, SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts";
+import { SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts";
+import {
+  LoadSignIn,
+  MagicLink,
+  PasskeySignIn,
+  ProviderSignIn,
+  StartSession,
+} from "./client/SignIn.ts";
+import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
+import { AccountPage } from "./components/Account.ts";
+import { PeoplePage } from "./components/People.ts";
 import {
   ChatPage,
   NewChatPage,
@@ -44,7 +54,15 @@ const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
 
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
-  CheckedSession: { session: SessionState },
+  CheckedSession: { session: SessionState, notice: Schema.NullOr(Schema.String) },
+  LoadedSignIn: { config: AuthConfig },
+  ClickedPasskey: {},
+  ChangedEmail: { value: Schema.String },
+  SubmittedEmail: {},
+  ClickedProvider: { provider: OAuthProvider },
+  SignInFinished: { error: Schema.NullOr(Schema.String), sent: Schema.Boolean },
+  ToggledTokenForm: {},
+  LeftForProvider: {},
   ToggledDrawer: {},
   ClosedDrawer: {},
   ToggledCollapsed: {},
@@ -58,9 +76,15 @@ const AppMessage = UiSchema.TaggedEnum({
   SubmittedServer: {},
 });
 
-const checkSession = CheckSession.make().pipe(
-  Command.map((session) => AppMessage.CheckedSession({ session })),
+const checkSession = StartSession.make().pipe(
+  Command.map(({ session, notice }) => AppMessage.CheckedSession({ session, notice })),
 );
+
+const loadSignIn = LoadSignIn.make().pipe(
+  Command.map((config) => AppMessage.LoadedSignIn({ config })),
+);
+
+const providerLabel: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
 /** A shared link is for visitors: it never checks, claims or asks for the owner token. */
 const isShared = (route: AppRoute) => AppRoute.guards.Shared(route);
@@ -78,6 +102,12 @@ export const App = Html.component({
     token: Schema.String,
     tokenError: Schema.NullOr(Schema.String),
     server: Schema.String,
+    /** What the sign-in page offers, once loaded. */
+    signIn: Schema.NullOr(AuthConfig),
+    email: Schema.String,
+    /** A sign-in problem or "check your email", shown on the sign-in page. */
+    notice: Schema.NullOr(Schema.String),
+    tokenForm: Schema.Boolean,
   }),
   message: AppMessage,
   queries: {
@@ -98,6 +128,10 @@ export const App = Html.component({
         token: "",
         tokenError: null,
         server: apiUrl(),
+        signIn: null,
+        email: "",
+        notice: null,
+        tokenForm: false,
       });
 
       return isShared($.props.route) ? next : next.run(checkSession);
@@ -114,7 +148,50 @@ export const App = Html.component({
       OpenedSearch: ($) => $.evolve({ search: true, drawer: false }),
       ClosedSearch: ($) => $.evolve({ search: false }),
       ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
-      CheckedSession: ($, { session }) => $.evolve({ session }),
+      CheckedSession: ($, { session, notice }) => {
+        const next = $.evolve({ session, notice });
+
+        return session === "needs-token" ? next.run(loadSignIn) : next;
+      },
+      LoadedSignIn: ($, { config }) => $.evolve({ signIn: config }),
+      ClickedPasskey: ($) =>
+        $.evolve({ notice: null }).run(
+          PasskeySignIn.make().pipe(
+            Command.map((error) => AppMessage.SignInFinished({ error, sent: false })),
+          ),
+        ),
+      ChangedEmail: ($, { value }) => $.evolve({ email: value }),
+      SubmittedEmail: ($) =>
+        $.model.email.trim() === ""
+          ? $.model
+          : $.evolve({ notice: null }).run(
+              MagicLink.make({ email: $.model.email }).pipe(
+                Command.map((error) => AppMessage.SignInFinished({ error, sent: true })),
+              ),
+            ),
+      ClickedProvider: ($, { provider }) =>
+        $.evolve({ notice: null }).run(
+          ProviderSignIn.make({ provider }).pipe(
+            Command.map((error) =>
+              error === null
+                ? AppMessage.LeftForProvider()
+                : AppMessage.SignInFinished({ error, sent: false }),
+            ),
+          ),
+        ),
+      SignInFinished: ($, { error, sent }) => {
+        if (error !== null) return $.evolve({ notice: error });
+
+        // A magic link waits for the email; a passkey signed this device in.
+        return sent
+          ? $.evolve({
+              notice: `If ${$.model.email.trim()} belongs to someone here, a sign-in link is on its way. It works for 15 minutes.`,
+            })
+          : $.evolve({ session: "ready", notice: null });
+      },
+      ToggledTokenForm: ($) => $.evolve({ tokenForm: (value) => !value }),
+      // The browser is on its way to the provider; nothing changes here.
+      LeftForProvider: ($) => $.model,
       ToggledDrawer: ($) => $.evolve({ drawer: (open) => !open }),
       ClosedDrawer: ($) => $.evolve({ drawer: false }),
       ChangedToken: ($, { value }) => $.evolve({ token: value, tokenError: null }),
@@ -202,27 +279,23 @@ export const App = Html.component({
           ),
         );
 
-      if (model.session === "needs-token" || model.session === "unclaimed") {
-        const claiming = model.session === "unclaimed";
-
+      if (model.session === "unclaimed") {
         return h.div.class("gate").children(
           h.form
             .class("gate-card form")
             .on("submit", AppMessage.SubmittedToken(), { preventDefault: true })
             .children(
-              h.h1.children(claiming ? "Claim this deployment" : "Sign in to Farstep"),
+              h.h1.children("Claim this deployment"),
               h.p
                 .class("muted")
                 .children(
-                  claiming
-                    ? "This deployment is new. Paste the claim code from your deploy (bun run setup prints it). This device becomes the owner."
-                    : "This deployment has an owner. Paste the owner token from Settings on a device that is signed in.",
+                  "This deployment is new. Paste the claim code from your deploy (bun run setup prints it). You become its first admin.",
                 ),
               h.input
                 .attr("type", "password")
                 .attr("autocomplete", "off")
-                .attr("placeholder", claiming ? "Claim code" : "Owner token")
-                .attr("aria-label", claiming ? "Claim code" : "Owner token")
+                .attr("placeholder", "Claim code")
+                .attr("aria-label", "Claim code")
                 .value(model.token)
                 .on("input", ({ value }) => AppMessage.ChangedToken({ value })),
               model.tokenError === null
@@ -232,8 +305,97 @@ export const App = Html.component({
                 .class("button button-primary")
                 .attr("type", "submit")
                 .disabled(h.isRunning(UseToken))
-                .children(claiming ? "Claim" : "Sign in"),
+                .children("Claim"),
             ),
+        );
+      }
+
+      if (model.session === "needs-token") {
+        const offered = model.signIn;
+
+        const busy =
+          h.isRunning(PasskeySignIn) || h.isRunning(MagicLink) || h.isRunning(ProviderSignIn);
+
+        return h.div.class("gate").children(
+          h.div.class("gate-card form signin-card").children(
+            h.h1.children("Sign in to Farstep"),
+            h.p.class("muted").children("Use the passkey or email address your invite set up."),
+            model.notice === null
+              ? null
+              : h.p.class("signin-notice").attr("role", "status").children(model.notice),
+            offered === null || offered.passkey
+              ? h.button
+                  .class("button button-primary signin-wide")
+                  .attr("type", "button")
+                  .disabled(busy)
+                  .on("click", AppMessage.ClickedPasskey())
+                  .children(icon(h, "key", 16), "Sign in with a passkey")
+              : null,
+            offered === null
+              ? null
+              : offered.providers.map((provider) =>
+                  h.button
+                    .key(provider)
+                    .class("button signin-wide")
+                    .attr("type", "button")
+                    .disabled(busy)
+                    .on("click", AppMessage.ClickedProvider({ provider }))
+                    .children(`Continue with ${providerLabel[provider]}`),
+                ),
+            offered !== null && offered.magicLink
+              ? h.form
+                  .class("signin-email")
+                  .on("submit", AppMessage.SubmittedEmail(), { preventDefault: true })
+                  .children(
+                    h.div.class("signin-or").children(h.span.children("or")),
+                    h.input
+                      .attr("type", "email")
+                      .attr("autocomplete", "email")
+                      .attr("placeholder", "you@example.com")
+                      .attr("aria-label", "Email address")
+                      .value(model.email)
+                      .on("input", ({ value }) => AppMessage.ChangedEmail({ value })),
+                    h.button
+                      .class("button signin-wide")
+                      .attr("type", "submit")
+                      .disabled(busy || model.email.trim() === "")
+                      .children("Email me a sign-in link"),
+                  )
+              : null,
+            h.button
+              .class("link-button signin-token-toggle")
+              .attr("type", "button")
+              .attr("aria-expanded", model.tokenForm ? "true" : "false")
+              .on("click", AppMessage.ToggledTokenForm())
+              .children("Use a device token instead"),
+            model.tokenForm
+              ? h.form
+                  .class("form")
+                  .on("submit", AppMessage.SubmittedToken(), { preventDefault: true })
+                  .children(
+                    h.p
+                      .class("muted")
+                      .children(
+                        "Make one under Settings > Profile and sign-in > Devices, on a device that is signed in.",
+                      ),
+                    h.input
+                      .attr("type", "password")
+                      .attr("autocomplete", "off")
+                      .attr("placeholder", "Device token")
+                      .attr("aria-label", "Device token")
+                      .value(model.token)
+                      .on("input", ({ value }) => AppMessage.ChangedToken({ value })),
+                    model.tokenError === null
+                      ? null
+                      : h.p.class("bad").attr("role", "alert").children(model.tokenError),
+                    h.button
+                      .class("button")
+                      .attr("type", "submit")
+                      .disabled(h.isRunning(UseToken))
+                      .children("Sign in"),
+                  )
+              : null,
+          ),
         );
       }
 
@@ -247,6 +409,8 @@ export const App = Html.component({
         NewProject: () => NewProjectPage(h, { key: "new" }),
         Settings: () => CredentialsPage(h, { key: "credentials" }),
         Device: () => DevicePage(h, { key: "device" }),
+        Account: () => AccountPage(h, { key: "account" }),
+        People: () => PeoplePage(h, { key: "people" }),
         Memory: () => MemoryPage(h, { key: "memory" }),
         Controls: () => ControlsPage(h, { key: "controls" }),
         ProjectControls: ({ params }) =>
@@ -391,7 +555,11 @@ export const App = Html.component({
   })
   .pipe(
     Component.provide([
-      CheckSession.layer,
+      StartSession.layer,
+      LoadSignIn.layer,
+      PasskeySignIn.layer,
+      MagicLink.layer,
+      ProviderSignIn.layer,
       UseToken.layer,
       NotificationFeed.layer,
       Shortcuts.layer,

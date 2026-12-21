@@ -131,4 +131,41 @@ describe("Auth", () => {
     // The session is spent.
     expect(await Auth.exchange(sql, auth, new Headers({ cookie }), "Browser")).toBeNull();
   });
+
+  it("lets a signed-in device add a passkey, and no one else", async () => {
+    const sql = memorySql();
+
+    Auth.migrate(sql);
+
+    const added = Auth.addMember(sql, { name: "Casey", email: "casey@example.com", role: "admin" });
+
+    if (!added.ok) throw new Error(added.reason);
+
+    const token = await Auth.mintDevice(sql, added.userId, "Browser");
+
+    const auth = Auth.makeAuth(sql, {
+      secret: "s".repeat(64),
+      site,
+      providers: [],
+      email: false,
+      outbox: [],
+    });
+
+    const options = (authorization: string) =>
+      auth.handler(
+        new Request(`${site.origin}/api/auth/passkey/generate-register-options`, {
+          headers: { authorization, origin: site.origin },
+        }),
+      );
+
+    const mine = await options(`Bearer ${token}`);
+    const body = await mine.text();
+
+    expect(mine.status).toBe(200);
+    expect(body).toContain("challenge");
+    expect(body).toContain("farstep.test");
+
+    expect((await options("Bearer " + "0".repeat(64))).status).toBeGreaterThanOrEqual(400);
+    expect((await options("")).status).toBeGreaterThanOrEqual(400);
+  });
 });

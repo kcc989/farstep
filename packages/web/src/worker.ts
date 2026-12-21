@@ -14,6 +14,9 @@ interface WebEnv {
 
 const API_PREFIX = "/api";
 
+/** Same as WEB_ORIGIN_HEADER in the contract; kept here so this Worker imports nothing. */
+export const WEB_ORIGIN_HEADER = "x-farstep-origin";
+
 /**
  * The public feed of signed, notarized Mac builds (the upstream MacReleases
  * bucket, `latest.json` names the zip). Every deployment uses the same app, so
@@ -51,6 +54,8 @@ export const toApiRequest = (request: Request, apiUrl: string) => {
 
   // The Api builds callback URLs (MCP sign-in) from this; they must name the Api's own host.
   forwarded.headers.set("x-forwarded-host", target.host);
+  // Sign-in (passkeys, OAuth, magic links) runs on the address the browser opened.
+  forwarded.headers.set(WEB_ORIGIN_HEADER, url.origin);
 
   return forwarded;
 };

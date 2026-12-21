@@ -72,14 +72,14 @@ with 403 and `x-farstep-denied`.
 
 ## Cloudflare Access
 
-An outer gate in front of the owner token, on for prod since 2026-12-20. With
+An outer gate in front of the app's own sign-in (see [people.md](people.md)), on for prod since 2026-12-20. With
 `FARSTEP_ACCESS=on` (CI's default for the prod deploy; the repo variable
 `FARSTEP_ACCESS=off` turns it off), Alchemy creates two Access applications:
 
 - **`<name>`** (the deployment name, FARSTEP_NAME): Worker-level destinations for the Api and web Workers, so every
   URL they answer on (workers.dev and preview URLs) needs a sign-in. Policies:
-  members of the Cloudflare account, plus `FARSTEP_ACCESS_EMAIL` when set
-  (allow); any service token of the account (non_identity). CORS preflights
+  members of the Cloudflare account, plus the comma-separated emails in
+  `FARSTEP_ACCESS_EMAIL` (allow); any service token of the account (non_identity). CORS preflights
   pass through.
 - **`<name>` public callbacks**: hostname rules (they win over Worker rules)
   that bypass Access for `/mcp/callback`, `/mcp/events/*` and the MCP Apps
@@ -95,8 +95,21 @@ app's state, and the app sends the JWT as `cf-access-token` until it expires.
 The desktop and mobile apps (Settings > This device > Cloudflare Access), the Mac app
 (`accessClientId` / `accessClientSecret` in its config, or the env vars) and
 the CLI (`FARSTEP_ACCESS_CLIENT_ID` / `FARSTEP_ACCESS_CLIENT_SECRET`) send a
-service token instead. Shared thread links are for the owner only while Access
+service token instead. Shared thread links are for people who pass Access while it
 is on.
+
+## People
+
+Each person's requests act only in their own space. The Api resolves the
+device token to a person (the `Users` Durable Object), then puts that person's
+space in the request's context. Every RPC handler runs behind one guard that
+checks the project, thread and credential ids in the payload against the
+caller's space and answers "not found" otherwise; admin-only calls (people,
+sign-in methods, GitHub and Linear setup) also need the admin role. Owner
+objects are reached only through a stub that reads the space from that
+context, and with no space it fails rather than fall back to the first one.
+Internal calls (egress, MCP gateway, project files, upcalls) act in the space
+of the project they come from.
 
 Turning it on: Zero Trust enabled on the account, the deploy token given
 **Access: Apps and Policies Edit**, a service token made in Zero Trust for the

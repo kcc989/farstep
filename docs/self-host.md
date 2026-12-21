@@ -99,8 +99,8 @@ and asks nothing.
 
 ## First run: claim it
 
-Open the claim link on the device you want as the owner. It claims the
-deployment, keeps an owner token on that device and opens the app. Without
+Open the claim link on the device you want as the first admin. It claims the
+deployment, signs that device in and opens the app. Without
 the link the app asks for the claim code. Nobody without the code can claim
 it, so it does not matter who finds the workers.dev URL first.
 
@@ -108,9 +108,12 @@ Then:
 
 1. Settings > Credentials: sign in to at least one model provider (Claude,
    ChatGPT, Gemini or an API key).
-2. Settings > This device: the owner token. Paste it on your other devices.
-3. Settings > Integrations: connect GitHub and Linear (see below).
-4. Create a project.
+2. Settings > Profile and sign-in: add your email and a passkey, so you can
+   sign in on your other devices.
+3. Settings > People: invite others. Each gets their own space. See
+   [people.md](people.md).
+4. Settings > Integrations: connect GitHub and Linear (see below).
+5. Create a project.
 
 ## GitHub and Linear
 
@@ -170,11 +173,17 @@ old one's data.
 Puts a Cloudflare sign-in in front of both Workers, so only you reach the app
 at all. Turn on Zero Trust (free) on the account, add Access: Apps and Policies
 Edit to the token, then deploy with `FARSTEP_ACCESS=on` (answer yes in
-`setup`, or set the repo variable). Account members can sign in, plus one
-email in `FARSTEP_ACCESS_EMAIL`. The desktop, mobile and Mac apps and the CLI
+`setup`, or set the repo variable). Account members can sign in, plus the
+emails in `FARSTEP_ACCESS_EMAIL` (comma-separated; list everyone you invite). The desktop, mobile and Mac apps and the CLI
 then need a service token (Zero Trust > Access > Service credentials), pasted
 under Settings > This device > Cloudflare Access. See
 [trust-boundaries.md](trust-boundaries.md).
+
+### Email sign-in
+
+Set `FARSTEP_EMAIL_FROM` (such as `Farstep <signin@example.com>`) to send
+magic links and invite emails through Cloudflare Email Service. The domain
+must be set up for sending there. See [people.md](people.md).
 
 ### Agent Memory recall
 

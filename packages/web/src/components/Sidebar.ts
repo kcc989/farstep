@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Component, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { ListPendingMemory, ListProjects, ListThreads } from "../client/Rpc.ts";
+import { GetMe, ListPendingMemory, ListProjects, ListThreads } from "../client/Rpc.ts";
 import { AppRoute, Section } from "../routes.ts";
 import { seenAt } from "./Notifications.ts";
 import { icon, type IconName, stateGlyph } from "../ui/Icons.ts";
@@ -110,6 +110,8 @@ const settingsSections: ReadonlyArray<Section> = [
   "schedules",
   "credentials",
   "device",
+  "account",
+  "people",
   "memory",
   "controls",
   "projectControls",
@@ -134,6 +136,7 @@ export const SidebarNoDeps = Html.component({
   queries: {
     projects: { query: ListProjects, args: () => ({}) },
     pendingMemory: { query: ListPendingMemory, args: () => ({}) },
+    me: { query: GetMe, args: () => ({}) },
     threads: {
       query: ListThreads,
       args: ({ props }) =>
@@ -256,12 +259,17 @@ export const SidebarNoDeps = Html.component({
         : null,
     );
 
-    const account = h.div
+    const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
+    const admin = me?.role === "admin";
+    const myName = me?.name ?? "";
+
+    const account = h.a
       .class("side-account")
+      .attr("href", AppRoute.Account.href())
       .children(
-        h.span.class("avatar").children("O"),
-        h.span.class("side-account-name").children("Owner"),
-        h.span.class("side-account-meta").children("Personal"),
+        h.span.class("avatar").children((myName.trim()[0] ?? "·").toUpperCase()),
+        h.span.class("side-account-name").children(myName),
+        h.span.class("side-account-meta").children(admin ? "Admin" : "Member"),
       );
 
     if (inSettings) {
@@ -328,6 +336,7 @@ export const SidebarNoDeps = Html.component({
                   ),
                 ]),
             group(h, "Account", [
+              settingsRow(h, AppRoute.Account.href(), "Profile and sign-in", section === "account"),
               settingsRow(h, AppRoute.Settings.href(), "Credentials", section === "credentials"),
               settingsRow(h, AppRoute.Models.href(), "Models", section === "models"),
               settingsRow(h, AppRoute.Preferences.href(), "Preferences", section === "preferences"),
@@ -356,6 +365,11 @@ export const SidebarNoDeps = Html.component({
               settingsRow(h, AppRoute.Usage.href(), "Usage", section === "usage"),
               settingsRow(h, AppRoute.Device.href(), "This device", section === "device"),
             ]),
+            admin
+              ? group(h, "Deployment", [
+                  settingsRow(h, AppRoute.People.href(), "People", section === "people"),
+                ])
+              : null,
           ),
         account,
       );
@@ -515,5 +529,5 @@ export const SidebarNoDeps = Html.component({
 });
 
 export const Sidebar = SidebarNoDeps.pipe(
-  Component.provide([ListProjects.layer, ListThreads.layer, ListPendingMemory.layer]),
+  Component.provide([ListProjects.layer, ListThreads.layer, ListPendingMemory.layer, GetMe.layer]),
 );
