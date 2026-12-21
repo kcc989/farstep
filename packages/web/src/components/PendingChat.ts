@@ -31,11 +31,16 @@ export const pendingBlock = <M>(h: Html.H<M>, pending: PendingMessage) =>
         ),
     );
 
-export const workingLine = <M>(h: Html.H<M>) =>
+/**
+ * What the agent does now. The line keeps its place while it has nothing to say, so the text
+ * above it does not move when it comes and goes.
+ */
+export const activityLine = <M>(h: Html.H<M>, text: string | null) =>
   h.div
+    .key("activity")
     .class("block")
     .attr("aria-live", "polite")
-    .children(h.div.class("working-line").children(spinner(h, 13), "Working"));
+    .children(h.div.class("working-line").children(text === null ? null : spinner(h, 13), text));
 
 /**
  * A new chat's page before its thread can be shown: the header, the message,
@@ -75,7 +80,7 @@ export const pendingThread = <M>(
               .children(
                 pendingBlock(h, pending),
                 failure === null
-                  ? workingLine(h)
+                  ? activityLine(h, "Thinking")
                   : h.div
                       .class("block")
                       .children(

@@ -13,7 +13,8 @@ describe("steps summary", () => {
   });
 
   it("says what runs now", () => {
-    expect(stepsLive(["WebSearch", "web_fetch"])).toBe("Reading a page");
+    expect(stepsLive(["WebSearch", "web_fetch"], true)).toBe("Reading a page");
+    expect(stepsLive(["WebSearch", "web_fetch"], false)).toBe("Thinking");
   });
 
   it("folds a run of commands into one row and keeps each search", () => {

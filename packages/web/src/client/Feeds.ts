@@ -6,23 +6,30 @@ import {
   ThreadEvent,
   ThreadSummary,
 } from "@farstep/contract/Thread";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
+import * as Reveal from "./Reveal.ts";
 
 /** A thread as the client shows it: the summary and the transcript so far. */
 export const ThreadView = Schema.Struct({
   summary: Schema.NullOr(ThreadSummary),
   entries: Schema.Array(Entry),
+  /** The answer being written: its entry, and whether its text has stopped for a while. */
+  live: Schema.NullOr(Schema.Struct({ entryId: Schema.String, quiet: Schema.Boolean })),
 });
 
 export type ThreadView = typeof ThreadView.Type;
 
-const empty: ThreadView = { summary: null, entries: [] };
+const empty: ThreadView = { summary: null, entries: [], live: null };
 
 /** The answer that is being written now, kept apart from the stored entries. */
 interface LiveDraft {
@@ -31,7 +38,7 @@ interface LiveDraft {
   readonly text: string;
 }
 
-/** A view plus the partial answer. Only `shownView` of it goes to the page. */
+/** A view plus the partial answer. */
 export interface LiveView {
   readonly view: ThreadView;
   readonly draft: LiveDraft | null;
@@ -72,17 +79,199 @@ export const applyLive = (live: LiveView, event: ThreadEvent): LiveView => {
   });
 };
 
-/** What the page shows: the stored entries, then the partial answer as one more entry. */
-export const shownView = ({ view, draft }: LiveView): ThreadView =>
+/** All that has arrived: the stored entries, then the partial answer as one more entry. */
+const arrivedEntries = ({ view, draft }: LiveView): ReadonlyArray<Entry> =>
   draft === null || draft.text === ""
-    ? view
+    ? view.entries
+    : [
+        ...view.entries,
+        Entry.cases.Assistant.make({ id: draft.entryId, at: draft.at, text: draft.text }),
+      ];
+
+/** What has arrived, and how much of the answer in progress is out on the page. */
+export interface Paced {
+  readonly live: LiveView;
+  readonly answer: {
+    readonly entryId: string;
+    readonly pace: Reveal.Pace;
+    /** No new text for `QUIET_AFTER`: the model does something else now. */
+    readonly quiet: boolean;
+  } | null;
+}
+
+export const emptyPaced: Paced = { live: emptyLive, answer: null };
+
+/** An answer that is longer than this when the page first sees it was not written just now. */
+const JOINED_LATE = 400;
+
+/** The answer's entry as far as it has arrived, and its place. Null when it is not there. */
+const answerOf = (paced: Paced) => {
+  const { answer, live } = paced;
+
+  if (answer === null) return null;
+
+  const entries = arrivedEntries(live);
+  const index = entries.findIndex((entry) => entry.id === answer.entryId);
+  const entry = entries[index];
+
+  return entry === undefined || !Entry.guards.Assistant(entry)
+    ? null
+    : { answer, entries, index, entry, ended: live.draft?.entryId !== answer.entryId };
+};
+
+/** Whether text has arrived that is not out yet. */
+export const isBehind = (paced: Paced) => {
+  const found = answerOf(paced);
+
+  return found !== null && found.answer.pace.shown < found.entry.text.length;
+};
+
+/** Fold one event in. New text waits its turn; an answer that was under way before shows at once. */
+export const arrive = (paced: Paced, event: ThreadEvent): Paced => {
+  const live = applyLive(paced.live, event);
+  const draft = live.draft;
+  const next: Paced = { live, answer: paced.answer };
+
+  if (draft === null) return answerOf(next) === null ? { live, answer: null } : next;
+
+  if (draft === paced.live.draft) return next;
+
+  return {
+    live,
+    answer:
+      paced.answer?.entryId === draft.entryId
+        ? { ...paced.answer, quiet: false }
+        : {
+            entryId: draft.entryId,
+            pace:
+              draft.text.length > JOINED_LATE
+                ? { shown: draft.text.length, speed: 0 }
+                : Reveal.START,
+            quiet: false,
+          },
+  };
+};
+
+/** Let the text go on for `elapsedMs`. */
+export const advance = (paced: Paced, elapsedMs: number): Paced => {
+  const found = answerOf(paced);
+
+  return found === null
+    ? paced
     : {
-        ...view,
-        entries: [
-          ...view.entries,
-          Entry.cases.Assistant.make({ id: draft.entryId, at: draft.at, text: draft.text }),
-        ],
+        ...paced,
+        answer: {
+          ...found.answer,
+          pace: Reveal.advance(found.answer.pace, found.entry.text.length, found.ended, elapsedMs),
+        },
       };
+};
+
+/** No text came for a while: a finished answer is history now, an unfinished one is quiet. */
+export const settle = (paced: Paced): Paced => {
+  const found = answerOf(paced);
+
+  return {
+    ...paced,
+    answer: found === null || found.ended ? null : { ...found.answer, quiet: true },
+  };
+};
+
+/** What the page shows. Entries after an answer wait until all of its text is out. */
+export const shownView = (paced: Paced): ThreadView => {
+  const found = answerOf(paced);
+
+  if (found === null)
+    return { ...paced.live.view, entries: arrivedEntries(paced.live), live: null };
+
+  const { answer, entries, index, entry, ended } = found;
+  const cut = Reveal.cutAt(entry.text, answer.pace.shown, ended || answer.quiet);
+  const complete = cut === entry.text.length;
+
+  return {
+    ...paced.live.view,
+    entries: [
+      ...entries.slice(0, index),
+      ...(cut === 0 ? [] : [complete ? entry : { ...entry, text: entry.text.slice(0, cut) }]),
+      ...(isBehind(paced) ? [] : entries.slice(index + 1)),
+    ],
+    // Once something follows the answer, that is what happens now.
+    live:
+      !isBehind(paced) && index < entries.length - 1
+        ? null
+        : { entryId: answer.entryId, quiet: answer.quiet },
+  };
+};
+
+const sameView = (one: ThreadView, other: ThreadView) =>
+  one.summary === other.summary &&
+  one.live?.entryId === other.live?.entryId &&
+  one.live?.quiet === other.live?.quiet &&
+  one.entries.length === other.entries.length &&
+  one.entries.every((entry, index) => {
+    const twin = other.entries[index];
+
+    return (
+      entry === twin ||
+      (twin !== undefined &&
+        entry.id === twin.id &&
+        Entry.guards.Assistant(entry) &&
+        Entry.guards.Assistant(twin) &&
+        entry.text === twin.text)
+    );
+  });
+
+/** How long the text may stop before the page says what else goes on. */
+const QUIET_AFTER = "1200 millis";
+
+/** The next screen frame. A hidden tab has none, so a timer stands in. */
+const nextFrame = Effect.raceFirst(
+  Effect.callback<void>((resume) => {
+    if (!("requestAnimationFrame" in globalThis)) return;
+
+    const frame = requestAnimationFrame(() => resume(Effect.void));
+
+    return Effect.sync(() => cancelAnimationFrame(frame));
+  }),
+  Effect.sleep("requestAnimationFrame" in globalThis ? "100 millis" : "16 millis"),
+);
+
+/** Thread events as views, with the answer in progress let out at an even pace. */
+export const pacedViews = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const queue = yield* Stream.toQueue(events, { capacity: "unbounded" });
+
+      const step = (from: { readonly paced: Paced; readonly shown: ThreadView | null }) =>
+        Effect.gen(function* () {
+          let paced = from.paced;
+
+          while (true) {
+            if (isBehind(paced)) {
+              const before = yield* Clock.currentTimeMillis;
+
+              yield* nextFrame;
+              paced = (yield* Queue.clear(queue)).reduce(arrive, paced);
+              paced = advance(paced, (yield* Clock.currentTimeMillis) - before);
+            } else if (paced.answer !== null && !paced.answer.quiet) {
+              const came = yield* Queue.takeAll(queue).pipe(Effect.timeoutOption(QUIET_AFTER));
+
+              paced = Option.match(came, {
+                onNone: () => settle(paced),
+                onSome: (batch) => batch.reduce(arrive, paced),
+              });
+            } else paced = (yield* Queue.takeAll(queue)).reduce(arrive, paced);
+
+            const shown = shownView(paced);
+
+            if (from.shown === null || !sameView(from.shown, shown))
+              return [shown, { paced, shown }] as const;
+          }
+        }).pipe(Effect.catchIf(Cause.isDone, () => Effect.succeed(undefined)));
+
+      return Stream.unfold({ paced: emptyPaced, shown: null }, step);
+    }),
+  );
 
 /**
  * Fold one live event into the view. Replays after a reconnect are deduplicated by entry id;
@@ -123,14 +312,7 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
             Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")]),
           ),
           Stream.orDie,
-          Stream.mapAccum(
-            () => emptyLive,
-            (live, event) => {
-              const next = applyLive(live, event);
-
-              return [next, [shownView(next)]] as const;
-            },
-          ),
+          pacedViews,
         );
     }),
   );
