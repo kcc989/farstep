@@ -77,6 +77,16 @@ export const Project = Schema.Struct({
 
 export type Project = typeof Project.Type;
 
+/**
+ * A chat's first title: its first line, cut to fit the sidebar. A small model
+ * writes a better one after the first message; this stays when none can.
+ */
+export const fallbackChatTitle = (text: string) => {
+  const line = text.trim().split("\n")[0]?.trim() ?? "";
+
+  return line.length > 48 ? `${line.slice(0, 45)}...` : line || "New chat";
+};
+
 /** One project memory file. `MEMORY.md` is the index. */
 export const MemoryFile = Schema.Struct({
   path: Schema.String,

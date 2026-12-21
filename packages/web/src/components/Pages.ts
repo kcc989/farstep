@@ -13,6 +13,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { SendWithFiles, StagedFile, StageFiles, UnstageFile } from "../client/Attachments.ts";
+import { AwaitChatTitle } from "../client/ChatTitle.ts";
 import {
   CreateProject,
   GetModelSettings,
@@ -259,6 +260,7 @@ const ChatMessage = UiSchema.TaggedEnum({
   Sent: {},
   Failed: { reason: Schema.String },
   ClickedRetry: {},
+  TitleChecked: {},
 });
 
 /**
@@ -320,7 +322,13 @@ export const ChatPage = Html.component({
           : $.evolve({ modelSet: true }).run(
               sendFirst($.props.projectId, ThreadId.make($.model.threadId), $.model.pending),
             ),
-      Sent: ($) => $.evolve({ sent: true }),
+      Sent: ($) =>
+        $.model.pending === null || $.model.pending.text.trim() === ""
+          ? $.evolve({ sent: true })
+          : $.evolve({ sent: true }).run(
+              awaitTitle($.props.projectId, chatTitle($.model.pending.text)),
+            ),
+      TitleChecked: ($) => $.model,
       Failed: ($, { reason }) => $.evolve({ error: reason }),
       ClickedRetry: ($) => {
         const { pending, threadId, choice, modelSet } = $.model;
@@ -358,7 +366,20 @@ export const ChatPage = Html.component({
       });
     },
   })
-  .pipe(Component.provide([CreateProject.layer, UpdateProject.layer, SendWithFiles.layer]));
+  .pipe(
+    Component.provide([
+      CreateProject.layer,
+      UpdateProject.layer,
+      SendWithFiles.layer,
+      AwaitChatTitle.layer,
+    ]),
+  );
+
+/** The server writes a better title after the first message: show it once it lands. */
+const awaitTitle = (projectId: string, name: string) =>
+  AwaitChatTitle.make({ projectId: ProjectId.make(projectId), name }).pipe(
+    Command.map(() => ChatMessage.TitleChecked()),
+  );
 
 const createChat = (projectId: string, pending: PendingMessage) =>
   CreateProject.make({

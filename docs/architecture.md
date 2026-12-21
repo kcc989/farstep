@@ -64,6 +64,10 @@ Mode B rules: no change to the binary, no use as a raw model proxy, no subscript
 outside its vendor CLI, no shared or resold usage. The CLI token reaches only the CLI
 process environment.
 
+Chat titles: after a chat's first message, a small model (GPT 6 Luna) on the owner's Codex
+subscription or OpenRouter key writes the title, in the background. Mode B credentials never
+write titles, by the rules above; with no Mode A credential the chat keeps its first line.
+
 Subscription sign-in has two paths, both through the provider's own unmodified CLI. In the
 cloud, the server signs in: `claude setup-token` and `agy login` run in a workspace and the
 owner pastes the code the provider's page shows; ChatGPT uses its device code. On the owner's
