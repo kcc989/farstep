@@ -127,6 +127,10 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
   format. `web_fetch` sends a GET through the `Egress` loopback, one hop at a time.
 - Fetches in every mode follow the environment's network level and allowed hosts. Search runs at
   the provider and is not an egress request.
+- Under the Limited level a chat can still read the pages it found: the thread keeps the hosts
+  that the owner's messages, search results and read pages name, and `Egress` allows GET and
+  HEAD to those hosts for that thread. Other methods, and hosts nobody named, stay refused.
+  The None level refuses them too.
 
 ## Project context
 

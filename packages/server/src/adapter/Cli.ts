@@ -3,6 +3,7 @@ import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand, type WorkerReport } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { EffectiveControls } from "@farstep/contract/Controls";
@@ -30,16 +31,69 @@ export interface CliHost {
     script: string,
     env?: Readonly<Record<string, string>>,
   ) => Effect.Effect<{ exitCode: number; output: string }, AdapterError, RuntimeContext>;
-  /** Stream lines of a command's stdout. */
-  readonly lines: (
-    cmd: ReadonlyArray<string>,
-  ) => Stream.Stream<string, AdapterError, RuntimeContext>;
   /** Persisted tail position: the next log line to read for a turn. */
   readonly offset: (turnId: string) => Effect.Effect<number, never, RuntimeContext>;
   readonly saveOffset: (turnId: string, line: number) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+const EXIT_MARK = '\n{"type":"farstep_exit"';
+
+/**
+ * One `read-turn` answer: the log's complete new lines, and the exit line once the turn
+ * is over. A line the CLI is still writing has no newline yet and waits for the next read.
+ */
+export const parseTurnRead = (text: string) => {
+  const mark = text.lastIndexOf(EXIT_MARK);
+  const body = mark === -1 ? text : text.slice(0, mark);
+  const pieces = body.split("\n");
+  const open = pieces.pop() ?? "";
+
+  return mark === -1
+    ? { lines: pieces, exit: null }
+    : {
+        // The turn is over: a last line without a newline is all there will be.
+        lines: open === "" ? pieces : [...pieces, open],
+        exit: (text.slice(mark + 1).split("\n")[0] ?? "").trim(),
+      };
+};
+
+const READ_EVERY = "700 millis";
+
+/**
+ * A turn's log lines from line `from`, as they are written. The log is read with short
+ * commands, which do not depend on how the container delivers a long command's output.
+ * The exit line comes last and is not a log line.
+ */
+export const turnLines = (
+  sh: (script: string) => Effect.Effect<{ output: string }, AdapterError, RuntimeContext>,
+  turnId: string,
+  from: number,
+): Stream.Stream<{ text: string; log: boolean }, AdapterError, RuntimeContext> => {
+  let next = from;
+
+  return Stream.fromEffectSchedule(
+    Effect.suspend(() => sh(`/opt/farstep/bin/read-turn ${quote(turnId)} ${next}`)).pipe(
+      Effect.map((out) => {
+        const read = parseTurnRead(out.output);
+
+        next += read.lines.length;
+
+        return read;
+      }),
+    ),
+    Schedule.spaced(READ_EVERY),
+  ).pipe(
+    Stream.takeUntil((read) => read.exit !== null),
+    Stream.flatMap((read) =>
+      Stream.fromIterable([
+        ...read.lines.map((text) => ({ text, log: true })),
+        ...(read.exit === null ? [] : [{ text: read.exit, log: false }]),
+      ]),
+    ),
+  );
+};
 
 // Claude Code `--output-format stream-json` and Gemini-lineage `stream-json` events.
 const Block = Schema.Struct({
@@ -431,13 +485,15 @@ const cliAdapter =
             const from = yield* host.offset(turnId);
             let line = from;
 
-            return host.lines(["/opt/farstep/bin/tail-turn", turnId, String(from)]).pipe(
-              Stream.tap(() => {
+            return turnLines(host.sh, turnId, from).pipe(
+              Stream.tap((raw) => {
+                if (!raw.log) return Effect.void;
+
                 line += 1;
 
                 return host.saveOffset(turnId, line);
               }),
-              Stream.flatMap((raw) => Stream.fromIterable(eventsOfLine(raw))),
+              Stream.flatMap((raw) => Stream.fromIterable(eventsOfLine(raw.text))),
               Stream.tap((event) =>
                 Effect.sync(() => {
                   if (AgentEvent.guards.Session(event)) sessionId = event.sessionId;

@@ -118,21 +118,5 @@ export const run = (box: ContainerClient, cmd: ReadonlyArray<string>, options: R
 export const sh = (box: ContainerClient, script: string, env?: Readonly<Record<string, string>>) =>
   run(box, ["sh", "-lc", script], env === undefined ? {} : { env });
 
-/** Stream a command's stdout as lines. */
-export const lines = (box: ContainerClient, cmd: ReadonlyArray<string>) =>
-  Stream.unwrap(
-    Effect.gen(function* () {
-      const process = yield* box.exec([...cmd], {
-        env: { ...EXEC_ENV },
-        stdout: "pipe",
-        stderr: "ignore",
-      });
-
-      return process.stdout === undefined
-        ? Stream.empty
-        : process.stdout.pipe(Stream.decodeText, Stream.splitLines);
-    }),
-  );
-
 /** Single-quote a value for `sh`. */
 export const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;

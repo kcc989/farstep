@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { groupSteps, stepsLive, stepsSummary } from "./Steps.ts";
+
+describe("steps summary", () => {
+  it("names each kind of step once, in order", () => {
+    expect(stepsSummary(["WebSearch", "WebSearch", "WebFetch"])).toBe(
+      "Searched the web, read a page",
+    );
+    expect(stepsSummary(["Bash", "Edit", "Bash", "mcp__linear__list_issues"])).toBe(
+      "Ran 2 commands, edited a file, used a tool",
+    );
+    expect(stepsSummary([])).toBe("Thought");
+  });
+
+  it("says what runs now", () => {
+    expect(stepsLive(["WebSearch", "web_fetch"])).toBe("Reading a page");
+  });
+
+  it("folds a run of commands into one row and keeps each search", () => {
+    const names = ["Bash", "Bash", "WebSearch", "WebSearch", "Bash"].map((name) => ({ name }));
+
+    expect(groupSteps(names).map((group) => `${group.kind}:${group.steps.length}`)).toEqual([
+      "command:2",
+      "search:1",
+      "search:1",
+      "command:1",
+    ]);
+  });
+});

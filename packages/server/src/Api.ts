@@ -786,9 +786,23 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const linearHost =
           url.hostname === Linear.API_HOST && (yield* owner().linearAuth()) !== null;
 
+        const policy = environment ?? DEFAULT_POLICY;
+
+        // Limited still lets a chat read (never send to) the pages its searches and its owner name.
+        const readsKnownPage =
+          policy.network === "limited" &&
+          (request.method === "GET" || request.method === "HEAD") &&
+          props.threadId !== null &&
+          !hostAllowed(policy, url.hostname, props.extraHosts) &&
+          (yield* threads
+            .getByName(props.threadId)
+            .readsHost(url.hostname)
+            .pipe(Effect.catch(() => Effect.succeed(false))));
+
         if (
           !linearHost &&
-          !hostAllowed(environment ?? DEFAULT_POLICY, url.hostname, props.extraHosts)
+          !readsKnownPage &&
+          !hostAllowed(policy, url.hostname, props.extraHosts)
         ) {
           yield* Effect.logWarning(
             `egress denied: ${url.hostname} (network ${environment?.network ?? "limited"}, extra hosts ${props.extraHosts.join(" ") || "none"})`,

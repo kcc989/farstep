@@ -657,6 +657,34 @@ addThread(
       isError: false,
     }),
     Entry.cases.ToolCall.make({
+      id: "s4r",
+      at: now - 39 * MINUTE,
+      callId: "cr1",
+      name: "Bash",
+      input: '{"command":"git log --oneline -5 -- packages/web/src/export.ts"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "s4s",
+      at: now - 39 * MINUTE,
+      callId: "cr1",
+      output: "a1b2c3d Export as a download link\n9f8e7d6 Add export button",
+      isError: false,
+    }),
+    Entry.cases.ToolCall.make({
+      id: "s4t",
+      at: now - 39 * MINUTE,
+      callId: "cr2",
+      name: "Bash",
+      input: '{"command":"bun test packages/web/src/export.test.ts"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "s4u",
+      at: now - 39 * MINUTE,
+      callId: "cr2",
+      output: "1 pass\n0 fail",
+      isError: false,
+    }),
+    Entry.cases.ToolCall.make({
       id: "s4w",
       at: now - 39 * MINUTE,
       callId: "cw1",
@@ -1140,6 +1168,7 @@ const handlers = Api.toLayer({
       listedStatus: 200,
       unlistedStatus: 403,
       unlistedDeniedByProxy: true,
+      streamLagMs: [0, 1000, 2000, 3000, 4000],
     }),
   ListPullRequestChecks: ({ threadId }) =>
     Effect.map(threadOf(threadId), (thread) =>

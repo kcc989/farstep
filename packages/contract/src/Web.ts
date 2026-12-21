@@ -92,3 +92,15 @@ export const hostOf = (url: string) => {
 
   return (match?.[1] ?? url).replace(/^www\./i, "");
 };
+
+/** The hosts of every web link in a text (a message, search results, a page that was read). */
+export const linkedHosts = (text: string): ReadonlyArray<string> => [
+  ...new Set(sourcesOf(text).map((source) => hostOf(source.url).toLowerCase())),
+];
+
+/**
+ * May an agent read this host although the network level does not list it? Yes when the
+ * owner or a search result named it: `known` holds those hosts, without `www.`.
+ */
+export const isKnownWebHost = (known: ReadonlyArray<string>, host: string) =>
+  known.includes(host.toLowerCase().replace(/^www\./, ""));
