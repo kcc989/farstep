@@ -355,6 +355,19 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         noteLinearEvent: () => kv.put(Schema.Number, "linear:event", Date.now()),
 
+        /** True at most once in `everyMs`: the turn to look for chats that missed a title. */
+        titleSweepDue: (everyMs: number) =>
+          Effect.gen(function* () {
+            const last = yield* kv.get(Schema.Number, "titles:sweep");
+            const now = Date.now();
+
+            if (Option.isSome(last) && now - last.value < everyMs) return false;
+
+            yield* kv.put(Schema.Number, "titles:sweep", now);
+
+            return true;
+          }),
+
         linearEventAt: () =>
           kv.get(Schema.Number, "linear:event").pipe(Effect.map(Option.getOrNull)),
 

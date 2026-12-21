@@ -2682,6 +2682,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         entries: (after: number) => entriesAfter(after),
 
+        /** The text of the first owner message, or null before there is one. */
+        firstUserText: () =>
+          entriesAfter(0, 20).pipe(
+            Effect.map((entries) => entries.find(Entry.guards.User)?.text ?? null),
+          ),
+
         watch: (after: number) =>
           Stream.unwrap(
             Effect.gen(function* () {
