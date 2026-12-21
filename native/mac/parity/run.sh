@@ -36,6 +36,8 @@ SCREENS=(
   "models /settings/models"
   "usage /settings/usage"
   "preferences /settings/preferences"
+  "integrations /settings/integrations"
+  "conversation /c/chat_safari"
 )
 
 node - "$WEB" "$OUT" "${SCREENS[@]}" <<'JS'

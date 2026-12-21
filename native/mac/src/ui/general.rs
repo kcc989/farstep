@@ -3,7 +3,6 @@
 
 use rune::{El, PopupMenu, Tx, col, row, text_input};
 
-use super::memory::summary_of;
 use super::parts::{button, icon, label, list_box, page_head, quiet_button, setting_head, settings_page};
 use crate::app::{State, credential_name, fill_forms, model_name, picker_models, save_project};
 use crate::generated::contract::{CredentialStatus, ModelChoice};
@@ -75,48 +74,15 @@ pub fn view(s: &State, p: &Palette) -> El {
             ),
         );
 
-    let memory_rows = s.data.project_memory.iter().map(|file| {
-        row()
-            .key(file.path.clone())
-            .w_full()
-            .min_h(52.0)
-            .pt(8.0)
-            .pr(12.0)
-            .pb(8.0)
-            .pl(16.0)
-            .gap(12.0)
-            .items_center()
-            .hover_fill(p.sunken.c())
-            .child(icon(&icons::FILE, 16.0, p.ink3.c()))
-            .child(label(&file.path, mono(13.0, 19.5, 400.0), p.ink.c()).grow(1.0).shrink().truncate())
-            .child(
-                label(summary_of(&file.content), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
-                    .max_w(380.0)
-                    .truncate(),
-            )
-    });
-    let memory = col()
-        .w_full()
-        .gap(12.0)
-        .child(
-            row()
-                .w_full()
-                .items_end()
-                .justify_between()
-                .gap(16.0)
-                .child(setting_head(
-                    p,
-                    "Memory",
-                    "Files that threads of this project read and update. MEMORY.md is the index. Facts about you go \
-                     in general memory, under Settings, Memory.",
-                ))
-                .child(button(p, "New file", false, 36.0)),
-        )
-        .child(if s.data.project_memory.is_empty() {
-            label("No memory files yet.", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
-        } else {
-            list_box(p, memory_rows)
-        });
+    let memory = super::memory::browser(
+        s,
+        p,
+        Some((
+            "Memory",
+            "What threads of this project know. They look it up when a task needs it and save what they learn. \
+             Facts about you go in general memory, under Settings, Memory.",
+        )),
+    );
 
     let repos = s.data.project.as_ref().map(|project| project.repositories.as_slice()).unwrap_or(&[]);
     let repo_rows = repos.iter().map(|repo| {

@@ -4,12 +4,14 @@
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::button;
-use super::parts::{composer, elevate, icon, icon_button, label, link, user_message};
+use super::parts::{composer, elevate, icon, icon_button, label, link, spinner, user_message};
 use super::prose::prose;
+use super::steps::{self, Call, Results};
 use crate::app::answer_approval;
 use crate::app::open_share;
 use crate::app::{
     Route, State, ago, delete_thread, entry_id, fork, model_name, provider_name, rename_thread, rewind, star_thread,
+    stop_thread,
 };
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::EntryApprovalDoneDecision;
@@ -24,12 +26,8 @@ use crate::theme::{mono, sans};
 enum Block<'a> {
     User(&'a str, &'a [Attachment]),
     Agent(&'a str),
-    /// Tool calls and thoughts in a row, collapsed into one summary line.
-    Steps {
-        calls: usize,
-        from: f64,
-        to: f64,
-    },
+    /// Tool calls and thoughts in a row, folded into one summary line.
+    Steps(Vec<Call<'a>>),
     Message {
         incoming: bool,
         thread_id: &'a str,
@@ -67,19 +65,14 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]))))
             }
             Entry::Assistant { text, .. } => blocks.push((id, Block::Agent(text))),
-            Entry::Thinking { at, .. } | Entry::ToolCall { at, .. } => {
-                let call = usize::from(matches!(entry, Entry::ToolCall { .. }));
+            Entry::Thinking { .. } | Entry::ToolCall { .. } => {
+                let call = match entry {
+                    Entry::ToolCall { id, call_id, name, input, .. } => Some(Call { id, call_id, name, input }),
+                    _ => None,
+                };
                 match blocks.last_mut() {
-                    Some((_, Block::Steps { calls, to, .. })) => {
-                        *calls += call;
-                        *to = at.0;
-                    }
-                    _ => blocks.push((id, Block::Steps { calls: call, from: at.0, to: at.0 })),
-                }
-            }
-            Entry::ToolResult { at, .. } => {
-                if let Some((_, Block::Steps { to, .. })) = blocks.last_mut() {
-                    *to = at.0;
+                    Some((_, Block::Steps(calls))) => calls.extend(call),
+                    _ => blocks.push((id, Block::Steps(call.into_iter().collect()))),
                 }
             }
             Entry::Message { direction, thread_id, title, text, .. } => blocks.push((
@@ -98,17 +91,30 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
     blocks
 }
 
-/// The web app's `duration`: "42s", "3m 12s", "1h 5m".
-fn duration(ms: f64) -> String {
-    let seconds = (ms / 1000.0).round().max(0.0);
-    if seconds < 60.0 {
-        return format!("{seconds}s");
-    }
-    let minutes = (seconds / 60.0).floor();
-    if minutes < 60.0 {
-        return format!("{minutes}m {}s", seconds % 60.0);
-    }
-    format!("{}h {}m", (minutes / 60.0).floor(), minutes % 60.0)
+/// Each tool call's output and whether it failed, by call id.
+fn results_of(entries: &[Entry]) -> Results<'_> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::ToolResult { call_id, output, is_error, .. } => {
+                Some((call_id.as_str(), (output.as_str(), *is_error)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The hosts whose favicons the transcript shows now.
+pub fn favicon_hosts(s: &State) -> Vec<String> {
+    let results = results_of(&s.data.entries);
+    blocks_of(&s.data.entries)
+        .iter()
+        .filter_map(|(id, block)| match block {
+            Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &results)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
 }
 
 fn state_label(state: ThreadState) -> &'static str {
@@ -131,7 +137,40 @@ pub fn view(s: &State, p: &Palette) -> El {
         .w_full()
         .h_full()
         .child(header(s, p, project, &thread.project_id, thread))
-        .child(row().grow(1.0).min_h(0.0).child(main(s, p)).child(rail(s, p, project, thread)))
+        .child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply to this thread")).child(rail(s, p, project, thread)))
+}
+
+/// `.button-quiet` Stop, in the header while the agent works.
+fn stop_button(p: &Palette) -> El {
+    row()
+        .h(32.0)
+        .px(12.0)
+        .items_center()
+        .radius(tokens::RADIUS_CONTROL)
+        .hover_fill(p.sunken.c())
+        .child(label("Stop", sans(13.0, 16.0, 500.0), p.ink2.c()))
+        .key("stop-thread")
+        .on_press(stop_thread)
+}
+
+/// A standalone chat (`conversation` in `ThreadPage.ts`): its title, Stop while it works, fork
+/// and share, then the transcript at reading width with its steps. It has no rail.
+pub fn conversation(s: &State, p: &Palette) -> El {
+    let name = crate::app::conversation_on_show(s).map(|project| project.name.as_str()).unwrap_or("Chat");
+    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let head = row()
+        .h(56.0)
+        .pl(24.0)
+        .pr(16.0)
+        .gap(10.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .child(label(name, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate())
+        .child(el().grow(1.0))
+        .children(working.then(|| stop_button(p)))
+        .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
+        .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
+    col().w_full().h_full().child(head).child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply")))
 }
 
 /// `.thread-head`: crumb, title, state pill and Resolve.
@@ -186,6 +225,9 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .child(el().w(10.0))
         .child(pill)
         .child(el().grow(1.0));
+    if thread.state == ThreadState::Working {
+        head = head.child(stop_button(p)).child(el().w(10.0));
+    }
     if thread.state != ThreadState::Resolved {
         head = head.child(row().h(32.0).px(12.0).items_center().radius(tokens::RADIUS_CONTROL).child(label(
             "Resolve",
@@ -249,9 +291,14 @@ fn turn_tool(p: &Palette, glyph: &'static rune::Icon, text: &str, shown: bool) -
 }
 
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
-fn main(s: &State, p: &Palette) -> El {
+fn main(s: &State, p: &Palette, placeholder: &str) -> El {
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
-    let transcript = blocks_of(&s.data.entries).into_iter().map(|(id, block)| {
+    let results = results_of(&s.data.entries);
+    let blocks = blocks_of(&s.data.entries);
+    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let last = blocks.len().saturating_sub(1);
+    let ends_in_call = matches!(s.data.entries.last(), Some(Entry::ToolCall { .. }));
+    let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
             Block::User(text, attachments) => {
                 let confirming = s.confirm_rewind.as_deref() == Some(id);
@@ -281,23 +328,7 @@ fn main(s: &State, p: &Palette) -> El {
                     move |s: &mut State| fork(s, Some(id.clone()))
                 }),
             ),
-            Block::Steps { calls, from, to } => {
-                let count = match calls {
-                    0 => "Thinking".to_owned(),
-                    1 => "1 step".to_owned(),
-                    n => format!("{n} steps"),
-                };
-                row()
-                    .h(28.0)
-                    .gap(6.0)
-                    .items_center()
-                    .child(label(
-                        format!("Worked for {} · {count}", duration(to - from)),
-                        sans(13.0, 19.5, 400.0),
-                        p.ink3.c(),
-                    ))
-                    .child(icon(&icons::FORWARD_W24, 12.0, p.ink3.c()))
-            }
+            Block::Steps(calls) => steps::view(s, p, id, &calls, &results, working && index == last),
             Block::Message { incoming, thread_id, title, text } => {
                 let meta = sans(12.5, 18.75, 400.0);
                 let routed = el().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(label(
@@ -376,24 +407,48 @@ fn main(s: &State, p: &Palette) -> El {
         view.key(id.to_owned())
     });
 
-    let scroll = col().key("thread-scroll").w_full().h_full().scroll(ScrollSpec { stick_bottom: true }).child(
-        col()
-            .key(if s.data.entries.is_empty() { "transcript-empty" } else { "transcript" })
-            .w_full()
-            .pt(36.0)
-            .px(40.0)
-            .pb(190.0)
-            .gap(24.0)
-            .children(waiting_banner(s, p))
-            .children(transcript),
-    );
+    // `.transcript`: at most the reading width, centred in a wide sheet.
+    let scroll = col()
+        .key("thread-scroll")
+        .w_full()
+        .h_full()
+        .items_center()
+        .pt(36.0)
+        .px(40.0)
+        .pb(190.0)
+        .scroll(ScrollSpec { stick_bottom: true })
+        .child(
+            col()
+                .key(if s.data.entries.is_empty() { "transcript-empty" } else { "transcript" })
+                .w_full()
+                .max_w(tokens::READING_WIDTH)
+                .gap(24.0)
+                .children(waiting_banner(s, p))
+                .children(transcript)
+                // `.working-line`: the agent runs and its last entry is not a step that says so.
+                .children((working && !ends_in_call).then(|| {
+                    row().key("working-line").gap(8.0).items_center().child(spinner(13.0, p, p.ink3.c())).child(label(
+                        "Working",
+                        sans(13.0, 19.5, 400.0),
+                        p.ink3.c(),
+                    ))
+                })),
+        );
     let dock = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .pt(40.0)
         .px(40.0)
         .pb(20.0)
+        .items_center()
         .linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (0.4, p.sheet.c()), (1.0, p.sheet.c())])
-        .child(composer(s, p, "Reply to this thread", "Enter to send · / for commands · @ for resources", 23.0, true));
+        .child(col().w_full().max_w(tokens::COMPOSER_WIDTH).child(composer(
+            s,
+            p,
+            placeholder,
+            "Enter to send · / for commands · @ for resources",
+            23.0,
+            true,
+        )));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 

@@ -7,6 +7,8 @@ export const AppRoute = Route.union({
   Projects: Route.make("/projects"),
   Chat: Route.make("/c/:projectId", { params: { projectId: Schema.String } }),
   NewProject: Route.make("/new"),
+  /** The welcome flow: model, GitHub and Linear, preferences, first chat. */
+  Welcome: Route.make("/welcome"),
   Settings: Route.make("/settings"),
   Device: Route.make("/settings/device"),
   Memory: Route.make("/settings/memory"),
@@ -96,6 +98,7 @@ export const focusOf = (
       section: "chat" as const,
     }),
     NewProject: () => ({ projectId: null, threadId: null, section: "newProject" as const }),
+    Welcome: () => ({ projectId: null, threadId: null, section: "none" as const }),
     Settings: () => ({ projectId: null, threadId: null, section: "credentials" as const }),
     Device: () => ({ projectId: null, threadId: null, section: "device" as const }),
     Memory: () => ({ projectId: null, threadId: null, section: "memory" as const }),
