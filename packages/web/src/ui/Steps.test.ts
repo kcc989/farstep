@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stepsLive, stepsSummary } from "./Steps.ts";
+import { groupSteps, stepsLive, stepsSummary } from "./Steps.ts";
 
 describe("steps summary", () => {
   it("names each kind of step once, in order", () => {
@@ -14,5 +14,16 @@ describe("steps summary", () => {
 
   it("says what runs now", () => {
     expect(stepsLive(["WebSearch", "web_fetch"])).toBe("Reading a page");
+  });
+
+  it("folds a run of commands into one row and keeps each search", () => {
+    const names = ["Bash", "Bash", "WebSearch", "WebSearch", "Bash"].map((name) => ({ name }));
+
+    expect(groupSteps(names).map((group) => `${group.kind}:${group.steps.length}`)).toEqual([
+      "command:2",
+      "search:1",
+      "search:1",
+      "command:1",
+    ]);
   });
 });

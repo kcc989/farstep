@@ -23,7 +23,7 @@ import {
   transcriptMarkdown,
 } from "@farstep/contract/Export";
 import { hostOf, isFetchTool, isSearchTool, sourcesOf, type Source } from "@farstep/contract/Web";
-import { stepsLive, stepsSummary } from "../ui/Steps.ts";
+import { groupSteps, stepGroupLabel, stepKindOf, stepsLive, stepsSummary } from "../ui/Steps.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -428,8 +428,27 @@ const blockSources = (
     });
 };
 
-const monogram = (h: H, url: string) =>
-  h.span.class("source-mark").children(hostOf(url).slice(0, 1).toUpperCase());
+/** Where a site's icon comes from: Google's favicon service, by host name only. */
+const faviconOf = (host: string) =>
+  `https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host)}`;
+
+/** The site's favicon; its first letter shows when the site has none or it cannot load. */
+const monogram = (h: H, url: string) => {
+  const host = hostOf(url);
+
+  // A broken image with an empty alt draws nothing, so the letter below it shows.
+  return h.span.class("source-mark").children(
+    h.span.class("source-letter").children(host.slice(0, 1).toUpperCase()),
+    h.span.class("source-icon").children(
+      h.img.attrs({
+        src: faviconOf(host),
+        alt: "",
+        loading: "lazy",
+        referrerpolicy: "no-referrer",
+      }),
+    ),
+  );
+};
 
 /** "· [G][M][W] 12 sources" beside the steps label, as Claude shows it. */
 const sourceStrip = (h: H, sources: ReadonlyArray<Source>) =>
@@ -516,6 +535,43 @@ const webStepView = (h: H, call: ToolCall, result: ToolResult | undefined) => {
     );
 };
 
+/**
+ * One step, opening to its input and output. `abstract` rows name only the kind of step
+ * (and the file, for file steps): a command's text is detail for whoever opens the row.
+ */
+const stepRow = (h: H, call: ToolCall, result: ToolResult | undefined, abstract: boolean) => {
+  const kind = stepKindOf(call.name);
+  const failed = result?.isError === true;
+
+  return h.details
+    .key(call.id)
+    .class("step", failed && "step-failed")
+    .children(
+      h.summary
+        .class("step-row")
+        .children(
+          h.span
+            .class("step-verb")
+            .children(abstract ? stepGroupLabel(kind, 1) : verbOf(call.name)),
+          abstract && kind !== "file" && kind !== "edit"
+            ? null
+            : h.span.class("step-target").children(targetOf(call.input)),
+          abstract
+            ? result === undefined || failed
+              ? h.span.class("step-result").children(failed ? "failed" : "running")
+              : null
+            : h.span.class("step-result").children(resultOf(result)),
+          icon(h, "chevronRight", 12, 2.4),
+        ),
+      h.pre.class("code").children(call.input),
+      result === undefined
+        ? null
+        : isDiff(result.output)
+          ? diffView(h, result.output)
+          : h.pre.class("code").children(result.output),
+    );
+};
+
 const stepsView = (
   h: H,
   block: Extract<Block, { kind: "steps" }>,
@@ -537,30 +593,40 @@ const stepsView = (
           icon(h, "chevronRight", 12, 2.4),
         ),
       h.div.class("steps-list").children(
-        block.calls.map((call) => {
-          const result = results.get(call.callId);
+        groupSteps(block.calls).map((group) => {
+          const [first] = group.steps;
 
-          if (isSearchTool(call.name) || isFetchTool(call.name))
-            return webStepView(h, call, result);
+          if (first === undefined) return null;
+
+          if (group.kind === "search" || group.kind === "page")
+            return webStepView(h, first, results.get(first.callId));
+
+          // One step reads as its kind ("Ran a command"); its text shows when it is opened.
+          if (group.steps.length === 1) return stepRow(h, first, results.get(first.callId), true);
+
+          const failed = group.steps.some((call) => results.get(call.callId)?.isError === true);
+          const running = group.steps.some((call) => !results.has(call.callId));
 
           return h.details
-            .key(call.id)
-            .class("step", result?.isError === true && "step-failed")
+            .key(`group-${first.id}`)
+            .class("step", "step-group", failed && "step-failed")
             .children(
               h.summary
                 .class("step-row")
                 .children(
-                  h.span.class("step-verb").children(verbOf(call.name)),
-                  h.span.class("step-target").children(targetOf(call.input)),
-                  h.span.class("step-result").children(resultOf(result)),
+                  h.span
+                    .class("step-verb")
+                    .children(stepGroupLabel(group.kind, group.steps.length)),
+                  running || failed
+                    ? h.span.class("step-result").children(running ? "running" : "failed")
+                    : null,
                   icon(h, "chevronRight", 12, 2.4),
                 ),
-              h.pre.class("code").children(call.input),
-              result === undefined
-                ? null
-                : isDiff(result.output)
-                  ? diffView(h, result.output)
-                  : h.pre.class("code").children(result.output),
+              h.div
+                .class("step-group-list")
+                .children(
+                  group.steps.map((call) => stepRow(h, call, results.get(call.callId), false)),
+                ),
             );
         }),
       ),

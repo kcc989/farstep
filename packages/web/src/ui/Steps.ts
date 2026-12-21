@@ -77,6 +77,30 @@ export const stepsSummary = (names: ReadonlyArray<string>) => {
   return capital([...counts].map(([kind, count]) => PHRASES[kind].done(count)).join(", "));
 };
 
+/** "Ran 6 commands": the row that stands for several steps of one kind until it is opened. */
+export const stepGroupLabel = (kind: StepKind, count: number) => capital(PHRASES[kind].done(count));
+
+/**
+ * Steps as the open block lists them: each web step is its own row, and a run of other
+ * steps of one kind (commands, file reads, edits) is one row that opens to the single steps.
+ */
+export const groupSteps = <Step extends { readonly name: string }>(
+  steps: ReadonlyArray<Step>,
+): ReadonlyArray<{ readonly kind: StepKind; readonly steps: ReadonlyArray<Step> }> => {
+  const groups: Array<{ kind: StepKind; steps: Array<Step> }> = [];
+
+  for (const step of steps) {
+    const kind = stepKindOf(step.name);
+    const last = groups.at(-1);
+
+    if (last !== undefined && last.kind === kind && kind !== "search" && kind !== "page")
+      last.steps.push(step);
+    else groups.push({ kind, steps: [step] });
+  }
+
+  return groups;
+};
+
 /** What the block says while its last step runs. */
 export const stepsLive = (names: ReadonlyArray<string>) => {
   const last = names.at(-1);
