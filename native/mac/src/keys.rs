@@ -3,7 +3,9 @@
 
 use rune::{Key, KeyEvent, Tx};
 
-use crate::app::{Route, State, answer_approval, flip_detail, navigate, stop_thread, thread_on_show};
+use crate::app::{
+    Route, State, Voice, answer_approval, cancel_voice, flip_detail, navigate, stop_thread, thread_on_show,
+};
 use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ProjectKind, ThreadState};
 use crate::layer::{Layer, neighbor, open_aside, open_search, take_suggestion};
 use crate::ui::controls::pick_chat_mode;
@@ -43,6 +45,10 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
     {
         // The field that had the keys is gone.
         tx.blur();
+        return true;
+    }
+    if !matches!(s.voice, Voice::Idle) {
+        cancel_voice(s);
         return true;
     }
     if s.tools_open || s.usage_open {

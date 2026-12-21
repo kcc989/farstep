@@ -125,6 +125,14 @@ thumbnails (fetched with the owner token) and other files as chips. Try it headl
 `farstep-mac --scene chat --script parity/flows/attach.json --snap out.png` (it attaches
 `/tmp/shot.png` and `/tmp/notes.md`, so create those first).
 
+Voice input: the microphone button in the message box records with `cpal` (`src/audio.rs`),
+shows a level meter, and Done sends the clip as 16 kHz WAV to `TranscribeSpeech`; the text
+joins the draft. The button shows when the space has an OpenRouter credential. A recording
+stops after two minutes. macOS asks for the microphone on the first recording: the bundle's
+Info.plist has `NSMicrophoneUsageDescription` and the signed app has the
+`com.apple.security.device.audio-input` entitlement (both in `native-mac.yml`). On Linux the
+build needs `libasound2-dev`. `--scene voice` renders the recording bar headless.
+
 The app loads each screen on a background thread and follows the open thread with
 `WatchThread`, so replies and state changes show as they happen (`app::navigate`,
 `app::poll`). The composer sends with Return (Shift+Return for a new line): a reply
