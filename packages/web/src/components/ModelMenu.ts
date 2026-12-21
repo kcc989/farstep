@@ -1,4 +1,5 @@
 import { Provider } from "@farstep/contract/Credential";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -18,6 +19,7 @@ export type ModelOption = typeof ModelOption.Type;
 
 const Message = UiSchema.TaggedEnum({
   Toggled: {},
+  Measured: { above: Schema.Number, below: Schema.Number, height: Schema.Number },
   Closed: {},
   ToggledMore: {},
   Picked: { value: Schema.String },
@@ -28,6 +30,31 @@ const Message = UiSchema.TaggedEnum({
 const Events = UiSchema.TaggedEnum({ Picked: { value: Schema.String } });
 
 const Panel = Html.ref("ModelMenuPanel", "div");
+
+const Trigger = Html.ref("ModelMenuTrigger", "button");
+
+/** Space between the button, the menu and the window's edge. */
+const GAP = 8;
+
+/**
+ * Where the menu opens: on the side of the button with more room, and never
+ * taller than that room. The side menu ends level with the menu's foot, so it
+ * can also use the height beside the button when the menu opens below.
+ */
+const Place = Schema.Struct({
+  side: Schema.Literals(["above", "below"]),
+  room: Schema.Number,
+  sideRoom: Schema.Number,
+});
+
+const placeOf = (space: { above: number; below: number; height: number }): typeof Place.Type =>
+  space.below > space.above
+    ? {
+        side: "below",
+        room: space.below - 2 * GAP,
+        sideRoom: space.above + space.height,
+      }
+    : { side: "above", room: space.above - 2 * GAP, sideRoom: space.above - 2 * GAP };
 
 /** Most rows that get a number key. */
 const SHORTCUTS = 9;
@@ -84,18 +111,34 @@ export const ModelMenu = Html.component({
     note: Schema.String,
     ariaLabel: Schema.String,
   }),
-  model: Schema.Struct({ open: Schema.Boolean, more: Schema.Boolean }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    more: Schema.Boolean,
+    place: Schema.NullOr(Place),
+  }),
   message: Message,
   events: Events,
 }).make({
-  init: () => ({ open: false, more: false }),
+  init: () => ({ open: false, more: false, place: null }),
   update: {
     Toggled: ($) =>
       $.model.open
         ? $.evolve({ open: false, more: false })
-        : $.evolve({ open: true, more: false }).run(
-            HtmlCommand.focus(Panel, () => Message.Focused()),
+        : $.run(
+            HtmlCommand.measure(Trigger, (rect) => {
+              const { top, bottom } = Option.getOrElse(rect, () => ({ top: 0, bottom: 0 }));
+
+              return Message.Measured({
+                above: top,
+                below: globalThis.innerHeight - bottom,
+                height: bottom - top,
+              });
+            }),
           ),
+    Measured: ($, space) =>
+      $.evolve({ open: true, more: false, place: placeOf(space) }).run(
+        HtmlCommand.focus(Panel, () => Message.Focused(), { preventScroll: true }),
+      ),
     Closed: ($) => $.evolve({ open: false, more: false }),
     ToggledMore: ($) => $.evolve({ more: (more) => !more }),
     Picked: ($, { value }) => $.evolve({ open: false, more: false }).emit(Events.Picked({ value })),
@@ -182,6 +225,7 @@ export const ModelMenu = Html.component({
 
     return h.div.class("model-menu").children(
       h.button
+        .ref(Trigger)
         .class("model-picker")
         .attr("type", "button")
         .attr("aria-label", props.ariaLabel)
@@ -212,7 +256,13 @@ export const ModelMenu = Html.component({
       model.open
         ? h.div
             .ref(Panel)
-            .class("model-menu-panel")
+            .class("model-menu-panel", model.place?.side === "below" && "below")
+            .attr(
+              "style",
+              model.place === null
+                ? ""
+                : `--menu-room: ${model.place.room}px; --submenu-room: ${model.place.sideRoom}px`,
+            )
             .attr("role", "menu")
             .attr("aria-label", props.ariaLabel)
             .attr("tabindex", "-1")
@@ -223,8 +273,12 @@ export const ModelMenu = Html.component({
               groups.length === 0 || mainTitle === null
                 ? null
                 : h.div.class("model-menu-title").children(mainTitle),
-              props.defaultLabel === null ? null : row("", props.defaultLabel, null),
-              ...main.map((option) => row(option.value, modelName(option.model), null)),
+              h.div
+                .class("model-menu-list")
+                .children(
+                  props.defaultLabel === null ? null : row("", props.defaultLabel, null),
+                  ...main.map((option) => row(option.value, modelName(option.model), null)),
+                ),
               groups.length === 0
                 ? null
                 : h.div.class("model-menu-divider").attr("role", "separator"),
