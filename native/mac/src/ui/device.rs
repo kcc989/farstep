@@ -40,6 +40,8 @@ pub fn view(s: &State, p: &Palette) -> El {
         )
         .child(super::controls::switch(p, s.suggests).key("suggests").on_press(flip_suggests));
 
+    let updates = setting_head(p, "Updates", &crate::update::status(s));
+
     let push = col()
         .w_full()
         .gap(12.0)
@@ -227,7 +229,7 @@ pub fn view(s: &State, p: &Palette) -> El {
             .child(button(p, "Connect", true, 36.0).key("connect-accept").on_press(accept_connect)),
         );
     }
-    items.extend([appearance, suggests, push, owner, server, access]);
+    items.extend([appearance, suggests, updates, push, owner, server, access]);
     if let Some(notice) = &s.device_notice {
         items.push(label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
     }

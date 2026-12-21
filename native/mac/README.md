@@ -87,11 +87,19 @@ signs ad hoc, and the first launch needs right-click > Open (or System Settings 
 
 Updates: a notarized build from `main` is also uploaded, with the repository's
 `CLOUDFLARE_API_TOKEN`, to the MacReleases R2 bucket as `farstep-mac-<build>.zip` plus
-`latest.json`. On launch the app reads `/mac/latest.json` from the Api (owner token and
-Access headers, as for RPC). When the build there is newer, the app downloads the zip,
-checks its SHA-256 and signature, and unpacks it beside itself. The sidebar then shows
-"Build N is ready" with Restart, which swaps the bundles and opens the new one. A local
-`cargo build` has no build number and never updates.
+`latest.json`. On launch and every half hour while it is open, the app reads
+`/mac/latest.json` from the Api (owner token and Access headers, as for RPC). When the
+build there is newer, the app downloads the zip, checks its SHA-256, unpacks it beside
+itself, and checks that the same Apple team signed it and that it has the number the feed
+says. The build then installs by itself (`src/update.rs`):
+
+- when the app quits;
+- when nobody has touched the Mac for 15 minutes and nothing is open that a restart would
+  lose. The app opens again behind the other windows, on the same chat;
+- at once, with Restart in the sidebar ("Build N is ready").
+
+The workflow makes each build update a copy of itself (`--try-update`) before it publishes
+the build. A local `cargo build` has no build number and never updates.
 
 Self-hosted servers: the release bucket is also public at
 https://pub-e168cc3b072647f4b76d030549553fb8.r2.dev (`latest.json`, then the zip it names).

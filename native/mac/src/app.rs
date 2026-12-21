@@ -727,11 +727,11 @@ impl Default for Live {
 
 /// `AppSpec::setup`: keep the waker, and open the first screen unless a scene already did.
 pub fn setup(s: &mut State, waker: Waker) {
-    crate::update::check(s.update.clone(), waker.clone());
+    crate::update::watch(s.update.clone(), waker.clone());
     crate::drafts::restore(s);
     s.live.waker = Some(waker);
     if s.live.generation.load(Ordering::SeqCst) == 0 {
-        navigate(s, Route::Home);
+        navigate(s, crate::update::first_route());
     }
 }
 
@@ -1269,6 +1269,7 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// `AppSpec::poll`: both sides, then where the right side sends the page.
 pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
+    crate::update::when_idle(s, tx);
     crate::beside::follow(s);
     let mut changed = false;
     for right in [false, true] {

@@ -12,6 +12,13 @@ use crate::files::Staged;
 #[derive(Default)]
 pub struct Drafts(HashMap<String, (TextEdit, Vec<Staged>)>);
 
+impl Drafts {
+    /// Whether files wait in a chat that is not on show: only their text is kept between runs.
+    pub fn hold_files(&self) -> bool {
+        self.0.values().any(|(_, files)| !files.is_empty())
+    }
+}
+
 /// The message box a route shows, if it has one.
 fn key_of(route: &Route) -> Option<String> {
     match route {
