@@ -28,6 +28,7 @@ pub fn swap(s: &mut State, to: &Route) {
     if from == to {
         return;
     }
+    let focused = std::mem::take(&mut s.draft.focused);
     if let Some(from) = from {
         let kept = (std::mem::take(&mut s.draft), std::mem::take(&mut s.staged));
         s.send_error = None;
@@ -37,6 +38,8 @@ pub fn swap(s: &mut State, to: &Route) {
         s.draft = text;
         s.staged = files;
     }
+    // The person goes on typing in the chat that opens.
+    s.draft.focused = focused && to.is_some();
     write(s, to);
 }
 

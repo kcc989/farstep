@@ -315,6 +315,8 @@ pub struct State {
     pub denying: Option<(String, rune::TextEdit)>,
     /// What stands over the app: search, a side question, the keys, or a delete to confirm.
     pub layer: Option<crate::layer::Layer>,
+    /// The `/` and `@` lists of the message box.
+    pub slash: crate::slash::Menu,
     /// The chat that is renamed in the sidebar, and the name typed so far.
     pub chat_name: Option<(String, rune::TextEdit)>,
     /// The entry a suggested message follows, and the message when it came.
@@ -493,6 +495,15 @@ pub enum Filter {
     Ready,
 }
 
+impl State {
+    /// Puts `text` in the message box. The keys stay in it: a new `TextEdit` has no focus.
+    pub fn set_draft(&mut self, text: String) {
+        let focused = self.draft.focused;
+        self.draft = rune::TextEdit::new(text);
+        self.draft.focused = focused;
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         Self {
@@ -548,6 +559,7 @@ impl Default for State {
             editing: None,
             denying: None,
             layer: None,
+            slash: crate::slash::Menu::default(),
             chat_name: None,
             suggestion: None,
             suggests: crate::config::read().no_suggestions != Some(true),
@@ -619,6 +631,14 @@ pub enum Update {
     Aside(String, Option<String>),
     /// What the person could say after this entry.
     Suggested(String, Option<String>),
+    /// The MCP connections' prompts and resources, for `/` and `@`.
+    Catalog(Vec<crate::generated::contract::McpCatalog>),
+    /// The files that `@` can name.
+    Paths(crate::slash::Paths),
+    /// The text of an MCP prompt, or none came.
+    PromptText(Option<String>),
+    /// Values for a field of an MCP prompt, with the text they complete.
+    PromptValues(usize, String, Vec<String>),
     /// A chat was deleted.
     ChatDeleted(String),
     /// The text of a waiting message that was taken back to edit.
@@ -715,6 +735,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.threads.clear();
     }
     s.layer = None;
+    s.slash = crate::slash::Menu::default();
     if route != s.route {
         // The words would go to another chat's message box.
         s.voice = Voice::Idle;
@@ -790,7 +811,7 @@ pub fn send(s: &mut State) {
         s.send_error = Some("The chat is still loading. Try again.".into());
         return;
     }
-    s.draft = rune::TextEdit::default();
+    s.set_draft(String::new());
     let files = std::mem::take(&mut s.staged);
     send_text(s, text, files);
 }
@@ -835,7 +856,7 @@ fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
     s.staged.truncate(crate::files::MAX_ATTACHMENTS);
     if !text.is_empty() {
         let typed = s.draft.text.trim();
-        s.draft = rune::TextEdit::new(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
+        s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
     }
 }
 
@@ -1364,7 +1385,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::TakenBack(text) => {
                 let typed = s.draft.text.trim();
-                s.draft = rune::TextEdit::new(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
+                s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
             }
             Update::SkillsDone(Ok(())) => {
                 s.skills_uploading = false;
@@ -1424,6 +1445,10 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::SendFailed(reason, text, files) => put_back(s, reason, text, files),
             Update::Aside(asked, said) => crate::layer::answered(s, &asked, said),
             Update::Suggested(after, text) => s.suggestion = Some((after, text)),
+            Update::Catalog(catalog) => crate::slash::got_catalog(s, catalog),
+            Update::Paths(paths) => crate::slash::got_paths(s, paths),
+            Update::PromptText(text) => crate::slash::got_prompt(s, tx, text),
+            Update::PromptValues(at, text, values) => crate::slash::got_values(s, at, &text, values),
             Update::ChatDeleted(id) => crate::layer::chat_deleted(s, &id),
             Update::Heard(result) => {
                 // Cancelled while the model was writing: the words are not wanted any more.
@@ -1431,7 +1456,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     s.voice = Voice::Idle;
                     match result {
                         Ok(text) => {
-                            s.draft = rune::TextEdit::new(with_heard(&s.draft.text, &text));
+                            s.set_draft(with_heard(&s.draft.text, &text));
                             tx.focus("composer", false);
                         }
                         Err(reason) => s.send_error = Some(reason),
@@ -1442,6 +1467,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         changed = true;
     }
     crate::layer::suggest(s);
+    crate::slash::track(s);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
     if copied {
         s.copied = None;

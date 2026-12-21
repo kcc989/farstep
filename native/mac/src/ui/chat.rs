@@ -10,6 +10,7 @@ use super::parts::{
 };
 use super::prose::{live_prose, message_prose};
 use super::tasks::over_composer;
+use super::thread::dock;
 use crate::app::{Route, State, ago, entry_at};
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection, ThreadState, ThreadSummary, WorkerReport};
 use crate::generated::icons;
@@ -210,14 +211,7 @@ fn main(s: &State, p: &Palette, name: &str) -> El {
                 .children(working.then(|| activity_line(p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         );
-    let dock = col()
-        .pin(Some(0.0), None, Some(0.0), Some(0.0))
-        .pt(40.0)
-        .px(40.0)
-        .pb(10.0)
-        .linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (0.4, p.sheet.c()), (1.0, p.sheet.c())])
-        .children(over_composer(s, p))
-        .child(composer(s, p, &format!("Message {name}")));
+    let dock = dock(p, col().w_full().children(over_composer(s, p)).child(composer(s, p, &format!("Message {name}"))));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
@@ -250,7 +244,7 @@ fn message(s: &State, p: &Palette, at: &At, text: &str, own: bool, body: El) -> 
 /// Puts text in the message box before what is typed there.
 fn write(s: &mut State, tx: &mut Tx, text: String) {
     let typed = s.draft.text.trim();
-    s.draft = rune::TextEdit::new(if typed.is_empty() { text } else { format!("{text}\n{typed}") });
+    s.set_draft(if typed.is_empty() { text } else { format!("{text}\n{typed}") });
     tx.focus("composer", false);
 }
 
