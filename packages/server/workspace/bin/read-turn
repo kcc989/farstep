@@ -1,0 +1,16 @@
+#!/bin/sh
+# Print a turn log from line <from> to its end, once, then a marker line when the turn has exited.
+# Usage: read-turn <turn-id> <from-line>
+# The Thread DO calls this again and again: container exec output arrives only when the
+# command ends, so a long-running `tail -f` would hold every line back until the turn is over.
+set -u
+exec 2>/dev/null
+id="$1"; from="$2"
+log="/var/farstep/turn-$id.jsonl"
+done_file="/var/farstep/turn-$id.exit"
+# The exit code is read first, so a log read after it is complete.
+code=""
+[ -f "$done_file" ] && code="$(cat "$done_file")"
+[ -f "$log" ] && tail -n "+$from" "$log"
+[ -n "$code" ] && printf '\n{"type":"farstep_exit","code":%s}\n' "$code"
+exit 0

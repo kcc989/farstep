@@ -48,7 +48,7 @@ import {
   type AgentSession,
   type SessionContext,
 } from "./adapter/Adapter.ts";
-import { antigravityAdapter, claudeAdapter, type CliHost } from "./adapter/Cli.ts";
+import { antigravityAdapter, claudeAdapter, turnLines, type CliHost } from "./adapter/Cli.ts";
 import { piAdapter, type PiConversationId, type PiHost, sample } from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
@@ -901,12 +901,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           grant: grantOf(credentialId),
           ensureContainer: ensureContainer(provider),
           sh: shIn,
-          lines: (cmd) =>
-            Box.lines(box, cmd).pipe(
-              Stream.mapError(
-                (cause) => new AdapterError({ message: `tail: ${String(cause)}`, retryable: true }),
-              ),
-            ),
           offset: (turnId) =>
             state.storage.get<number>(`off:${turnId}`).pipe(
               Effect.map((value) => value ?? 1),
@@ -2159,11 +2153,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `/opt/farstep/bin/turn ${quote(probeTurn)} sh -c 'for i in 1 2 3 4 5; do echo "{\\"n\\":$i}"; sleep 1; done'`,
             );
 
-            const arrivals = yield* Box.lines(box, [
-              "/opt/farstep/bin/tail-turn",
+            const arrivals = yield* turnLines(
+              (script) =>
+                Box.sh(box, script).pipe(
+                  Effect.map((out) => ({ output: out.stdout })),
+                  Effect.mapError(
+                    (cause) => new AdapterError({ message: String(cause), retryable: true }),
+                  ),
+                ),
               probeTurn,
-              "1",
-            ]).pipe(
+              1,
+            ).pipe(
+              Stream.map((line) => line.text),
               Stream.filter((line) => line.includes('"n"')),
               Stream.map(() => Date.now()),
               Stream.take(5),
