@@ -5,10 +5,10 @@
 use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, col, el, row, text_input};
 
 use super::controls::{pick_chat_effort, pick_chat_mode};
-use super::parts::{button, elevate, home_model_picker, icon, label, model_picker, ring, staged_files};
+use super::parts::{button, elevate, home_model_picker, icon, label, model_picker, ring, spinner, staged_files};
 use crate::app::{
-    Route, State, effort_label, mode_label, pick_files, read_plan_usage, resolve_controls, send, send_text,
-    stage_files, stop_thread,
+    METER_BARS, Route, State, Voice, cancel_voice, effort_label, finish_voice, hears, mode_label, pick_files,
+    read_plan_usage, resolve_controls, send, send_text, stage_files, start_voice, stop_thread,
 };
 use crate::generated::contract::{ContextUsage, ThreadState};
 use crate::generated::icons;
@@ -241,6 +241,77 @@ fn foot(s: &State, p: &Palette) -> El {
     foot.child(usage_ring(s, p))
 }
 
+/// `.dictate-button`: starts voice input.
+fn mic(p: &Palette) -> El {
+    el().size(32.0, 32.0)
+        .center()
+        .radius(999.0)
+        .hover_fill(p.sunken.c())
+        .child(icon(&icons::MIC, 16.0, p.ink3.c()))
+        .key("voice-mic")
+        .on_press(start_voice)
+}
+
+/// One bar of the meter and the gap after it (`VoiceInput.ts`).
+const BAR: f32 = 3.0;
+
+const BAR_GAP: f32 = 2.0;
+
+/// The bars the message box has room for at its narrowest.
+const BARS_SHOWN: usize = METER_BARS / 2;
+
+/// `.voice-bar`: takes the place of the text while the microphone records. Cancel, the
+/// level meter with the newest bar at the right, the time, and Done.
+fn voice_bar(s: &State, p: &Palette) -> El {
+    let (levels, seconds): (&[f32], u64) = match &s.voice {
+        Voice::Recording(recording, levels, _) => (levels, recording.seconds()),
+        _ => (&[], 0),
+    };
+    let hearing = matches!(s.voice, Voice::Hearing);
+    let cancel = el()
+        .size(32.0, 32.0)
+        .center()
+        .radius(tokens::RADIUS_CONTROL)
+        .hover_fill(p.sunken.c())
+        .child(icon(&icons::CLOSE, 16.0, p.ink2.c()))
+        .key("voice-cancel")
+        .on_press(cancel_voice);
+    let shown = &levels[levels.len().saturating_sub(BARS_SHOWN)..];
+    let bars = shown.iter().map(|level| el().w(BAR).h((level * 32.0).max(BAR)).radius(BAR / 2.0).fill(p.ink2.c()));
+    let meter = row()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .h(32.0)
+        .gap(BAR_GAP)
+        .items_center()
+        .justify_end()
+        .clip_x()
+        .children(bars);
+    let status =
+        if hearing { "Writing your words".to_owned() } else { format!("{}:{:02}", seconds / 60, seconds % 60) };
+    let act = if hearing {
+        el().size(32.0, 32.0).center().child(spinner(16.0, p, p.ink3.c()))
+    } else {
+        el().size(32.0, 32.0)
+            .radius(999.0)
+            .fill(p.ink.c())
+            .center()
+            .child(icon(&icons::CHECK_W24, 16.0, p.sheet.c()))
+            .key("voice-done")
+            .on_press(finish_voice)
+    };
+    row()
+        .w_full()
+        .min_h(32.0)
+        .gap(10.0)
+        .items_center()
+        .child(cancel)
+        .child(meter)
+        .child(label(status, sans(13.0, 16.0, 400.0), p.ink3.c()))
+        .child(act)
+}
+
 /// `.composer` over `.composer-foot`. Return sends; Shift+Return starts a new line.
 pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let input = text_input(&s.draft, sans(15.0, 22.5, 400.0))
@@ -264,7 +335,19 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     } else {
         send_button(p, !empty).key("send").on_press(|s: &mut State| send(s))
     };
-    let line = row().w_full().min_h(32.0).gap(6.0).items_end().child(plus(s, p)).child(input).child(act);
+    let line = if matches!(s.voice, Voice::Idle) {
+        row()
+            .w_full()
+            .min_h(32.0)
+            .gap(6.0)
+            .items_end()
+            .child(plus(s, p))
+            .child(input)
+            .children(hears(s).then(|| mic(p)))
+            .child(act)
+    } else {
+        voice_bar(s, p)
+    };
     let card = elevate(
         col()
             .w_full()

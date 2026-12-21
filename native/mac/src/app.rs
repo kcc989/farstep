@@ -3,7 +3,7 @@
 //! Like the web app, the client holds no source of truth. `Data` is a cache of
 //! RPC answers for the screen on show, refreshed from the Api.
 
-use crate::generated::contract::CredentialStatus;
+use crate::generated::contract::{CredentialStatus, TranscribeSpeech, TranscribeSpeechPayload};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -175,6 +175,21 @@ pub struct Data {
     pub linear: Option<Result<LinearStatus, ()>>,
 }
 
+/// Voice input in the message box (`VoiceInput.ts`).
+pub enum Voice {
+    Idle,
+    /// The microphone records. The levels are the meter's bars, oldest first.
+    Recording(crate::audio::Recording, Vec<f32>, f64),
+    /// The clip is with the transcription model.
+    Hearing,
+}
+
+/// How often the meter takes a level, in seconds: one bar stands for this much time.
+const METER_STEP: f64 = 0.07;
+
+/// The most bars the meter keeps; the message box shows as many as fit.
+pub const METER_BARS: usize = 160;
+
 pub struct State {
     pub route: Route,
     pub data: Data,
@@ -190,6 +205,8 @@ pub struct State {
     pub drafts: crate::drafts::Drafts,
     /// Home's picked model as `credentialId|model`, kept in config.json between runs.
     pub new_chat_model: Option<String>,
+    /// Voice input: the microphone records, or a model writes out what was said.
+    pub voice: Voice,
     /// Why the last send failed, shown under the composer.
     pub send_error: Option<String>,
     /// Files waiting in the composer.
@@ -467,6 +484,7 @@ impl Default for State {
             opening: crate::reveal::Opening::default(),
             draft: rune::TextEdit::default(),
             drafts: crate::drafts::Drafts::default(),
+            voice: Voice::Idle,
             send_error: None,
             staged: Vec::new(),
             images: None,
@@ -555,6 +573,8 @@ pub enum Update {
     Event(Box<ThreadEvent>),
     /// A new chat was created: open it.
     Open(Route),
+    /// What the person said into the microphone, or why it could not be written out.
+    Heard(Result<String, String>),
     /// A send failed: why, and the text and files to put back in the composer.
     SendFailed(String, String, Vec<Staged>),
     /// A message did not reach this chat, which may not be on show now: why, its text and files.
@@ -661,6 +681,8 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.threads.clear();
     }
     if route != s.route {
+        // The words would go to another chat's message box.
+        s.voice = Voice::Idle;
         close_skills_editor(s);
         s.confirm_delete = None;
         s.confirm_rewind = None;
@@ -1359,6 +1381,19 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_notice = None;
             }
             Update::SendFailed(reason, text, files) => put_back(s, reason, text, files),
+            Update::Heard(result) => {
+                // Cancelled while the model was writing: the words are not wanted any more.
+                if matches!(s.voice, Voice::Hearing) {
+                    s.voice = Voice::Idle;
+                    match result {
+                        Ok(text) => {
+                            s.draft = rune::TextEdit::new(with_heard(&s.draft.text, &text));
+                            tx.focus("composer", false);
+                        }
+                        Err(reason) => s.send_error = Some(reason),
+                    }
+                }
+            }
         }
         changed = true;
     }
@@ -1367,6 +1402,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         ask_thumbs(s, false);
         ask_favicons(s, false);
     }
+    let metered = meter_voice(s, clock, tx);
     let (more_text, text_next) = crate::reveal::track(&mut s.answer, &s.data.entries, clock);
     let (opened, open_next) = s.opening.track(!s.data.entries.is_empty(), clock);
     for next in [text_next, open_next] {
@@ -1377,7 +1413,88 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::reveal::Next::Nothing => {}
         }
     }
-    changed || more_text || opened
+    changed || more_text || opened || metered
+}
+
+/// `text` added to the end of `draft` (`withHeard`).
+fn with_heard(draft: &str, text: &str) -> String {
+    if draft.trim().is_empty() { text.to_owned() } else { format!("{} {text}", draft.trim_end()) }
+}
+
+/// True when the space has the credential a transcription model is reached with (`hearsWith`).
+pub fn hears(s: &State) -> bool {
+    s.data.credentials.iter().any(|credential| {
+        credential.provider == Provider::OpenrouterKey && credential.status != CredentialStatus::Failed
+    })
+}
+
+/// The microphone button: starts to record.
+pub fn start_voice(s: &mut State, tx: &mut rune::Tx) {
+    if !matches!(s.voice, Voice::Idle) {
+        return;
+    }
+    s.send_error = None;
+    match crate::audio::start() {
+        Ok(recording) => {
+            s.voice = Voice::Recording(recording, Vec::new(), 0.0);
+            tx.wake_after(std::time::Duration::ZERO);
+        }
+        Err(reason) => s.send_error = Some(reason),
+    }
+}
+
+/// Drops the recording, or the words a model is still writing out.
+pub fn cancel_voice(s: &mut State) {
+    s.voice = Voice::Idle;
+}
+
+/// Done: stops the microphone and sends the clip to the transcription model.
+pub fn finish_voice(s: &mut State) {
+    let Voice::Recording(recording, ..) = std::mem::replace(&mut s.voice, Voice::Idle) else { return };
+    let clip = match recording.finish() {
+        Ok(Some(clip)) => clip,
+        Ok(None) => return,
+        Err(reason) => {
+            s.send_error = Some(reason);
+            return;
+        }
+    };
+    s.voice = Voice::Hearing;
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let payload = TranscribeSpeechPayload { audio: crate::audio::base64(&clip), content_type: "audio/wav".into() };
+        let heard = match client().call::<TranscribeSpeech>(&payload) {
+            Ok(heard) if heard.text.is_empty() => Err("No speech heard.".to_owned()),
+            Ok(heard) => Ok(heard.text),
+            Err(_) => Err("Your words could not be written out.".to_owned()),
+        };
+        if sender.send((generation, Update::Heard(heard))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// While the microphone records: one more bar for the meter every `METER_STEP`, and the
+/// end of a recording that reached its longest.
+fn meter_voice(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
+    let Voice::Recording(recording, levels, last) = &mut s.voice else { return false };
+    if recording.seconds() >= crate::audio::LONGEST_SECONDS {
+        finish_voice(s);
+        return true;
+    }
+    tx.wake_after(std::time::Duration::from_secs_f64(METER_STEP));
+    if clock - *last < METER_STEP {
+        return false;
+    }
+    *last = clock;
+    levels.push(recording.level());
+    if levels.len() > METER_BARS {
+        levels.remove(0);
+    }
+    true
 }
 
 /// One `WatchThread` event. A stream starts by replaying the thread, so entries already held

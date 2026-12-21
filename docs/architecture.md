@@ -291,4 +291,5 @@ The microphone button in a message box records a clip in the browser (`client/Vo
 space's OpenRouter credential (`lib/Voice.ts`) and the text joins the draft; the person reads
 it and sends it. The chat model takes no part, so this works with every provider. With no
 OpenRouter credential the button uses the browser's own dictation where there is one.
+The Mac app records with `cpal` (`native/mac/src/audio.rs`) and sends 16 kHz WAV to the same RPC.
 The cost of a clip (about $0.0045 a minute) is not on the Usage page yet.

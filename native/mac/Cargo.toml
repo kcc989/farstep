@@ -6,6 +6,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
+# The microphone, for voice input.
+cpal = "0.18.2"
 jiff = "1.1.1"
 png = "0.18.1"
 pulldown-cmark = { version = "0.13.6", default-features = false }
