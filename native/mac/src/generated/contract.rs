@@ -1967,6 +1967,142 @@ pub struct LabelShadowPayload {
     pub label: serde_json::Value,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Role {
+    #[serde(rename = "admin")]
+    Admin,
+    #[serde(rename = "member")]
+    Member,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Member {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+    pub role: Role,
+    #[serde(rename = "createdAt")]
+    pub created_at: Num,
+    pub joined: bool,
+    pub passkeys: Num,
+    pub providers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Me {
+    pub member: Member,
+    #[serde(rename = "deviceId")]
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UpdateMePayload {
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: Num,
+    #[serde(rename = "lastUsedAt")]
+    pub last_used_at: Num,
+    pub current: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RevokeDevicePayload {
+    #[serde(rename = "deviceId")]
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewDeviceTokenPayload {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Passkey {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeletePasskeyPayload {
+    #[serde(rename = "passkeyId")]
+    pub passkey_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InviteMemberPayload {
+    pub email: String,
+    pub name: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Invite {
+    pub member: Member,
+    pub code: String,
+    pub emailed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewInviteLinkPayload {
+    #[serde(rename = "memberId")]
+    pub member_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetMemberRolePayload {
+    #[serde(rename = "memberId")]
+    pub member_id: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum OAuthProvider {
+    #[serde(rename = "github")]
+    Github,
+    #[serde(rename = "google")]
+    Google,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OAuthProviderSettings {
+    pub provider: OAuthProvider,
+    #[serde(rename = "clientId")]
+    pub client_id: String,
+    #[serde(rename = "callbackUrl")]
+    pub callback_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AuthSettings {
+    pub providers: Vec<OAuthProviderSettings>,
+    #[serde(rename = "emailFrom", default)]
+    pub email_from: Option<String>,
+    pub origins: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveAuthProviderPayload {
+    pub provider: OAuthProvider,
+    #[serde(rename = "clientId")]
+    pub client_id: String,
+    #[serde(rename = "clientSecret")]
+    pub client_secret: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoveAuthOriginPayload {
+    pub origin: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum ApiError {
@@ -2977,4 +3113,141 @@ impl Rpc for LabelShadow {
     const TAG: &'static str = "LabelShadow";
     type Payload = LabelShadowPayload;
     type Success = ();
+}
+
+/// The `GetMe` RPC.
+pub struct GetMe;
+
+impl Rpc for GetMe {
+    const TAG: &'static str = "GetMe";
+    type Payload = ();
+    type Success = Me;
+}
+
+/// The `UpdateMe` RPC.
+pub struct UpdateMe;
+
+impl Rpc for UpdateMe {
+    const TAG: &'static str = "UpdateMe";
+    type Payload = UpdateMePayload;
+    type Success = Me;
+}
+
+/// The `ListDevices` RPC.
+pub struct ListDevices;
+
+impl Rpc for ListDevices {
+    const TAG: &'static str = "ListDevices";
+    type Payload = ();
+    type Success = Vec<Device>;
+}
+
+/// The `RevokeDevice` RPC.
+pub struct RevokeDevice;
+
+impl Rpc for RevokeDevice {
+    const TAG: &'static str = "RevokeDevice";
+    type Payload = RevokeDevicePayload;
+    type Success = ();
+}
+
+/// The `NewDeviceToken` RPC.
+pub struct NewDeviceToken;
+
+impl Rpc for NewDeviceToken {
+    const TAG: &'static str = "NewDeviceToken";
+    type Payload = NewDeviceTokenPayload;
+    type Success = String;
+}
+
+/// The `ListPasskeys` RPC.
+pub struct ListPasskeys;
+
+impl Rpc for ListPasskeys {
+    const TAG: &'static str = "ListPasskeys";
+    type Payload = ();
+    type Success = Vec<Passkey>;
+}
+
+/// The `DeletePasskey` RPC.
+pub struct DeletePasskey;
+
+impl Rpc for DeletePasskey {
+    const TAG: &'static str = "DeletePasskey";
+    type Payload = DeletePasskeyPayload;
+    type Success = ();
+}
+
+/// The `ListMembers` RPC.
+pub struct ListMembers;
+
+impl Rpc for ListMembers {
+    const TAG: &'static str = "ListMembers";
+    type Payload = ();
+    type Success = Vec<Member>;
+}
+
+/// The `InviteMember` RPC.
+pub struct InviteMember;
+
+impl Rpc for InviteMember {
+    const TAG: &'static str = "InviteMember";
+    type Payload = InviteMemberPayload;
+    type Success = Invite;
+}
+
+/// The `NewInviteLink` RPC.
+pub struct NewInviteLink;
+
+impl Rpc for NewInviteLink {
+    const TAG: &'static str = "NewInviteLink";
+    type Payload = NewInviteLinkPayload;
+    type Success = Invite;
+}
+
+/// The `SetMemberRole` RPC.
+pub struct SetMemberRole;
+
+impl Rpc for SetMemberRole {
+    const TAG: &'static str = "SetMemberRole";
+    type Payload = SetMemberRolePayload;
+    type Success = ();
+}
+
+pub type RemoveMemberPayload = NewInviteLinkPayload;
+
+/// The `RemoveMember` RPC.
+pub struct RemoveMember;
+
+impl Rpc for RemoveMember {
+    const TAG: &'static str = "RemoveMember";
+    type Payload = RemoveMemberPayload;
+    type Success = ();
+}
+
+/// The `GetAuthSettings` RPC.
+pub struct GetAuthSettings;
+
+impl Rpc for GetAuthSettings {
+    const TAG: &'static str = "GetAuthSettings";
+    type Payload = ();
+    type Success = AuthSettings;
+}
+
+/// The `SaveAuthProvider` RPC.
+pub struct SaveAuthProvider;
+
+impl Rpc for SaveAuthProvider {
+    const TAG: &'static str = "SaveAuthProvider";
+    type Payload = SaveAuthProviderPayload;
+    type Success = AuthSettings;
+}
+
+/// The `RemoveAuthOrigin` RPC.
+pub struct RemoveAuthOrigin;
+
+impl Rpc for RemoveAuthOrigin {
+    const TAG: &'static str = "RemoveAuthOrigin";
+    type Payload = RemoveAuthOriginPayload;
+    type Success = AuthSettings;
 }

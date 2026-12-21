@@ -140,10 +140,12 @@ export const DevicePage = Html.component({
           .class("setting-head")
           .children(
             h.div.children(
-              h.h2.class("setting-title").children("Owner token"),
+              h.h2.class("setting-title").children("Device token"),
               h.p
                 .class("setting-sub")
-                .children("Paste it on your other devices to sign in. Keep it private."),
+                .children(
+                  "This browser's sign-in. Keep it private. For another device, sign in there, or make a token in Profile and sign-in.",
+                ),
             ),
           ),
         h.div.class("token-row").children(
@@ -168,7 +170,7 @@ export const DevicePage = Html.component({
                 h.p
                   .class("setting-sub")
                   .children(
-                    "Signed and notarized, for macOS 13 or later. After you install it, Open in Mac app fills in this server and the owner token.",
+                    "Signed and notarized, for macOS 13 or later. After you install it, Open in Mac app fills in this server and signs it in as you.",
                   ),
               ),
             ),

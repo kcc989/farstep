@@ -46,7 +46,13 @@ export default Alchemy.Stack(
 
     if (access === "on") {
       const accountId = yield* Config.String("CLOUDFLARE_ACCOUNT_ID");
-      const email = yield* Config.String("FARSTEP_ACCESS_EMAIL").pipe(Config.withDefault(""));
+
+      // One address, or several separated by commas: everyone a deployment with
+      // several people lets in must also pass Access while it is on.
+      const emails = (yield* Config.String("FARSTEP_ACCESS_EMAIL").pipe(Config.withDefault("")))
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item !== "");
 
       // Both Workers, every URL they answer on (workers.dev and preview URLs).
       yield* Cloudflare.Access.Application("Access", {
@@ -63,7 +69,10 @@ export default Alchemy.Stack(
           {
             name: "Owner",
             decision: "allow",
-            include: [{ cloudflareAccountMember: accountId }, ...(email === "" ? [] : [{ email }])],
+            include: [
+              { cloudflareAccountMember: accountId },
+              ...emails.map((email) => ({ email })),
+            ],
           },
           // Desktop, mobile, the Mac app and the CLI send a service token from this account.
           { name: "Apps", decision: "non_identity", include: ["anyValidServiceToken"] },

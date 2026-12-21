@@ -32,7 +32,11 @@ const READ_CONCURRENCY = 8;
 const WRITE_ATTEMPTS = 3;
 
 export const repoName = (projectId: string | null) =>
-  projectId === null ? "general" : `project-${projectId}`;
+  projectId === null
+    ? "general"
+    : projectId.startsWith("general-")
+      ? projectId
+      : `project-${projectId}`;
 
 /** Who made a change: shown in history and kept as the commit author. */
 export interface Author {
