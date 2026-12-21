@@ -44,11 +44,16 @@ export type Customization = {
   readonly argumentHint: string | null;
 };
 
-/** The token the menus act on: `/query` as the whole draft, or `@query` at its end. */
+/** The token the menus act on: `/query` or `@query` at the end of the draft. */
 export const tokenOf = (draft: string) => {
-  const slash = /^\/(\S*)$/.exec(draft);
+  const slash = /(?:^|\s)\/([^\s/]*)$/.exec(draft);
 
-  if (slash !== null) return { kind: "slash" as const, query: slash[1] ?? "", start: 0 };
+  if (slash !== null)
+    return {
+      kind: "slash" as const,
+      query: slash[1] ?? "",
+      start: draft.length - (slash[1] ?? "").length - 1,
+    };
 
   const at = /(?:^|\s)@(\S*)$/.exec(draft);
 
@@ -79,6 +84,14 @@ const matches = (query: string, ...texts: ReadonlyArray<string>) =>
 /** A model-safe MCP prompt command, as Claude Code names it. */
 export const promptCommand = (server: string, name: string) =>
   `mcp__${server}__${name}`.replaceAll(/[^\w-]/g, "_");
+
+const customizationRow = (item: Customization): MenuRow => ({
+  key: `c:${item.kind}:${item.name}`,
+  label: `/${item.name}${item.argumentHint === null ? "" : ` ${item.argumentHint}`}`,
+  detail: item.description,
+  group: item.kind === "skill" ? "Skills" : "Commands",
+  item: SlashItem.cases.Insert.make({ text: `/${item.name} ` }),
+});
 
 export const rowsOf = (
   draft: string,
@@ -120,6 +133,16 @@ export const rowsOf = (
     return rows.slice(0, 50);
   }
 
+  // Inside a message only a skill has a meaning: a command is a message of its own.
+  if (draft.slice(0, token.start).trim() !== "")
+    return customizations
+      .flatMap((item) =>
+        item.kind === "skill" && matches(token.query, item.name, item.description)
+          ? [customizationRow(item)]
+          : [],
+      )
+      .slice(0, 50);
+
   for (const builtin of BUILTINS)
     if ((worker || !builtin.worker) && matches(token.query, builtin.name))
       rows.push({
@@ -141,13 +164,7 @@ export const rowsOf = (
 
   for (const item of customizations)
     if (item.kind !== "agent" && matches(token.query, item.name, item.description))
-      rows.push({
-        key: `c:${item.kind}:${item.name}`,
-        label: `/${item.name}${item.argumentHint === null ? "" : ` ${item.argumentHint}`}`,
-        detail: item.description,
-        group: item.kind === "skill" ? "Skills" : "Commands",
-        item: SlashItem.cases.Insert.make({ text: `/${item.name} ` }),
-      });
+      rows.push(customizationRow(item));
 
   for (const server of catalog)
     for (const prompt of server.prompts) {

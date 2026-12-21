@@ -14,7 +14,9 @@ describe("composer menus", () => {
   it("finds the token and replaces it", () => {
     expect(tokenOf("/tri")).toEqual({ kind: "slash", query: "tri", start: 0 });
     expect(tokenOf("see @iss")).toEqual({ kind: "at", query: "iss", start: 4 });
+    expect(tokenOf("use /rel")).toEqual({ kind: "slash", query: "rel", start: 4 });
     expect(tokenOf("plain text")).toBeNull();
+    expect(tokenOf("see src/app/")).toBeNull();
     expect(replaceToken("see @iss", "@linear:linear://issue/1 ")).toBe(
       "see @linear:linear://issue/1 ",
     );

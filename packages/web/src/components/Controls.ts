@@ -30,14 +30,14 @@ import { icon } from "../ui/Icons.ts";
 
 /* ---------- Words ---------- */
 
-const modeLabel: Record<PermissionMode, string> = {
+export const modeLabel: Record<PermissionMode, string> = {
   auto: "Auto",
   acceptEdits: "Accept edits",
   ask: "Ask",
   plan: "Plan",
 };
 
-const modeHint: Record<PermissionMode, string> = {
+export const modeHint: Record<PermissionMode, string> = {
   auto: "Agents use every tool that is on, without asking.",
   acceptEdits: "File edits run at once. Commands and other tools ask you first.",
   ask: "Agents ask you before any tool that changes something.",
@@ -75,8 +75,6 @@ const scopeHint: Record<ControlsScope, string> = {
   project: "Defaults for this project's threads. Each chat can change them.",
   chat: "Only this chat. Changes apply from the next message.",
 };
-
-const emptyView: ControlsView = { general: {}, project: null, chat: null };
 
 /* ---------- Editor ---------- */
 
@@ -254,72 +252,79 @@ export const ControlsEditor = Html.component({
           const active = props.servers.filter((server) => server.status !== "pending");
 
           return h.div.class("controls", props.compact && "compact").children(
-            h.div.class("controls-section").children(
-              h.div
-                .class("controls-section-head")
-                .children(
-                  h.span.class("controls-section-title").children("Permissions"),
-                  fromNote(h, scope, modeSource),
-                ),
-              h.div
-                .class("segmented")
-                .attr("role", "radiogroup")
-                .attr("aria-label", "Permission mode")
-                .children(
-                  PermissionMode.literals.map((mode) =>
-                    h.button
-                      .key(mode)
-                      .attr("type", "button")
-                      .class("segment", effective.mode === mode && "selected")
-                      .attr("role", "radio")
-                      .attr("aria-checked", effective.mode === mode ? "true" : "false")
-                      .attr("title", modeHint[mode])
-                      .on("click", EditorMessage.PickedMode({ mode }))
-                      .children(modeLabel[mode]),
-                  ),
-                ),
-              h.p.class("controls-row-hint").children(
-                modeHint[effective.mode],
-                own.mode === undefined || scope === "general"
-                  ? null
-                  : h.button
-                      .class("link-button")
-                      .attr("type", "button")
-                      .on("click", EditorMessage.PickedMode({ mode: null }))
-                      .children(" Use the default"),
-              ),
-            ),
-
-            h.div.class("controls-section").children(
-              h.div
-                .class("controls-section-head")
-                .children(
-                  h.span.class("controls-section-title").children("Effort"),
-                  fromNote(h, scope, effortSource),
-                ),
-              h.select
-                .class("controls-effort")
-                .attr("aria-label", "Effort")
-                .on("change", ({ value }) => EditorMessage.PickedEffort({ effort: value }))
-                .children(
-                  h.option
-                    .attr("value", "")
-                    .selected(own.effort === undefined)
+            // A chat has these two below its message box.
+            props.compact
+              ? null
+              : h.div.class("controls-section").children(
+                  h.div
+                    .class("controls-section-head")
                     .children(
-                      scope === "general" || effective.effort === null || own.effort !== undefined
-                        ? "Model default"
-                        : `Default (${EFFORT_LABELS[effective.effort]})`,
+                      h.span.class("controls-section-title").children("Permissions"),
+                      fromNote(h, scope, modeSource),
                     ),
-                  Effort.literals.map((effort) =>
-                    h.option
-                      .key(effort)
-                      .attr("value", effort)
-                      .selected(own.effort === effort)
-                      .children(EFFORT_LABELS[effort]),
+                  h.div
+                    .class("segmented")
+                    .attr("role", "radiogroup")
+                    .attr("aria-label", "Permission mode")
+                    .children(
+                      PermissionMode.literals.map((mode) =>
+                        h.button
+                          .key(mode)
+                          .attr("type", "button")
+                          .class("segment", effective.mode === mode && "selected")
+                          .attr("role", "radio")
+                          .attr("aria-checked", effective.mode === mode ? "true" : "false")
+                          .attr("title", modeHint[mode])
+                          .on("click", EditorMessage.PickedMode({ mode }))
+                          .children(modeLabel[mode]),
+                      ),
+                    ),
+                  h.p.class("controls-row-hint").children(
+                    modeHint[effective.mode],
+                    own.mode === undefined || scope === "general"
+                      ? null
+                      : h.button
+                          .class("link-button")
+                          .attr("type", "button")
+                          .on("click", EditorMessage.PickedMode({ mode: null }))
+                          .children(" Use the default"),
                   ),
                 ),
-              props.compact ? null : h.p.class("controls-row-hint").children(effortHint),
-            ),
+
+            props.compact
+              ? null
+              : h.div.class("controls-section").children(
+                  h.div
+                    .class("controls-section-head")
+                    .children(
+                      h.span.class("controls-section-title").children("Effort"),
+                      fromNote(h, scope, effortSource),
+                    ),
+                  h.select
+                    .class("controls-effort")
+                    .attr("aria-label", "Effort")
+                    .on("change", ({ value }) => EditorMessage.PickedEffort({ effort: value }))
+                    .children(
+                      h.option
+                        .attr("value", "")
+                        .selected(own.effort === undefined)
+                        .children(
+                          scope === "general" ||
+                            effective.effort === null ||
+                            own.effort !== undefined
+                            ? "Model default"
+                            : `Default (${EFFORT_LABELS[effective.effort]})`,
+                        ),
+                      Effort.literals.map((effort) =>
+                        h.option
+                          .key(effort)
+                          .attr("value", effort)
+                          .selected(own.effort === effort)
+                          .children(EFFORT_LABELS[effort]),
+                      ),
+                    ),
+                  h.p.class("controls-row-hint").children(effortHint),
+                ),
 
             h.div
               .class("controls-section")
@@ -495,115 +500,10 @@ export const ControlsEditor = Html.component({
   .pipe(Component.provide([GetControls.layer, SetControls.layer]));
 
 /** The project's skill names, from its `.claude/` folder. */
-const skillNames = (result: AsyncResult.AsyncResult<ProjectCustomization, unknown>) =>
+export const skillNames = (result: AsyncResult.AsyncResult<ProjectCustomization, unknown>) =>
   AsyncResult.getOrElse(result, (): ProjectCustomization | null => null)
     ?.items.filter((item) => item.kind === "skill")
     .map((item) => item.name) ?? [];
-
-/* ---------- Composer menu ---------- */
-
-const MenuMessage = UiSchema.TaggedEnum({ Toggled: {}, Closed: {} });
-
-/** The composer's Tools button: this chat's controls in a popover. */
-export const ToolsMenu = Html.component({
-  name: "ToolsMenu",
-  props: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
-  model: Schema.Struct({ open: Schema.Boolean }),
-  message: MenuMessage,
-  queries: {
-    project: {
-      query: GetProject,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-    customization: {
-      query: ListCustomizations,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
-    view: {
-      query: GetControls,
-      args: ({ props }) => ({
-        projectId: ProjectId.make(props.projectId),
-        threadId: ThreadId.make(props.threadId),
-      }),
-    },
-  },
-})
-  .make({
-    init: () => ({ open: false }),
-    update: {
-      Toggled: ($) => $.evolve({ open: (open) => !open }),
-      Closed: ($) => $.evolve({ open: false }),
-    },
-    view: (h, model) => {
-      const props = h.props;
-      const view = AsyncResult.getOrElse(h.queries.view, () => emptyView);
-
-      const effective = resolveControls(view.general, view.project, view.chat);
-
-      const limited =
-        effective.mode !== "auto" ||
-        !effective.webSearch ||
-        !effective.skills ||
-        Object.values(effective.servers).some((on) => !on) ||
-        Object.values(effective.rules).some((rule) => rule !== "allow");
-
-      return h.div.class("tools-menu").children(
-        h.button
-          .class("composer-tools", limited && "limited")
-          .attr("type", "button")
-          .attr("aria-label", "Tools and permissions")
-          .attr("aria-expanded", model.open ? "true" : "false")
-          .attr("title", "Tools and permissions")
-          .on("click", MenuMessage.Toggled())
-          .children(
-            icon(h, "sliders", 16),
-            effective.mode === "auto"
-              ? null
-              : h.span.class("composer-tools-mode").children(modeLabel[effective.mode]),
-            effective.effort === null
-              ? null
-              : h.span
-                  .class("composer-tools-mode")
-                  .attr("title", `Effort: ${EFFORT_LABELS[effective.effort]}`)
-                  .children(EFFORT_LABELS[effective.effort]),
-          ),
-        model.open
-          ? h.div
-              .class("tools-popover")
-              .attr("role", "dialog")
-              .attr("aria-label", "Tools and permissions")
-              .on("keydown", ({ key }) => (key === "Escape" ? MenuMessage.Closed() : undefined))
-              .children(
-                h.div.class("tools-popover-head").children(
-                  h.span.class("controls-section-title").children("This chat"),
-                  h.button
-                    .class("icon-button")
-                    .attr("type", "button")
-                    .attr("aria-label", "Close")
-                    .on("click", MenuMessage.Closed())
-                    .children(icon(h, "close", 14)),
-                ),
-                ControlsEditor(h, {
-                  key: `ctl-${props.threadId}`,
-                  props: {
-                    scope: "chat",
-                    projectId: props.projectId,
-                    threadId: props.threadId,
-                    servers: AsyncResult.match(h.queries.project, {
-                      onInitial: () => [],
-                      onFailure: () => [],
-                      onSuccess: ({ value }) => value.mcp,
-                    }),
-                    skills: skillNames(h.queries.customization),
-                    compact: true,
-                  },
-                }),
-              )
-          : null,
-      );
-    },
-  })
-  .pipe(Component.provide([GetProject.layer, GetControls.layer, ListCustomizations.layer]));
 
 /* ---------- Settings pages ---------- */
 

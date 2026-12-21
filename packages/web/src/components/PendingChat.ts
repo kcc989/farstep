@@ -101,21 +101,17 @@ export const pendingThread = <M>(
           ),
         h.div.class("composer-dock").children(
           h.div.class("composer").children(
-            h.textarea
-              .class("composer-input")
-              .attr("rows", "1")
-              .attr("placeholder", "Reply")
-              .attr("aria-label", "Reply to this thread")
-              .disabled(true),
             h.div.class("composer-row").children(
               h.span
                 .class("icon-button composer-attach")
                 .attr("aria-hidden", "true")
                 .children(icon(h, "plus", 17)),
-              h.span
-                .class("composer-hint")
-                .children("Enter to send · / for commands · @ for resources"),
-              h.span.class("spacer"),
+              h.textarea
+                .class("composer-input")
+                .attr("rows", "1")
+                .attr("placeholder", "Reply")
+                .attr("aria-label", "Reply to this thread")
+                .disabled(true),
               h.button
                 .class("send-button")
                 .attr("type", "button")
