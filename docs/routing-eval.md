@@ -68,3 +68,18 @@ Workers are told to ask the owner in their reply, not by messaging the project
 chat.
 
 System One (Clef 2) still picks one action per message; it shadows the first route.
+
+## Results with the shared system prompt (2026-12-21, 2 runs per case, OpenRouter)
+
+The prompts now also carry the part that every model gets (docs/system-prompt.md).
+
+| Model            | Before | After |
+| ---------------- | ------ | ----- |
+| Haiku 5.5        | 100%   | 100%  |
+| Sonnet 5.6       | 100%   | 100%  |
+| Gemini 3.8 Flash | 94%    | 97%   |
+| GPT-6 Luna       | 94%    | 94%   |
+
+At 96 runs a model, one run is about 1%, so a change of 3% is within the noise. GPT-6 Luna
+keeps failing three worker-message cases: with no tools, it doubts work it did not see itself
+do, and sends no message.
