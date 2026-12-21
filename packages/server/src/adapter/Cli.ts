@@ -200,8 +200,8 @@ const stringOf = (value: Schema.Json | undefined): string =>
 
 const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
 
-/** How a Claude Code partial-message line starts. */
-const PARTIAL = '{"type":"stream_event"';
+/** What marks a Claude Code partial-message line. */
+const PARTIAL = '"type":"stream_event"';
 
 /** Map one CLI output line to agent events. Unknown lines are dropped. */
 export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
@@ -565,7 +565,7 @@ const cliAdapter =
 
                 // Partial text comes many lines a second, and a reader that starts again
                 // loses nothing by reading those lines twice.
-                return raw.text.startsWith(PARTIAL) ? Effect.void : host.saveOffset(id, line);
+                return raw.text.includes(PARTIAL) ? Effect.void : host.saveOffset(id, line);
               }),
               Stream.mapEffect((raw) => {
                 const events = eventsOfLine(raw.text);
