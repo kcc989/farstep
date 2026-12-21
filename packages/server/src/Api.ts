@@ -467,8 +467,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
     let linearCache: { readonly token: string; readonly expiresAt: number | null } | null = null;
 
     const linearStore = {
-      auth: owner().linearAuth(),
-      app: owner().linearApp(),
+      // Lazy: owner() has no namespace while the stack is built.
+      auth: Effect.suspend(() => owner().linearAuth()),
+      app: Effect.suspend(() => owner().linearApp()),
       unseal,
       seal,
       save: (tokens: Parameters<Linear.TokenStore["save"]>[0]) => owner().saveLinearTokens(tokens),
