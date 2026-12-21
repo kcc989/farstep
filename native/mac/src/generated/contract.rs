@@ -536,6 +536,112 @@ pub struct ChangeDiff {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BrowserController {
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "human")]
+    Human,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserState {
+    pub running: bool,
+    pub controller: BrowserController,
+    pub url: String,
+    pub title: String,
+    pub width: Num,
+    pub height: Num,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetBrowserFramePayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub after: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserFrame {
+    pub seq: Num,
+    pub jpeg: String,
+    pub url: String,
+    pub title: String,
+    pub controller: BrowserController,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetBrowserControllerPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub controller: BrowserController,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BrowserInputMouseType {
+    #[serde(rename = "mousePressed")]
+    MousePressed,
+    #[serde(rename = "mouseReleased")]
+    MouseReleased,
+    #[serde(rename = "mouseMoved")]
+    MouseMoved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BrowserInputMouseButton {
+    #[serde(rename = "left")]
+    Left,
+    #[serde(rename = "middle")]
+    Middle,
+    #[serde(rename = "right")]
+    Right,
+    #[serde(rename = "none")]
+    None,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum BrowserInputHistoryAction {
+    #[serde(rename = "back")]
+    Back,
+    #[serde(rename = "forward")]
+    Forward,
+    #[serde(rename = "reload")]
+    Reload,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+pub enum BrowserInput {
+    #[serde(rename = "mouse")]
+    Mouse {
+        r#type: BrowserInputMouseType,
+        x: Num,
+        y: Num,
+        button: BrowserInputMouseButton,
+        #[serde(rename = "clickCount")]
+        click_count: Num,
+        modifiers: Num,
+    },
+    #[serde(rename = "wheel")]
+    Wheel { x: Num, y: Num, dx: Num, dy: Num },
+    #[serde(rename = "press")]
+    Press { key: String },
+    #[serde(rename = "text")]
+    Text { text: String },
+    #[serde(rename = "navigate")]
+    Navigate { url: String },
+    #[serde(rename = "history")]
+    History { action: BrowserInputHistoryAction },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendBrowserInputPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub input: BrowserInput,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProbeContainerPayload {
     #[serde(rename = "projectId")]
@@ -1935,6 +2041,55 @@ pub struct KillContainer;
 impl Rpc for KillContainer {
     const TAG: &'static str = "KillContainer";
     type Payload = KillContainerPayload;
+    type Success = ();
+}
+
+pub type GetBrowserPayload = WatchThreadPayload;
+
+/// The `GetBrowser` RPC.
+pub struct GetBrowser;
+
+impl Rpc for GetBrowser {
+    const TAG: &'static str = "GetBrowser";
+    type Payload = GetBrowserPayload;
+    type Success = BrowserState;
+}
+
+pub type StartBrowserPayload = WatchThreadPayload;
+
+/// The `StartBrowser` RPC.
+pub struct StartBrowser;
+
+impl Rpc for StartBrowser {
+    const TAG: &'static str = "StartBrowser";
+    type Payload = StartBrowserPayload;
+    type Success = BrowserState;
+}
+
+/// The `GetBrowserFrame` RPC.
+pub struct GetBrowserFrame;
+
+impl Rpc for GetBrowserFrame {
+    const TAG: &'static str = "GetBrowserFrame";
+    type Payload = GetBrowserFramePayload;
+    type Success = Option<BrowserFrame>;
+}
+
+/// The `SetBrowserController` RPC.
+pub struct SetBrowserController;
+
+impl Rpc for SetBrowserController {
+    const TAG: &'static str = "SetBrowserController";
+    type Payload = SetBrowserControllerPayload;
+    type Success = BrowserState;
+}
+
+/// The `SendBrowserInput` RPC.
+pub struct SendBrowserInput;
+
+impl Rpc for SendBrowserInput {
+    const TAG: &'static str = "SendBrowserInput";
+    type Payload = SendBrowserInputPayload;
     type Success = ();
 }
 
