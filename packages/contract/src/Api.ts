@@ -261,7 +261,7 @@ const StartBrowser = Rpc.make("StartBrowser", {
 });
 
 /** The next screen picture after `after`; null when the browser is not running. Waits up to 1.5 s. */
-const BrowserFrameRpc = Rpc.make("BrowserFrame", {
+const GetBrowserFrame = Rpc.make("GetBrowserFrame", {
   payload: { threadId: ThreadId, after: Schema.Number },
   success: Schema.NullOr(BrowserFrame),
   error: ApiError,
@@ -911,7 +911,7 @@ export class Api extends RpcGroup.make(
   KillContainer,
   GetBrowser,
   StartBrowser,
-  BrowserFrameRpc,
+  GetBrowserFrame,
   SetBrowserController,
   SendBrowserInput,
   ResumeThread,

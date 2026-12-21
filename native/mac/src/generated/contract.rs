@@ -484,7 +484,7 @@ pub struct BrowserState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct BrowserFramePayload {
+pub struct GetBrowserFramePayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub after: Num,
@@ -1965,12 +1965,12 @@ impl Rpc for StartBrowser {
     type Success = BrowserState;
 }
 
-/// The `BrowserFrame` RPC.
-pub struct BrowserFrame;
+/// The `GetBrowserFrame` RPC.
+pub struct GetBrowserFrame;
 
-impl Rpc for BrowserFrame {
-    const TAG: &'static str = "BrowserFrame";
-    type Payload = BrowserFramePayload;
+impl Rpc for GetBrowserFrame {
+    const TAG: &'static str = "GetBrowserFrame";
+    type Payload = GetBrowserFramePayload;
     type Success = Option<BrowserFrame>;
 }
 

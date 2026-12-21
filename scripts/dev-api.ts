@@ -1188,7 +1188,7 @@ const handlers = Api.toLayer({
     Effect.promise(() => fetch(`${DEV_BROWSER}/start`, { method: "POST" }).catch(() => null)).pipe(
       Effect.andThen(devBrowserState()),
     ),
-  BrowserFrame: ({ after }) =>
+  GetBrowserFrame: ({ after }) =>
     Effect.promise(async (): Promise<BrowserFrame | null> => {
       const response = await fetch(`${DEV_BROWSER}/frame?after=${after}`).catch(() => null);
 

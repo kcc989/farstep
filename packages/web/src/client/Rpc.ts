@@ -719,7 +719,7 @@ export class SetBrowserController extends UiRpc.CommandService<SetBrowserControl
 /** The next screen picture: a long poll the panel repeats while it is open. */
 export class FetchBrowserFrame extends UiRpc.CommandService<FetchBrowserFrame>()(
   "farstep/FetchBrowserFrame",
-  { group: Api, client: ApiClient, tag: "BrowserFrame", invalidates: () => [] },
+  { group: Api, client: ApiClient, tag: "GetBrowserFrame", invalidates: () => [] },
 ) {}
 
 export class SendBrowserInput extends UiRpc.CommandService<SendBrowserInput>()(

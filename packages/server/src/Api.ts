@@ -1896,7 +1896,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       StartBrowser: (payload) =>
         threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserStart())),
 
-      BrowserFrame: (payload) =>
+      GetBrowserFrame: (payload) =>
         threadOf(payload.threadId).pipe(
           Effect.flatMap(({ stub }) => stub.browserFrame(payload.after)),
         ),

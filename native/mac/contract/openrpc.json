@@ -6100,7 +6100,7 @@
       }
     },
     {
-      "name": "BrowserFrame",
+      "name": "GetBrowserFrame",
       "paramStructure": "by-name",
       "params": [
         {
