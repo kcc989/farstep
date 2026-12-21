@@ -63,7 +63,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
           # Cloudflare Access (docs/trust-boundaries.md): repo variable FARSTEP_ACCESS=on|off. Upstream defaults on, forks off.
           FARSTEP_ACCESS: ${{ vars.FARSTEP_ACCESS || (github.repository_owner == 'kcc989' && 'on' || 'off') }}
+          # One email or a comma-separated list (docs/people.md).
           FARSTEP_ACCESS_EMAIL: ${{ vars.FARSTEP_ACCESS_EMAIL }}
+          # Sender for sign-in links and invites (Cloudflare Email Service). Unset: no email.
+          FARSTEP_EMAIL_FROM: ${{ vars.FARSTEP_EMAIL_FROM }}
           # A fork's first deploy: only someone with this code can claim it (docs/self-host.md).
           FARSTEP_CLAIM_CODE: ${{ secrets.FARSTEP_CLAIM_CODE }}
           # Resource name prefix (packages/server/src/lib/DeployConfig.ts). Unset: Farstep.

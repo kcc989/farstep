@@ -14,6 +14,17 @@ export type SetupStep = typeof SetupStep.Type;
 
 export const SETUP_STEPS: ReadonlyArray<SetupStep> = SetupStep.literals;
 
+/**
+ * The steps one person sees. GitHub and Linear are set up once for the whole
+ * deployment, so only an admin gets that step. Unknown role (still loading): all.
+ */
+export const stepsFor = (role: "admin" | "member" | null): ReadonlyArray<SetupStep> =>
+  role === "member" ? SETUP_STEPS.filter((step) => step !== "tools") : SETUP_STEPS;
+
+/** How many of these steps are done. */
+export const doneCount = (steps: ReadonlyArray<SetupStep>, done: ReadonlySet<SetupStep>) =>
+  steps.filter((step) => done.has(step)).length;
+
 /** Steps that a deployment needs before agents can work. The others are optional. */
 export const REQUIRED_STEPS: ReadonlySet<SetupStep> = new Set(["model"]);
 

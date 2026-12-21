@@ -4,16 +4,18 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  doneCount,
   doneSteps,
   MarkOnboarding,
   REQUIRED_STEPS,
-  SETUP_STEPS,
   SetupStep,
   starterPrompts,
+  stepsFor,
 } from "../client/Onboarding.ts";
 import { holdChat, newProjectId } from "../client/PendingChat.ts";
 import {
   GetGitHub,
+  GetMe,
   GetLinear,
   GetModelSettings,
   GetPreferences,
@@ -31,8 +33,6 @@ const Navigation = Router.navigable(AppRoute);
 
 const Message = UiSchema.TaggedEnum({
   PickedStep: { step: SetupStep },
-  ClickedNext: {},
-  ClickedBack: {},
   ClickedSkipAll: {},
   ChangedDraft: { text: Schema.String },
   PickedStarter: { text: Schema.String },
@@ -61,13 +61,17 @@ const stepSub = {
   chat: "Ask anything. A chat can search the web, write and run code, and make pages you can share.",
 } as const satisfies Record<SetupStep, string>;
 
-const next = (step: SetupStep, by: number): SetupStep =>
-  SETUP_STEPS[Math.min(Math.max(SETUP_STEPS.indexOf(step) + by, 0), SETUP_STEPS.length - 1)] ??
-  step;
+const next = (steps: ReadonlyArray<SetupStep>, step: SetupStep, by: number): SetupStep =>
+  steps[Math.min(Math.max(steps.indexOf(step) + by, 0), steps.length - 1)] ?? step;
 
-const rail = (h: H, current: SetupStep, done: ReadonlySet<SetupStep>) =>
+const rail = (
+  h: H,
+  steps: ReadonlyArray<SetupStep>,
+  current: SetupStep,
+  done: ReadonlySet<SetupStep>,
+) =>
   h.ol.class("welcome-steps").children(
-    SETUP_STEPS.map((step, index) =>
+    steps.map((step, index) =>
       h.li.key(step).children(
         h.button
           .class("welcome-step", step === current && "current", done.has(step) && "done")
@@ -111,6 +115,7 @@ export const WelcomePage = Html.component({
     preferences: { query: GetPreferences, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    me: { query: GetMe, args: () => ({}) },
   },
 })
   .make({
@@ -120,8 +125,6 @@ export const WelcomePage = Html.component({
       ),
     update: {
       PickedStep: ($, { step }) => $.evolve({ step }),
-      ClickedNext: ($) => $.evolve({ step: next($.model.step, 1) }),
-      ClickedBack: ($) => $.evolve({ step: next($.model.step, -1) }),
       ClickedSkipAll: ($) =>
         $.run(
           MarkOnboarding.make({ mark: "done" }).pipe(Command.asNoop),
@@ -163,8 +166,13 @@ export const WelcomePage = Html.component({
 
       const hasModel = done.has("model");
 
+      const steps = stepsFor(AsyncResult.getOrElse(h.queries.me, () => null)?.member.role ?? null);
+
+      // A member never lands on the admin-only step, even from an old link.
+      const step = steps.includes(model.step) ? model.step : (steps[0] ?? model.step);
+
       const body = (() => {
-        switch (model.step) {
+        switch (step) {
           case "model":
             return CredentialsPage(h, { key: "welcome-credentials" });
           case "tools":
@@ -185,7 +193,7 @@ export const WelcomePage = Html.component({
         }
       })();
 
-      const last = model.step === SETUP_STEPS[SETUP_STEPS.length - 1];
+      const last = step === steps[steps.length - 1];
 
       return h.section.class("page welcome").children(
         h.div.class("welcome-head").children(
@@ -195,7 +203,7 @@ export const WelcomePage = Html.component({
             h.p
               .class("page-sub")
               .children(
-                `${done.size} of ${SETUP_STEPS.length} done. Every step can be changed later in Settings.`,
+                `${doneCount(steps, done)} of ${steps.length} done. Every step can be changed later in Settings.`,
               ),
           ),
           h.button
@@ -205,35 +213,35 @@ export const WelcomePage = Html.component({
             .children(hasModel ? "Finish later" : "Skip setup"),
         ),
         h.div.class("welcome-body").children(
-          rail(h, model.step, done),
+          rail(h, steps, step, done),
           h.div.class("welcome-panel").children(
             h.div
               .class("welcome-panel-head")
               .children(
-                h.h2.class("welcome-panel-title").children(stepTitle[model.step]),
-                h.p.class("welcome-panel-sub").children(stepSub[model.step]),
+                h.h2.class("welcome-panel-title").children(stepTitle[step]),
+                h.p.class("welcome-panel-sub").children(stepSub[step]),
               ),
             h.div.class("welcome-embed").children(body),
             last
               ? null
               : h.div.class("welcome-nav").children(
-                  model.step === SETUP_STEPS[0]
+                  step === steps[0]
                     ? h.span.class("spacer")
                     : h.button
                         .class("button button-quiet")
                         .attr("type", "button")
-                        .on("click", Message.ClickedBack())
+                        .on("click", Message.PickedStep({ step: next(steps, step, -1) }))
                         .children("Back"),
                   h.span.class("spacer"),
                   h.button
                     .class(
                       "button",
-                      (done.has(model.step) || !REQUIRED_STEPS.has(model.step)) && "button-primary",
+                      (done.has(step) || !REQUIRED_STEPS.has(step)) && "button-primary",
                     )
                     .attr("type", "button")
-                    .on("click", Message.ClickedNext())
+                    .on("click", Message.PickedStep({ step: next(steps, step, 1) }))
                     .children(
-                      done.has(model.step) ? "Continue" : "Skip for now",
+                      done.has(step) ? "Continue" : "Skip for now",
                       icon(h, "arrowRight", 14),
                     ),
                 ),
@@ -250,6 +258,7 @@ export const WelcomePage = Html.component({
       GetPreferences.layer,
       ListProjects.layer,
       GetModelSettings.layer,
+      GetMe.layer,
     ]),
   );
 

@@ -42,6 +42,7 @@ import {
   Repository,
 } from "./Project.ts";
 import { ScheduledTask } from "./Schedule.ts";
+import { AuthSettings, Device, Invite, Me, Member, OAuthProvider, Passkey, Role } from "./User.ts";
 import { ShadowEntry } from "./SystemOne.ts";
 import {
   Attachment,
@@ -962,6 +963,90 @@ const LabelShadow = Rpc.make("LabelShadow", {
   error: ApiError,
 });
 
+// People (see User.ts). Admin-only calls say so.
+
+const GetMe = Rpc.make("GetMe", { success: Me, error: ApiError });
+
+const UpdateMe = Rpc.make("UpdateMe", {
+  payload: { name: Schema.String, email: Schema.String },
+  success: Me,
+  error: ApiError,
+});
+
+const ListDevices = Rpc.make("ListDevices", { success: Schema.Array(Device), error: ApiError });
+
+const RevokeDevice = Rpc.make("RevokeDevice", {
+  payload: { deviceId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** A new device token for this person (to paste into the CLI or an app); shown once. */
+const NewDeviceToken = Rpc.make("NewDeviceToken", {
+  payload: { name: Schema.String },
+  success: Schema.String,
+  error: ApiError,
+});
+
+const ListPasskeys = Rpc.make("ListPasskeys", {
+  success: Schema.Array(Passkey),
+  error: ApiError,
+});
+
+const DeletePasskey = Rpc.make("DeletePasskey", {
+  payload: { passkeyId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Admin. */
+const ListMembers = Rpc.make("ListMembers", { success: Schema.Array(Member), error: ApiError });
+
+/** Admin: add a person and get their invite link (emailed too when email is on). */
+const InviteMember = Rpc.make("InviteMember", {
+  payload: { email: Schema.String, name: Schema.String, role: Role },
+  success: Invite,
+  error: ApiError,
+});
+
+/** Admin: a fresh invite link for someone, which also signs them in on a new device. */
+const NewInviteLink = Rpc.make("NewInviteLink", {
+  payload: { memberId: Schema.String },
+  success: Invite,
+  error: ApiError,
+});
+
+/** Admin. */
+const SetMemberRole = Rpc.make("SetMemberRole", {
+  payload: { memberId: Schema.String, role: Role },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Admin: remove a person. Their space's data stays in storage. */
+const RemoveMember = Rpc.make("RemoveMember", {
+  payload: { memberId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Admin. */
+const GetAuthSettings = Rpc.make("GetAuthSettings", { success: AuthSettings, error: ApiError });
+
+/** Admin: an empty client id removes the provider; an empty secret keeps the saved one. */
+const SaveAuthProvider = Rpc.make("SaveAuthProvider", {
+  payload: { provider: OAuthProvider, clientId: Schema.String, clientSecret: Schema.String },
+  success: AuthSettings,
+  error: ApiError,
+});
+
+/** Admin: stop trusting a web app address for sign-in. */
+const RemoveAuthOrigin = Rpc.make("RemoveAuthOrigin", {
+  payload: { origin: Schema.String },
+  success: AuthSettings,
+  error: ApiError,
+});
+
 export class Api extends RpcGroup.make(
   ListProjects,
   CreateProject,
@@ -1065,4 +1150,19 @@ export class Api extends RpcGroup.make(
   ListNotifications,
   ListShadow,
   LabelShadow,
+  GetMe,
+  UpdateMe,
+  ListDevices,
+  RevokeDevice,
+  NewDeviceToken,
+  ListPasskeys,
+  DeletePasskey,
+  ListMembers,
+  InviteMember,
+  NewInviteLink,
+  SetMemberRole,
+  RemoveMember,
+  GetAuthSettings,
+  SaveAuthProvider,
+  RemoveAuthOrigin,
 ) {}

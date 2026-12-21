@@ -1,0 +1,82 @@
+# People: several users on one deployment
+
+A deployment can have several people. Each person has a space of their own:
+projects, chats, memory, model sign-ins (Credentials), environments,
+preferences, skills and notifications. Nobody sees another person's space,
+admins included. What the deployment shares stays with the admins: who can
+sign in, GitHub, Linear, and the System One log.
+
+## Roles
+
+| Role   | Can                                                                                                               |
+| ------ | ----------------------------------------------------------------------------------------------------------------- |
+| Admin  | Everything a member can, plus: invite and remove people, change roles, set up sign-in methods, GitHub and Linear. |
+| Member | Use their own space.                                                                                              |
+
+The person who claims a deployment is its first admin. Their space is the
+data the deployment already had, so a one-person deployment that upgrades
+keeps everything: its old owner token becomes the admin's first device.
+
+## Signing in
+
+Sign-in runs on [better-auth](https://www.better-auth.com), inside the `Users`
+Durable Object (its SQLite holds better-auth's tables and this deployment's
+people, devices and invites). A finished sign-in is traded for a **device
+token**: a random 256-bit token that the browser keeps and sends as its bearer
+token, like the old owner token. The Mac app, the desktop and mobile shells
+and the CLI use device tokens too. Settings > Profile and sign-in lists every
+device and can remove one, which signs it out at once.
+
+| Method       | Needs                                                                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Passkey      | Nothing. Added on Profile and sign-in by a device that is signed in. The passkey belongs to the web app's address (its hostname).            |
+| Magic link   | `FARSTEP_EMAIL_FROM` (see below). Only sent to addresses of people here.                                                                     |
+| GitHub       | An OAuth app; the admin pastes its client ID and secret on People > Sign-in methods. Signs in the person whose email matches the GitHub one. |
+| Google       | An OAuth client (Web application), the same way.                                                                                             |
+| Device token | Made on Profile and sign-in > Devices, for an app or the CLI, or pasted on the sign-in page.                                                 |
+
+Nobody can sign up: better-auth's sign-up is off for every method. A person
+exists only once an admin invites them.
+
+## Inviting someone
+
+People > Invite someone: their email, a name and a role. The admin gets a
+link (`<web>/#invite=<code>`), single use, valid for 7 days; with email on,
+the person also gets it by email. Opening the link signs that browser in as
+the person and opens Profile and sign-in, which asks them to add a passkey.
+People > Sign-in link makes a new link for someone who lost their devices.
+
+## Email (magic links and invite emails)
+
+Set `FARSTEP_EMAIL_FROM` (for example `Farstep <signin@example.com>`) in
+`.env` or as a repo variable and deploy. The sender's domain must be set up
+for sending in Cloudflare Email Service; the deploy binds the Api to it with
+that sender only. Unset, magic links are off and invites are links the admin
+passes on.
+
+## Addresses
+
+Through the web Worker, the browser's address reaches the Api in the
+`x-farstep-origin` header. Sign-in builds passkey, OAuth and magic-link URLs
+from it, so the Users object only trusts addresses it knows: the one the
+claim came from, and each one an admin opens the app on. People > Addresses
+lists them. A request naming another address cannot start a sign-in.
+
+## With Cloudflare Access
+
+Access stays an outer gate when it is on: everyone must pass it before the
+app's own sign-in. List each person's email in `FARSTEP_ACCESS_EMAIL`
+(comma-separated) and deploy, or turn Access off (`FARSTEP_ACCESS=off`) once
+people sign in with passkeys. Shared thread links still work only for people
+who pass Access.
+
+## What is shared, and what is not
+
+- Shared (first space, admin-managed): the GitHub App and its installations,
+  the Linear app and workspace, share links, provider model lists, the System
+  One log. Every member's agents can use the repositories the GitHub App is
+  installed on, so install it only on repositories everyone may use.
+- Per person: everything else. Linear's agent and MCP server only join the
+  first space's projects.
+- Removing a person deletes their sign-ins and devices. Their space's data
+  stays in storage; inviting the same address again makes a new, empty space.

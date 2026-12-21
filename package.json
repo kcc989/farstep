@@ -21,6 +21,7 @@
     "fix": "oxlint --fix; oxfmt"
   },
   "dependencies": {
+    "@better-auth/passkey": "1.7.31",
     "@earendil-works/chord": "1.10.0",
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-durable": "1.10.0",
@@ -30,6 +31,7 @@
     "@farstep/design": "workspace:*",
     "@farstep/server": "workspace:*",
     "@farstep/web": "workspace:*",
+    "better-auth": "1.7.31",
     "effect": "4.2.1"
   },
   "devDependencies": {

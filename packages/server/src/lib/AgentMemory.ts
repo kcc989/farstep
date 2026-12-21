@@ -17,7 +17,11 @@ const API = "https://api.cloudflare.com/client/v4/accounts";
 
 /** The profile of one scope: `general`, or `project-<id>`. */
 export const profileOf = (projectId: string | null) =>
-  projectId === null ? "general" : `project-${projectId}`;
+  projectId === null
+    ? "general"
+    : projectId.startsWith("general-")
+      ? projectId
+      : `project-${projectId}`;
 
 export interface Message {
   readonly role: "user" | "assistant";

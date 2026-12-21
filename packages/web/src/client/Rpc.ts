@@ -735,6 +735,131 @@ export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/
   invalidates: () => [LinearTag],
 }) {}
 
+/* ---------- people ---------- */
+
+export const MeTag = Query.Tag("me");
+export const MembersTag = Query.Tag("members");
+export const DevicesTag = Query.Tag("devices");
+export const PasskeysTag = Query.Tag("passkeys");
+export const AuthSettingsTag = Query.Tag("auth-settings");
+
+export class GetMe extends UiRpc.QueryService<GetMe>()("farstep/GetMe", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetMe",
+  tags: [MeTag, MembersTag],
+  staleTime: "60 seconds",
+}) {}
+
+export class UpdateMe extends UiRpc.CommandService<UpdateMe>()("farstep/UpdateMe", {
+  group: Api,
+  client: ApiClient,
+  tag: "UpdateMe",
+  invalidates: () => [MeTag, MembersTag],
+}) {}
+
+export class ListDevices extends UiRpc.QueryService<ListDevices>()("farstep/ListDevices", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListDevices",
+  tags: [DevicesTag],
+  staleTime: "30 seconds",
+}) {}
+
+export class RevokeDevice extends UiRpc.CommandService<RevokeDevice>()("farstep/RevokeDevice", {
+  group: Api,
+  client: ApiClient,
+  tag: "RevokeDevice",
+  invalidates: () => [DevicesTag],
+}) {}
+
+export class NewDeviceToken extends UiRpc.CommandService<NewDeviceToken>()(
+  "farstep/NewDeviceToken",
+  { group: Api, client: ApiClient, tag: "NewDeviceToken", invalidates: () => [DevicesTag] },
+) {}
+
+export class ListPasskeys extends UiRpc.QueryService<ListPasskeys>()("farstep/ListPasskeys", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListPasskeys",
+  tags: [PasskeysTag],
+  staleTime: "30 seconds",
+}) {}
+
+export class DeletePasskey extends UiRpc.CommandService<DeletePasskey>()("farstep/DeletePasskey", {
+  group: Api,
+  client: ApiClient,
+  tag: "DeletePasskey",
+  invalidates: () => [PasskeysTag, MeTag, MembersTag],
+}) {}
+
+export class ListMembers extends UiRpc.QueryService<ListMembers>()("farstep/ListMembers", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListMembers",
+  tags: [MembersTag],
+  staleTime: "15 seconds",
+}) {}
+
+export class InviteMember extends UiRpc.CommandService<InviteMember>()("farstep/InviteMember", {
+  group: Api,
+  client: ApiClient,
+  tag: "InviteMember",
+  invalidates: () => [MembersTag],
+}) {}
+
+export class NewInviteLink extends UiRpc.CommandService<NewInviteLink>()("farstep/NewInviteLink", {
+  group: Api,
+  client: ApiClient,
+  tag: "NewInviteLink",
+  invalidates: () => [MembersTag],
+}) {}
+
+export class SetMemberRole extends UiRpc.CommandService<SetMemberRole>()("farstep/SetMemberRole", {
+  group: Api,
+  client: ApiClient,
+  tag: "SetMemberRole",
+  invalidates: () => [MembersTag],
+}) {}
+
+export class RemoveMember extends UiRpc.CommandService<RemoveMember>()("farstep/RemoveMember", {
+  group: Api,
+  client: ApiClient,
+  tag: "RemoveMember",
+  invalidates: () => [MembersTag],
+}) {}
+
+export class GetAuthSettings extends UiRpc.QueryService<GetAuthSettings>()(
+  "farstep/GetAuthSettings",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetAuthSettings",
+    tags: [AuthSettingsTag],
+    staleTime: "30 seconds",
+  },
+) {}
+
+export class SaveAuthProvider extends UiRpc.CommandService<SaveAuthProvider>()(
+  "farstep/SaveAuthProvider",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SaveAuthProvider",
+    invalidates: () => [AuthSettingsTag],
+  },
+) {}
+
+export class RemoveAuthOrigin extends UiRpc.CommandService<RemoveAuthOrigin>()(
+  "farstep/RemoveAuthOrigin",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "RemoveAuthOrigin",
+    invalidates: () => [AuthSettingsTag],
+  },
+) {}
+
 /* ---------- the workspace browser ---------- */
 
 export const BrowserTag = Query.Tag("browser");
