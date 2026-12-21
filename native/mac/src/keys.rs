@@ -51,6 +51,9 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
         cancel_voice(s);
         return true;
     }
+    if crate::slash::close(s, tx) {
+        return true;
+    }
     if s.tools_open || s.usage_open {
         (s.tools_open, s.usage_open) = (false, false);
         return true;
@@ -94,8 +97,12 @@ pub fn first(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-/// Tab and the up arrow in an empty message box.
-pub fn in_empty_box(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+/// The keys of the message box: those of its open list, else Tab and the up arrow in an
+/// empty box.
+pub fn in_box(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if crate::slash::key(s, ev, tx) {
+        return true;
+    }
     if !s.draft.text.is_empty() || ev.mods != rune::Mods::NONE {
         return false;
     }

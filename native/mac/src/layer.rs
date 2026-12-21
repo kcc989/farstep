@@ -196,7 +196,7 @@ pub fn suggested(s: &State) -> Option<&str> {
 
 pub fn take_suggestion(s: &mut State, tx: &mut Tx) -> bool {
     let Some(text) = suggested(s).map(str::to_owned) else { return false };
-    s.draft = TextEdit::new(text);
+    s.set_draft(text);
     tx.focus("composer", false);
     true
 }

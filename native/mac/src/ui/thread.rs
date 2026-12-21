@@ -453,19 +453,16 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, |s: &mut State, far| s.far_up = far)
         .child(column);
-    let dock = col()
-        .pin(Some(0.0), None, Some(0.0), Some(0.0))
-        .pt(40.0)
-        .px(40.0)
-        .pb(10.0)
-        .items_center()
-        .linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (0.4, p.sheet.c()), (1.0, p.sheet.c())])
-        .child(col().w_full().max_w(tokens::COMPOSER_WIDTH).children(over_composer(s, p)).child(composer(
-            s,
-            p,
-            placeholder,
-        )));
+    let column = col().w_full().max_w(tokens::COMPOSER_WIDTH);
+    let dock = dock(p, column.children(over_composer(s, p)).child(composer(s, p, placeholder)));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
+}
+
+/// `.composer-dock`: the message box over the foot of the transcript, which fades out above it.
+pub fn dock(p: &Palette, content: El) -> El {
+    let fade = el().w_full().h(40.0).linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (1.0, p.sheet.c())]);
+    let body = col().w_full().px(40.0).pb(10.0).items_center().fill(p.sheet.c()).child(content);
+    col().pin(Some(0.0), None, Some(0.0), Some(0.0)).child(fade).child(body)
 }
 
 /// `.banner`: why the thread waits on you, with Sign in again when a credential expired.

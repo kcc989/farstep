@@ -22,6 +22,7 @@ mod layer;
 mod memory;
 mod reveal;
 mod rpc;
+mod slash;
 mod tasks;
 mod theme;
 mod ui;

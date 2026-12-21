@@ -86,7 +86,7 @@ fn start(s: &mut State, tx: &mut Tx, sign: &str) {
         (false, "/") => format!("/{typed}"),
         (false, _) => format!("{typed} {sign}"),
     };
-    s.draft = rune::TextEdit::new(text);
+    s.set_draft(text);
     tx.focus("composer", false);
 }
 
@@ -328,7 +328,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
         .placeholder(placeholder, p.ink3.c())
         .color(p.ink.c())
         .on_edit(|s: &mut State| &mut s.draft)
-        .on_key_preview(crate::keys::in_empty_box)
+        .on_key_preview(crate::keys::in_box)
         .on_submit(|s: &mut State, _| send(s));
     let empty = s.draft.text.trim().is_empty() && s.staged.is_empty();
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
@@ -373,8 +373,10 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .radius(tokens::RADIUS_COMPOSER)
             .fill(p.raised.c())
             .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| stage_files(s, paths))
+            .children(super::slash::view(s, p))
             .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
-            .child(line),
+            // Its key keeps the focus in the text while the list over it comes and goes.
+            .child(line.key("composer-line")),
         p.composer,
     )
     .key("composer-box");

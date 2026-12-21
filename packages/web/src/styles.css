@@ -1545,7 +1545,7 @@ button.side-row {
   bottom: 0;
   left: 0;
   padding: 40px 40px 10px;
-  background: linear-gradient(to bottom, var(--sheet-clear), var(--sheet) 40%);
+  background: linear-gradient(to bottom, var(--sheet-clear), var(--sheet) 40px);
   pointer-events: none;
 }
 
