@@ -1,0 +1,282 @@
+//! The message box (`Composer.ts`): the plus menu, the text and Send or Stop on one line, and
+//! below it, as small plain text, the model, the effort, the permission mode and a ring for
+//! how full the context is.
+
+use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, col, el, row, text_input};
+
+use super::controls::{pick_chat_effort, pick_chat_mode};
+use super::parts::{button, elevate, home_model_picker, icon, label, model_picker, ring, staged_files};
+use crate::app::{
+    Route, State, effort_label, mode_label, pick_files, read_plan_usage, resolve_controls, send, send_text,
+    stage_files, stop_thread,
+};
+use crate::generated::contract::{ContextUsage, ThreadState};
+use crate::generated::icons;
+use crate::generated::tokens::{self, Palette};
+use crate::theme::{self, sans};
+
+/// Share of the window above which the chat says that the context is almost full.
+const CONTEXT_WARN: f64 = 0.8;
+
+/// "12k", "1.2M" (`tokenCount`).
+fn token_count(tokens: f64) -> String {
+    if tokens >= 1_000_000.0 {
+        format!("{:.1}M", tokens / 1_000_000.0)
+    } else if tokens >= 1000.0 {
+        format!("{}k", (tokens / 1000.0).round())
+    } else {
+        format!("{}", tokens.round())
+    }
+}
+
+/// "$1.20", "<$0.01" (`money`).
+fn money(usd: f64) -> String {
+    if usd > 0.0 && usd < 0.005 {
+        "<$0.01".into()
+    } else if usd >= 100.0 {
+        format!("${usd:.0}")
+    } else {
+        format!("${usd:.2}")
+    }
+}
+
+fn share_of(context: &ContextUsage) -> Option<f64> {
+    context.window_tokens.filter(|window| window.0 > 0.0).map(|window| (context.used_tokens.0 / window.0).min(1.0))
+}
+
+fn context_of(s: &State) -> Option<&ContextUsage> {
+    s.data.thread.as_ref()?.context.as_ref()
+}
+
+/// The send button: a 32px ink circle with an up arrow (`.send-button`), dimmed while empty.
+fn send_button(p: &Palette, enabled: bool) -> El {
+    let alpha = if enabled { 1.0 } else { 0.3 };
+    el().size(32.0, 32.0).radius(999.0).fill(theme::mix(p.ink, p.raised, alpha)).center().child(icon(
+        &icons::ARROW_UP_W24,
+        16.0,
+        theme::mix(p.sheet, p.raised, alpha),
+    ))
+}
+
+/// Everything a message can take with it: files, skills, resources, and which tools are on.
+fn plus_menu(_: &mut State, tx: &mut Tx) {
+    let menu = PopupMenu::new()
+        .items([
+            PopupItem::new("files", "Files or images…"),
+            PopupItem::new("skills", "Skills and commands  /"),
+            PopupItem::new("resources", "Files and resources  @"),
+        ])
+        .separator()
+        .item(PopupItem::new("tools", "Tools and connections"));
+    tx.popup_menu(menu, "composer-attach", |s: &mut State, picked, tx| match picked {
+        Some("files") => pick_files(s, tx),
+        Some("skills") => start(s, tx, "/"),
+        Some("resources") => start(s, tx, "@"),
+        Some("tools") => s.tools_open = true,
+        _ => {}
+    });
+}
+
+/// Puts the sign that names a command or a resource at the end of the text.
+fn start(s: &mut State, tx: &mut Tx, sign: &str) {
+    let typed = s.draft.text.trim_end();
+    let text = match (typed.is_empty(), sign) {
+        (true, _) => sign.to_owned(),
+        // A command stands at the start of a message.
+        (false, "/") => format!("/{typed}"),
+        (false, _) => format!("{typed} {sign}"),
+    };
+    s.draft = rune::TextEdit::new(text);
+    tx.focus("composer", false);
+}
+
+fn plus(s: &State, p: &Palette) -> El {
+    let button = el()
+        .size(32.0, 32.0)
+        .center()
+        .radius(tokens::RADIUS_CONTROL)
+        .hover_fill(p.sunken.c())
+        .child(icon(&icons::PLUS, 17.0, p.ink2.c()))
+        .key("composer-attach");
+    // With one thing to add, the button is that thing.
+    if s.route == Route::Home { button.on_press(pick_files) } else { button.on_press(plus_menu) }
+}
+
+/// `.foot-button`: a word below the message box that opens its choices.
+fn foot_button(p: &Palette, content: El) -> El {
+    row()
+        .h(28.0)
+        .px(8.0)
+        .items_center()
+        .radius(tokens::RADIUS_CONTROL)
+        .hover_fill(theme::mix(p.ink, p.sheet, 0.07))
+        .child(content)
+}
+
+/// A gray ring for how full the context is; its panel has the numbers (`UsageRing`).
+fn usage_ring(s: &State, p: &Palette) -> El {
+    let share = context_of(s).and_then(share_of).unwrap_or(0.0);
+    let k = 14.0 / 18.0;
+    let width = 2.2 * k;
+    let mut shape = Shape::new().stroke_svg(&ring(9.0, 9.0, 7.0, k), width, LineCap::Butt, p.track.c());
+    if share > 0.0 {
+        let angle = share.min(0.9999) * std::f64::consts::TAU;
+        let (x, y) = (9.0 + 7.0 * angle.sin(), 9.0 - 7.0 * angle.cos());
+        let large = if angle > std::f64::consts::PI { 1 } else { 0 };
+        let (x, y) = (x as f32 * k, y as f32 * k);
+        let arc = format!("M{} {}A{} {} 0 {large} 1 {x} {y}", 9.0 * k, 2.0 * k, 7.0 * k, 7.0 * k);
+        shape = shape.stroke_svg(&arc, width, LineCap::Butt, p.ink3.c());
+    }
+    foot_button(p, canvas(shape).size(14.0, 14.0)).key("usage-ring").on_press(|s: &mut State| {
+        s.usage_open = !s.usage_open;
+        if s.usage_open {
+            read_plan_usage(s);
+        }
+    })
+}
+
+/// `.usage-panel`: context, this chat's cost, what is left of the plan, and Compact.
+pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
+    if !s.usage_open {
+        return None;
+    }
+    let thread = s.data.thread.as_ref()?;
+    let style = sans(13.0, 19.5, 400.0);
+    let line = |name: String, value: String| {
+        row().w_full().gap(12.0).justify_between().child(label(name, style, p.ink2.c())).child(label(
+            value,
+            style,
+            p.ink.c(),
+        ))
+    };
+    let context = thread.context.as_ref();
+    let used = match context {
+        None => "None yet".to_owned(),
+        Some(context) => match context.window_tokens {
+            Some(window) => format!("{} of {}", token_count(context.used_tokens.0), token_count(window.0)),
+            None => token_count(context.used_tokens.0),
+        },
+    };
+    let share = context.and_then(share_of).unwrap_or(0.0);
+    let model = thread.model.as_ref().or_else(|| s.data.project.as_ref()?.model.as_ref());
+    let plan = (s.data.plan_usage.as_ref())
+        .zip(model)
+        .and_then(|(plans, choice)| plans.iter().find(|plan| plan.credential_id == choice.credential_id));
+    let windows = plan.into_iter().flat_map(|plan| plan.windows.iter()).map(|window| {
+        line(format!("{} limit", window.label), format!("{}% left", (100.0 - window.used_percent.0).round()))
+    });
+    let balance = plan
+        .and_then(|plan| plan.balance.as_ref())
+        .map(|balance| line("Balance".into(), format!("{} left", money(balance.remaining_usd.0))));
+    let meter = el()
+        .w_full()
+        .h(6.0)
+        .radius(999.0)
+        .fill(p.track.c())
+        .child(el().w((248.0 * share) as f32).h(6.0).radius(999.0).fill(p.ink3.c()));
+    let mut compact = button(p, "Compact", false, 32.0).w_full().mt(4.0).key("usage-compact");
+    compact = if context.is_some() {
+        compact.on_press(|s: &mut State| {
+            s.usage_open = false;
+            send_text(s, "/compact".into(), Vec::new());
+        })
+    } else {
+        compact.opacity(0.5)
+    };
+    let panel = col()
+        .w(280.0)
+        .py(14.0)
+        .px(16.0)
+        .gap(10.0)
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.raised.c())
+        .child(line("Context used".into(), used))
+        .child(meter)
+        .child(line("This chat".into(), money(thread.spend.as_ref().map_or(0.0, |spend| spend.cost_usd.0))))
+        .children(windows)
+        .children(balance)
+        .child(compact);
+    Some(
+        elevate(panel, p.group)
+            .anchored("usage-ring", Side::Top, Align::End, 6.0)
+            .modal(true, |s: &mut State| s.usage_open = false)
+            .key("usage-panel"),
+    )
+}
+
+/// `.composer-almost-full`: the one time the context asks for attention by itself.
+fn almost_full(s: &State, p: &Palette) -> Option<El> {
+    context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN)?;
+    let style = sans(13.0, 19.5, 400.0);
+    Some(
+        row().w_full().mb(8.0).px(18.0).gap(4.0).child(label("Context is almost full.", style, p.ink3.c())).child(
+            super::parts::underlined("Compact now", style, p.signal.c())
+                .key("compact-now")
+                .on_press(|s: &mut State| send_text(s, "/compact".into(), Vec::new())),
+        ),
+    )
+}
+
+/// `.composer-foot`: a problem at the left, the chat's settings at the right.
+fn foot(s: &State, p: &Palette) -> El {
+    let word = |text: String| label(text, sans(13.0, 16.0, 400.0), p.ink2.c());
+    let mut foot = row().w_full().h(28.0).mt(6.0).px(8.0).gap(2.0).items_center();
+    if let Some(reason) = &s.send_error {
+        foot = foot.child(label(reason.as_str(), sans(12.5, 18.75, 400.0), p.danger.c()).pl(8.0).shrink().truncate());
+    }
+    foot = foot.child(el().grow(1.0));
+    if s.route == Route::Home {
+        return foot.child(home_model_picker(s, p));
+    }
+    if s.data.thread.is_none() {
+        return foot;
+    }
+    foot = foot.child(model_picker(s, p));
+    if let Some(controls) = s.data.controls.as_ref().map(resolve_controls) {
+        let effort = controls.effort.map_or("Default effort", effort_label).to_owned();
+        foot = foot.child(foot_button(p, word(effort)).key("foot-effort").on_press(pick_chat_effort)).child(
+            foot_button(p, word(mode_label(controls.mode).to_owned())).key("foot-mode").on_press(pick_chat_mode),
+        );
+    }
+    foot.child(usage_ring(s, p))
+}
+
+/// `.composer` over `.composer-foot`. Return sends; Shift+Return starts a new line.
+pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
+    let input = text_input(&s.draft, sans(15.0, 22.5, 400.0))
+        .key("composer")
+        .label(placeholder)
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .max_h(230.0)
+        .py(5.0)
+        .px(4.0)
+        .placeholder(placeholder, p.ink3.c())
+        .color(p.ink.c())
+        .on_edit(|s: &mut State| &mut s.draft)
+        .on_submit(|s: &mut State, _| send(s));
+    let empty = s.draft.text.trim().is_empty() && s.staged.is_empty();
+    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let act = if working && empty {
+        let square = el().size(11.0, 11.0).radius(2.5).fill(p.sheet.c());
+        el().size(32.0, 32.0).radius(999.0).fill(p.ink.c()).center().child(square).key("stop").on_press(stop_thread)
+    } else {
+        send_button(p, !empty).key("send").on_press(|s: &mut State| send(s))
+    };
+    let line = row().w_full().min_h(32.0).gap(6.0).items_end().child(plus(s, p)).child(input).child(act);
+    let card = elevate(
+        col()
+            .w_full()
+            .padding(10.0)
+            .gap(10.0)
+            .radius(tokens::RADIUS_COMPOSER)
+            .fill(p.raised.c())
+            .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| stage_files(s, paths))
+            .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
+            .child(line),
+        p.composer,
+    )
+    .key("composer-box");
+    col().w_full().children(almost_full(s, p)).child(card).child(foot(s, p))
+}

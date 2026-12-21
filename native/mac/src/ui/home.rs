@@ -2,7 +2,8 @@
 
 use rune::{El, col, row};
 
-use super::parts::{composer, label, underlined};
+use super::composer::composer;
+use super::parts::{label, underlined};
 use crate::app::State;
 use crate::generated::tokens::Palette;
 use crate::theme::sans;
@@ -24,7 +25,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                     sans(28.0, 42.0, 600.0).tracking(-0.56),
                     p.ink.c(),
                 )))
-                .child(composer(s, p, "How can I help you today?", "", 72.0, false))
+                .child(composer(s, p, "How can I help you today?"))
                 .child(
                     row()
                         .justify_center()

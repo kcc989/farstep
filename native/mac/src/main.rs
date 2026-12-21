@@ -10,6 +10,7 @@ mod config;
 mod connect;
 mod cron;
 mod customize;
+mod drafts;
 mod export;
 mod files;
 mod generated;
@@ -69,6 +70,11 @@ const SCENES: &[Scene] = &[
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A standalone chat that searched the web, closed and with its steps open.
     ("conversation", |s| open(s, Route::Project("chat_safari".into()))),
+    // The project chat with its usage panel open.
+    ("usage-panel", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        s.usage_open = true;
+    }),
     ("conversation-steps", |s| {
         open(s, Route::Project("chat_safari".into()));
         s.open_steps.extend(["cs2", "step-cs2"].map(String::from));
@@ -115,6 +121,7 @@ fn main() -> std::process::ExitCode {
         ..AppSpec::new("Farstep", (1280.0, 820.0), State::default, ui::view)
     })
     .on_open_url(app::open_url)
+    .on_quit(|s: &mut State, _| drafts::save(s))
     .run();
     std::process::ExitCode::SUCCESS
 }

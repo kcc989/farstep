@@ -186,6 +186,8 @@ pub struct State {
     pub opening: crate::reveal::Opening,
     /// The composer's text.
     pub draft: rune::TextEdit,
+    /// The drafts of the chats that are not on show.
+    pub drafts: crate::drafts::Drafts,
     /// Home's picked model as `credentialId|model`, kept in config.json between runs.
     pub new_chat_model: Option<String>,
     /// Why the last send failed, shown under the composer.
@@ -279,6 +281,8 @@ pub struct State {
     pub share: Option<ShareSheet>,
     /// The composer's Tools pop-over is open.
     pub tools_open: bool,
+    /// The usage panel over the ring below the message box is open.
+    pub usage_open: bool,
     /// The MCP connection whose tools show under it in the controls editor.
     pub controls_expanded: Option<String>,
     /// Why the last change to the controls did not save.
@@ -462,6 +466,7 @@ impl Default for State {
             answer: None,
             opening: crate::reveal::Opening::default(),
             draft: rune::TextEdit::default(),
+            drafts: crate::drafts::Drafts::default(),
             send_error: None,
             staged: Vec::new(),
             images: None,
@@ -508,6 +513,7 @@ impl Default for State {
             project_model: None,
             renaming: None,
             tools_open: false,
+            usage_open: false,
             new_chat_model: crate::config::read().new_chat_model,
             share: None,
             models_adding: None,
@@ -551,6 +557,8 @@ pub enum Update {
     Open(Route),
     /// A send failed: why, and the text and files to put back in the composer.
     SendFailed(String, String, Vec<Staged>),
+    /// A message did not reach this chat, which may not be on show now: why, its text and files.
+    Unsent(Route, String, String, Vec<Staged>),
     /// An attachment's bytes arrived, for the thumbnail with this key.
     Thumb(String, Vec<u8>),
     /// A site's icon arrived, for this host.
@@ -626,6 +634,7 @@ impl Default for Live {
 /// `AppSpec::setup`: keep the waker, and open the first screen unless a scene already did.
 pub fn setup(s: &mut State, waker: Waker) {
     crate::update::check(s.update.clone(), waker.clone());
+    crate::drafts::restore(s);
     s.live.waker = Some(waker);
     if s.live.generation.load(Ordering::SeqCst) == 0 {
         navigate(s, Route::Home);
@@ -646,6 +655,7 @@ pub fn open_now(s: &mut State, route: Route) {
 /// Shows `route` at once with what is cached, and loads it in the background.
 pub fn navigate(s: &mut State, route: Route) {
     let generation = s.live.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    crate::drafts::swap(s, &route);
     if route.project_id() != s.route.project_id() {
         s.data.project = None;
         s.data.threads.clear();
@@ -660,6 +670,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.task_form = None;
         s.renaming = None;
         s.tools_open = false;
+        s.usage_open = false;
         s.share = None;
         s.models_adding = None;
         s.models_notice = None;
@@ -713,9 +724,19 @@ pub fn send(s: &mut State) {
     if text.is_empty() && s.staged.is_empty() {
         return;
     }
+    if thread_on_show(s).is_none() && s.route != Route::Home {
+        s.send_error = Some("The chat is still loading. Try again.".into());
+        return;
+    }
     s.draft = rune::TextEdit::default();
-    s.send_error = None;
     let files = std::mem::take(&mut s.staged);
+    send_text(s, text, files);
+}
+
+/// Sends `text` and `files` to the chat on show, or starts one from Home. The composer keeps
+/// what is typed in it.
+pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
+    s.send_error = None;
     let choice = new_chat_choice(s);
     let target = match &s.route {
         Route::Thread(project_id, thread_id) => Some((project_id.clone(), thread_id.clone())),
@@ -725,7 +746,7 @@ pub fn send(s: &mut State) {
         _ => None,
     };
     let generation = s.live.generation.load(Ordering::SeqCst);
-    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
     std::thread::spawn(move || {
         let client = client();
         let result = match target {
@@ -735,7 +756,7 @@ pub fn send(s: &mut State) {
         let update = match result {
             Ok(Some(route)) => Update::Open(route),
             Ok(None) => return,
-            Err(reason) => Update::SendFailed(reason, text, files),
+            Err(reason) => Update::Unsent(route, reason, text, files),
         };
         if sender.send((generation, update)).is_ok()
             && let Some(wake) = &waker
@@ -743,6 +764,17 @@ pub fn send(s: &mut State) {
             wake();
         }
     });
+}
+
+/// Says why a message was not sent, and puts it back in the composer before what is typed there.
+fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
+    s.send_error = Some(reason);
+    s.staged.splice(0..0, files);
+    s.staged.truncate(crate::files::MAX_ATTACHMENTS);
+    if !text.is_empty() {
+        let typed = s.draft.text.trim();
+        s.draft = rune::TextEdit::new(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
+    }
 }
 
 /// Puts what the Api holds into the form fields of the screen on show (and Discard).
@@ -1161,6 +1193,16 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             continue;
         }
+        // Nor does a message that was not sent: it goes back to its own chat.
+        if let Update::Unsent(route, reason, text, files) = update {
+            changed = true;
+            if route == s.route {
+                put_back(s, reason, text, files);
+            } else {
+                crate::drafts::keep(s, &route, text, files);
+            }
+            continue;
+        }
         // Sign in with browser outlives the screen it started on too.
         if let Update::BrowserSignedIn(result) = update {
             changed = true;
@@ -1181,7 +1223,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             continue;
         }
         match update {
-            Update::Connected(..) | Update::BrowserSignedIn(..) => {}
+            Update::Connected(..) | Update::BrowserSignedIn(..) | Update::Unsent(..) => {}
             Update::Loaded(data) => {
                 s.data = *data;
                 fill_forms(s);
@@ -1316,15 +1358,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_editor = SkillsEditor::Settings;
                 s.skills_notice = None;
             }
-            Update::SendFailed(reason, text, files) => {
-                s.send_error = Some(reason);
-                if s.staged.is_empty() {
-                    s.staged = files;
-                }
-                if s.draft.text.is_empty() {
-                    s.draft = rune::TextEdit::new(&text);
-                }
-            }
+            Update::SendFailed(reason, text, files) => put_back(s, reason, text, files),
         }
         changed = true;
     }
@@ -1481,7 +1515,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     if let Route::Project(id) | Route::Thread(id, _) = route {
         let thread_id = match route {
             Route::Thread(_, thread_id) => Some(thread_id.clone()),
-            _ => None,
+            _ => data_out.project.as_ref().map(|project| project.orchestrator_id.clone()),
         };
         data_out.controls =
             client.call::<GetControls>(&GetControlsPayload { project_id: Some(id.clone()), thread_id }).ok();
@@ -1731,17 +1765,6 @@ pub struct Effective {
     pub rules: BTreeMap<String, ToolRule>,
 }
 
-impl Effective {
-    /// Whether any control is narrower than the default: the Tools button turns blue.
-    pub fn limited(&self) -> bool {
-        self.mode != PermissionMode::Auto
-            || !self.web_search
-            || !self.skills
-            || self.servers.values().any(|on| !on)
-            || self.rules.values().any(|rule| *rule != ToolRule::Allow)
-    }
-}
-
 pub fn resolve_controls(view: &ControlsView) -> Effective {
     let mut out = Effective {
         mode: PermissionMode::Auto,
@@ -1769,7 +1792,9 @@ pub fn controls_target(s: &State) -> Option<(ControlsScope, Option<String>, Opti
     match &s.route {
         Route::Controls => Some((ControlsScope::General, None, None)),
         Route::ProjectControls(id) => Some((ControlsScope::Project, Some(id.clone()), None)),
-        Route::Thread(id, thread_id) => Some((ControlsScope::Chat, Some(id.clone()), Some(thread_id.clone()))),
+        Route::Thread(id, _) | Route::Project(id) => {
+            Some((ControlsScope::Chat, Some(id.clone()), Some(thread_on_show(s)?)))
+        }
         _ => None,
     }
 }
@@ -1788,6 +1813,16 @@ pub fn save_controls(s: &mut State, patch: ControlsPatch) {
             wake();
         }
     });
+}
+
+/// Matches `modeLabel`.
+pub fn mode_label(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Auto => "Auto",
+        PermissionMode::AcceptEdits => "Accept edits",
+        PermissionMode::Ask => "Ask",
+        PermissionMode::Plan => "Plan",
+    }
 }
 
 /// Matches `EFFORT_LABELS`.
@@ -2233,6 +2268,11 @@ pub fn refresh_plan_usage(s: &mut State) {
             wake();
         }
     });
+}
+
+/// Reads what is left of the plans, for the usage panel; the last reading shows meanwhile.
+pub fn read_plan_usage(s: &mut State) {
+    run_job(s, |client| Update::PlanUsage(client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).ok()));
 }
 
 /// Saves the whole model list; `Update::ModelsSaved` reloads or says why it failed.

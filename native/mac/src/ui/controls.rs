@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rune::{Align, El, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
+use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, page_head, settings_page};
 use crate::app::{Route, State, controls_target, effort_label, resolve_controls, save_controls};
@@ -228,6 +228,36 @@ fn pick_effort(s: &mut State, tx: &mut Tx) {
         let Some(picked) = picked else { return };
         let mut patch = empty_patch();
         patch.effort = Some(EFFORTS.into_iter().find(|effort| effort_id(*effort) == picked));
+        save_controls(s, patch);
+    });
+}
+
+/// The effort below the message box: this chat's own, or the default (`ChatModes`).
+pub fn pick_chat_effort(s: &mut State, tx: &mut Tx) {
+    let Some(view) = s.data.controls.as_ref() else { return };
+    let mut items = vec![("default".to_owned(), "Default".to_owned())];
+    items.extend(EFFORTS.iter().map(|effort| (effort_id(*effort).to_owned(), effort_label(*effort).to_owned())));
+    let selected = resolve_controls(view).effort.map_or("default", effort_id);
+    tx.popup_menu(PopupMenu::picker(items, selected), "foot-effort", |s: &mut State, picked, _| {
+        let Some(picked) = picked else { return };
+        let mut patch = empty_patch();
+        patch.effort = Some(EFFORTS.into_iter().find(|effort| effort_id(*effort) == picked));
+        save_controls(s, patch);
+    });
+}
+
+/// The permission mode below the message box, each with what it does.
+pub fn pick_chat_mode(s: &mut State, tx: &mut Tx) {
+    let Some(view) = s.data.controls.as_ref() else { return };
+    let current = resolve_controls(view).mode;
+    let menu = MODES.iter().fold(PopupMenu::new(), |menu, (mode, name)| {
+        menu.item(PopupItem::new(*name, *name).checked(*mode == current))
+            .item(PopupItem::new(format!("{name}-hint"), mode_hint(*mode)).enabled(false))
+    });
+    tx.popup_menu(menu, "foot-mode", |s: &mut State, picked, _| {
+        let Some((mode, _)) = MODES.iter().find(|(_, name)| Some(*name) == picked) else { return };
+        let mut patch = empty_patch();
+        patch.mode = Some(Some(*mode));
         save_controls(s, patch);
     });
 }
@@ -551,6 +581,7 @@ pub fn tools_popover(s: &State, p: &Palette) -> El {
         p.group,
     )
     .child(body)
-    .anchored_fit("composer-box", Side::Top, Align::End, 8.0)
+    .anchored_fit("composer-box", Side::Top, Align::Start, 8.0)
+    .modal(true, |s: &mut State| s.tools_open = false)
     .key("tools-popover")
 }

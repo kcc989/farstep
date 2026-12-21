@@ -1,0 +1,97 @@
+//! What is typed and not sent, one for each chat: a draft stays with its chat when the owner
+//! opens another one, and its text is kept between runs of the app (`Drafts.ts` on the web).
+
+use std::collections::{BTreeMap, HashMap};
+
+use rune::TextEdit;
+
+use crate::app::{Route, State};
+use crate::files::Staged;
+
+/// The drafts of the chats that are not on show, by `key_of`.
+#[derive(Default)]
+pub struct Drafts(HashMap<String, (TextEdit, Vec<Staged>)>);
+
+/// The message box a route shows, if it has one.
+fn key_of(route: &Route) -> Option<String> {
+    match route {
+        Route::Home => Some("home".into()),
+        Route::Project(id) => Some(format!("p:{id}")),
+        Route::Thread(_, id) => Some(format!("t:{id}")),
+        _ => None,
+    }
+}
+
+/// Puts the draft on show away and takes out the one of the route that opens.
+pub fn swap(s: &mut State, to: &Route) {
+    let (from, to) = (key_of(&s.route), key_of(to));
+    if from == to {
+        return;
+    }
+    if let Some(from) = from {
+        let kept = (std::mem::take(&mut s.draft), std::mem::take(&mut s.staged));
+        s.send_error = None;
+        put(s, from, kept);
+    }
+    if let Some((text, files)) = to.as_ref().and_then(|to| s.drafts.0.remove(to)) {
+        s.draft = text;
+        s.staged = files;
+    }
+    write(s, to);
+}
+
+fn put(s: &mut State, key: String, (text, files): (TextEdit, Vec<Staged>)) {
+    if text.text.trim().is_empty() && files.is_empty() {
+        s.drafts.0.remove(&key);
+    } else {
+        s.drafts.0.insert(key, (text, files));
+    }
+}
+
+/// Keeps a message that was not sent for its chat, which is no longer on show.
+pub fn keep(s: &mut State, route: &Route, text: String, files: Vec<Staged>) {
+    let Some(key) = key_of(route) else { return };
+    let typed = s.drafts.0.remove(&key);
+    let (text, mut files) = match typed {
+        Some((later, more)) if !later.text.trim().is_empty() => {
+            (format!("{text}\n\n{}", later.text), files.into_iter().chain(more).collect())
+        }
+        Some((_, more)) => (text, files.into_iter().chain(more).collect()),
+        None => (text, files),
+    };
+    files.truncate(crate::files::MAX_ATTACHMENTS);
+    put(s, key, (TextEdit::new(text), files));
+    save(s);
+}
+
+/// Whether the chat has text or files that wait to be sent.
+pub fn waits(s: &State, route: &Route) -> bool {
+    key_of(route).is_some_and(|key| s.drafts.0.contains_key(&key))
+}
+
+/// Reads what the last run left. Files are not kept: they may have moved.
+pub fn restore(s: &mut State) {
+    let texts = crate::config::read_drafts();
+    s.drafts = Drafts(texts.into_iter().map(|(key, text)| (key, (TextEdit::new(text), Vec::new()))).collect());
+    if let Some((text, _)) = key_of(&s.route).and_then(|key| s.drafts.0.remove(&key)) {
+        s.draft = text;
+    }
+}
+
+/// Writes every draft's text, the one on show too.
+pub fn save(s: &State) {
+    write(s, key_of(&s.route));
+}
+
+/// `shown` is the chat whose draft is in the message box now.
+fn write(s: &State, shown: Option<String>) {
+    let shown = shown.map(|key| (key, s.draft.text.clone()));
+    let texts: BTreeMap<String, String> = (s.drafts.0.iter())
+        .map(|(key, (text, _))| (key.clone(), text.text.clone()))
+        .chain(shown)
+        .filter(|(_, text)| !text.trim().is_empty())
+        .collect();
+    if let Err(e) = crate::config::write_drafts(&texts) {
+        eprintln!("Farstep: could not save the drafts: {e}");
+    }
+}

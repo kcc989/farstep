@@ -3,14 +3,15 @@
 
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
+use super::composer::composer;
 use super::parts::button;
-use super::parts::{activity_line, composer, elevate, icon, icon_button, label, link, user_message, waiting_messages};
+use super::parts::{activity_line, elevate, icon, icon_button, label, link, user_message, waiting_messages};
 use super::prose::{live_prose, prose};
 use super::steps::{self, Call, Results};
 use crate::app::answer_approval;
 use crate::app::open_share;
 use crate::app::{
-    Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, rewind, star_thread, stop_thread,
+    Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, rewind, star_thread,
 };
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::EntryApprovalDoneDecision;
@@ -141,24 +142,10 @@ pub fn view(s: &State, p: &Palette) -> El {
         .child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply to this thread")).child(rail(s, p, project, thread)))
 }
 
-/// `.button-quiet` Stop, in the header while the agent works.
-fn stop_button(p: &Palette) -> El {
-    row()
-        .h(32.0)
-        .px(12.0)
-        .items_center()
-        .radius(tokens::RADIUS_CONTROL)
-        .hover_fill(p.sunken.c())
-        .child(label("Stop", sans(13.0, 16.0, 500.0), p.ink2.c()))
-        .key("stop-thread")
-        .on_press(stop_thread)
-}
-
-/// A standalone chat (`conversation` in `ThreadPage.ts`): its title, Stop while it works, fork
+/// A standalone chat (`conversation` in `ThreadPage.ts`): its title, fork
 /// and share, then the transcript at reading width with its steps. It has no rail.
 pub fn conversation(s: &State, p: &Palette) -> El {
     let name = crate::app::conversation_on_show(s).map(|project| project.name.as_str()).unwrap_or("Chat");
-    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let head = row()
         .h(56.0)
         .pl(24.0)
@@ -168,7 +155,6 @@ pub fn conversation(s: &State, p: &Palette) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .child(label(name, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate())
         .child(el().grow(1.0))
-        .children(working.then(|| stop_button(p)))
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
     col().w_full().h_full().child(head).child(row().grow(1.0).min_h(0.0).child(main(s, p, "Reply")))
@@ -226,9 +212,6 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .child(el().w(10.0))
         .child(pill)
         .child(el().grow(1.0));
-    if thread.state == ThreadState::Working {
-        head = head.child(stop_button(p)).child(el().w(10.0));
-    }
     if thread.state != ThreadState::Resolved {
         head = head.child(row().h(32.0).px(12.0).items_center().radius(tokens::RADIUS_CONTROL).child(label(
             "Resolve",
@@ -450,17 +433,10 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
         .pt(40.0)
         .px(40.0)
-        .pb(20.0)
+        .pb(10.0)
         .items_center()
         .linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (0.4, p.sheet.c()), (1.0, p.sheet.c())])
-        .child(col().w_full().max_w(tokens::COMPOSER_WIDTH).child(composer(
-            s,
-            p,
-            placeholder,
-            "Enter to send · / for commands · @ for resources",
-            23.0,
-            true,
-        )));
+        .child(col().w_full().max_w(tokens::COMPOSER_WIDTH).child(composer(s, p, placeholder)));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
