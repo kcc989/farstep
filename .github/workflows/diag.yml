@@ -63,6 +63,17 @@ jobs:
             curl -fsS -X POST -H "authorization: Bearer $token" "https://$name.$sub.workers.dev/claim" && break
             sleep 10
           done
+      # A new workers.dev address answers 404 from some locations for a while after the first
+      # request passes. The checks start when 20 requests in a row passed.
+      - name: Wait for the address to settle
+        run: |
+          ok=0
+          for i in $(seq 1 120); do
+            if [ "$(curl -s -o /dev/null -w '%{http_code}' "$FARSTEP_API/health")" = "200" ]; then ok=$((ok + 1)); else ok=0; fi
+            [ "$ok" -ge 20 ] && break
+            sleep 1
+          done
+          echo "passed in a row: $ok"
       # With the OPENROUTER_API_KEY secret, the deploy check below gets a real reply from a model.
       - name: Store a model key
         if: env.HAS_MODEL_KEY == 'true'
