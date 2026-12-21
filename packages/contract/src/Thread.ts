@@ -56,6 +56,32 @@ export const compactCommand = (text: string): { readonly instructions: string | 
   return { instructions: instructions === "" ? null : instructions };
 };
 
+/**
+ * A worker's change to a repository stored in Farstep: its branch against the
+ * default branch. It takes the place of a pull request; the owner merges it here.
+ */
+export const ChangeRequest = Schema.Struct({
+  repository: Schema.String,
+  branch: Schema.String,
+  base: Schema.String,
+  /** Commits on the branch that the base does not have. */
+  commits: Schema.Number,
+  files: Schema.Number,
+  insertions: Schema.Number,
+  deletions: Schema.Number,
+  state: Schema.Literals(["open", "merged"]),
+});
+
+export type ChangeRequest = typeof ChangeRequest.Type;
+
+/** The diff of a change request. `truncated`: the patch was cut to fit. */
+export const ChangeDiff = Schema.Struct({
+  patch: Schema.String,
+  truncated: Schema.Boolean,
+});
+
+export type ChangeDiff = typeof ChangeDiff.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -67,6 +93,8 @@ export const ThreadSummary = Schema.Struct({
   reauthUrl: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
   prUrl: Schema.NullOr(Schema.String),
+  /** The change to a repository stored in Farstep, which has no pull requests. */
+  change: Schema.optionalKey(ChangeRequest),
   model: Schema.NullOr(ModelChoice),
   report: Schema.NullOr(WorkerReport),
   /** Context window use after the last model call; missing before the first one. */

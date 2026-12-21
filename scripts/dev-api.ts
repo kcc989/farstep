@@ -155,7 +155,10 @@ const projects: Array<Project> = [
     id: projectId,
     name: "Farstep",
     instructions: "Keep changes small. Open one pull request per task.",
-    repositories: [{ slug: "kcc989/farstep", defaultBranch: "main" }],
+    repositories: [
+      { slug: "kcc989/farstep", defaultBranch: "main" },
+      { slug: "field-notes", defaultBranch: "main", host: "farstep" },
+    ],
     environmentId: EnvironmentId.make("env_default"),
     model: { credentialId: CredentialId.make("cred_claude"), model: "claude-opus-5-5" },
     orchestratorId,
@@ -1050,6 +1053,65 @@ const append = (threadId: string, entry: Entry) =>
     yield* publish(threadId, ThreadEvent.cases.Appended.make({ entry }));
   });
 
+const SAMPLE_PATCH = `diff --git a/src/import.ts b/src/import.ts
+new file mode 100644
+index 0000000..3b1c2aa
+--- /dev/null
++++ b/src/import.ts
+@@ -0,0 +1,9 @@
++/** Read notes from a CSV file: one note per row, the title in the first column. */
++export const parseNotes = (text: string) =>
++  text
++    .split("\\n")
++    .filter((line) => line.trim() !== "")
++    .map((line) => {
++      const [title = "", ...body] = line.split(",");
++      return { title: title.trim(), body: body.join(",").trim() };
++    });
+diff --git a/src/main.ts b/src/main.ts
+index 81f0a5e..c2d9e11 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,6 +1,8 @@
+ import { render } from "./render.ts";
++import { parseNotes } from "./import.ts";
+ 
+-const notes = [];
++const notes = parseNotes(await Bun.file("notes.csv").text());
+ 
+ render(notes);
+-console.log("done");
++console.log(\`\${notes.length} notes\`);
+`;
+
+addThread(
+  summary("thr_csv", "Add CSV import", "ReadyForReview", 6, {
+    branch: "farstep/add-csv-import",
+    change: {
+      repository: "field-notes",
+      branch: "farstep/add-csv-import",
+      base: "main",
+      commits: 2,
+      files: 2,
+      insertions: 12,
+      deletions: 2,
+      state: "open",
+    },
+  }),
+  [
+    Entry.cases.User.make({
+      id: "c1",
+      at: now - 20 * MINUTE,
+      text: "Add a CSV import to field-notes.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "c2",
+      at: now - 6 * MINUTE,
+      text: "The import reads one note per row. The change is on my branch, ready for you to merge.",
+    }),
+  ],
+);
+
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
@@ -1265,6 +1327,27 @@ const handlers = Api.toLayer({
         Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
       );
     }),
+  CreateCodeRepo: ({ projectId: key, name }) =>
+    Effect.flatMap(projectOf(key), (project) =>
+      patchProject(key, {
+        repositories: [
+          ...project.repositories.filter((repo) => repo.slug !== name),
+          { slug: name, defaultBranch: "main", host: "farstep" },
+        ],
+      }),
+    ),
+  GetCodeRepoAccess: ({ name, write }) =>
+    Effect.succeed({
+      remote: `https://0123456789abcdef.artifacts.cloudflare.net/git/farstep-code/${name}.git`,
+      token: `art_v2_x_${"0f".repeat(20)}?expires=${Math.floor(Date.now() / 1000) + 3600}`,
+      expiresAt: Date.now() + 3_600_000,
+      scope: write ? ("write" as const) : ("read" as const),
+    }),
+  GetChangeDiff: ({ threadId }) =>
+    Effect.map(threadOf(threadId), (thread) => ({
+      patch: thread.summary.change === undefined ? "" : SAMPLE_PATCH,
+      truncated: false,
+    })),
   KillContainer: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
   // A real browser server on this machine (packages/server/workspace/browser/browserd.mjs).
   GetBrowser: () => devBrowserState(),

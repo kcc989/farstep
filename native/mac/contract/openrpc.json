@@ -35,6 +35,13 @@
                     },
                     "defaultBranch": {
                       "type": "string"
+                    },
+                    "host": {
+                      "type": "string",
+                      "enum": [
+                        "github",
+                        "farstep"
+                      ]
                     }
                   },
                   "required": [
@@ -247,6 +254,13 @@
                 },
                 "defaultBranch": {
                   "type": "string"
+                },
+                "host": {
+                  "type": "string",
+                  "enum": [
+                    "github",
+                    "farstep"
+                  ]
                 }
               },
               "required": [
@@ -315,6 +329,13 @@
                   },
                   "defaultBranch": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "farstep"
+                    ]
                   }
                 },
                 "required": [
@@ -524,6 +545,13 @@
                 },
                 "defaultBranch": {
                   "type": "string"
+                },
+                "host": {
+                  "type": "string",
+                  "enum": [
+                    "github",
+                    "farstep"
+                  ]
                 }
               },
               "required": [
@@ -592,6 +620,13 @@
                   },
                   "defaultBranch": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "farstep"
+                    ]
                   }
                 },
                 "required": [
@@ -838,6 +873,13 @@
                     },
                     "defaultBranch": {
                       "type": "string"
+                    },
+                    "host": {
+                      "type": "string",
+                      "enum": [
+                        "github",
+                        "farstep"
+                      ]
                     }
                   },
                   "required": [
@@ -926,6 +968,13 @@
                   },
                   "defaultBranch": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "farstep"
+                    ]
                   }
                 },
                 "required": [
@@ -1144,6 +1193,13 @@
                     },
                     "defaultBranch": {
                       "type": "string"
+                    },
+                    "host": {
+                      "type": "string",
+                      "enum": [
+                        "github",
+                        "farstep"
+                      ]
                     }
                   },
                   "required": [
@@ -1289,6 +1345,98 @@
                     "type": "null"
                   }
                 ]
+              },
+              "change": {
+                "type": "object",
+                "properties": {
+                  "repository": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "base": {
+                    "type": "string"
+                  },
+                  "commits": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "files": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "insertions": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "deletions": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "merged"
+                    ]
+                  }
+                },
+                "required": [
+                  "repository",
+                  "branch",
+                  "base",
+                  "commits",
+                  "files",
+                  "insertions",
+                  "deletions",
+                  "state"
+                ],
+                "additionalProperties": false
               },
               "model": {
                 "anyOf": [
@@ -2585,6 +2733,98 @@
                         }
                       ]
                     },
+                    "change": {
+                      "type": "object",
+                      "properties": {
+                        "repository": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": "string"
+                        },
+                        "base": {
+                          "type": "string"
+                        },
+                        "commits": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "files": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "insertions": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "deletions": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "merged"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "repository",
+                        "branch",
+                        "base",
+                        "commits",
+                        "files",
+                        "insertions",
+                        "deletions",
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    },
                     "model": {
                       "anyOf": [
                         {
@@ -3865,6 +4105,98 @@
                             }
                           ]
                         },
+                        "change": {
+                          "type": "object",
+                          "properties": {
+                            "repository": {
+                              "type": "string"
+                            },
+                            "branch": {
+                              "type": "string"
+                            },
+                            "base": {
+                              "type": "string"
+                            },
+                            "commits": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
+                            "files": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
+                            "insertions": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
+                            "deletions": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "open",
+                                "merged"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "repository",
+                            "branch",
+                            "base",
+                            "commits",
+                            "files",
+                            "insertions",
+                            "deletions",
+                            "state"
+                          ],
+                          "additionalProperties": false
+                        },
                         "model": {
                           "anyOf": [
                             {
@@ -5142,6 +5474,98 @@
                           }
                         ]
                       },
+                      "change": {
+                        "type": "object",
+                        "properties": {
+                          "repository": {
+                            "type": "string"
+                          },
+                          "branch": {
+                            "type": "string"
+                          },
+                          "base": {
+                            "type": "string"
+                          },
+                          "commits": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "files": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "insertions": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "deletions": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "merged"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "repository",
+                          "branch",
+                          "base",
+                          "commits",
+                          "files",
+                          "insertions",
+                          "deletions",
+                          "state"
+                        ],
+                        "additionalProperties": false
+                      },
                       "model": {
                         "anyOf": [
                           {
@@ -5869,6 +6293,411 @@
         "name": "result",
         "schema": {
           "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "CreateCodeRepo",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "name",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "importUrl",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "instructions": {
+              "type": "string"
+            },
+            "repositories": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "slug": {
+                    "type": "string"
+                  },
+                  "defaultBranch": {
+                    "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "farstep"
+                    ]
+                  }
+                },
+                "required": [
+                  "slug",
+                  "defaultBranch"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "environmentId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "credentialId": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "credentialId",
+                    "model"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "orchestratorId": {
+              "type": "string"
+            },
+            "mcp": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "expired",
+                      "pending"
+                    ]
+                  },
+                  "auth": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "token",
+                          "oauth"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "tools": {
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "error": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "checkedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "url",
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "createdAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "project",
+                    "conversation"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "instructions",
+            "repositories",
+            "environmentId",
+            "model",
+            "orchestratorId",
+            "mcp",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "importUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "GetCodeRepoAccess",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "name",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "write",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "remote": {
+              "type": "string"
+            },
+            "token": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "scope": {
+              "type": "string",
+              "enum": [
+                "read",
+                "write"
+              ]
+            }
+          },
+          "required": [
+            "remote",
+            "token",
+            "expiresAt",
+            "scope"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "write": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "name",
+          "write"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "GetChangeDiff",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "patch": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "patch",
+            "truncated"
+          ],
+          "additionalProperties": false
         }
       },
       "x-effect-params-schema": {
@@ -7250,6 +8079,98 @@
                   "type": "null"
                 }
               ]
+            },
+            "change": {
+              "type": "object",
+              "properties": {
+                "repository": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "base": {
+                  "type": "string"
+                },
+                "commits": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "files": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "insertions": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "deletions": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "merged"
+                  ]
+                }
+              },
+              "required": [
+                "repository",
+                "branch",
+                "base",
+                "commits",
+                "files",
+                "insertions",
+                "deletions",
+                "state"
+              ],
+              "additionalProperties": false
             },
             "model": {
               "anyOf": [
@@ -13097,6 +14018,13 @@
                   },
                   "defaultBranch": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "farstep"
+                    ]
                   }
                 },
                 "required": [
@@ -13345,6 +14273,13 @@
                   },
                   "defaultBranch": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "farstep"
+                    ]
                   }
                 },
                 "required": [
@@ -13585,6 +14520,13 @@
                   },
                   "defaultBranch": {
                     "type": "string"
+                  },
+                  "host": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "farstep"
+                    ]
                   }
                 },
                 "required": [
