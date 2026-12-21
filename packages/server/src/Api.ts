@@ -2688,7 +2688,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           SaveModelSettings: ({ settings }) => {
-            const entries = [...settings.added, ...settings.hidden];
+            const entries = [...settings.added, ...settings.hidden, ...(settings.favorites ?? [])];
 
             if (entries.length > MODEL_SETTINGS_LIMIT)
               return Effect.fail(

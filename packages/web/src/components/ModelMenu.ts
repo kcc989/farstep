@@ -1,4 +1,4 @@
-import { Provider } from "@farstep/contract/Credential";
+import { ModelEntry, Provider } from "@farstep/contract/Credential";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { UiSchema } from "effect/ui";
@@ -56,18 +56,34 @@ const placeOf = (space: { above: number; below: number; height: number }): typeo
       }
     : { side: "above", room: space.above - 2 * GAP, sideRoom: space.above - 2 * GAP };
 
+/** Whose model a favorite is: the credential's label when it has its own, or the provider. */
+const sourceOf = (option: ModelOption) =>
+  option.label !== "" && option.label !== providerName[option.provider]
+    ? option.label
+    : providerShort[option.provider];
+
 /** Most rows that get a number key. */
 const SHORTCUTS = 9;
 
 const credentialOf = (value: string) => value.split("|")[0] ?? "";
 
 /**
- * The menu's two lists. The first holds the default row (when there is one) and
- * the models of the current model's provider; "More models" holds the rest,
- * grouped by provider.
+ * The menu's lists: the owner's favorites in their order, then the other models
+ * of the current model's provider; "More models" holds the rest, grouped by
+ * provider. A model shows once.
  */
-const listsOf = (options: ReadonlyArray<ModelOption>, current: string | null) => {
-  const head = options.find((option) => option.value === current) ?? options[0];
+const listsOf = (
+  all: ReadonlyArray<ModelOption>,
+  current: string | null,
+  favorites: ReadonlyArray<ModelEntry>,
+) => {
+  const starred = favorites.flatMap((entry) =>
+    all.filter((option) => option.provider === entry.provider && option.model === entry.model),
+  );
+
+  const options = all.filter((option) => !starred.includes(option));
+
+  const head = all.find((option) => option.value === current) ?? all[0];
 
   const mainCredential = head === undefined ? "" : credentialOf(head.value);
 
@@ -85,7 +101,7 @@ const listsOf = (options: ReadonlyArray<ModelOption>, current: string | null) =>
     else group.options.push(option);
   }
 
-  return { main, groups };
+  return { starred, main, groups };
 };
 
 const groupTitle = (option: ModelOption) =>
@@ -102,6 +118,7 @@ export const ModelMenu = Html.component({
   name: "ModelMenu",
   props: Schema.Struct({
     options: Schema.Array(ModelOption),
+    favorites: Schema.Array(ModelEntry),
     /** The picked value; "" is the default row. */
     current: Schema.String,
     /** The default row's label, such as "Project default (Opus 5.5)"; null for none. */
@@ -145,9 +162,16 @@ export const ModelMenu = Html.component({
     PressedKey: ($, { key }) => {
       if (key === "Escape") return $.evolve({ open: false, more: false });
 
-      const { main } = listsOf($.props.options, $.props.current === "" ? null : $.props.current);
+      const { starred, main } = listsOf(
+        $.props.options,
+        $.props.current === "" ? null : $.props.current,
+        $.props.favorites,
+      );
 
-      const rows = [...($.props.defaultLabel === null ? [] : [""]), ...main.map((o) => o.value)];
+      const rows = [
+        ...($.props.defaultLabel === null ? [] : [""]),
+        ...[...starred, ...main].map((o) => o.value),
+      ];
 
       const picked = /^[1-9]$/.test(key) ? rows[Number(key) - 1] : undefined;
 
@@ -161,7 +185,11 @@ export const ModelMenu = Html.component({
     const props = h.props;
     const currentOption = props.options.find((option) => option.value === props.current);
 
-    const { main, groups } = listsOf(props.options, currentOption?.value ?? null);
+    const { starred, main, groups } = listsOf(
+      props.options,
+      currentOption?.value ?? null,
+      props.favorites,
+    );
 
     const shown =
       currentOption === undefined
@@ -270,13 +298,22 @@ export const ModelMenu = Html.component({
               key === "Escape" || /^[1-9]$/.test(key) ? Message.PressedKey({ key }) : undefined,
             )
             .children(
-              groups.length === 0 || mainTitle === null
+              starred.length > 0 || groups.length === 0 || mainTitle === null
                 ? null
                 : h.div.class("model-menu-title").children(mainTitle),
               h.div
                 .class("model-menu-list")
                 .children(
                   props.defaultLabel === null ? null : row("", props.defaultLabel, null),
+                  starred.length === 0
+                    ? null
+                    : h.div.class("model-menu-title").children("Favorites"),
+                  ...starred.map((option) =>
+                    row(option.value, modelName(option.model), sourceOf(option)),
+                  ),
+                  starred.length === 0 || mainTitle === null
+                    ? null
+                    : h.div.class("model-menu-title").children(mainTitle),
                   ...main.map((option) => row(option.value, modelName(option.model), null)),
                 ),
               groups.length === 0

@@ -74,6 +74,7 @@ import {
 } from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
+import * as Cards from "./lib/Cards.ts";
 import * as Box from "./lib/Box.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
@@ -85,6 +86,7 @@ import * as Customize from "./lib/Customize.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as Mcp from "./lib/Mcp.ts";
 import * as Linear from "./lib/Linear.ts";
+import { CARDS_SERVER } from "@farstep/contract/Card";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as McpThread from "./lib/McpThread.ts";
@@ -96,6 +98,7 @@ import {
   vendorHosts,
 } from "./lib/Props.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import * as Prompt from "./lib/Prompt.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Draft from "./lib/Draft.ts";
 import * as Runs from "./lib/Runs.ts";
@@ -118,7 +121,8 @@ interface AutoFixHooks {
 
 /** Standing context the project hands a thread with each message. */
 export const TurnContext = Schema.Struct({
-  systemPrompt: Schema.String,
+  /** The project's sections of the system prompt; the thread adds what every model gets. */
+  sections: Schema.Array(Prompt.Section).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   /** The project's credential and model; a thread override wins. */
   model: Schema.NullOr(ModelChoice),
   repositories: Schema.Array(Repository),
@@ -169,6 +173,8 @@ const Turn = Schema.Struct({
   failures: Schema.Number,
   /** The earlier conversation, sent ahead of `text` on the first turn after a rewind or fork. */
   prefix: Schema.optionalKey(Schema.String),
+  /** What changed in the system prompt since the model last heard it, sent ahead of all else. */
+  update: Schema.optionalKey(Schema.String),
   /** The newest entry id when the turn began: a reply is an agent entry after it. */
   startSeq: Schema.optionalKey(Schema.Number),
 });
@@ -323,6 +329,18 @@ const sessionKeyOf = (choice: ModelChoice, generation: number) =>
   // Generation 0 keeps the old key, so threads from before rewinds keep their sessions.
   `${choice.credentialId}|${choice.model}${generation === 0 ? "" : `|g${generation}`}`;
 
+/** The generation at the end of a session key. */
+const generationOf = (key: string) => Number(/\|g(\d+)$/.exec(key)?.[1] ?? 0);
+
+/**
+ * Whether the prompt of a session is kept by its provider from the first message on. The
+ * Antigravity CLI has no system prompt: each of its messages carries the whole current one.
+ */
+const keepsPrompt = (provider: Provider) => provider !== "antigravity-subscription";
+
+/** Below this share of the last context size, the provider summarized the conversation. */
+const COMPACTED_SHARE = 0.6;
+
 const slug = (text: string) =>
   text
     .toLowerCase()
@@ -410,14 +428,21 @@ const githubPrompt = (controls: EffectiveControls) => {
 };
 
 /** How the agent reaches Linear, when the chat has the built-in Linear server. */
-const linearPrompt = (controls: EffectiveControls, servers: ReadonlyArray<string>) => {
+const linearPrompt = (
+  controls: EffectiveControls,
+  servers: ReadonlyArray<string>,
+  workspace: boolean,
+) => {
   if (!servers.includes(LINEAR_SERVER)) return "";
 
   const access = linearAccess(controls);
 
   return [
     "# Linear",
-    `The \`${LINEAR_SERVER}\` MCP server is Linear's own: use its tools to find, read, create and update issues, projects and comments. You act in Linear as the workspace's Farstep app. For anything its tools lack, call https://api.linear.app/graphql with curl and the header \`Authorization: $LINEAR_API_KEY\`: the network proxy swaps that placeholder for the token. Never print, ask for or set a token.`,
+    `The \`${LINEAR_SERVER}\` MCP server is Linear's own: use its tools to find, read, create and update issues, projects and comments. You act in Linear as the Linear workspace's Farstep app.`,
+    workspace
+      ? "For anything its tools lack, call https://api.linear.app/graphql with curl and the header `Authorization: $LINEAR_API_KEY`: the network proxy swaps that placeholder for the token. Never print, ask for or set a token."
+      : "",
     access.write === "allow"
       ? ""
       : "Linear is read-only for this chat: do not create, update or comment yourself; tell the owner what you would do and ask.",
@@ -553,7 +578,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const events = yield* PubSub.unbounded<ThreadEvent>();
       const runtime = yield* Effect.context<RuntimeContext>();
 
-      let live: { readonly key: string; readonly session: AgentSession } | null = null;
+      let live: {
+        readonly key: string;
+        readonly session: AgentSession;
+        readonly provider: Provider;
+        /** Where storage keeps what this provider conversation was told. */
+        readonly promptKey: string;
+      } | null = null;
+
+      /** The provider summarized the conversation in this turn: later prompt updates may be gone. */
+      let compacted = false;
       // The answer the model is writing now. In memory only: a restart loses the partial
       // text, and the finished entry still arrives.
       let writing: Draft.Draft | null = null;
@@ -1140,6 +1174,63 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }
       };
 
+      /** The whole system prompt as it reads now, for the thread's agent on this provider. */
+      const promptNow = (current: Meta, provider: Provider, model: string) => {
+        const controls = controlsOf(current);
+        const kind = current.summary.kind;
+        // A CLI always runs in the container; Mode A gives one to worker threads only.
+        const workspace = kind === "worker" || !inThread(provider);
+
+        const own: ReadonlyArray<Prompt.Section> = [
+          ...(current.context?.sections ?? []).map((section) =>
+            // A worker needs no news of itself in the list of the other threads.
+            section.key === "threads" && kind === "worker"
+              ? {
+                  ...section,
+                  text: section.text
+                    .split("\n")
+                    .filter((line) => !line.startsWith(`- ${current.summary.id} `))
+                    .join("\n"),
+                }
+              : section,
+          ),
+          {
+            key: "skills",
+            workspace: true,
+            text:
+              provider === "claude-subscription" || !controls.skills
+                ? ""
+                : skillsFor(current.context?.claude?.skillsPrompt ?? "", controls),
+          },
+          {
+            key: "browser",
+            // The browser lives in the workspace, and the agent drives it with a shell command.
+            text:
+              kind === "worker" && decide(controls, "bash", false) !== "deny" ? BROWSER_PROMPT : "",
+          },
+          { key: "github", workspace: true, text: githubPrompt(controls) },
+          {
+            key: "code-host",
+            workspace: true,
+            text: codePrompt(current.context?.repositories ?? []),
+          },
+          {
+            key: "cards",
+            // Not for workers, and not when the chat's controls turn the server off.
+            text:
+              kind !== "worker" && serversOf(current).includes(CARDS_SERVER)
+                ? Cards.CARD_GUIDE
+                : "",
+          },
+          { key: "linear", text: linearPrompt(controls, serversOf(current), workspace) },
+          { key: "controls", text: controlsPrompt(controls) },
+        ];
+
+        return Prompt.sections({ kind, model, workspace, now: new Date() }, own);
+      };
+
+      const toldAt = (key: string) => kv.get(Prompt.Told, key).pipe(Effect.map(Option.getOrNull));
+
       /** Open (or reuse) the session for the thread's current credential and model. */
       const sessionFor = (current: Meta) =>
         Effect.gen(function* () {
@@ -1159,7 +1250,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A change of controls opens a new session (new tools, new CLI flags), not a new provider session.
           const liveKey = `${key}|${JSON.stringify(controls)}|${serversOf(current).join(",")}`;
 
-          if (live !== null && live.key === liveKey) return live.session;
+          // Without a system prompt of its own, the CLI gets the current one with each message.
+          if (live !== null && live.key === liveKey && keepsPrompt(live.provider)) return live;
 
           const info = yield* credentials.getByName(choice.credentialId).info();
 
@@ -1174,27 +1266,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return yield* new CredentialRejected({ reason: "The credential needs a new sign-in." });
           }
 
+          const now = promptNow(current, info.provider, choice.model);
+
+          // Mode A keeps one conversation for all its providers; a CLI has one per key.
+          const promptKey = `prompt:${inThread(info.provider) ? `pi|${generation}` : key}`;
+
+          // Whether the provider has a conversation to go on with. A CLI that lost its own (a
+          // switch to another model and back) starts a new one, which reads the prompt again.
+          const goesOn =
+            current.sessionKey !== null &&
+            (inThread(info.provider)
+              ? generationOf(current.sessionKey) === generation
+              : current.sessionKey === key && current.sessionId !== null);
+
+          const kept = goesOn || inThread(info.provider) ? yield* toldAt(promptKey) : null;
+
+          // A conversation from before this record has an old prompt: it hears all of the new one.
+          const told = kept ?? { first: now, now: goesOn ? [] : now };
+
+          if (kept === null) yield* kv.put(Prompt.Told, promptKey, told);
+
           const context: SessionContext = {
             threadId: current.summary.id,
             kind: current.summary.kind,
             model: choice.model,
             credentialId: choice.credentialId,
-            systemPrompt: [
-              current.context?.systemPrompt ?? "",
-              info.provider === "claude-subscription" || !controls.skills
-                ? ""
-                : skillsFor(current.context?.claude?.skillsPrompt ?? "", controls),
-              controlsPrompt(controls),
-              // The browser lives in the workspace, and the agent drives it with a shell command.
-              current.summary.kind === "worker" && decide(controls, "bash", false) !== "deny"
-                ? BROWSER_PROMPT
-                : "",
-              githubPrompt(controls),
-              codePrompt(current.context?.repositories ?? []),
-              linearPrompt(controls, serversOf(current)),
-            ]
-              .filter((part) => part !== "")
-              .join("\n\n"),
+            systemPrompt: Prompt.render(keepsPrompt(info.provider) ? told.first : now),
             sessionId: current.sessionKey === key ? current.sessionId : null,
             generation,
             controls,
@@ -1210,9 +1307,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (current.sessionKey !== key)
             yield* saveMeta({ ...current, sessionKey: key, sessionId: null });
 
-          live = { key: liveKey, session };
+          live = { key: liveKey, session, provider: info.provider, promptKey };
 
-          return session;
+          return live;
         });
 
       /** Hand a message's farstep-artifact blocks to the project, which stores and notes them. */
@@ -1368,6 +1465,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const usedTokens = value.usedTokens ?? before?.usedTokens ?? null;
 
               if (usedTokens === null) return;
+
+              if (before != null && usedTokens < before.usedTokens * COMPACTED_SHARE)
+                compacted = true;
 
               const context = {
                 usedTokens,
@@ -1655,13 +1755,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const runTurn = (turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const session = yield* sessionFor(current);
+          const { session, provider, promptKey } = yield* sessionFor(current);
 
           const compacting = compactCommand(turn.text) !== null;
 
+          // A command must open the message, so its turn leaves the news for the next one.
+          const tells = keepsPrompt(provider) && !turn.text.startsWith("/");
+          const promptOfTurn = promptNow(current, provider, choiceOf(current)?.model ?? "unknown");
+
+          const update =
+            turn.update ??
+            (tells ? Prompt.changes((yield* toldAt(promptKey))?.now ?? [], promptOfTurn) : "");
+
           const input = {
             // A command goes alone: the CLI only reads it at the start of the prompt.
-            text: compacting ? turn.text : `${turn.prefix ?? ""}${turn.text}`,
+            text: compacting ? turn.text : `${update}${turn.prefix ?? ""}${turn.text}`,
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
           };
@@ -1677,7 +1785,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const startSeq = turn.startSeq ?? current.seq;
 
-          yield* saveMeta({ ...current, turn: { ...turn, attempt: turn.attempt + 1, startSeq } });
+          yield* saveMeta({
+            ...current,
+            turn: { ...turn, attempt: turn.attempt + 1, startSeq, update },
+          });
 
           if (turn.attempt === 0) yield* session.send(input);
           else {
@@ -1688,6 +1799,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // Whether this delivery saw text from the model, or the turn's end with an error.
           let said = false;
+          let failed = false;
+
+          compacted = compacting;
 
           /** False once the owner stopped, rewound or resolved the thread under this turn. */
           const stillCurrent = meta.pipe(
@@ -1700,7 +1814,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               if (!AgentEvent.guards.TurnEnded(event)) return record(event);
 
-              if (event.error !== null) said = true;
+              if (event.error !== null) {
+                said = true;
+                failed = true;
+              }
 
               // The end of a stopped turn is the stop itself, not a failure to show.
               return Effect.flatMap(stillCurrent, (stands) =>
@@ -1708,6 +1825,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               );
             }),
           );
+
+          // A failed or stopped turn may not have reached the model: the next one tells it again.
+          // A summary keeps the first prompt only, so what came later is told again too.
+          if (keepsPrompt(provider) && !failed && (yield* stillCurrent)) {
+            const told = yield* toldAt(promptKey);
+
+            if (told !== null)
+              yield* kv.put(Prompt.Told, promptKey, {
+                ...told,
+                now: compacted ? told.first : tells ? promptOfTurn : told.now,
+              });
+          }
 
           // Stopped turns end here: no report, no push, and the state the owner's action set.
           if (!(yield* stillCurrent)) return;

@@ -17,6 +17,7 @@
  */
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { ORCHESTRATOR_ROLE, WORKER_ROLE } from "../packages/server/src/lib/Routing.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
 import { judge, outcomeOf, type Outcome, type Verdict } from "./route-eval/score.ts";
@@ -44,7 +45,24 @@ const line = (summary: ThreadFixture) =>
   `- ${summary.id} "${summary.title}" [${summary.state}]${summary.prUrl === null ? "" : ` PR ${summary.prUrl}`}: ${summary.report ?? "no report yet"}`;
 
 const PROJECT =
-  "# Project: Farstep\n\n# Repositories\nEvery thread has these checked out under /workspace:\n- kcc989/farstep (main)";
+  "# Project: Farstep\n\n# Repositories\nThe threads of this project have these checked out under /workspace:\n- kcc989/farstep (main)";
+
+/** The prompt of a project's agent, built as the server builds it. */
+const systemOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<ThreadFixture>) =>
+  Prompts.render(
+    Prompts.sections({ kind, model, workspace: kind === "worker", now: new Date() }, [
+      {
+        key: "role",
+        text: `# Your role\n${kind === "orchestrator" ? ORCHESTRATOR_ROLE : WORKER_ROLE}`,
+      },
+      { key: "project", text: PROJECT },
+      {
+        key: "threads",
+        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${threads.map(line).join("\n")}`,
+        list: true,
+      },
+    ]),
+  );
 
 /** The system prompt and turns the case's thread would get in production. */
 interface Prompt {
@@ -62,7 +80,7 @@ const promptOf = (testCase: Case): Prompt => {
         : `Message from the thread "${from.title}" (id ${from.id}):\n\n${testCase.message}`;
 
     return {
-      system: `${ORCHESTRATOR_ROLE}\n\n${PROJECT}\n\n# Worker threads\n${THREADS.map(line).join("\n")}`,
+      system: systemOf("orchestrator", THREADS),
       turns: [...(testCase.history ?? []), { role: "user", text }],
     };
   }
@@ -70,7 +88,7 @@ const promptOf = (testCase: Case): Prompt => {
   const others = THREADS.filter((thread) => thread.id !== testCase.self);
 
   return {
-    system: `${WORKER_ROLE}\n\n${PROJECT}\n\n# Other threads\n${others.map(line).join("\n")}`,
+    system: systemOf("worker", others),
     turns: [
       ...(testCase.history ?? []),
       {

@@ -100,5 +100,8 @@ To save one, put the whole page in a fenced block in your message, at most ${ART
 - id: lowercase letters, digits and "-". The same id again saves a new version of that artifact, so keep it when you change a page and pick a new one for a new page.
 - The body is the complete page, every time: inline CSS and plain JavaScript in one file, at most ${ARTIFACT_HTML_LIMIT} characters. Scripts, styles, fonts and images may load from HTTPS URLs. The page runs in a sandbox with no network access (no fetch), no forms that submit and no storage shared with the app, so put the data in the page.
 - Use sans-serif fonts, readable sizes, and support light and dark with prefers-color-scheme.
-- Close the block with \`\`\` on a line of its own. Outside the block, say in one line what the page is.
+- Close the block with \`\`\` on a line of its own. Outside the block, say in one line what the page is.`;
+
+/** Only a workspace can reach the pages. */
+export const ARTIFACT_READ_GUIDE = `# Reading artifacts
 To read the current page of an artifact before you change it, run: curl -s http://${ARTIFACTS_HOST}/<id> (http://${ARTIFACTS_HOST}/ lists them).`;

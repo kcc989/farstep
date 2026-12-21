@@ -12,7 +12,7 @@ use crate::app::{
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::Attachment;
-use crate::generated::contract::{ModelChoice, PermissionMode, Provider, ThreadState};
+use crate::generated::contract::{ModelChoice, ModelEntry, PermissionMode, Provider, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{self, sans};
@@ -60,6 +60,16 @@ pub fn spinner(size: f32, p: &Palette, ink: Color) -> El {
         ink,
     ))
     .size(size, size)
+}
+
+/// `.working-line`: what the agent does now. It keeps its place while it has nothing to say, so
+/// the text above it does not move when it comes and goes.
+pub fn activity_line(p: &Palette, text: Option<&str>) -> El {
+    let line = row().key("working-line").h(20.0).gap(8.0).items_center();
+    match text {
+        Some(text) => line.child(spinner(13.0, p, p.ink3.c())).child(label(text, sans(13.0, 19.5, 400.0), p.ink3.c())),
+        None => line,
+    }
 }
 
 /// The state glyph every view uses (`stateGlyph` in Icons.ts), 15px.
@@ -126,25 +136,77 @@ fn provider_short(provider: Provider) -> &'static str {
     }
 }
 
+/// Whose model a favorite is: the credential's label when it has its own, or the provider.
+fn source_of(option: &ModelOption) -> &str {
+    if option.label.is_empty() || option.label == provider_name(option.provider) {
+        provider_short(option.provider)
+    } else {
+        &option.label
+    }
+}
+
+/// The owner's favorite models, in their order.
+fn favorites(s: &State) -> &[ModelEntry] {
+    s.data
+        .model_settings
+        .as_ref()
+        .and_then(|settings| settings.favorites.as_ref())
+        .and_then(|favorites| favorites.as_deref())
+        .unwrap_or_default()
+}
+
 /// A menu like Claude's (`ModelMenu`): names only, a check on the current one, number keys,
-/// "More models" for other providers grouped by credential, a muted note at the foot.
-fn model_menu(options: &[ModelOption], current: &str, default_label: Option<String>, note: &str) -> PopupMenu {
+/// the owner's favorites first, "More models" for other providers grouped by credential, a
+/// muted note at the foot.
+fn model_menu(
+    options: &[ModelOption],
+    favorites: &[ModelEntry],
+    current: &str,
+    default_label: Option<String>,
+    note: &str,
+) -> PopupMenu {
     let head = options.iter().find(|option| option.value == current).or(options.first());
     let main_credential = head.map_or("", |option| credential_of(&option.value));
-    let (main, rest): (Vec<&ModelOption>, Vec<&ModelOption>) =
-        options.iter().partition(|option| credential_of(&option.value) == main_credential);
+    let is_favorite =
+        |option: &ModelOption| favorites.iter().any(|f| f.provider == option.provider && f.model == option.model);
+    let starred: Vec<&ModelOption> = favorites
+        .iter()
+        .flat_map(|f| options.iter().filter(move |option| option.provider == f.provider && option.model == f.model))
+        .collect();
+    let (main, rest): (Vec<&ModelOption>, Vec<&ModelOption>) = options
+        .iter()
+        .filter(|option| !is_favorite(option))
+        .partition(|option| credential_of(&option.value) == main_credential);
     let mut menu = PopupMenu::new();
-    if !rest.is_empty()
-        && let Some(first) = main.first()
+    let main_title = main.first().map(|first| PopupItem::new("title", group_title(first)).enabled(false));
+    if starred.is_empty()
+        && !rest.is_empty()
+        && let Some(title) = main_title.clone()
     {
-        menu = menu.item(PopupItem::new("title", group_title(first)).enabled(false));
+        menu = menu.item(title);
     }
     let mut rows: Vec<(String, String)> = Vec::new();
     if let Some(label) = default_label {
         rows.push((String::new(), label));
     }
+    let favorites_at = rows.len();
+    rows.extend(
+        starred
+            .iter()
+            .map(|option| (option.value.clone(), format!("{} · {}", model_name(&option.model), source_of(option)))),
+    );
+    let main_at = rows.len();
     rows.extend(main.iter().map(|option| (option.value.clone(), model_name(&option.model))));
     for (index, (value, title)) in rows.into_iter().enumerate() {
+        if !starred.is_empty() && index == favorites_at {
+            menu = menu.item(PopupItem::new("favorites", "Favorites").enabled(false));
+        }
+        if !starred.is_empty()
+            && index == main_at
+            && let Some(title) = main_title.clone()
+        {
+            menu = menu.item(title);
+        }
         let mut item = PopupItem::new(menu_id(&value), title).checked(value == current);
         if index < 9
             && let Ok(shortcut) = (index + 1).to_string().parse::<Shortcut>()
@@ -267,7 +329,7 @@ fn home_model_picker(s: &State, p: &Palette) -> El {
         let selected = new_chat_current(s).map(|option| option.0).unwrap_or_default();
         let note = "New chats start on this model. Change the list in Settings > Models.";
         tx.popup_menu(
-            model_menu(&home_options(s), &selected, None, note),
+            model_menu(&home_options(s), favorites(s), &selected, None, note),
             "model-picker",
             |s: &mut State, picked, _| {
                 if let Some(value) = picked.filter(|value| value.contains('|')) {
@@ -298,7 +360,7 @@ fn pick_thread_model(s: &mut State, tx: &mut Tx) {
         None => "Default".to_owned(),
     };
     let note = "Applies to this thread. Change the list in Settings > Models.";
-    let menu = model_menu(&thread_options(s), &thread_current(s), Some(default), note);
+    let menu = model_menu(&thread_options(s), favorites(s), &thread_current(s), Some(default), note);
     tx.popup_menu(menu, "model-picker", |s: &mut State, picked, _| {
         let Some(value) = picked else { return };
         let model = match value {

@@ -130,9 +130,9 @@ export const groupSteps = <Step extends { readonly name: string; readonly input?
   return groups;
 };
 
-/** What the block says while its last step runs. */
-export const stepsLive = (names: ReadonlyArray<string>) => {
+/** What the block says while the agent works in it: the step that runs, or the thinking between steps. */
+export const stepsLive = (names: ReadonlyArray<string>, running: boolean) => {
   const last = names.at(-1);
 
-  return last === undefined ? "Thinking" : PHRASES[stepKindOf(last)].live;
+  return last === undefined || !running ? "Thinking" : PHRASES[stepKindOf(last)].live;
 };

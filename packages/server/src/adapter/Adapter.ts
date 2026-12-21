@@ -89,7 +89,7 @@ export interface SessionContext {
   readonly kind: "orchestrator" | "worker";
   readonly model: string;
   readonly credentialId: string;
-  /** Project instructions, memory index and role text, as one system prompt. */
+  /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */
   readonly systemPrompt: string;
   /** Provider session ID saved from an earlier run (Mode B resume). */
   readonly sessionId: string | null;

@@ -51,6 +51,7 @@ import type * as Mcp from "../lib/Mcp.ts";
 import { toolName } from "../lib/Mcp.ts";
 import { type SamplingRequest, textOfSamplingContent } from "../lib/McpModern.ts";
 import type { Verdict } from "../lib/Approvals.ts";
+import { WORK_RULES } from "../lib/Prompt.ts";
 import { isReadOnly, type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import {
@@ -793,7 +794,7 @@ const subagentExtension = (
               });
 
               const change: AgentChange = {
-                instructions: `You are the subagent "${agent.name}", started by another agent for one task. Work on it alone, then end with a final answer that reports what you found or did; only that answer goes back.\n\n${file.replace(FRONTMATTER, "").trim()}`,
+                instructions: `You are the subagent "${agent.name}", started by another agent for one task. Work on it alone, then end with a final answer that reports what you found or did; only that answer goes back.\n\n${WORK_RULES}\n\n${file.replace(FRONTMATTER, "").trim()}`,
                 extensions: { remove: [extension, ...keepOut] },
                 tools: { remove: removed },
               };

@@ -3,13 +3,15 @@
 
 use rune::{El, col, el, row};
 
-use super::parts::{composer, icon, icon_button, label, link, spinner, underlined, user_message};
-use super::prose::prose;
+use super::parts::{activity_line, composer, icon, icon_button, label, link, spinner, underlined, user_message};
+use super::prose::{live_prose, prose};
 use crate::app::{Route, State};
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection, ThreadState, ThreadSummary, WorkerReport};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::reveal::{shown, steady_id, writing};
 use crate::theme::sans;
+use crate::web::steps_live;
 
 /// A thread row under a message.
 struct Link {
@@ -130,10 +132,27 @@ fn main(s: &State, p: &Palette, name: &str) -> El {
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
     let open = |thread_id: &str| Route::Thread(project_id.clone(), thread_id.to_owned());
     let row_of = |link_to: &Link| link(thread_row(p, link_to, by_id(&link_to.thread_id)), open(&link_to.thread_id));
-    let transcript = items_of(&s.data.entries).into_iter().map(|item| match item {
+    let entries = shown(&s.answer, &s.data.entries);
+    let live = writing(&s.answer, &s.data.entries);
+    let last = entries.iter().rposition(|entry| matches!(entry, Entry::Assistant { .. }));
+    // The answer that is being written is the last one there is.
+    let live = live.is_some_and(|id| last.is_some_and(|index| steady_id(&entries[index]) == id));
+    let items = items_of(&entries);
+    let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
+    let activity = match entries.last() {
+        _ if live => None,
+        Some(Entry::ToolCall { name, .. }) => Some(steps_live(Some(name))),
+        _ => Some(steps_live(None)),
+    };
+    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
         Item::User(text, attachments) => user_message(s, p, &text, &attachments),
         Item::Agent(text, links) => {
-            let mut message = col().w_full().child(prose(&text, p));
+            let mut message = col().w_full().child(if live && newest == Some(index) {
+                live_prose(&text, p)
+            } else {
+                prose(&text, p)
+            });
             if !links.is_empty() {
                 message = message.child(col().mt(10.0).children(links.iter().map(row_of)));
             }
@@ -159,16 +178,27 @@ fn main(s: &State, p: &Palette, name: &str) -> El {
         Item::Notice(text) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
     });
 
-    col().grow(1.0).min_w(0.0).child(col().grow(1.0).min_h(0.0).pt(31.0).px(40.0).gap(30.0).children(transcript)).child(
-        col().pt(40.0).px(40.0).pb(20.0).child(composer(
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(
+            col()
+                .grow(1.0)
+                .min_h(0.0)
+                .pt(31.0)
+                .px(40.0)
+                .gap(30.0)
+                .children(transcript)
+                .children(working.then(|| activity_line(p, activity))),
+        )
+        .child(col().pt(40.0).px(40.0).pb(20.0).child(composer(
             s,
             p,
             &format!("Message {name}"),
             "Enter to send · / for commands · @ for resources",
             23.0,
             true,
-        )),
-    )
+        )))
 }
 
 /// `.thread-curve`: a 14 × 12 quarter round joining a row to the message above.

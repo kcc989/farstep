@@ -14,13 +14,11 @@ import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 
 /** When to ask for a card. One section of the system prompt, for every role. */
 export const CARD_GUIDE = `# Cards
-Some answers are better seen than read. The "${CARDS_SERVER}" MCP server has tools that put a card above your answer and give you the same facts as text:
-- weather: the weather or the forecast of a place.
-- scores: the scores and the schedule of a league on one day, or one team's game.
-- map: where one place is, or up to 6 places together.
-Call one when the owner asks for what it shows. The facts come from a live source, so use them in place of a web search for the same facts. Call it one time for each question; do not call it for a passing mention of the weather, a team or a place.
-After a card, write only what the card does not show: what stands out, and what it means for the owner's question. Do not repeat the card as a list or a table.
-When no card fits and the owner must see something to understand it (a chart, a comparison, a timeline), make an artifact. For all other answers, use text.`;
+Some answers are better seen than read. The tools of the "${CARDS_SERVER}" MCP server put a card above your answer (a forecast, a scoreboard, a map) and give you the same facts as text, from a live source.
+- Use a card when the owner asks for what it shows. Call it one time for each question, in place of a web search for the same facts. Do not call it for a passing mention of the weather, a team or a place.
+- After a card, write only what it does not show: what stands out, and what it means for the owner's question. Do not repeat the card as a list or a table.
+- When no card fits and the owner must see something to understand it (a chart, a comparison, a timeline), make an artifact.
+- For all other answers, use text.`;
 
 class CardError extends Schema.TaggedError<CardError>()("CardError", {
   message: Schema.String,

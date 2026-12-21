@@ -22,7 +22,12 @@ struct Inline {
     bold: usize,
     italic: usize,
     link: usize,
+    /// The text is being written: new words fade in.
+    live: bool,
 }
+
+/// How long a new word takes to fade in, in seconds.
+const WORD_FADE: f32 = 0.22;
 
 impl Inline {
     /// Inline code: 5px of padding each side (two no-break spaces at 10px), then the code in a box.
@@ -76,13 +81,12 @@ impl Inline {
         let text = std::mem::take(&mut self.text);
         let spans = std::mem::take(&mut self.spans);
         let boxes = std::mem::take(&mut self.boxes);
-        Some(
-            rich(text, spans)
-                .font(sans(self.size, self.size * 1.65, 400.0))
-                .color(p.prose.c())
-                .wrap()
-                .text_highlights(boxes),
-        )
+        let block = rich(text, spans)
+            .font(sans(self.size, self.size * 1.65, 400.0))
+            .color(p.prose.c())
+            .wrap()
+            .text_highlights(boxes);
+        Some(if self.live { block.reveal(WORD_FADE).wrap_greedy() } else { block })
     }
 }
 
@@ -91,13 +95,22 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
     prose_sized(markdown, p, SIZE)
 }
 
+/// `prose` for an answer that is still being written (`liveProse`).
+pub fn live_prose(markdown: &str, p: &Palette) -> El {
+    blocks_of(&crate::reveal::steady_markdown(markdown), p, SIZE, true)
+}
+
 /// `prose` at another font size (`.mem-prose` is 15px).
 pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
+    blocks_of(markdown, p, size, false)
+}
+
+fn blocks_of(markdown: &str, p: &Palette, size: f32, live: bool) -> El {
     let gap = size * 0.75;
     // Each block with its bottom margin: 0.75em of its own font size.
     let mut blocks: Vec<(El, f32)> = Vec::new();
     let mut inline =
-        Inline { size, text: String::new(), spans: Vec::new(), boxes: Vec::new(), bold: 0, italic: 0, link: 0 };
+        Inline { size, text: String::new(), spans: Vec::new(), boxes: Vec::new(), bold: 0, italic: 0, link: 0, live };
     let mut list: Option<Vec<El>> = None;
     let mut code: Option<String> = None;
     let mut ends_with_list = false;
