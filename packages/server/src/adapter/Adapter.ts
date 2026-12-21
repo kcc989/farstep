@@ -112,6 +112,11 @@ export interface AgentSession {
   readonly send: (input: TurnInput) => Effect.Effect<void, AdapterFailure, RuntimeContext>;
   /** Events of the running turn, ending after TurnEnded. */
   readonly stream: Stream.Stream<AgentEvent, AdapterFailure, RuntimeContext>;
+  /**
+   * Give the running turn another owner message, which the model reads after its current
+   * step. False when the turn did not take it. Missing where the provider has no such way.
+   */
+  readonly join?: (input: TurnInput) => Effect.Effect<boolean, never, RuntimeContext>;
   /** Interrupt the running turn. */
   readonly stop: Effect.Effect<void, never, RuntimeContext>;
   /** Re-attach after DO eviction or container death; continues the running turn. */

@@ -235,6 +235,23 @@ pub struct ThreadSpend {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub path: String,
+    pub name: String,
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+    pub size: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WaitingMessage {
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+    pub text: String,
+    pub attachments: Vec<Attachment>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
     #[serde(rename = "projectId")]
@@ -266,21 +283,14 @@ pub struct ThreadSummary {
     pub auto_fix: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub starred: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<Vec<WaitingMessage>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WatchThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Attachment {
-    pub path: String,
-    pub name: String,
-    #[serde(rename = "contentType")]
-    pub content_type: String,
-    pub size: Num,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -487,6 +497,19 @@ pub struct SendMessagePayload {
     pub request_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attachments: Option<Vec<Attachment>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendNowPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoveWaitingSuccess {
+    pub removed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2332,6 +2355,26 @@ impl Rpc for StopThread {
     const TAG: &'static str = "StopThread";
     type Payload = StopThreadPayload;
     type Success = ();
+}
+
+/// The `SendNow` RPC.
+pub struct SendNow;
+
+impl Rpc for SendNow {
+    const TAG: &'static str = "SendNow";
+    type Payload = SendNowPayload;
+    type Success = ();
+}
+
+pub type RemoveWaitingPayload = SendNowPayload;
+
+/// The `RemoveWaiting` RPC.
+pub struct RemoveWaiting;
+
+impl Rpc for RemoveWaiting {
+    const TAG: &'static str = "RemoveWaiting";
+    type Payload = RemoveWaitingPayload;
+    type Success = RemoveWaitingSuccess;
 }
 
 /// The `ResolveThread` RPC.

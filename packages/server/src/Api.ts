@@ -2290,6 +2290,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
           StopThread: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.stop())),
 
+          SendNow: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.sendNow(payload.requestId)),
+            ),
+
+          RemoveWaiting: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.removeWaiting(payload.requestId)),
+              Effect.map((removed) => ({ removed })),
+            ),
+
           ResolveThread: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),

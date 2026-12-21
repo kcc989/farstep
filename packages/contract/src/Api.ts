@@ -146,9 +146,27 @@ const SendMessage = Rpc.make("SendMessage", {
   error: ApiError,
 });
 
+/** End the running turn. Messages that wait go on: the first one runs next. */
 const StopThread = Rpc.make("StopThread", {
   payload: { threadId: ThreadId },
   success: Schema.Void,
+  error: ApiError,
+});
+
+/** End the running turn and run this waiting message next. */
+const SendNow = Rpc.make("SendNow", {
+  payload: { threadId: ThreadId, requestId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/**
+ * Take a waiting message back, to remove or edit it. `removed` is false when the agent
+ * already has it.
+ */
+const RemoveWaiting = Rpc.make("RemoveWaiting", {
+  payload: { threadId: ThreadId, requestId: Schema.String },
+  success: Schema.Struct({ removed: Schema.Boolean }),
   error: ApiError,
 });
 
@@ -1120,6 +1138,8 @@ export class Api extends RpcGroup.make(
   WatchThread,
   SendMessage,
   StopThread,
+  SendNow,
+  RemoveWaiting,
   ResolveThread,
   RenameThread,
   StarThread,
