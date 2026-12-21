@@ -13001,13 +13001,28 @@
                   "type": "null"
                 }
               ]
+            },
+            "apiUrl": {
+              "type": "string"
+            },
+            "appApiUrl": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
             "app",
             "installations",
             "checkedAt",
-            "lastEventAt"
+            "lastEventAt",
+            "apiUrl",
+            "appApiUrl"
           ],
           "additionalProperties": false
         }
@@ -13245,13 +13260,28 @@
                   "type": "null"
                 }
               ]
+            },
+            "apiUrl": {
+              "type": "string"
+            },
+            "appApiUrl": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
             "app",
             "installations",
             "checkedAt",
-            "lastEventAt"
+            "lastEventAt",
+            "apiUrl",
+            "appApiUrl"
           ],
           "additionalProperties": false
         }
@@ -13391,6 +13421,16 @@
             },
             "webhookUrl": {
               "type": "string"
+            },
+            "appWebhookUrl": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -13400,7 +13440,8 @@
             "projectId",
             "lastEventAt",
             "callbackUrl",
-            "webhookUrl"
+            "webhookUrl",
+            "appWebhookUrl"
           ],
           "additionalProperties": false
         }
@@ -13546,6 +13587,16 @@
             },
             "webhookUrl": {
               "type": "string"
+            },
+            "appWebhookUrl": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -13555,7 +13606,8 @@
             "projectId",
             "lastEventAt",
             "callbackUrl",
-            "webhookUrl"
+            "webhookUrl",
+            "appWebhookUrl"
           ],
           "additionalProperties": false
         }
@@ -13734,6 +13786,16 @@
             },
             "webhookUrl": {
               "type": "string"
+            },
+            "appWebhookUrl": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -13743,7 +13805,8 @@
             "projectId",
             "lastEventAt",
             "callbackUrl",
-            "webhookUrl"
+            "webhookUrl",
+            "appWebhookUrl"
           ],
           "additionalProperties": false
         }
@@ -13766,6 +13829,150 @@
           "projectId"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "MovedLinearApp",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "clientId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "webhooks": {
+              "type": "boolean"
+            },
+            "workspace": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "organizationId": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "urlKey": {
+                      "type": "string"
+                    },
+                    "appUserId": {
+                      "type": "string"
+                    },
+                    "appUserName": {
+                      "type": "string"
+                    },
+                    "scopes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "connectedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "organizationId",
+                    "name",
+                    "urlKey",
+                    "appUserId",
+                    "appUserName",
+                    "scopes",
+                    "connectedAt"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectId": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "lastEventAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "callbackUrl": {
+              "type": "string"
+            },
+            "webhookUrl": {
+              "type": "string"
+            },
+            "appWebhookUrl": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "clientId",
+            "webhooks",
+            "workspace",
+            "projectId",
+            "lastEventAt",
+            "callbackUrl",
+            "webhookUrl",
+            "appWebhookUrl"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "not": {
+          "type": "null"
+        }
       }
     },
     {

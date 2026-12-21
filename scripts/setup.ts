@@ -452,3 +452,7 @@ if (domain !== "")
   say(`  A new domain's certificate can take a few minutes. Until then use ${workersDevUrl}.`);
 
 say(`  Then sign in to a model provider under Settings > Credentials. See docs/self-host.md.`);
+
+say(
+  `  To let agents work in GitHub and Linear, connect your own apps under Settings > Integrations (docs/github.md, docs/linear.md).`,
+);

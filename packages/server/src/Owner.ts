@@ -43,6 +43,8 @@ export const GitHubAppRecord = Schema.Struct({
   webhookSecret: Schema.String,
   clientId: Schema.String,
   clientSecret: Schema.String,
+  /** The Api origin the App's URLs on GitHub name (the origin when it was made). */
+  apiUrl: Schema.optional(Schema.String),
 });
 
 export type GitHubAppRecord = typeof GitHubAppRecord.Type;
@@ -59,6 +61,8 @@ const GitHubStart = Schema.Struct({
   organization: Schema.NullOr(Schema.String),
   /** The Api's public origin, for the manifest's URLs. */
   apiUrl: Schema.String,
+  /** The web app's origin, for the App's homepage on GitHub; empty when unknown. */
+  homepage: Schema.optional(Schema.String),
 });
 
 export type GitHubStart = typeof GitHubStart.Type;
@@ -72,6 +76,8 @@ export const LinearAppRecord = Schema.Struct({
   webhookSecret: Schema.String,
   /** The web app's origin, for links from Linear to threads; empty when unknown. */
   webUrl: Schema.optional(Schema.String),
+  /** The webhook URL shown when the app was saved (the one pasted in Linear). */
+  webhookUrl: Schema.optional(Schema.String),
 });
 
 export type LinearAppRecord = typeof LinearAppRecord.Type;
@@ -190,6 +196,15 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             yield* kv.remove("github:installations");
           }),
 
+        /** The App's webhook now names this Api origin. */
+        moveGithubApp: (apiUrl: string) =>
+          Effect.gen(function* () {
+            const record = yield* kv.get(GitHubAppRecord, "github:app");
+
+            if (Option.isSome(record))
+              yield* kv.put(GitHubAppRecord, "github:app", { ...record.value, apiUrl });
+          }),
+
         forgetGithubApp: () =>
           Effect.gen(function* () {
             yield* kv.remove("github:app");
@@ -210,7 +225,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         noteGithubEvent: () => kv.put(Schema.Number, "github:event", Date.now()),
 
-        githubStatus: () =>
+        /** The status, with this Api's origin now (apiUrl) to compare with the App's. */
+        githubStatus: (apiUrl: string) =>
           Effect.gen(function* () {
             const app = yield* kv.get(GitHubAppRecord, "github:app");
             const installs = yield* kv.get(GitHubInstallations, "github:installations");
@@ -227,6 +243,11 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
                 onSome: (value) => value.checkedAt,
               }),
               lastEventAt: Option.getOrNull(event),
+              apiUrl,
+              appApiUrl: Option.match(app, {
+                onNone: () => null,
+                onSome: (record) => record.apiUrl ?? null,
+              }),
             };
 
             return status;
@@ -242,7 +263,7 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             return nonce;
           }),
 
-        /** Is the state one this deployment handed out in the last 15 minutes? Used once either way. */
+        /** The start for a state this deployment handed out in the last 15 minutes, or null. Used once either way. */
         takeGithubStart: (nonce: string) =>
           Effect.gen(function* () {
             const key = `github:start:${nonce}`;
@@ -251,8 +272,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             yield* kv.remove(key);
 
             return Option.match(start, {
-              onNone: () => false,
-              onSome: (value) => Date.now() - value.at < GITHUB_START_MS,
+              onNone: () => null,
+              onSome: (value) => (Date.now() - value.at < GITHUB_START_MS ? value : null),
             });
           }),
 
@@ -278,6 +299,15 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               yield* kv.remove("linear:auth");
 
             yield* kv.put(LinearAppRecord, "linear:app", record);
+          }),
+
+        /** The owner changed the app's URLs in Linear to this webhook URL (and its callback URL). */
+        moveLinearApp: (webhookUrl: string) =>
+          Effect.gen(function* () {
+            const record = yield* kv.get(LinearAppRecord, "linear:app");
+
+            if (Option.isSome(record))
+              yield* kv.put(LinearAppRecord, "linear:app", { ...record.value, webhookUrl });
           }),
 
         linearAuth: () =>

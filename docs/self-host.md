@@ -109,8 +109,33 @@ Then:
 1. Settings > Credentials: sign in to at least one model provider (Claude,
    ChatGPT, Gemini or an API key).
 2. Settings > This device: the owner token. Paste it on your other devices.
-3. Create a project and add a GitHub token to its environment for worker
-   threads that open pull requests.
+3. Settings > Integrations: connect GitHub and Linear (see below).
+4. Create a project.
+
+## GitHub and Linear
+
+Each deployment connects its own GitHub App and its own Linear app. Nothing is
+shared with any other copy, and the keys stay in your Cloudflare account.
+
+- **GitHub** (about 3 clicks, no keys to paste): Settings > Integrations >
+  GitHub > **Create on GitHub**. GitHub makes an App for your deployment from
+  a manifest, then you install it on the repositories agents may use. App
+  names are global on GitHub, so the suggested name has a random suffix;
+  change it if you like. See [github.md](github.md).
+- **Linear** (about 6 clicks): Linear has no manifest flow, so you make an
+  OAuth app in Linear by hand. Settings > Integrations > Linear shows the
+  callback and webhook URLs to paste there; then paste the app's client ID and
+  secrets back and press **Connect Linear**. See [linear.md](linear.md).
+
+Both work on workers.dev, on your own domain and behind Cloudflare Access (the
+deploy leaves `/github/*` and `/linear/*` on the Api open; the single-use
+state and the webhook signatures guard them). The apps name the Api's
+address, so set up your own domain first if you want one. If you move later:
+in Settings > Integrations, GitHub shows a notice and **Refresh** moves its
+webhook; Linear shows the new URLs to paste in the Linear app's settings.
+
+Without the GitHub App, a `GITHUB_TOKEN` secret (a personal token) in a
+project environment still works.
 
 ## Optional
 

@@ -42,9 +42,24 @@ export const GitHubStatus = Schema.Struct({
   checkedAt: Schema.NullOr(Schema.Number),
   /** When the last webhook delivery arrived, to show that webhooks work. */
   lastEventAt: Schema.NullOr(Schema.Number),
+  /** This Api's public origin now. */
+  apiUrl: Schema.String,
+  /**
+   * The Api origin the App's webhook, callback and setup URLs name (the origin
+   * when it was made); null without an App or for an App made before this was
+   * kept. When it is not apiUrl, the deployment moved (a new domain) and the App's
+   * URLs must be changed on GitHub.
+   */
+  appApiUrl: Schema.NullOr(Schema.String),
 });
 
 export type GitHubStatus = typeof GitHubStatus.Type;
+
+/** A default App name that is free on GitHub: names there are global, so add a short suffix. */
+export const defaultAppName = (random: () => number = Math.random) =>
+  `Farstep ${Math.floor(random() * 0x10000)
+    .toString(16)
+    .padStart(4, "0")}`;
 
 /** GitHub App names: at most 34 characters, letters, digits, spaces and `-`. */
 export const appNameProblem = (name: string): string | null => {

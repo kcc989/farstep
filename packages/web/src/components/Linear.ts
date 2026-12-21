@@ -9,6 +9,7 @@ import {
   ForgetLinear,
   GetLinear,
   ListProjects,
+  MovedLinearApp,
   SaveLinearApp,
   SetLinearProject,
   StartLinearSignIn,
@@ -29,6 +30,7 @@ const Message = UiSchema.TaggedEnum({
   ClickedRemove: {},
   CancelledRemove: {},
   ConfirmedRemove: {},
+  ClickedMoved: {},
   Done: { error: Schema.NullOr(Schema.String) },
 });
 
@@ -168,6 +170,15 @@ export const LinearSection = Html.component({
             }),
           ),
         ),
+      ClickedMoved: ($) =>
+        $.evolve({ notice: null }).run(
+          MovedLinearApp.make({}).pipe(
+            Command.match({
+              onSuccess: () => Message.Done({ error: null }),
+              onFailure: () => Message.Done({ error: "Could not save that." }),
+            }),
+          ),
+        ),
       Done: ($, { error }) => $.evolve({ notice: error }),
     },
     view: (h, model) => {
@@ -245,6 +256,31 @@ export const LinearSection = Html.component({
                 ),
             ),
         );
+
+      /** The deployment moved to a new domain since the app was saved: Linear still names the old one. */
+      const moved = (status: LinearStatus) =>
+        status.appWebhookUrl === null || status.appWebhookUrl === status.webhookUrl
+          ? null
+          : h.div
+              .class("github-next")
+              .attr("role", "status")
+              .children(
+                h.p.children(
+                  `Farstep has a new address. Linear still sends webhooks to ${status.appWebhookUrl}. In Linear, open Settings > API, edit this app, and paste these as its callback URL and webhook URL.`,
+                ),
+                pasteRow(h, "Callback URL", status.callbackUrl),
+                pasteRow(h, "Webhook URL", status.webhookUrl),
+                h.div
+                  .class("button-row")
+                  .children(
+                    h.button
+                      .class("button button-primary")
+                      .attr("type", "button")
+                      .disabled(h.isRunning(MovedLinearApp))
+                      .on("click", Message.ClickedMoved())
+                      .children("I changed them"),
+                  ),
+              );
 
       const signIn = () =>
         h.div
@@ -374,9 +410,7 @@ export const LinearSection = Html.component({
         onSuccess: ({ value }) =>
           value.clientId === null || model.editing
             ? appForm(value)
-            : value.workspace === null
-              ? signIn()
-              : connected(value),
+            : [moved(value), value.workspace === null ? signIn() : connected(value)],
       });
 
       return h.div
@@ -417,6 +451,7 @@ export const LinearSection = Html.component({
       SaveLinearApp.layer,
       StartLinearSignIn.layer,
       SetLinearProject.layer,
+      MovedLinearApp.layer,
       ForgetLinear.layer,
     ]),
   );

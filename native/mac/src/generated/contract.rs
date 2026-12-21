@@ -1321,6 +1321,10 @@ pub struct GitHubStatus {
     pub checked_at: Option<Num>,
     #[serde(rename = "lastEventAt", default)]
     pub last_event_at: Option<Num>,
+    #[serde(rename = "apiUrl")]
+    pub api_url: String,
+    #[serde(rename = "appApiUrl", default)]
+    pub app_api_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1361,6 +1365,8 @@ pub struct LinearStatus {
     pub callback_url: String,
     #[serde(rename = "webhookUrl")]
     pub webhook_url: String,
+    #[serde(rename = "appWebhookUrl", default)]
+    pub app_webhook_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2425,6 +2431,17 @@ pub struct SetLinearProject;
 impl Rpc for SetLinearProject {
     const TAG: &'static str = "SetLinearProject";
     type Payload = SetLinearProjectPayload;
+    type Success = LinearStatus;
+}
+
+pub type MovedLinearAppPayload = EmptyPayload;
+
+/// The `MovedLinearApp` RPC.
+pub struct MovedLinearApp;
+
+impl Rpc for MovedLinearApp {
+    const TAG: &'static str = "MovedLinearApp";
+    type Payload = MovedLinearAppPayload;
     type Success = LinearStatus;
 }
 

@@ -65,7 +65,18 @@ import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 
-let devGithub: GitHubStatus = { app: null, installations: [], checkedAt: null, lastEventAt: null };
+const DEV_API = "https://api.farstep.example";
+
+const NO_GITHUB: GitHubStatus = {
+  app: null,
+  installations: [],
+  checkedAt: null,
+  lastEventAt: null,
+  apiUrl: DEV_API,
+  appApiUrl: null,
+};
+
+let devGithub: GitHubStatus = NO_GITHUB;
 
 const DEV_LINEAR: LinearStatus = {
   clientId: null,
@@ -75,6 +86,7 @@ const DEV_LINEAR: LinearStatus = {
   lastEventAt: null,
   callbackUrl: "https://api.farstep.example/linear/callback",
   webhookUrl: "https://api.farstep.example/linear/webhook",
+  appWebhookUrl: null,
 };
 
 let devLinear: LinearStatus = DEV_LINEAR;
@@ -1594,6 +1606,8 @@ const handlers = Api.toLayer({
         ],
         checkedAt: Date.now(),
         lastEventAt: Date.now() - 4 * 60_000,
+        apiUrl: DEV_API,
+        appApiUrl: DEV_API,
       };
 
       return { url: "https://github.com/settings/apps/new" };
@@ -1606,12 +1620,17 @@ const handlers = Api.toLayer({
     }),
   ForgetGitHubApp: () =>
     Effect.sync(() => {
-      devGithub = { app: null, installations: [], checkedAt: null, lastEventAt: null };
+      devGithub = NO_GITHUB;
     }),
   GetLinear: () => Effect.succeed(devLinear),
   SaveLinearApp: ({ clientId, webhookSecret }) =>
     Effect.sync(() => {
-      devLinear = { ...devLinear, clientId, webhooks: webhookSecret.trim() !== "" };
+      devLinear = {
+        ...devLinear,
+        clientId,
+        webhooks: webhookSecret.trim() !== "",
+        appWebhookUrl: devLinear.webhookUrl,
+      };
 
       return devLinear;
     }),
@@ -1637,6 +1656,12 @@ const handlers = Api.toLayer({
   SetLinearProject: (payload) =>
     Effect.sync(() => {
       devLinear = { ...devLinear, projectId: payload.projectId };
+
+      return devLinear;
+    }),
+  MovedLinearApp: () =>
+    Effect.sync(() => {
+      devLinear = { ...devLinear, appWebhookUrl: devLinear.webhookUrl };
 
       return devLinear;
     }),

@@ -281,6 +281,19 @@ export const listInstallations = (jwt: string) =>
     ),
   );
 
+/**
+ * Point the App's webhook at an Api origin (after the deployment moved to a new
+ * domain). GitHub has no API for the App's callback and setup URLs; those only
+ * matter while making and installing the App.
+ */
+export const setWebhookUrl = (jwt: string, apiUrl: string) =>
+  githubFetch("/app/hook/config", {
+    method: "PATCH",
+    bearer: jwt,
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ url: `${apiUrl}${PATHS.webhook}`, content_type: "json" }),
+  }).pipe(Effect.asVoid);
+
 const AccessToken = Schema.Struct({ token: Schema.String, expires_at: Schema.String });
 
 export interface InstallationToken {
