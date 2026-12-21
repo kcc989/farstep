@@ -37,6 +37,7 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
+import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
   STORAGE_QUOTA_BYTES,
@@ -1163,6 +1164,29 @@ const patchProject = (key: string, patch: Partial<Project>) =>
 
 /* ---------- Handlers ---------- */
 
+const DEV_BROWSER = process.env["FARSTEP_DEV_BROWSER"] ?? "http://127.0.0.1:9230";
+
+const devBrowserState = () =>
+  Effect.promise(async (): Promise<BrowserState> => {
+    const response = await fetch(`${DEV_BROWSER}/state`).catch(() => null);
+
+    // SAFETY: the local browser server answers /state with the BrowserState fields but `reason`.
+    const body =
+      response === null ? null : ((await response.json()) as Omit<BrowserState, "reason">);
+
+    return body === null
+      ? {
+          running: false,
+          controller: "agent",
+          url: "",
+          title: "",
+          width: 1280,
+          height: 800,
+          reason: "No browser server on this machine (run workspace/bin/browser start).",
+        }
+      : { ...body, reason: body.running ? "" : "The agent has not opened the browser yet." };
+  });
+
 const handlers = Api.toLayer({
   ListProjects: () => Effect.succeed(projects),
   CreateProject: ({ id: chosen, name, instructions, repositories, kind }) =>
@@ -1261,6 +1285,42 @@ const handlers = Api.toLayer({
       );
     }),
   KillContainer: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
+  // A real browser server on this machine (packages/server/workspace/browser/browserd.mjs).
+  GetBrowser: () => devBrowserState(),
+  StartBrowser: () =>
+    Effect.promise(() => fetch(`${DEV_BROWSER}/start`, { method: "POST" }).catch(() => null)).pipe(
+      Effect.andThen(devBrowserState()),
+    ),
+  GetBrowserFrame: ({ after }) =>
+    Effect.promise(async (): Promise<BrowserFrame | null> => {
+      const response = await fetch(`${DEV_BROWSER}/frame?after=${after}`).catch(() => null);
+
+      if (response === null || response.status !== 200) return null;
+
+      return {
+        seq: Number(response.headers.get("x-seq") ?? 0),
+        jpeg: Buffer.from(await response.arrayBuffer()).toString("base64"),
+        url: decodeURIComponent(response.headers.get("x-url") ?? ""),
+        title: decodeURIComponent(response.headers.get("x-title") ?? ""),
+        controller: response.headers.get("x-controller") === "human" ? "human" : "agent",
+      };
+    }),
+  SetBrowserController: ({ controller }) =>
+    Effect.promise(() =>
+      fetch(`${DEV_BROWSER}/control`, {
+        method: "POST",
+        body: JSON.stringify({ controller }),
+      }).catch(() => null),
+    ).pipe(Effect.andThen(devBrowserState())),
+  SendBrowserInput: ({ input }) =>
+    Effect.promise(async () => {
+      const { _tag, ...fields } = input;
+
+      await fetch(`${DEV_BROWSER}/input`, {
+        method: "POST",
+        body: JSON.stringify({ kind: _tag, ...fields }),
+      }).catch(() => null);
+    }),
   ResumeThread: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
   ProbeContainer: () =>
     Effect.succeed({

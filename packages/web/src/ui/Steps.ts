@@ -4,7 +4,16 @@ import { isFetchTool, isSearchTool } from "@farstep/contract/Web";
  * How a block of agent steps reads when it is closed, as Claude shows it:
  * "Searched the web, read a page". Each kind of step is one phrase.
  */
-export type StepKind = "search" | "page" | "command" | "file" | "edit" | "code" | "plan" | "tool";
+export type StepKind =
+  | "search"
+  | "page"
+  | "browser"
+  | "command"
+  | "file"
+  | "edit"
+  | "code"
+  | "plan"
+  | "tool";
 
 const KINDS: ReadonlyMap<string, StepKind> = new Map([
   ["bash", "command"],
@@ -23,7 +32,18 @@ const KINDS: ReadonlyMap<string, StepKind> = new Map([
   ["search", "code"],
   ["ls", "code"],
   ["todowrite", "plan"],
+  ["browser", "browser"],
 ]);
+
+/**
+ * The name a step goes by: a shell command that drives the workspace browser
+ * (`browser open ...`) reads as a browser step, not as a command.
+ */
+export const stepNameOf = (step: { readonly name: string; readonly input?: string }) =>
+  KINDS.get((step.name.split("__").at(-1) ?? step.name).toLowerCase()) === "command" &&
+  /"(command|cmd)"\s*:\s*"(\\n|\s)*browser\s/.test(step.input ?? "")
+    ? "browser"
+    : step.name;
 
 export const stepKindOf = (name: string): StepKind => {
   if (isSearchTool(name)) return "search";
@@ -39,6 +59,10 @@ const PHRASES: Record<StepKind, { done: (count: number) => string; live: string 
   page: {
     done: (count) => (count === 1 ? "read a page" : `read ${count} pages`),
     live: "Reading a page",
+  },
+  browser: {
+    done: (count) => (count === 1 ? "used the browser" : `used the browser ${count} times`),
+    live: "Using the browser",
   },
   command: {
     done: (count) => (count === 1 ? "ran a command" : `ran ${count} commands`),
@@ -84,13 +108,13 @@ export const stepGroupLabel = (kind: StepKind, count: number) => capital(PHRASES
  * Steps as the open block lists them: each web step is its own row, and a run of other
  * steps of one kind (commands, file reads, edits) is one row that opens to the single steps.
  */
-export const groupSteps = <Step extends { readonly name: string }>(
+export const groupSteps = <Step extends { readonly name: string; readonly input?: string }>(
   steps: ReadonlyArray<Step>,
 ): ReadonlyArray<{ readonly kind: StepKind; readonly steps: ReadonlyArray<Step> }> => {
   const groups: Array<{ kind: StepKind; steps: Array<Step> }> = [];
 
   for (const step of steps) {
-    const kind = stepKindOf(step.name);
+    const kind = stepKindOf(stepNameOf(step));
     const last = groups.at(-1);
 
     if (last !== undefined && last.kind === kind && kind !== "search" && kind !== "page")
