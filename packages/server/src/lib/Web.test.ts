@@ -1,4 +1,4 @@
-import { formatSearch, sourcesOf } from "@farstep/contract/Web";
+import { formatSearch, isKnownWebHost, linkedHosts, sourcesOf } from "@farstep/contract/Web";
 import { describe, expect, it } from "vitest";
 import { htmlToText } from "./Web.ts";
 
@@ -17,5 +17,15 @@ describe("web tools", () => {
     );
 
     expect(text).toBe("# A & B\n\n## Hi\n\nSee [this](https://a.dev).");
+  });
+
+  it("knows the hosts a search named, with or without www", () => {
+    const known = linkedHosts(
+      formatSearch("nba", [{ title: "Standings", url: "https://www.espn.com/nba/standings" }], ""),
+    );
+
+    expect(known).toEqual(["espn.com"]);
+    expect(isKnownWebHost(known, "www.espn.com")).toBe(true);
+    expect(isKnownWebHost(known, "evil.example")).toBe(false);
   });
 });

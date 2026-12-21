@@ -472,7 +472,7 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
       defineTool({
         name: "web_fetch",
         description:
-          "Fetch one web page (https) and return it as text. Only hosts that the project environment's network settings allow can be reached.",
+          "Fetch one web page (https) and return it as text. Use it to read the pages a search found: search summaries are short and can be out of date. It reaches pages that a search result or the user named, and hosts the environment's network settings allow.",
         parameters: obj({ url: str() }),
         replay: "safe",
         execute: async (args) =>

@@ -74,6 +74,7 @@ import * as SetupCache from "./lib/SetupCache.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
+import { isFetchTool, isKnownWebHost, isSearchTool, linkedHosts } from "@farstep/contract/Web";
 import { ProjectFiles } from "./Storage.ts";
 import { Workspace } from "./Workspace.ts";
 
@@ -144,6 +145,11 @@ const Turn = Schema.Struct({
 });
 
 type Turn = typeof Turn.Type;
+
+const WebHosts = Schema.Array(Schema.String);
+
+/** The newest hosts kept for a chat's page reads. */
+const MAX_WEB_HOSTS = 500;
 
 const Queued = Schema.Struct({
   requestId: Schema.String,
@@ -496,6 +502,44 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return summary;
         });
 
+      /** Web tool calls still running, by call id: their results name hosts the agent may read. */
+      const webCalls = new Set<string>();
+
+      const rememberHosts = (text: string) =>
+        Effect.gen(function* () {
+          const found = text === "" ? [] : linkedHosts(text);
+
+          if (found.length === 0) return;
+
+          const known = Option.getOrElse(
+            yield* kv.get(WebHosts, "web:hosts"),
+            (): ReadonlyArray<string> => [],
+          );
+
+          const fresh = found.filter((host) => !known.includes(host));
+
+          if (fresh.length > 0)
+            yield* kv.put(WebHosts, "web:hosts", [...known, ...fresh].slice(-MAX_WEB_HOSTS));
+        });
+
+      /**
+       * Hosts the owner's messages, search results and read pages name. Under the Limited
+       * network level the agent may read (GET) these hosts, so a search can open its results.
+       */
+      const noteWebHosts = (entry: Entry) =>
+        Effect.gen(function* () {
+          if (Entry.guards.ToolCall(entry)) {
+            if (isSearchTool(entry.name) || isFetchTool(entry.name)) webCalls.add(entry.callId);
+
+            return;
+          }
+
+          if (Entry.guards.User(entry)) return yield* rememberHosts(entry.text);
+
+          if (Entry.guards.ToolResult(entry) && webCalls.delete(entry.callId))
+            yield* rememberHosts(entry.output);
+        });
+
       const append = (draft: EntryDraft) =>
         Effect.gen(function* () {
           const current = yield* meta;
@@ -505,6 +549,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* kv.put(Entry, entryKey(seq), entry);
           yield* saveMeta({ ...current, seq });
+          yield* noteWebHosts(entry);
           yield* PubSub.publish(events, ThreadEvent.cases.Appended.make({ entry }));
 
           return entry;
@@ -820,6 +865,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             search: (query) =>
               grantOf(credentialId).pipe(
                 Effect.flatMap((grant) => Web.search(grant, choiceOf(current)?.model ?? "", query)),
+                // Known at once, so a fetch right after the search is not refused.
+                Effect.tap(rememberHosts),
                 Effect.catch((error) => Effect.succeed(`Web search failed: ${error.message}`)),
               ),
             fetch: (url) =>
@@ -2060,6 +2107,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         /** Fault test: the container goes away mid-turn; thread state is left as it is. */
         killContainer: () => box.destroy().pipe(Effect.ignore),
+
+        /** May this chat's agent read the host under the Limited network level? See noteWebHosts. */
+        readsHost: (host: string) =>
+          kv.get(WebHosts, "web:hosts").pipe(
+            Effect.map((known) =>
+              isKnownWebHost(
+                Option.getOrElse(known, () => []),
+                host,
+              ),
+            ),
+          ),
 
         /** See ProbeContainer in the contract. Runs no agent and needs no credential. */
         probe: (canary: string, listedHost: string, unlistedHost: string) =>

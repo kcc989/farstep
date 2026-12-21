@@ -6,6 +6,10 @@
  * - limited: those, plus the package-manager allowlist (when on) and the
  *   environment's own hosts.
  * - full: any host.
+ *
+ * Under limited, a chat's agent may also read (GET or HEAD, never send to) a host
+ * that its owner's messages, its search results or a page it read named. The
+ * thread keeps that list (`isKnownWebHost` in Web.ts); the proxy asks it.
  */
 import type { Environment } from "./Environment.ts";
 
