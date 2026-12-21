@@ -1540,17 +1540,18 @@ button.side-row {
   right: 0;
   bottom: 0;
   left: 0;
-  padding: 40px 40px 20px;
+  padding: 40px 40px 10px;
   background: linear-gradient(to bottom, var(--sheet-clear), var(--sheet) 40%);
   pointer-events: none;
 }
 
 .composer {
+  position: relative;
   display: flex;
   max-width: var(--composer-width);
   flex-direction: column;
   margin: 0 auto;
-  padding: 14px 12px 10px 18px;
+  padding: 10px;
   border-radius: var(--radius-composer);
   background: var(--raised);
   box-shadow: var(--shadow-composer);
@@ -1577,11 +1578,161 @@ button.side-row {
   color: var(--ink-3);
 }
 
+/* The plus, the text, and the buttons, on one line until the text needs more. */
 .composer-row {
   display: flex;
   min-height: 32px;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
+}
+
+.composer-row .composer-input {
+  min-width: 0;
+  flex: 1;
+  padding: 5px 4px;
+}
+
+/* Below the box, small plain text: a problem at the left, the chat's settings at the right. */
+.composer-foot {
+  display: flex;
+  max-width: var(--composer-width);
+  min-height: 28px;
+  align-items: center;
+  margin: 6px auto 0;
+  padding: 0 8px;
+  gap: 2px;
+  pointer-events: auto;
+}
+
+.composer-notice {
+  overflow: hidden;
+  padding-left: 8px;
+  color: var(--danger);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+}
+
+.foot-modes {
+  display: flex;
+  gap: 2px;
+}
+
+.foot-button,
+.composer-foot .model-picker {
+  display: flex;
+  height: 28px;
+  align-items: center;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  font: 400 13px var(--font-sans);
+  white-space: nowrap;
+}
+
+.composer-foot .model-picker svg {
+  display: none;
+}
+
+.composer-foot .model-picker-model {
+  color: var(--ink-2);
+}
+
+.foot-button:hover,
+.foot-button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+
+.foot-usage {
+  color: var(--ink-3);
+}
+
+.model-menu-panel.choice-panel {
+  width: 200px;
+}
+
+.model-menu-panel.choice-panel:has(.choice-hinted) {
+  width: 320px;
+}
+
+.choice-row.choice-hinted {
+  height: auto;
+  padding: 8px 10px;
+}
+
+.choice-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.choice-hint {
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.model-menu-panel.usage-panel {
+  width: 280px;
+  padding: 14px 16px;
+  gap: 10px;
+}
+
+.usage-panel .plan-meter-fill {
+  background: var(--ink-3);
+}
+
+.usage-line {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ink-2);
+  font-size: 13px;
+  gap: 12px;
+  text-decoration: none;
+}
+
+a.usage-line:hover {
+  color: var(--ink);
+}
+
+.usage-value {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-compact {
+  height: 32px;
+  margin-top: 4px;
+}
+
+.composer-almost-full {
+  max-width: var(--composer-width);
+  margin: 0 auto 8px;
+  padding: 0 18px;
+  color: var(--ink-3);
+  font-size: 13px;
+  pointer-events: auto;
+}
+
+.stop-square {
+  width: 11px;
+  height: 11px;
+  border-radius: 2.5px;
+  background: currentColor;
+}
+
+/* The menu starts at the plus, whose box is the composer's left edge. */
+.model-menu-panel.plus-panel {
+  right: auto;
+  left: 0;
+}
+
+.plus-files {
+  position: relative;
 }
 
 .composer-hint {
@@ -5332,13 +5483,12 @@ li > .ctx-row {
   text-align: center;
 }
 
-.new-chat-composer {
+.new-chat-form {
   width: 100%;
-  max-width: none;
 }
 
-.new-chat-composer .composer-input {
-  min-height: 72px;
+.new-chat-form .composer {
+  max-width: none;
 }
 
 .new-chat-alt {
@@ -5903,7 +6053,6 @@ button.attach-chip:hover {
   position: relative;
   width: 32px;
   height: 32px;
-  margin-left: -6px;
   color: var(--ink-2);
   cursor: pointer;
 }
@@ -6163,53 +6312,6 @@ button.attach-chip:hover {
   white-space: nowrap;
 }
 
-/* The popover sits on the composer, so it never leaves the page column. */
-.composer:has(.tools-menu) {
-  position: relative;
-}
-
-.composer-tools {
-  display: flex;
-  height: 32px;
-  align-items: center;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink-2);
-  font: 500 12.5px var(--font-sans);
-  gap: 6px;
-  cursor: pointer;
-}
-
-.composer-tools:hover,
-.composer-tools[aria-expanded="true"] {
-  background: var(--sunken);
-}
-
-.context-meter {
-  display: flex;
-  height: 32px;
-  align-items: center;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--ink-2);
-  font: 500 12.5px var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  gap: 6px;
-  cursor: pointer;
-}
-
-.context-meter:hover {
-  background: var(--sunken);
-}
-
-.context-meter.warn {
-  color: var(--signal);
-}
-
 .controls-effort {
   width: 100%;
   height: 32px;
@@ -6217,29 +6319,19 @@ button.attach-chip:hover {
   font: 500 13px var(--font-sans);
 }
 
-.composer-tools.limited {
-  color: var(--signal);
-}
-
 .tools-popover {
   position: absolute;
   z-index: 30;
-  right: 0;
+  left: 0;
   bottom: calc(100% + 8px);
   overflow: auto;
   width: min(400px, 100%);
   max-height: min(560px, 70vh);
   padding: 12px;
+  outline: none;
   border-radius: var(--radius-card);
   background: var(--raised);
   box-shadow: var(--shadow-group);
-}
-
-.tools-popover-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 8px;
 }
 
 .tools-popover-head .icon-button {
@@ -6614,10 +6706,6 @@ button.attach-chip:hover {
   margin-left: 8px;
   color: var(--ink-3);
   font-size: 12px;
-}
-
-.spend-link {
-  text-decoration: none;
 }
 
 .runs-back {
@@ -8137,10 +8225,6 @@ a.game:hover .game-logo-image img {
 }
 
 /* ---------- Voice input ---------- */
-
-.composer {
-  position: relative;
-}
 
 /* The component's own box takes no room: its button is one more item of the composer row. */
 .voice-input {

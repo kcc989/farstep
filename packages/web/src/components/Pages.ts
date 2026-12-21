@@ -27,6 +27,7 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { stagedFiles } from "./Attachments.ts";
+import { FocusOnOpen, PlusMenu } from "./Composer.ts";
 import { holdChat, newProjectId, takeChat } from "../client/PendingChat.ts";
 import {
   doneSteps,
@@ -255,50 +256,69 @@ export const NewChatPage = Html.component({
           : null,
         h.h1.class("new-chat-title").children("What can I help with?"),
         h.form
-          .class("composer new-chat-composer", model.dragging && "composer-over")
+          .class("new-chat-form")
           .on("submit", submit, { preventDefault: true })
-          .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-          .on("dragenter", NewChatMessage.DraggedOver({ over: true }))
-          .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
-          .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }))
           .children(
-            stagedFiles(h, model.files, (file) => NewChatMessage.RemovedFile({ file })),
-            h.textarea
-              .class("composer-input")
-              .attr("rows", "3")
-              .attr("placeholder", "How can I help you today?")
-              .attr("aria-label", "Message")
-              .value(model.draft)
-              .on("input", ({ value: text }) => NewChatMessage.ChangedDraft({ text }))
-              .on(
-                "paste",
-                ({ files }) =>
-                  files.length > 0 ? NewChatMessage.AddedFiles({ files }) : undefined,
-                { preventDefault: true },
-              )
-              .on(
-                "keydown",
-                ({ key, shift, composing }) =>
-                  key === "Enter" && !shift && !composing ? submit : undefined,
-                { preventDefault: true },
-              ),
-            h.div.class("composer-row").children(
-              h.label
-                .class("icon-button composer-attach")
-                .attr("aria-label", "Add files or images")
-                .attr("title", "Add files or images")
-                .children(
-                  icon(h, "plus", 17),
-                  h.input
-                    .attr("type", "file")
-                    .attr("multiple", "multiple")
-                    .class("composer-file-input")
-                    .value("")
-                    .on("change", ({ files }) => NewChatMessage.AddedFiles({ files })),
+            h.div
+              .class("composer", model.dragging && "composer-over")
+              .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+              .on("dragenter", NewChatMessage.DraggedOver({ over: true }))
+              .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
+              .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }))
+              .children(
+                stagedFiles(h, model.files, (file) => NewChatMessage.RemovedFile({ file })),
+                h.div.class("composer-row").children(
+                  PlusMenu(h, {
+                    key: "plus",
+                    props: { projectId: null, threadId: null },
+                    onEmit: {
+                      Files: ({ files }) => NewChatMessage.AddedFiles({ files }),
+                      Started: () => NewChatMessage.AddedFiles({ files: [] }),
+                    },
+                  }),
+                  h.textarea
+                    .class("composer-input")
+                    .attr("rows", "1")
+                    .onMount(FocusOnOpen())
+                    .attr("placeholder", "How can I help you today?")
+                    .attr("aria-label", "Message")
+                    .value(model.draft)
+                    .on("input", ({ value: text }) => NewChatMessage.ChangedDraft({ text }))
+                    .on(
+                      "paste",
+                      ({ files }) =>
+                        files.length > 0 ? NewChatMessage.AddedFiles({ files }) : undefined,
+                      { preventDefault: true },
+                    )
+                    .on(
+                      "keydown",
+                      ({ key, shift, composing }) =>
+                        key === "Enter" && !shift && !composing ? submit : undefined,
+                      { preventDefault: true },
+                    ),
+                  hasVoiceInput(hearsWith(credentials))
+                    ? VoiceInput(h, {
+                        key: "voice-input",
+                        props: { cloud: hearsWith(credentials) },
+                        onEmit: {
+                          Heard: ({ text }) => NewChatMessage.Dictated({ text, error: null }),
+                          Failed: ({ reason }) =>
+                            NewChatMessage.Dictated({ text: "", error: reason }),
+                        },
+                      })
+                    : null,
+                  h.button
+                    .class("send-button")
+                    .attr("type", "submit")
+                    .attr("aria-label", "Send")
+                    .disabled(model.draft.trim() === "" && model.files.length === 0)
+                    .children(icon(h, "arrowUp", 16, 2.4)),
                 ),
+              ),
+            h.div.class("composer-foot").children(
               model.error === null
                 ? null
-                : h.span.class("composer-hint danger").attr("role", "alert").children(model.error),
+                : h.span.class("composer-notice").attr("role", "alert").children(model.error),
               h.span.class("spacer"),
               current === undefined
                 ? h.a
@@ -325,22 +345,6 @@ export const NewChatPage = Html.component({
                     },
                     onEmit: { Picked: ({ value }) => NewChatMessage.PickedModel({ value }) },
                   }),
-              hasVoiceInput(hearsWith(credentials))
-                ? VoiceInput(h, {
-                    key: "voice-input",
-                    props: { cloud: hearsWith(credentials) },
-                    onEmit: {
-                      Heard: ({ text }) => NewChatMessage.Dictated({ text, error: null }),
-                      Failed: ({ reason }) => NewChatMessage.Dictated({ text: "", error: reason }),
-                    },
-                  })
-                : null,
-              h.button
-                .class("send-button")
-                .attr("type", "submit")
-                .attr("aria-label", "Send")
-                .disabled(model.draft.trim() === "" && model.files.length === 0)
-                .children(icon(h, "arrowUp", 16, 2.4)),
             ),
           ),
         h.p

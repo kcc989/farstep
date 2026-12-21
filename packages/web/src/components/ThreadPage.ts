@@ -14,7 +14,6 @@ import {
   type ChangeRequest,
   type ThreadSummary,
   type WorkerReport,
-  type ContextUsage,
   WaitingMessage,
 } from "@farstep/contract/Thread";
 import {
@@ -36,9 +35,11 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Router, UiSchema, type View } from "effect/ui";
+import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles, Markdown, MarkdownParser } from "effect/ui/html";
+import { keepDraft, readDraft } from "../client/Drafts.ts";
 import {
   SendWithFiles,
   StagedFile,
@@ -63,7 +64,8 @@ import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
-import { ApprovalCard, ToolsMenu } from "./Controls.ts";
+import { ChatModes, FocusOnOpen, isAlmostFull, PlusMenu, UsageRing } from "./Composer.ts";
+import { ApprovalCard } from "./Controls.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
   ForkThread,
@@ -142,6 +144,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
   ClickedStop: {},
+  ClickedCompact: {},
+  /** The plus menu opens the "/" or "@" list. */
+  StartedToken: { text: Schema.String },
   ClickedResolve: { resolved: Schema.Boolean },
   ClickedLand: {},
   ToggledAutoFix: { on: Schema.Boolean },
@@ -891,12 +896,6 @@ const header = (
           h.span.class("thread-mobile-sub").children("Chat"),
         ),
       h.span.class("spacer"),
-      summary.state === "Working"
-        ? h.button
-            .class("button-quiet")
-            .on("click", ThreadPageMessage.ClickedStop())
-            .children("Stop")
-        : null,
       threadTools(h, true),
     );
 
@@ -949,9 +948,6 @@ const header = (
         .children(worker ? stateLabel[summary.state] : "Project chat"),
     ),
     h.span.class("spacer"),
-    summary.state === "Working"
-      ? h.button.class("button-quiet").on("click", ThreadPageMessage.ClickedStop()).children("Stop")
-      : null,
     worker
       ? h.button
           .class("button-quiet")
@@ -1706,79 +1702,6 @@ const approvalCard = (
     key: `appr-${entry.approvalId}`,
     props: { threadId, approvalId: entry.approvalId, tool: entry.tool, input: entry.input, done },
   });
-
-/** Share of the window above which the meter warns, as Claude Code does near auto-compact. */
-const CONTEXT_WARN = 0.8;
-
-/**
- * How full the model's context is, after the last model call. A click puts
- * `/compact` in the composer, to summarize the earlier turns.
- */
-const contextMeter = (h: H, context: ContextUsage | undefined) => {
-  if (context === undefined) return null;
-
-  const window = context.windowTokens;
-  const share = window === null || window <= 0 ? null : Math.min(1, context.usedTokens / window);
-  const radius = 8;
-  const length = 2 * Math.PI * radius;
-
-  const title =
-    share === null
-      ? `${tokenCount(context.usedTokens)} tokens of context. Click to compact.`
-      : `${tokenCount(context.usedTokens)} of ${tokenCount(window ?? 0)} tokens of context used (${Math.round(share * 100)}%). Click to compact.`;
-
-  return h.button
-    .class("context-meter", share !== null && share >= CONTEXT_WARN && "warn")
-    .attr("type", "button")
-    .attr("aria-label", title)
-    .attr("title", title)
-    .on("click", ThreadPageMessage.ChangedDraft({ text: "/compact " }))
-    .children(
-      h.svg
-        .class("context-ring")
-        .attrs({
-          width: "16",
-          height: "16",
-          viewBox: "0 0 20 20",
-          fill: "none",
-          "stroke-width": "2.4",
-          "aria-hidden": "true",
-        })
-        .children(
-          h.circle.attrs({ cx: "10", cy: "10", r: String(radius), stroke: "var(--track)" }),
-          share === null
-            ? null
-            : h.circle.attrs({
-                cx: "10",
-                cy: "10",
-                r: String(radius),
-                stroke: "currentColor",
-                "stroke-linecap": "round",
-                "stroke-dasharray": `${(share * length).toFixed(2)} ${length.toFixed(2)}`,
-                transform: "rotate(-90 10 10)",
-              }),
-        ),
-      h.span
-        .class("context-meter-label")
-        .children(share === null ? tokenCount(context.usedTokens) : `${Math.round(share * 100)}%`),
-    );
-};
-
-/** What the thread spent so far; opens its run history. */
-const spendLink = (h: H, summary: ThreadSummary | null) => {
-  const spend = summary?.spend;
-
-  if (summary === null || spend === undefined) return null;
-
-  const title = `${money(spend.costUsd)} spent in ${spend.runs === 1 ? "1 run" : `${spend.runs} runs`}: ${tokenCount(spend.inputTokens)} tokens in, ${tokenCount(spend.outputTokens)} out. Open the run history.`;
-
-  return h.a
-    .class("context-meter spend-link")
-    .attr("href", runsHref(summary))
-    .attr("aria-label", title)
-    .attr("title", title)
-    .children(money(spend.costUsd));
-};
 
 const modelPicker = (
   h: H,
@@ -2554,8 +2477,8 @@ export const ThreadPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({
-    draft: "",
+  init: ({ props }) => ({
+    draft: readDraft(props.threadId),
     notice: null,
     files: [],
     dragging: false,
@@ -2850,6 +2773,27 @@ export const ThreadPageNoDeps = Html.component({
         UnstageFile.make({ file }).pipe(Command.asNoop),
       ),
     DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+    StartedToken: ($, { text }) =>
+      $.evolve({
+        draft: (draft) => (draft.trim() === "" ? text : `${draft.trimEnd()} ${text}`),
+        slashIndex: 0,
+        slashClosed: false,
+      }).run(FocusComposer.make({}).pipe(Command.asNoop)),
+    ClickedCompact: ($) =>
+      $.evolve({ notice: null }).run(
+        SendWithFiles.make({
+          projectId: $.props.projectId,
+          threadId: $.props.threadId,
+          text: "/compact",
+          files: [],
+        }).pipe(
+          Command.map((result) =>
+            result.ok
+              ? ThreadPageMessage.SucceededSend()
+              : ThreadPageMessage.Failed({ reason: "Could not compact. Try again." }),
+          ),
+        ),
+      ),
     ClickedStop: ($) =>
       $.run(
         StopThread.make({ threadId: $.props.threadId }).pipe(
@@ -2986,6 +2930,11 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
   },
+  subscriptions: ({ model, props }) => [
+    Subscription.make("keep-draft", model.draft, (draft) =>
+      Stream.fromEffectDrain(keepDraft(props.threadId, draft)),
+    ),
+  ],
   view: (h, model) => {
     const project = AsyncResult.getOrElse(h.queries.project, () => null);
 
@@ -3047,6 +2996,8 @@ export const ThreadPageNoDeps = Html.component({
               }),
               summary?.kind === "worker" && !conversation,
             );
+
+        const empty = model.draft.trim() === "" && model.files.length === 0;
 
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
 
@@ -3141,6 +3092,18 @@ export const ThreadPageNoDeps = Html.component({
                   .class("composer-dock")
                   .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
                   .children(
+                    isAlmostFull(summary?.context)
+                      ? h.div
+                          .class("composer-almost-full")
+                          .children(
+                            "Context is almost full. ",
+                            h.button
+                              .class("link-button")
+                              .attr("type", "button")
+                              .on("click", ThreadPageMessage.ClickedCompact())
+                              .children("Compact now"),
+                          )
+                      : null,
                     h.div
                       .class("composer", model.dragging && "composer-over")
                       .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
@@ -3153,91 +3116,70 @@ export const ThreadPageNoDeps = Html.component({
                         stagedFiles(h, model.files, (file) =>
                           ThreadPageMessage.RemovedFile({ file }),
                         ),
-                        h.textarea
-                          .class("composer-input")
-                          .attr("rows", "1")
-                          .attr(
-                            "placeholder",
-                            orchestrator
-                              ? `Message ${projectName}`
-                              : conversation
-                                ? "Reply"
-                                : "Reply to this thread",
-                          )
-                          .attr(
-                            "aria-label",
-                            orchestrator ? `Message ${projectName}` : "Reply to this thread",
-                          )
-                          .value(model.draft)
-                          .on("input", ({ value: text }) =>
-                            ThreadPageMessage.ChangedDraft({ text }),
-                          )
-                          .on(
-                            "paste",
-                            ({ files }) =>
-                              files.length > 0
-                                ? ThreadPageMessage.AddedFiles({ files })
-                                : undefined,
-                            { preventDefault: true },
-                          )
-                          .on(
-                            "keydown",
-                            ({ key, shift, composing }) => {
-                              const row = rows[active];
-
-                              if (row !== undefined && !composing) {
-                                if (key === "ArrowDown")
-                                  return ThreadPageMessage.MovedSlash({ delta: 1 });
-
-                                if (key === "ArrowUp")
-                                  return ThreadPageMessage.MovedSlash({ delta: -1 });
-
-                                if (key === "Escape") return ThreadPageMessage.ClosedSlash();
-
-                                if ((key === "Enter" && !shift) || key === "Tab")
-                                  return ThreadPageMessage.PickedSlash({ item: row.item });
-                              }
-
-                              return key === "Enter" && !shift && !composing
-                                ? ThreadPageMessage.SubmittedDraft()
-                                : undefined;
-                            },
-                            { preventDefault: true },
-                          ),
                         h.div.class("composer-row").children(
-                          h.label
-                            .class("icon-button composer-attach")
-                            .attr("aria-label", "Add files or images")
-                            .attr("title", "Add files or images")
-                            .children(
-                              icon(h, "plus", 17),
-                              h.input
-                                .attr("type", "file")
-                                .attr("multiple", "multiple")
-                                .class("composer-file-input")
-                                .value("")
-                                .on("change", ({ files }) =>
-                                  ThreadPageMessage.AddedFiles({ files }),
-                                ),
-                            ),
-                          model.notice === null
-                            ? h.span
-                                .class("composer-hint")
-                                .children("Enter to send · / for commands · @ for resources")
-                            : h.span
-                                .class("composer-hint danger")
-                                .attr("role", "alert")
-                                .children(model.notice),
-                          h.span.class("spacer"),
-                          spendLink(h, summary),
-                          contextMeter(h, summary?.context),
-                          ToolsMenu(h, {
-                            key: `tools-${h.props.threadId}`,
+                          PlusMenu(h, {
+                            key: `plus-${h.props.threadId}`,
                             props: { projectId: h.props.projectId, threadId: h.props.threadId },
+                            onEmit: {
+                              Files: ({ files }) => ThreadPageMessage.AddedFiles({ files }),
+                              Started: ({ text }) => ThreadPageMessage.StartedToken({ text }),
+                            },
                           }),
-                          summary === null
-                            ? null
-                            : modelPicker(h, summary, project, credentials, modelSettings),
+                          h.textarea
+                            .class("composer-input")
+                            .onMount(FocusOnOpen())
+                            .attr("rows", "1")
+                            .attr(
+                              "placeholder",
+                              orchestrator
+                                ? `Message ${projectName}`
+                                : conversation
+                                  ? "Reply"
+                                  : "Reply to this thread",
+                            )
+                            .attr(
+                              "aria-label",
+                              orchestrator ? `Message ${projectName}` : "Reply to this thread",
+                            )
+                            .value(model.draft)
+                            .on("input", ({ value: text }) =>
+                              ThreadPageMessage.ChangedDraft({ text }),
+                            )
+                            .on(
+                              "paste",
+                              ({ files }) =>
+                                files.length > 0
+                                  ? ThreadPageMessage.AddedFiles({ files })
+                                  : undefined,
+                              { preventDefault: true },
+                            )
+                            .on(
+                              "keydown",
+                              ({ key, shift, composing }) => {
+                                const row = rows[active];
+
+                                if (row !== undefined && !composing) {
+                                  if (key === "ArrowDown")
+                                    return ThreadPageMessage.MovedSlash({ delta: 1 });
+
+                                  if (key === "ArrowUp")
+                                    return ThreadPageMessage.MovedSlash({ delta: -1 });
+
+                                  if (key === "Escape") return ThreadPageMessage.ClosedSlash();
+
+                                  if ((key === "Enter" && !shift) || key === "Tab")
+                                    return ThreadPageMessage.PickedSlash({ item: row.item });
+                                }
+
+                                if (key === "Escape" && !composing && summary?.state === "Working")
+                                  return ThreadPageMessage.ClickedStop();
+
+                                return key === "Enter" && !shift && !composing
+                                  ? ThreadPageMessage.SubmittedDraft()
+                                  : undefined;
+                              },
+                              { preventDefault: true },
+                            ),
                           hasVoiceInput(hearsWith(credentials))
                             ? VoiceInput(h, {
                                 key: "voice-input",
@@ -3250,14 +3192,53 @@ export const ThreadPageNoDeps = Html.component({
                                 },
                               })
                             : null,
-                          h.button
-                            .class("send-button")
-                            .attr("type", "submit")
-                            .attr("aria-label", "Send")
-                            .disabled(model.draft.trim() === "" && model.files.length === 0)
-                            .children(icon(h, "arrowUp", 16, 2.4)),
+                          summary?.state === "Working" && empty
+                            ? h.button
+                                .key("stop")
+                                .class("send-button stop-button")
+                                .attr("type", "button")
+                                .attr("aria-label", "Stop")
+                                .attr("title", "Stop (Esc)")
+                                .on("click", ThreadPageMessage.ClickedStop())
+                                .children(h.span.class("stop-square"))
+                            : h.button
+                                .key("send")
+                                .class("send-button")
+                                .attr("type", "submit")
+                                .attr("aria-label", "Send")
+                                .disabled(empty)
+                                .children(icon(h, "arrowUp", 16, 2.4)),
                         ),
                       ),
+                    h.div.class("composer-foot").children(
+                      model.notice === null
+                        ? null
+                        : h.span
+                            .class("composer-notice")
+                            .attr("role", "alert")
+                            .children(model.notice),
+                      h.span.class("spacer"),
+                      summary === null
+                        ? null
+                        : modelPicker(h, summary, project, credentials, modelSettings),
+                      ChatModes(h, {
+                        key: `modes-${h.props.threadId}`,
+                        props: { projectId: h.props.projectId, threadId: h.props.threadId },
+                        onEmit: { Failed: ({ reason }) => ThreadPageMessage.Failed({ reason }) },
+                      }),
+                      summary === null
+                        ? null
+                        : UsageRing(h, {
+                            key: `usage-${h.props.threadId}`,
+                            props: {
+                              context: summary.context ?? null,
+                              spend: summary.spend ?? null,
+                              credentialId: effective?.credentialId ?? null,
+                              runsHref: runsHref(summary),
+                            },
+                            onEmit: { Compact: () => ThreadPageMessage.ClickedCompact() },
+                          }),
+                    ),
                   ),
               ),
               model.artifact !== null

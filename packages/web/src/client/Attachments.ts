@@ -12,6 +12,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { Command, Query } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
+import { keepDraft, readDraft } from "./Drafts.ts";
 import { SendResult } from "./Feeds.ts";
 import { FilesTag, ThreadsTag } from "./Rpc.ts";
 import * as Session from "./Session.ts";
@@ -210,6 +211,12 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
             if (file.preview !== null) URL.revokeObjectURL(file.preview);
           }
         }).pipe(
+          // The person may have opened another chat meanwhile: the text waits in this one.
+          Effect.tapCause(() =>
+            Effect.suspend(() =>
+              readDraft(threadId) === "" ? keepDraft(threadId, text) : Effect.void,
+            ),
+          ),
           // A crash on the way (a bad answer from the Api, say) is a failed send, not a dead page.
           Effect.matchCause({
             onSuccess: () => ({ ok: true, error: null }),
