@@ -59,6 +59,29 @@ const withAccess = (request: HttpClientRequest.HttpClientRequest) =>
         HttpClientRequest.setHeader("cf-access-client-secret", accessSecret),
       );
 
+// FARSTEP_DEBUG=1 prints each answer's status, type and first bytes: what a decode error hides.
+if (process.env["FARSTEP_DEBUG"] === "1") {
+  const plain = globalThis.fetch;
+
+  globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {
+    const response = await plain(...args);
+
+    // Stream answers stay open; the copy is read only as far as it has come in two seconds.
+    const copy = response.clone();
+
+    const head = await Promise.race([
+      copy.text().then((text) => text.slice(0, 400)),
+      new Promise<string>((resolve) => setTimeout(() => resolve("(still open)"), 2000)),
+    ]);
+
+    console.error(
+      `debug: ${response.status} ${response.headers.get("content-type") ?? "-"} ${JSON.stringify(head)}`,
+    );
+
+    return response;
+  }, plain);
+}
+
 const protocol = RpcClient.layerProtocolHttp({
   url: `${apiUrl}/rpc`,
   transformClient: HttpClient.mapRequest((request) =>

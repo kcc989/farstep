@@ -72,6 +72,8 @@ jobs:
       # The same check CI runs after a prod deploy: send, turn, live entries, reply, chat deleted.
       - name: Deploy check
         if: always()
+        env:
+          FARSTEP_DEBUG: "1"
         run: bun scripts/acceptance.ts smoke
       - name: Egress probe
         run: bun scripts/acceptance.ts probe
