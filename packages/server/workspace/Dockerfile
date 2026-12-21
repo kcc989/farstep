@@ -18,6 +18,14 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
   && ln -sf /root/.local/bin/agy /usr/local/bin/agy \
   && agy --version
 
+# The workspace browser: Debian's Chromium, NSS tools to trust the egress CA, and
+# fonts so pages render text. `browser` starts browser/browserd.mjs on first use.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends chromium libnss3-tools fonts-liberation fonts-noto-color-emoji \
+  && rm -rf /var/lib/apt/lists/* \
+  && chromium --version
+
+COPY browser/ /opt/farstep/browser/
 COPY bin/ /opt/farstep/bin/
 RUN chmod +x /opt/farstep/bin/*
 
