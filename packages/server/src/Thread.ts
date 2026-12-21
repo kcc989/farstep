@@ -5,7 +5,8 @@ import {
   type ControlsPatch,
   patchControls,
   githubAccess,
-  GITHUB_KEYS,
+  linearAccess,
+  PROXY_KEYS,
   resolveControls,
   serverOn,
   skillOn,
@@ -58,6 +59,8 @@ import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as Mcp from "./lib/Mcp.ts";
+import * as Linear from "./lib/Linear.ts";
+import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as McpThread from "./lib/McpThread.ts";
 import {
@@ -310,7 +313,7 @@ const controlsPrompt = (controls: EffectiveControls) => {
     lines.push(`These MCP servers are turned off for this chat: ${off.join(", ")}.`);
 
   const denied = Object.entries(controls.rules)
-    .filter(([key, rule]) => rule === "deny" && !GITHUB_KEYS.includes(key))
+    .filter(([key, rule]) => rule === "deny" && !PROXY_KEYS.includes(key))
     .map(([key]) => key);
 
   if (denied.length > 0) lines.push(`These tools are turned off: ${denied.join(", ")}.`);
@@ -333,6 +336,23 @@ const githubPrompt = (controls: EffectiveControls) => {
     access.write === "allow"
       ? ""
       : "GitHub is read-only for this chat: do not comment, review, open issues or pull requests yourself; tell the owner what you would do and ask.",
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
+};
+
+/** How the agent reaches Linear, when the chat has the built-in Linear server. */
+const linearPrompt = (controls: EffectiveControls, servers: ReadonlyArray<string>) => {
+  if (!servers.includes(LINEAR_SERVER)) return "";
+
+  const access = linearAccess(controls);
+
+  return [
+    "# Linear",
+    `The \`${LINEAR_SERVER}\` MCP server is Linear's own: use its tools to find, read, create and update issues, projects and comments. You act in Linear as the workspace's Farstep app. For anything its tools lack, call https://api.linear.app/graphql with curl and the header \`Authorization: $LINEAR_API_KEY\`: the network proxy swaps that placeholder for the token. Never print, ask for or set a token.`,
+    access.write === "allow"
+      ? ""
+      : "Linear is read-only for this chat: do not create, update or comment yourself; tell the owner what you would do and ask.",
   ]
     .filter((line) => line !== "")
     .join("\n");
@@ -559,8 +579,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const serversOf = (current: Meta) => {
         const controls = controlsOf(current);
 
+        const linearOn = linearAccess(controls).read;
+
         return (current.context?.mcp ?? []).filter(
-          (name, index) => index === 0 || serverOn(controls, name),
+          (name, index) =>
+            index === 0 || (serverOn(controls, name) && (name !== LINEAR_SERVER || linearOn)),
         );
       };
 
@@ -693,6 +716,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // gh needs some token to run; Egress swaps the placeholder for the real one.
           const exports = [
             `export GH_TOKEN="\${GH_TOKEN:-${GITHUB_PLACEHOLDER}}"\n`,
+            `export LINEAR_API_KEY="\${LINEAR_API_KEY:-${Linear.PLACEHOLDER}}"\n`,
             ...(current.context?.envVars ?? []).map(
               ({ name, value }) => `export ${name}=${quote(value)}\n`,
             ),
@@ -902,6 +926,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 : skillsFor(current.context?.claude?.skillsPrompt ?? "", controls),
               controlsPrompt(controls),
               githubPrompt(controls),
+              linearPrompt(controls, serversOf(current)),
             ]
               .filter((part) => part !== "")
               .join("\n\n"),
@@ -1802,6 +1827,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         /** This chat's layer of agent controls. */
         controls: () => meta.pipe(Effect.map((current): Controls => current.controls ?? {})),
+
+        /** What this chat's agent may do in Linear, for the MCP gateway and egress proxy. */
+        linearAccess: () => meta.pipe(Effect.map((current) => linearAccess(controlsOf(current)))),
 
         /** What this chat's agent may do on GitHub, for the egress proxy. */
         githubAccess: () => meta.pipe(Effect.map((current) => githubAccess(controlsOf(current)))),

@@ -642,3 +642,41 @@ export class ForgetGitHubApp extends UiRpc.CommandService<ForgetGitHubApp>()(
   "farstep/ForgetGitHubApp",
   { group: Api, client: ApiClient, tag: "ForgetGitHubApp", invalidates: () => [GitHubTag] },
 ) {}
+
+/* Linear. */
+
+export const LinearTag = Query.Tag("linear");
+
+export class GetLinear extends UiRpc.QueryService<GetLinear>()("farstep/GetLinear", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetLinear",
+  tags: [LinearTag],
+  staleTime: "5 seconds",
+  // The owner comes back from Linear's consent page to this one: show the workspace.
+  refetchInterval: "10 seconds",
+}) {}
+
+export class SaveLinearApp extends UiRpc.CommandService<SaveLinearApp>()("farstep/SaveLinearApp", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveLinearApp",
+  invalidates: () => [LinearTag],
+}) {}
+
+export class StartLinearSignIn extends UiRpc.CommandService<StartLinearSignIn>()(
+  "farstep/StartLinearSignIn",
+  { group: Api, client: ApiClient, tag: "StartLinearSignIn", invalidates: () => [] },
+) {}
+
+export class SetLinearProject extends UiRpc.CommandService<SetLinearProject>()(
+  "farstep/SetLinearProject",
+  { group: Api, client: ApiClient, tag: "SetLinearProject", invalidates: () => [LinearTag] },
+) {}
+
+export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/ForgetLinear", {
+  group: Api,
+  client: ApiClient,
+  tag: "ForgetLinear",
+  invalidates: () => [LinearTag],
+}) {}

@@ -97,8 +97,9 @@ jobs:
         run: |
           app="target/release/$APP.app"
           rm -rf "$app"
-          mkdir -p "$app/Contents/MacOS"
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp target/release/farstep-mac "$app/Contents/MacOS/$PREFIX"
+          cp ../../packages/shell/src-tauri/icons/icon.icns "$app/Contents/Resources/AppIcon.icns"
           cat > "$app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -108,6 +109,7 @@ jobs:
             <key>CFBundleDisplayName</key><string>Farstep</string>
             <key>CFBundleIdentifier</key><string>dev.$PREFIX.mac</string>
             <key>CFBundleExecutable</key><string>$PREFIX</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>0.1.0</string>
             <key>CFBundleVersion</key><string>$BUILD</string>
@@ -163,10 +165,43 @@ jobs:
             fi
           fi
           ditto -c -k --keepParent "$app" target/release/mac.zip
+      # The installer people download: a disk image with the drag-to-Applications window. A new
+      # install is named Farstep.app; updates swap the bundle in place, whatever its name.
+      - name: Disk image
+        env:
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          brew install create-dmg
+          stage="$RUNNER_TEMP/dmg"
+          rm -rf "$stage" && mkdir -p "$stage"
+          ditto "target/release/$APP.app" "$stage/Farstep.app"
+          tiffutil -cathidpicheck assets/dmg/background.png assets/dmg/background@2x.png -out "$RUNNER_TEMP/background.tiff"
+          dmg=target/release/Farstep.dmg
+          rm -f "$dmg"
+          make_dmg() {
+            create-dmg --volname Farstep --background "$RUNNER_TEMP/background.tiff" \
+              --window-pos 200 120 --window-size 660 400 --icon-size 128 --text-size 13 \
+              --icon Farstep.app 165 205 --hide-extension Farstep.app --app-drop-link 495 205 \
+              --no-internet-enable "$dmg" "$stage"
+          }
+          # Finder's layout step on a hosted runner can time out once; try again before failing.
+          make_dmg || { rm -f "$dmg"; sleep 5; make_dmg; }
+          if [ "${NOTARIZED:-}" = "1" ]; then
+            security unlock-keychain -p ci "$RUNNER_TEMP/signing.keychain-db"
+            identity=$(security find-identity -v -p codesigning | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)"/\1/')
+            codesign --force --timestamp --sign "$identity" "$dmg"
+            xcrun notarytool submit "$dmg" --key "$RUNNER_TEMP/notary.p8" \
+              --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER" --wait --timeout 2h
+            xcrun stapler staple "$dmg"
+            spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: farstep-mac
-          path: native/mac/target/release/mac.zip
+          path: |
+            native/mac/target/release/Farstep.dmg
+            native/mac/target/release/mac.zip
       # Auto-update: a notarized build from main goes to the MacReleases bucket, where the app
       # finds it through the Api's /mac/latest.json.
       - name: Publish the update
@@ -191,4 +226,7 @@ jobs:
             '{build: $build, file: $file, sha256: $sha256}' > target/release/latest.json
           curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/json" \
             --data-binary @target/release/latest.json "$api/$bucket/objects/latest.json" > /dev/null
+          # The download link people share always gets the newest installer.
+          curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/x-apple-diskimage" \
+            --data-binary @target/release/Farstep.dmg "$api/$bucket/objects/Farstep.dmg" > /dev/null
           echo "Published build $BUILD to $bucket"

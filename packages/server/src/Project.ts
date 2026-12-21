@@ -37,6 +37,10 @@ import * as ArtifactStore from "./lib/ArtifactStore.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
+import * as Crypto from "./lib/Crypto.ts";
+import * as Linear from "./lib/Linear.ts";
+import { LINEAR_SERVER } from "@farstep/contract/Linear";
+import * as Redacted from "effect/Redacted";
 import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
@@ -87,6 +91,35 @@ const CONVERSATION_ROLE = `You are a helpful assistant in a standalone conversat
 
 const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
+
+/** What to tell the Linear session when its thread stops for the owner, or null. */
+const linearReplyFor = (
+  previous: ThreadSummary | null,
+  next: ThreadSummary,
+): { readonly type: Linear.ActivityType; readonly body: string } | null => {
+  // Only the end of a turn: not a merge, a resolve or a repeat of the same state.
+  if (previous !== null && previous.state !== "Working") return null;
+
+  if (next.state === "WaitingOnYou")
+    return { type: "elicitation", body: next.waitingReason ?? "Waiting on you in Farstep." };
+
+  if (next.state !== "ReadyForReview" && next.state !== "Idle") return null;
+
+  if (next.kind !== "worker") return { type: "response", body: "Answered in Farstep." };
+
+  const report = next.report;
+
+  if (report === null) return { type: "response", body: "Done." };
+
+  const pr = report.prUrl ?? next.prUrl;
+
+  return {
+    type: report.outcome === "failed" ? "error" : "response",
+    body: [report.summary, pr === null ? "" : `Pull request: ${pr}`]
+      .filter((part) => part !== "")
+      .join("\n\n"),
+  };
+};
 
 /** What the owner fills in for a scheduled task. */
 export type ScheduledTaskDraft = Pick<ScheduledTask, "title" | "prompt" | "cron" | "timeZone">;
@@ -354,9 +387,15 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             .join("\n");
 
           // Paused and unsigned connections are left out: threads work on without them.
-          const servers = project.mcp
-            .filter((connection) => connection.status === "active")
-            .map((connection) => connection.name);
+          // Linear's own MCP server comes with the Linear integration, for every project.
+          const linear = (yield* owner.linearAuth()) === null ? [] : [LINEAR_SERVER];
+
+          const servers = [
+            ...project.mcp
+              .filter((connection) => connection.status === "active")
+              .map((connection) => connection.name),
+            ...linear,
+          ];
 
           const mcpPrompt =
             servers.length === 0
@@ -474,6 +513,49 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               Entry.cases.Report.make({ id: "", at: 0, threadId: next.id, report: next.report }),
             );
         });
+
+      /* ---------- Linear agent sessions ---------- */
+
+      const linearToken = Linear.accessToken({
+        auth: Effect.suspend(() => owner.linearAuth()),
+        app: Effect.suspend(() => owner.linearApp()),
+        unseal: (sealed) =>
+          Crypto.decrypt(dataKey(), sealed).pipe(
+            Effect.map(Redacted.value),
+            Effect.orElseSucceed(() => null),
+          ),
+        seal: (plain) => Crypto.encrypt(dataKey(), plain),
+        save: (tokens) => owner.saveLinearTokens(tokens),
+      }).pipe(
+        Effect.map((current) => current?.token ?? null),
+        Effect.orElseSucceed(() => null),
+      );
+
+      /** Post a thread's result to the Linear session that started it. */
+      const replyToLinear = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          const sessionId = yield* kv
+            .get(Schema.String, `linear:thread:${next.id}`)
+            .pipe(Effect.map(Option.getOrNull));
+
+          if (sessionId === null) return;
+
+          const reply = linearReplyFor(previous, next);
+
+          if (reply === null) return;
+
+          const token = yield* linearToken;
+
+          if (token === null) return;
+
+          yield* Linear.activity(token, sessionId, reply.type, reply.body);
+
+          // The orchestrator goes on with other work: one answer per Linear session.
+          if (next.kind !== "worker") yield* kv.remove(`linear:thread:${next.id}`);
+        }).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.catch((error) => Effect.logWarning(`Linear reply: ${String(error)}`)),
+        );
 
       const startWorker = (
         title: string,
@@ -679,7 +761,30 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             yield* kv.put(ThreadSummary, `thread:${next.id}`, next);
             yield* notifyFor(previous, next);
+            yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
+          }),
+
+        /**
+         * A Linear mention or delegation: a new worker thread, or in a conversation,
+         * the next message. Its result goes back to the Linear session.
+         */
+        startFromLinear: (sessionId: string, title: string, task: string) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const requestId = `linear:${sessionId}`;
+
+            const threadId =
+              project.kind === "conversation"
+                ? yield* threads
+                    .getByName(project.orchestratorId)
+                    .send(task, requestId, yield* contextFor("orchestrator"))
+                    .pipe(Effect.as(project.orchestratorId))
+                : (yield* startWorker(title, task, requestId)).id;
+
+            yield* kv.put(Schema.String, `linear:thread:${threadId}`, sessionId);
+
+            return threadId;
           }),
 
         /** An owner message to any thread of this project. */

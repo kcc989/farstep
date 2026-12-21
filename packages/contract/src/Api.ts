@@ -17,6 +17,7 @@ import { PlanUsage, UsageRow } from "./Usage.ts";
 import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
 import { GitHubStatus } from "./GitHub.ts";
+import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
   CredentialId,
@@ -677,6 +678,46 @@ const ForgetGitHubApp = Rpc.make("ForgetGitHubApp", {
   error: ApiError,
 });
 
+// Linear
+
+/** The Linear app, its workspace and the URLs to paste in Linear. */
+const GetLinear = Rpc.make("GetLinear", {
+  payload: {},
+  success: LinearStatus,
+  error: ApiError,
+});
+
+/**
+ * Save the OAuth app the owner made in Linear. The webhook signing secret may be
+ * empty: then mentions and delegations do not start threads.
+ */
+const SaveLinearApp = Rpc.make("SaveLinearApp", {
+  payload: { clientId: Schema.String, clientSecret: Schema.String, webhookSecret: Schema.String },
+  success: LinearStatus,
+  error: ApiError,
+});
+
+/** The Linear authorize URL (actor=app) for the saved app. */
+const StartLinearSignIn = Rpc.make("StartLinearSignIn", {
+  payload: {},
+  success: Schema.Struct({ url: Schema.String }),
+  error: ApiError,
+});
+
+/** The project where Linear mentions and delegations start threads; null: the first one. */
+const SetLinearProject = Rpc.make("SetLinearProject", {
+  payload: { projectId: Schema.NullOr(Schema.String) },
+  success: LinearStatus,
+  error: ApiError,
+});
+
+/** Sign out of the workspace and forget the app. The app stays in Linear until the owner deletes it. */
+const ForgetLinear = Rpc.make("ForgetLinear", {
+  payload: {},
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** Answer an MCP server's request for input, by the McpInput entry's inputId. */
 const AnswerMcpInput = Rpc.make("AnswerMcpInput", {
   payload: {
@@ -874,6 +915,11 @@ export class Api extends RpcGroup.make(
   StartGitHubApp,
   RefreshGitHub,
   ForgetGitHubApp,
+  GetLinear,
+  SaveLinearApp,
+  StartLinearSignIn,
+  SetLinearProject,
+  ForgetLinear,
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,

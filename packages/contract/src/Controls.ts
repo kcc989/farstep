@@ -87,10 +87,18 @@ export const TOOL_KEYS = {
   web_fetch: "Fetch web pages",
   github: "Read GitHub (issues, pull requests, code)",
   github_write: "Change GitHub (push, pull requests, comments, reviews)",
+  linear: "Read Linear (issues, projects, comments)",
+  linear_write: "Change Linear (create and update issues, comment)",
 } as const;
 
 /** Keys the egress proxy enforces on GitHub requests; no CLI tool has these names. */
 export const GITHUB_KEYS: ReadonlyArray<string> = ["github", "github_write"];
+
+/** Keys the Linear gateway and egress proxy enforce; no CLI tool has these names. */
+export const LINEAR_KEYS: ReadonlyArray<string> = ["linear", "linear_write"];
+
+/** Every key that Farstep's proxies enforce instead of the CLI. */
+export const PROXY_KEYS: ReadonlyArray<string> = [...GITHUB_KEYS, ...LINEAR_KEYS];
 
 export type BuiltinTool = keyof typeof TOOL_KEYS;
 
@@ -260,4 +268,19 @@ export const githubAccess = (controls: EffectiveControls): GitHubAccess => {
   const fromMode = GITHUB_WRITE_BY_MODE[controls.mode];
 
   return { read, write: read ? (ruleFor(controls, "github_write") ?? fromMode) : "deny" };
+};
+
+/** What an agent may do in Linear. The MCP gateway and egress proxy enforce it. */
+export type LinearAccess = GitHubAccess;
+
+/** Same rules as GitHub: without a rule, plan reads only, auto writes, the rest would ask. */
+export const linearAccess = (controls: EffectiveControls): LinearAccess => {
+  const read = ruleFor(controls, "linear") !== "deny";
+
+  return {
+    read,
+    write: read
+      ? (ruleFor(controls, "linear_write") ?? GITHUB_WRITE_BY_MODE[controls.mode])
+      : "deny",
+  };
 };

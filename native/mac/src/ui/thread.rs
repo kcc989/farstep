@@ -516,7 +516,7 @@ fn approval_card(
 }
 
 /// `TOOL_KEYS`, for the approval card's question.
-const TOOL_LABELS: [(&str, &str); 7] = [
+const TOOL_LABELS: [(&str, &str); 9] = [
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
     ("read", "Read files"),
@@ -524,6 +524,8 @@ const TOOL_LABELS: [(&str, &str); 7] = [
     ("web_fetch", "Fetch web pages"),
     ("github", "Read GitHub (issues, pull requests, code)"),
     ("github_write", "Change GitHub (push, pull requests, comments, reviews)"),
+    ("linear", "Read Linear (issues, projects, comments)"),
+    ("linear_write", "Change Linear (create and update issues, comment)"),
 ];
 
 fn check_note(check: &PullRequestCheck) -> String {
