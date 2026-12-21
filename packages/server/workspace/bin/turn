@@ -5,10 +5,19 @@
 set -u
 id="$1"; shift
 log="/var/farstep/turn-$id.jsonl"
+err="/var/farstep/turn-$id.err"
 done_file="/var/farstep/turn-$id.exit"
-rm -f "$done_file"
+pid_file="/var/farstep/turn-$id.pid"
+rm -f "$done_file" "$pid_file"
 # The background job must not keep this command's output open: the caller waits for the output to
 # close, so it would wait for the whole turn and see every step only at the end.
 # stdin is /dev/null: a CLI that waits for piped input (Claude Code waits 3 s) starts at once.
-( "$@" < /dev/null > "$log" 2> "/var/farstep/turn-$id.err"; echo $? > "$done_file" ) > /dev/null 2>&1 &
+# The turn gets its own session, so `stop-turn` can end the CLI and everything it started.
+# `stop-turn` writes the exit file first when it ends the turn; that code stands.
+setsid sh -c '
+  echo $$ > "$1"; log="$2"; err="$3"; done_file="$4"; shift 4
+  "$@" < /dev/null > "$log" 2> "$err"
+  code=$?
+  [ -f "$done_file" ] || echo "$code" > "$done_file"
+' turn "$pid_file" "$log" "$err" "$done_file" "$@" > /dev/null 2>&1 &
 echo started

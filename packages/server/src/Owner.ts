@@ -432,6 +432,16 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         addProject: (project: ProjectRef) => kv.put(ProjectRef, `project:${project.id}`, project),
 
+        /** Drop a project from the list; the Linear default goes with it. */
+        removeProject: (id: ProjectId) =>
+          Effect.gen(function* () {
+            yield* kv.remove(`project:${id}`);
+
+            const linear = yield* kv.get(Schema.String, "linear:project");
+
+            if (Option.isSome(linear) && linear.value === id) yield* kv.remove("linear:project");
+          }),
+
         renameProject: (id: ProjectId, name: string) =>
           kv.get(ProjectRef, `project:${id}`).pipe(
             Effect.flatMap(

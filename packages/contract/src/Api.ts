@@ -104,6 +104,17 @@ const UpdateProject = Rpc.make("UpdateProject", {
   error: ApiError,
 });
 
+/**
+ * Delete a project or chat: every thread with its transcript and container, the
+ * project's files, scheduled tasks and share links. Its memory repository stays.
+ * Cannot be undone.
+ */
+const DeleteProject = Rpc.make("DeleteProject", {
+  payload: { projectId: ProjectId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 // Threads
 
 const ListThreads = Rpc.make("ListThreads", {
@@ -1064,6 +1075,7 @@ export class Api extends RpcGroup.make(
   CreateProject,
   GetProject,
   UpdateProject,
+  DeleteProject,
   ListThreads,
   WatchThread,
   SendMessage,

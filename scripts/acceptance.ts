@@ -8,6 +8,11 @@
  *   … bun scripts/acceptance.ts kill <owner/repo> [runs]
  *   … bun scripts/acceptance.ts probe
  *   … bun scripts/acceptance.ts signin
+ *   … bun scripts/acceptance.ts smoke
+ *   OPENROUTER_API_KEY=… bun scripts/acceptance.ts key
+ *
+ * `smoke` is the check CI runs after each deploy (docs/deploy-check.md): one real
+ * message per signed-in provider, watched live, in a chat it deletes after.
  *
  * Needs signed-in credentials (Settings) and, for worker tasks, a GitHub token
  * in the project's environment. `probe` needs only the owner token: it runs no
@@ -15,7 +20,12 @@
  * before any sign-in.
  */
 import { Api } from "@farstep/contract/Api";
-import { AuthStep, type Credential } from "@farstep/contract/Credential";
+import {
+  AuthStep,
+  DEFAULT_MODELS,
+  pickerModels,
+  type Credential,
+} from "@farstep/contract/Credential";
 import {
   CredentialId,
   type AuthSessionId,
@@ -23,6 +33,8 @@ import {
   type ThreadId,
 } from "@farstep/contract/Ids";
 import { Entry, RESUMED_NOTICE, ThreadEvent, type ThreadSummary } from "@farstep/contract/Thread";
+import { appendFileSync } from "node:fs";
+import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -46,6 +58,29 @@ const withAccess = (request: HttpClientRequest.HttpClientRequest) =>
         HttpClientRequest.setHeader("cf-access-client-id", accessId),
         HttpClientRequest.setHeader("cf-access-client-secret", accessSecret),
       );
+
+// FARSTEP_DEBUG=1 prints each answer's status, type and first bytes: what a decode error hides.
+if (process.env["FARSTEP_DEBUG"] === "1") {
+  const plain = globalThis.fetch;
+
+  globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {
+    const response = await plain(...args);
+
+    // Stream answers stay open; the copy is read only as far as it has come in two seconds.
+    const copy = response.clone();
+
+    const head = await Promise.race([
+      copy.text().then((text) => text.slice(0, 400)),
+      new Promise<string>((resolve) => setTimeout(() => resolve("(still open)"), 2000)),
+    ]);
+
+    console.error(
+      `debug: ${response.status} ${response.headers.get("content-type") ?? "-"} ${JSON.stringify(head)}`,
+    );
+
+    return response;
+  }, plain);
+}
 
 const protocol = RpcClient.layerProtocolHttp({
   url: `${apiUrl}/rpc`,
@@ -452,6 +487,231 @@ const program = Effect.gen(function* () {
       break;
     }
 
+    case "key": {
+      // Store an OpenRouter key as a credential, so `smoke` on a throwaway stage gets a real reply.
+      const key = process.env["OPENROUTER_API_KEY"] ?? "";
+
+      if (key === "") return yield* Effect.fail(new Error("key: OPENROUTER_API_KEY is not set"));
+
+      const last = yield* client
+        .StartAuth({ provider: "openrouter-key", label: "Deploy check", method: "token" })
+        .pipe(
+          Stream.tap((step) =>
+            AuthStep.guards.NeedInput(step)
+              ? client.AuthInput({ sessionId: step.sessionId, text: key })
+              : Effect.void,
+          ),
+          Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+          Stream.runLast,
+          Effect.timeout(MINUTE),
+        );
+
+      if (!(Option.isSome(last) && AuthStep.guards.Done(last.value)))
+        return yield* Effect.fail(new Error("key: the key was not stored"));
+
+      console.log("key: stored");
+
+      return;
+    }
+
+    case "smoke": {
+      // The whole loop as a person uses it: open the chat, send, see the steps arrive on
+      // the open page, get the reply, see the chat go back to idle. One chat per signed-in
+      // provider, all at once; each chat is deleted after. With no credential signed in,
+      // the turn must still run and end with the notice that asks for one.
+      const only = (process.env["FARSTEP_SMOKE_PROVIDERS"] ?? "")
+        .split(",")
+        .map((item) => item.trim())
+        .filter((item) => item !== "");
+
+      const settings = yield* client.GetModelSettings({});
+      const credentials = yield* client.ListCredentials();
+
+      // One credential per provider: the first that does not need a new sign-in.
+      const targets: Array<Credential | null> = [];
+
+      for (const credential of credentials) {
+        const wanted = only.length === 0 || only.includes(credential.provider);
+        const taken = targets.some((item) => item?.provider === credential.provider);
+
+        if (wanted && !taken && credential.status !== "failed") targets.push(credential);
+      }
+
+      const needSignIn = credentials
+        .filter((credential) => credential.status === "failed")
+        .map((credential) => credential.provider);
+
+      if (targets.length === 0) targets.push(null);
+
+      const smokeOne = (credential: Credential | null) =>
+        Effect.gen(function* () {
+          const provider = credential?.provider ?? "no credential";
+
+          const modeB =
+            credential?.provider === "claude-subscription" ||
+            credential?.provider === "antigravity-subscription";
+
+          const word = `farstep-${crypto.randomUUID().slice(0, 8)}`;
+
+          const project = yield* client.CreateProject({
+            name: `Deploy check (${provider})`,
+            instructions: "",
+            repositories: [],
+            kind: "conversation",
+          });
+
+          const run: SmokeRun = {
+            provider,
+            model: null,
+            word,
+            expectReply: credential !== null,
+            working: false,
+            state: "Idle",
+            firstStepMs: null,
+            replyMs: null,
+            notices: [],
+            timedOut: false,
+          };
+
+          const watched = Effect.gen(function* () {
+            if (credential !== null) {
+              // The last default model is the provider's small one; the owner may have turned it off.
+              const offered = pickerModels(settings, credential.provider);
+              const small = DEFAULT_MODELS[credential.provider].at(-1);
+
+              const model =
+                process.env[
+                  `FARSTEP_SMOKE_MODEL_${(credential.provider.split("-")[0] ?? "").toUpperCase()}`
+                ] ??
+                (small !== undefined && offered.includes(small) ? small : offered[0]) ??
+                DEFAULT_MODEL[credential.provider];
+
+              run.model = model;
+
+              yield* client.UpdateProject({
+                projectId: project.id,
+                model: { credentialId: credential.id, model },
+              });
+            }
+
+            const threadId = project.orchestratorId;
+            const sentAt = yield* Ref.make(0);
+
+            const ended = yield* client.WatchThread({ threadId }).pipe(
+              // The message goes out only after the watcher has the thread: what follows must come live.
+              Stream.tap((event) =>
+                ThreadEvent.guards.Summary(event)
+                  ? Ref.get(sentAt).pipe(
+                      Effect.flatMap((at) =>
+                        at === 0
+                          ? Effect.forkDetach(
+                              Effect.andThen(
+                                Ref.set(sentAt, Date.now()),
+                                send(
+                                  threadId,
+                                  `Reply with this exact text and nothing else: ${word}`,
+                                ),
+                              ),
+                            )
+                          : Effect.void,
+                      ),
+                    )
+                  : Effect.void,
+              ),
+              Stream.mapEffect((event) =>
+                Ref.get(sentAt).pipe(
+                  Effect.map((at) => {
+                    const ms = Date.now() - at;
+
+                    if (ThreadEvent.guards.Summary(event)) {
+                      run.state = event.thread.state;
+
+                      if (event.thread.state === "Working") run.working = true;
+                    }
+
+                    if (ThreadEvent.guards.Appended(event) && at !== 0) {
+                      const entry = event.entry;
+
+                      if (!Entry.guards.User(entry) && !Entry.guards.StateChanged(entry))
+                        run.firstStepMs ??= ms;
+
+                      if (Entry.guards.Notice(entry)) run.notices.push(entry.text);
+
+                      if (Entry.guards.Assistant(entry) && entry.text.includes(word))
+                        run.replyMs ??= ms;
+                    }
+
+                    // Over once the turn ran and the thread left Working.
+                    return run.working && run.state !== "Working";
+                  }),
+                ),
+              ),
+              Stream.takeUntil((over) => over),
+              Stream.runDrain,
+              Effect.timeoutOption((modeB ? 6 : 2) * MINUTE),
+            );
+
+            run.timedOut = Option.isNone(ended);
+
+            // The reply is written just before the state changes; give a late entry a moment.
+            if (run.expectReply && run.replyMs === null && !run.timedOut) {
+              const entries = yield* transcript(threadId);
+
+              if (
+                entries.some((entry) => Entry.guards.Assistant(entry) && entry.text.includes(word))
+              )
+                run.notices.push(
+                  "The reply did not reach the open watcher; a new connection has it.",
+                );
+            }
+
+            return run;
+          });
+
+          return yield* watched.pipe(
+            Effect.catch((error) =>
+              Effect.sync(() => {
+                run.notices.push(`error: ${String(error)}`);
+                run.timedOut = true;
+
+                return run;
+              }),
+            ),
+            Effect.ensuring(client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore)),
+          );
+        });
+
+      const runs = yield* Effect.forEach(targets, smokeOne, { concurrency: "unbounded" });
+      const verdicts = runs.map((run) => ({ run, ...smokeVerdict(run) }));
+
+      for (const { run, pass, why } of verdicts) console.log(JSON.stringify({ ...run, pass, why }));
+
+      const table = [
+        "### Deploy check",
+        "",
+        "| Provider | Model | Result | First step | Reply | Note |",
+        "| --- | --- | --- | --- | --- | --- |",
+        ...verdicts.map(
+          ({ run, pass, why }) =>
+            `| ${run.provider} | ${run.model ?? ""} | ${pass ? "pass" : "FAIL"} | ${run.firstStepMs ?? "-"} ms | ${run.replyMs ?? "-"} ms | ${why.replaceAll("|", "/").replaceAll("\n", " ").slice(0, 300)} |`,
+        ),
+        ...(needSignIn.length === 0
+          ? []
+          : ["", `Not checked, the credential needs a new sign-in: ${needSignIn.join(", ")}.`]),
+      ].join("\n");
+
+      const summaryFile = process.env["GITHUB_STEP_SUMMARY"] ?? "";
+
+      if (summaryFile !== "") appendFileSync(summaryFile, `${table}\n`);
+
+      if (verdicts.some(({ pass }) => !pass)) {
+        console.error(table);
+        process.exitCode = 1;
+      }
+
+      return;
+    }
+
     case "probe": {
       const project = yield* newProject(`acceptance-probe-${Date.now()}`);
       const canary = `canary_${crypto.randomUUID().replaceAll("-", "")}`;
@@ -736,7 +996,7 @@ const program = Effect.gen(function* () {
 
     default:
       console.log(
-        "commands: orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], probe, signin, signin-agy",
+        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

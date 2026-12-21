@@ -1533,6 +1533,15 @@ const handlers = Api.toLayer({
       return project;
     }),
   GetProject: ({ projectId: key }) => projectOf(key),
+  DeleteProject: ({ projectId: key }) =>
+    Effect.sync(() => {
+      const at = projects.findIndex((project) => project.id === key);
+
+      if (at !== -1) projects.splice(at, 1);
+
+      for (const [threadId, thread] of threads)
+        if (thread.summary.projectId === key) threads.delete(threadId);
+    }),
   UpdateProject: ({ projectId: key, ...patch }) =>
     patchProject(
       key,

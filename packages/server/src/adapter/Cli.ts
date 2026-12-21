@@ -309,6 +309,12 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
     },
   });
 
+/** What the chat shows when the CLI stopped without a result: its exit and its last words. */
+export const exitMessage = (exit: string, stderr: string) =>
+  stderr === ""
+    ? `The agent's CLI stopped (${exit}).`
+    : `The agent's CLI stopped (${exit}): ${stderr}`;
+
 interface CliSpec {
   readonly provider: "claude-subscription" | "antigravity-subscription";
   /** Whether the CLI runs `/compact` itself when it is the whole prompt. */
@@ -437,6 +443,8 @@ const cliAdapter =
           Effect.gen(function* () {
             answered = undefined;
             turnId = input.requestId;
+            // The report is this turn's last text, never an earlier turn's.
+            lastText = "";
 
             if (!spec.compacts && compactCommand(input.text) !== null) {
               answered = [
@@ -480,20 +488,67 @@ const cliAdapter =
             .sh(`test -f /var/farstep/turn-${quote(id)}.jsonl`)
             .pipe(Effect.map((result) => result.exitCode === 0));
 
+        /** The end of what the CLI wrote to stderr: why it stopped, when its output does not say. */
+        const stderrTail = (id: string) =>
+          host.sh(`tail -c 1500 /var/farstep/turn-${quote(id)}.err 2>/dev/null || true`).pipe(
+            Effect.map((out) => out.output.trim()),
+            Effect.catch(() => Effect.succeed("")),
+          );
+
+        /**
+         * The lines an earlier reader of this turn already took, read again without events:
+         * the session ID and the last text are in them, and the report needs the text.
+         */
+        const recall = (id: string, before: number) =>
+          host
+            .sh(`head -n ${before} /var/farstep/turn-${quote(id)}.jsonl 2>/dev/null || true`)
+            .pipe(
+              Effect.map((out) => {
+                for (const event of out.output.split("\n").flatMap(eventsOfLine)) {
+                  if (AgentEvent.guards.Session(event)) sessionId = event.sessionId;
+
+                  if (AgentEvent.guards.Text(event)) lastText = event.text;
+                }
+              }),
+              Effect.catch(() => Effect.void),
+            );
+
         const tailed: AgentSession["stream"] = Stream.unwrap(
           Effect.gen(function* () {
-            const from = yield* host.offset(turnId);
+            const id = turnId;
+            const from = yield* host.offset(id);
             let line = from;
 
-            return turnLines(host.sh, turnId, from).pipe(
+            if (from > 1 && lastText === "") yield* recall(id, from - 1);
+
+            return turnLines(host.sh, id, from).pipe(
               Stream.tap((raw) => {
                 if (!raw.log) return Effect.void;
 
                 line += 1;
 
-                return host.saveOffset(turnId, line);
+                return host.saveOffset(id, line);
               }),
-              Stream.flatMap((raw) => Stream.fromIterable(eventsOfLine(raw.text))),
+              Stream.mapEffect((raw) => {
+                const events = eventsOfLine(raw.text);
+
+                // The CLI went away without a result line: say what it printed last.
+                return raw.log
+                  ? Effect.succeed(events)
+                  : Effect.forEach(events, (event) =>
+                      AgentEvent.guards.TurnEnded(event) && event.error !== null
+                        ? stderrTail(id).pipe(
+                            Effect.map((detail) =>
+                              AgentEvent.cases.TurnEnded.make({
+                                stopReason: event.stopReason,
+                                error: exitMessage(event.error ?? "", detail),
+                              }),
+                            ),
+                          )
+                        : Effect.succeed(event),
+                    );
+              }),
+              Stream.flatMap((events) => Stream.fromIterable(events)),
               Stream.tap((event) =>
                 Effect.sync(() => {
                   if (AgentEvent.guards.Session(event)) sessionId = event.sessionId;
@@ -541,7 +596,15 @@ const cliAdapter =
               });
             }),
           stream,
-          stop: host.sh(`pkill -f /opt/farstep/bin/turn || true`).pipe(Effect.ignore),
+          // `stop-turn` ends the CLI and what it started, and marks the turn as over. A
+          // container from an older image has only the wrapper to end.
+          stop: Effect.suspend(() =>
+            turnId === ""
+              ? Effect.void
+              : host.sh(
+                  `if [ -x /opt/farstep/bin/stop-turn ]; then /opt/farstep/bin/stop-turn ${quote(turnId)}; else pkill -f /opt/farstep/bin/turn || true; fi`,
+                ),
+          ).pipe(Effect.ignore),
           report: Effect.sync((): WorkerReport => ({
             outcome: "done",
             summary: lastText,
