@@ -523,7 +523,14 @@ const program = Effect.gen(function* () {
     case "speed": {
       // Where a workspace start spends its time, per size. Each run is a new thread, so
       // each start is a cold one; the first size runs twice to show a second start.
-      const sizes = ["standard-2", "standard-2", "basic", "standard-1", "standard-4"] as const;
+      const sizes = [
+        "standard-1",
+        "standard-1",
+        "standard-1",
+        "standard-1",
+        "standard-1",
+        "standard-1",
+      ] as const;
 
       for (const size of sizes) {
         const project = yield* newProject(`acceptance-speed-${Date.now()}`);
