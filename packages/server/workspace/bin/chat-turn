@@ -1,0 +1,196 @@
+#!/usr/bin/env node
+// Run one turn on a vendor CLI process that stays open between turns.
+// Usage: chat-turn <turn-id> <prompt> <resume-id> <command...>
+//        chat-turn --end
+// <resume-id> is the conversation a new process continues ("" for a new one). It is given
+// apart from the command, because it changes after the first turn and the process does not.
+// `--end` ends the open process, for a turn that must run in a process of its own.
+// The command is a CLI that reads one JSON user message a line on stdin and ends each turn
+// with a `result` line (Claude Code with `--input-format stream-json`). Starting the CLI and
+// its MCP servers takes seconds; with this, only the first turn of a chat pays that.
+//
+// The turn's files are the same as `turn` writes (turn-<id>.jsonl, .err, .exit, .pid), so
+// `read-turn` and `stop-turn` work unchanged. `stop-turn` ends the process; the next turn
+// starts a new one, which resumes the conversation by its id.
+//
+// A process is reused only for the same command, directory, credential and MCP config.
+"use strict";
+
+const { spawn, execFileSync } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+
+const ROOT = process.env.FARSTEP_TURN_DIR || "/var/farstep";
+const DIR = `${ROOT}/chat`;
+const FIFO = `${DIR}/in`;
+const turnFile = (id, kind) => `${ROOT}/turn-${id}.${kind}`;
+const read = (path) => {
+  try {
+    return fs.readFileSync(path, "utf8");
+  } catch {
+    return "";
+  }
+};
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    // A process that ended but was not reaped still answers; its state says so.
+    return !/^\d+ \(.*\) Z/.test(read(`/proc/${pid}/stat`));
+  } catch {
+    return false;
+  }
+};
+
+const serve = (first, command) => {
+  let turn = null;
+  let log = null;
+  const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
+
+  const endTurn = (code) => {
+    if (turn === null) return;
+    const id = turn;
+    turn = null;
+    if (log !== null) fs.closeSync(log);
+    log = null;
+    // `stop-turn` writes the exit file first when it ends the turn; that code stands.
+    if (!fs.existsSync(turnFile(id, "exit"))) fs.writeFileSync(turnFile(id, "exit"), `${code}\n`);
+  };
+
+  const onLine = (line) => {
+    if (turn === null || log === null) return;
+    fs.writeSync(log, `${line}\n`);
+    if (!line.includes('"type":"result"')) return;
+    let parsed = null;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (parsed === null || parsed.type !== "result") return;
+    // An error result has no other output: keep its text where the caller looks for a cause.
+    if (parsed.is_error === true)
+      fs.appendFileSync(turnFile(turn, "err"), `${String(parsed.result ?? "")}\n`);
+    endTurn(parsed.is_error === true ? 1 : 0);
+  };
+
+  const lines = (stream, each) => {
+    let rest = "";
+    stream.setEncoding("utf8");
+    stream.on("data", (chunk) => {
+      const parts = (rest + chunk).split("\n");
+      rest = parts.pop() ?? "";
+      for (const part of parts) each(part);
+    });
+  };
+
+  lines(child.stdout, onLine);
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => {
+    if (turn !== null) fs.appendFileSync(turnFile(turn, "err"), chunk);
+  });
+
+  const quit = (code) => {
+    endTurn(code);
+    try {
+      if (read(`${DIR}/pid`).trim() === String(process.pid)) fs.rmSync(`${DIR}/pid`);
+    } catch {}
+    process.exit(0);
+  };
+
+  child.on("exit", (code) => quit(code === 0 || code === null ? 1 : code));
+  child.on("error", () => quit(127));
+  child.stdin.on("error", () => {});
+
+  const take = (line) => {
+    let ask = null;
+    try {
+      ask = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (typeof ask?.turn !== "string" || typeof ask?.prompt !== "string") return;
+    // One turn at a time: the caller sends the next message only after the last turn ended.
+    endTurn(1);
+    turn = ask.turn;
+    log = fs.openSync(turnFile(turn, "jsonl"), "a");
+    fs.writeFileSync(turnFile(turn, "pid"), `${process.pid}\n`);
+    const message = { role: "user", content: [{ type: "text", text: ask.prompt }] };
+    child.stdin.write(`${JSON.stringify({ type: "user", message })}\n`);
+  };
+
+  // The first turn comes with the start: a line written before the FIFO is open is lost.
+  take(first);
+  // Read and write, so the FIFO never reports an end when a writer closes it.
+  lines(fs.createReadStream(FIFO, { flags: "r+" }), take);
+};
+
+/** End the open process and everything it started. */
+const end = (pid) => {
+  if (pid <= 0 || !alive(pid)) return;
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {}
+  const until = Date.now() + 3000;
+  while (alive(pid) && Date.now() < until) execFileSync("sleep", ["0.05"]);
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {}
+};
+
+const main = () => {
+  const args = process.argv.slice(2);
+  if (args[0] === "--serve") return serve(args[1], args.slice(2));
+
+  if (args[0] === "--end") return end(Number(read(`${DIR}/pid`).trim() || 0));
+
+  const [id, prompt, resume, ...command] = args;
+  if (id === undefined || prompt === undefined || resume === undefined || command.length === 0) {
+    console.error("usage: chat-turn <turn-id> <prompt> <resume-id> <command...>");
+    process.exit(2);
+  }
+
+  fs.mkdirSync(DIR, { recursive: true });
+  for (const kind of ["exit", "pid"]) fs.rmSync(turnFile(id, kind), { force: true });
+  for (const kind of ["jsonl", "err"]) fs.writeFileSync(turnFile(id, kind), "");
+
+  const key = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        process.cwd(),
+        command,
+        process.env.CLAUDE_CODE_OAUTH_TOKEN ?? "",
+        read(`${ROOT}/mcp.json`),
+      ]),
+    )
+    .digest("hex");
+
+  const ask = JSON.stringify({ turn: id, prompt });
+  const pid = Number(read(`${DIR}/pid`).trim() || 0);
+  const reuse = pid > 0 && alive(pid) && read(`${DIR}/key`).trim() === key;
+
+  if (!reuse) {
+    end(pid);
+    fs.rmSync(FIFO, { force: true });
+    execFileSync("mkfifo", [FIFO]);
+    // Its own session, so `stop-turn` can end the CLI and everything it started.
+    const server = spawn(process.execPath, [__filename, "--serve", ask, ...command, ...(resume === "" ? [] : ["--resume", resume])], {
+      detached: true,
+      stdio: "ignore",
+    });
+    server.unref();
+    fs.writeFileSync(`${DIR}/pid`, `${server.pid}\n`);
+    fs.writeFileSync(`${DIR}/key`, `${key}\n`);
+
+    console.log("started");
+    return;
+  }
+
+  // The running process has the FIFO open, so this write does not wait and is not lost.
+  const out = fs.openSync(FIFO, "r+");
+  fs.writeSync(out, `${ask}\n`);
+  fs.closeSync(out);
+  console.log("joined");
+};
+
+main();

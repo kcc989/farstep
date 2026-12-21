@@ -58,7 +58,13 @@ import {
   type AgentSession,
   type SessionContext,
 } from "./adapter/Adapter.ts";
-import { antigravityAdapter, claudeAdapter, turnLines, type CliHost } from "./adapter/Cli.ts";
+import {
+  antigravityAdapter,
+  claudeAdapter,
+  turnLines,
+  type CliHost,
+  type CostSeen,
+} from "./adapter/Cli.ts";
 import {
   piAdapter,
   type PiConversationId,
@@ -1103,6 +1109,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.orDie,
             ),
           saveOffset: (turnId, line) => state.storage.put(`off:${turnId}`, line).pipe(Effect.orDie),
+          costSeen: state.storage.get<CostSeen>("cli:cost").pipe(Effect.orDie),
+          saveCostSeen: (seen) => state.storage.put("cli:cost", seen).pipe(Effect.orDie),
         };
 
         switch (provider) {
@@ -2811,6 +2819,38 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const cliFirstLineMs = [...cliLines].find((line) => line.log)?.at ?? null;
             const cliExitMs = [...cliLines].find((line) => !line.log)?.at ?? null;
 
+            // The same on the process that stays open: how long a turn takes when the CLI
+            // is already up. The refused sign-in ends each turn with an error result.
+            const chatTurn = (turn: string) =>
+              timed(
+                Box.sh(
+                  box,
+                  `cd /workspace/scratch && /opt/farstep/bin/chat-turn ${quote(turn)} hi '' claude -p --input-format stream-json --output-format stream-json --verbose --mcp-config /var/farstep/mcp.json`,
+                  { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-speedprobe", IS_SANDBOX: "1" },
+                ).pipe(
+                  Effect.andThen(
+                    turnLines(
+                      (script) =>
+                        Box.sh(box, script).pipe(
+                          Effect.map((out) => ({ output: out.stdout })),
+                          Effect.mapError(
+                            (cause) =>
+                              new AdapterError({ message: String(cause), retryable: true }),
+                          ),
+                        ),
+                      turn,
+                      1,
+                    ).pipe(Stream.runDrain),
+                  ),
+                  Effect.timeout("60 seconds"),
+                ),
+              ).pipe(Effect.catch(() => Effect.succeed(null)));
+
+            const chatFirstMs = yield* chatTurn(`probe-chat-a-${startedAt}`);
+            const chatNextMs = yield* chatTurn(`probe-chat-b-${startedAt}`);
+
+            yield* Box.sh(box, "/opt/farstep/bin/chat-turn --end || true").pipe(Effect.ignore);
+
             const search = yield* Box.sh(
               box,
               [
@@ -2892,6 +2932,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 cliVersionMs,
                 cliFirstLineMs,
                 cliExitMs,
+                chatFirstMs,
+                chatNextMs,
               },
             };
           }).pipe(Effect.ensuring(dropBox)),

@@ -260,6 +260,12 @@ export const ProbeResult = Schema.Struct({
       /** A Claude Code turn without a sign-in: to its first output line, and to its exit. Null on a timeout. */
       cliFirstLineMs: Schema.NullOr(Schema.Number),
       cliExitMs: Schema.NullOr(Schema.Number),
+      /**
+       * The same turn on the process that stays open for a chat (`chat-turn`): the first turn
+       * starts the process, the next one only sends a message. Null on a timeout.
+       */
+      chatFirstMs: Schema.optional(Schema.NullOr(Schema.Number)),
+      chatNextMs: Schema.optional(Schema.NullOr(Schema.Number)),
     }),
   ),
 });

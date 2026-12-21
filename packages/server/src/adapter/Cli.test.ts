@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "./Adapter.ts";
-import { eventsOfLine, exitMessage, parseTurnRead } from "./Cli.ts";
+import { eventsOfLine, exitMessage, parseTurnRead, turnCost } from "./Cli.ts";
 
 describe("turn log reads", () => {
   it("keeps a line that is still being written for the next read", () => {
@@ -40,5 +40,15 @@ describe("partial text from Claude Code", () => {
     expect(
       eventsOfLine(partialLine(null, { type: "input_json_delta", partial_json: "{" })),
     ).toEqual([]);
+  });
+});
+
+describe("the cost of a turn from a running total", () => {
+  it("is what the conversation's total grew by", () => {
+    expect(turnCost(undefined, "s1", 0.5)).toBe(0.5);
+    expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s1", 0.75)).toBe(0.25);
+    // Another conversation, or a count that started again, has no earlier part.
+    expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s2", 0.25)).toBe(0.25);
+    expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s1", 0.125)).toBe(0.125);
   });
 });

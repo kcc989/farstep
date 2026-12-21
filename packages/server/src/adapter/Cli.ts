@@ -33,9 +33,29 @@ export interface CliHost {
   /** Persisted tail position: the next log line to read for a turn. */
   readonly offset: (turnId: string) => Effect.Effect<number, never, RuntimeContext>;
   readonly saveOffset: (turnId: string, line: number) => Effect.Effect<void, never, RuntimeContext>;
+  /** The newest running cost total a CLI conversation reported, and which conversation. */
+  readonly costSeen: Effect.Effect<CostSeen | undefined, never, RuntimeContext>;
+  readonly saveCostSeen: (seen: CostSeen) => Effect.Effect<void, never, RuntimeContext>;
 }
 
+export interface CostSeen {
+  readonly sessionId: string;
+  readonly totalUsd: number;
+}
+
+/**
+ * The cost of one turn, from a CLI that reports the running total of its conversation.
+ * A total below the last one seen is a conversation whose count started again.
+ */
+export const turnCost = (seen: CostSeen | undefined, sessionId: string, totalUsd: number) => {
+  const before = seen?.sessionId === sessionId ? seen.totalUsd : 0;
+
+  return totalUsd >= before ? totalUsd - before : totalUsd;
+};
+
 const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+const CHAT_TURN = "/opt/farstep/bin/chat-turn";
 
 const EXIT_MARK = '\n{"type":"farstep_exit"';
 
@@ -350,19 +370,30 @@ export const exitMessage = (exit: string, stderr: string) =>
     ? `The agent's CLI stopped (${exit}).`
     : `The agent's CLI stopped (${exit}): ${stderr}`;
 
+interface CommandInput {
+  readonly prompt: string;
+  readonly model: string;
+  readonly systemPrompt: string;
+  readonly sessionId: string | null;
+  readonly controls: EffectiveControls;
+  readonly servers: ReadonlyArray<string>;
+}
+
 interface CliSpec {
   readonly provider: "claude-subscription" | "antigravity-subscription";
   /** Whether the CLI runs `/compact` itself when it is the whole prompt. */
   readonly compacts: boolean;
   /** Build the CLI command for one turn. */
-  readonly command: (input: {
-    readonly prompt: string;
-    readonly model: string;
-    readonly systemPrompt: string;
-    readonly sessionId: string | null;
-    readonly controls: EffectiveControls;
-    readonly servers: ReadonlyArray<string>;
-  }) => ReadonlyArray<string>;
+  readonly command: (input: CommandInput) => ReadonlyArray<string>;
+  /**
+   * The command of a process that stays open and takes each turn's message on stdin, without
+   * the conversation to resume (`chat-turn` adds that). Null when the CLI has no such mode.
+   */
+  readonly chat:
+    | ((input: Omit<CommandInput, "prompt" | "sessionId">) => ReadonlyArray<string>)
+    | null;
+  /** The cost in a result is the conversation's running total, not the turn's. */
+  readonly runningCost: boolean;
   /** The CLI writes its answer in pieces with no whole text after them. */
   readonly joinsPieces: boolean;
   /** Put the subscription credential where only the CLI reads it. */
@@ -376,28 +407,40 @@ interface CliSpec {
 const claudeEffort = (controls: EffectiveControls) =>
   controls.effort === null ? [] : ["--effort", controls.effort === "off" ? "low" : controls.effort];
 
+const claudeFlags = ({
+  model,
+  systemPrompt,
+  controls,
+  servers,
+}: Omit<CommandInput, "prompt" | "sessionId">) => [
+  "--output-format",
+  "stream-json",
+  "--verbose",
+  "--include-partial-messages",
+  "--model",
+  model,
+  ...claudeEffort(controls),
+  ...claudeArgs(controls, servers),
+  "--append-system-prompt",
+  systemPrompt,
+  "--mcp-config",
+  "/var/farstep/mcp.json",
+];
+
 const claude: CliSpec = {
   provider: "claude-subscription",
   compacts: true,
   joinsPieces: false,
-  command: ({ prompt, model, systemPrompt, sessionId, controls, servers }) => [
+  command: ({ prompt, sessionId, ...rest }) => [
     "claude",
     "-p",
     prompt,
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--include-partial-messages",
-    "--model",
-    model,
-    ...claudeEffort(controls),
-    ...claudeArgs(controls, servers),
-    "--append-system-prompt",
-    systemPrompt,
-    "--mcp-config",
-    "/var/farstep/mcp.json",
+    ...claudeFlags(rest),
     ...(sessionId === null ? [] : ["--resume", sessionId]),
   ],
+  chat: (input) => ["claude", "-p", "--input-format", "stream-json", ...claudeFlags(input)],
+  // Since Claude Code 2.1.277 a resumed conversation reports its whole spend.
+  runningCost: true,
   prepare: (_host, grant) =>
     AccessGrant.guards.ClaudeToken(grant)
       ? Effect.succeed({ CLAUDE_CODE_OAUTH_TOKEN: grant.token, IS_SANDBOX: "1" })
@@ -409,6 +452,8 @@ const antigravity: CliSpec = {
   // No confirmed agy command or flag for compaction or effort yet.
   compacts: false,
   joinsPieces: true,
+  chat: null,
+  runningCost: false,
   // No agy flag for tool rules is confirmed yet, so its limits reach it only through
   // the system prompt's Controls section (asked of the model, not enforced).
   command: ({ prompt, model, systemPrompt, sessionId }) => [
@@ -504,17 +549,34 @@ const cliAdapter =
 
             const files = yield* fetchAttachments(host, input);
 
-            const command = spec.command({
-              prompt: `${input.text}${attachmentNote(files)}`,
+            const prompt = `${input.text}${attachmentNote(files)}`;
+
+            const settings = {
               model: context.model,
               systemPrompt: context.systemPrompt,
-              sessionId,
               controls: context.controls,
               servers: context.servers,
-            });
+            };
+
+            const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec
+              .command({ ...settings, prompt, sessionId })
+              .map(quote)
+              .join(" ")}`;
+
+            // A command (`/compact`, a skill) runs in a process of its own: the open process
+            // ends first, so two processes never write one conversation.
+            const run =
+              spec.chat === null
+                ? once
+                : prompt.startsWith("/")
+                  ? `{ [ ! -x ${CHAT_TURN} ] || ${CHAT_TURN} --end; } && ${once}`
+                  : `if [ -x ${CHAT_TURN} ]; then ${CHAT_TURN} ${quote(turnId)} ${quote(prompt)} ${quote(sessionId ?? "")} ${spec
+                      .chat(settings)
+                      .map(quote)
+                      .join(" ")}; else ${once}; fi`;
 
             const started = yield* host.sh(
-              `cd "$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)" && /opt/farstep/bin/turn ${quote(turnId)} ${command.map(quote).join(" ")}`,
+              `cd "$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)" && ${run}`,
               env,
             );
 
@@ -625,6 +687,20 @@ const cliAdapter =
                   if (AgentEvent.guards.Session(event)) sessionId = event.sessionId;
 
                   if (AgentEvent.guards.Text(event)) lastText = event.text;
+                }),
+              ),
+              Stream.mapEffect((event) =>
+                Effect.gen(function* () {
+                  const talk = sessionId;
+
+                  if (!spec.runningCost || !AgentEvent.guards.Usage(event) || talk === null)
+                    return event;
+
+                  const costUsd = turnCost(yield* host.costSeen, talk, event.costUsd);
+
+                  yield* host.saveCostSeen({ sessionId: talk, totalUsd: event.costUsd });
+
+                  return AgentEvent.cases.Usage.make({ ...event, costUsd });
                 }),
               ),
               Stream.mapEffect((event) =>
