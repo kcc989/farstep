@@ -44,6 +44,7 @@ import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { field } from "../ui/View.ts";
 import { ModelMenu } from "./ModelMenu.ts";
+import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { ThreadPage } from "./ThreadPage.ts";
 
 const Navigation = Router.navigable(AppRoute);
@@ -105,6 +106,8 @@ const NewChatMessage = UiSchema.TaggedEnum({
   StagedFiles: { files: Schema.Array(StagedFile), error: Schema.NullOr(Schema.String) },
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
+  /** Voice input: words for the draft, or why there are none. */
+  Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   /** The credentials or chats loaded: a fresh deployment opens the welcome flow once. */
   LoadedSetup: {},
   ClosedSetupCard: {},
@@ -196,6 +199,8 @@ export const NewChatPage = Html.component({
           UnstageFile.make({ file }).pipe(Command.asNoop),
         ),
       DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+      Dictated: ($, { text, error }) =>
+        $.evolve({ draft: (draft) => withHeard(draft, text), error }),
       LoadedSetup: ($) => {
         if ($.model.onboarding !== null) return $.model;
 
@@ -220,8 +225,13 @@ export const NewChatPage = Html.component({
         ),
     },
     view: (h, model) => {
+      const credentials = AsyncResult.getOrElse(
+        h.queries.credentials,
+        (): ReadonlyArray<Credential> => [],
+      );
+
       const options = newChatOptions(
-        AsyncResult.getOrElse(h.queries.credentials, (): ReadonlyArray<Credential> => []),
+        credentials,
         AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS),
       );
 
@@ -315,6 +325,16 @@ export const NewChatPage = Html.component({
                     },
                     onEmit: { Picked: ({ value }) => NewChatMessage.PickedModel({ value }) },
                   }),
+              hasVoiceInput(hearsWith(credentials))
+                ? VoiceInput(h, {
+                    key: "voice-input",
+                    props: { cloud: hearsWith(credentials) },
+                    onEmit: {
+                      Heard: ({ text }) => NewChatMessage.Dictated({ text, error: null }),
+                      Failed: ({ reason }) => NewChatMessage.Dictated({ text: "", error: reason }),
+                    },
+                  })
+                : null,
               h.button
                 .class("send-button")
                 .attr("type", "submit")

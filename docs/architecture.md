@@ -283,3 +283,12 @@ read better as a picture. An artifact is for all other things to look at.
   design tokens (`sky` holds the weather skies).
 - **Not done.** The Mac app shows the tool step, not the card. The map does
   not pan or zoom. Leagues outside the list in `LEAGUES` need a web search.
+
+## Voice input
+
+The microphone button in a message box records a clip in the browser (`client/Voice.ts`,
+`components/VoiceInput.ts`). `TranscribeSpeech` sends it to `openai/gpt-transcribe` on the
+space's OpenRouter credential (`lib/Voice.ts`) and the text joins the draft; the person reads
+it and sends it. The chat model takes no part, so this works with every provider. With no
+OpenRouter credential the button uses the browser's own dictation where there is one.
+The cost of a clip (about $0.0045 a minute) is not on the Usage page yet.
