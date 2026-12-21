@@ -706,6 +706,78 @@ pub struct PullRequestCheck {
     pub seconds: Option<Num>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DiffFileStatus {
+    #[serde(rename = "added")]
+    Added,
+    #[serde(rename = "modified")]
+    Modified,
+    #[serde(rename = "removed")]
+    Removed,
+    #[serde(rename = "renamed")]
+    Renamed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DiffFile {
+    pub path: String,
+    #[serde(rename = "previousPath", default)]
+    pub previous_path: Option<String>,
+    pub status: DiffFileStatus,
+    pub additions: Num,
+    pub deletions: Num,
+    #[serde(default)]
+    pub patch: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BranchDiff {
+    pub repository: String,
+    pub base: String,
+    pub head: String,
+    #[serde(rename = "headSha", default)]
+    pub head_sha: Option<String>,
+    pub files: Vec<DiffFile>,
+    pub truncated: bool,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadDiff {
+    #[serde(default)]
+    pub diff: Option<BranchDiff>,
+    #[serde(default)]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DiffSide {
+    #[serde(rename = "old")]
+    Old,
+    #[serde(rename = "new")]
+    New,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewComment {
+    pub path: String,
+    pub side: DiffSide,
+    pub line: Num,
+    pub code: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendReviewPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+    pub comments: Vec<ReviewComment>,
+    pub note: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetAutoFixPayload {
     #[serde(rename = "threadId")]
@@ -2367,6 +2439,26 @@ impl Rpc for ListPullRequestChecks {
     const TAG: &'static str = "ListPullRequestChecks";
     type Payload = ListPullRequestChecksPayload;
     type Success = Vec<PullRequestCheck>;
+}
+
+pub type GetThreadDiffPayload = WatchThreadPayload;
+
+/// The `GetThreadDiff` RPC.
+pub struct GetThreadDiff;
+
+impl Rpc for GetThreadDiff {
+    const TAG: &'static str = "GetThreadDiff";
+    type Payload = GetThreadDiffPayload;
+    type Success = ThreadDiff;
+}
+
+/// The `SendReview` RPC.
+pub struct SendReview;
+
+impl Rpc for SendReview {
+    const TAG: &'static str = "SendReview";
+    type Payload = SendReviewPayload;
+    type Success = ();
 }
 
 /// The `SetAutoFix` RPC.
