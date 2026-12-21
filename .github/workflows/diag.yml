@@ -62,6 +62,9 @@ jobs:
             curl -fsS -X POST -H "authorization: Bearer $token" "https://$name.$sub.workers.dev/claim" && break
             sleep 10
           done
+      - name: New chat starts a turn
+        if: always()
+        run: bun scripts/acceptance.ts chat
       - name: Egress probe
         run: bun scripts/acceptance.ts probe
         continue-on-error: true

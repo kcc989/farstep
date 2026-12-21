@@ -364,6 +364,44 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "chat": {
+      // A new conversation's first message must start a turn: with no credential the
+      // thread still has to move (Working, then a notice or a wait for a model).
+      const project = yield* client.CreateProject({
+        name: `acceptance-chat-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+        kind: "conversation",
+      });
+
+      const threadId = project.orchestratorId;
+
+      yield* send(threadId, "Say hi.");
+      console.log(`chat: sent to ${threadId}`);
+
+      const states = yield* client.WatchThread({ threadId }).pipe(
+        Stream.filter(ThreadEvent.guards.Summary),
+        Stream.map(
+          ({ thread }) =>
+            `${thread.state}${thread.waitingReason ? ` (${thread.waitingReason})` : ""}`,
+        ),
+        Stream.interruptWhen(Effect.sleep("90 seconds")),
+        Stream.runCollect,
+      );
+
+      const entries = yield* transcript(threadId);
+
+      console.log(`chat: states ${[...states].join(" -> ")}`);
+
+      for (const entry of entries)
+        console.log(`chat: entry ${JSON.stringify(entry).slice(0, 300)}`);
+
+      if (![...states].some((state) => state !== "Idle"))
+        return yield* Effect.fail(new Error("chat: the thread never left Idle; no turn ran"));
+
+      break;
+    }
+
     case "probe": {
       const project = yield* newProject(`acceptance-probe-${Date.now()}`);
       const canary = `canary_${crypto.randomUUID().replaceAll("-", "")}`;
