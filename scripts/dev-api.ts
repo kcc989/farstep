@@ -169,6 +169,19 @@ const projects: Array<Project> = [
     ],
     createdAt: now - 2 * 24 * 60 * MINUTE,
   },
+  // A standalone chat whose answer used the web: its steps show under the question.
+  {
+    id: ProjectId.make("chat_safari"),
+    name: "What changed in Safari 18 downloads?",
+    instructions: "",
+    repositories: [],
+    environmentId: null,
+    model: null,
+    orchestratorId: ThreadId.make("thr_chat_safari"),
+    mcp: [],
+    createdAt: now - 30 * MINUTE,
+    kind: "conversation",
+  },
 ];
 
 // FARSTEP_DEV_FRESH=1: a deployment just claimed, with no model and no chat (the welcome flow).
@@ -845,6 +858,70 @@ addThread(summary("thr_kill", "Run kill test on Mode B", "Working", 1), [
     input: '{"command":"bun scripts/kill-test.ts --mode B --runs 20"}',
   }),
 ]);
+
+addThread(
+  {
+    ...summary("thr_chat_safari", "What changed in Safari 18 downloads?", "Idle", 30),
+    projectId: ProjectId.make("chat_safari"),
+    kind: "orchestrator",
+    branch: null,
+  },
+  [
+    Entry.cases.User.make({
+      id: "cs1",
+      at: now - 30 * MINUTE,
+      text: "What changed in Safari 18 downloads?",
+    }),
+    Entry.cases.ToolCall.make({
+      id: "cs2",
+      at: now - 30 * MINUTE,
+      callId: "cs-search",
+      name: "WebSearch",
+      input: '{"query":"Safari 18 download attribute changes"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "cs3",
+      at: now - 30 * MINUTE,
+      callId: "cs-search",
+      output: formatSearch(
+        "Safari 18 download attribute changes",
+        [
+          {
+            title: "WebKit Features in Safari 18",
+            url: "https://webkit.org/blog/15865/webkit-features-in-safari-18-0/",
+          },
+          {
+            title: "HTMLAnchorElement: download property",
+            url: "https://developer.mozilla.org/en-US/docs/Web/API/HTMLAnchorElement/download",
+          },
+          { title: "Can I use: download attribute", url: "https://caniuse.com/download" },
+        ],
+        "Safari 18 changed how downloads start from script.",
+      ),
+      isError: false,
+    }),
+    Entry.cases.ToolCall.make({
+      id: "cs4",
+      at: now - 30 * MINUTE,
+      callId: "cs-read",
+      name: "WebFetch",
+      input: '{"url":"https://webkit.org/blog/15865/webkit-features-in-safari-18-0/"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "cs5",
+      at: now - 30 * MINUTE,
+      callId: "cs-read",
+      output:
+        "URL: https://webkit.org/blog/15865/webkit-features-in-safari-18-0/\nStatus: 200\n\n# WebKit Features in Safari 18.0",
+      isError: false,
+    }),
+    Entry.cases.Assistant.make({
+      id: "cs6",
+      at: now - 29 * MINUTE,
+      text: "Safari 18 starts a download only from a link that is in the document. A `click()` on a detached anchor does nothing, so append the link first ([WebKit](https://webkit.org/blog/15865/webkit-features-in-safari-18-0/)).",
+    }),
+  ],
+);
 
 addThread(summary("thr_docs", "Write failure-mode table", "Resolved", 300), [
   Entry.cases.User.make({
