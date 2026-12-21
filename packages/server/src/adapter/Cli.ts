@@ -220,13 +220,73 @@ const stringOf = (value: Schema.Json | undefined): string =>
 
 const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
 
+/** A CLI's help text names `login` too; a refused argument is no fault of the credential. */
+const usagePattern = /Available subcommands|^usage:|unknown (option|flag|argument)|unrecognized/im;
+
+/** Whether a turn's error says that the credential was refused. */
+export const isAuthError = (error: string) => authPattern.test(error) && !usagePattern.test(error);
+
+/**
+ * The Antigravity CLI's newer `stream-json` shape: `{"event": "<name>", "<name>": {...}}`.
+ * Only its `result` line is known (read on the diag stage, with no sign-in); it holds
+ * the whole answer, so a turn works without the other lines.
+ */
+const NamedLine = Schema.Struct({
+  event: Schema.String,
+  result: Schema.optional(
+    Schema.Struct({
+      conversation_id: Schema.optional(Schema.String),
+      status: Schema.optional(Schema.String),
+      response: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
+      usage: Schema.optional(
+        Schema.Struct({
+          input_tokens: Schema.optional(Schema.Number),
+          output_tokens: Schema.optional(Schema.Number),
+          cache_read_tokens: Schema.optional(Schema.Number),
+        }),
+      ),
+    }),
+  ),
+});
+
+const decodeNamedLine = Schema.decodeUnknownOption(Schema.fromJsonString(NamedLine));
+
+const eventsOfNamedLine = (raw: string): ReadonlyArray<AgentEvent> =>
+  Option.match(decodeNamedLine(raw), {
+    onNone: () => [],
+    onSome: ({ event, result }): ReadonlyArray<AgentEvent> => {
+      if (event !== "result" || result === undefined) return [];
+
+      const failed = result.status === "ERROR" || (result.error ?? "") !== "";
+      const id = result.conversation_id ?? "";
+      const answer = result.response ?? "";
+
+      return [
+        ...(id === "" || failed ? [] : [AgentEvent.cases.Session.make({ sessionId: id })]),
+        ...(answer === "" ? [] : [AgentEvent.cases.Text.make({ text: answer })]),
+        AgentEvent.cases.Usage.make({
+          inputTokens: result.usage?.input_tokens ?? 0,
+          outputTokens: result.usage?.output_tokens ?? 0,
+          cacheReadTokens: result.usage?.cache_read_tokens ?? 0,
+          cacheWriteTokens: 0,
+          costUsd: 0,
+        }),
+        AgentEvent.cases.TurnEnded.make({
+          stopReason: failed ? "error" : "end",
+          error: failed ? (result.error ?? "The CLI gave no reason.") : null,
+        }),
+      ];
+    },
+  });
+
 /** What marks a Claude Code partial-message line. */
 const PARTIAL = '"type":"stream_event"';
 
 /** Map one CLI output line to agent events. Unknown lines are dropped. */
 export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
   Option.match(decodeLine(raw), {
-    onNone: () => [],
+    onNone: () => eventsOfNamedLine(raw),
     onSome: (line: Line): ReadonlyArray<AgentEvent> => {
       const events: Array<AgentEvent> = [];
 
@@ -464,8 +524,9 @@ const antigravity: CliSpec = {
     "stream-json",
     "--model",
     model,
-    "--yolo",
-    ...(sessionId === null ? [] : ["--resume", sessionId]),
+    // The CLI's names since it dropped `--yolo` (its help, read on the diag stage 2026-12-21).
+    "--dangerously-skip-permissions",
+    ...(sessionId === null ? [] : ["--conversation", sessionId]),
   ],
   prepare: (host, grant) =>
     AccessGrant.guards.AgyCache(grant)
@@ -591,11 +652,16 @@ const cliAdapter =
             .pipe(Effect.map((result) => result.exitCode === 0));
 
         /** The end of what the CLI wrote to stderr: why it stopped, when its output does not say. */
+        // The start too: a CLI that refuses its arguments says why first, then prints its help.
         const stderrTail = (id: string) =>
-          host.sh(`tail -c 1500 /var/farstep/turn-${quote(id)}.err 2>/dev/null || true`).pipe(
-            Effect.map((out) => out.output.trim()),
-            Effect.catch(() => Effect.succeed("")),
-          );
+          host
+            .sh(
+              `f=/var/farstep/turn-${quote(id)}.err; if [ "$(wc -c < "$f" 2>/dev/null || echo 0)" -gt 1600 ]; then head -c 500 "$f"; printf '\n[...]\n'; tail -c 1000 "$f"; else cat "$f" 2>/dev/null || true; fi`,
+            )
+            .pipe(
+              Effect.map((out) => out.output.trim()),
+              Effect.catch(() => Effect.succeed("")),
+            );
 
         /**
          * The lines an earlier reader of this turn already took, read again without events:
@@ -706,7 +772,7 @@ const cliAdapter =
               Stream.mapEffect((event) =>
                 AgentEvent.guards.TurnEnded(event) &&
                 event.error !== null &&
-                authPattern.test(event.error)
+                isAuthError(event.error)
                   ? Effect.fail(new CredentialRejected({ reason: event.error }))
                   : Effect.succeed(event),
               ),

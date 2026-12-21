@@ -50,8 +50,10 @@ import * as McpConnections from "./lib/McpConnections.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
+import * as ModelRoute from "./lib/ModelRoute.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
+import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
@@ -172,6 +174,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
   Effect.gen(function* () {
     const threads = yield* Thread;
     const owners = yield* Owner;
+    const credentials = yield* Credential;
     const ai = yield* SystemOne.AiBinding;
     const memoryRepos = yield* MemoryRepo.Binding;
     const agentMemory = yield* AgentMemory.make;
@@ -411,6 +414,18 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         ),
       );
 
+      /** The space's credentials that can run a turn now. */
+      const workingCredentials = owner.credentialIds().pipe(
+        Effect.flatMap((ids) =>
+          Effect.forEach(ids, (id) => credentials.getByName(id).info(), { concurrency: 8 }),
+        ),
+        Effect.map((infos) =>
+          infos.flatMap((item) => (item === null || item.status === "failed" ? [] : [item])),
+        ),
+        // Routing is a nicety: with no list, the thread runs on the project's own choice.
+        Effect.catchCause(() => Effect.succeed([])),
+      );
+
       const contextFor = (kind: "orchestrator" | "worker") =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -427,6 +442,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             fileContext,
             custom,
             layers,
+            working,
           ] = yield* Effect.all(
             [
               project.environmentId === null
@@ -440,11 +456,19 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               filesPrompt,
               effectiveCustomization,
               controlLayers,
+              project.model === null ? Effect.succeed([]) : workingCredentials,
             ],
             { concurrency: "unbounded" },
           );
 
           const prefs = preferencesPrompt(preferences);
+
+          // A chat (no project) and a project's orchestrator answer the owner; workers work on code.
+          const model = ModelRoute.route(
+            project.model,
+            working,
+            project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
+          );
 
           const environmentContext = {
             environmentId: environment?.id ?? null,
@@ -496,7 +520,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               systemPrompt: [CONVERSATION_ROLE, prefs, mem, art, mcpPrompt]
                 .filter((part) => part !== "")
                 .join("\n\n"),
-              model: project.model,
+              model,
               repositories: [],
               setupScript: environment?.setupScript ?? "",
               mcp: [Memory.MEMORY_SERVER, ...servers],
@@ -527,7 +551,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           const context: TurnContext = {
             systemPrompt: sections.filter((section) => section !== "").join("\n\n"),
-            model: project.model,
+            model,
             repositories: project.repositories,
             setupScript: environment?.setupScript ?? "",
             mcp: [Memory.MEMORY_SERVER, ...servers],

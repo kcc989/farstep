@@ -201,9 +201,28 @@ const piProviderId = {
   "anthropic-key": "anthropic",
 } as const;
 
+/**
+ * pi-ai loads a provider's OAuth flow from its own files with an import that a bundler
+ * cannot follow, so in the Worker bundle that file does not exist ("Module not found").
+ * The Credential DO does the sign-in and the refresh; all this side needs of the flow is
+ * the token as the request's key, so that part is given here and nothing is loaded.
+ */
+export const codexProvider = () => {
+  const provider = openaiCodexProvider();
+  const oauth = provider.auth?.oauth;
+
+  if (oauth !== undefined)
+    oauth.toAuth = (credential) => Promise.resolve({ apiKey: credential.access });
+
+  return provider;
+};
+
+/** pi-ai refreshes a token with less than five minutes left; the refresh is not its job here. */
+const PI_REFRESH_MARGIN_MS = 10 * 60 * 1000;
+
 const piProviderOf = {
   "openrouter-key": openrouterProvider,
-  "codex-subscription": openaiCodexProvider,
+  "codex-subscription": codexProvider,
   // The owner's own API key: the tool names stay as Farstep gives them.
   "anthropic-key": () => anthropicProvider({ claudeCodeToolNames: false }),
 } as const;
@@ -350,7 +369,8 @@ const piCredentialOf = (grant: AccessGrant) =>
         type: "oauth",
         access: bearer.token,
         refresh: "",
-        expires: bearer.expires,
+        // Never inside pi-ai's refresh window: its refresh would load the flow file.
+        expires: Math.max(bearer.expires, Date.now() + PI_REFRESH_MARGIN_MS),
       };
 
       if (bearer.accountId !== null) credential["accountId"] = bearer.accountId;
