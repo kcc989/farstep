@@ -322,6 +322,12 @@ const ListPullRequestChecks = Rpc.make("ListPullRequestChecks", {
 });
 
 /** The diff of the thread's branch against its base, read from the code host. */
+const ListRepoFiles = Rpc.make("ListRepoFiles", {
+  payload: { threadId: ThreadId },
+  success: Schema.Array(Schema.String),
+  error: ApiError,
+});
+
 const GetThreadDiff = Rpc.make("GetThreadDiff", {
   payload: { threadId: ThreadId },
   success: ThreadDiff,
@@ -1167,6 +1173,7 @@ export class Api extends RpcGroup.make(
   ResumeThread,
   ProbeContainer,
   ListPullRequestChecks,
+  ListRepoFiles,
   GetThreadDiff,
   SendReview,
   SetAutoFix,

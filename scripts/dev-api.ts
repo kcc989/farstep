@@ -2051,6 +2051,15 @@ const handlers = Api.toLayer({
             { name: "Tests", state: "pending" as const, seconds: null },
           ],
     ),
+  ListRepoFiles: () =>
+    Effect.succeed([
+      "README.md",
+      "package.json",
+      "packages/web/src/App.ts",
+      "packages/web/src/components/Export.ts",
+      "packages/web/src/components/Sidebar.ts",
+      "packages/server/src/Thread.ts",
+    ]),
   GetThreadDiff: ({ threadId }) =>
     Effect.map(threadOf(threadId), (thread) =>
       thread.summary.branch === null

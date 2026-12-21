@@ -1,18 +1,9 @@
 import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
+import { ThreadState } from "./Project.ts";
 
-/** The six thread states. The overview groups threads by these. */
-export const ThreadState = Schema.Literals([
-  "Working",
-  "WaitingOnYou",
-  "ReadyForReview",
-  "Landing",
-  "Idle",
-  "Resolved",
-]);
-
-export type ThreadState = typeof ThreadState.Type;
+export { ThreadState };
 
 export const ThreadKind = Schema.Literals(["orchestrator", "worker"]);
 

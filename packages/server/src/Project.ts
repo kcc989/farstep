@@ -920,7 +920,19 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             return yield* saveInfo(project);
           }),
 
-        get: () => info,
+        get: () =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            if (project.kind !== "conversation") return project;
+
+            const chat = yield* kv.get(ThreadSummary, `thread:${project.orchestratorId}`);
+
+            return Option.match(chat, {
+              onNone: () => project,
+              onSome: ({ state }): ProjectInfo => ({ ...project, state }),
+            });
+          }),
 
         /** The space this project belongs to. */
         space: () => Effect.sync(() => spaceName),

@@ -206,6 +206,24 @@
                     "type": "null"
                   }
                 ]
+              },
+              "state": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Working",
+                      "WaitingOnYou",
+                      "ReadyForReview",
+                      "Landing",
+                      "Idle",
+                      "Resolved"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -500,6 +518,24 @@
                   "type": "null"
                 }
               ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "Working",
+                    "WaitingOnYou",
+                    "ReadyForReview",
+                    "Landing",
+                    "Idle",
+                    "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -785,6 +821,24 @@
                   "enum": [
                     "project",
                     "conversation"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "Working",
+                    "WaitingOnYou",
+                    "ReadyForReview",
+                    "Landing",
+                    "Idle",
+                    "Resolved"
                   ]
                 },
                 {
@@ -1133,6 +1187,24 @@
                   "enum": [
                     "project",
                     "conversation"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "Working",
+                    "WaitingOnYou",
+                    "ReadyForReview",
+                    "Landing",
+                    "Idle",
+                    "Resolved"
                   ]
                 },
                 {
@@ -7283,6 +7355,24 @@
                   "type": "null"
                 }
               ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "Working",
+                    "WaitingOnYou",
+                    "ReadyForReview",
+                    "Landing",
+                    "Idle",
+                    "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -8975,6 +9065,40 @@
               "seconds"
             ],
             "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ListRepoFiles",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "string"
           }
         }
       },
@@ -16768,6 +16892,24 @@
                   "type": "null"
                 }
               ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "Working",
+                    "WaitingOnYou",
+                    "ReadyForReview",
+                    "Landing",
+                    "Idle",
+                    "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -17023,6 +17165,24 @@
                   "type": "null"
                 }
               ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "Working",
+                    "WaitingOnYou",
+                    "ReadyForReview",
+                    "Landing",
+                    "Idle",
+                    "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -17264,6 +17424,24 @@
                   "enum": [
                     "project",
                     "conversation"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "Working",
+                    "WaitingOnYou",
+                    "ReadyForReview",
+                    "Landing",
+                    "Idle",
+                    "Resolved"
                   ]
                 },
                 {

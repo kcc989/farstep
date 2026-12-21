@@ -8474,3 +8474,79 @@ a.game:hover .game-logo-image img {
   font: 500 13px var(--font-sans);
   white-space: pre;
 }
+
+/* ---------- A chat in the sidebar: its mark and its menu ---------- */
+
+.side-chat {
+  position: relative;
+}
+
+.side-working {
+  display: inline-flex;
+  color: var(--side-ink-3);
+}
+
+.side-more {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--side-ink-2);
+  opacity: 0;
+  place-items: center;
+}
+
+.side-more:hover {
+  background: var(--side-selected);
+  color: var(--ink);
+}
+
+.side-chat:hover .side-more,
+.side-more:focus-visible,
+.side-chat-open .side-more {
+  opacity: 1;
+}
+
+.side-chat:hover .side-row,
+.side-chat-open .side-row {
+  padding-right: 38px;
+}
+
+@media (hover: none) {
+  .side-more {
+    opacity: 1;
+  }
+
+  .side-chat .side-row {
+    padding-right: 38px;
+  }
+}
+
+.side-chat-menu {
+  z-index: 21;
+  top: 32px;
+  right: 4px;
+  width: 200px;
+}
+
+.side-rename {
+  padding: 1px 0;
+}
+
+.side-rename-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+}
+
+.side-error {
+  padding: 8px 10px;
+  color: var(--danger);
+  font-size: var(--text-meta);
+}

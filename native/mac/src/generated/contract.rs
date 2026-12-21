@@ -93,6 +93,22 @@ pub enum ProjectKind {
     Conversation,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadState {
+    #[serde(rename = "Working")]
+    Working,
+    #[serde(rename = "WaitingOnYou")]
+    WaitingOnYou,
+    #[serde(rename = "ReadyForReview")]
+    ReadyForReview,
+    #[serde(rename = "Landing")]
+    Landing,
+    #[serde(rename = "Idle")]
+    Idle,
+    #[serde(rename = "Resolved")]
+    Resolved,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub id: String,
@@ -110,6 +126,8 @@ pub struct Project {
     pub created_at: Num,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub kind: Option<Option<ProjectKind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub state: Option<Option<ThreadState>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -151,22 +169,6 @@ pub enum ThreadKind {
     Orchestrator,
     #[serde(rename = "worker")]
     Worker,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ThreadState {
-    #[serde(rename = "Working")]
-    Working,
-    #[serde(rename = "WaitingOnYou")]
-    WaitingOnYou,
-    #[serde(rename = "ReadyForReview")]
-    ReadyForReview,
-    #[serde(rename = "Landing")]
-    Landing,
-    #[serde(rename = "Idle")]
-    Idle,
-    #[serde(rename = "Resolved")]
-    Resolved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2562,6 +2564,17 @@ impl Rpc for ListPullRequestChecks {
     const TAG: &'static str = "ListPullRequestChecks";
     type Payload = ListPullRequestChecksPayload;
     type Success = Vec<PullRequestCheck>;
+}
+
+pub type ListRepoFilesPayload = WatchThreadPayload;
+
+/// The `ListRepoFiles` RPC.
+pub struct ListRepoFiles;
+
+impl Rpc for ListRepoFiles {
+    const TAG: &'static str = "ListRepoFiles";
+    type Payload = ListRepoFilesPayload;
+    type Success = Vec<String>;
 }
 
 pub type GetThreadDiffPayload = WatchThreadPayload;

@@ -3422,6 +3422,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return runs.check_runs.map(checkOf);
           }).pipe(Effect.catch(() => Effect.succeed([]))),
 
+        /** The files of the thread's first repository on GitHub, for the composer's @ menu. */
+        repoFiles: () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const primary = current.context?.repositories[0];
+
+            if (primary === undefined || repositoryHost(primary) !== "github") return [];
+
+            const get = yield* githubRepo(current, primary.slug);
+
+            const read = (ref: string) =>
+              get(Diff.GitHubTree, `git/trees/${Diff.refPath(ref)}?recursive=1`);
+
+            // The branch exists only once the agent has pushed it.
+            const main = read(primary.defaultBranch);
+            const branch = current.summary.branch;
+
+            const tree = yield* branch === null
+              ? main
+              : read(branch).pipe(Effect.catch(() => main));
+
+            return Diff.filesOfTree(tree);
+          }).pipe(Effect.catch(() => Effect.succeed([]))),
+
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
         diff: () =>
           meta.pipe(

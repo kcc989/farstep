@@ -3,9 +3,18 @@ import type { PendingMemory, Project } from "@farstep/contract/Project";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Component, UiSchema, type View } from "effect/ui";
+import { Command, Component, Router, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GetMe, ListPendingMemory, ListProjects, ListThreads } from "../client/Rpc.ts";
+import { readDraft } from "../client/Drafts.ts";
+import {
+  DeleteProject,
+  GetMe,
+  ListPendingMemory,
+  ListProjects,
+  ListThreads,
+  UpdateProject,
+} from "../client/Rpc.ts";
+import { FocusField } from "./Focus.ts";
 import { AppRoute, Section } from "../routes.ts";
 import { seenAt } from "./Notifications.ts";
 import { MOD, NEW_KEYS } from "../client/Shortcuts.ts";
@@ -17,9 +26,23 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
   ClickedCollapse: {},
   ClickedSearch: {},
+  /** A chat's own menu: rename it or delete it. */
+  ToggledChatMenu: { id: Schema.String },
+  ClosedChatMenu: {},
+  ClickedRename: { id: Schema.String, name: Schema.String },
+  ChangedName: { name: Schema.String },
+  SubmittedName: {},
+  CancelledName: {},
+  AskedDelete: {},
+  ClickedDelete: { id: ProjectId },
+  Deleted: { id: Schema.String },
+  Saved: {},
+  Failed: { reason: Schema.String },
 });
 
 export const SidebarEvents = UiSchema.TaggedEnum({ Navigated: {}, Collapsed: {}, Searched: {} });
+
+const Navigation = Router.navigable(AppRoute);
 
 type Msg = typeof SidebarMessage.Type;
 
@@ -72,9 +95,124 @@ const threadRow = (h: H, thread: ThreadSummary, selected: boolean, now: number) 
     .children(
       h.span.class("side-icon").children(stateGlyph(h, thread.state, signIn)),
       h.span.class("side-label").children(thread.title),
+      !selected && readDraft(thread.id).trim() !== ""
+        ? h.span.class("side-meta").children("Draft")
+        : null,
       signIn
         ? h.span.class("side-meta signal").children("Sign in")
         : h.span.class("side-meta").children(ago(thread.updatedAt, now)),
+    );
+};
+
+/** The mark on a chat that works or needs the owner; one that is at rest has none. */
+const chatMark = (h: H, chat: Project) => {
+  if (chat.state === "WaitingOnYou")
+    return h.span.class("dot-signal").attr("role", "img").attr("aria-label", "Needs you");
+
+  if (chat.state === "Working")
+    return h.span.class("side-working").children(stateGlyph(h, "Working"));
+
+  return null;
+};
+
+type ChatRowUi = {
+  readonly chatMenu: string | null;
+  readonly confirmDelete: boolean;
+  readonly renaming: { readonly id: string; readonly name: string } | null;
+};
+
+const menuItem = (h: H, glyph: IconName, label: string, message: Msg, danger = false) =>
+  h.button
+    .key(label)
+    .class("msg-menu-item", danger && "danger")
+    .attr("type", "button")
+    .attr("role", "menuitem")
+    .on("click", message)
+    .children(icon(h, glyph, 15), label);
+
+/** One chat: its name, what it does now, and on hover a menu to rename or delete it. */
+const chatRow = (h: H, chat: Project, selected: boolean, ui: ChatRowUi) => {
+  if (ui.renaming?.id === chat.id)
+    return h.form
+      .key(chat.id)
+      .class("side-rename")
+      .on("submit", SidebarMessage.SubmittedName(), { preventDefault: true })
+      .children(
+        h.input
+          .class("input side-rename-input")
+          .onMount(FocusField())
+          .attr("aria-label", "Chat name")
+          .attr("maxlength", "200")
+          .value(ui.renaming.name)
+          .on("input", ({ value }) => SidebarMessage.ChangedName({ name: value }))
+          .on("blur", SidebarMessage.SubmittedName())
+          .on("keydown", ({ key }) =>
+            key === "Escape" ? SidebarMessage.CancelledName() : undefined,
+          ),
+      );
+
+  const open = ui.chatMenu === chat.id;
+  const draft = !selected && readDraft(chat.orchestratorId).trim() !== "";
+
+  return h.div
+    .key(chat.id)
+    .class("side-chat", open && "side-chat-open")
+    .children(
+      h.a
+        .class("side-row", selected && "selected")
+        .attr("href", AppRoute.Chat.href({ params: { projectId: chat.id } }))
+        .attr("aria-current", selected ? "page" : undefined)
+        .on("click", SidebarMessage.ClickedLink())
+        .children(
+          h.span.class("side-label").children(chat.name),
+          draft ? h.span.class("side-meta").children("Draft") : null,
+          chatMark(h, chat),
+        ),
+      h.button
+        .class("side-more")
+        .attr("type", "button")
+        .attr("aria-label", `More for ${chat.name}`)
+        .attr("aria-haspopup", "menu")
+        .attr("aria-expanded", open ? "true" : "false")
+        .on("click", SidebarMessage.ToggledChatMenu({ id: chat.id }))
+        .children(icon(h, "more", 16)),
+      open
+        ? h.button
+            .class("menu-scrim")
+            .attr("type", "button")
+            .attr("tabindex", "-1")
+            .attr("aria-label", "Close menu")
+            .on("click", SidebarMessage.ClosedChatMenu())
+        : null,
+      open
+        ? h.div
+            .class("msg-menu side-chat-menu")
+            .attr("role", "menu")
+            .children(
+              ui.confirmDelete
+                ? [
+                    h.p
+                      .class("thread-menu-warn")
+                      .children("Delete this chat and its files? This cannot be undone."),
+                    menuItem(
+                      h,
+                      "trash",
+                      "Delete chat",
+                      SidebarMessage.ClickedDelete({ id: chat.id }),
+                      true,
+                    ),
+                  ]
+                : [
+                    menuItem(
+                      h,
+                      "pen",
+                      "Rename",
+                      SidebarMessage.ClickedRename({ id: chat.id, name: chat.name }),
+                    ),
+                    menuItem(h, "trash", "Delete", SidebarMessage.AskedDelete(), true),
+                  ],
+            )
+        : null,
     );
 };
 
@@ -134,7 +272,15 @@ export const SidebarNoDeps = Html.component({
     section: Section,
     unread: Schema.Number,
   }),
-  model: Schema.Struct({ menu: Schema.Boolean }),
+  model: Schema.Struct({
+    menu: Schema.Boolean,
+    /** The chat whose menu is open, and if it asks to confirm a delete. */
+    chatMenu: Schema.NullOr(Schema.String),
+    confirmDelete: Schema.Boolean,
+    /** The chat being renamed, with the name typed so far. */
+    renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
+    error: Schema.NullOr(Schema.String),
+  }),
   message: SidebarMessage,
   events: SidebarEvents,
   queries: {
@@ -148,8 +294,62 @@ export const SidebarNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ menu: false }),
+  init: () => ({
+    menu: false,
+    chatMenu: null,
+    confirmDelete: false,
+    renaming: null,
+    error: null,
+  }),
   update: {
+    ToggledChatMenu: ($, { id }) =>
+      $.evolve({
+        chatMenu: $.model.chatMenu === id ? null : id,
+        confirmDelete: false,
+        error: null,
+      }),
+    ClosedChatMenu: ($) => $.evolve({ chatMenu: null, confirmDelete: false }),
+    ClickedRename: ($, { id, name }) => $.evolve({ chatMenu: null, renaming: { id, name } }),
+    ChangedName: ($, { name }) =>
+      $.model.renaming === null
+        ? $.model
+        : $.evolve({ renaming: { id: $.model.renaming.id, name } }),
+    CancelledName: ($) => $.evolve({ renaming: null }),
+    SubmittedName: ($) => {
+      const { renaming } = $.model;
+      const closed = $.evolve({ renaming: null });
+
+      if (renaming === null || renaming.name.trim() === "") return closed;
+
+      return closed.run(
+        UpdateProject.make({
+          projectId: ProjectId.make(renaming.id),
+          name: renaming.name.trim(),
+        }).pipe(
+          Command.match({
+            onSuccess: () => SidebarMessage.Saved(),
+            onFailure: () => SidebarMessage.Failed({ reason: "Could not rename the chat." }),
+          }),
+        ),
+      );
+    },
+    AskedDelete: ($) => $.evolve({ confirmDelete: true }),
+    ClickedDelete: ($, { id }) =>
+      $.evolve({ chatMenu: null, confirmDelete: false }).run(
+        DeleteProject.make({ projectId: id }).pipe(
+          Command.match({
+            onSuccess: () => SidebarMessage.Deleted({ id }),
+            onFailure: () => SidebarMessage.Failed({ reason: "Could not delete the chat." }),
+          }),
+        ),
+      ),
+    // The page of a chat that is gone has nothing to show.
+    Deleted: ($, { id }) =>
+      $.props.projectId === id
+        ? $.run(Navigation.Home.push({}).pipe(Command.map(() => SidebarMessage.Saved())))
+        : $.model,
+    Saved: ($) => $.model,
+    Failed: ($, { reason }) => $.evolve({ error: reason }),
     ToggledMenu: ($) => $.evolve({ menu: (open) => !open }),
     ClickedLink: ($) => $.evolve({ menu: false }).emit(SidebarEvents.Navigated()),
     ClickedCollapse: ($) => $.emit(SidebarEvents.Collapsed()),
@@ -434,16 +634,11 @@ export const SidebarNoDeps = Html.component({
             group(
               h,
               "Recents",
-              chats.map((chat) =>
-                h.a
-                  .key(chat.id)
-                  .class("side-row", chat.id === h.props.projectId && "selected")
-                  .attr("href", AppRoute.Chat.href({ params: { projectId: chat.id } }))
-                  .attr("aria-current", chat.id === h.props.projectId ? "page" : undefined)
-                  .on("click", SidebarMessage.ClickedLink())
-                  .children(h.span.class("side-label").children(chat.name)),
-              ),
+              chats.map((chat) => chatRow(h, chat, chat.id === h.props.projectId, model)),
             ),
+            model.error === null
+              ? null
+              : h.div.class("side-error").attr("role", "alert").children(model.error),
           ),
         account,
       );
@@ -535,5 +730,12 @@ export const SidebarNoDeps = Html.component({
 });
 
 export const Sidebar = SidebarNoDeps.pipe(
-  Component.provide([ListProjects.layer, ListThreads.layer, ListPendingMemory.layer, GetMe.layer]),
+  Component.provide([
+    UpdateProject.layer,
+    DeleteProject.layer,
+    ListProjects.layer,
+    ListThreads.layer,
+    ListPendingMemory.layer,
+    GetMe.layer,
+  ]),
 );
