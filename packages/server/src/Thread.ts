@@ -1363,7 +1363,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }),
       );
 
-      const kick = drive.schedule("turn", { after: 0, payload: undefined }).pipe(Effect.orDie);
+      const kick = drive.schedule("turn", { after: 0, payload: null }).pipe(Effect.orDie);
 
       /** Queue a turn from inside the thread (an MCP result that arrived later). */
       const enqueue = (requestId: string, text: string, shown: Entry) =>
@@ -1415,7 +1415,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         append: (entry) => append(entry),
         enqueue,
         schedulePoll: (afterMs) =>
-          mcpPoll.schedule("poll", { after: afterMs, payload: undefined }).pipe(Effect.ignore),
+          mcpPoll.schedule("poll", { after: afterMs, payload: null }).pipe(Effect.ignore),
         roots: meta.pipe(
           Effect.map((current) =>
             (current.context?.repositories ?? []).map((repo) => ({
@@ -1671,7 +1671,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** Look at the pull request every few minutes while auto-fix is on. */
       const armAutoFix = autoFixJob
-        .schedule("watch", { every: AutoFix.INTERVAL, payload: undefined })
+        .schedule("watch", { every: AutoFix.INTERVAL, payload: null })
         .pipe(Effect.ignore);
 
       autoFixArm.run = armAutoFix;
@@ -2035,7 +2035,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Entry.cases.Notice.make({ id: "", at: 0, text: "Landing the pull request." }),
             );
             yield* setState("Landing");
-            yield* landing.schedule("land", { after: 0, payload: undefined }).pipe(Effect.orDie);
+            yield* landing.schedule("land", { after: 0, payload: null }).pipe(Effect.orDie);
 
             return true;
           }),
