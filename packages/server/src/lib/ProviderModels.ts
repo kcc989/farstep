@@ -78,6 +78,21 @@ const fetchClaude = (token: string) =>
     ),
   );
 
+const fetchAnthropic = (key: string) =>
+  getJson(
+    AnthropicModels,
+    "https://api.anthropic.com/v1/models?limit=1000",
+    new Headers({
+      "x-api-key": key,
+      "anthropic-version": "2023-06-01",
+      accept: "application/json",
+    }),
+  ).pipe(
+    Effect.map((body) =>
+      body.data.map((item): ProviderModel => ({ id: item.id, name: item.display_name ?? null })),
+    ),
+  );
+
 const fetchCodex = (token: string, accountId: string | null) => {
   const headers = new Headers({
     authorization: `Bearer ${token}`,
@@ -116,6 +131,7 @@ const bundledModels: Partial<Record<Provider, () => ReadonlyArray<{ id: string; 
   {
     "claude-subscription": () => anthropicProvider().getModels(),
     "codex-subscription": () => openaiCodexProvider().getModels(),
+    "anthropic-key": () => anthropicProvider().getModels(),
   };
 
 /** The bundled list, for when the provider gives none. */
@@ -251,6 +267,9 @@ export const fetchLive = (provider: Provider, grant: AccessGrant | null) => {
 
   if (provider === "claude-subscription" && AccessGrant.guards.ClaudeToken(grant))
     return fetchClaude(grant.token);
+
+  if (provider === "anthropic-key" && AccessGrant.guards.ApiKey(grant))
+    return fetchAnthropic(grant.key);
 
   // The catalog the server sends depends on the client version, so pi-ai's bundled list
   // fills in models it leaves out.

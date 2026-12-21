@@ -20,6 +20,7 @@ const providerAbout: Record<Provider, string> = {
   "codex-subscription": "Plus or Pro plan. Runs Codex.",
   "antigravity-subscription": "Your Google account. Runs the agy CLI.",
   "openrouter-key": "Any model, billed to your OpenRouter account.",
+  "anthropic-key": "Claude models, billed to your API credits. No workspace needed for chat.",
 };
 
 /** Where the owner approves, as the sign-in button says it. */
@@ -28,6 +29,7 @@ const providerSite: Record<Provider, string> = {
   "codex-subscription": "ChatGPT",
   "antigravity-subscription": "Google",
   "openrouter-key": "OpenRouter",
+  "anthropic-key": "the Claude Console",
 };
 
 /** Subscriptions first, then the key. */
@@ -36,6 +38,7 @@ const providerOrder: ReadonlyArray<Provider> = [
   "codex-subscription",
   "antigravity-subscription",
   "openrouter-key",
+  "anthropic-key",
 ];
 
 const DAY = 86_400_000;
@@ -500,7 +503,7 @@ const flow = (h: H, signIn: SignIn) =>
 const statusOf = (credential: Credential, now: number): Status => {
   if (credential.status === "failed")
     return {
-      text: credential.provider === "openrouter-key" ? "Key stopped working" : "Not signed in",
+      text: credential.provider.endsWith("-key") ? "Key stopped working" : "Not signed in",
       tone: "signal",
     };
 
@@ -561,7 +564,7 @@ const credentialCard = (
   const signIn = signIns.find((one) => one.renew === credential.id) ?? null;
   const active = signIn !== null;
   const status = statusOf(credential, now);
-  const key = provider === "openrouter-key";
+  const key = provider.endsWith("-key");
 
   const actions =
     status.tone === "ok"

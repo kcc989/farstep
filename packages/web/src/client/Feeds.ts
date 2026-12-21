@@ -24,6 +24,66 @@ export type ThreadView = typeof ThreadView.Type;
 
 const empty: ThreadView = { summary: null, entries: [] };
 
+/** The answer that is being written now, kept apart from the stored entries. */
+interface LiveDraft {
+  readonly entryId: string;
+  readonly at: number;
+  readonly text: string;
+}
+
+/** A view plus the partial answer. Only `shownView` of it goes to the page. */
+export interface LiveView {
+  readonly view: ThreadView;
+  readonly draft: LiveDraft | null;
+}
+
+export const emptyLive: LiveView = { view: empty, draft: null };
+
+/**
+ * Fold one live event into the view and the partial answer. Any entry with the id of the
+ * partial answer, or a later one, ends it: the stored entry has the complete text.
+ */
+export const applyLive = (live: LiveView, event: ThreadEvent): LiveView => {
+  const view = applyEvent(live.view, event);
+
+  return ThreadEvent.match(event, {
+    Summary: () => ({ view, draft: live.draft }),
+    Rewound: () => ({ view, draft: null }),
+    Appended: ({ entry }) => ({
+      view,
+      draft:
+        live.draft !== null && Number(entry.id) >= Number(live.draft.entryId) ? null : live.draft,
+    }),
+    Delta: ({ entryId, text, offset }) => {
+      // A repeat for an entry that is already stored says nothing new.
+      if (view.entries.some((entry) => Number(entry.id) >= Number(entryId))) return live;
+
+      const before = live.draft?.entryId === entryId ? live.draft : null;
+
+      return {
+        view,
+        draft: {
+          entryId,
+          at: before?.at ?? Date.now(),
+          text: (before?.text ?? "").slice(0, offset) + text,
+        },
+      };
+    },
+  });
+};
+
+/** What the page shows: the stored entries, then the partial answer as one more entry. */
+export const shownView = ({ view, draft }: LiveView): ThreadView =>
+  draft === null || draft.text === ""
+    ? view
+    : {
+        ...view,
+        entries: [
+          ...view.entries,
+          Entry.cases.Assistant.make({ id: draft.entryId, at: draft.at, text: draft.text }),
+        ],
+      };
+
 /**
  * Fold one live event into the view. Replays after a reconnect are deduplicated by entry id;
  * a rewind drops its entry and every later one.
@@ -64,11 +124,11 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
           ),
           Stream.orDie,
           Stream.mapAccum(
-            () => empty,
-            (view, event) => {
-              const next = applyEvent(view, event);
+            () => emptyLive,
+            (live, event) => {
+              const next = applyLive(live, event);
 
-              return [next, [next]] as const;
+              return [next, [shownView(next)]] as const;
             },
           ),
         );

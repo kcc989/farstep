@@ -12,11 +12,12 @@ use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 
 /// `Provider.literals`, the order the page lists them in.
-const PROVIDERS: [Provider; 4] = [
+const PROVIDERS: [Provider; 5] = [
     Provider::ClaudeSubscription,
     Provider::AntigravitySubscription,
     Provider::CodexSubscription,
     Provider::OpenrouterKey,
+    Provider::AnthropicKey,
 ];
 
 fn same(provider: Provider, model: &str) -> impl Fn(&ModelEntry) -> bool + '_ {

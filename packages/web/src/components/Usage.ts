@@ -25,6 +25,7 @@ const PROVIDER_NAMES: Record<PlanUsage["provider"], string> = {
   "codex-subscription": "ChatGPT",
   "antigravity-subscription": "Antigravity",
   "openrouter-key": "OpenRouter",
+  "anthropic-key": "Anthropic API",
 };
 
 /** "in 3h 12m", "in 2d 4h", or "now". */

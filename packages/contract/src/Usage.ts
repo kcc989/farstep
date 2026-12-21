@@ -43,6 +43,7 @@ export const PlanUsage = Schema.Struct({
     "antigravity-subscription",
     "codex-subscription",
     "openrouter-key",
+    "anthropic-key",
   ]),
   label: Schema.String,
   /** The plan name, such as "plus" or "pro", when the provider gives it. */

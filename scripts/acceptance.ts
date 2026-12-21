@@ -113,6 +113,7 @@ const DEFAULT_MODEL: Record<Credential["provider"], string> = {
   "codex-subscription": "gpt-5-codex",
   "antigravity-subscription": "gemini-3-pro",
   "openrouter-key": "anthropic/claude-sonnet-5.5",
+  "anthropic-key": "claude-haiku-5-5",
 };
 
 const MINUTE = 60_000;
@@ -579,6 +580,7 @@ const program = Effect.gen(function* () {
             working: false,
             state: "Idle",
             firstStepMs: null,
+            firstTextMs: null,
             replyMs: null,
             notices: [],
             timedOut: false,
@@ -640,6 +642,8 @@ const program = Effect.gen(function* () {
                       if (event.thread.state === "Working") run.working = true;
                     }
 
+                    if (ThreadEvent.guards.Delta(event) && at !== 0) run.firstTextMs ??= ms;
+
                     if (ThreadEvent.guards.Appended(event) && at !== 0) {
                       const entry = event.entry;
 
@@ -700,11 +704,11 @@ const program = Effect.gen(function* () {
       const table = [
         "### Deploy check",
         "",
-        "| Provider | Model | Result | First step | Reply | Note |",
-        "| --- | --- | --- | --- | --- | --- |",
+        "| Provider | Model | Result | First step | First text | Reply | Note |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
         ...verdicts.map(
           ({ run, pass, why }) =>
-            `| ${run.provider} | ${run.model ?? ""} | ${pass ? "pass" : "FAIL"} | ${run.firstStepMs ?? "-"} ms | ${run.replyMs ?? "-"} ms | ${why.replaceAll("|", "/").replaceAll("\n", " ").slice(0, 300)} |`,
+            `| ${run.provider} | ${run.model ?? ""} | ${pass ? "pass" : "FAIL"} | ${run.firstStepMs ?? "-"} ms | ${run.firstTextMs ?? "-"} ms | ${run.replyMs ?? "-"} ms | ${why.replaceAll("|", "/").replaceAll("\n", " ").slice(0, 300)} |`,
         ),
         ...(needSignIn.length === 0
           ? []

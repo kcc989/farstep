@@ -9,6 +9,7 @@ const run = (patch: Partial<SmokeRun>): SmokeRun => ({
   working: true,
   state: "Idle",
   firstStepMs: 900,
+  firstTextMs: 950,
   replyMs: 1200,
   notices: [],
   timedOut: false,

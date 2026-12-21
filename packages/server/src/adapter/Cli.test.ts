@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { exitMessage, parseTurnRead } from "./Cli.ts";
+import { AgentEvent } from "./Adapter.ts";
+import { eventsOfLine, exitMessage, parseTurnRead, turnCost } from "./Cli.ts";
 
 describe("turn log reads", () => {
   it("keeps a line that is still being written for the next read", () => {
@@ -19,5 +20,35 @@ describe("a CLI that stops without a result", () => {
   it("says the exit and the last of stderr", () => {
     expect(exitMessage("exit 1", "")).toBe("The agent's CLI stopped (exit 1).");
     expect(exitMessage("exit 1", "unknown model")).toContain("unknown model");
+  });
+});
+
+const partialLine = (parent: string | null, delta: Readonly<Record<string, string>>) =>
+  JSON.stringify({
+    type: "stream_event",
+    event: { type: "content_block_delta", index: 0, delta },
+    session_id: "s",
+    parent_tool_use_id: parent,
+  });
+
+describe("partial text from Claude Code", () => {
+  it("gives the text of the main conversation only", () => {
+    expect(eventsOfLine(partialLine(null, { type: "text_delta", text: "Hel" }))).toEqual([
+      AgentEvent.cases.TextDelta.make({ text: "Hel" }),
+    ]);
+    expect(eventsOfLine(partialLine("toolu_1", { type: "text_delta", text: "Hel" }))).toEqual([]);
+    expect(
+      eventsOfLine(partialLine(null, { type: "input_json_delta", partial_json: "{" })),
+    ).toEqual([]);
+  });
+});
+
+describe("the cost of a turn from a running total", () => {
+  it("is what the conversation's total grew by", () => {
+    expect(turnCost(undefined, "s1", 0.5)).toBe(0.5);
+    expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s1", 0.75)).toBe(0.25);
+    // Another conversation, or a count that started again, has no earlier part.
+    expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s2", 0.25)).toBe(0.25);
+    expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s1", 0.125)).toBe(0.125);
   });
 });

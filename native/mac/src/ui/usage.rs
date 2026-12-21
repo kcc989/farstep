@@ -19,6 +19,7 @@ fn provider_name(provider: Provider) -> &'static str {
         Provider::CodexSubscription => "ChatGPT",
         Provider::AntigravitySubscription => "Antigravity",
         Provider::OpenrouterKey => "OpenRouter",
+        Provider::AnthropicKey => "Anthropic API",
     }
 }
 

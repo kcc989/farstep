@@ -245,25 +245,35 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const memoryPrompt = Effect.gen(function* () {
         const project = yield* info;
 
-        // Two repositories, each an open and a read over the network: both at once.
+        // Two repositories, each read over the network: both at once.
         const [general, own] = yield* Effect.all(
           [
-            MemoryRepo.open(
-              memoryRepos,
-              Spaces.generalMemory(spaceName),
-              owner.legacyMemory(),
-            ).pipe(Effect.flatMap((repo) => repo.read(Memory.MEMORY_INDEX))),
-            MemoryRepo.open(memoryRepos, project.id, memory).pipe(
-              Effect.flatMap((repo) => repo.read(Memory.MEMORY_INDEX)),
-            ),
+            MemoryRepo.readIndex(memoryRepos, Spaces.generalMemory(spaceName)),
+            MemoryRepo.readIndex(memoryRepos, project.id),
           ],
           { concurrency: "unbounded" },
         );
 
+        // A new chat has no repository yet. Making one and filling it takes seconds, and
+        // its index is empty: the message goes on, and the repository is made meanwhile.
+        if (!general.ready)
+          yield* kv.state.waitUntil(
+            MemoryRepo.open(
+              memoryRepos,
+              Spaces.generalMemory(spaceName),
+              owner.legacyMemory(),
+            ).pipe(Effect.ignore),
+          );
+
+        if (!own.ready)
+          yield* kv.state.waitUntil(
+            MemoryRepo.open(memoryRepos, project.id, memory).pipe(Effect.ignore),
+          );
+
         return [
           Memory.MEMORY_GUIDE,
-          Memory.renderIndex("General memory", general),
-          Memory.renderIndex("Project memory", own),
+          Memory.renderIndex("General memory", general.index),
+          Memory.renderIndex("Project memory", own.index),
         ].join("\n\n");
       }).pipe(
         Effect.catch(() =>

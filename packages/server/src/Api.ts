@@ -1882,7 +1882,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (
           model === undefined ||
-          (provider !== "codex-subscription" && provider !== "openrouter-key")
+          provider === "claude-subscription" ||
+          provider === "antigravity-subscription"
         )
           return;
 

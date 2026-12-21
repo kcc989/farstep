@@ -42,6 +42,7 @@ use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, Sav
 use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread};
 use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
+use crate::generated::num::Num;
 use crate::rpc::Client;
 use std::collections::BTreeMap;
 
@@ -1332,11 +1333,13 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
             data.thread = Some(thread);
         }
         ThreadEvent::Appended { entry } => {
+            // A stored entry ends the answer in progress: it has the complete text.
+            data.entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
             if !data.entries.iter().any(|known| entry_id(known) == entry_id(&entry)) {
                 data.entries.push(entry);
             }
         }
-        ThreadEvent::Delta { entry_id, text } => append_delta(&mut data.entries, &entry_id, &text),
+        ThreadEvent::Delta { entry_id, text, offset } => write_draft(&mut data.entries, &entry_id, &text, offset),
         // A rewind drops its entry and every later one.
         ThreadEvent::Rewound { from } => {
             if let Some(index) = data.entries.iter().position(|known| entry_id(known) == from) {
@@ -1536,14 +1539,27 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     data_out
 }
 
-fn append_delta(entries: &mut [Entry], entry_id: &str, delta: &str) {
-    for entry in entries.iter_mut() {
-        if let Entry::Assistant { id, text, .. } | Entry::Thinking { id, text, .. } = entry
-            && id == entry_id
-        {
-            text.push_str(delta);
+/// The id prefix of the entry that shows an answer while the model writes it.
+const DRAFT_ID: &str = "draft:";
+
+/// Show partial answer text (`applyLive` in the web app): one more assistant entry, which the
+/// next stored entry replaces. `offset` 0 starts the text again, as after a reconnect.
+fn write_draft(entries: &mut Vec<Entry>, id: &str, delta: &str, offset: Num) {
+    let draft_id = format!("{DRAFT_ID}{id}");
+    if let Some(Entry::Assistant { text, .. }) = entries.iter_mut().find(|known| entry_id(known) == draft_id) {
+        if offset.0 == 0.0 {
+            text.clear();
         }
+        text.push_str(delta);
+        return;
     }
+    // A repeat for an entry that is already stored says nothing new.
+    let number = id.parse::<u64>().unwrap_or(u64::MAX);
+    if entries.iter().any(|known| entry_id(known).parse::<u64>().is_ok_and(|known| known >= number)) {
+        return;
+    }
+    entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
+    entries.push(Entry::Assistant { id: draft_id, at: Num(now_ms()), text: delta.to_string() });
 }
 
 /// The web app's `ago`: "now", "5m", "3h", "2d".
@@ -1569,6 +1585,7 @@ pub fn provider_short(provider: Provider) -> &'static str {
         Provider::CodexSubscription => "Codex",
         Provider::AntigravitySubscription => "Antigravity",
         Provider::OpenrouterKey => "OpenRouter",
+        Provider::AnthropicKey => "Anthropic API",
     }
 }
 
@@ -1579,6 +1596,7 @@ pub fn provider_name(provider: Provider) -> &'static str {
         Provider::CodexSubscription => "ChatGPT subscription",
         Provider::AntigravitySubscription => "Google Antigravity",
         Provider::OpenrouterKey => "OpenRouter",
+        Provider::AnthropicKey => "Anthropic API key",
     }
 }
 
@@ -1589,6 +1607,7 @@ pub fn suggested_models(provider: Provider) -> &'static [&'static str] {
         Provider::CodexSubscription => &["gpt-5-codex"],
         Provider::AntigravitySubscription => &["gemini-3-pro"],
         Provider::OpenrouterKey => &["anthropic/claude-sonnet-5.5", "openai/gpt-5", "google/gemini-3-pro"],
+        Provider::AnthropicKey => &["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     }
 }
 

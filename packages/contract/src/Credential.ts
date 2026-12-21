@@ -7,6 +7,7 @@ export const Provider = Schema.Literals([
   "antigravity-subscription",
   "codex-subscription",
   "openrouter-key",
+  "anthropic-key",
 ]);
 
 export type Provider = typeof Provider.Type;
@@ -47,6 +48,7 @@ export const DEFAULT_MODELS: Record<Provider, ReadonlyArray<string>> = {
   "codex-subscription": ["gpt-5-codex"],
   "antigravity-subscription": ["gemini-3-pro"],
   "openrouter-key": ["anthropic/claude-sonnet-5.5", "openai/gpt-5", "google/gemini-3-pro"],
+  "anthropic-key": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
 };
 
 export const ModelEntry = Schema.Struct({ provider: Provider, model: Schema.String });

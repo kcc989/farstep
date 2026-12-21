@@ -2748,12 +2748,28 @@
                 },
                 "text": {
                   "type": "string"
+                },
+                "offset": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
                 }
               },
               "required": [
                 "_tag",
                 "entryId",
-                "text"
+                "text",
+                "offset"
               ],
               "additionalProperties": false
             },
@@ -4192,12 +4208,28 @@
                     },
                     "text": {
                       "type": "string"
+                    },
+                    "offset": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
                     }
                   },
                   "required": [
                     "_tag",
                     "entryId",
-                    "text"
+                    "text",
+                    "offset"
                   ],
                   "additionalProperties": false
                 },
@@ -5633,12 +5665,28 @@
                   },
                   "text": {
                     "type": "string"
+                  },
+                  "offset": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
                   }
                 },
                 "required": [
                   "_tag",
                   "entryId",
-                  "text"
+                  "text",
+                  "offset"
                 ],
                 "additionalProperties": false
               },
@@ -8359,6 +8407,48 @@
                             "-Infinity",
                             "NaN"
                           ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "chatFirstMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "chatNextMs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        },
+                        {
+                          "type": "null"
                         },
                         {
                           "type": "null"
@@ -11135,7 +11225,8 @@
                       "claude-subscription",
                       "antigravity-subscription",
                       "codex-subscription",
-                      "openrouter-key"
+                      "openrouter-key",
+                      "anthropic-key"
                     ]
                   },
                   "model": {
@@ -11160,7 +11251,8 @@
                       "claude-subscription",
                       "antigravity-subscription",
                       "codex-subscription",
-                      "openrouter-key"
+                      "openrouter-key",
+                      "anthropic-key"
                     ]
                   },
                   "model": {
@@ -11208,7 +11300,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "model": {
@@ -11233,7 +11326,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "model": {
@@ -11280,7 +11374,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "model": {
@@ -11305,7 +11400,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "model": {
@@ -11345,7 +11441,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "required": true
@@ -11447,7 +11544,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "refresh": {
@@ -12537,7 +12635,8 @@
                   "claude-subscription",
                   "antigravity-subscription",
                   "codex-subscription",
-                  "openrouter-key"
+                  "openrouter-key",
+                  "anthropic-key"
                 ]
               },
               "label": {
@@ -14233,7 +14332,8 @@
                   "claude-subscription",
                   "antigravity-subscription",
                   "codex-subscription",
-                  "openrouter-key"
+                  "openrouter-key",
+                  "anthropic-key"
                 ]
               },
               "label": {
@@ -14306,7 +14406,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "required": true
@@ -14366,7 +14467,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "label": {
@@ -14526,7 +14628,8 @@
                         "claude-subscription",
                         "antigravity-subscription",
                         "codex-subscription",
-                        "openrouter-key"
+                        "openrouter-key",
+                        "anthropic-key"
                       ]
                     },
                     "label": {
@@ -14737,7 +14840,8 @@
                             "claude-subscription",
                             "antigravity-subscription",
                             "codex-subscription",
-                            "openrouter-key"
+                            "openrouter-key",
+                            "anthropic-key"
                           ]
                         },
                         "label": {
@@ -14945,7 +15049,8 @@
                           "claude-subscription",
                           "antigravity-subscription",
                           "codex-subscription",
-                          "openrouter-key"
+                          "openrouter-key",
+                          "anthropic-key"
                         ]
                       },
                       "label": {
@@ -15200,7 +15305,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "required": true
@@ -15235,7 +15341,8 @@
               "claude-subscription",
               "antigravity-subscription",
               "codex-subscription",
-              "openrouter-key"
+              "openrouter-key",
+              "anthropic-key"
             ]
           },
           "credentialId": {

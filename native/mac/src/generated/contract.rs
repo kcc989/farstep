@@ -470,6 +470,7 @@ pub enum ThreadEvent {
         #[serde(rename = "entryId")]
         entry_id: String,
         text: String,
+        offset: Num,
     },
     #[serde(rename = "Summary")]
     Summary { thread: ThreadSummary },
@@ -702,6 +703,10 @@ pub struct ProbeResultSpeed {
     pub cli_first_line_ms: Option<Num>,
     #[serde(rename = "cliExitMs", default)]
     pub cli_exit_ms: Option<Num>,
+    #[serde(rename = "chatFirstMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub chat_first_ms: Option<Option<Num>>,
+    #[serde(rename = "chatNextMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub chat_next_ms: Option<Option<Num>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1099,6 +1104,8 @@ pub enum Provider {
     CodexSubscription,
     #[serde(rename = "openrouter-key")]
     OpenrouterKey,
+    #[serde(rename = "anthropic-key")]
+    AnthropicKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -58,7 +58,13 @@ import {
   type AgentSession,
   type SessionContext,
 } from "./adapter/Adapter.ts";
-import { antigravityAdapter, claudeAdapter, turnLines, type CliHost } from "./adapter/Cli.ts";
+import {
+  antigravityAdapter,
+  claudeAdapter,
+  turnLines,
+  type CliHost,
+  type CostSeen,
+} from "./adapter/Cli.ts";
 import {
   piAdapter,
   type PiConversationId,
@@ -91,6 +97,7 @@ import {
 } from "./lib/Props.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as Routing from "./lib/Routing.ts";
+import * as Draft from "./lib/Draft.ts";
 import * as Runs from "./lib/Runs.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -532,6 +539,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const runtime = yield* Effect.context<RuntimeContext>();
 
       let live: { readonly key: string; readonly session: AgentSession } | null = null;
+      // The answer the model is writing now. In memory only: a restart loses the partial
+      // text, and the finished entry still arrives.
+      let writing: Draft.Draft | null = null;
 
       /**
        * What this object last set up in the running container: the egress it armed and
@@ -673,6 +683,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // SAFETY: a draft plus id and time is exactly one Entry case.
           const entry = { ...draft, id: String(seq), at: Date.now() } as Entry;
 
+          writing = null;
           yield* kv.put(Entry, entryKey(seq), entry);
           yield* saveMeta({ ...current, seq });
           yield* noteWebHosts(entry);
@@ -1098,11 +1109,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.orDie,
             ),
           saveOffset: (turnId, line) => state.storage.put(`off:${turnId}`, line).pipe(Effect.orDie),
+          costSeen: state.storage.get<CostSeen>("cli:cost").pipe(Effect.orDie),
+          saveCostSeen: (seen) => state.storage.put("cli:cost", seen).pipe(Effect.orDie),
         };
 
         switch (provider) {
           case "openrouter-key":
           case "codex-subscription":
+          case "anthropic-key":
             return piAdapter(provider, piHost);
           case "claude-subscription":
             return claudeAdapter(cliHost);
@@ -1297,11 +1311,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           TextDelta: () => Effect.void,
           Usage: (value) => recordUsage(value),
           Text: (value) => {
-            const text = Artifacts.withoutArtifactBlocks(
-              SystemOne.withoutMessageBlocks(
-                SystemOne.withoutRouteBlock(SystemOne.withoutReportBlock(value.text)),
-              ),
-            );
+            const text = Draft.shown(value.text);
+
+            writing = null;
 
             return Effect.andThen(
               text === ""
@@ -1364,9 +1376,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ),
         }).pipe(Effect.asVoid);
 
+      /** Show partial text to the watchers. Nothing is stored. */
+      const recordDelta = (text: string) =>
+        Effect.gen(function* () {
+          const before = writing ?? { entryId: String((yield* meta).seq + 1), raw: "", sent: "" };
+          const [next, send] = Draft.grow(before, text);
+
+          writing = next;
+
+          if (send === "") return;
+
+          yield* PubSub.publish(
+            events,
+            ThreadEvent.cases.Delta.make({
+              entryId: next.entryId,
+              text: send,
+              offset: next.sent.length - send.length,
+            }),
+          );
+        });
+
       const record = (event: AgentEvent) =>
         AgentEvent.guards.TextDelta(event)
-          ? Effect.void
+          ? recordDelta(event.text)
           : Effect.andThen(
               changeRun((draft) => Runs.note(draft, event)),
               recordEvent(event),
@@ -1924,7 +1956,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (
               info === null ||
-              (info.provider !== "openrouter-key" && info.provider !== "codex-subscription")
+              info.provider === "claude-subscription" ||
+              info.provider === "antigravity-subscription"
             ) {
               return yield* new McpThread.McpThreadError({
                 message: "Sampling needs an API-key or Codex credential on this thread.",
@@ -2494,6 +2527,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ? []
                   : [ThreadEvent.cases.Rewound.make({ from: String(current.rewoundFrom) })]),
                 ...replay.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
+                ...(writing === null || writing.sent === ""
+                  ? []
+                  : [
+                      ThreadEvent.cases.Delta.make({
+                        entryId: writing.entryId,
+                        text: writing.sent,
+                        offset: 0,
+                      }),
+                    ]),
               ];
 
               const tail = Stream.fromSubscription(subscription).pipe(
@@ -2777,6 +2819,38 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const cliFirstLineMs = [...cliLines].find((line) => line.log)?.at ?? null;
             const cliExitMs = [...cliLines].find((line) => !line.log)?.at ?? null;
 
+            // The same on the process that stays open: how long a turn takes when the CLI
+            // is already up. The refused sign-in ends each turn with an error result.
+            const chatTurn = (turn: string) =>
+              timed(
+                Box.sh(
+                  box,
+                  `cd /workspace/scratch && /opt/farstep/bin/chat-turn ${quote(turn)} hi '' claude -p --input-format stream-json --output-format stream-json --verbose --mcp-config /var/farstep/mcp.json`,
+                  { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-speedprobe", IS_SANDBOX: "1" },
+                ).pipe(
+                  Effect.andThen(
+                    turnLines(
+                      (script) =>
+                        Box.sh(box, script).pipe(
+                          Effect.map((out) => ({ output: out.stdout })),
+                          Effect.mapError(
+                            (cause) =>
+                              new AdapterError({ message: String(cause), retryable: true }),
+                          ),
+                        ),
+                      turn,
+                      1,
+                    ).pipe(Stream.runDrain),
+                  ),
+                  Effect.timeout("60 seconds"),
+                ),
+              ).pipe(Effect.catch(() => Effect.succeed(null)));
+
+            const chatFirstMs = yield* chatTurn(`probe-chat-a-${startedAt}`);
+            const chatNextMs = yield* chatTurn(`probe-chat-b-${startedAt}`);
+
+            yield* Box.sh(box, "/opt/farstep/bin/chat-turn --end || true").pipe(Effect.ignore);
+
             const search = yield* Box.sh(
               box,
               [
@@ -2858,6 +2932,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 cliVersionMs,
                 cliFirstLineMs,
                 cliExitMs,
+                chatFirstMs,
+                chatNextMs,
               },
             };
           }).pipe(Effect.ensuring(dropBox)),

@@ -367,7 +367,12 @@ export type Entry = typeof Entry.Type;
 /** Live events on a thread stream: whole entries, partial text, and state. */
 export const ThreadEvent = Schema.TaggedUnion({
   Appended: { entry: Entry },
-  Delta: { entryId: Schema.String, text: Schema.String },
+  /**
+   * Text of an answer that is still being written. `entryId` is the id its entry will most
+   * likely get; `offset` is where `text` starts in the answer so far, so a repeat does no harm.
+   * The `Appended` entry that follows replaces it.
+   */
+  Delta: { entryId: Schema.String, text: Schema.String, offset: Schema.Number },
   Summary: { thread: ThreadSummary },
   /** The thread was rewound: drop every entry whose id is `from` or later. */
   Rewound: { from: Schema.String },
