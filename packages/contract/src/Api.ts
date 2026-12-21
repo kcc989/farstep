@@ -146,6 +146,13 @@ const SendMessage = Rpc.make("SendMessage", {
   error: ApiError,
 });
 
+/** What was said in a recorded clip (base64), heard by the space's speech credential. */
+const TranscribeSpeech = Rpc.make("TranscribeSpeech", {
+  payload: { audio: Schema.String, contentType: Schema.String },
+  success: Schema.Struct({ text: Schema.String }),
+  error: ApiError,
+});
+
 /** End the running turn. Messages that wait go on: the first one runs next. */
 const StopThread = Rpc.make("StopThread", {
   payload: { threadId: ThreadId },
@@ -1137,6 +1144,7 @@ export class Api extends RpcGroup.make(
   ListThreads,
   WatchThread,
   SendMessage,
+  TranscribeSpeech,
   StopThread,
   SendNow,
   RemoveWaiting,

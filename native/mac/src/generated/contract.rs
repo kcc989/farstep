@@ -500,6 +500,18 @@ pub struct SendMessagePayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscribeSpeechPayload {
+    pub audio: String,
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TranscribeSpeechSuccess {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SendNowPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
@@ -899,11 +911,6 @@ pub struct RewindThreadPayload {
     pub thread_id: String,
     #[serde(rename = "entryId")]
     pub entry_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RewindThreadSuccess {
-    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2346,6 +2353,15 @@ impl Rpc for SendMessage {
     type Success = ();
 }
 
+/// The `TranscribeSpeech` RPC.
+pub struct TranscribeSpeech;
+
+impl Rpc for TranscribeSpeech {
+    const TAG: &'static str = "TranscribeSpeech";
+    type Payload = TranscribeSpeechPayload;
+    type Success = TranscribeSpeechSuccess;
+}
+
 pub type StopThreadPayload = WatchThreadPayload;
 
 /// The `StopThread` RPC.
@@ -2632,7 +2648,7 @@ pub struct RewindThread;
 impl Rpc for RewindThread {
     const TAG: &'static str = "RewindThread";
     type Payload = RewindThreadPayload;
-    type Success = RewindThreadSuccess;
+    type Success = TranscribeSpeechSuccess;
 }
 
 /// The `GetControls` RPC.
@@ -3220,7 +3236,7 @@ pub struct GetMcpPrompt;
 impl Rpc for GetMcpPrompt {
     const TAG: &'static str = "GetMcpPrompt";
     type Payload = GetMcpPromptPayload;
-    type Success = RewindThreadSuccess;
+    type Success = TranscribeSpeechSuccess;
 }
 
 /// The `CompleteMcpArgument` RPC.

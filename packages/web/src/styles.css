@@ -8135,3 +8135,57 @@ a.game:hover .game-logo-image img {
 .waiting-action:hover {
   color: var(--ink);
 }
+
+/* ---------- Voice input ---------- */
+
+.composer {
+  position: relative;
+}
+
+/* The component's own box takes no room: its button is one more item of the composer row. */
+.voice-input {
+  display: contents;
+}
+
+/* Covers the whole message box while the microphone records. */
+.voice-bar {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  padding: 0 12px 0 10px;
+  border-radius: var(--radius-composer);
+  background: var(--raised);
+  gap: 10px;
+  inset: 0;
+}
+
+.voice-meter {
+  min-width: 0;
+  height: 32px;
+  flex: 1;
+  color: var(--ink-2);
+  /* The oldest bars fade out at the left edge. */
+  mask-image: linear-gradient(to right, transparent, #000 48px);
+}
+
+.voice-bar-hearing .voice-meter {
+  opacity: 0.35;
+  transition: opacity var(--duration) var(--easing);
+}
+
+.voice-status {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-wait {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  color: var(--ink-3);
+  place-items: center;
+}

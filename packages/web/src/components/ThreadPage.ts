@@ -1,4 +1,3 @@
-import { canDictate, Dictate } from "../client/Voice.ts";
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import {
   type Credential,
@@ -107,6 +106,7 @@ import {
   SlashItem,
 } from "../ui/Slash.ts";
 import { ModelMenu } from "./ModelMenu.ts";
+import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import {
   ago,
@@ -123,7 +123,6 @@ import {
 
 export const ThreadPageMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
-  ClickedDictate: {},
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   SubmittedDraft: {},
   SucceededSend: {},
@@ -2580,16 +2579,11 @@ export const ThreadPageNoDeps = Html.component({
   }),
   update: {
     ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
-    ClickedDictate: ($) =>
-      $.evolve({ notice: null }).run(
-        Dictate.make({}).pipe(Command.map((result) => ThreadPageMessage.Dictated(result))),
-      ),
+    // Voice input: the words join the draft, and the person reads them before sending.
     Dictated: ($, { text, error }) =>
-      $.evolve({
-        draft: (draft) =>
-          text === "" ? draft : draft.trim() === "" ? text : `${draft.trimEnd()} ${text}`,
-        notice: error,
-      }),
+      $.evolve({ draft: (draft) => withHeard(draft, text), notice: error }).run(
+        FocusComposer.make({}).pipe(Command.asNoop),
+      ),
     MovedSlash: ($, { delta }) => $.evolve({ slashIndex: (index) => Math.max(0, index + delta) }),
     ClosedSlash: ($) => $.evolve({ slashClosed: true }),
     PickedSlash: ($, { item }) =>
@@ -3244,15 +3238,17 @@ export const ThreadPageNoDeps = Html.component({
                           summary === null
                             ? null
                             : modelPicker(h, summary, project, credentials, modelSettings),
-                          canDictate()
-                            ? h.button
-                                .class("dictate-button", h.isRunning(Dictate) && "listening")
-                                .attr("type", "button")
-                                .attr("aria-label", h.isRunning(Dictate) ? "Listening" : "Dictate")
-                                .attr("title", h.isRunning(Dictate) ? "Listening" : "Dictate")
-                                .disabled(h.isRunning(Dictate))
-                                .on("click", ThreadPageMessage.ClickedDictate())
-                                .children(icon(h, "mic", 16))
+                          hasVoiceInput(hearsWith(credentials))
+                            ? VoiceInput(h, {
+                                key: "voice-input",
+                                props: { cloud: hearsWith(credentials) },
+                                onEmit: {
+                                  Heard: ({ text }) =>
+                                    ThreadPageMessage.Dictated({ text, error: null }),
+                                  Failed: ({ reason }) =>
+                                    ThreadPageMessage.Dictated({ text: "", error: reason }),
+                                },
+                              })
                             : null,
                           h.button
                             .class("send-button")
@@ -3394,7 +3390,6 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
   Component.provide([
     ThreadFeed.layer,
     SendWithFiles.layer,
-    Dictate.layer,
     StopThread.layer,
     SendNow.layer,
     RemoveWaiting.layer,

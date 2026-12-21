@@ -85,6 +85,8 @@ import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
+import { AccessGrant } from "./lib/Secrets.ts";
+import * as Voice from "./lib/Voice.ts";
 import { AdapterError } from "./adapter/Adapter.ts";
 import { completeOnce } from "./adapter/Pi.ts";
 import {
@@ -1984,6 +1986,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
         });
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title sweep failed", cause)));
 
+    /** The key voice input is heard with: the space's OpenRouter credential. */
+    const speechKey = Effect.gen(function* () {
+      const ids = yield* owner().credentialIds();
+
+      const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
+        concurrency: 8,
+      });
+
+      const found = infos.find(
+        (info) => info !== null && info.provider === "openrouter-key" && info.status !== "failed",
+      );
+
+      if (found === undefined || found === null)
+        return yield* new Invalid({ message: "Voice input needs an OpenRouter credential." });
+
+      const grant = yield* credentials
+        .getByName(found.id)
+        .access()
+        .pipe(Effect.mapError(() => new Invalid({ message: "The OpenRouter credential failed." })));
+
+      if (!AccessGrant.guards.ApiKey(grant))
+        return yield* new Invalid({ message: "The OpenRouter credential has no key." });
+
+      return grant.key;
+    });
+
     /* ---------- who may call what ---------- */
 
     const currentCaller: Effect.Effect<Auth.Caller> = Effect.gen(function* () {
@@ -2286,6 +2314,25 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (summary.kind === "orchestrator")
                 yield* exec.waitUntil(writeChatTitle(summary.projectId));
             }).pipe(asApiError),
+
+          TranscribeSpeech: (payload) =>
+            Effect.gen(function* () {
+              const audio = yield* Voice.fromBase64(payload.audio).pipe(
+                Effect.mapError((error) => new Invalid({ message: error.message })),
+              );
+
+              if (audio.length === 0 || audio.length > Voice.MAX_CLIP_BYTES)
+                return yield* new Invalid({ message: "The clip is empty or too long." });
+
+              const key = yield* speechKey;
+
+              const text = yield* Voice.hear(key, audio, payload.contentType).pipe(
+                Effect.tapError((error) => Effect.logWarning(`voice input: ${error.message}`)),
+                Effect.mapError(() => new Invalid({ message: "Your words could not be heard." })),
+              );
+
+              return { text };
+            }),
 
           StopThread: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.stop())),
