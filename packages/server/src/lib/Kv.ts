@@ -7,15 +7,24 @@ import * as Schema from "effect/Schema";
  * Typed values in Durable Object storage. Every value goes through its Schema as
  * JSON, so the contract schemas stay the one source of truth for stored data.
  */
-const listOptions = (
-  prefix: string,
-  options?: { readonly start?: string; readonly limit?: number },
-) => {
+/** `end` is exclusive; `reverse` lists the highest keys first. */
+export interface ListRange {
+  readonly start?: string;
+  readonly end?: string;
+  readonly limit?: number;
+  readonly reverse?: boolean;
+}
+
+const listOptions = (prefix: string, options?: ListRange) => {
   const out: DurableObjectListOptions = { prefix };
 
   if (options?.start !== undefined) out.start = options.start;
 
   if (options?.limit !== undefined) out.limit = options.limit;
+
+  if (options?.end !== undefined) out.end = options.end;
+
+  if (options?.reverse !== undefined) out.reverse = options.reverse;
 
   return out;
 };
@@ -47,7 +56,7 @@ export const make = Effect.gen(function* () {
   const list = <S extends Schema.Codec<unknown, unknown>>(
     schema: S,
     prefix: string,
-    options?: { readonly start?: string; readonly limit?: number },
+    options?: ListRange,
   ) =>
     storage.list<string>(listOptions(prefix, options)).pipe(
       Effect.map((rows) => {

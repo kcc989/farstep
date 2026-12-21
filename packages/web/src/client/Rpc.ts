@@ -154,6 +154,35 @@ export class UpdateProject extends UiRpc.CommandService<UpdateProject>()("farste
   invalidates: () => [ProjectsTag, ProjectsTag],
 }) {}
 
+/** Make a repository stored in Farstep and add it to the project. */
+export class CreateCodeRepo extends UiRpc.CommandService<CreateCodeRepo>()(
+  "farstep/CreateCodeRepo",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "CreateCodeRepo",
+    invalidates: () => [ProjectsTag],
+  },
+) {}
+
+/** A short-lived token to clone or push a Farstep-stored repository from the owner's machine. */
+export class GetCodeRepoAccess extends UiRpc.CommandService<GetCodeRepoAccess>()(
+  "farstep/GetCodeRepoAccess",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetCodeRepoAccess",
+  },
+) {}
+
+export class GetChangeDiff extends UiRpc.QueryService<GetChangeDiff>()("farstep/GetChangeDiff", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetChangeDiff",
+  tags: [ThreadsTag],
+  staleTime: "15 seconds",
+}) {}
+
 export class StopThread extends UiRpc.CommandService<StopThread>()("farstep/StopThread", {
   group: Api,
   client: ApiClient,
@@ -488,6 +517,26 @@ export class ListUsage extends UiRpc.QueryService<ListUsage>()("farstep/ListUsag
   tags: [],
   staleTime: "1 minute",
 }) {}
+
+export class ListRuns extends UiRpc.QueryService<ListRuns>()("farstep/ListRuns", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRuns",
+  tags: [],
+  staleTime: "10 seconds",
+  refetchInterval: "20 seconds",
+}) {}
+
+export class ListThreadSpend extends UiRpc.QueryService<ListThreadSpend>()(
+  "farstep/ListThreadSpend",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListThreadSpend",
+    tags: [],
+    staleTime: "30 seconds",
+  },
+) {}
 
 /* The project's .claude folder: skills, subagents, commands, hooks and plugins. */
 

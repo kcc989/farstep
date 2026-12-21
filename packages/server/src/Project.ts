@@ -10,7 +10,8 @@ import {
   Project as ProjectInfo,
   STORAGE_QUOTA_BYTES,
   type ProjectStorage,
-  type Repository,
+  Repository,
+  repositoryHost,
 } from "@farstep/contract/Project";
 import type { ArtifactId } from "@farstep/contract/Artifact";
 import {
@@ -24,7 +25,9 @@ import {
 } from "@farstep/contract/Customization";
 import { parseEnv } from "@farstep/contract/Environment";
 import { preferencesPrompt } from "@farstep/contract/Preferences";
+import { MAX_RUNS, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
+import * as Runs from "./lib/Runs.ts";
 import { describeCron, ScheduledTask } from "@farstep/contract/Schedule";
 import { Entry, ThreadSummary, type Attachment, type Notification } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -141,7 +144,7 @@ export const ProjectInit = Schema.Struct({
   id: ProjectId,
   name: Schema.String,
   instructions: Schema.String,
-  repositories: Schema.Array(Schema.Struct({ slug: Schema.String, defaultBranch: Schema.String })),
+  repositories: Schema.Array(Repository),
   kind: ProjectKind,
 });
 
@@ -390,7 +393,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           };
 
           const repos = project.repositories
-            .map((repo) => `- ${repo.slug} (default branch ${repo.defaultBranch})`)
+            .map(
+              (repo) =>
+                `- ${repo.slug} (default branch ${repo.defaultBranch}${repositoryHost(repo) === "farstep" ? ", stored in Farstep, not on GitHub" : ""})`,
+            )
             .join("\n");
 
           // Paused and unsigned connections are left out: threads work on without them.
@@ -1182,6 +1188,53 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               calls: row.calls + 1,
             });
           }),
+
+        /** Keep a finished run in the run history. Only this project's threads count. */
+        recordRun: (run: Run) =>
+          Effect.gen(function* () {
+            const known = yield* summaries;
+
+            if (!known.some((summary) => summary.id === run.threadId)) return;
+
+            yield* kv.put(Run, Runs.runKey(run), run);
+
+            const count = Option.getOrElse(yield* kv.get(Schema.Number, "runs:count"), () => 0) + 1;
+            const over = count - MAX_RUNS;
+
+            // Drop the oldest in batches, so most runs cost one write.
+            if (over < 50) return yield* kv.put(Schema.Number, "runs:count", count);
+
+            const oldest = yield* kv.list(Run, "run:", { limit: over });
+
+            yield* Effect.forEach(oldest, ([key]) => kv.remove(key), { discard: true });
+            yield* kv.put(Schema.Number, "runs:count", count - oldest.length);
+          }),
+
+        /** Finished runs, newest first: those of one thread, or all; those that ended before `before`. */
+        runs: (query: {
+          readonly threadId: string | null;
+          readonly before: number | null;
+          readonly limit: number;
+        }) => {
+          const range = { reverse: true, limit: query.threadId === null ? query.limit : MAX_RUNS };
+
+          return kv
+            .list(
+              Run,
+              "run:",
+              query.before === null ? range : { ...range, end: Runs.runKeyBefore(query.before) },
+            )
+            .pipe(
+              Effect.map((rows) =>
+                rows
+                  .values()
+                  .map(([, run]) => run)
+                  .filter((run) => query.threadId === null || run.threadId === query.threadId)
+                  .take(query.limit)
+                  .toArray(),
+              ),
+            );
+        },
 
         /** Usage rows from `since` (a UTC day) on. */
         usage: (since: string) =>

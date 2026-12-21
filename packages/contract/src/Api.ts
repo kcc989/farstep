@@ -13,6 +13,7 @@ import {
 import { ProjectCustomization } from "./Customization.ts";
 import { ControlsPatch, ControlsScope, ControlsView } from "./Controls.ts";
 import { Preferences } from "./Preferences.ts";
+import { Run } from "./Run.ts";
 import { PlanUsage, UsageRow } from "./Usage.ts";
 import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
@@ -29,6 +30,7 @@ import {
   ThreadId,
 } from "./Ids.ts";
 import {
+  CodeRepoAccess,
   McpEventSubscription,
   McpEventType,
   MemoryFile,
@@ -43,6 +45,7 @@ import { ScheduledTask } from "./Schedule.ts";
 import { ShadowEntry } from "./SystemOne.ts";
 import {
   Attachment,
+  ChangeDiff,
   ForkResult,
   McpAppView,
   McpCatalog,
@@ -174,7 +177,39 @@ const DeleteThread = Rpc.make("DeleteThread", {
   error: ApiError,
 });
 
-/** Merge a worker's pull request. The thread shows Landing until GitHub merges it. */
+/**
+ * Make a repository stored in Farstep and add it to the project. With `importUrl`
+ * it starts as a copy of that public git remote; without, with one first commit.
+ * A name that exists already is added as it is.
+ */
+const CreateCodeRepo = Rpc.make("CreateCodeRepo", {
+  payload: {
+    projectId: ProjectId,
+    name: Schema.String,
+    importUrl: Schema.optional(Schema.String),
+  },
+  success: Project,
+  error: ApiError,
+});
+
+/** A short-lived token so the owner can clone or push a Farstep-stored repository from their machine. */
+const GetCodeRepoAccess = Rpc.make("GetCodeRepoAccess", {
+  payload: { projectId: ProjectId, name: Schema.String, write: Schema.Boolean },
+  success: CodeRepoAccess,
+  error: ApiError,
+});
+
+/** The diff of a thread's change request, as the thread last pushed it. */
+const GetChangeDiff = Rpc.make("GetChangeDiff", {
+  payload: { threadId: ThreadId },
+  success: ChangeDiff,
+  error: ApiError,
+});
+
+/**
+ * Merge a worker's pull request, or its change request for a repository stored
+ * in Farstep. The thread shows Landing until the merge is done.
+ */
 const LandThread = Rpc.make("LandThread", {
   payload: { threadId: ThreadId },
   success: Schema.Void,
@@ -454,6 +489,28 @@ const SaveModelSettings = Rpc.make("SaveModelSettings", {
 const ListUsage = Rpc.make("ListUsage", {
   payload: {},
   success: Schema.Array(UsageRow),
+  error: ApiError,
+});
+
+/**
+ * Finished runs, newest first: of one thread, one project, or everything.
+ * `before` pages back: pass the `endedAt` of the last run of the page before.
+ */
+const ListRuns = Rpc.make("ListRuns", {
+  payload: {
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    before: Schema.optional(Schema.Number),
+    limit: Schema.optional(Schema.Number),
+  },
+  success: Schema.Array(Run),
+  error: ApiError,
+});
+
+/** Threads that reported usage, across all projects: those that spent the most first. */
+const ListThreadSpend = Rpc.make("ListThreadSpend", {
+  payload: {},
+  success: Schema.Array(ThreadSummary),
   error: ApiError,
 });
 
@@ -920,6 +977,9 @@ export class Api extends RpcGroup.make(
   StarThread,
   DeleteThread,
   LandThread,
+  CreateCodeRepo,
+  GetCodeRepoAccess,
+  GetChangeDiff,
   KillContainer,
   GetBrowser,
   StartBrowser,
@@ -951,6 +1011,8 @@ export class Api extends RpcGroup.make(
   SaveModelSettings,
   ListProviderModels,
   ListUsage,
+  ListRuns,
+  ListThreadSpend,
   ListPlanUsage,
   ResolvePendingMemory,
   ListArtifacts,

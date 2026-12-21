@@ -42,6 +42,20 @@ export const ContextUsage = Schema.Struct({
 
 export type ContextUsage = typeof ContextUsage.Type;
 
+/** What a thread spent since it started. */
+export const ThreadSpend = Schema.Struct({
+  costUsd: Schema.Number,
+  /** Input, cache read and cache write tokens together. */
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  /** Runs that ended. */
+  runs: Schema.Number,
+});
+
+export type ThreadSpend = typeof ThreadSpend.Type;
+
+export const NO_SPEND: ThreadSpend = { costUsd: 0, inputTokens: 0, outputTokens: 0, runs: 0 };
+
 /**
  * `/compact [instructions]`: summarize the earlier conversation to free context,
  * as in Claude Code. Null when the text is not that command.
@@ -56,6 +70,32 @@ export const compactCommand = (text: string): { readonly instructions: string | 
   return { instructions: instructions === "" ? null : instructions };
 };
 
+/**
+ * A worker's change to a repository stored in Farstep: its branch against the
+ * default branch. It takes the place of a pull request; the owner merges it here.
+ */
+export const ChangeRequest = Schema.Struct({
+  repository: Schema.String,
+  branch: Schema.String,
+  base: Schema.String,
+  /** Commits on the branch that the base does not have. */
+  commits: Schema.Number,
+  files: Schema.Number,
+  insertions: Schema.Number,
+  deletions: Schema.Number,
+  state: Schema.Literals(["open", "merged"]),
+});
+
+export type ChangeRequest = typeof ChangeRequest.Type;
+
+/** The diff of a change request. `truncated`: the patch was cut to fit. */
+export const ChangeDiff = Schema.Struct({
+  patch: Schema.String,
+  truncated: Schema.Boolean,
+});
+
+export type ChangeDiff = typeof ChangeDiff.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -67,10 +107,14 @@ export const ThreadSummary = Schema.Struct({
   reauthUrl: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
   prUrl: Schema.NullOr(Schema.String),
+  /** The change to a repository stored in Farstep, which has no pull requests. */
+  change: Schema.optionalKey(ChangeRequest),
   model: Schema.NullOr(ModelChoice),
   report: Schema.NullOr(WorkerReport),
   /** Context window use after the last model call; missing before the first one. */
   context: Schema.optionalKey(ContextUsage),
+  /** Tokens, cost and runs since the thread started; missing before the first usage report. */
+  spend: Schema.optionalKey(ThreadSpend),
   updatedAt: Schema.Number,
   /** Auto-fix: the thread fixes failing CI and answers review comments on its pull request. */
   autoFix: Schema.optionalKey(Schema.Boolean),

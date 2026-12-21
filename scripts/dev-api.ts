@@ -4,6 +4,7 @@
  * It runs no agents; a message to a thread gets a canned reply.
  *
  *   bun scripts/dev-api.ts            # listens on :8787
+ *   FARSTEP_DEV_FRESH=1 bun scripts/dev-api.ts   # no model and no chat: the welcome flow
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
@@ -49,6 +50,7 @@ import {
   type Project,
   type ProjectFile,
 } from "@farstep/contract/Project";
+import type { Run } from "@farstep/contract/Run";
 import { type ScheduledTask, scheduleProblem } from "@farstep/contract/Schedule";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
@@ -154,7 +156,10 @@ const projects: Array<Project> = [
     id: projectId,
     name: "Farstep",
     instructions: "Keep changes small. Open one pull request per task.",
-    repositories: [{ slug: "kcc989/farstep", defaultBranch: "main" }],
+    repositories: [
+      { slug: "kcc989/farstep", defaultBranch: "main" },
+      { slug: "field-notes", defaultBranch: "main", host: "farstep" },
+    ],
     environmentId: EnvironmentId.make("env_default"),
     model: { credentialId: CredentialId.make("cred_claude"), model: "claude-opus-5-5" },
     orchestratorId,
@@ -168,7 +173,26 @@ const projects: Array<Project> = [
     ],
     createdAt: now - 2 * 24 * 60 * MINUTE,
   },
+  // A standalone chat whose answer used the web: its steps show under the question.
+  {
+    id: ProjectId.make("chat_safari"),
+    name: "What changed in Safari 18 downloads?",
+    instructions: "",
+    repositories: [],
+    environmentId: null,
+    model: null,
+    orchestratorId: ThreadId.make("thr_chat_safari"),
+    mcp: [],
+    createdAt: now - 30 * MINUTE,
+    kind: "conversation",
+  },
 ];
+
+// FARSTEP_DEV_FRESH=1: a deployment just claimed, with no model and no chat (the welcome flow).
+if (process.env["FARSTEP_DEV_FRESH"] === "1") {
+  credentials.length = 0;
+  projects.length = 0;
+}
 
 /** The key of general memory in the dev store. */
 const GENERAL = "general";
@@ -572,8 +596,110 @@ let shadow: ReadonlyArray<ShadowEntry> = sampleRoutes.map((sample, index) => ({
   },
 }));
 
-const addThread = (thread: ThreadSummary, entries: Array<Entry>) =>
-  threads.set(thread.id, { summary: thread, entries });
+/** Sample run history: newest first, a few runs per sample thread. */
+const sampleRuns: Array<Run> = [];
+
+const sampleRunKinds: ReadonlyArray<
+  Pick<Run, "trigger" | "prompt" | "outcome" | "error" | "tools"> & {
+    readonly minutes: number;
+    readonly cost: number;
+  }
+> = [
+  {
+    trigger: "route",
+    prompt: "Reproduce the bug in WebKit, fix it, and open a pull request.",
+    outcome: "completed",
+    error: null,
+    minutes: 6,
+    cost: 0.84,
+    tools: [
+      { name: "bash", count: 14 },
+      { name: "edit", count: 6 },
+      { name: "read", count: 9 },
+      { name: "mcp__github__create_pull_request", count: 1 },
+    ],
+  },
+  {
+    trigger: "message",
+    prompt: "Also check iOS Safari, and add a test for the download attribute.",
+    outcome: "completed",
+    error: null,
+    minutes: 3,
+    cost: 0.31,
+    tools: [
+      { name: "bash", count: 5 },
+      { name: "edit", count: 2 },
+    ],
+  },
+  {
+    trigger: "auto-fix",
+    prompt: "CI failed on the pull request: the lint job. Fix it and push.",
+    outcome: "failed",
+    error: "The container stopped 5 times in a row.",
+    minutes: 2,
+    cost: 0.12,
+    tools: [{ name: "bash", count: 3 }],
+  },
+  {
+    trigger: "schedule",
+    prompt: 'Scheduled task "Dependency check" (every day at 09:00).',
+    outcome: "stopped",
+    error: null,
+    minutes: 1,
+    cost: 0.04,
+    tools: [],
+  },
+];
+
+const addThread = (thread: ThreadSummary, entries: Array<Entry>) => {
+  const picked = sampleRunKinds.slice(0, 1 + (threads.size % sampleRunKinds.length));
+
+  picked.forEach((sample, index) => {
+    const endedAt = thread.updatedAt - index * 47 * MINUTE - threads.size * 3 * MINUTE;
+
+    sampleRuns.push({
+      id: `req_${thread.id}_${index}`,
+      projectId: thread.projectId,
+      threadId: thread.id,
+      threadTitle: thread.title,
+      threadKind: thread.kind,
+      trigger: thread.kind === "orchestrator" ? "message" : sample.trigger,
+      prompt: sample.prompt,
+      model: index % 2 === 0 ? "claude-opus-5-5" : "openai/gpt-5.5",
+      credentialId: null,
+      startedAt: endedAt - sample.minutes * MINUTE,
+      endedAt,
+      outcome: sample.outcome,
+      error: sample.error,
+      resumes: index === 2 ? 1 : 0,
+      inputTokens: 4200 + index * 900,
+      outputTokens: 3100 + index * 400,
+      cacheReadTokens: 182_000,
+      cacheWriteTokens: 12_000,
+      costUsd: sample.cost,
+      calls: 4 + index,
+      tools: sample.tools,
+      toolErrors: sample.outcome === "failed" ? 2 : 0,
+      firstEntryId: 1 + index * 12,
+      lastEntryId: 12 + index * 12,
+    });
+  });
+
+  sampleRuns.sort((a, b) => b.endedAt - a.endedAt);
+
+  threads.set(thread.id, {
+    summary: {
+      ...thread,
+      spend: {
+        costUsd: picked.reduce((sum, sample) => sum + sample.cost, 0),
+        inputTokens: picked.length * 198_000,
+        outputTokens: picked.length * 3400,
+        runs: picked.length,
+      },
+    },
+    entries,
+  });
+};
 
 addThread(
   {
@@ -839,6 +965,70 @@ addThread(summary("thr_kill", "Run kill test on Mode B", "Working", 1), [
   }),
 ]);
 
+addThread(
+  {
+    ...summary("thr_chat_safari", "What changed in Safari 18 downloads?", "Idle", 30),
+    projectId: ProjectId.make("chat_safari"),
+    kind: "orchestrator",
+    branch: null,
+  },
+  [
+    Entry.cases.User.make({
+      id: "cs1",
+      at: now - 30 * MINUTE,
+      text: "What changed in Safari 18 downloads?",
+    }),
+    Entry.cases.ToolCall.make({
+      id: "cs2",
+      at: now - 30 * MINUTE,
+      callId: "cs-search",
+      name: "WebSearch",
+      input: '{"query":"Safari 18 download attribute changes"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "cs3",
+      at: now - 30 * MINUTE,
+      callId: "cs-search",
+      output: formatSearch(
+        "Safari 18 download attribute changes",
+        [
+          {
+            title: "WebKit Features in Safari 18",
+            url: "https://webkit.org/blog/15865/webkit-features-in-safari-18-0/",
+          },
+          {
+            title: "HTMLAnchorElement: download property",
+            url: "https://developer.mozilla.org/en-US/docs/Web/API/HTMLAnchorElement/download",
+          },
+          { title: "Can I use: download attribute", url: "https://caniuse.com/download" },
+        ],
+        "Safari 18 changed how downloads start from script.",
+      ),
+      isError: false,
+    }),
+    Entry.cases.ToolCall.make({
+      id: "cs4",
+      at: now - 30 * MINUTE,
+      callId: "cs-read",
+      name: "WebFetch",
+      input: '{"url":"https://webkit.org/blog/15865/webkit-features-in-safari-18-0/"}',
+    }),
+    Entry.cases.ToolResult.make({
+      id: "cs5",
+      at: now - 30 * MINUTE,
+      callId: "cs-read",
+      output:
+        "URL: https://webkit.org/blog/15865/webkit-features-in-safari-18-0/\nStatus: 200\n\n# WebKit Features in Safari 18.0",
+      isError: false,
+    }),
+    Entry.cases.Assistant.make({
+      id: "cs6",
+      at: now - 29 * MINUTE,
+      text: "Safari 18 starts a download only from a link that is in the document. A `click()` on a detached anchor does nothing, so append the link first ([WebKit](https://webkit.org/blog/15865/webkit-features-in-safari-18-0/)).",
+    }),
+  ],
+);
+
 addThread(summary("thr_docs", "Write failure-mode table", "Resolved", 300), [
   Entry.cases.User.make({
     id: "d1",
@@ -965,6 +1155,65 @@ const append = (threadId: string, entry: Entry) =>
     thread.entries.push(entry);
     yield* publish(threadId, ThreadEvent.cases.Appended.make({ entry }));
   });
+
+const SAMPLE_PATCH = `diff --git a/src/import.ts b/src/import.ts
+new file mode 100644
+index 0000000..3b1c2aa
+--- /dev/null
++++ b/src/import.ts
+@@ -0,0 +1,9 @@
++/** Read notes from a CSV file: one note per row, the title in the first column. */
++export const parseNotes = (text: string) =>
++  text
++    .split("\\n")
++    .filter((line) => line.trim() !== "")
++    .map((line) => {
++      const [title = "", ...body] = line.split(",");
++      return { title: title.trim(), body: body.join(",").trim() };
++    });
+diff --git a/src/main.ts b/src/main.ts
+index 81f0a5e..c2d9e11 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1,6 +1,8 @@
+ import { render } from "./render.ts";
++import { parseNotes } from "./import.ts";
+ 
+-const notes = [];
++const notes = parseNotes(await Bun.file("notes.csv").text());
+ 
+ render(notes);
+-console.log("done");
++console.log(\`\${notes.length} notes\`);
+`;
+
+addThread(
+  summary("thr_csv", "Add CSV import", "ReadyForReview", 6, {
+    branch: "farstep/add-csv-import",
+    change: {
+      repository: "field-notes",
+      branch: "farstep/add-csv-import",
+      base: "main",
+      commits: 2,
+      files: 2,
+      insertions: 12,
+      deletions: 2,
+      state: "open",
+    },
+  }),
+  [
+    Entry.cases.User.make({
+      id: "c1",
+      at: now - 20 * MINUTE,
+      text: "Add a CSV import to field-notes.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "c2",
+      at: now - 6 * MINUTE,
+      text: "The import reads one note per row. The change is on my branch, ready for you to merge.",
+    }),
+  ],
+);
 
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
@@ -1190,6 +1439,27 @@ const handlers = Api.toLayer({
         Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
       );
     }),
+  CreateCodeRepo: ({ projectId: key, name }) =>
+    Effect.flatMap(projectOf(key), (project) =>
+      patchProject(key, {
+        repositories: [
+          ...project.repositories.filter((repo) => repo.slug !== name),
+          { slug: name, defaultBranch: "main", host: "farstep" },
+        ],
+      }),
+    ),
+  GetCodeRepoAccess: ({ name, write }) =>
+    Effect.succeed({
+      remote: `https://0123456789abcdef.artifacts.cloudflare.net/git/farstep-code/${name}.git`,
+      token: `art_v2_x_${"0f".repeat(20)}?expires=${Math.floor(Date.now() / 1000) + 3600}`,
+      expiresAt: Date.now() + 3_600_000,
+      scope: write ? ("write" as const) : ("read" as const),
+    }),
+  GetChangeDiff: ({ threadId }) =>
+    Effect.map(threadOf(threadId), (thread) => ({
+      patch: thread.summary.change === undefined ? "" : SAMPLE_PATCH,
+      truncated: false,
+    })),
   KillContainer: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
   // A real browser server on this machine (packages/server/workspace/browser/browserd.mjs).
   GetBrowser: () => devBrowserState(),
@@ -1463,6 +1733,26 @@ const handlers = Api.toLayer({
     Effect.sync(() => {
       modelSettings = settings;
     }),
+  ListRuns: ({ projectId: only, threadId, before, limit }) =>
+    Effect.sync(() =>
+      sampleRuns
+        .filter(
+          (run) =>
+            (only === undefined || run.projectId === only) &&
+            (threadId === undefined || run.threadId === threadId) &&
+            (before === undefined || run.endedAt < before),
+        )
+        .slice(0, limit ?? 50),
+    ),
+  ListThreadSpend: () =>
+    Effect.sync(() =>
+      threads
+        .values()
+        .map((thread) => thread.summary)
+        .filter((thread) => thread.spend !== undefined)
+        .toArray()
+        .toSorted((a, b) => (b.spend?.costUsd ?? 0) - (a.spend?.costUsd ?? 0)),
+    ),
   ListUsage: () =>
     Effect.sync(() =>
       Array.from({ length: 14 }, (_, index) => {

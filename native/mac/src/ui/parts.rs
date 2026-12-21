@@ -252,7 +252,7 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
         None => project_model.map_or_else(|| "Choose a model".to_owned(), |choice| model_name(&choice.model)),
     };
     let picker = picker_button(p, shown, clash(&options, &current));
-    if matches!(s.route, Route::Thread(..)) { picker.on_press(pick_thread_model) } else { picker }
+    picker.on_press(pick_thread_model)
 }
 
 /// Home's `.model-picker`: the model a new chat starts on, or Connect a model.

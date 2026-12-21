@@ -79,6 +79,9 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
 }
 
 pub fn view(s: &State, p: &Palette, _dark: bool) -> El {
+    if crate::app::conversation_on_show(s).is_some() {
+        return super::thread::conversation(s, p);
+    }
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
     col()
         .w_full()

@@ -7,6 +7,8 @@ export const AppRoute = Route.union({
   Projects: Route.make("/projects"),
   Chat: Route.make("/c/:projectId", { params: { projectId: Schema.String } }),
   NewProject: Route.make("/new"),
+  /** The welcome flow: model, GitHub and Linear, preferences, first chat. */
+  Welcome: Route.make("/welcome"),
   Settings: Route.make("/settings"),
   Device: Route.make("/settings/device"),
   Memory: Route.make("/settings/memory"),
@@ -15,6 +17,7 @@ export const AppRoute = Route.union({
   Preferences: Route.make("/settings/preferences"),
   Models: Route.make("/settings/models"),
   Usage: Route.make("/settings/usage"),
+  Runs: Route.make("/settings/runs"),
   Integrations: Route.make("/settings/integrations"),
   Project: Route.make("/p/:projectId", { params: { projectId: Schema.String } }),
   ProjectSettings: Route.make("/p/:projectId/settings", { params: { projectId: Schema.String } }),
@@ -33,6 +36,10 @@ export const AppRoute = Route.union({
   Overview: Route.make("/p/:projectId/overview", { params: { projectId: Schema.String } }),
   ProjectContext: Route.make("/p/:projectId/context", { params: { projectId: Schema.String } }),
   Thread: Route.make("/p/:projectId/t/:threadId", {
+    params: { projectId: Schema.String, threadId: Schema.String },
+  }),
+  /** The run history of one thread. */
+  ThreadRuns: Route.make("/p/:projectId/t/:threadId/runs", {
     params: { projectId: Schema.String, threadId: Schema.String },
   }),
   Artifact: Route.make("/p/:projectId/a/:artifactId", {
@@ -70,6 +77,7 @@ export const Section = Schema.Literals([
   "preferences",
   "models",
   "usage",
+  "runs",
   "integrations",
   "artifact",
   "none",
@@ -90,6 +98,7 @@ export const focusOf = (
       section: "chat" as const,
     }),
     NewProject: () => ({ projectId: null, threadId: null, section: "newProject" as const }),
+    Welcome: () => ({ projectId: null, threadId: null, section: "none" as const }),
     Settings: () => ({ projectId: null, threadId: null, section: "credentials" as const }),
     Device: () => ({ projectId: null, threadId: null, section: "device" as const }),
     Memory: () => ({ projectId: null, threadId: null, section: "memory" as const }),
@@ -103,6 +112,7 @@ export const focusOf = (
     Preferences: () => ({ projectId: null, threadId: null, section: "preferences" as const }),
     Models: () => ({ projectId: null, threadId: null, section: "models" as const }),
     Usage: () => ({ projectId: null, threadId: null, section: "usage" as const }),
+    Runs: () => ({ projectId: null, threadId: null, section: "runs" as const }),
     Integrations: () => ({ projectId: null, threadId: null, section: "integrations" as const }),
     NotFound: () => ({ projectId: null, threadId: null, section: "none" as const }),
     Shared: () => ({ projectId: null, threadId: null, section: "none" as const }),
@@ -152,6 +162,11 @@ export const focusOf = (
       section: "context" as const,
     }),
     Thread: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: params.threadId,
+      section: "thread" as const,
+    }),
+    ThreadRuns: ({ params }) => ({
       projectId: params.projectId,
       threadId: params.threadId,
       section: "thread" as const,

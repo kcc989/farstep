@@ -25,11 +25,21 @@ pub struct EmptyPayload {}
 /// Every typed failure an RPC can return.
 pub type ApiFailure = ApiError;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RepositoryHost {
+    #[serde(rename = "github")]
+    Github,
+    #[serde(rename = "farstep")]
+    Farstep,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Repository {
     pub slug: String,
     #[serde(rename = "defaultBranch")]
     pub default_branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<RepositoryHost>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +170,26 @@ pub enum ThreadState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChangeRequestState {
+    #[serde(rename = "open")]
+    Open,
+    #[serde(rename = "merged")]
+    Merged,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeRequest {
+    pub repository: String,
+    pub branch: String,
+    pub base: String,
+    pub commits: Num,
+    pub files: Num,
+    pub insertions: Num,
+    pub deletions: Num,
+    pub state: ChangeRequestState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkerReportOutcome {
     #[serde(rename = "done")]
     Done,
@@ -194,6 +224,17 @@ pub struct ContextUsage {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadSpend {
+    #[serde(rename = "costUsd")]
+    pub cost_usd: Num,
+    #[serde(rename = "inputTokens")]
+    pub input_tokens: Num,
+    #[serde(rename = "outputTokens")]
+    pub output_tokens: Num,
+    pub runs: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
     #[serde(rename = "projectId")]
@@ -209,12 +250,16 @@ pub struct ThreadSummary {
     pub branch: Option<String>,
     #[serde(rename = "prUrl", default)]
     pub pr_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeRequest>,
     #[serde(default)]
     pub model: Option<ModelChoice>,
     #[serde(default)]
     pub report: Option<WorkerReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<ThreadSpend>,
     #[serde(rename = "updatedAt")]
     pub updated_at: Num,
     #[serde(rename = "autoFix", default, skip_serializing_if = "Option::is_none")]
@@ -462,6 +507,46 @@ pub struct StarThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub starred: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateCodeRepoPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub name: String,
+    #[serde(rename = "importUrl", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub import_url: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetCodeRepoAccessPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub name: String,
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CodeRepoAccessScope {
+    #[serde(rename = "read")]
+    Read,
+    #[serde(rename = "write")]
+    Write,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CodeRepoAccess {
+    pub remote: String,
+    pub token: String,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: Num,
+    pub scope: CodeRepoAccessScope,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeDiff {
+    pub patch: String,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -970,6 +1055,102 @@ pub struct UsageRow {
     #[serde(rename = "costUsd")]
     pub cost_usd: Num,
     pub calls: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListRunsPayload {
+    #[serde(rename = "projectId", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub project_id: Option<Option<String>>,
+    #[serde(rename = "threadId", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub thread_id: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub before: Option<Option<Num>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub limit: Option<Option<Num>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RunTrigger {
+    #[serde(rename = "message")]
+    Message,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "thread")]
+    Thread,
+    #[serde(rename = "schedule")]
+    Schedule,
+    #[serde(rename = "event")]
+    Event,
+    #[serde(rename = "linear")]
+    Linear,
+    #[serde(rename = "auto-fix")]
+    AutoFix,
+    #[serde(rename = "approval")]
+    Approval,
+    #[serde(rename = "tool-result")]
+    ToolResult,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RunOutcome {
+    #[serde(rename = "completed")]
+    Completed,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "interrupted")]
+    Interrupted,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCount {
+    pub name: String,
+    pub count: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub id: String,
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "threadTitle")]
+    pub thread_title: String,
+    #[serde(rename = "threadKind")]
+    pub thread_kind: ThreadKind,
+    pub trigger: RunTrigger,
+    pub prompt: String,
+    pub model: String,
+    #[serde(rename = "credentialId", default)]
+    pub credential_id: Option<String>,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "endedAt")]
+    pub ended_at: Num,
+    pub outcome: RunOutcome,
+    #[serde(default)]
+    pub error: Option<String>,
+    pub resumes: Num,
+    #[serde(rename = "inputTokens")]
+    pub input_tokens: Num,
+    #[serde(rename = "outputTokens")]
+    pub output_tokens: Num,
+    #[serde(rename = "cacheReadTokens")]
+    pub cache_read_tokens: Num,
+    #[serde(rename = "cacheWriteTokens")]
+    pub cache_write_tokens: Num,
+    #[serde(rename = "costUsd")]
+    pub cost_usd: Num,
+    pub calls: Num,
+    pub tools: Vec<ToolCount>,
+    #[serde(rename = "toolErrors")]
+    pub tool_errors: Num,
+    #[serde(rename = "firstEntryId")]
+    pub first_entry_id: Num,
+    #[serde(rename = "lastEntryId")]
+    pub last_entry_id: Num,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1943,6 +2124,35 @@ impl Rpc for LandThread {
     type Success = ();
 }
 
+/// The `CreateCodeRepo` RPC.
+pub struct CreateCodeRepo;
+
+impl Rpc for CreateCodeRepo {
+    const TAG: &'static str = "CreateCodeRepo";
+    type Payload = CreateCodeRepoPayload;
+    type Success = Project;
+}
+
+/// The `GetCodeRepoAccess` RPC.
+pub struct GetCodeRepoAccess;
+
+impl Rpc for GetCodeRepoAccess {
+    const TAG: &'static str = "GetCodeRepoAccess";
+    type Payload = GetCodeRepoAccessPayload;
+    type Success = CodeRepoAccess;
+}
+
+pub type GetChangeDiffPayload = WatchThreadPayload;
+
+/// The `GetChangeDiff` RPC.
+pub struct GetChangeDiff;
+
+impl Rpc for GetChangeDiff {
+    const TAG: &'static str = "GetChangeDiff";
+    type Payload = GetChangeDiffPayload;
+    type Success = ChangeDiff;
+}
+
 pub type KillContainerPayload = WatchThreadPayload;
 
 /// The `KillContainer` RPC.
@@ -2244,6 +2454,26 @@ impl Rpc for ListUsage {
     const TAG: &'static str = "ListUsage";
     type Payload = ListUsagePayload;
     type Success = Vec<UsageRow>;
+}
+
+/// The `ListRuns` RPC.
+pub struct ListRuns;
+
+impl Rpc for ListRuns {
+    const TAG: &'static str = "ListRuns";
+    type Payload = ListRunsPayload;
+    type Success = Vec<Run>;
+}
+
+pub type ListThreadSpendPayload = EmptyPayload;
+
+/// The `ListThreadSpend` RPC.
+pub struct ListThreadSpend;
+
+impl Rpc for ListThreadSpend {
+    const TAG: &'static str = "ListThreadSpend";
+    type Payload = ListThreadSpendPayload;
+    type Success = Vec<ThreadSummary>;
 }
 
 /// The `ListPlanUsage` RPC.

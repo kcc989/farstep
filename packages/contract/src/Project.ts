@@ -2,13 +2,49 @@ import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { EnvironmentId, McpConnectionId, ProjectId, ThreadId } from "./Ids.ts";
 
+/**
+ * Where a repository's code lives: GitHub, or this Farstep's own git storage
+ * (Cloudflare Artifacts). Missing on repositories added before the choice: GitHub.
+ */
+export const RepositoryHost = Schema.Literals(["github", "farstep"]);
+
+export type RepositoryHost = typeof RepositoryHost.Type;
+
 export const Repository = Schema.Struct({
-  /** owner/name on GitHub. */
+  /** owner/name on GitHub; a plain name for a repository stored in Farstep. */
   slug: Schema.String,
   defaultBranch: Schema.String,
+  host: Schema.optionalKey(RepositoryHost),
 });
 
 export type Repository = typeof Repository.Type;
+
+export const repositoryHost = (repo: Repository): RepositoryHost => repo.host ?? "github";
+
+/** The host workspaces clone and push Farstep-stored repositories at; the proxy answers it. */
+export const CODE_HOST = "code.farstep.internal";
+
+const CODE_REPO_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
+
+/** A Farstep-stored repository's name: lower-case letters, digits, `.`, `_` and `-`, at most 64. */
+export const isCodeRepoName = (name: string) =>
+  CODE_REPO_NAME.test(name) && !name.includes("..") && !name.endsWith(".git");
+
+/** The remote a workspace uses for a Farstep-stored repository. */
+export const codeRemote = (name: string) => `http://${CODE_HOST}/${name}.git`;
+
+/** Short-lived access to a Farstep-stored repository from the owner's own machine. */
+export const CodeRepoAccess = Schema.Struct({
+  /** The HTTPS remote, without credentials. */
+  remote: Schema.String,
+  /** The whole token, for `Authorization: Bearer`. */
+  token: Schema.String,
+  /** Unix milliseconds. */
+  expiresAt: Schema.Number,
+  scope: Schema.Literals(["read", "write"]),
+});
+
+export type CodeRepoAccess = typeof CodeRepoAccess.Type;
 
 export const McpConnection = Schema.Struct({
   id: McpConnectionId,
