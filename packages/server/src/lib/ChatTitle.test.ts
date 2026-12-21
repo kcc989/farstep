@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanTitle, pickTitleCredential } from "./ChatTitle.ts";
+import { cleanTitle, titleCandidates } from "./ChatTitle.ts";
 
 describe("cleanTitle", () => {
   it("strips quotes, labels and the ending period", () => {
@@ -17,19 +17,23 @@ describe("cleanTitle", () => {
   });
 });
 
-describe("pickTitleCredential", () => {
+describe("titleCandidates", () => {
   const owned = [
     { id: "c", provider: "claude-subscription" as const },
+    { id: "a", provider: "anthropic-key" as const },
     { id: "o", provider: "openrouter-key" as const },
     { id: "x", provider: "codex-subscription" as const },
   ];
 
-  it("uses the chat's own credential when it can write titles", () => {
-    expect(pickTitleCredential("o", owned)?.id).toBe("o");
+  const ids = (chosen: string | null, list = owned) =>
+    titleCandidates(chosen, list).map((item) => item.id);
+
+  it("puts the chat's own credential first, then the rest in order", () => {
+    expect(ids("o")).toEqual(["o", "x", "a"]);
   });
 
-  it("never uses a Mode B credential, and prefers Codex", () => {
-    expect(pickTitleCredential("c", owned)?.id).toBe("x");
-    expect(pickTitleCredential(null, owned.slice(0, 1))).toBeNull();
+  it("never uses a Mode B credential", () => {
+    expect(ids("c")).toEqual(["x", "o", "a"]);
+    expect(ids(null, owned.slice(0, 1))).toEqual([]);
   });
 });

@@ -56,20 +56,26 @@ export const cleanTitle = (raw: string): string | null => {
   return title.length > TITLE_MAX_LENGTH ? `${title.slice(0, TITLE_MAX_LENGTH - 3)}...` : title;
 };
 
-/** The credential that writes the title: the chat's own when it can, else the first that can. */
-export const pickTitleCredential = <C extends { readonly id: string; readonly provider: Provider }>(
+/**
+ * The credentials to try for a title, in order: the chat's own when it can,
+ * then the others by TITLE_PROVIDER_ORDER. The next is tried when one fails.
+ */
+export const titleCandidates = <C extends { readonly id: string; readonly provider: Provider }>(
   chosen: string | null,
   owned: ReadonlyArray<C>,
-): C | null => {
-  const own = owned.find((item) => item.id === chosen && TITLE_MODELS[item.provider] !== undefined);
+): ReadonlyArray<C> => {
+  const able = owned.filter((item) => TITLE_MODELS[item.provider] !== undefined);
+  const own = able.filter((item) => item.id === chosen);
 
-  if (own !== undefined) return own;
+  const rest = TITLE_PROVIDER_ORDER.flatMap((provider) =>
+    able.filter((item) => item.provider === provider && item.id !== chosen),
+  );
 
-  for (const provider of TITLE_PROVIDER_ORDER) {
-    const found = owned.find((item) => item.provider === provider);
-
-    if (found !== undefined) return found;
-  }
-
-  return null;
+  return [...own, ...rest];
 };
+
+/** How often chats that missed a title are tried again. */
+export const TITLE_SWEEP_EVERY_MS = 10 * 60 * 1000;
+
+/** At most this many recent chats are looked at in one sweep. */
+export const TITLE_SWEEP_LIMIT = 20;

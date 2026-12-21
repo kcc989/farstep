@@ -872,6 +872,12 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         /** The space this project belongs to. */
         space: () => Effect.sync(() => spaceName),
 
+        /** A chat's title is settled: a model wrote it, or the owner renamed the chat. */
+        titleDone: () =>
+          kv.get(Schema.Boolean, "title-done").pipe(Effect.map(Option.getOrElse(() => false))),
+
+        markTitleDone: () => kv.put(Schema.Boolean, "title-done", true),
+
         update: (patch: ProjectPatch) =>
           Effect.gen(function* () {
             const project = yield* info;

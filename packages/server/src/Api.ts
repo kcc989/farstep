@@ -1847,22 +1847,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /**
-     * After a chat's first message, a small model on the owner's own Mode A
-     * credential writes its title. The first line stays when no credential can,
-     * when the call fails, or when the owner renamed the chat meanwhile.
+     * A small model on the owner's own Mode A credential writes a chat's title
+     * from its first message. Each usable credential is tried in turn. A chat
+     * that gets no title (no credential could write one) keeps its first line
+     * and is tried again by the sweep. The owner's own rename always wins.
      */
-    const writeChatTitle = (projectId: ProjectId, text: string) =>
+    const writeChatTitle = (projectId: ProjectId) =>
       Effect.gen(function* () {
         const stub = projects.getByName(projectId);
         const project = yield* stub.get();
 
-        // Only a chat still named by its first line: the first message, not renamed.
-        if (
-          project.kind !== "conversation" ||
-          text.trim() === "" ||
-          project.name !== fallbackChatTitle(text)
-        )
-          return;
+        if (project.kind !== "conversation" || (yield* stub.titleDone())) return;
+
+        const text = yield* threads.getByName(project.orchestratorId).firstUserText();
+
+        if (text === null || text.trim() === "") return;
+
+        // Renamed by the owner, or titled before titles were recorded.
+        if (project.name !== fallbackChatTitle(text)) return yield* stub.markTitleDone();
 
         const ids = yield* owner().credentialIds();
 
@@ -1870,51 +1872,92 @@ export default class Api extends Cloudflare.Worker<Api>()(
           concurrency: 8,
         });
 
-        const credential = ChatTitle.pickTitleCredential(
+        const candidates = ChatTitle.titleCandidates(
           project.model?.credentialId ?? null,
           infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info])),
         );
 
-        if (credential === null) return;
+        let title: string | null = null;
 
-        const provider = credential.provider;
-        const model = ChatTitle.TITLE_MODELS[provider];
+        for (const credential of candidates) {
+          const provider = credential.provider;
+          const model = ChatTitle.TITLE_MODELS[provider];
 
-        if (
-          model === undefined ||
-          provider === "claude-subscription" ||
-          provider === "antigravity-subscription"
-        )
-          return;
+          if (
+            model === undefined ||
+            provider === "claude-subscription" ||
+            provider === "antigravity-subscription"
+          )
+            continue;
 
-        const grant = credentials
-          .getByName(credential.id)
-          .access()
-          .pipe(
-            Effect.mapError(
-              () =>
-                new AdapterError({ message: "The credential is not available.", retryable: false }),
+          const grant = credentials
+            .getByName(credential.id)
+            .access()
+            .pipe(
+              Effect.mapError(
+                () =>
+                  new AdapterError({
+                    message: "The credential is not available.",
+                    retryable: false,
+                  }),
+              ),
+            );
+
+          const raw = yield* completeOnce(provider, model, grant, {
+            system: ChatTitle.TITLE_SYSTEM,
+            user: ChatTitle.titlePrompt(text),
+            maxTokens: 64,
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning(`chat title: ${provider} failed`, cause).pipe(Effect.as("")),
             ),
           );
 
-        const raw = yield* completeOnce(provider, model, grant, {
-          system: ChatTitle.TITLE_SYSTEM,
-          user: ChatTitle.titlePrompt(text),
-          maxTokens: 64,
-        });
+          title = ChatTitle.cleanTitle(raw);
 
-        const title = ChatTitle.cleanTitle(raw);
+          if (title !== null) break;
+        }
 
-        if (title === null) return;
+        if (title === null) {
+          if (candidates.length === 0)
+            yield* Effect.logInfo("chat title: no API-key or Codex credential, first line kept");
+
+          return;
+        }
 
         const latest = yield* stub.get();
 
-        if (latest.name !== project.name) return;
+        if (latest.name !== project.name) return yield* stub.markTitleDone();
 
         const renamed = yield* stub.update({ name: title });
 
         yield* owner().renameProject(renamed.id, renamed.name);
+        yield* stub.markTitleDone();
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title not written", cause)));
+
+    /** Chats that missed a title (no credential could write one then) get one later. */
+    const sweepChatTitles = (
+      list: ReadonlyArray<{
+        readonly id: ProjectId;
+        readonly kind?: string | undefined;
+        readonly createdAt: number;
+      }>,
+    ) =>
+      Effect.gen(function* () {
+        const chats = list
+          .filter((project) => project.kind === "conversation")
+          .toSorted((a, b) => b.createdAt - a.createdAt)
+          .slice(0, ChatTitle.TITLE_SWEEP_LIMIT);
+
+        if (chats.length === 0) return;
+
+        if (!(yield* owner().titleSweepDue(ChatTitle.TITLE_SWEEP_EVERY_MS))) return;
+
+        yield* Effect.forEach(chats, (chat) => writeChatTitle(chat.id), {
+          concurrency: 2,
+          discard: true,
+        });
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title sweep failed", cause)));
 
     /* ---------- who may call what ---------- */
 
@@ -2083,9 +2126,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const list = yield* owner().projects();
 
-              return yield* Effect.forEach(list, (item) => projects.getByName(item.id).get(), {
+              const all = yield* Effect.forEach(list, (item) => projects.getByName(item.id).get(), {
                 concurrency: 8,
               });
+
+              yield* exec.waitUntil(sweepChatTitles(all));
+
+              return all;
             }),
 
           CreateProject: (payload) =>
@@ -2212,7 +2259,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               // The reply does not wait for the title.
               if (summary.kind === "orchestrator")
-                yield* exec.waitUntil(writeChatTitle(summary.projectId, payload.text));
+                yield* exec.waitUntil(writeChatTitle(summary.projectId));
             }).pipe(asApiError),
 
           StopThread: (payload) =>
