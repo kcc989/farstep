@@ -16,6 +16,36 @@ describe("turn log reads", () => {
   });
 });
 
+describe("the Antigravity CLI's named result line", () => {
+  it("gives the answer, the conversation and the end of the turn", () => {
+    const line = JSON.stringify({
+      event: "result",
+      result: {
+        conversation_id: "c1",
+        status: "OK",
+        response: "Hello",
+        usage: { input_tokens: 3 },
+      },
+    });
+
+    expect(eventsOfLine(line)).toMatchObject([
+      { sessionId: "c1" },
+      { text: "Hello" },
+      { inputTokens: 3 },
+      { stopReason: "end" },
+    ]);
+  });
+
+  it("ends the turn with the CLI's error", () => {
+    const line = JSON.stringify({
+      event: "result",
+      result: { conversation_id: "none", status: "ERROR", error: "conversation not found" },
+    });
+
+    expect(eventsOfLine(line).at(-1)).toMatchObject({ stopReason: "error" });
+  });
+});
+
 describe("a CLI that stops without a result", () => {
   it("says the exit and the last of stderr", () => {
     expect(exitMessage("exit 1", "")).toBe("The agent's CLI stopped (exit 1).");

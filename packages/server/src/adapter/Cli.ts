@@ -226,13 +226,67 @@ const usagePattern = /Available subcommands|^usage:|unknown (option|flag|argumen
 /** Whether a turn's error says that the credential was refused. */
 export const isAuthError = (error: string) => authPattern.test(error) && !usagePattern.test(error);
 
+/**
+ * The Antigravity CLI's newer `stream-json` shape: `{"event": "<name>", "<name>": {...}}`.
+ * Only its `result` line is known (read on the diag stage, with no sign-in); it holds
+ * the whole answer, so a turn works without the other lines.
+ */
+const NamedLine = Schema.Struct({
+  event: Schema.String,
+  result: Schema.optional(
+    Schema.Struct({
+      conversation_id: Schema.optional(Schema.String),
+      status: Schema.optional(Schema.String),
+      response: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String),
+      usage: Schema.optional(
+        Schema.Struct({
+          input_tokens: Schema.optional(Schema.Number),
+          output_tokens: Schema.optional(Schema.Number),
+          cache_read_tokens: Schema.optional(Schema.Number),
+        }),
+      ),
+    }),
+  ),
+});
+
+const decodeNamedLine = Schema.decodeUnknownOption(Schema.fromJsonString(NamedLine));
+
+const eventsOfNamedLine = (raw: string): ReadonlyArray<AgentEvent> =>
+  Option.match(decodeNamedLine(raw), {
+    onNone: () => [],
+    onSome: ({ event, result }): ReadonlyArray<AgentEvent> => {
+      if (event !== "result" || result === undefined) return [];
+
+      const failed = result.status === "ERROR" || (result.error ?? "") !== "";
+      const id = result.conversation_id ?? "";
+      const answer = result.response ?? "";
+
+      return [
+        ...(id === "" || failed ? [] : [AgentEvent.cases.Session.make({ sessionId: id })]),
+        ...(answer === "" ? [] : [AgentEvent.cases.Text.make({ text: answer })]),
+        AgentEvent.cases.Usage.make({
+          inputTokens: result.usage?.input_tokens ?? 0,
+          outputTokens: result.usage?.output_tokens ?? 0,
+          cacheReadTokens: result.usage?.cache_read_tokens ?? 0,
+          cacheWriteTokens: 0,
+          costUsd: 0,
+        }),
+        AgentEvent.cases.TurnEnded.make({
+          stopReason: failed ? "error" : "end",
+          error: failed ? (result.error ?? "The CLI gave no reason.") : null,
+        }),
+      ];
+    },
+  });
+
 /** What marks a Claude Code partial-message line. */
 const PARTIAL = '"type":"stream_event"';
 
 /** Map one CLI output line to agent events. Unknown lines are dropped. */
 export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
   Option.match(decodeLine(raw), {
-    onNone: () => [],
+    onNone: () => eventsOfNamedLine(raw),
     onSome: (line: Line): ReadonlyArray<AgentEvent> => {
       const events: Array<AgentEvent> = [];
 
