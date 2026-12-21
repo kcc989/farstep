@@ -1733,6 +1733,17 @@ impl Rpc for UpdateProject {
     type Success = Project;
 }
 
+pub type DeleteProjectPayload = GetProjectPayload;
+
+/// The `DeleteProject` RPC.
+pub struct DeleteProject;
+
+impl Rpc for DeleteProject {
+    const TAG: &'static str = "DeleteProject";
+    type Payload = DeleteProjectPayload;
+    type Success = ();
+}
+
 pub type ListThreadsPayload = GetProjectPayload;
 
 /// The `ListThreads` RPC.

@@ -8,6 +8,9 @@ export FARSTEP_API=https://<name>-api-prod-<id>.<subdomain>.workers.dev   # the 
 export FARSTEP_TOKEN=…   # Settings → This device → owner token
 ```
 
+After each deploy of stage prod, CI runs `bun scripts/acceptance.ts smoke`: one real message per
+signed-in provider, watched live. See [deploy-check.md](deploy-check.md).
+
 | Check                                                              | How                                                                                                                                                                                                                                                                                                                                                                                                              | Status                                                                     |
 | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Stack check                                                        | `bun run stack:check` (CI)                                                                                                                                                                                                                                                                                                                                                                                       | Pass                                                                       |

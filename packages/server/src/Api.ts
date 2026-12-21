@@ -1758,6 +1758,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
       GetProject: (payload) =>
         projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.get())),
 
+      DeleteProject: (payload) =>
+        Effect.gen(function* () {
+          const stub = yield* projectOf(payload.projectId);
+
+          // Off the list first: a failure later leaves nothing the owner can open half-deleted.
+          yield* owner().removeProject(payload.projectId);
+
+          yield* Effect.forEach(
+            yield* stub.threads(),
+            (thread) =>
+              Effect.gen(function* () {
+                yield* threads.getByName(thread.id).erase();
+                yield* owner().removeShare(thread.id);
+              }).pipe(Effect.catchCause((cause) => Effect.logWarning("thread not erased", cause))),
+            { concurrency: 4, discard: true },
+          );
+
+          const paths = (yield* stub.storage()).files.map((file) =>
+            fileKey(payload.projectId, file.path),
+          );
+
+          if (paths.length > 0) yield* bucket.delete(paths).pipe(Effect.ignore);
+
+          yield* stub.erase();
+        }).pipe(asApiError),
+
       UpdateProject: (payload) =>
         Effect.gen(function* () {
           const stub = yield* projectOf(payload.projectId);

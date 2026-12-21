@@ -1,0 +1,22 @@
+#!/bin/sh
+# End a running turn: the vendor CLI and every process it started.
+# Usage: stop-turn <turn-id>
+# Writes the exit file, so `read-turn` reports the end even though the CLI did not exit itself.
+set -u
+exec 2>/dev/null
+id="$1"
+done_file="/var/farstep/turn-$id.exit"
+pid_file="/var/farstep/turn-$id.pid"
+[ -f "$done_file" ] && exit 0
+pid=""
+[ -f "$pid_file" ] && pid="$(cat "$pid_file")"
+# 143 is what a shell reports for a process ended by SIGTERM.
+echo 143 > "$done_file"
+[ -n "$pid" ] || exit 0
+kill -s TERM -- "-$pid" || exit 0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  kill -s 0 -- "-$pid" || exit 0
+  sleep 0.1
+done
+kill -s KILL -- "-$pid"
+exit 0

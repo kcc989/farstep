@@ -42,6 +42,7 @@ import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as EffectSchema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type * as Mcp from "../lib/Mcp.ts";
 import { toolName } from "../lib/Mcp.ts";
@@ -62,6 +63,8 @@ import {
 
 export type PiConversationId = Conversation["id"];
 
+export type PiEntryId = EntryRecord["id"];
+
 /** One custom subagent, as the Project DO lists it. */
 export interface SubagentInfo {
   readonly name: string;
@@ -80,6 +83,19 @@ export interface PiHost {
     readonly put: (
       generation: number,
       id: PiConversationId,
+    ) => Effect.Effect<void, never, RuntimeContext>;
+  };
+  /**
+   * The last transcript entry a turn's reader took (null: none yet), kept so a reader
+   * that starts again after a restart goes on from it and drops nothing.
+   */
+  readonly cursor: {
+    readonly get: (
+      turnId: string,
+    ) => Effect.Effect<EntryRecord["id"] | null | undefined, never, RuntimeContext>;
+    readonly put: (
+      turnId: string,
+      entryId: EntryRecord["id"] | null,
     ) => Effect.Effect<void, never, RuntimeContext>;
   };
   /** The DO's native SQLite storage, for the Pi Durable harness. */
@@ -241,7 +257,43 @@ const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<Age
     return [];
   });
 
-const isAuthFailure = (status: string) => /auth|oauth|401|403/i.test(status);
+/** Whether a failed model call says the credential was refused. */
+export const isAuthFailure = (message: string) =>
+  /\b(401|403)\b|unauthori[sz]ed|authenticat|oauth|invalid[^.]{0,20}(api key|token)|expired[^.]{0,20}token/i.test(
+    message,
+  );
+
+/**
+ * What the chat shows when a run ended without an answer. Pi gives a fixed reason and,
+ * for a failed model call, the provider's own error text.
+ */
+export const unansweredMessage = (reason: string, detail: EffectSchema.Json | undefined) => {
+  const text =
+    detail === undefined || detail === null
+      ? ""
+      : EffectSchema.decodeUnknownOption(EffectSchema.String)(detail).pipe(
+          Option.getOrElse(() => JSON.stringify(detail)),
+        );
+
+  switch (reason) {
+    case "model_error":
+      return text === "" ? "The model call failed." : `The model call failed: ${text}`;
+    case "no_model":
+      return `The model${text === "" ? "" : ` ${text}`} is not available on this credential. Choose another model.`;
+    case "turn_limit":
+      return "The agent reached its limit of tool rounds for one message.";
+    case "aborted":
+      return "The turn was stopped.";
+    default:
+      return `The run ended without an answer (${reason}${text === "" ? "" : `: ${text}`}).`;
+  }
+};
+
+/** How a turn's submission ended. */
+type Settled =
+  | { readonly kind: "done" }
+  | { readonly kind: "blocked"; readonly reason: string }
+  | { readonly kind: "failed"; readonly reason: string; readonly message: string };
 
 const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
 
@@ -965,7 +1017,39 @@ export const piAdapter = (
           new AdapterError({ message: `entries: ${String(cause)}`, retryable: true }),
       });
 
-      const markSeen = newEntries.pipe(Effect.asVoid);
+      /** The turn this session reads for, and whether its cursor is the one in storage. */
+      let activeTurn = "";
+
+      /**
+       * Start reading after the newest entry. One read from the newest end: a page from the
+       * oldest end would stop inside a long transcript, and its other entries would come
+       * out again as if the agent had just written them.
+       */
+      const markSeen = Effect.tryPromise({
+        try: async () => {
+          const page = await conversation.entries({ order: "descending" }, 1, undefined, ctx);
+          const newest = page.items[0];
+
+          if (newest !== undefined) lastEntryId = newest.id;
+        },
+        catch: (cause) =>
+          new AdapterError({ message: `entries: ${String(cause)}`, retryable: true }),
+      });
+
+      /** The text of one transcript entry, for the report of a turn whose reader started again. */
+      const textOfEntry = async (id: EntryRecord["id"]) => {
+        const page = await conversation.entries(
+          { order: "ascending", minEntryId: id, maxEntryId: id },
+          1,
+          undefined,
+          ctx,
+        );
+
+        return page.items
+          .flatMap((item) => eventsOf(item, null))
+          .flatMap((event) => (AgentEvent.guards.Text(event) ? [event.text] : []))
+          .join("\n\n");
+      };
 
       // SessionStart hooks run before the first message this session sends.
       let sessionStarted = false;
@@ -1088,10 +1172,10 @@ export const piAdapter = (
               const reason = blocked;
               blocked = undefined;
 
-              return Option.some(`blocked:${reason ?? ""}`);
+              return Option.some<Settled>({ kind: "blocked", reason: reason ?? "" });
             })
           : submissionId === undefined
-            ? Effect.succeed(Option.none<string>())
+            ? Effect.succeed(Option.none<Settled>())
             : Effect.tryPromise({
                 try: async () => {
                   const submission =
@@ -1102,10 +1186,26 @@ export const piAdapter = (
                   const record =
                     submission === undefined ? undefined : await submission.status(ctx);
 
-                  return record !== undefined &&
-                    (record.status === "done" || record.status === "unanswered")
-                    ? Option.some(record.status)
-                    : Option.none<string>();
+                  if (record === undefined) return Option.none<Settled>();
+
+                  if (record.status === "unanswered")
+                    return Option.some<Settled>({
+                      kind: "failed",
+                      reason: record.reason,
+                      message: unansweredMessage(record.reason, record.detail),
+                    });
+
+                  if (record.status !== "done") return Option.none<Settled>();
+
+                  // The answer is read by its id: a reader that started again after a
+                  // restart did not see it go by, and the report is this text.
+                  if (record.answer !== undefined) {
+                    const answer = await textOfEntry(record.answer);
+
+                    if (answer !== "") lastText = answer;
+                  }
+
+                  return Option.some<Settled>({ kind: "done" });
                 },
                 catch: (cause) =>
                   new AdapterError({ message: `status: ${String(cause)}`, retryable: true }),
@@ -1117,25 +1217,36 @@ export const piAdapter = (
         Schedule.spaced("700 millis"),
       ).pipe(
         Stream.takeUntil(([, done]) => Option.isSome(done)),
+        // Kept before the entries go on: a reader that starts again takes none twice.
+        Stream.tap(([entries]) =>
+          entries.length === 0 || activeTurn === "" || lastEntryId === undefined
+            ? Effect.void
+            : host.cursor.put(activeTurn, lastEntryId),
+        ),
         Stream.flatMap(([entries, done]) => {
           const events = entries.flatMap((entry) => eventsOf(entry, window));
 
           const end = Option.match(done, {
-            onNone: () => [],
-            onSome: (status) =>
-              status.startsWith("blocked:")
-                ? [
-                    AgentEvent.cases.Text.make({
-                      text: `A UserPromptSubmit hook blocked this message: ${status.slice(8)}`,
-                    }),
-                    AgentEvent.cases.TurnEnded.make({ stopReason: "end", error: null }),
-                  ]
-                : [
-                    AgentEvent.cases.TurnEnded.make({
-                      stopReason: status === "done" ? "end" : "error",
-                      error: status === "done" ? null : status,
-                    }),
-                  ],
+            onNone: (): ReadonlyArray<AgentEvent> => [],
+            onSome: (how): ReadonlyArray<AgentEvent> => {
+              if (how.kind === "blocked")
+                return [
+                  AgentEvent.cases.Text.make({
+                    text: `A UserPromptSubmit hook blocked this message: ${how.reason}`,
+                  }),
+                  AgentEvent.cases.TurnEnded.make({ stopReason: "end", error: null }),
+                ];
+
+              if (how.kind === "done")
+                return [AgentEvent.cases.TurnEnded.make({ stopReason: "end", error: null })];
+
+              return [
+                AgentEvent.cases.TurnEnded.make({
+                  stopReason: how.reason === "aborted" ? "interrupted" : "error",
+                  error: how.message,
+                }),
+              ];
+            },
           });
 
           return Stream.fromIterable([...events, ...end]);
@@ -1146,7 +1257,10 @@ export const piAdapter = (
           }),
         ),
         Stream.mapEffect((event) =>
-          AgentEvent.guards.TurnEnded(event) && event.error !== null && isAuthFailure(event.error)
+          AgentEvent.guards.TurnEnded(event) &&
+          event.stopReason === "error" &&
+          event.error !== null &&
+          isAuthFailure(event.error)
             ? Effect.fail(new CredentialRejected({ reason: event.error }))
             : Effect.succeed(event),
         ),
@@ -1158,9 +1272,31 @@ export const piAdapter = (
 
       const session: AgentSession = {
         start: markSeen,
-        send: (input) => markSeen.pipe(Effect.andThen(submit(input, true))),
+        send: (input) =>
+          Effect.gen(function* () {
+            yield* markSeen;
+
+            activeTurn = input.requestId;
+            lastText = "";
+
+            yield* host.cursor.put(input.requestId, lastEntryId ?? null);
+            yield* submit(input, true);
+          }),
         // `requestId` makes a resubmit after eviction return the same submission; hooks ran already.
-        resume: (input) => submit(input, false),
+        resume: (input) =>
+          Effect.gen(function* () {
+            // A session that did not read this turn before (a restarted object) goes on from
+            // the entry the last reader kept, not from the newest one.
+            if (activeTurn !== input.requestId) {
+              const kept = yield* host.cursor.get(input.requestId);
+
+              if (kept !== undefined) lastEntryId = kept ?? undefined;
+
+              activeTurn = input.requestId;
+            }
+
+            yield* submit(input, false);
+          }),
         stream,
         stop: Effect.promise(() => conversation.abort(ctx)).pipe(Effect.ignore),
         report: Effect.sync((): WorkerReport => ({

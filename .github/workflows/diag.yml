@@ -34,6 +34,7 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
       FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
+      HAS_MODEL_KEY: ${{ secrets.OPENROUTER_API_KEY != '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -62,12 +63,16 @@ jobs:
             curl -fsS -X POST -H "authorization: Bearer $token" "https://$name.$sub.workers.dev/claim" && break
             sleep 10
           done
-      - name: New chat starts a turn
+      # With the OPENROUTER_API_KEY secret, the deploy check below gets a real reply from a model.
+      - name: Store a model key
+        if: env.HAS_MODEL_KEY == 'true'
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: bun scripts/acceptance.ts key
+      # The same check CI runs after a prod deploy: send, turn, live entries, reply, chat deleted.
+      - name: Deploy check
         if: always()
-        run: bun scripts/acceptance.ts chat
-      - name: An open page gets the turn live
-        if: always()
-        run: bun scripts/acceptance.ts live
+        run: bun scripts/acceptance.ts smoke
       - name: Egress probe
         run: bun scripts/acceptance.ts probe
         continue-on-error: true

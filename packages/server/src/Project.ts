@@ -788,6 +788,14 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         /** Drop a deleted thread from the list. */
         forgetThread: (threadId: ThreadId) => kv.remove(`thread:${threadId}`),
 
+        /** Wipe this project's storage and pending jobs. The project no longer exists after. */
+        erase: () =>
+          Effect.gen(function* () {
+            // SAFETY: the raw storage is this object's own; nothing reads it after the wipe.
+            yield* Effect.promise(() => kv.state.raw.storage.deleteAlarm());
+            yield* Effect.promise(() => kv.state.raw.storage.deleteAll());
+          }),
+
         /** A thread's summary changed (from its upcall). */
         threadChanged: (next: ThreadSummary) =>
           Effect.gen(function* () {
@@ -898,6 +906,12 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
                   if (decision.action === "answer") return;
 
+                  // The thread sends a route again when it got no answer. A route this project
+                  // already took must not start a second thread for the same work.
+                  const taken = `routed:${requestId}`;
+
+                  if (Option.isSome(yield* kv.get(Schema.String, taken))) return;
+
                   // A follow-up to a thread that does not exist starts a new thread.
                   if (target === undefined) {
                     const summary = yield* startWorker(
@@ -907,6 +921,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                       attachments,
                     );
 
+                    yield* kv.put(Schema.String, taken, summary.id);
                     yield* routed(summary.id, summary.title, "started");
 
                     return;
@@ -922,6 +937,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                       attachments,
                     );
 
+                  yield* kv.put(Schema.String, taken, target.id);
                   yield* routed(target.id, target.title, "followed-up");
                 }),
               { discard: true },
