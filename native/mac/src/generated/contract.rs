@@ -655,6 +655,20 @@ pub struct SendBrowserInputPayload {
     pub input: BrowserInput,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorkspaceSize {
+    #[serde(rename = "basic")]
+    Basic,
+    #[serde(rename = "standard-1")]
+    Standard1,
+    #[serde(rename = "standard-2")]
+    Standard2,
+    #[serde(rename = "standard-3")]
+    Standard3,
+    #[serde(rename = "standard-4")]
+    Standard4,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProbeContainerPayload {
     #[serde(rename = "projectId")]
@@ -664,6 +678,30 @@ pub struct ProbeContainerPayload {
     pub listed_host: String,
     #[serde(rename = "unlistedHost")]
     pub unlisted_host: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub size: Option<Option<WorkspaceSize>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProbeResultSpeed {
+    #[serde(rename = "armMs")]
+    pub arm_ms: Num,
+    #[serde(rename = "bootMs")]
+    pub boot_ms: Num,
+    #[serde(rename = "trustMs")]
+    pub trust_ms: Num,
+    #[serde(rename = "prepareMs")]
+    pub prepare_ms: Num,
+    #[serde(rename = "warmStartMs")]
+    pub warm_start_ms: Num,
+    #[serde(rename = "execMs")]
+    pub exec_ms: Num,
+    #[serde(rename = "cliVersionMs")]
+    pub cli_version_ms: Num,
+    #[serde(rename = "cliFirstLineMs", default)]
+    pub cli_first_line_ms: Option<Num>,
+    #[serde(rename = "cliExitMs", default)]
+    pub cli_exit_ms: Option<Num>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -684,6 +722,8 @@ pub struct ProbeResult {
     pub unlisted_denied_by_proxy: bool,
     #[serde(rename = "streamLagMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub stream_lag_ms: Option<Option<Vec<Num>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub speed: Option<Option<ProbeResultSpeed>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

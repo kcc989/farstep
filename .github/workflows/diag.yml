@@ -78,6 +78,9 @@ jobs:
       - name: Egress probe
         run: bun scripts/acceptance.ts probe
         continue-on-error: true
+      - name: Workspace start time per size
+        run: bun scripts/acceptance.ts speed
+        continue-on-error: true
       - name: Claude sign-in round trip
         run: bun scripts/acceptance.ts signin
       - name: Antigravity sign-in round trip

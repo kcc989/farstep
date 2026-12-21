@@ -479,6 +479,17 @@ const program = Effect.gen(function* () {
 
       console.log(`live: ${[...seen].join(" ")}`);
 
+      // A second message has no first-time setup (memory repositories, new objects):
+      // how long until the thread shows it is what every later message waits.
+      const before = yield* lastAt(threadId);
+
+      const again = yield* Effect.all(
+        [nextEntry(threadId, before, 30_000, Entry.guards.User), send(threadId, "Say hi again.")],
+        { concurrency: "unbounded" },
+      ).pipe(Effect.catch(() => Effect.succeed(null)));
+
+      console.log(`live: second message shown after ${again === null ? "?" : again[0].ms}ms`);
+
       if (![...seen].some((item) => item.startsWith("Notice")))
         return yield* Effect.fail(
           new Error("live: the open watcher did not get the turn's entries"),
@@ -756,11 +767,50 @@ const program = Effect.gen(function* () {
           result.streamLagMs !== undefined &&
           result.streamLagMs.length === 5 &&
           (result.streamLagMs[4] ?? 0) > 2500,
+        // Each line reaches the thread when it is written, not at a later poll.
+        outputArrivesWhenWritten:
+          result.streamLagMs !== undefined &&
+          result.streamLagMs.every((lag, index) => Math.abs(lag - index * 1000) < 500),
       };
 
       console.log(
         JSON.stringify({ ...result, ...checks, pass: Object.values(checks).every(Boolean) }),
       );
+
+      return;
+    }
+
+    case "speed": {
+      // Where a workspace start spends its time, per size. Each run is a new thread, so
+      // each start is a cold one; the first size runs twice to show a second start.
+      const sizes = ["standard-1", "standard-1", "standard-1", "standard-2", "standard-4"] as const;
+
+      for (const size of sizes) {
+        const project = yield* newProject(`acceptance-speed-${Date.now()}`);
+
+        const result = yield* client
+          .ProbeContainer({
+            projectId: project.id,
+            canary: `canary_${crypto.randomUUID().replaceAll("-", "")}`,
+            listedHost: PROBE_LISTED_HOST,
+            unlistedHost: PROBE_UNLISTED_HOST,
+            size,
+          })
+          .pipe(Effect.catch((error) => Effect.succeed({ error: String(error) })));
+
+        console.log(
+          JSON.stringify({
+            size,
+            ...("error" in result
+              ? result
+              : {
+                  coldStartMs: result.coldStartMs,
+                  restartMs: result.restartMs,
+                  speed: result.speed,
+                }),
+          }),
+        );
+      }
 
       return;
     }

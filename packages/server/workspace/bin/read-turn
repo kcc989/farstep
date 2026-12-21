@@ -1,13 +1,21 @@
 #!/bin/sh
 # Print a turn log from line <from> to its end, once, then a marker line when the turn has exited.
-# Usage: read-turn <turn-id> <from-line>
+# Usage: read-turn <turn-id> <from-line> [wait-ms]
 # The Thread DO calls this again and again. Short reads do not depend on how the container
 # delivers the output of a long-running command.
+# With <wait-ms>, a read that has nothing new waits that long at most for a complete new line
+# or the end of the turn, so the caller gets a line when it is written, not at its next poll.
 set -u
 exec 2>/dev/null
-id="$1"; from="$2"
+id="$1"; from="$2"; wait_ms="${3:-0}"
 log="/var/farstep/turn-$id.jsonl"
 done_file="/var/farstep/turn-$id.exit"
+ticks=$((wait_ms / 50))
+while [ "$ticks" -gt 0 ] && [ ! -f "$done_file" ]; do
+  [ -f "$log" ] && [ "$(wc -l < "$log")" -ge "$from" ] && break
+  sleep 0.05
+  ticks=$((ticks - 1))
+done
 # The exit code is read first, so a log read after it is complete.
 code=""
 [ -f "$done_file" ] && code="$(cat "$done_file")"

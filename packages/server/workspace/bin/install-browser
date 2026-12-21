@@ -1,0 +1,22 @@
+#!/bin/sh
+# Install the workspace browser: Debian's Chromium, NSS tools to trust the egress CA, and
+# fonts so pages render text. Usage: install-browser
+# `browser` runs this on its first use in a workspace. The packages come from Debian's
+# mirrors, which Limited network access with package managers, and Full, allow.
+set -u
+[ -x /usr/bin/chromium ] && exit 0
+mkdir -p /var/farstep
+# One install at a time; a second caller waits for the first and finds the browser there.
+exec 9> /var/farstep/install-browser.lock
+flock 9
+[ -x /usr/bin/chromium ] && exit 0
+export DEBIAN_FRONTEND=noninteractive
+log=/tmp/install-browser.log
+if apt-get update > "$log" 2>&1 \
+  && apt-get install -y --no-install-recommends chromium libnss3-tools fonts-liberation fonts-noto-color-emoji >> "$log" 2>&1 \
+  && [ -x /usr/bin/chromium ]; then
+  rm -rf /var/lib/apt/lists/*
+  exit 0
+fi
+tail -n 5 "$log" >&2
+exit 1

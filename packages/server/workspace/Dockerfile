@@ -18,13 +18,9 @@ RUN curl -fsSL https://antigravity.google/cli/install.sh | bash \
   && ln -sf /root/.local/bin/agy /usr/local/bin/agy \
   && agy --version
 
-# The workspace browser: Debian's Chromium, NSS tools to trust the egress CA, and
-# fonts so pages render text. `browser` starts browser/browserd.mjs on first use.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends chromium libnss3-tools fonts-liberation fonts-noto-color-emoji \
-  && rm -rf /var/lib/apt/lists/* \
-  && chromium --version
-
+# The workspace browser is not in the image: Chromium with its libraries and fonts adds
+# 740 MB, and a new workspace on a host without the image took 8 to 34 s to boot with it,
+# against 6 to 13 s without. `browser` installs it on first use (bin/install-browser).
 COPY browser/ /opt/farstep/browser/
 COPY bin/ /opt/farstep/bin/
 RUN chmod +x /opt/farstep/bin/*

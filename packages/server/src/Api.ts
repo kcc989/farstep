@@ -2332,7 +2332,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ProbeContainer: (payload) =>
             projectOf(payload.projectId).pipe(
               Effect.flatMap((project) =>
-                project.probe(payload.canary, payload.listedHost, payload.unlistedHost),
+                project.probe(
+                  payload.canary,
+                  payload.listedHost,
+                  payload.unlistedHost,
+                  payload.size,
+                ),
               ),
               Effect.catchTags({
                 AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),

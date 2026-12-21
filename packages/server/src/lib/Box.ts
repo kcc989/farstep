@@ -1,4 +1,5 @@
 import type * as Cloudflare from "@alchemy.run/cloudflare";
+import type { WorkspaceSize } from "@farstep/contract/Api";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
@@ -15,13 +16,6 @@ export interface Intercepts {
 }
 
 export const MCP_HOST = "mcp.farstep.internal";
-
-/**
- * The size of a workspace: 1/2 vCPU, 4 GiB memory, 8 GB disk. The default ("lite":
- * 256 MiB, 2 GB disk) cannot hold the image with its browser, so the container
- * never ran, and it is too small for a vendor CLI with a build beside it.
- */
-const INSTANCE = "standard-1";
 
 /** The per-container CA that signs intercepted HTTPS. It exists only at runtime. */
 export const EGRESS_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
@@ -49,13 +43,49 @@ export const armEgress = (box: ContainerClient, egress: Cloudflare.Fetcher) =>
     yield* box.interceptOutboundHttps("*", egress);
   });
 
-/** Put the egress CA in the system bundle (curl, git), waiting for it to appear. */
+/**
+ * The size of a workspace: 1/2 vCPU, 4 GiB memory, 8 GB disk. The default ("lite":
+ * 1/16 vCPU, 256 MiB, 2 GB disk) cannot hold the image. On the speed probe the vendor
+ * CLI started as fast on this size as on "standard-2"; only "standard-4" was faster
+ * (1.3 s against 2 to 3 s), at three times the memory cost.
+ */
+export const INSTANCE: WorkspaceSize = "standard-1";
+
+/**
+ * How long a workspace stays up after its Durable Object went quiet. With no timeout the
+ * platform stops the container a few seconds after each answer, and the next message
+ * pays for a full start, the clones and the setup again.
+ */
+const IDLE_MS = 15 * 60 * 1000;
+
+const SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
+const TRUSTED_COPY = "/usr/local/share/ca-certificates/cloudflare-containers-ca.crt";
+
+/**
+ * Trust the egress CA, waiting for it to appear. EXEC_ENV points curl, git, Node and
+ * OpenSSL at the CA file itself, so a start only waits for that file and for one append
+ * to the system bundle. `update-ca-certificates` rebuilds the whole store, which takes
+ * seconds, so it runs after the command has returned.
+ */
 const TRUST = [
   "sh",
   "-c",
-  `for i in $(seq 1 40); do [ -s ${EGRESS_CA} ] && break; sleep 0.25; done; ` +
-    `[ -s ${EGRESS_CA} ] && cp ${EGRESS_CA} /usr/local/share/ca-certificates/cloudflare-containers-ca.crt && update-ca-certificates >/dev/null 2>&1`,
+  `for i in $(seq 1 200); do [ -s ${EGRESS_CA} ] && break; sleep 0.05; done; ` +
+    `[ -s ${EGRESS_CA} ] || exit 1; ` +
+    `cmp -s ${EGRESS_CA} ${TRUSTED_COPY} && exit 0; ` +
+    `cat ${EGRESS_CA} >> ${SYSTEM_BUNDLE}; ` +
+    `cp ${EGRESS_CA} ${TRUSTED_COPY} && ( update-ca-certificates >/dev/null 2>&1 & ) >/dev/null 2>&1; exit 0`,
 ];
+
+/** How long each part of a start took, for the speed probe. */
+export interface StartTimes {
+  /** Registering the outbound intercepts. */
+  readonly armMs: number;
+  /** The platform's part: from the start call to a running container. Zero when it ran already. */
+  readonly bootMs: number;
+  /** Until the first command ran and the egress CA is trusted. */
+  readonly trustMs: number;
+}
 
 /**
  * Start the container with no direct internet. Every HTTP(S) request goes to
@@ -63,7 +93,17 @@ const TRUST = [
  * intercepts are registered before the `*` rules so they win.
  */
 export const start = (box: ContainerClient, intercepts: Intercepts) =>
+  Effect.map(startTimed(box, intercepts), ({ started }) => started);
+
+/** `start`, with the time each part took. */
+export const startTimed = (
+  box: ContainerClient,
+  intercepts: Intercepts,
+  size: WorkspaceSize = INSTANCE,
+) =>
   Effect.gen(function* () {
+    const t0 = Date.now();
+
     // Register on every call: a restarted Durable Object must re-arm the
     // intercepts of a container that kept running.
     yield* box.interceptOutboundHttp(MCP_HOST, intercepts.mcp);
@@ -73,13 +113,25 @@ export const start = (box: ContainerClient, intercepts: Intercepts) =>
     yield* armEgress(box, intercepts.egress);
 
     const started = !(yield* box.running);
+    const t1 = Date.now();
 
-    if (started) yield* box.start({ enableInternet: false, instance: INSTANCE });
+    if (started) yield* box.start({ enableInternet: false, instance: size });
+
+    // Set on every call: a restarted Durable Object starts without a timeout.
+    yield* box
+      .setInactivityTimeout(IDLE_MS)
+      .pipe(Effect.catch((error) => Effect.logWarning("workspace idle timeout not set", error)));
+
+    const t2 = Date.now();
 
     // The entrypoint can run before the CA exists; trust it on every start call.
-    // A container that just started can drop the first exec, so this retries.
+    // A container that just started can drop the first exec, so this retries at once
+    // and then a little later each time.
     yield* run(box, TRUST).pipe(
-      Effect.retry({ schedule: Schedule.spaced("1 second"), times: 4 }),
+      Effect.retry({
+        schedule: Schedule.exponential("100 millis", 1.6),
+        times: 8,
+      }),
       Effect.flatMap((trusted) =>
         trusted.exitCode === 0
           ? Effect.void
@@ -88,7 +140,13 @@ export const start = (box: ContainerClient, intercepts: Intercepts) =>
       Effect.catch((error) => Effect.logWarning("trusting the egress CA failed", error)),
     );
 
-    return started;
+    const times: StartTimes = {
+      armMs: t1 - t0,
+      bootMs: t2 - t1,
+      trustMs: Date.now() - t2,
+    };
+
+    return { started, times };
   });
 
 const decoder = new TextDecoder();
