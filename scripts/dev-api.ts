@@ -39,6 +39,8 @@ import {
   ThreadId,
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
+import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
+
 import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
@@ -1392,6 +1394,82 @@ const SAMPLE_DIFF: ReadonlyArray<DiffFile> = [
   },
 ];
 
+/* ---------- people ---------- */
+
+let members: Array<Member> = [
+  {
+    id: "u1",
+    name: "Casey",
+    email: "casey@example.com",
+    role: "admin",
+    createdAt: Date.now() - 30 * 86_400_000,
+    joined: true,
+    passkeys: 1,
+    providers: ["github"],
+  },
+  {
+    id: "u2",
+    name: "Ana",
+    email: "ana@example.com",
+    role: "member",
+    createdAt: Date.now() - 2 * 86_400_000,
+    joined: true,
+    passkeys: 1,
+    providers: [],
+  },
+  {
+    id: "u3",
+    name: "sam",
+    email: "sam@example.com",
+    role: "member",
+    createdAt: Date.now() - 3_600_000,
+    joined: false,
+    passkeys: 0,
+    providers: [],
+  },
+];
+
+const me = (): Member => {
+  const found = members.find((item) => item.id === "u1") ?? members[0];
+
+  if (found === undefined) throw new Error("no members");
+
+  return found;
+};
+
+let devices: Array<Device> = [
+  {
+    id: "dev1",
+    name: "Chrome on Mac",
+    createdAt: Date.now() - 86_400_000,
+    lastUsedAt: Date.now(),
+    current: true,
+  },
+  {
+    id: "dev2",
+    name: "Farstep for Mac",
+    createdAt: Date.now() - 5 * 86_400_000,
+    lastUsedAt: Date.now() - 3_600_000,
+    current: false,
+  },
+];
+
+let passkeys: Array<Passkey> = [
+  { id: "pk1", name: "iCloud Keychain", createdAt: Date.now() - 86_400_000 },
+];
+
+const providers = new Map<OAuthProvider, string>([["github", "Iv1.0123456789abcdef"]]);
+
+const authSettings = (): AuthSettings => ({
+  providers: [...providers].map(([provider, clientId]) => ({
+    provider,
+    clientId,
+    callbackUrl: `http://localhost:5173/api/auth/callback/${provider}`,
+  })),
+  emailFrom: process.env["FARSTEP_EMAIL_FROM"] ?? null,
+  origins: ["http://localhost:5173"],
+});
+
 const DEV_BROWSER = process.env["FARSTEP_DEV_BROWSER"] ?? "http://127.0.0.1:9230";
 
 const devBrowserState = () =>
@@ -2309,6 +2387,100 @@ const handlers = Api.toLayer({
         entry.key === key ? { ...entry, record: { ...entry.record, label } } : entry,
       );
     }),
+
+  GetMe: () => Effect.sync(() => ({ member: me(), deviceId: "dev1" })),
+
+  UpdateMe: ({ name, email }) =>
+    Effect.sync(() => {
+      members = members.map((item) => (item.id === "u1" ? { ...item, name, email } : item));
+
+      return { member: me(), deviceId: "dev1" };
+    }),
+
+  ListDevices: () => Effect.sync(() => devices),
+
+  RevokeDevice: ({ deviceId }) =>
+    Effect.sync(() => {
+      devices = devices.filter((item) => item.id !== deviceId);
+    }),
+
+  NewDeviceToken: ({ name }) =>
+    Effect.sync(() => {
+      devices = [
+        ...devices,
+        {
+          id: `dev${devices.length + 1}`,
+          name,
+          createdAt: Date.now(),
+          lastUsedAt: Date.now(),
+          current: false,
+        },
+      ];
+
+      return "f".repeat(64);
+    }),
+
+  ListPasskeys: () => Effect.sync(() => passkeys),
+
+  DeletePasskey: ({ passkeyId }) =>
+    Effect.sync(() => {
+      passkeys = passkeys.filter((item) => item.id !== passkeyId);
+    }),
+
+  ListMembers: () => Effect.sync(() => members),
+
+  InviteMember: ({ email, name, role }) =>
+    Effect.gen(function* () {
+      if (members.some((item) => item.email === email.toLowerCase()))
+        return yield* new Invalid({ message: "Someone here already uses that email address." });
+
+      const member: Member = {
+        id: `u${members.length + 1}`,
+        name: name || email.split("@")[0] || "",
+        email: email.toLowerCase(),
+        role,
+        createdAt: Date.now(),
+        joined: false,
+        passkeys: 0,
+        providers: [],
+      };
+
+      members = [...members, member];
+
+      return { member, code: "c".repeat(48), emailed: false };
+    }),
+
+  NewInviteLink: ({ memberId }) =>
+    Effect.gen(function* () {
+      const member = members.find((item) => item.id === memberId);
+
+      if (member === undefined) return yield* new NotFound({ what: "person", id: memberId });
+
+      return { member, code: "c".repeat(48), emailed: false };
+    }),
+
+  SetMemberRole: ({ memberId, role }) =>
+    Effect.sync(() => {
+      members = members.map((item) => (item.id === memberId ? { ...item, role } : item));
+    }),
+
+  RemoveMember: ({ memberId }) =>
+    Effect.sync(() => {
+      members = members.filter((item) => item.id !== memberId);
+    }),
+
+  GetAuthSettings: () => Effect.sync(() => authSettings()),
+
+  SaveAuthProvider: ({ provider, clientId }) =>
+    Effect.sync(() => {
+      providers.set(provider, clientId);
+
+      if (clientId === "") providers.delete(provider);
+
+      return authSettings();
+    }),
+
+  RemoveAuthOrigin: () => Effect.sync(() => authSettings()),
 });
 
 /* ---------- HTTP ---------- */
@@ -2360,6 +2532,29 @@ Bun.serve({
 
     if (url.pathname === "/claimed")
       return withCors(Response.json({ claimed: owner !== null, needsCode: claimCode !== "" }));
+
+    if (url.pathname === "/auth-config")
+      return withCors(
+        Response.json({
+          claimed: owner !== null,
+          needsCode: claimCode !== "",
+          passkey: true,
+          magicLink: process.env["FARSTEP_EMAIL_FROM"] !== undefined,
+          providers: [...providers.keys()],
+        }),
+      );
+
+    // An invite link signs the device in as the invited person (here: the owner).
+    if (url.pathname === "/invite-accept" && request.method === "POST") {
+      owner ??= "d".repeat(64);
+
+      return withCors(Response.json({ token: owner }));
+    }
+
+    if (url.pathname.startsWith("/auth/"))
+      return withCors(
+        Response.json({ message: "Sign-in methods need the real Api." }, { status: 501 }),
+      );
 
     const sharedToken = /^\/shared\/([a-f0-9]{36})$/.exec(url.pathname)?.[1];
 

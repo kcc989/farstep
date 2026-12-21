@@ -22,6 +22,7 @@ import {
   GetPreferences,
   GetProject,
   ListCredentials,
+  GetMe,
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
@@ -33,8 +34,10 @@ import {
   MarkOnboarding,
   OnboardingMark,
   readOnboarding,
-  SETUP_STEPS,
   type SetupFacts,
+  type SetupStep,
+  doneCount,
+  stepsFor,
 } from "../client/Onboarding.ts";
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
@@ -127,6 +130,7 @@ export const NewChatPage = Html.component({
       onChange: () => NewChatMessage.LoadedSetup(),
     },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    me: { query: GetMe, args: () => ({}) },
     // Only read while the welcome flow is not done on this device.
     projects: {
       query: ListProjects,
@@ -227,13 +231,17 @@ export const NewChatPage = Html.component({
 
       return h.section.class("page new-chat").children(
         model.onboarding === "seen"
-          ? setupCard(h, {
-              credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
-              projects: AsyncResult.getOrElse(h.queries.projects, () => null),
-              github: AsyncResult.getOrElse(h.queries.github, () => null),
-              linear: AsyncResult.getOrElse(h.queries.linear, () => null),
-              preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
-            })
+          ? setupCard(
+              h,
+              stepsFor(AsyncResult.getOrElse(h.queries.me, () => null)?.member.role ?? null),
+              {
+                credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
+                projects: AsyncResult.getOrElse(h.queries.projects, () => null),
+                github: AsyncResult.getOrElse(h.queries.github, () => null),
+                linear: AsyncResult.getOrElse(h.queries.linear, () => null),
+                preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
+              },
+            )
           : null,
         h.h1.class("new-chat-title").children("What can I help with?"),
         h.form
@@ -329,20 +337,27 @@ export const NewChatPage = Html.component({
       GetGitHub.layer,
       GetLinear.layer,
       GetPreferences.layer,
+      GetMe.layer,
     ]),
   );
 
 /** "Finish setting up" on Home, after the welcome flow was opened and left before the end. */
-const setupCard = (h: Html.H<typeof NewChatMessage.Type>, facts: SetupFacts) => {
+const setupCard = (
+  h: Html.H<typeof NewChatMessage.Type>,
+  steps: ReadonlyArray<SetupStep>,
+  facts: SetupFacts,
+) => {
   const done = doneSteps(facts);
 
-  if (done.size === SETUP_STEPS.length) return null;
+  const count = doneCount(steps, done);
+
+  if (count === steps.length) return null;
 
   return h.div.class("setup-card").children(
     h.span
       .class("setup-card-ring")
       .attr("aria-hidden", "true")
-      .attr("style", `--setup-done: ${done.size / SETUP_STEPS.length}`),
+      .attr("style", `--setup-done: ${count / steps.length}`),
     h.div
       .class("setup-card-text")
       .children(
@@ -351,7 +366,7 @@ const setupCard = (h: Html.H<typeof NewChatMessage.Type>, facts: SetupFacts) => 
           .class("setup-card-meta")
           .children(
             done.has("model")
-              ? `${done.size} of ${SETUP_STEPS.length} steps done`
+              ? `${count} of ${steps.length} steps done`
               : "Connect a model so chats can answer",
           ),
       ),

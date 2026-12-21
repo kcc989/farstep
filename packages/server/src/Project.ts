@@ -52,6 +52,8 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Owner from "./Owner.ts";
+import * as Auth from "./lib/Auth.ts";
+import * as Spaces from "./lib/Spaces.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
 /** Runs one MCP event subscription's tick; set once the events host exists. */
@@ -146,6 +148,8 @@ export const ProjectInit = Schema.Struct({
   instructions: Schema.String,
   repositories: Schema.Array(Repository),
   kind: ProjectKind,
+  /** The space (Owner object) the project belongs to; absent: the first space. */
+  space: Schema.optional(Schema.String),
 });
 
 export type ProjectInit = typeof ProjectInit.Type;
@@ -174,7 +178,20 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
     return Effect.gen(function* () {
       const kv = yield* Kv.make;
-      const owner = owners.getByName("owner");
+
+      // The space this project belongs to (set by init; projects made before spaces are the first space's).
+      let spaceName =
+        (yield* kv.state.storage.get<string>("space").pipe(Effect.orDie)) ?? Auth.FIRST_SPACE;
+
+      const owner = Spaces.spaceStub(
+        owners,
+        Effect.sync(() => spaceName),
+      );
+
+      /** Linear is the first space's: its agent acts in the deployment's Linear workspace. */
+      const linearAuth = Effect.suspend(() =>
+        spaceName === Auth.FIRST_SPACE ? owner.linearAuth() : Effect.succeed(null),
+      );
 
       const info = kv.get(ProjectInfo, "info").pipe(
         Effect.flatMap(
@@ -226,7 +243,13 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /** The memory guide and the two indexes. Agents read the files through the memory tools. */
       const memoryPrompt = Effect.gen(function* () {
         const project = yield* info;
-        const general = yield* MemoryRepo.open(memoryRepos, null, owner.legacyMemory());
+
+        const general = yield* MemoryRepo.open(
+          memoryRepos,
+          Spaces.generalMemory(spaceName),
+          owner.legacyMemory(),
+        );
+
         const own = yield* MemoryRepo.open(memoryRepos, project.id, memory);
 
         return [
@@ -401,7 +424,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           // Paused and unsigned connections are left out: threads work on without them.
           // Linear's own MCP server comes with the Linear integration, for every project.
-          const linear = (yield* owner.linearAuth()) === null ? [] : [LINEAR_SERVER];
+          const linear = (yield* linearAuth) === null ? [] : [LINEAR_SERVER];
 
           const servers = [
             ...project.mcp
@@ -530,7 +553,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /* ---------- Linear agent sessions ---------- */
 
       const linearToken = Linear.accessToken({
-        auth: Effect.suspend(() => owner.linearAuth()),
+        auth: linearAuth,
         app: Effect.suspend(() => owner.linearApp()),
         unseal: (sealed) =>
           Crypto.decrypt(dataKey(), sealed).pipe(
@@ -674,7 +697,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             yield* agentMemory.ingest(project.id, job.threadId, messages);
 
             if (summary.kind === "orchestrator")
-              yield* agentMemory.ingest(null, job.threadId, messages);
+              yield* agentMemory.ingest(Spaces.generalMemory(spaceName), job.threadId, messages);
           }
 
           yield* kv.remove(key);
@@ -752,6 +775,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             if (Option.isSome(existing)) return existing.value;
 
+            if (args.space !== undefined && args.space !== Auth.FIRST_SPACE) {
+              spaceName = args.space;
+              yield* kv.state.storage.put("space", args.space).pipe(Effect.orDie);
+            }
+
             const orchestratorId = ThreadId.make(newId("thr"));
 
             const project: ProjectInfo = {
@@ -780,6 +808,9 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           }),
 
         get: () => info,
+
+        /** The space this project belongs to. */
+        space: () => Effect.sync(() => spaceName),
 
         update: (patch: ProjectPatch) =>
           Effect.gen(function* () {

@@ -38,8 +38,8 @@ import {
   type ProjectFile,
   repositoryHost,
 } from "@farstep/contract/Project";
-import { scheduleProblem } from "@farstep/contract/Schedule";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
+import { scheduleProblem } from "@farstep/contract/Schedule";
 import {
   ATTACHMENTS_FOLDER,
   MAX_ATTACHMENT_BYTES,
@@ -70,7 +70,7 @@ import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
-import { API_DOMAIN, RESOURCE_PREFIX } from "./lib/DeployConfig.ts";
+import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
@@ -96,6 +96,20 @@ import Project, { type ProjectPatch } from "./Project.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import { MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
 import Thread from "./Thread.ts";
+import Users from "./Users.ts";
+import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
+import {
+  AUTH_PATH,
+  type AuthConfig,
+  type Invite,
+  type Member,
+  WEB_ORIGIN_HEADER,
+} from "@farstep/contract/User";
+import * as Auth from "./lib/Auth.ts";
+import * as Spaces from "./lib/Spaces.ts";
+import * as Guard from "./lib/Guard.ts";
+import type { RuntimeContext } from "alchemy";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 
 const HOP_HEADERS = [
   "connection",
@@ -177,6 +191,43 @@ const signInPage = (title: string, body: string) =>
   );
 
 const notFound = (what: string, id: string) => new NotFound({ what, id });
+
+/** A short name for a new device: the one the client sent, else the browser's. */
+const deviceNameOf = (body: string, request: HttpServerRequest.HttpServerRequest) => {
+  const sent = Schema.decodeUnknownOption(
+    Schema.fromJsonString(Schema.Struct({ device: Schema.optional(Schema.String) })),
+  )(body).pipe(
+    Option.flatMap((value) => Option.fromNullishOr(value.device)),
+    Option.getOrElse(() => ""),
+  );
+
+  if (sent.trim() !== "") return sent.trim().slice(0, 80);
+
+  const agent = request.headers["user-agent"] ?? "";
+  const browser = /Firefox|Edg|Chrome|Safari/.exec(agent)?.[0] ?? "Browser";
+  const system = /Mac OS X|Windows|iPhone|iPad|Android|Linux/.exec(agent)?.[0] ?? "";
+
+  return `${browser === "Edg" ? "Edge" : browser}${system === "" ? "" : ` on ${system.replace("Mac OS X", "Mac")}`}`;
+};
+
+/**
+ * The stored name of a space's repository. Names share one namespace, so a
+ * person's repositories carry their space, and nobody can reach another
+ * person's repository by naming it in a project. The first space keeps
+ * plain names (repositories made before people had spaces).
+ */
+const codeName = (space: string, name: string) =>
+  space === Auth.FIRST_SPACE ? name : `${space.toLowerCase().replaceAll("_", "-")}-${name}`;
+
+/** True inside the deployed Worker (Alchemy sets the flag); false while the stack is planned. */
+// oxlint-disable-next-line no-underscore-dangle -- Alchemy's own global, named by Alchemy.
+const isRuntime = () => globalThis.__ALCHEMY_RUNTIME__ === true;
+
+/** Sign-in email (magic links, invites), through Cloudflare Email Service. */
+const Mailer = Cloudflare.Email.SendEmail(
+  "Mailer",
+  EMAIL_FROM === "" ? {} : { allowedSenderAddresses: [senderAddress(EMAIL_FROM)] },
+);
 
 /**
  * The Api's public origin. Through the web app's /api proxy, x-forwarded-host
@@ -276,6 +327,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_CLAIM_CODE: Config.Redacted("FARSTEP_CLAIM_CODE").pipe(
         Config.withDefault(Redacted.make("")),
       ),
+      // Optional: the sender of magic links. Empty: no sign-in by email.
+      FARSTEP_EMAIL_FROM: EMAIL_FROM,
     },
   },
   Effect.gen(function* () {
@@ -289,12 +342,66 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const snapshots = yield* Cloudflare.R2.ReadWriteBucket(Snapshots);
     const macReleases = yield* Cloudflare.R2.ReadWriteBucket(MacReleases);
     const memoryRepos = yield* MemoryRepo.Binding;
-    const codeRepos = yield* CodeRepo.Binding;
-    const codeAccess = CodeRepo.makeAccess(codeRepos);
     const agentMemory = yield* AgentMemory.make;
     const claimCode = yield* ClaimCode.make;
+    const codeRepos = yield* CodeRepo.Binding;
+    const codeAccess = CodeRepo.makeAccess(codeRepos);
+    const env = yield* WorkerEnvironment;
 
-    const owner = () => owners.getByName("owner");
+    // Bound only when a sender is set at deploy time; at run time the client just reads the env.
+    const mailer = EMAIL_FROM === "" && !isRuntime() ? null : yield* Cloudflare.Email.Send(Mailer);
+
+    /** The sender of sign-in emails; null when email is off. */
+    const emailFrom = () => {
+      const value = Schema.decodeUnknownOption(Schema.String)(env["FARSTEP_EMAIL_FROM"]).pipe(
+        Option.map((text) => text.trim()),
+        Option.getOrElse(() => ""),
+      );
+
+      return value === "" || mailer === null ? null : value;
+    };
+
+    const users = yield* Users;
+
+    /** The people of this deployment and how they sign in. */
+    const people = () => users.getByName("users");
+
+    /** The Owner object of the current request's space; shared settings go to the first space. */
+    const spaceOwner = Spaces.spaceStub(owners);
+
+    const owner = () => spaceOwner;
+
+    /** Which space a project belongs to. A project never moves, so each isolate keeps the answer. */
+    const projectSpaces = new Map<string, string>();
+
+    const spaceOfProject = (projectId: string) =>
+      Effect.gen(function* () {
+        if (projectId === GENERAL_SCOPE) return Auth.FIRST_SPACE;
+
+        if (projectId.startsWith(`${GENERAL_SCOPE}-`))
+          return projectId.slice(GENERAL_SCOPE.length + 1);
+
+        const cached = projectSpaces.get(projectId);
+
+        if (cached !== undefined) return cached;
+
+        const found = yield* projects.getByName(projectId).space();
+
+        projectSpaces.set(projectId, found);
+
+        return found;
+      });
+
+    /** True when a project exists and its space lists it. */
+    const knownProject = (projectId: string) =>
+      Effect.gen(function* () {
+        if (projectId === "" || Spaces.isGeneralScope(projectId)) return false;
+
+        const found = yield* spaceOfProject(projectId);
+        const list = yield* owners.getByName(found).projects();
+
+        return list.some((item) => item.id === projectId);
+      });
 
     const seal = (plain: string) => Crypto.encrypt(dataKey(), plain);
 
@@ -358,11 +465,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (!listed) return denied(`the repository ${target.name} is not in this project`);
 
+        const stored = codeName(yield* spaceOfProject(props.projectId), target.name);
         const key = props.systemKey ?? null;
         const system = key !== null && request.headers.get(GITHUB_SYSTEM_HEADER) === key;
 
         const result = yield* Effect.gen(function* () {
-          const access = yield* codeAccess(target.name, target.write);
+          const access = yield* codeAccess(stored, target.write);
 
           if (access === null) return { refused: `no repository ${target.name}` };
 
@@ -963,7 +1071,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const repo = yield* MemoryRepo.open(
                 memoryRepos,
-                scope === "general" ? null : props.projectId,
+                scope === "general" ? Spaces.generalMemory(yield* Spaces.space) : props.projectId,
                 scope === "general"
                   ? owner().legacyMemory()
                   : projects.getByName(props.projectId).legacyMemory(),
@@ -975,7 +1083,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
           propose: (change) => owner().addPendingMemory(change),
           recall: (scope, query) =>
-            agentMemory.recall(scope === "general" ? null : props.projectId, query),
+            Effect.flatMap(Spaces.space, (name) =>
+              agentMemory.recall(
+                scope === "general" ? Spaces.generalMemory(name) : props.projectId,
+                query,
+              ),
+            ),
         };
 
         const text = yield* Effect.tryPromise(() => request.text()).pipe(
@@ -1081,7 +1194,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       Effect.gen(function* () {
         const [projectId = "", nonce = ""] = (url.searchParams.get("state") ?? "").split("~");
         const code = url.searchParams.get("code");
-        const known = (yield* owner().projects()).some((item) => item.id === projectId);
+        const known = yield* knownProject(projectId);
 
         if (!known || nonce === "" || code === null) {
           return signInPage(
@@ -1117,7 +1230,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           .split("/")
           .map((part) => decodeURIComponent(part));
 
-        const known = (yield* owner().projects()).some((item) => item.id === projectId);
+        const known = yield* knownProject(projectId);
 
         if (!known || subscriptionId === "") return HttpServerResponse.text("", { status: 410 });
 
@@ -1479,10 +1592,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** Projects read the general `.claude/` summary from the Owner DO when they build a turn. */
     // Suspended: the stub only exists at run time, not when Alchemy plans the deploy.
     const refreshGeneral = Effect.suspend(() =>
-      projects
-        .getByName(GENERAL_SCOPE)
-        .customization()
-        .pipe(Effect.flatMap((value) => owner().setGeneralCustomization(value))),
+      Spaces.space.pipe(
+        Effect.flatMap((name) => projects.getByName(Spaces.generalScope(name)).customization()),
+        Effect.flatMap((value) => owner().setGeneralCustomization(value)),
+      ),
     );
 
     /** The text of a `.claude/` skill, agent, command or settings file, for the Project DO. */
@@ -1506,7 +1619,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const path = yield* validPath(rawPath);
         const stub = projects.getByName(projectId);
 
-        if (projectId === GENERAL_SCOPE && !path.startsWith(`${CLAUDE_DIR}/`))
+        if (Spaces.isGeneralScope(projectId) && !path.startsWith(`${CLAUDE_DIR}/`))
           return yield* new Invalid({ message: "General storage holds only .claude files." });
 
         if (!(yield* stub.fits(path, size)))
@@ -1535,7 +1648,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           yield* configText(projectId, file),
         );
 
-        if (projectId === GENERAL_SCOPE) yield* refreshGeneral;
+        if (Spaces.isGeneralScope(projectId)) yield* refreshGeneral;
 
         return file;
       });
@@ -1548,7 +1661,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (gone.length > 0)
           yield* bucket.delete(gone.map((item) => fileKey(projectId, item))).pipe(Effect.orDie);
 
-        if (projectId === GENERAL_SCOPE) yield* refreshGeneral;
+        if (Spaces.isGeneralScope(projectId)) yield* refreshGeneral;
       });
 
     /**
@@ -1626,7 +1739,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (url.pathname.startsWith("/general/files"))
           return request.method === "GET"
             ? yield* filesHttp(
-                GENERAL_SCOPE,
+                Spaces.generalScope(yield* Spaces.space),
                 decodeURIComponent(url.pathname.slice("/general/files".length)),
                 false,
               )
@@ -1646,8 +1759,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** A project's storage, or the owner's general `.claude/` scope. */
     const storageOf = (projectId: ProjectId) =>
-      projectId === GENERAL_SCOPE
-        ? Effect.succeed(projects.getByName(GENERAL_SCOPE))
+      Spaces.isGeneralScope(projectId)
+        ? Effect.flatMap(Spaces.space, (name) =>
+            projectId === Spaces.generalScope(name)
+              ? Effect.succeed(projects.getByName(projectId))
+              : Effect.fail(notFound("project", projectId)),
+          )
         : projectOf(projectId);
 
     const projectOf = (projectId: ProjectId) =>
@@ -1662,10 +1779,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** One memory repository: general for null, else the project's. Older memory seeds it. */
     const repoOf = (projectId: string | null) =>
-      MemoryRepo.open(
-        memoryRepos,
-        projectId,
-        projectId === null ? owner().legacyMemory() : projects.getByName(projectId).legacyMemory(),
+      Effect.flatMap(Spaces.space, (name) =>
+        MemoryRepo.open(
+          memoryRepos,
+          projectId ?? Spaces.generalMemory(name),
+          projectId === null
+            ? owner().legacyMemory()
+            : projects.getByName(projectId).legacyMemory(),
+        ),
       ).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
 
     const memoryOf = Effect.fn(function* (projectId: ProjectId | null) {
@@ -1699,6 +1820,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const summary = yield* stub.summary();
 
         if (summary === null) return yield* notFound("thread", threadId);
+
+        // Only the space that owns the thread's project may reach it.
+        if ((yield* spaceOfProject(summary.projectId)) !== (yield* Spaces.space))
+          return yield* notFound("thread", threadId);
 
         return { stub, summary };
       });
@@ -1790,1142 +1915,1433 @@ export default class Api extends Cloudflare.Worker<Api>()(
         yield* owner().renameProject(renamed.id, renamed.name);
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title not written", cause)));
 
-    const handlers = ApiGroup.toLayer({
-      ListProjects: () =>
-        Effect.gen(function* () {
-          const list = yield* owner().projects();
+    /* ---------- who may call what ---------- */
 
-          return yield* Effect.forEach(list, (item) => projects.getByName(item.id).get(), {
-            concurrency: 8,
-          });
-        }),
+    const currentCaller: Effect.Effect<Auth.Caller> = Effect.gen(function* () {
+      const value = yield* Spaces.CurrentCaller;
 
-      CreateProject: (payload) =>
-        Effect.gen(function* () {
-          const id = payload.id ?? ProjectId.make(newId("prj"));
+      if (value === null) return yield* Effect.die("no caller for this request");
 
-          const project = yield* projects.getByName(id).init({
-            id,
-            name: payload.name,
-            instructions: payload.instructions,
-            repositories: payload.repositories,
-            kind: payload.kind ?? "project",
-          });
+      return value;
+    });
 
-          yield* owner().addProject({ id, name: project.name, createdAt: project.createdAt });
+    const onlyAdmin = new Invalid({ message: "Only an admin can do that." });
 
-          return project;
-        }).pipe(asApiError),
+    const requireAdmin = Effect.flatMap(currentCaller, (value) =>
+      value.role === "admin" ? Effect.succeed(value) : Effect.fail(onlyAdmin),
+    );
 
-      GetProject: (payload) =>
-        projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.get())),
+    /** Calls that change what the whole deployment shares. */
+    const ADMIN_ONLY = new Set<string>([
+      "StartGitHubApp",
+      "RefreshGitHub",
+      "ForgetGitHubApp",
+      "SaveLinearApp",
+      "StartLinearSignIn",
+      "SetLinearProject",
+      "MovedLinearApp",
+      "ForgetLinear",
+      "ListShadow",
+      "LabelShadow",
+      "ListMembers",
+      "InviteMember",
+      "NewInviteLink",
+      "SetMemberRole",
+      "RemoveMember",
+      "GetAuthSettings",
+      "SaveAuthProvider",
+      "RemoveAuthOrigin",
+    ]);
 
-      UpdateProject: (payload) =>
-        Effect.gen(function* () {
-          const stub = yield* projectOf(payload.projectId);
-          const patch: ProjectPatch = {};
+    /** Calls that check credential ownership themselves (a new sign-in has no id yet). */
+    const OWN_CREDENTIAL_CHECK = new Set<string>(["StartAuth", "WarmSignIn"]);
 
-          if (payload.name !== undefined) patch.name = payload.name;
+    const STREAMS = new Set<string>(
+      Array.from(ApiGroup.requests)
+        .filter(([, rpc]) => RpcSchema.isStreamSchema(rpc.successSchema))
+        .map(([tag]) => tag),
+    );
 
-          if (payload.instructions !== undefined) patch.instructions = payload.instructions;
+    /** A thread's project never changes, so each isolate keeps the answer. */
+    const threadProjects = new Map<string, string>();
 
-          if (payload.repositories !== undefined) patch.repositories = payload.repositories;
+    const projectOfThread = (threadId: string) =>
+      Effect.gen(function* () {
+        const cached = threadProjects.get(threadId);
 
-          if (payload.environmentId !== undefined) patch.environmentId = payload.environmentId;
+        if (cached !== undefined) return cached;
 
-          if (payload.model !== undefined) patch.model = payload.model;
+        const summary = yield* threads.getByName(threadId).summary();
 
-          const project = yield* stub.update(patch);
+        if (summary === null) return null;
 
-          if (payload.name !== undefined) yield* owner().renameProject(project.id, project.name);
+        threadProjects.set(threadId, summary.projectId);
 
-          return project;
-        }).pipe(asApiError),
+        return summary.projectId;
+      });
 
-      ListThreads: (payload) =>
-        projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.threads())),
+    /**
+     * Every call acts only in the caller's space: a project, thread or
+     * credential id from another space is "not found". "general" means the
+     * caller's own general scope (returned so the handler uses it).
+     */
+    const admit = (
+      tag: string,
+      ids: Guard.CallIds,
+    ): Effect.Effect<string | null, NotFound | Invalid, RuntimeContext> =>
+      Effect.gen(function* () {
+        const mine = yield* Spaces.space;
 
-      WatchThread: (payload) =>
-        Stream.unwrap(threadOf(payload.threadId).pipe(Effect.map(({ stub }) => stub.watch(0)))),
+        if (ADMIN_ONLY.has(tag)) yield* requireAdmin;
 
-      SendMessage: (payload) =>
-        Effect.gen(function* () {
-          const { summary } = yield* threadOf(payload.threadId);
-          const sent = payload.attachments ?? [];
+        const { projectId, threadId, credentialId } = ids;
 
-          if (payload.text.trim() === "" && sent.length === 0)
-            return yield* new Invalid({ message: "Message is empty." });
+        if (projectId !== null && projectId !== GENERAL_SCOPE) {
+          const ok = Spaces.isGeneralScope(projectId)
+            ? projectId === Spaces.generalScope(mine)
+            : (yield* spaceOfProject(projectId)) === mine;
 
-          if (sent.length > MAX_ATTACHMENTS)
-            return yield* new Invalid({ message: `Attach at most ${MAX_ATTACHMENTS} files.` });
+          if (!ok) return yield* notFound("project", projectId);
+        }
 
-          const project = projects.getByName(summary.projectId);
+        if (threadId !== null) {
+          const owning = yield* projectOfThread(threadId);
 
-          // Size and type come from storage, not from the client.
-          const attachments = yield* Effect.forEach(sent, (item) =>
+          if (owning === null || (yield* spaceOfProject(owning)) !== mine)
+            return yield* notFound("thread", threadId);
+        }
+
+        if (credentialId !== null && !OWN_CREDENTIAL_CHECK.has(tag)) {
+          const owned = yield* owner().credentialIds();
+
+          if (!owned.includes(credentialId)) return yield* notFound("credential", credentialId);
+        }
+
+        return projectId === GENERAL_SCOPE ? Spaces.generalScope(mine) : null;
+      });
+
+    /** The person a request came from, as Me. */
+    const meOf = Effect.gen(function* () {
+      const who = yield* currentCaller;
+      const member = yield* people().member(who.userId);
+
+      if (member === null) return yield* notFound("person", who.userId);
+
+      return { member, deviceId: who.deviceId };
+    });
+
+    /** An invite, mailed when email is on, the address is real and the request came from a known address. */
+    const inviteOf = (
+      member: Member,
+      code: string,
+      headers: Readonly<Record<string, string | undefined>>,
+    ) =>
+      Effect.gen(function* () {
+        const from = emailFrom();
+        const origin = (headers[WEB_ORIGIN_HEADER] ?? "").toLowerCase();
+        const known = (yield* people().settings("", null)).origins.includes(origin);
+
+        if (from === null || mailer === null || !known || Auth.isPlaceholderEmail(member.email))
+          return { member, code, emailed: false } satisfies Invite;
+
+        const link = `${origin}/#invite=${code}`;
+        const who = (yield* currentCaller).name;
+
+        const emailed = yield* mailer
+          .send({
+            from,
+            to: member.email,
+            subject: `${who} invited you to Farstep`,
+            text: `${who} invited you to Farstep. Open this link to join:\n\n${link}\n\nThe link works once, for 7 days.`,
+            html: `<p>${escapeHtml(who)} invited you to Farstep.</p><p><a href="${link}">Join</a></p><p>The link works once, for 7 days.</p>`,
+          })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("invite email not sent", cause).pipe(Effect.as(false)),
+            ),
+          );
+
+        return { member, code, emailed } satisfies Invite;
+      });
+
+    /** Sign-in settings, with the OAuth callback URLs for the address the admin opened. */
+    const authSettingsFor = (headers: Readonly<Record<string, string | undefined>>) => {
+      const origin = headers[WEB_ORIGIN_HEADER];
+
+      const base =
+        origin === undefined ? `${apiOrigin(headers)}${AUTH_PATH}` : `${origin}/api${AUTH_PATH}`;
+
+      return people().settings(base, emailFrom());
+    };
+
+    const handlers = ApiGroup.toLayer(
+      Guard.guard(
+        {
+          ListProjects: () =>
             Effect.gen(function* () {
-              const path = yield* validPath(item.path);
+              const list = yield* owner().projects();
 
-              if (!path.startsWith(`${ATTACHMENTS_FOLDER}/`))
-                return yield* new Invalid({ message: `${item.name} is not an attachment.` });
+              return yield* Effect.forEach(list, (item) => projects.getByName(item.id).get(), {
+                concurrency: 8,
+              });
+            }),
 
-              const file = yield* project.file(path);
+          CreateProject: (payload) =>
+            Effect.gen(function* () {
+              const id = payload.id ?? ProjectId.make(newId("prj"));
+              const mine = yield* Spaces.space;
+
+              const project = yield* projects.getByName(id).init({
+                id,
+                name: payload.name,
+                instructions: payload.instructions,
+                repositories: payload.repositories,
+                kind: payload.kind ?? "project",
+                space: mine,
+              });
+
+              // A repeated id returns the existing project: only its own space may add it again.
+              if ((yield* projects.getByName(id).space()) !== mine)
+                return yield* notFound("project", id);
+
+              yield* owner().addProject({ id, name: project.name, createdAt: project.createdAt });
+
+              return project;
+            }).pipe(asApiError),
+
+          GetProject: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.get())),
+
+          UpdateProject: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const patch: ProjectPatch = {};
+
+              if (payload.name !== undefined) patch.name = payload.name;
+
+              if (payload.instructions !== undefined) patch.instructions = payload.instructions;
+
+              if (payload.repositories !== undefined) patch.repositories = payload.repositories;
+
+              if (payload.environmentId !== undefined) patch.environmentId = payload.environmentId;
+
+              if (payload.model !== undefined) patch.model = payload.model;
+
+              const project = yield* stub.update(patch);
+
+              if (payload.name !== undefined)
+                yield* owner().renameProject(project.id, project.name);
+
+              return project;
+            }).pipe(asApiError),
+
+          ListThreads: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.threads())),
+
+          WatchThread: (payload) =>
+            Stream.unwrap(threadOf(payload.threadId).pipe(Effect.map(({ stub }) => stub.watch(0)))),
+
+          SendMessage: (payload) =>
+            Effect.gen(function* () {
+              const { summary } = yield* threadOf(payload.threadId);
+              const sent = payload.attachments ?? [];
+
+              if (payload.text.trim() === "" && sent.length === 0)
+                return yield* new Invalid({ message: "Message is empty." });
+
+              if (sent.length > MAX_ATTACHMENTS)
+                return yield* new Invalid({ message: `Attach at most ${MAX_ATTACHMENTS} files.` });
+
+              const project = projects.getByName(summary.projectId);
+
+              // Size and type come from storage, not from the client.
+              const attachments = yield* Effect.forEach(sent, (item) =>
+                Effect.gen(function* () {
+                  const path = yield* validPath(item.path);
+
+                  if (!path.startsWith(`${ATTACHMENTS_FOLDER}/`))
+                    return yield* new Invalid({ message: `${item.name} is not an attachment.` });
+
+                  const file = yield* project.file(path);
+
+                  if (file === null) return yield* notFound("file", path);
+
+                  if (file.size > MAX_ATTACHMENT_BYTES)
+                    return yield* new Invalid({ message: `${item.name} is too large.` });
+
+                  return {
+                    path,
+                    name: safeFileName(item.name),
+                    contentType: file.contentType,
+                    size: file.size,
+                  };
+                }),
+              );
+
+              yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
+
+              // The reply does not wait for the title.
+              if (summary.kind === "orchestrator")
+                yield* exec.waitUntil(writeChatTitle(summary.projectId, payload.text));
+            }).pipe(asApiError),
+
+          StopThread: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.stop())),
+
+          ResolveThread: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),
+            ),
+
+          RenameThread: (payload) =>
+            Effect.gen(function* () {
+              const title = payload.title.trim();
+
+              if (title === "" || title.length > THREAD_TITLE_LIMIT)
+                return yield* new Invalid({
+                  message: `A title needs 1 to ${THREAD_TITLE_LIMIT} characters.`,
+                });
+
+              const { stub } = yield* threadOf(payload.threadId);
+
+              yield* stub.relabel({ title });
+            }),
+
+          StarThread: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.relabel({ starred: payload.starred })),
+            ),
+
+          DeleteThread: (payload) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+
+              if (summary.kind !== "worker")
+                return yield* new Invalid({ message: "A project chat cannot be deleted." });
+
+              yield* stub.erase();
+              yield* owner().removeShare(summary.id);
+              yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
+            }),
+
+          LandThread: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.land()),
+              Effect.flatMap((ok) =>
+                ok
+                  ? Effect.void
+                  : Effect.fail(new Invalid({ message: "This thread has nothing to merge." })),
+              ),
+            ),
+
+          CreateCodeRepo: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const name = payload.name.trim().toLowerCase();
+              const importUrl = payload.importUrl?.trim() ?? "";
+
+              if (!isCodeRepoName(name))
+                return yield* new Invalid({
+                  message: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
+                });
+
+              if (importUrl !== "" && !/^https:\/\/[^\s@]+$/.test(importUrl))
+                return yield* new Invalid({ message: "Import needs a public https git URL." });
+
+              const info = yield* CodeRepo.create(
+                codeRepos,
+                codeName(yield* Spaces.space, name),
+                importUrl === "" ? null : importUrl,
+              ).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
+
+              const project = yield* stub.get();
+
+              return yield* stub.update({
+                repositories: [
+                  ...project.repositories.filter(
+                    (repo) => !(repositoryHost(repo) === "farstep" && repo.slug === name),
+                  ),
+                  { slug: name, defaultBranch: info.defaultBranch, host: "farstep" },
+                ],
+              });
+            }).pipe(asApiError),
+
+          GetCodeRepoAccess: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* (yield* projectOf(payload.projectId)).get();
+
+              const listed = project.repositories.some(
+                (repo) => repositoryHost(repo) === "farstep" && repo.slug === payload.name,
+              );
+
+              const repo = listed
+                ? yield* CodeRepo.find(codeRepos, codeName(yield* Spaces.space, payload.name)).pipe(
+                    Effect.mapError((error) => new Invalid({ message: error.message })),
+                  )
+                : null;
+
+              if (repo === null) return yield* notFound("repository", payload.name);
+
+              const scope = payload.write ? ("write" as const) : ("read" as const);
+
+              const [info, token] = yield* Effect.all([
+                repo.info(),
+                repo.createToken(scope, CodeRepo.OWNER_TOKEN_SECONDS),
+              ]).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
+
+              return {
+                remote: info.remote,
+                token: token.plaintext,
+                expiresAt: Date.parse(token.expiresAt),
+                scope,
+              };
+            }).pipe(asApiError),
+
+          GetChangeDiff: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.changeDiff())),
+
+          ProbeContainer: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) =>
+                project.probe(payload.canary, payload.listedHost, payload.unlistedHost),
+              ),
+              Effect.catchTags({
+                AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
+                ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
+              }),
+            ),
+
+          GetBrowser: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserState())),
+
+          StartBrowser: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserStart())),
+
+          GetBrowserFrame: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.browserFrame(payload.after)),
+            ),
+
+          SetBrowserController: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.browserControl(payload.controller)),
+            ),
+
+          SendBrowserInput: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.browserInput(payload.input)),
+              Effect.asVoid,
+            ),
+
+          ListPullRequestChecks: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.checks())),
+
+          GetThreadDiff: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.diff())),
+
+          SendReview: (payload) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+
+              const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
+
+              if (comments.length === 0 && payload.note.trim() === "")
+                return yield* new Invalid({ message: "The review is empty." });
+
+              if (comments.some((comment) => comment.text.length > MAX_REVIEW_TEXT))
+                return yield* new Invalid({ message: "A comment is too long." });
+
+              // The branch and commit the owner looked at, when the code host still has them.
+              const { diff } = yield* stub.diff();
+
+              yield* projects
+                .getByName(summary.projectId)
+                .send(
+                  payload.threadId,
+                  reviewMessage(comments, payload.note, diff),
+                  payload.requestId,
+                  [],
+                );
+            }).pipe(asApiError),
+
+          SetAutoFix: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.setAutoFix(payload.on)),
+            ),
+
+          ResumeThread: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.resume())),
+
+          KillContainer: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.killContainer())),
+
+          ShareThread: (payload) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+              const project = yield* projects.getByName(summary.projectId).get();
+              const existing = yield* owner().shareOf(summary.id);
+
+              return yield* owner().saveShare({
+                token: existing?.token ?? Hex.encode(crypto.getRandomValues(new Uint8Array(18))),
+                projectId: summary.projectId,
+                threadId: summary.id,
+                title: summary.kind === "worker" ? summary.title : project.name,
+                upTo: yield* stub.lastEntryId(),
+                sharedAt: Date.now(),
+              });
+            }),
+
+          GetThreadShare: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ summary }) => owner().shareOf(summary.id)),
+            ),
+
+          UnshareThread: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ summary }) => owner().removeShare(summary.id)),
+            ),
+
+          ForkThread: (payload) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+              const upTo = payload.upTo === null ? null : Number(payload.upTo);
+
+              if (upTo !== null && !(Number.isSafeInteger(upTo) && upTo > 0))
+                return yield* new Invalid({ message: "Pick a message to fork from." });
+
+              const source = projects.getByName(summary.projectId);
+
+              if (summary.kind === "worker") {
+                const fork = yield* source.fork(summary.id, upTo);
+
+                if (fork === null) return yield* notFound("thread", summary.id);
+
+                return { projectId: fork.projectId, threadId: fork.id };
+              }
+
+              const project = yield* source.get();
+
+              if (project.kind !== "conversation")
+                return yield* new Invalid({
+                  message: "The project chat can't be forked. Fork one of its threads.",
+                });
+
+              const entries = yield* stub.entriesUpTo(upTo);
+              const id = ProjectId.make(newId("prj"));
+              const target = projects.getByName(id);
+
+              const created = yield* target.init({
+                id,
+                name: `${project.name} (fork)`,
+                instructions: project.instructions,
+                repositories: project.repositories,
+                kind: "conversation",
+                space: yield* Spaces.space,
+              });
+
+              if (project.model !== null) yield* target.update({ model: project.model });
+
+              yield* threads.getByName(created.orchestratorId).importFork(entries, null);
+              yield* owner().addProject({ id, name: created.name, createdAt: created.createdAt });
+
+              return { projectId: id, threadId: created.orchestratorId };
+            }),
+
+          RewindThread: (payload) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+
+              if (summary.kind === "orchestrator") {
+                const project = yield* projects.getByName(summary.projectId).get();
+
+                if (project.kind !== "conversation")
+                  return yield* new Invalid({
+                    message: "The project chat can't be rewound. Rewind one of its threads.",
+                  });
+              }
+
+              const text = yield* stub.rewind(payload.entryId);
+
+              if (text === null)
+                return yield* new Invalid({
+                  message: "You can rewind only to one of your messages.",
+                });
+
+              return { text };
+            }),
+
+          SetThreadModel: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.setModel(payload.model)),
+              Effect.asVoid,
+            ),
+
+          GetControls: (payload) => controlsView(payload.projectId, payload.threadId),
+
+          SetControls: (payload) =>
+            Effect.gen(function* () {
+              if (payload.scope === "general") yield* owner().setControls(payload.patch);
+              else if (payload.projectId === null)
+                return yield* new Invalid({ message: "Project and chat controls need a project." });
+              else if (payload.scope === "project") {
+                const stub = yield* projectOf(payload.projectId);
+
+                yield* stub.setControls(payload.patch);
+              } else {
+                if (payload.threadId === null)
+                  return yield* new Invalid({ message: "Chat controls need a thread." });
+
+                const { stub, summary } = yield* threadOf(payload.threadId);
+
+                if (summary.projectId !== payload.projectId)
+                  return yield* notFound("thread", payload.threadId);
+
+                yield* stub.setControls(payload.patch);
+              }
+
+              return yield* controlsView(payload.projectId, payload.threadId);
+            }),
+
+          AnswerApproval: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) =>
+                stub.answerApproval(payload.approvalId, payload.decision),
+              ),
+            ),
+
+          ListMemory: (payload) =>
+            memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.files)),
+
+          WriteMemory: (payload) =>
+            ownerWrite(
+              payload.projectId,
+              payload.file.path,
+              payload.file.content,
+              "write",
+              MemoryRepo.OWNER,
+            ),
+
+          ListArtifacts: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((project) => project.artifacts())),
+
+          GetArtifact: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+              const view = yield* project.artifact(payload.artifactId, payload.version);
+
+              if (view === null) return yield* notFound("artifact", payload.artifactId);
+
+              return view;
+            }),
+
+          DeleteArtifact: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) => project.deleteArtifact(payload.artifactId)),
+            ),
+
+          DeleteMemory: (payload) =>
+            ownerWrite(payload.projectId, payload.path, null, "delete", MemoryRepo.OWNER),
+
+          MemoryHistory: (payload) =>
+            memoryOf(payload.projectId).pipe(
+              Effect.flatMap((repo) => repo.history(payload.path, 50)),
+            ),
+
+          ReadMemoryVersion: (payload) =>
+            memoryOf(payload.projectId).pipe(
+              Effect.flatMap((repo) => repo.readAt(payload.commit, payload.path)),
+            ),
+
+          ListPendingMemory: () => owner().pendingMemory(),
+
+          GetPreferences: () => owner().preferences(),
+
+          ListPlanUsage: ({ refresh }) =>
+            Effect.gen(function* () {
+              const ids = yield* owner().credentialIds();
+
+              const usage = yield* Effect.forEach(
+                ids,
+                (id) => credentials.getByName(id).planUsage(refresh),
+                { concurrency: 8 },
+              );
+
+              return usage.flatMap((item) => (item === null ? [] : [item]));
+            }),
+
+          GetModelSettings: () => owner().modelSettings(),
+
+          ListProviderModels: ({ provider, refresh }) =>
+            Effect.gen(function* () {
+              const kept = refresh === true ? null : yield* owner().providerModels(provider);
+
+              if (kept !== null) return kept;
+
+              const ids = yield* owner().credentialIds();
+
+              const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
+                concurrency: 8,
+              });
+
+              // A working credential first; a failed one may still read a list.
+              const credential = infos
+                .flatMap((info) => (info !== null && info.provider === provider ? [info] : []))
+                .toSorted(
+                  (a, b) => Number(a.status === "failed") - Number(b.status === "failed"),
+                )[0];
+
+              const agy =
+                provider === "antigravity-subscription" && credential !== undefined
+                  ? credentials.getByName(credential.id).agyModels()
+                  : null;
+
+              const grant =
+                agy !== null || credential === undefined
+                  ? null
+                  : yield* credentials
+                      .getByName(credential.id)
+                      .access()
+                      .pipe(Effect.orElseSucceed(() => null));
+
+              const read = yield* (agy ?? ProviderModels.fetchLive(provider, grant)).pipe(
+                Effect.map((models) => ({
+                  models: models.toSorted((a, b) => a.id.localeCompare(b.id)),
+                  source: "provider" as const,
+                  note: null,
+                  checkedAt: Date.now(),
+                })),
+                Effect.catch((error) =>
+                  Effect.logWarning("provider model list failed", provider, error.message).pipe(
+                    Effect.as({
+                      models: ProviderModels.catalog(provider),
+                      source: "catalog" as const,
+                      note: error.message,
+                      checkedAt: Date.now(),
+                    }),
+                  ),
+                ),
+              );
+
+              yield* owner().saveProviderModels(provider, read);
+
+              return read;
+            }),
+
+          SaveModelSettings: ({ settings }) => {
+            const entries = [...settings.added, ...settings.hidden];
+
+            if (entries.length > MODEL_SETTINGS_LIMIT)
+              return Effect.fail(
+                new Invalid({
+                  message: `Keep the model list under ${MODEL_SETTINGS_LIMIT} models.`,
+                }),
+              );
+
+            if (entries.some((entry) => entry.model.trim() === "" || entry.model.length > 200))
+              return Effect.fail(new Invalid({ message: "Model ids are 1 to 200 characters." }));
+
+            return owner().saveModelSettings(settings);
+          },
+
+          ListUsage: () =>
+            Effect.gen(function* () {
+              const list = yield* owner().projects();
+
+              const since = new Date(Date.now() - USAGE_DAYS * 86_400_000)
+                .toISOString()
+                .slice(0, 10);
+
+              const rows = yield* Effect.forEach(
+                list,
+                (item) => projects.getByName(item.id).usage(since),
+                { concurrency: 8 },
+              );
+
+              return rows.flat();
+            }),
+
+          ListRuns: (payload) =>
+            Effect.gen(function* () {
+              const limit = Math.max(1, Math.min(payload.limit ?? RUNS_PAGE, RUNS_LIMIT));
+
+              const query = {
+                threadId: payload.threadId ?? null,
+                before: payload.before ?? null,
+                limit,
+              };
+
+              if (payload.projectId !== undefined)
+                return yield* (yield* projectOf(payload.projectId)).runs(query);
+
+              const list = yield* owner().projects();
+
+              const rows = yield* Effect.forEach(
+                list,
+                (item) => projects.getByName(item.id).runs(query),
+                { concurrency: 8 },
+              );
+
+              return rows
+                .flat()
+                .toSorted((a, b) => b.endedAt - a.endedAt)
+                .slice(0, limit);
+            }),
+
+          ListThreadSpend: () =>
+            Effect.gen(function* () {
+              const list = yield* owner().projects();
+
+              const rows = yield* Effect.forEach(
+                list,
+                (item) => projects.getByName(item.id).threads(),
+                {
+                  concurrency: 8,
+                },
+              );
+
+              return rows
+                .flat()
+                .filter((thread) => thread.spend !== undefined)
+                .toSorted((a, b) => (b.spend?.costUsd ?? 0) - (a.spend?.costUsd ?? 0))
+                .slice(0, SPEND_THREADS);
+            }),
+
+          SavePreferences: (payload) =>
+            payload.preferences.instructions.length > PREFERENCES_LIMIT
+              ? Effect.fail(
+                  new Invalid({
+                    message: `Keep preferences under ${PREFERENCES_LIMIT} characters.`,
+                  }),
+                )
+              : owner().savePreferences(payload.preferences),
+
+          ResolvePendingMemory: (payload) =>
+            Effect.gen(function* () {
+              const change = yield* owner().takePendingMemory(payload.id);
+
+              if (change === null) return yield* notFound("pending memory change", payload.id);
+
+              if (!payload.approve) return;
+
+              yield* ownerWrite(
+                null,
+                change.path,
+                change.content,
+                change.message.split(" ")[0] ?? "write",
+                MemoryRepo.threadAuthor(
+                  `${change.threadTitle} (approved by owner)`,
+                  change.threadId,
+                ),
+              );
+            }),
+
+          ListScheduledTasks: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.scheduledTasks())),
+
+          SaveScheduledTask: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const title = payload.title.trim();
+              const prompt = payload.prompt.trim();
+              const cron = payload.cron.trim().replace(/\s+/g, " ");
+              const timeZone = payload.timeZone.trim() || "UTC";
+
+              const problem =
+                title === "" || prompt === ""
+                  ? "Give the task a title and a prompt."
+                  : scheduleProblem(cron, timeZone, Date.now());
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              const task = yield* stub.saveScheduledTask(payload.taskId, {
+                title,
+                prompt,
+                cron,
+                timeZone,
+              });
+
+              return yield* taskOrNotFound(task, payload.taskId ?? "");
+            }),
+
+          PauseScheduledTask: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.pauseScheduledTask(payload.taskId, payload.paused)),
+              Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
+            ),
+
+          DeleteScheduledTask: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.deleteScheduledTask(payload.taskId)),
+            ),
+
+          RunScheduledTask: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.runScheduledTask(payload.taskId)),
+              Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
+            ),
+
+          ListFiles: (payload) =>
+            storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.storage())),
+
+          ListCustomizations: (payload) =>
+            storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.customization())),
+
+          WriteTextFile: (payload) =>
+            Effect.gen(function* () {
+              yield* storageOf(payload.projectId);
+
+              const size = new TextEncoder().encode(payload.content).byteLength;
+              const type = isTextFile(payload.path, "") ? "text/plain" : "application/octet-stream";
+
+              yield* storeFile(
+                payload.projectId,
+                payload.path,
+                payload.content,
+                size,
+                payload.path.endsWith(".md") ? "text/markdown" : type,
+              );
+            }),
+
+          PinFile: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const path = yield* validPath(payload.path);
+              const file = yield* stub.file(path);
 
               if (file === null) return yield* notFound("file", path);
 
-              if (file.size > MAX_ATTACHMENT_BYTES)
-                return yield* new Invalid({ message: `${item.name} is too large.` });
+              const text = payload.pinned ? yield* promptText(payload.projectId, file) : null;
 
-              return {
-                path,
-                name: safeFileName(item.name),
-                contentType: file.contentType,
-                size: file.size,
-              };
+              yield* stub.pinFile(path, payload.pinned, text);
             }),
-          );
 
-          yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
-
-          // The reply does not wait for the title.
-          if (summary.kind === "orchestrator")
-            yield* exec.waitUntil(writeChatTitle(summary.projectId, payload.text));
-        }).pipe(asApiError),
-
-      StopThread: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.stop())),
-
-      ResolveThread: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),
-        ),
-
-      RenameThread: (payload) =>
-        Effect.gen(function* () {
-          const title = payload.title.trim();
-
-          if (title === "" || title.length > THREAD_TITLE_LIMIT)
-            return yield* new Invalid({
-              message: `A title needs 1 to ${THREAD_TITLE_LIMIT} characters.`,
-            });
-
-          const { stub } = yield* threadOf(payload.threadId);
-
-          yield* stub.relabel({ title });
-        }),
-
-      StarThread: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.relabel({ starred: payload.starred })),
-        ),
-
-      DeleteThread: (payload) =>
-        Effect.gen(function* () {
-          const { stub, summary } = yield* threadOf(payload.threadId);
-
-          if (summary.kind !== "worker")
-            return yield* new Invalid({ message: "A project chat cannot be deleted." });
-
-          yield* stub.erase();
-          yield* owner().removeShare(summary.id);
-          yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
-        }),
-
-      LandThread: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.land()),
-          Effect.flatMap((ok) =>
-            ok
-              ? Effect.void
-              : Effect.fail(new Invalid({ message: "This thread has nothing to merge." })),
-          ),
-        ),
-
-      CreateCodeRepo: (payload) =>
-        Effect.gen(function* () {
-          const stub = yield* projectOf(payload.projectId);
-          const name = payload.name.trim().toLowerCase();
-          const importUrl = payload.importUrl?.trim() ?? "";
-
-          if (!isCodeRepoName(name))
-            return yield* new Invalid({
-              message: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
-            });
-
-          if (importUrl !== "" && !/^https:\/\/[^\s@]+$/.test(importUrl))
-            return yield* new Invalid({ message: "Import needs a public https git URL." });
-
-          const info = yield* CodeRepo.create(
-            codeRepos,
-            name,
-            importUrl === "" ? null : importUrl,
-          ).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
-
-          const project = yield* stub.get();
-
-          return yield* stub.update({
-            repositories: [
-              ...project.repositories.filter(
-                (repo) => !(repositoryHost(repo) === "farstep" && repo.slug === name),
-              ),
-              { slug: name, defaultBranch: info.defaultBranch, host: "farstep" },
-            ],
-          });
-        }).pipe(asApiError),
-
-      GetCodeRepoAccess: (payload) =>
-        Effect.gen(function* () {
-          const project = yield* (yield* projectOf(payload.projectId)).get();
-
-          const listed = project.repositories.some(
-            (repo) => repositoryHost(repo) === "farstep" && repo.slug === payload.name,
-          );
-
-          const repo = listed
-            ? yield* CodeRepo.find(codeRepos, payload.name).pipe(
-                Effect.mapError((error) => new Invalid({ message: error.message })),
-              )
-            : null;
-
-          if (repo === null) return yield* notFound("repository", payload.name);
-
-          const scope = payload.write ? ("write" as const) : ("read" as const);
-
-          const [info, token] = yield* Effect.all([
-            repo.info(),
-            repo.createToken(scope, CodeRepo.OWNER_TOKEN_SECONDS),
-          ]).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
-
-          return {
-            remote: info.remote,
-            token: token.plaintext,
-            expiresAt: Date.parse(token.expiresAt),
-            scope,
-          };
-        }).pipe(asApiError),
-
-      GetChangeDiff: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.changeDiff())),
-
-      ProbeContainer: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((project) =>
-            project.probe(payload.canary, payload.listedHost, payload.unlistedHost),
-          ),
-          Effect.catchTags({
-            AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
-            ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
-          }),
-        ),
-
-      GetBrowser: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserState())),
-
-      StartBrowser: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.browserStart())),
-
-      GetBrowserFrame: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.browserFrame(payload.after)),
-        ),
-
-      SetBrowserController: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.browserControl(payload.controller)),
-        ),
-
-      SendBrowserInput: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.browserInput(payload.input)),
-          Effect.asVoid,
-        ),
-
-      ListPullRequestChecks: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.checks())),
-
-      GetThreadDiff: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.diff())),
-
-      SendReview: (payload) =>
-        Effect.gen(function* () {
-          const { stub, summary } = yield* threadOf(payload.threadId);
-
-          const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
-
-          if (comments.length === 0 && payload.note.trim() === "")
-            return yield* new Invalid({ message: "The review is empty." });
-
-          if (comments.some((comment) => comment.text.length > MAX_REVIEW_TEXT))
-            return yield* new Invalid({ message: "A comment is too long." });
-
-          // The branch and commit the owner looked at, when the code host still has them.
-          const { diff } = yield* stub.diff();
-
-          yield* projects
-            .getByName(summary.projectId)
-            .send(
-              payload.threadId,
-              reviewMessage(comments, payload.note, diff),
-              payload.requestId,
-              [],
-            );
-        }).pipe(asApiError),
-
-      SetAutoFix: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.setAutoFix(payload.on))),
-
-      ResumeThread: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.resume())),
-
-      KillContainer: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.killContainer())),
-
-      ShareThread: (payload) =>
-        Effect.gen(function* () {
-          const { stub, summary } = yield* threadOf(payload.threadId);
-          const project = yield* projects.getByName(summary.projectId).get();
-          const existing = yield* owner().shareOf(summary.id);
-
-          return yield* owner().saveShare({
-            token: existing?.token ?? Hex.encode(crypto.getRandomValues(new Uint8Array(18))),
-            projectId: summary.projectId,
-            threadId: summary.id,
-            title: summary.kind === "worker" ? summary.title : project.name,
-            upTo: yield* stub.lastEntryId(),
-            sharedAt: Date.now(),
-          });
-        }),
-
-      GetThreadShare: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ summary }) => owner().shareOf(summary.id)),
-        ),
-
-      UnshareThread: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ summary }) => owner().removeShare(summary.id)),
-        ),
-
-      ForkThread: (payload) =>
-        Effect.gen(function* () {
-          const { stub, summary } = yield* threadOf(payload.threadId);
-          const upTo = payload.upTo === null ? null : Number(payload.upTo);
-
-          if (upTo !== null && !(Number.isSafeInteger(upTo) && upTo > 0))
-            return yield* new Invalid({ message: "Pick a message to fork from." });
-
-          const source = projects.getByName(summary.projectId);
-
-          if (summary.kind === "worker") {
-            const fork = yield* source.fork(summary.id, upTo);
-
-            if (fork === null) return yield* notFound("thread", summary.id);
-
-            return { projectId: fork.projectId, threadId: fork.id };
-          }
-
-          const project = yield* source.get();
-
-          if (project.kind !== "conversation")
-            return yield* new Invalid({
-              message: "The project chat can't be forked. Fork one of its threads.",
-            });
-
-          const entries = yield* stub.entriesUpTo(upTo);
-          const id = ProjectId.make(newId("prj"));
-          const target = projects.getByName(id);
-
-          const created = yield* target.init({
-            id,
-            name: `${project.name} (fork)`,
-            instructions: project.instructions,
-            repositories: project.repositories,
-            kind: "conversation",
-          });
-
-          if (project.model !== null) yield* target.update({ model: project.model });
-
-          yield* threads.getByName(created.orchestratorId).importFork(entries, null);
-          yield* owner().addProject({ id, name: created.name, createdAt: created.createdAt });
-
-          return { projectId: id, threadId: created.orchestratorId };
-        }),
-
-      RewindThread: (payload) =>
-        Effect.gen(function* () {
-          const { stub, summary } = yield* threadOf(payload.threadId);
-
-          if (summary.kind === "orchestrator") {
-            const project = yield* projects.getByName(summary.projectId).get();
-
-            if (project.kind !== "conversation")
-              return yield* new Invalid({
-                message: "The project chat can't be rewound. Rewind one of its threads.",
-              });
-          }
-
-          const text = yield* stub.rewind(payload.entryId);
-
-          if (text === null)
-            return yield* new Invalid({ message: "You can rewind only to one of your messages." });
-
-          return { text };
-        }),
-
-      SetThreadModel: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.setModel(payload.model)),
-          Effect.asVoid,
-        ),
-
-      GetControls: (payload) => controlsView(payload.projectId, payload.threadId),
-
-      SetControls: (payload) =>
-        Effect.gen(function* () {
-          if (payload.scope === "general") yield* owner().setControls(payload.patch);
-          else if (payload.projectId === null)
-            return yield* new Invalid({ message: "Project and chat controls need a project." });
-          else if (payload.scope === "project") {
-            const stub = yield* projectOf(payload.projectId);
-
-            yield* stub.setControls(payload.patch);
-          } else {
-            if (payload.threadId === null)
-              return yield* new Invalid({ message: "Chat controls need a thread." });
-
-            const { stub, summary } = yield* threadOf(payload.threadId);
-
-            if (summary.projectId !== payload.projectId)
-              return yield* notFound("thread", payload.threadId);
-
-            yield* stub.setControls(payload.patch);
-          }
-
-          return yield* controlsView(payload.projectId, payload.threadId);
-        }),
-
-      AnswerApproval: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.answerApproval(payload.approvalId, payload.decision)),
-        ),
-
-      ListMemory: (payload) =>
-        memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.files)),
-
-      WriteMemory: (payload) =>
-        ownerWrite(
-          payload.projectId,
-          payload.file.path,
-          payload.file.content,
-          "write",
-          MemoryRepo.OWNER,
-        ),
-
-      ListArtifacts: (payload) =>
-        projectOf(payload.projectId).pipe(Effect.flatMap((project) => project.artifacts())),
-
-      GetArtifact: (payload) =>
-        Effect.gen(function* () {
-          const project = yield* projectOf(payload.projectId);
-          const view = yield* project.artifact(payload.artifactId, payload.version);
-
-          if (view === null) return yield* notFound("artifact", payload.artifactId);
-
-          return view;
-        }),
-
-      DeleteArtifact: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((project) => project.deleteArtifact(payload.artifactId)),
-        ),
-
-      DeleteMemory: (payload) =>
-        ownerWrite(payload.projectId, payload.path, null, "delete", MemoryRepo.OWNER),
-
-      MemoryHistory: (payload) =>
-        memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.history(payload.path, 50))),
-
-      ReadMemoryVersion: (payload) =>
-        memoryOf(payload.projectId).pipe(
-          Effect.flatMap((repo) => repo.readAt(payload.commit, payload.path)),
-        ),
-
-      ListPendingMemory: () => owner().pendingMemory(),
-
-      GetPreferences: () => owner().preferences(),
-
-      ListPlanUsage: ({ refresh }) =>
-        Effect.gen(function* () {
-          const ids = yield* owner().credentialIds();
-
-          const usage = yield* Effect.forEach(
-            ids,
-            (id) => credentials.getByName(id).planUsage(refresh),
-            { concurrency: 8 },
-          );
-
-          return usage.flatMap((item) => (item === null ? [] : [item]));
-        }),
-
-      GetModelSettings: () => owner().modelSettings(),
-
-      ListProviderModels: ({ provider, refresh }) =>
-        Effect.gen(function* () {
-          const kept = refresh === true ? null : yield* owner().providerModels(provider);
-
-          if (kept !== null) return kept;
-
-          const ids = yield* owner().credentialIds();
-
-          const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
-            concurrency: 8,
-          });
-
-          // A working credential first; a failed one may still read a list.
-          const credential = infos
-            .flatMap((info) => (info !== null && info.provider === provider ? [info] : []))
-            .toSorted((a, b) => Number(a.status === "failed") - Number(b.status === "failed"))[0];
-
-          const agy =
-            provider === "antigravity-subscription" && credential !== undefined
-              ? credentials.getByName(credential.id).agyModels()
-              : null;
-
-          const grant =
-            agy !== null || credential === undefined
-              ? null
-              : yield* credentials
-                  .getByName(credential.id)
-                  .access()
-                  .pipe(Effect.orElseSucceed(() => null));
-
-          const read = yield* (agy ?? ProviderModels.fetchLive(provider, grant)).pipe(
-            Effect.map((models) => ({
-              models: models.toSorted((a, b) => a.id.localeCompare(b.id)),
-              source: "provider" as const,
-              note: null,
-              checkedAt: Date.now(),
-            })),
-            Effect.catch((error) =>
-              Effect.logWarning("provider model list failed", provider, error.message).pipe(
-                Effect.as({
-                  models: ProviderModels.catalog(provider),
-                  source: "catalog" as const,
-                  note: error.message,
-                  checkedAt: Date.now(),
-                }),
-              ),
+          DeleteFile: (payload) =>
+            storageOf(payload.projectId).pipe(
+              Effect.andThen(deleteFiles(payload.projectId, payload.path)),
             ),
-          );
 
-          yield* owner().saveProviderModels(provider, read);
+          ListCredentials: () =>
+            Effect.gen(function* () {
+              const ids = yield* owner().credentialIds();
 
-          return read;
-        }),
+              const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
+                concurrency: 8,
+              });
 
-      SaveModelSettings: ({ settings }) => {
-        const entries = [...settings.added, ...settings.hidden];
+              return infos.flatMap((info) => (info === null ? [] : [info]));
+            }),
 
-        if (entries.length > MODEL_SETTINGS_LIMIT)
-          return Effect.fail(
-            new Invalid({ message: `Keep the model list under ${MODEL_SETTINGS_LIMIT} models.` }),
-          );
+          StartAuth: (payload) =>
+            Stream.unwrap(
+              Effect.gen(function* () {
+                const owned = yield* owner().credentialIds();
+                const renew = payload.credentialId;
+                const warm = yield* owner().warmId(payload.provider);
+                const known = renew !== undefined && owned.includes(renew);
 
-        if (entries.some((entry) => entry.model.trim() === "" || entry.model.length > 200))
-          return Effect.fail(new Invalid({ message: "Model ids are 1 to 200 characters." }));
+                // The id WarmSignIn kept for a new sign-in has its workspace running already.
+                const id = known
+                  ? renew
+                  : renew !== undefined && renew === warm
+                    ? renew
+                    : CredentialId.make(newId("crd"));
 
-        return owner().saveModelSettings(settings);
-      },
+                const stub = credentials.getByName(id);
 
-      ListUsage: () =>
-        Effect.gen(function* () {
-          const list = yield* owner().projects();
-          const since = new Date(Date.now() - USAGE_DAYS * 86_400_000).toISOString().slice(0, 10);
+                yield* stub.setup(id, payload.provider, payload.label);
 
-          const rows = yield* Effect.forEach(
-            list,
-            (item) => projects.getByName(item.id).usage(since),
-            { concurrency: 8 },
-          );
+                if (!known) {
+                  yield* owner().addCredential(id);
 
-          return rows.flat();
-        }),
+                  if (id === warm) yield* owner().clearWarmId(payload.provider);
+                }
 
-      ListRuns: (payload) =>
-        Effect.gen(function* () {
-          const limit = Math.max(1, Math.min(payload.limit ?? RUNS_PAGE, RUNS_LIMIT));
+                yield* Effect.logInfo(`sign-in ${id}: started`);
 
-          const query = {
-            threadId: payload.threadId ?? null,
-            before: payload.before ?? null,
-            limit,
-          };
-
-          if (payload.projectId !== undefined)
-            return yield* (yield* projectOf(payload.projectId)).runs(query);
-
-          const list = yield* owner().projects();
-
-          const rows = yield* Effect.forEach(
-            list,
-            (item) => projects.getByName(item.id).runs(query),
-            { concurrency: 8 },
-          );
-
-          return rows
-            .flat()
-            .toSorted((a, b) => b.endedAt - a.endedAt)
-            .slice(0, limit);
-        }),
-
-      ListThreadSpend: () =>
-        Effect.gen(function* () {
-          const list = yield* owner().projects();
-
-          const rows = yield* Effect.forEach(
-            list,
-            (item) => projects.getByName(item.id).threads(),
-            {
-              concurrency: 8,
-            },
-          );
-
-          return rows
-            .flat()
-            .filter((thread) => thread.spend !== undefined)
-            .toSorted((a, b) => (b.spend?.costUsd ?? 0) - (a.spend?.costUsd ?? 0))
-            .slice(0, SPEND_THREADS);
-        }),
-
-      SavePreferences: (payload) =>
-        payload.preferences.instructions.length > PREFERENCES_LIMIT
-          ? Effect.fail(
-              new Invalid({ message: `Keep preferences under ${PREFERENCES_LIMIT} characters.` }),
-            )
-          : owner().savePreferences(payload.preferences),
-
-      ResolvePendingMemory: (payload) =>
-        Effect.gen(function* () {
-          const change = yield* owner().takePendingMemory(payload.id);
-
-          if (change === null) return yield* notFound("pending memory change", payload.id);
-
-          if (!payload.approve) return;
-
-          yield* ownerWrite(
-            null,
-            change.path,
-            change.content,
-            change.message.split(" ")[0] ?? "write",
-            MemoryRepo.threadAuthor(`${change.threadTitle} (approved by owner)`, change.threadId),
-          );
-        }),
-
-      ListScheduledTasks: (payload) =>
-        projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.scheduledTasks())),
-
-      SaveScheduledTask: (payload) =>
-        Effect.gen(function* () {
-          const stub = yield* projectOf(payload.projectId);
-          const title = payload.title.trim();
-          const prompt = payload.prompt.trim();
-          const cron = payload.cron.trim().replace(/\s+/g, " ");
-          const timeZone = payload.timeZone.trim() || "UTC";
-
-          const problem =
-            title === "" || prompt === ""
-              ? "Give the task a title and a prompt."
-              : scheduleProblem(cron, timeZone, Date.now());
-
-          if (problem !== null) return yield* new Invalid({ message: problem });
-
-          const task = yield* stub.saveScheduledTask(payload.taskId, {
-            title,
-            prompt,
-            cron,
-            timeZone,
-          });
-
-          return yield* taskOrNotFound(task, payload.taskId ?? "");
-        }),
-
-      PauseScheduledTask: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((stub) => stub.pauseScheduledTask(payload.taskId, payload.paused)),
-          Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
-        ),
-
-      DeleteScheduledTask: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((stub) => stub.deleteScheduledTask(payload.taskId)),
-        ),
-
-      RunScheduledTask: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((stub) => stub.runScheduledTask(payload.taskId)),
-          Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
-        ),
-
-      ListFiles: (payload) =>
-        storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.storage())),
-
-      ListCustomizations: (payload) =>
-        storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.customization())),
-
-      WriteTextFile: (payload) =>
-        Effect.gen(function* () {
-          yield* storageOf(payload.projectId);
-
-          const size = new TextEncoder().encode(payload.content).byteLength;
-          const type = isTextFile(payload.path, "") ? "text/plain" : "application/octet-stream";
-
-          yield* storeFile(
-            payload.projectId,
-            payload.path,
-            payload.content,
-            size,
-            payload.path.endsWith(".md") ? "text/markdown" : type,
-          );
-        }),
-
-      PinFile: (payload) =>
-        Effect.gen(function* () {
-          const stub = yield* projectOf(payload.projectId);
-          const path = yield* validPath(payload.path);
-          const file = yield* stub.file(path);
-
-          if (file === null) return yield* notFound("file", path);
-
-          const text = payload.pinned ? yield* promptText(payload.projectId, file) : null;
-
-          yield* stub.pinFile(path, payload.pinned, text);
-        }),
-
-      DeleteFile: (payload) =>
-        storageOf(payload.projectId).pipe(
-          Effect.andThen(deleteFiles(payload.projectId, payload.path)),
-        ),
-
-      ListCredentials: () =>
-        Effect.gen(function* () {
-          const ids = yield* owner().credentialIds();
-
-          const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
-            concurrency: 8,
-          });
-
-          return infos.flatMap((info) => (info === null ? [] : [info]));
-        }),
-
-      StartAuth: (payload) =>
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const owned = yield* owner().credentialIds();
-            const renew = payload.credentialId;
-            const warm = yield* owner().warmId(payload.provider);
-            const known = renew !== undefined && owned.includes(renew);
-
-            // The id WarmSignIn kept for a new sign-in has its workspace running already.
-            const id = known
-              ? renew
-              : renew !== undefined && renew === warm
-                ? renew
-                : CredentialId.make(newId("crd"));
-
-            const stub = credentials.getByName(id);
-
-            yield* stub.setup(id, payload.provider, payload.label);
-
-            if (!known) {
-              yield* owner().addCredential(id);
-
-              if (id === warm) yield* owner().clearWarmId(payload.provider);
-            }
-
-            yield* Effect.logInfo(`sign-in ${id}: started`);
-
-            // Each step is logged as it leaves for the browser, so a stuck sign-in shows where it stopped.
-            return stub.signIn(payload.method ?? "browser").pipe(
-              Stream.tap((step) => Effect.logInfo(`sign-in ${id}: sent ${authStepKind(step)}`)),
-              Stream.onExit((exit) =>
-                Effect.logInfo(
-                  `sign-in ${id}: stream ended (${Exit.isSuccess(exit) ? "done" : Cause.pretty(exit.cause)})`,
-                ),
-              ),
-            );
-          }),
-        ),
-
-      WarmSignIn: (payload) =>
-        Effect.gen(function* () {
-          const owned = yield* owner().credentialIds();
-          const renew = payload.credentialId;
-
-          const id = yield* renew !== undefined && owned.includes(renew)
-            ? Effect.succeed(renew)
-            : owner()
-                .warmId(payload.provider)
-                .pipe(
-                  Effect.flatMap((kept) =>
-                    kept === undefined
-                      ? Effect.succeed(CredentialId.make(newId("crd"))).pipe(
-                          Effect.tap((made) => owner().setWarmId(payload.provider, made)),
-                        )
-                      : Effect.succeed(CredentialId.make(kept)),
+                // Each step is logged as it leaves for the browser, so a stuck sign-in shows where it stopped.
+                return stub.signIn(payload.method ?? "browser").pipe(
+                  Stream.tap((step) => Effect.logInfo(`sign-in ${id}: sent ${authStepKind(step)}`)),
+                  Stream.onExit((exit) =>
+                    Effect.logInfo(
+                      `sign-in ${id}: stream ended (${Exit.isSuccess(exit) ? "done" : Cause.pretty(exit.cause)})`,
+                    ),
                   ),
                 );
+              }),
+            ),
 
-          yield* credentials.getByName(id).warm(payload.provider);
+          WarmSignIn: (payload) =>
+            Effect.gen(function* () {
+              const owned = yield* owner().credentialIds();
+              const renew = payload.credentialId;
 
-          return id;
-        }),
+              const id = yield* renew !== undefined && owned.includes(renew)
+                ? Effect.succeed(renew)
+                : owner()
+                    .warmId(payload.provider)
+                    .pipe(
+                      Effect.flatMap((kept) =>
+                        kept === undefined
+                          ? Effect.succeed(CredentialId.make(newId("crd"))).pipe(
+                              Effect.tap((made) => owner().setWarmId(payload.provider, made)),
+                            )
+                          : Effect.succeed(CredentialId.make(kept)),
+                      ),
+                    );
 
-      AuthInput: (payload) => credentials.getByName(payload.sessionId).input(payload.text),
+              yield* credentials.getByName(id).warm(payload.provider);
 
-      DeleteCredential: (payload) => owner().removeCredential(payload.credentialId),
+              return id;
+            }),
 
-      ListEnvironments: () => owner().environments(),
+          AuthInput: (payload) => credentials.getByName(payload.sessionId).input(payload.text),
 
-      SaveEnvironment: (payload) =>
-        Effect.gen(function* () {
-          const problems = parseEnv(payload.envVars).errors;
+          DeleteCredential: (payload) => owner().removeCredential(payload.credentialId),
 
-          if (problems.length > 0) return yield* new Invalid({ message: problems.join(" ") });
+          ListEnvironments: () => owner().environments(),
 
-          const id = payload.id ?? EnvironmentId.make(newId("env"));
-          const sealed: Record<string, string> = {};
+          SaveEnvironment: (payload) =>
+            Effect.gen(function* () {
+              const problems = parseEnv(payload.envVars).errors;
 
-          for (const [name, value] of Object.entries(payload.secretValues)) {
-            if (value !== "") sealed[name] = yield* seal(value);
-          }
+              if (problems.length > 0) return yield* new Invalid({ message: problems.join(" ") });
 
-          return yield* owner().saveEnvironment(
-            {
-              id,
-              name: payload.name,
-              image: payload.image,
-              setupScript: payload.setupScript,
-              envVars: payload.envVars,
-              network: payload.network,
-              packageManagers: payload.packageManagers,
-              allowedHosts: payload.allowedHosts,
-              secrets: payload.secrets,
-            },
-            sealed,
-          );
-        }),
+              const id = payload.id ?? EnvironmentId.make(newId("env"));
+              const sealed: Record<string, string> = {};
 
-      GetSetupCache: (payload) =>
-        Effect.gen(function* () {
-          const cache = yield* freshCache(payload.environmentId);
+              for (const [name, value] of Object.entries(payload.secretValues)) {
+                if (value !== "") sealed[name] = yield* seal(value);
+              }
 
-          return cache === null
-            ? null
-            : { builtAt: cache.manifest.uploaded.getTime(), bytes: cache.bytes };
-        }),
+              return yield* owner().saveEnvironment(
+                {
+                  id,
+                  name: payload.name,
+                  image: payload.image,
+                  setupScript: payload.setupScript,
+                  envVars: payload.envVars,
+                  network: payload.network,
+                  packageManagers: payload.packageManagers,
+                  allowedHosts: payload.allowedHosts,
+                  secrets: payload.secrets,
+                },
+                sealed,
+              );
+            }),
 
-      ClearSetupCache: (payload) =>
-        Effect.gen(function* () {
-          let cursor: string | undefined;
+          GetSetupCache: (payload) =>
+            Effect.gen(function* () {
+              const cache = yield* freshCache(payload.environmentId);
 
-          do {
-            const listed = yield* snapshots
-              .list(
-                cursor === undefined
-                  ? { prefix: `${payload.environmentId}/` }
-                  : { prefix: `${payload.environmentId}/`, cursor },
-              )
-              .pipe(Effect.orDie);
+              return cache === null
+                ? null
+                : { builtAt: cache.manifest.uploaded.getTime(), bytes: cache.bytes };
+            }),
 
-            if (listed.objects.length > 0)
-              yield* snapshots
-                .delete(listed.objects.map((object) => object.key))
-                .pipe(Effect.orDie);
+          ClearSetupCache: (payload) =>
+            Effect.gen(function* () {
+              let cursor: string | undefined;
 
-            cursor = listed.truncated ? listed.cursor : undefined;
-          } while (cursor !== undefined);
-        }),
+              do {
+                const listed = yield* snapshots
+                  .list(
+                    cursor === undefined
+                      ? { prefix: `${payload.environmentId}/` }
+                      : { prefix: `${payload.environmentId}/`, cursor },
+                  )
+                  .pipe(Effect.orDie);
 
-      AddMcpConnection: (payload) =>
-        Effect.gen(function* () {
-          const stub = yield* projectOf(payload.projectId);
+                if (listed.objects.length > 0)
+                  yield* snapshots
+                    .delete(listed.objects.map((object) => object.key))
+                    .pipe(Effect.orDie);
 
-          if (!/^[a-z0-9-]{1,40}$/.test(payload.name)) {
-            return yield* new Invalid({
-              message: "Use lowercase letters, digits and dashes for the name.",
-            });
-          }
+                cursor = listed.truncated ? listed.cursor : undefined;
+              } while (cursor !== undefined);
+            }),
 
-          if (payload.name === Memory.MEMORY_SERVER) {
-            return yield* new Invalid({
-              message: `"${Memory.MEMORY_SERVER}" is the built-in memory server. Pick another name.`,
-            });
-          }
+          AddMcpConnection: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
 
-          if (payload.name === LINEAR_SERVER) {
-            return yield* new Invalid({
-              message: `"${LINEAR_SERVER}" is the built-in Linear server (Settings > Integrations). Pick another name.`,
-            });
-          }
+              if (!/^[a-z0-9-]{1,40}$/.test(payload.name)) {
+                return yield* new Invalid({
+                  message: "Use lowercase letters, digits and dashes for the name.",
+                });
+              }
 
-          if (payload.name === PermitMcp.SERVER) {
-            return yield* new Invalid({
-              message: `"${PermitMcp.SERVER}" is a built-in server. Pick another name.`,
-            });
-          }
+              if (payload.name === Memory.MEMORY_SERVER) {
+                return yield* new Invalid({
+                  message: `"${Memory.MEMORY_SERVER}" is the built-in memory server. Pick another name.`,
+                });
+              }
 
-          if (!payload.url.startsWith("https://")) {
-            return yield* new Invalid({ message: "Use an https URL." });
-          }
+              if (payload.name === LINEAR_SERVER) {
+                return yield* new Invalid({
+                  message: `"${LINEAR_SERVER}" is the built-in Linear server (Settings > Integrations). Pick another name.`,
+                });
+              }
 
-          return yield* stub
-            .addMcp(payload.name, payload.url, payload.token.trim())
-            .pipe(
+              if (payload.name === PermitMcp.SERVER) {
+                return yield* new Invalid({
+                  message: `"${PermitMcp.SERVER}" is a built-in server. Pick another name.`,
+                });
+              }
+
+              if (!payload.url.startsWith("https://")) {
+                return yield* new Invalid({ message: "Use an https URL." });
+              }
+
+              return yield* stub
+                .addMcp(payload.name, payload.url, payload.token.trim())
+                .pipe(
+                  Effect.catchTag("McpConnectionError", (cause) =>
+                    Effect.fail(new Invalid({ message: cause.message })),
+                  ),
+                );
+            }),
+
+          RemoveMcpConnection: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.removeMcp(payload.connectionId)),
+            ),
+
+          CheckMcpConnection: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.checkMcp(payload.connectionId)),
               Effect.catchTag("McpConnectionError", (cause) =>
                 Effect.fail(new Invalid({ message: cause.message })),
               ),
-            );
-        }),
-
-      RemoveMcpConnection: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((stub) => stub.removeMcp(payload.connectionId)),
-        ),
-
-      CheckMcpConnection: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((stub) => stub.checkMcp(payload.connectionId)),
-          Effect.catchTag("McpConnectionError", (cause) =>
-            Effect.fail(new Invalid({ message: cause.message })),
-          ),
-        ),
-
-      AnswerMcpInput: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.answerMcp(payload.inputId, payload.answers)),
-          Effect.catchTag("McpThreadError", (cause) =>
-            Effect.fail(new Invalid({ message: cause.message })),
-          ),
-        ),
-
-      GetMcpApp: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) => stub.mcpApp(payload.appId)),
-          Effect.catchTag("McpThreadError", () => Effect.fail(notFound("app", payload.appId))),
-        ),
-
-      ListMcpCatalog: (payload) =>
-        threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.mcpCatalog())),
-
-      GetMcpPrompt: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) =>
-            stub.mcpPrompt(payload.server, payload.name, payload.arguments),
-          ),
-          Effect.map((text) => ({ text })),
-          Effect.catchTag("McpThreadError", (cause) =>
-            Effect.fail(new Invalid({ message: cause.message })),
-          ),
-        ),
-
-      CompleteMcpArgument: (payload) =>
-        threadOf(payload.threadId).pipe(
-          Effect.flatMap(({ stub }) =>
-            stub.mcpComplete(
-              payload.server,
-              payload.ref,
-              { name: payload.argument, value: payload.value },
-              payload.context,
             ),
-          ),
-        ),
 
-      McpAppRequest: (payload) =>
-        Effect.gen(function* () {
-          const { stub } = yield* threadOf(payload.threadId);
-
-          const params = yield* Schema.decodeUnknownEffect(
-            Schema.fromJsonString(Schema.JsonObject),
-          )(payload.paramsJson).pipe(
-            Effect.mapError(() => new Invalid({ message: "Params are not a JSON object." })),
-          );
-
-          const result = yield* stub
-            .mcpAppRequest(payload.appId, payload.method, params)
-            .pipe(
+          AnswerMcpInput: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.answerMcp(payload.inputId, payload.answers)),
               Effect.catchTag("McpThreadError", (cause) =>
                 Effect.fail(new Invalid({ message: cause.message })),
               ),
-            );
+            ),
 
-          return { resultJson: JSON.stringify(result) };
-        }),
+          GetMcpApp: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.mcpApp(payload.appId)),
+              Effect.catchTag("McpThreadError", () => Effect.fail(notFound("app", payload.appId))),
+            ),
 
-      ListMcpEvents: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((stub) => stub.mcpEventTypes(payload.connectionId)),
-          Effect.catchTag("McpEventsError", (cause) =>
-            Effect.fail(new Invalid({ message: cause.message })),
-          ),
-        ),
+          ListMcpCatalog: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.mcpCatalog())),
 
-      ListMcpEventSubscriptions: (payload) =>
-        projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.mcpSubscriptions())),
+          GetMcpPrompt: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) =>
+                stub.mcpPrompt(payload.server, payload.name, payload.arguments),
+              ),
+              Effect.map((text) => ({ text })),
+              Effect.catchTag("McpThreadError", (cause) =>
+                Effect.fail(new Invalid({ message: cause.message })),
+              ),
+            ),
 
-      SubscribeMcpEvent: (payload, { headers }) =>
-        Effect.gen(function* () {
-          const stub = yield* projectOf(payload.projectId);
-          const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
+          CompleteMcpArgument: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) =>
+                stub.mcpComplete(
+                  payload.server,
+                  payload.ref,
+                  { name: payload.argument, value: payload.value },
+                  payload.context,
+                ),
+              ),
+            ),
 
-          return yield* stub
-            .mcpSubscribe(
-              payload.connectionId,
-              payload.event,
-              payload.argumentsJson,
-              payload.instructions,
-              // A local dev Api has no public URL for webhooks: poll there.
-              host === "" || host.startsWith("localhost") ? null : `https://${host}`,
-            )
-            .pipe(
+          McpAppRequest: (payload) =>
+            Effect.gen(function* () {
+              const { stub } = yield* threadOf(payload.threadId);
+
+              const params = yield* Schema.decodeUnknownEffect(
+                Schema.fromJsonString(Schema.JsonObject),
+              )(payload.paramsJson).pipe(
+                Effect.mapError(() => new Invalid({ message: "Params are not a JSON object." })),
+              );
+
+              const result = yield* stub
+                .mcpAppRequest(payload.appId, payload.method, params)
+                .pipe(
+                  Effect.catchTag("McpThreadError", (cause) =>
+                    Effect.fail(new Invalid({ message: cause.message })),
+                  ),
+                );
+
+              return { resultJson: JSON.stringify(result) };
+            }),
+
+          ListMcpEvents: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.mcpEventTypes(payload.connectionId)),
               Effect.catchTag("McpEventsError", (cause) =>
                 Effect.fail(new Invalid({ message: cause.message })),
               ),
-            );
-        }),
+            ),
 
-      UnsubscribeMcpEvent: (payload) =>
-        projectOf(payload.projectId).pipe(
-          Effect.flatMap((stub) => stub.mcpUnsubscribe(payload.subscriptionId)),
-        ),
+          ListMcpEventSubscriptions: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.mcpSubscriptions())),
 
-      StartMcpSignIn: (payload, { headers }) =>
-        Effect.gen(function* () {
-          const stub = yield* projectOf(payload.projectId);
-          const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
+          SubscribeMcpEvent: (payload, { headers }) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
 
-          return yield* stub
-            .startMcpSignIn(payload.connectionId, `https://${host}${MCP_CALLBACK}`)
-            .pipe(
-              Effect.catchTag("McpConnectionError", (cause) =>
-                Effect.fail(new Invalid({ message: cause.message })),
-              ),
-            );
-        }),
+              return yield* stub
+                .mcpSubscribe(
+                  payload.connectionId,
+                  payload.event,
+                  payload.argumentsJson,
+                  payload.instructions,
+                  // A local dev Api has no public URL for webhooks: poll there.
+                  host === "" || host.startsWith("localhost") ? null : `https://${host}`,
+                )
+                .pipe(
+                  Effect.catchTag("McpEventsError", (cause) =>
+                    Effect.fail(new Invalid({ message: cause.message })),
+                  ),
+                );
+            }),
 
-      GetGitHub: (_payload, { headers }) => owner().githubStatus(apiOrigin(headers)),
+          UnsubscribeMcpEvent: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.mcpUnsubscribe(payload.subscriptionId)),
+            ),
 
-      StartGitHubApp: (payload, { headers }) =>
-        Effect.gen(function* () {
-          const problem =
-            appNameProblem(payload.name) ??
-            (payload.organization === null ? null : loginProblem(payload.organization));
+          StartMcpSignIn: (payload, { headers }) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
 
-          if (problem !== null) return yield* new Invalid({ message: problem });
+              return yield* stub
+                .startMcpSignIn(payload.connectionId, `https://${host}${MCP_CALLBACK}`)
+                .pipe(
+                  Effect.catchTag("McpConnectionError", (cause) =>
+                    Effect.fail(new Invalid({ message: cause.message })),
+                  ),
+                );
+            }),
 
-          const apiUrl = apiOrigin(headers);
+          GetGitHub: (_payload, { headers }) => owner().githubStatus(apiOrigin(headers)),
 
-          const state = yield* owner().startGithub({
-            name: payload.name.trim(),
-            organization: payload.organization?.trim() ?? null,
-            apiUrl,
-            homepage: headers["origin"] ?? "",
-          });
+          StartGitHubApp: (payload, { headers }) =>
+            Effect.gen(function* () {
+              const problem =
+                appNameProblem(payload.name) ??
+                (payload.organization === null ? null : loginProblem(payload.organization));
 
-          return { url: `${apiUrl}${GitHubApp.PATHS.start}?state=${state}` };
-        }),
+              if (problem !== null) return yield* new Invalid({ message: problem });
 
-      RefreshGitHub: (_payload, { headers }) => refreshGithub(apiOrigin(headers)),
+              const apiUrl = apiOrigin(headers);
 
-      ForgetGitHubApp: () =>
-        owner()
-          .forgetGithubApp()
-          .pipe(Effect.tap(() => Effect.sync(() => githubTokens.clear()))),
+              const state = yield* owner().startGithub({
+                name: payload.name.trim(),
+                organization: payload.organization?.trim() ?? null,
+                apiUrl,
+                homepage: headers["origin"] ?? "",
+              });
 
-      GetLinear: (_payload, { headers }) => linearStatus(headers),
+              return { url: `${apiUrl}${GitHubApp.PATHS.start}?state=${state}` };
+            }),
 
-      SaveLinearApp: (payload, { headers }) =>
-        Effect.gen(function* () {
-          const problem =
-            credentialProblem("client ID", payload.clientId) ??
-            credentialProblem("client secret", payload.clientSecret) ??
-            (payload.webhookSecret.trim() === ""
-              ? null
-              : credentialProblem("webhook signing secret", payload.webhookSecret));
+          RefreshGitHub: (_payload, { headers }) => refreshGithub(apiOrigin(headers)),
 
-          if (problem !== null) return yield* new Invalid({ message: problem });
+          ForgetGitHubApp: () =>
+            owner()
+              .forgetGithubApp()
+              .pipe(Effect.tap(() => Effect.sync(() => githubTokens.clear()))),
 
-          const webhookSecret = payload.webhookSecret.trim();
+          GetLinear: (_payload, { headers }) => linearStatus(headers),
 
-          const record: LinearAppRecord = {
-            clientId: payload.clientId.trim(),
-            clientSecret: yield* seal(payload.clientSecret.trim()),
-            webhookSecret: webhookSecret === "" ? "" : yield* seal(webhookSecret),
-            // The web app's origin, for links from Linear sessions to threads.
-            webUrl: headers["origin"] ?? "",
-            // What the owner was shown to paste in Linear, to spot a later move.
-            webhookUrl: linearUrls(headers).webhookUrl,
-          };
+          SaveLinearApp: (payload, { headers }) =>
+            Effect.gen(function* () {
+              const problem =
+                credentialProblem("client ID", payload.clientId) ??
+                credentialProblem("client secret", payload.clientSecret) ??
+                (payload.webhookSecret.trim() === ""
+                  ? null
+                  : credentialProblem("webhook signing secret", payload.webhookSecret));
 
-          yield* owner().saveLinearApp(record);
+              if (problem !== null) return yield* new Invalid({ message: problem });
 
-          linearCache = null;
+              const webhookSecret = payload.webhookSecret.trim();
 
-          return yield* linearStatus(headers);
-        }),
+              const record: LinearAppRecord = {
+                clientId: payload.clientId.trim(),
+                clientSecret: yield* seal(payload.clientSecret.trim()),
+                webhookSecret: webhookSecret === "" ? "" : yield* seal(webhookSecret),
+                // The web app's origin, for links from Linear sessions to threads.
+                webUrl: headers["origin"] ?? "",
+                // What the owner was shown to paste in Linear, to spot a later move.
+                webhookUrl: linearUrls(headers).webhookUrl,
+              };
 
-      StartLinearSignIn: (_payload, { headers }) =>
-        Effect.gen(function* () {
-          const app = yield* owner().linearApp();
+              yield* owner().saveLinearApp(record);
 
-          if (app === null) return yield* new Invalid({ message: "Save the Linear app first." });
+              linearCache = null;
 
-          const state = yield* owner().startLinear();
+              return yield* linearStatus(headers);
+            }),
 
-          return {
-            url: Linear.authorizeUrl(app.clientId, linearUrls(headers).callbackUrl, state),
-          };
-        }),
+          StartLinearSignIn: (_payload, { headers }) =>
+            Effect.gen(function* () {
+              const app = yield* owner().linearApp();
 
-      MovedLinearApp: (_payload, { headers }) =>
-        Effect.gen(function* () {
-          yield* owner().moveLinearApp(linearUrls(headers).webhookUrl);
+              if (app === null)
+                return yield* new Invalid({ message: "Save the Linear app first." });
 
-          return yield* linearStatus(headers);
-        }),
+              const state = yield* owner().startLinear();
 
-      SetLinearProject: (payload, { headers }) =>
-        Effect.gen(function* () {
-          if (payload.projectId !== null) {
-            const known = (yield* owner().projects()).some((item) => item.id === payload.projectId);
+              return {
+                url: Linear.authorizeUrl(app.clientId, linearUrls(headers).callbackUrl, state),
+              };
+            }),
 
-            if (!known) return yield* notFound("project", payload.projectId);
-          }
+          MovedLinearApp: (_payload, { headers }) =>
+            Effect.gen(function* () {
+              yield* owner().moveLinearApp(linearUrls(headers).webhookUrl);
 
-          yield* owner().setLinearProject(payload.projectId);
+              return yield* linearStatus(headers);
+            }),
 
-          return yield* linearStatus(headers);
-        }),
+          SetLinearProject: (payload, { headers }) =>
+            Effect.gen(function* () {
+              if (payload.projectId !== null) {
+                const known = (yield* owner().projects()).some(
+                  (item) => item.id === payload.projectId,
+                );
 
-      ForgetLinear: () =>
-        Effect.gen(function* () {
-          const token = yield* linearToken;
+                if (!known) return yield* notFound("project", payload.projectId);
+              }
 
-          if (token !== null) yield* Linear.revoke(token).pipe(Effect.ignore);
+              yield* owner().setLinearProject(payload.projectId);
 
-          linearCache = null;
+              return yield* linearStatus(headers);
+            }),
 
-          yield* owner().forgetLinear();
-        }),
+          ForgetLinear: () =>
+            Effect.gen(function* () {
+              const token = yield* linearToken;
 
-      WatchNotifications: () => owner().watchNotifications(),
+              if (token !== null) yield* Linear.revoke(token).pipe(Effect.ignore);
 
-      ListNotifications: () => owner().recentNotifications(),
+              linearCache = null;
 
-      ListShadow: (payload) =>
-        owner().shadowRecords(payload.kind, Math.min(1000, Math.max(1, payload.limit))),
+              yield* owner().forgetLinear();
+            }),
 
-      LabelShadow: (payload) => owner().labelShadow(payload.key, payload.label).pipe(Effect.asVoid),
-    });
+          WatchNotifications: () => owner().watchNotifications(),
+
+          ListNotifications: () => owner().recentNotifications(),
+
+          ListShadow: (payload) =>
+            owner().shadowRecords(payload.kind, Math.min(1000, Math.max(1, payload.limit))),
+
+          LabelShadow: (payload) =>
+            owner().labelShadow(payload.key, payload.label).pipe(Effect.asVoid),
+
+          /* ---------- people ---------- */
+
+          GetMe: () => meOf,
+
+          UpdateMe: (payload) =>
+            Effect.gen(function* () {
+              const who = yield* currentCaller;
+
+              const problem = yield* people().updateProfile(
+                who.userId,
+                payload.name,
+                payload.email,
+              );
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              return yield* meOf;
+            }),
+
+          ListDevices: () =>
+            Effect.flatMap(currentCaller, (who) => people().devices(who.userId, who.deviceId)),
+
+          RevokeDevice: (payload) =>
+            Effect.flatMap(currentCaller, (who) =>
+              people().revokeDevice(who.userId, payload.deviceId),
+            ).pipe(Effect.asVoid),
+
+          NewDeviceToken: (payload) =>
+            Effect.flatMap(currentCaller, (who) => people().mintDevice(who.userId, payload.name)),
+
+          ListPasskeys: () => Effect.flatMap(currentCaller, (who) => people().passkeys(who.userId)),
+
+          DeletePasskey: (payload) =>
+            Effect.flatMap(currentCaller, (who) =>
+              people().deletePasskey(who.userId, payload.passkeyId),
+            ).pipe(Effect.asVoid),
+
+          ListMembers: () => people().members(),
+
+          InviteMember: (payload, { headers }) =>
+            Effect.gen(function* () {
+              const result = yield* people().invite(payload.email, payload.name, payload.role);
+
+              if (!result.ok) return yield* new Invalid({ message: result.reason });
+
+              return yield* inviteOf(result.member, result.code, headers);
+            }),
+
+          NewInviteLink: (payload, { headers }) =>
+            Effect.gen(function* () {
+              const who = yield* currentCaller;
+
+              if (payload.memberId === who.userId)
+                return yield* new Invalid({ message: "Use Add a device on your own account." });
+
+              const result = yield* people().newInvite(payload.memberId);
+
+              if (result === null) return yield* notFound("person", payload.memberId);
+
+              return yield* inviteOf(result.member, result.code, headers);
+            }),
+
+          SetMemberRole: (payload) =>
+            Effect.gen(function* () {
+              const problem = yield* people().setRole(payload.memberId, payload.role);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+            }),
+
+          RemoveMember: (payload) =>
+            Effect.gen(function* () {
+              const who = yield* currentCaller;
+
+              if (payload.memberId === who.userId)
+                return yield* new Invalid({ message: "You can't remove yourself." });
+
+              const problem = yield* people().remove(payload.memberId);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+            }),
+
+          GetAuthSettings: (_payload, { headers }) => authSettingsFor(headers),
+
+          SaveAuthProvider: (payload, { headers }) =>
+            people()
+              .saveProvider(payload.provider, payload.clientId, payload.clientSecret)
+              .pipe(Effect.andThen(authSettingsFor(headers))),
+
+          RemoveAuthOrigin: (payload, { headers }) =>
+            people()
+              .removeOrigin(payload.origin)
+              .pipe(Effect.andThen(authSettingsFor(headers))),
+        },
+        STREAMS,
+        admit,
+      ),
+    );
 
     const rpc = RpcServer.toHttpEffect(ApiGroup).pipe(
       Effect.provide(handlers),
@@ -2953,6 +3369,103 @@ export default class Api extends Cloudflare.Worker<Api>()(
         );
       });
 
+    /* ---------- people and sign-in ---------- */
+
+    /** Claimed by a person, or (before people) by the old single owner token. */
+    const deploymentClaimed = Effect.suspend(() =>
+      Effect.zipWith(people().claimed(), owner().claimed(), (a, b) => a || b),
+    );
+
+    /**
+     * Where a sign-in runs. Through the web Worker the browser's address comes in
+     * a header (the Users object only trusts addresses it knows); on the Api's own
+     * address it is the request's host.
+     */
+    const siteOf = (request: HttpServerRequest.HttpServerRequest, url: URL) => {
+      const forwarded = request.headers[WEB_ORIGIN_HEADER] ?? "";
+      const valid = /^https?:\/\/[a-z0-9.-]+(:\d+)?$/i.test(forwarded);
+      const host = request.headers["host"] ?? url.host;
+
+      const scheme =
+        host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https";
+
+      return {
+        site: valid
+          ? { origin: forwarded.toLowerCase(), prefix: "/api" }
+          : { origin: `${scheme}://${host}`, prefix: "" },
+        forwarded: valid,
+        email: emailFrom() !== null,
+      };
+    };
+
+    /**
+     * The person a device token belongs to. Before anyone signed in as a person,
+     * the old single owner token becomes the first person's first device.
+     */
+    const callerOf = (
+      hash: string,
+      site: { readonly site: Auth.Site; readonly forwarded: boolean },
+    ) =>
+      Effect.gen(function* () {
+        const found = yield* people().resolve(hash);
+
+        if (found !== null) return found;
+
+        if ((yield* people().claimed()) || !(yield* owner().verify(hash))) return null;
+
+        yield* people().claim(hash, site.forwarded ? site.site.origin : null);
+
+        return yield* people().resolve(hash);
+      });
+
+    /** Send the magic links better-auth wrote. Failures are logged; the page says to check email. */
+    const sendMail = (mail: ReadonlyArray<Auth.Mail>) =>
+      Effect.forEach(mail, (item) => {
+        const from = emailFrom();
+
+        if (from === null || mailer === null) return Effect.void;
+
+        return mailer
+          .send({
+            from,
+            to: item.to,
+            subject: "Sign in to Farstep",
+            text: `Open this link to sign in to Farstep:\n\n${item.url}\n\nIt works once, for 15 minutes. If you did not ask to sign in, ignore this email.`,
+            html: `<p>Open this link to sign in to Farstep:</p><p><a href="${item.url.replaceAll('"', "&quot;")}">Sign in</a></p><p>It works once, for 15 minutes. If you did not ask to sign in, ignore this email.</p>`,
+          })
+          .pipe(Effect.catchCause((cause) => Effect.logWarning("sign-in email not sent", cause)));
+      }).pipe(Effect.asVoid);
+
+    /** Pass a better-auth request to the Users object and its answer back. */
+    const authRoute = (
+      request: HttpServerRequest.HttpServerRequest,
+      url: URL,
+      site: ReturnType<typeof siteOf>,
+    ) =>
+      Effect.gen(function* () {
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+
+        const headers = Object.entries(request.headers).filter(
+          ([key]) => !HOP_HEADERS.includes(key.toLowerCase()) && key.toLowerCase() !== "host",
+        );
+
+        const reply = yield* people().handle(
+          { method: request.method, path: `${url.pathname}${url.search}`, headers, body },
+          site,
+        );
+
+        yield* sendMail(reply.mail);
+
+        return HttpServerResponse.fromWeb(
+          new Response(reply.status === 204 || reply.status === 304 ? null : reply.body, {
+            status: reply.status,
+            headers: new Headers(
+              reply.headers.map(([key, value]): [string, string] => [key, value]),
+            ),
+          }),
+        );
+      });
+
     /* ---------- public routes ---------- */
 
     const publicRoutes = Effect.gen(function* () {
@@ -2974,41 +3487,103 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* mcpCallback(url);
       }
 
+      // GitHub and Linear belong to the first space, the deployment's.
+      const shared = Effect.provideService(Spaces.CurrentSpace, Auth.FIRST_SPACE);
+
       if (url.pathname === GitHubApp.PATHS.start && request.method === "GET")
-        return yield* githubNew(url);
+        return yield* shared(githubNew(url));
 
       if (url.pathname === GitHubApp.PATHS.created && request.method === "GET")
-        return yield* githubCreated(url);
+        return yield* shared(githubCreated(url));
 
       if (url.pathname === GitHubApp.PATHS.installed && request.method === "GET")
-        return yield* githubInstalled;
+        return yield* shared(githubInstalled);
 
       if (url.pathname === GitHubApp.PATHS.webhook && request.method === "POST")
-        return yield* githubWebhook(request);
+        return yield* shared(githubWebhook(request));
 
       if (url.pathname === Linear.PATHS.callback && request.method === "GET")
-        return yield* linearCallback(url);
+        return yield* shared(linearCallback(url));
 
       if (url.pathname === Linear.PATHS.webhook && request.method === "POST")
-        return yield* linearWebhook(request);
+        return yield* shared(linearWebhook(request));
 
       if (url.pathname.startsWith(MCP_EVENTS) && request.method === "POST") {
         return yield* mcpEventDelivery(url, request);
       }
 
       // A read-only shared thread: the token in the path is the only key.
-      const shared = /^\/shared\/([a-f0-9]{36})$/.exec(url.pathname);
+      const sharedLink = /^\/shared\/([a-f0-9]{36})$/.exec(url.pathname);
 
-      if (shared !== null && request.method === "GET") {
-        return withCors(yield* sharedThread(shared[1] ?? ""));
+      if (sharedLink !== null && request.method === "GET") {
+        return withCors(yield* sharedThread(sharedLink[1] ?? ""));
       }
 
       if (url.pathname === "/claimed") {
         return withCors(
           yield* HttpServerResponse.json({
-            claimed: yield* owner().claimed(),
+            claimed: yield* deploymentClaimed,
             needsCode: claimCode() !== "",
           }),
+        );
+      }
+
+      const site = siteOf(request, url);
+
+      // What the sign-in page offers.
+      if (url.pathname === "/auth-config" && request.method === "GET") {
+        const offered = yield* people().config(site);
+
+        const body: AuthConfig = {
+          ...offered,
+          claimed: offered.claimed || (yield* deploymentClaimed),
+          needsCode: claimCode() !== "",
+        };
+
+        return withCors(
+          (yield* HttpServerResponse.json(body)).pipe(
+            HttpServerResponse.setHeader("cache-control", "no-store"),
+          ),
+        );
+      }
+
+      // better-auth: passkeys, magic links, OAuth.
+      if (url.pathname === AUTH_PATH || url.pathname.startsWith(`${AUTH_PATH}/`))
+        return yield* authRoute(request, url, site);
+
+      // A finished sign-in becomes a device token.
+      if (url.pathname === "/auth-exchange" && request.method === "POST") {
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+
+        const token = yield* people().exchange(
+          Object.entries(request.headers),
+          deviceNameOf(body, request),
+          site,
+        );
+
+        return token === null
+          ? HttpServerResponse.text("Not signed in\n", { status: 401 })
+          : yield* HttpServerResponse.json({ token });
+      }
+
+      // An invite link becomes a device token for the invited person.
+      if (url.pathname === "/invite-accept" && request.method === "POST") {
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+
+        const code = Schema.decodeUnknownOption(
+          Schema.fromJsonString(Schema.Struct({ code: Schema.String })),
+        )(body).pipe(
+          Option.map((value) => value.code),
+          Option.getOrElse(() => ""),
+        );
+
+        const token =
+          code === "" ? null : yield* people().acceptInvite(code, deviceNameOf(body, request));
+
+        return withCors(
+          token === null
+            ? HttpServerResponse.text("This invite is not valid any more.\n", { status: 403 })
+            : yield* HttpServerResponse.json({ token }),
         );
       }
 
@@ -3019,60 +3594,88 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       const hash = yield* Crypto.sha256Hex(token.value);
 
-      // The first token ever presented claims this deployment; later ones must match it.
+      // The first token ever presented claims this deployment (with the claim code, when
+      // setup made one). Later, POST /claim only checks that a device token is valid.
       if (url.pathname === "/claim" && request.method === "POST") {
-        // A new deployment made by `bun run setup` also wants its claim code.
-        const opens =
-          (yield* owner().claimed()) ||
-          ClaimCode.accepts(claimCode(), request.headers[ClaimCode.CLAIM_CODE_HEADER] ?? "");
+        const known = yield* callerOf(hash, site);
 
-        if (!opens)
+        if (known !== null) {
+          if (known.role === "admin" && site.forwarded)
+            yield* people().allowOrigin(site.site.origin);
+
+          return withCors(HttpServerResponse.text("ok"));
+        }
+
+        if (yield* deploymentClaimed)
+          return withCors(HttpServerResponse.text("already claimed\n", { status: 403 }));
+
+        if (!ClaimCode.accepts(claimCode(), request.headers[ClaimCode.CLAIM_CODE_HEADER] ?? ""))
           return withCors(HttpServerResponse.text("claim code needed\n", { status: 403 }));
 
-        const ok = yield* owner().claim(hash);
+        // The old one-token claim stays in step, for code that still reads it.
+        yield* owner().claim(hash);
+
+        const ok = yield* people().claim(hash, site.site.origin);
 
         return withCors(
           HttpServerResponse.text(ok ? "ok" : "already claimed\n", { status: ok ? 200 : 403 }),
         );
       }
 
-      if (!(yield* owner().verify(hash)))
+      const caller = yield* callerOf(hash, site);
+
+      if (caller === null)
         return withCors(HttpServerResponse.text("Unauthorized\n", { status: 401 }));
 
-      if (url.pathname.replace(/\/$/, "") === "/rpc" && request.method === "POST")
-        return withCors(yield* yield* rpc);
-
-      // The Mac app's updates: latest.json, then the zip it names.
-      const release = /^\/mac\/(latest\.json|[a-z][a-z0-9-]*-mac-\d+\.zip)$/.exec(url.pathname);
-
-      if (release !== null && request.method === "GET") {
-        const object = yield* macReleases.get(release[1] ?? "").pipe(Effect.orDie);
-
-        if (object === null)
-          return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
-
-        return withCors(
-          HttpServerResponse.stream(object.body.pipe(Stream.orDie), {
-            contentType: release[1] === "latest.json" ? "application/json" : "application/zip",
-            contentLength: object.size,
-          }).pipe(HttpServerResponse.setHeader("cache-control", "no-store")),
-        );
-      }
-
-      const files = /^\/files\/([^/]+)\/?(.*)$/.exec(url.pathname);
-
-      if (files !== null) {
-        const projectId = decodeURIComponent(files[1] ?? "");
-        const list = yield* owner().projects();
-
-        if (projectId !== GENERAL_SCOPE && !list.some((item) => item.id === projectId))
-          return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
-
-        return withCors(yield* filesHttp(projectId, decodeURIComponent(files[2] ?? ""), true));
-      }
-
-      return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
+      return yield* signedIn(request, url).pipe(
+        Effect.provideService(Spaces.CurrentCaller, caller),
+        Effect.provideService(Spaces.CurrentSpace, caller.space),
+      );
     });
+
+    /** Routes for a signed-in device; the caller and their space are in context. */
+    const signedIn = (request: HttpServerRequest.HttpServerRequest, url: URL) =>
+      Effect.gen(function* () {
+        if (url.pathname.replace(/\/$/, "") === "/rpc" && request.method === "POST")
+          return withCors(yield* yield* rpc);
+
+        // The Mac app's updates: latest.json, then the zip it names.
+        const release = /^\/mac\/(latest\.json|[a-z][a-z0-9-]*-mac-\d+\.zip)$/.exec(url.pathname);
+
+        if (release !== null && request.method === "GET") {
+          const object = yield* macReleases.get(release[1] ?? "").pipe(Effect.orDie);
+
+          if (object === null)
+            return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
+
+          return withCors(
+            HttpServerResponse.stream(object.body.pipe(Stream.orDie), {
+              contentType: release[1] === "latest.json" ? "application/json" : "application/zip",
+              contentLength: object.size,
+            }).pipe(HttpServerResponse.setHeader("cache-control", "no-store")),
+          );
+        }
+
+        const files = /^\/files\/([^/]+)\/?(.*)$/.exec(url.pathname);
+
+        if (files !== null) {
+          const mine = yield* Spaces.space;
+          const asked = decodeURIComponent(files[1] ?? "");
+          // "general" is the caller's own general scope.
+          const projectId = asked === GENERAL_SCOPE ? Spaces.generalScope(mine) : asked;
+          const list = yield* owner().projects();
+
+          if (
+            projectId !== Spaces.generalScope(mine) &&
+            !list.some((item) => item.id === projectId)
+          )
+            return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
+
+          return withCors(yield* filesHttp(projectId, decodeURIComponent(files[2] ?? ""), true));
+        }
+
+        return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
+      });
 
     return {
       fetch: Effect.gen(function* () {
@@ -3080,17 +3683,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (Option.isNone(props)) return yield* publicRoutes;
 
+        // Internal calls act in the space of the project they come from.
+        const projectId = props.value.projectId;
+        const inSpace = projectId === null ? null : yield* spaceOfProject(projectId);
+
         return yield* InterceptProps.match(props.value, {
           Egress: egress,
           Mcp: mcpGateway,
           Context: contextHost,
           Upcall: upcall,
-        });
+        }).pipe(Effect.provideService(Spaces.CurrentSpace, inSpace));
       }).pipe(Effect.orDie),
     };
   }).pipe(
     Effect.provide(Cloudflare.AI.QueryGatewayBinding),
     Effect.provide(Cloudflare.R2.ReadWriteBucketBinding),
     Effect.provide(Cloudflare.Artifacts.ReadWriteNamespaceBinding),
+    Effect.provide(Cloudflare.Email.SendBinding),
   ),
 ) {}
