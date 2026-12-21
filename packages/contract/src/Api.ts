@@ -146,6 +146,13 @@ const SendMessage = Rpc.make("SendMessage", {
   error: ApiError,
 });
 
+/** What was said in a recorded clip (base64), heard by the space's speech credential. */
+const TranscribeSpeech = Rpc.make("TranscribeSpeech", {
+  payload: { audio: Schema.String, contentType: Schema.String },
+  success: Schema.Struct({ text: Schema.String }),
+  error: ApiError,
+});
+
 const StopThread = Rpc.make("StopThread", {
   payload: { threadId: ThreadId },
   success: Schema.Void,
@@ -1119,6 +1126,7 @@ export class Api extends RpcGroup.make(
   ListThreads,
   WatchThread,
   SendMessage,
+  TranscribeSpeech,
   StopThread,
   ResolveThread,
   RenameThread,

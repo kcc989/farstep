@@ -6457,6 +6457,57 @@
       }
     },
     {
+      "name": "TranscribeSpeech",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "audio",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "contentType",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "audio": {
+            "type": "string"
+          },
+          "contentType": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "audio",
+          "contentType"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "StopThread",
       "paramStructure": "by-name",
       "params": [

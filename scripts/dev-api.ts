@@ -1863,6 +1863,11 @@ const handlers = Api.toLayer({
 
       return Stream.concat(Stream.fromIterable(replay), live);
     }).pipe(Stream.unwrap),
+  // A real clip is not heard here: the pause stands for the model, the text for what was said.
+  TranscribeSpeech: () =>
+    Effect.sleep("600 millis").pipe(
+      Effect.as({ text: "Find out why the lamp log stops on the ninth of March." }),
+    ),
   SendMessage: ({ threadId, text, attachments }) =>
     Effect.gen(function* () {
       yield* threadOf(threadId);

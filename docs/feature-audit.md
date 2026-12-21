@@ -76,24 +76,24 @@ has to put the right files in the container.
 
 ### Claude apps (web, desktop, mobile)
 
-| Feature                       | Farstep                                                               | Status |
-| ----------------------------- | --------------------------------------------------------------------- | ------ |
-| Projects, instructions, files | Context panel, pinned files, 10 GB storage (PR 26)                    | Have   |
-| Standalone chats              | yes                                                                   | Have   |
-| Artifacts                     | HTML pages, versions, sandboxed panel                                 | Have   |
-| Cards in answers              | weather, scores and map cards from live sources (`cards` MCP server)  | Have   |
-| Connectors                    | MCP connections per project                                           | Have   |
-| Scheduled tasks               | cron per project (PR 23)                                              | Have   |
-| Search                        | ⌘K over projects and threads                                          | Have   |
-| File uploads in a message     | none (Context panel only)                                             | Gap    |
-| Images in the composer        | none                                                                  | Gap    |
-| Web search for the agent      | every mode; sources shown in the thread (see architecture, Web)       | Have   |
-| Share a chat                  | none                                                                  | Gap    |
-| Profile preferences / styles  | none                                                                  | Gap    |
-| Usage and limits              | none                                                                  | Gap    |
-| Voice input                   | none                                                                  | Gap    |
-| Settings                      | general, credentials, environment, MCP, notifications, device, memory | Have   |
-| Desktop / mobile              | Tauri shell; native Rune Mac app in progress                          | Have   |
+| Feature                       | Farstep                                                               | Status  |
+| ----------------------------- | --------------------------------------------------------------------- | ------- |
+| Projects, instructions, files | Context panel, pinned files, 10 GB storage (PR 26)                    | Have    |
+| Standalone chats              | yes                                                                   | Have    |
+| Artifacts                     | HTML pages, versions, sandboxed panel                                 | Have    |
+| Cards in answers              | weather, scores and map cards from live sources (`cards` MCP server)  | Have    |
+| Connectors                    | MCP connections per project                                           | Have    |
+| Scheduled tasks               | cron per project (PR 23)                                              | Have    |
+| Search                        | ⌘K over projects and threads                                          | Have    |
+| File uploads in a message     | none (Context panel only)                                             | Gap     |
+| Images in the composer        | none                                                                  | Gap     |
+| Web search for the agent      | every mode; sources shown in the thread (see architecture, Web)       | Have    |
+| Share a chat                  | none                                                                  | Gap     |
+| Profile preferences / styles  | none                                                                  | Gap     |
+| Usage and limits              | none                                                                  | Gap     |
+| Voice input                   | web: clip heard by a model on the OpenRouter key; Mac app: none       | Partial |
+| Settings                      | general, credentials, environment, MCP, notifications, device, memory | Have    |
+| Desktop / mobile              | Tauri shell; native Rune Mac app in progress                          | Have    |
 
 ## How gaps 1-3 are built (PR 48)
 
