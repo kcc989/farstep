@@ -2501,6 +2501,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ListPullRequestChecks: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.checks())),
 
+          ListRepoFiles: (payload) =>
+            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.repoFiles())),
+
           GetThreadDiff: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.diff())),
 

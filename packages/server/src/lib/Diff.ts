@@ -35,6 +35,16 @@ export const GitHubCompare = Schema.Struct({
   files: Schema.optional(Schema.Array(GitHubFile)),
 });
 
+export const GitHubTree = Schema.Struct({
+  tree: Schema.Array(Schema.Struct({ path: Schema.String, type: Schema.String })),
+});
+
+/** A menu that finds files by name does not need more than this. */
+const MAX_FILES = 20_000;
+
+export const filesOfTree = ({ tree }: typeof GitHubTree.Type): ReadonlyArray<string> =>
+  tree.flatMap((item) => (item.type === "blob" ? [item.path] : [])).slice(0, MAX_FILES);
+
 const statusOf = (status: string): DiffFile["status"] =>
   status === "added" || status === "copied"
     ? "added"

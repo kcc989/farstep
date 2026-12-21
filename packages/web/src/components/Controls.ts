@@ -28,6 +28,7 @@ import {
   SetControls,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { FocusField } from "./Focus.ts";
 
 /* ---------- Words ---------- */
 
@@ -668,14 +669,6 @@ const FocusQuestion = Mount.make("FocusQuestion", {}, (card: HTMLDivElement) =>
 
     if (!typing || (at.matches(".composer-input") && at.value.trim() === ""))
       card.focus({ preventScroll: true });
-
-    return Component.noop;
-  }),
-);
-
-const FocusField = Mount.make("FocusField", {}, (field: HTMLInputElement) =>
-  Effect.sync(() => {
-    field.focus();
 
     return Component.noop;
   }),

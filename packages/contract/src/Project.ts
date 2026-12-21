@@ -2,6 +2,18 @@ import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { EnvironmentId, McpConnectionId, ProjectId, ThreadId } from "./Ids.ts";
 
+/** The six thread states. The overview groups threads by these. */
+export const ThreadState = Schema.Literals([
+  "Working",
+  "WaitingOnYou",
+  "ReadyForReview",
+  "Landing",
+  "Idle",
+  "Resolved",
+]);
+
+export type ThreadState = typeof ThreadState.Type;
+
 /**
  * Where a repository's code lives: GitHub, or this Farstep's own git storage
  * (Cloudflare Artifacts). Missing on repositories added before the choice: GitHub.
@@ -109,6 +121,8 @@ export const Project = Schema.Struct({
   createdAt: Schema.Number,
   /** Missing on projects made before conversations existed: those are projects. */
   kind: Schema.optional(ProjectKind),
+  /** Of a conversation: what its agent does now. Read with the project, never stored. */
+  state: Schema.optional(ThreadState),
 });
 
 export type Project = typeof Project.Type;

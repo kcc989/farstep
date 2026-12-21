@@ -9,6 +9,7 @@ import {
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { MemoryFile, Project } from "@farstep/contract/Project";
 import {
+  ATTACHMENTS_FOLDER,
   type Attachment,
   Entry,
   type ThreadShare,
@@ -38,7 +39,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, Head, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles, Markdown, MarkdownParser } from "effect/ui/html";
 import { keepDraft, readDraft } from "../client/Drafts.ts";
 import {
@@ -91,7 +92,9 @@ import {
   GetChangeDiff,
   SetAutoFix,
   ListCustomizations,
+  ListFiles,
   ListMcpCatalog,
+  ListRepoFiles,
   ListCredentials,
   ListMemory,
   ListPullRequestChecks,
@@ -116,6 +119,7 @@ import {
   replaceToken,
   rowsOf,
   SlashItem,
+  tokenOf,
 } from "../ui/Slash.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
@@ -2626,6 +2630,20 @@ export const ThreadPageNoDeps = Html.component({
       query: GetThreadShare,
       args: ({ props, model }) => (model.share ? { threadId: props.threadId } : undefined),
     },
+    repoFiles: {
+      query: ListRepoFiles,
+      args: ({ props, model }) =>
+        tokenOf(model.draft)?.kind === "at"
+          ? { threadId: ThreadId.make(props.threadId) }
+          : undefined,
+    },
+    storage: {
+      query: ListFiles,
+      args: ({ props, model }) =>
+        tokenOf(model.draft)?.kind === "at"
+          ? { projectId: ProjectId.make(props.projectId) }
+          : undefined,
+    },
     catalog: {
       query: ListMcpCatalog,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
@@ -3091,6 +3109,18 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
   },
+  head: ({ queries }) => {
+    const summary = viewOf(queries.feed)?.summary ?? null;
+
+    if (summary === null) return [];
+
+    const project = Option.getOrNull(AsyncResult.value(queries.project));
+
+    // A project's own chat, and a conversation, go by the project's name.
+    const title = summary.kind === "worker" ? summary.title : (project?.name ?? summary.title);
+
+    return [Head.title(summary.state === "WaitingOnYou" ? `● ${title}` : title)];
+  },
   subscriptions: ({ model, props }) => [
     Subscription.make("keep-draft", model.draft, (draft) =>
       Stream.fromEffectDrain(keepDraft(props.threadId, draft)),
@@ -3156,6 +3186,20 @@ export const ThreadPageNoDeps = Html.component({
                 onSuccess: ({ value: found }) => found.items,
               }),
               summary?.kind === "worker" && !conversation,
+              {
+                files: AsyncResult.getOrElse(h.queries.repoFiles, (): ReadonlyArray<string> => []),
+                storage: AsyncResult.match(h.queries.storage, {
+                  onInitial: () => [],
+                  onFailure: () => [],
+                  onSuccess: ({ value: found }) =>
+                    found.files.flatMap(({ path }) =>
+                      path.startsWith(`${ATTACHMENTS_FOLDER}/`) ? [] : [path],
+                    ),
+                }),
+                threads: threads.filter(
+                  (thread) => thread.kind === "worker" && thread.id !== h.props.threadId,
+                ),
+              },
             );
 
         const empty = model.draft.trim() === "" && model.files.length === 0;
@@ -3570,6 +3614,8 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListPullRequestChecks.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
+    ListRepoFiles.layer,
+    ListFiles.layer,
     ListCustomizations.layer,
     GetMcpPrompt.layer,
     CompleteMcpArgument.layer,

@@ -1,7 +1,7 @@
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, type HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
 import { NotificationFeed } from "./client/Feeds.ts";
 import { SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts";
@@ -234,6 +234,10 @@ export const App = Html.component({
           : $.run(SaveApiUrl.make({ url: $.model.server }).pipe(Command.asNoop)),
       ClickedRetry: ($) => $.evolve({ session: "checking" }).run(checkSession),
     },
+    head: () => [
+      Head.title("Farstep"),
+      Head.titleTemplate((title) => (title === "Farstep" ? title : `${title} · Farstep`)),
+    ],
     subscriptions: ({ model }) => [
       Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
       model.session === "ready" &&

@@ -20,7 +20,9 @@ export class ListProjects extends UiRpc.QueryService<ListProjects>()("farstep/Li
   client: ApiClient,
   tag: "ListProjects",
   tags: [ProjectsTag],
-  staleTime: "30 seconds",
+  staleTime: "10 seconds",
+  // The sidebar shows which chats work or need the owner.
+  refetchInterval: "20 seconds",
 }) {}
 
 export class GetProject extends UiRpc.QueryService<GetProject>()("farstep/GetProject", {
@@ -152,6 +154,13 @@ export class UpdateProject extends UiRpc.CommandService<UpdateProject>()("farste
   client: ApiClient,
   tag: "UpdateProject",
   invalidates: () => [ProjectsTag, ProjectsTag],
+}) {}
+
+export class DeleteProject extends UiRpc.CommandService<DeleteProject>()("farstep/DeleteProject", {
+  group: Api,
+  client: ApiClient,
+  tag: "DeleteProject",
+  invalidates: () => [ProjectsTag],
 }) {}
 
 /** Make a repository stored in Farstep and add it to the project. */
@@ -750,6 +759,13 @@ export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/
 
 /** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
 export const DiffTag = Query.Tag("diff");
+
+export class ListRepoFiles extends UiRpc.QueryService<ListRepoFiles>()("farstep/ListRepoFiles", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRepoFiles",
+  staleTime: "5 minutes",
+}) {}
 
 export class GetThreadDiff extends UiRpc.QueryService<GetThreadDiff>()("farstep/GetThreadDiff", {
   group: Api,
