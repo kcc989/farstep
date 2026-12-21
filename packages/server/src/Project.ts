@@ -51,6 +51,7 @@ import * as McpEvents from "./lib/McpEvents.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
+import type * as Prompt from "./lib/Prompt.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Credential from "./Credential.ts";
@@ -101,8 +102,6 @@ const LearnJob = Schema.Struct({
 
 const PINNED_PROMPT_LIMIT = 48_000;
 const FILE_LIST_LIMIT = 200;
-
-const CONVERSATION_ROLE = `You are a helpful assistant in a standalone conversation with the owner. It belongs to no software project: there are no worker threads, no repositories and no reports, and you never write a fenced routing block. Answer directly, clearly and briefly. You have a temporary workspace where you may run commands if that helps answer.`;
 
 const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
@@ -225,11 +224,18 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
       /** How to make artifacts, then the ones this project already has. */
       const artifactPrompt = artifacts.list.pipe(
-        Effect.map((list) =>
-          [Artifacts.ARTIFACT_GUIDE, Artifacts.renderArtifacts(list)]
-            .filter((part) => part !== "")
-            .join("\n\n"),
-        ),
+        Effect.map((list) => {
+          const guide: ReadonlyArray<Prompt.Section> = [
+            { key: "artifacts", text: Artifacts.ARTIFACT_GUIDE },
+            { key: "artifact-read", text: Artifacts.ARTIFACT_READ_GUIDE, workspace: true },
+          ];
+
+          const made: ReadonlyArray<Prompt.Section> = [
+            { key: "artifact-list", text: Artifacts.renderArtifacts(list), list: true },
+          ];
+
+          return { guide, list: made };
+        }),
       );
 
       /** This project's layer of agent controls. */
@@ -273,16 +279,26 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             MemoryRepo.open(memoryRepos, project.id, memory).pipe(Effect.ignore),
           );
 
-        return [
-          Memory.MEMORY_GUIDE,
-          Memory.renderIndex("General memory", general.index),
-          Memory.renderIndex("Project memory", own.index),
-        ].join("\n\n");
+        const sections: ReadonlyArray<Prompt.Section> = [
+          { key: "memory", text: Memory.MEMORY_GUIDE },
+          { key: "memory-general", text: Memory.renderIndex("General memory", general.index) },
+          { key: "memory-project", text: Memory.renderIndex("Project memory", own.index) },
+        ];
+
+        return sections;
       }).pipe(
         Effect.catch(() =>
-          Effect.succeed(
-            `${Memory.MEMORY_GUIDE}\n\n(The memory indexes could not be read this turn.)`,
-          ),
+          Effect.succeed<ReadonlyArray<Prompt.Section>>([
+            { key: "memory", text: Memory.MEMORY_GUIDE },
+            {
+              key: "memory-general",
+              text: "# General memory\n(The index could not be read now: use the memory tools.)",
+            },
+            {
+              key: "memory-project",
+              text: "# Project memory\n(The index could not be read now: use the memory tools.)",
+            },
+          ]),
         ),
       );
 
@@ -309,16 +325,22 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         ].join("\n");
 
         let budget = PINNED_PROMPT_LIMIT;
-        const sections: Array<string> = [];
+        const sections: Array<Prompt.Section> = [];
 
         for (const { file, text } of pinned) {
           if (text === null || text.length > budget) {
-            sections.push(`## Pinned: ${file.path}\n(not shown here: read it with curl)`);
+            sections.push({
+              key: `pinned:${file.path}`,
+              text: `# Pinned file: ${file.path}\n(too long to show here: read it from the project files)`,
+            });
             continue;
           }
 
           budget -= text.length;
-          sections.push(`## Pinned: ${file.path}\n${text}`);
+          sections.push({
+            key: `pinned:${file.path}`,
+            text: `# Pinned file: ${file.path}\n${text}`,
+          });
         }
 
         const rest = all.filter((file) => !file.pinned && !file.path.startsWith(".claude/"));
@@ -326,14 +348,20 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         const listing =
           rest.length === 0
             ? ""
-            : `## Other files\n${rest
+            : `# Files in project storage\n${rest
                 .slice(0, FILE_LIST_LIMIT)
                 .map((file) => `- ${file.path} (${file.size} bytes)`)
                 .join(
                   "\n",
                 )}${rest.length > FILE_LIST_LIMIT ? `\n- and ${rest.length - FILE_LIST_LIMIT} more` : ""}`;
 
-        return [usage, ...sections, listing].filter((part) => part !== "").join("\n\n");
+        const out: ReadonlyArray<Prompt.Section> = [
+          { key: "files", text: usage, workspace: true },
+          ...sections,
+          { key: "file-list", text: listing, list: true },
+        ];
+
+        return out;
       });
 
       /** Keep the parsed form of a `.claude/` file; null text forgets it. */
@@ -517,9 +545,14 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           if (project.kind === "conversation") {
             const conversation: TurnContext = {
-              systemPrompt: [CONVERSATION_ROLE, prefs, mem, art, mcpPrompt]
-                .filter((part) => part !== "")
-                .join("\n\n"),
+              sections: [
+                { key: "role", text: `# Your role\n${Routing.CONVERSATION_ROLE}` },
+                { key: "preferences", text: prefs },
+                ...art.guide,
+                ...mem,
+                { key: "mcp", text: mcpPrompt },
+                ...art.list,
+              ],
               model,
               repositories: [],
               setupScript: environment?.setupScript ?? "",
@@ -532,25 +565,37 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             return conversation;
           }
 
-          const sections = [
-            kind === "orchestrator" ? Routing.ORCHESTRATOR_ROLE : Routing.WORKER_ROLE,
-            `# Project: ${project.name}`,
-            prefs,
-            project.instructions === "" ? "" : `# Instructions\n${project.instructions}`,
-            fileContext,
-            repos === ""
-              ? ""
-              : `# Repositories\nEvery thread has these checked out under /workspace:\n${repos}`,
-            mem,
-            art,
-            mcpPrompt,
-            kind === "orchestrator"
-              ? `# Worker threads\n${reports || "(none yet)"}`
-              : `# Other threads\n${reports || "(none yet)"}`,
+          const role = kind === "orchestrator" ? Routing.ORCHESTRATOR_ROLE : Routing.WORKER_ROLE;
+
+          // What changes from message to message comes last: a provider's cache keeps the rest.
+          const sections: ReadonlyArray<Prompt.Section> = [
+            { key: "role", text: `# Your role\n${role}` },
+            { key: "preferences", text: prefs },
+            {
+              key: "project",
+              text: `# Project: ${project.name}${project.instructions === "" ? "" : `\nThe owner's instructions for this project:\n${project.instructions}`}`,
+            },
+            {
+              key: "repositories",
+              text:
+                repos === ""
+                  ? ""
+                  : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}`,
+            },
+            ...art.guide,
+            ...mem,
+            { key: "mcp", text: mcpPrompt },
+            ...fileContext,
+            ...art.list,
+            {
+              key: "threads",
+              text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${reports || "(none yet)"}`,
+              list: true,
+            },
           ];
 
           const context: TurnContext = {
-            systemPrompt: sections.filter((section) => section !== "").join("\n\n"),
+            sections,
             model,
             repositories: project.repositories,
             setupScript: environment?.setupScript ?? "",

@@ -27,29 +27,32 @@ Worker threads can message each other directly, and you. A message from a thread
 - When only the owner can answer (a secret, an account, access, or a product choice that is not clear from the context), answer, to ask the owner. Start nothing. When the owner replies, send the reply to that thread as a "followup".
 - A status note that asks nothing needs only an "answer".
 
-Reply with one or two short sentences for the owner, then end your reply with the fenced blocks, one per route:
+Reply with one or two short sentences for the owner, then end every reply with the fenced blocks, one per route. The block is what starts or continues a thread: without it, nothing happens, whatever your sentences say.
 \`\`\`farstep-route
 {"action": "new" | "followup" | "answer", "threadId": string | null, "title": string | null, "task": string | null}
 \`\`\``;
 
 export const WORKER_ROLE = `You are a worker thread of a software project. You have your own workspace, a git checkout on your own branch. Do the task completely: change the code, run the tests, and commit. Work in progress is pushed after each turn. When the task is done, open a pull request with \`gh pr create\` (authentication is handled for you; never print or ask for tokens). If you need a decision from the owner, stop and ask one clear question.
 
-Other threads of this project are listed below with their ids. When your work depends on another thread's work, or its work depends on yours, you can message it: put one fenced block per message in your final message, at most three. The project chat has the id "project" and reads every report anyway, so message it only to raise something it must decide. To ask the owner a question, ask it in your final message and report "blocked": the owner reads it there. Never message the project chat for that, and never message a thread only to say you are done.
+Other threads of this project are listed below with their ids. They do not see your transcript or your report. So when you need something from another thread, or your work changes or conflicts with what it is doing, message it yourself: put one fenced block per message in your final message, at most three. The project chat has the id "project" and reads every report anyway, so message it only to raise something it must decide. To ask the owner a question, ask it in your final message and report "blocked": the owner reads it there. Never message the project chat for that, and never message a thread only to say you are done.
 \`\`\`farstep-message
 {"to": string, "text": string}
 \`\`\`
-Keep a message self-contained: the other thread does not see your transcript. A message from another thread arrives as your next task; answer it with a farstep-message block only when it asks a question.
+Keep a message self-contained. A message from another thread arrives as your next task; answer it with a farstep-message block only when it asks a question.
 
 End your final message with exactly one fenced block:
 \`\`\`farstep-report
 {"outcome": "done" | "blocked" | "failed", "summary": string, "prUrl": string | null, "testsPassed": number | null, "testsFailed": number | null, "failureCause": string | null}
 \`\`\``;
 
+/** The role of a chat that belongs to no project. */
+export const CONVERSATION_ROLE = `You are a general assistant in a chat of its own. It belongs to no software project: it has no worker threads, repositories or reports, and you never write a farstep-route block. Answer the owner directly.`;
+
 /** One line of the thread list the orchestrator and workers read. */
 export const threadLine = (
   summary: Pick<ThreadSummary, "id" | "title" | "state" | "prUrl" | "report">,
 ) =>
-  `- ${summary.id} "${summary.title}" [${summary.state}]${summary.prUrl === null ? "" : ` PR ${summary.prUrl}`}: ${summary.report?.summary.slice(0, 600) ?? "no report yet"}`;
+  `- ${summary.id} "${summary.title}" [${summary.state}]${summary.prUrl === null ? "" : ` PR ${summary.prUrl}`}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
 
 export const RouteAction = Schema.Literals(["new", "followup", "answer"]);
 

@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { EffectiveControls } from "@farstep/contract/Controls";
 import { claudeArgs } from "../lib/Approvals.ts";
+import * as Prompt from "../lib/Prompt.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import {
   AdapterError,
@@ -503,7 +504,12 @@ const claude: CliSpec = {
   runningCost: true,
   prepare: (_host, grant) =>
     AccessGrant.guards.ClaudeToken(grant)
-      ? Effect.succeed({ CLAUDE_CODE_OAUTH_TOKEN: grant.token, IS_SANDBOX: "1" })
+      ? Effect.succeed({
+          CLAUDE_CODE_OAUTH_TOKEN: grant.token,
+          IS_SANDBOX: "1",
+          // Farstep's memory is the agent's memory; the CLI's own would be lost with the container.
+          CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+        })
       : Effect.fail(new AdapterError({ message: "wrong grant for Claude", retryable: false })),
 };
 
@@ -519,7 +525,7 @@ const antigravity: CliSpec = {
   command: ({ prompt, model, systemPrompt, sessionId }) => [
     "agy",
     "-p",
-    `${systemPrompt}\n\n${prompt}`,
+    Prompt.inMessage(systemPrompt, prompt),
     "--output-format",
     "stream-json",
     "--model",

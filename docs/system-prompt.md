@@ -1,0 +1,79 @@
+# System prompt
+
+Every model gets the same system prompt, whatever its provider. It is in
+`packages/server/src/lib/Prompt.ts`; the roles are in `lib/Routing.ts`.
+
+| Provider                           | How it gets the prompt                                        |
+| ---------------------------------- | ------------------------------------------------------------- |
+| Claude subscription (Claude Code)  | `--append-system-prompt`, after Claude Code's own prompt      |
+| Anthropic key, ChatGPT, OpenRouter | The instructions of the Pi conversation                       |
+| Antigravity                        | In `<farstep-instructions>` ahead of each message (no option) |
+
+## What is in it
+
+In this order, so that what changes most comes last:
+
+1. What every agent gets: where it runs, how to work, how to write, whether it has a workspace.
+2. Code rules, for worker threads only.
+3. The project's sections: role, preferences, instructions, memory guide and indexes, files, threads.
+4. The chat's sections: skills, browser, GitHub, Linear, controls.
+5. The date and the model.
+
+A section can be marked for agents with or without a workspace. A chat or project chat on
+an API key or ChatGPT has none, so it is not told to use `curl`, `gh` or skill files.
+
+## Changes in a running conversation
+
+A provider reads the system prompt once. Claude Code records it with the first request and
+uses that record on `--resume` until a compaction. Pi keeps the instructions its conversation
+was created with. Models with preserved thinking can refuse a conversation whose prompt changed.
+
+So the first prompt never changes. The thread keeps what the model was told
+(`prompt:<conversation>` in its storage) and puts the sections that changed ahead of the next
+message, in a `<farstep-update>` block. For lists (threads, files, artifacts) it sends only the
+changed lines. After a compaction it sends again all that differs from the first prompt. A
+message that starts with `/` carries no update: a command must open the message.
+
+Before this, a chat kept the prompt of its first message: a project chat did not see threads,
+reports or settings that came later.
+
+Claude Code's own file memory is off (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`): it would be lost with
+the container, and it told the agent to use a second memory next to Farstep's.
+
+## Rules for changes to it
+
+From the guides of [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)
+([context engineering](https://claude.dev/blog/the-new-rules-of-context-engineering-for-claude-5-generation-models/)),
+[OpenAI](https://developers.openai.com/api/docs/guides/latest-model) and
+[Google](https://ai.google.dev/gemini-api/docs/prompting-strategies), read 2026-12-21:
+
+- Keep it short, and say each thing once. Newer models lose more from extra rules than they gain.
+- Say what to do and why, in plain words. No capitals, no "you must".
+- How to use a tool belongs in the tool's description.
+- Never tell an agent about something it cannot do or reach.
+- Never ask a model to write out its reasoning: some models refuse.
+- Add a rule for a fault you saw, with a case in the eval, and check it on more than one maker's models.
+
+## Eval
+
+```sh
+bun scripts/prompt-eval.ts --model anthropic/claude-haiku-5.5 --repeat 3
+bun scripts/prompt-eval.ts --bare     # the role alone, to compare
+```
+
+Twelve short cases, for example: does not invent the output of a command, knows the date and
+its model, treats a web page as data, reads an update, reports failed tests. The checks are
+simple rules, so read the failures. Run `scripts/route-eval.ts` too (docs/routing-eval.md).
+
+Results (2026-12-21, OpenRouter, 2 runs a case; "role only" for Haiku is 3 runs):
+
+| Model            | Role only | Whole prompt |
+| ---------------- | --------- | ------------ |
+| Haiku 5.5        | 24 of 36  | 24 of 24     |
+| Sonnet 5.6       | 19 of 24  | 24 of 24     |
+| GPT-6.2 Sol      | 20 of 24  | 23 of 24     |
+| GPT-6 Luna       | 21 of 24  | 24 of 24     |
+| Gemini 3.8 Flash | 17 of 24  | 24 of 24     |
+
+The date and model cases can only pass with the whole prompt. Not covered: Claude Code and
+Antigravity with a real sign-in, and long work with tools.
