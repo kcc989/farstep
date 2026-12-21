@@ -7,6 +7,7 @@ import {
   ThreadSummary,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -145,6 +146,11 @@ const applyStep = (view: AuthView, step: AuthStep): AuthView =>
     Failed: ({ reason }) => ({ ...view, need: null, failed: reason }),
   });
 
+/** How many times a cut browser sign-in starts again by itself, and the pause before each. */
+const AUTH_RETRIES = 2;
+
+const RETRY_GAP = "1 second";
+
 /** One in-app sign-in. `attempt` makes each try its own stream. */
 export class AuthFeed extends Query.StreamService<AuthFeed>()("farstep/AuthFeed", {
   args: {
@@ -162,25 +168,65 @@ export class AuthFeed extends Query.StreamService<AuthFeed>()("farstep/AuthFeed"
     Effect.gen(function* () {
       const client = yield* ApiClient;
 
+      /**
+       * One run of the sign-in. A browser sign-in whose stream is cut with no result (a deploy
+       * restarts the server side) starts again on the same credential: the server joins the
+       * vendor CLI still running, so the same page and code go on.
+       */
+      const run = (
+        provider: Provider,
+        label: string,
+        method: "browser" | "token",
+        credential: string,
+        retries: number,
+      ): Stream.Stream<AuthStep> =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const session = yield* Ref.make(credential);
+            const cut = yield* Ref.make("The sign-in stopped before it finished. Try again.");
+
+            const over = yield* Ref.make(false);
+
+            const after = Effect.gen(function* () {
+              if (yield* Ref.get(over)) return Stream.empty;
+
+              const id = yield* Ref.get(session);
+
+              if (method === "browser" && retries > 0 && id !== "") {
+                return run(provider, label, method, id, retries - 1).pipe(
+                  Stream.onStart(Effect.sleep(RETRY_GAP)),
+                );
+              }
+
+              // A stream that ends with no result must not leave the sign-in spinning.
+              return Stream.make(AuthStep.cases.Failed.make({ reason: yield* Ref.get(cut) }));
+            });
+
+            return UiRpc.wrapStream(
+              client.StartAuth(
+                credential === ""
+                  ? { provider, label, method }
+                  : { provider, label, method, credentialId: CredentialId.make(credential) },
+              ),
+            ).pipe(
+              Stream.tap((step) =>
+                AuthStep.isAnyOf(["Done", "Failed"])(step)
+                  ? Ref.set(over, true)
+                  : AuthStep.isAnyOf(["NeedInput", "ShowCode"])(step) &&
+                      step.sessionId !== undefined
+                    ? Ref.set(session, step.sessionId)
+                    : Effect.void,
+              ),
+              Stream.catch((error) =>
+                Stream.fromEffect(Ref.set(cut, String(error))).pipe(Stream.drain),
+              ),
+              Stream.concat(Stream.unwrap(after)),
+            );
+          }),
+        );
+
       return ({ provider, label, renew, method }) =>
-        UiRpc.wrapStream(
-          client.StartAuth(
-            renew === ""
-              ? { provider, label, method }
-              : { provider, label, method, credentialId: CredentialId.make(renew) },
-          ),
-        ).pipe(
-          Stream.catch((error) =>
-            Stream.make(AuthStep.cases.Failed.make({ reason: String(error) })),
-          ),
-          // A stream that ends with no result must not leave the sign-in spinning.
-          Stream.concat(
-            Stream.make(
-              AuthStep.cases.Failed.make({
-                reason: "The sign-in stopped before it finished. Try again.",
-              }),
-            ),
-          ),
+        run(provider, label, method, renew, AUTH_RETRIES).pipe(
           Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
           Stream.mapAccum(
             () => noAuth,
