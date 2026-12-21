@@ -231,6 +231,25 @@ export const ProbeResult = Schema.Struct({
    * thread: milliseconds after the first. Live output gives about 0, 1000, 2000...
    */
   streamLagMs: Schema.optional(Schema.Array(Schema.Number)),
+  /** Where the time of a start and of a turn's first step goes. */
+  speed: Schema.optional(
+    Schema.Struct({
+      /** The cold start in parts: intercepts, the platform's boot, the CA, files and clones. */
+      armMs: Schema.Number,
+      bootMs: Schema.Number,
+      trustMs: Schema.Number,
+      prepareMs: Schema.Number,
+      /** Getting the workspace for a second turn, while the container runs. */
+      warmStartMs: Schema.Number,
+      /** One command that does nothing: the round trip to the container. */
+      execMs: Schema.Number,
+      /** `claude --version`: the CLI's own start. */
+      cliVersionMs: Schema.Number,
+      /** A Claude Code turn without a sign-in: to its first output line, and to its exit. Null on a timeout. */
+      cliFirstLineMs: Schema.NullOr(Schema.Number),
+      cliExitMs: Schema.NullOr(Schema.Number),
+    }),
+  ),
 });
 
 export type ProbeResult = typeof ProbeResult.Type;

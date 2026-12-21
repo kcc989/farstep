@@ -397,12 +397,36 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         Effect.gen(function* () {
           const project = yield* info;
 
-          const environment =
-            project.environmentId === null ? null : yield* owner.environment(project.environmentId);
+          // Every part is its own read (the owner, memory, files, Linear), so they run
+          // together: a message waits for the slowest one, not for their sum.
+          const [
+            environment,
+            mem,
+            preferences,
+            art,
+            linearToken,
+            reports,
+            fileContext,
+            custom,
+            layers,
+          ] = yield* Effect.all(
+            [
+              project.environmentId === null
+                ? Effect.succeed(null)
+                : owner.environment(project.environmentId),
+              memoryPrompt,
+              owner.preferences(),
+              artifactPrompt,
+              linearAuth,
+              reportsPrompt,
+              filesPrompt,
+              effectiveCustomization,
+              controlLayers,
+            ],
+            { concurrency: "unbounded" },
+          );
 
-          const mem = yield* memoryPrompt;
-          const prefs = preferencesPrompt(yield* owner.preferences());
-          const art = yield* artifactPrompt;
+          const prefs = preferencesPrompt(preferences);
 
           const environmentContext = {
             environmentId: environment?.id ?? null,
@@ -424,7 +448,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           // Paused and unsigned connections are left out: threads work on without them.
           // Linear's own MCP server comes with the Linear integration, for every project.
-          const linear = (yield* linearAuth) === null ? [] : [LINEAR_SERVER];
+          const linear = linearToken === null ? [] : [LINEAR_SERVER];
 
           const servers = [
             ...project.mcp
@@ -437,12 +461,6 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             servers.length === 0
               ? ""
               : `# MCP servers\nThese MCP servers are connected: ${servers.join(", ")}.`;
-
-          const siblings = kind === "worker" ? yield* reportsPrompt : "";
-
-          const fileContext = yield* filesPrompt;
-
-          const custom = yield* effectiveCustomization;
 
           const claude = {
             version: custom.version,
@@ -466,7 +484,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               mcp: [Memory.MEMORY_SERVER, ...servers],
               ...environmentContext,
               claude,
-              controls: yield* controlLayers,
+              controls: layers,
             };
 
             return conversation;
@@ -485,8 +503,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             art,
             mcpPrompt,
             kind === "orchestrator"
-              ? `# Worker threads\n${(yield* reportsPrompt) || "(none yet)"}`
-              : `# Other threads\n${siblings || "(none yet)"}`,
+              ? `# Worker threads\n${reports || "(none yet)"}`
+              : `# Other threads\n${reports || "(none yet)"}`,
           ];
 
           const context: TurnContext = {
@@ -497,7 +515,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             mcp: [Memory.MEMORY_SERVER, ...servers],
             ...environmentContext,
             claude,
-            controls: yield* controlLayers,
+            controls: layers,
           };
 
           return context;

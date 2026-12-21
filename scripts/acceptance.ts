@@ -496,6 +496,10 @@ const program = Effect.gen(function* () {
           result.streamLagMs !== undefined &&
           result.streamLagMs.length === 5 &&
           (result.streamLagMs[4] ?? 0) > 2500,
+        // Each line reaches the thread when it is written, not at a later poll.
+        outputArrivesWhenWritten:
+          result.streamLagMs !== undefined &&
+          result.streamLagMs.every((lag, index) => Math.abs(lag - index * 1000) < 500),
       };
 
       console.log(

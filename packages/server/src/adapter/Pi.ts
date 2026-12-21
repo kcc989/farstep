@@ -1114,7 +1114,7 @@ export const piAdapter = (
 
       const polled: AgentSession["stream"] = Stream.fromEffectSchedule(
         Effect.zip(newEntries, settled),
-        Schedule.spaced("700 millis"),
+        Schedule.spaced("250 millis"),
       ).pipe(
         Stream.takeUntil(([, done]) => Option.isSome(done)),
         Stream.flatMap(([entries, done]) => {

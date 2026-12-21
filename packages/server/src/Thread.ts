@@ -47,6 +47,7 @@ import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
   AdapterError,
@@ -215,6 +216,16 @@ const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`
 
 /** The environment's variables as `export` lines, sourced before each agent command. */
 const ENV_FILE = "/var/farstep/env.sh";
+
+/** How long an effect took, in milliseconds. */
+const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const from = Date.now();
+
+    yield* effect;
+
+    return Date.now() - from;
+  });
 
 const entryKey = (seq: number) => `e:${String(seq).padStart(10, "0")}`;
 
@@ -504,6 +515,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       let live: { readonly key: string; readonly session: AgentSession } | null = null;
 
+      /**
+       * What this object last set up in the running container: the egress it armed and
+       * the files it wrote. While both still hold, a turn or a tool call starts with one
+       * question to the container (is it running) in place of five commands.
+       */
+      let prepared: { readonly armed: string; readonly config: string } | null = null;
+
+      /** The parts of the last workspace start, for the speed probe. */
+      let lastStart: (Box.StartTimes & { readonly prepareMs: number }) | null = null;
+
+      // One setup at a time: a second caller (tool calls of one turn run together) waits
+      // for the clones of the first, and then finds the work done.
+      const boxLock = yield* Semaphore.make(1);
+
+      /** Stop the container; the next start sets everything up again. */
+      const dropBox = Effect.suspend(() => {
+        prepared = null;
+
+        return box.destroy().pipe(Effect.ignore);
+      });
+
       const loadMeta = kv.get(Meta, "meta");
 
       const meta = loadMeta.pipe(
@@ -792,19 +824,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const ensureContainer = (provider: Provider) =>
         Effect.gen(function* () {
           const current = yield* meta;
-
-          const started = yield* Box.start(box, {
-            egress: yield* egress(current.summary.projectId, current.summary.id, provider),
-            mcp: yield* loopback(
-              InterceptProps.cases.Mcp.make({
-                projectId: current.summary.projectId,
-                threadId: current.summary.id,
-              }),
-            ),
-            context: yield* loopback(
-              InterceptProps.cases.Context.make({ projectId: current.summary.projectId }),
-            ),
-          });
+          const armed = `${provider}|${choiceOf(current)?.credentialId ?? ""}`;
 
           const servers = Object.fromEntries(
             [...serversOf(current), PermitMcp.SERVER].map((name) => [
@@ -822,21 +842,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           ].join("");
 
-          // The CLI gets gateway URLs only; tokens stay outside the container.
-          // Variables are read again on each call, so an edit reaches the next command.
-          yield* Box.sh(
-            box,
-            `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(exports)} > ${ENV_FILE}`,
-          );
-
           const claude = current.context?.claude;
 
+          // The CLI gets gateway URLs only; tokens stay outside the container.
+          // Variables are read again on each call, so an edit reaches the next command.
+          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(exports)} > ${ENV_FILE}`;
+
           // The project's .claude folder: skills, agents, commands, hooks and plugins.
-          if (claude !== undefined) {
-            const synced = yield* Box.sh(
-              box,
-              Customize.syncScript(claude, provider === "claude-subscription"),
-            );
+          const sync =
+            claude === undefined
+              ? null
+              : Customize.syncScript(claude, provider === "claude-subscription");
+
+          const config = `${files}\n${sync ?? ""}`;
+
+          const writeConfig = Effect.gen(function* () {
+            yield* Box.sh(box, files);
+
+            if (sync === null) return;
+
+            const synced = yield* Box.sh(box, sync);
 
             if (synced.exitCode !== 0) {
               yield* append(
@@ -847,7 +872,36 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               );
             }
+          });
+
+          // Set up by this object and still running: nothing to arm, trust or clone again.
+          if (prepared !== null && prepared.armed === armed && (yield* box.running)) {
+            if (prepared.config !== config) {
+              yield* writeConfig;
+              prepared = { armed, config };
+            }
+
+            return false;
           }
+
+          prepared = null;
+
+          const { started, times } = yield* Box.startTimed(box, {
+            egress: yield* egress(current.summary.projectId, current.summary.id, provider),
+            mcp: yield* loopback(
+              InterceptProps.cases.Mcp.make({
+                projectId: current.summary.projectId,
+                threadId: current.summary.id,
+              }),
+            ),
+            context: yield* loopback(
+              InterceptProps.cases.Context.make({ projectId: current.summary.projectId }),
+            ),
+          });
+
+          const preparing = Date.now();
+
+          yield* writeConfig;
 
           if (started) {
             // Only the setup step may save the setup cache; the agent never can.
@@ -856,7 +910,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* egress(current.summary.projectId, current.summary.id, provider, true),
             );
 
-            const prepared = yield* prepareWorkspace(current).pipe(
+            const made = yield* prepareWorkspace(current).pipe(
               Effect.ensuring(
                 egress(current.summary.projectId, current.summary.id, provider).pipe(
                   Effect.flatMap((plain) => Box.armEgress(box, plain)),
@@ -865,19 +919,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ),
             );
 
-            if (prepared.exitCode !== 0) {
+            if (made.exitCode !== 0) {
               yield* append(
                 Entry.cases.Notice.make({
                   id: "",
                   at: 0,
-                  text: `Workspace setup failed:\n${prepared.stderr.slice(-4000)}`,
+                  text: `Workspace setup failed:\n${made.stderr.slice(-4000)}`,
                 }),
               );
             }
           }
 
+          lastStart = { ...times, prepareMs: Date.now() - preparing };
+          prepared = { armed, config };
+
+          yield* Effect.logInfo(
+            `thread ${current.summary.id}: workspace ${started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
+          );
+
           return started;
         }).pipe(
+          Semaphore.withPermit(boxLock),
           Effect.mapError(
             (cause) =>
               new AdapterError({ message: `container: ${String(cause)}`, retryable: true }),
@@ -1743,7 +1805,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* setSummary({ change: { ...change, state: "merged" } });
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Merged." }));
             yield* setState("Resolved");
-            yield* box.destroy().pipe(Effect.ignore);
+            yield* dropBox;
 
             return;
           }
@@ -1766,6 +1828,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         if (current.summary.state !== "Landing" || (url === null && open === null))
           return "done" as const;
+
+        // Landing arms its own egress, so the next turn arms the agent's again.
+        prepared = null;
 
         yield* Box.start(box, {
           egress: yield* loopback(
@@ -1803,7 +1868,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         if (prState === "MERGED") {
           yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Merged." }));
           yield* setState("Resolved");
-          yield* box.destroy().pipe(Effect.ignore);
+          yield* dropBox;
 
           return "done" as const;
         }
@@ -2220,7 +2285,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* closeRun(true);
             yield* setState("Resolved");
             yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
-            yield* box.destroy().pipe(Effect.ignore);
+            yield* dropBox;
           }),
 
         reopen: () => setState("Idle").pipe(Effect.asVoid),
@@ -2237,7 +2302,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             live = null;
 
             yield* drive.cancel("turn").pipe(Effect.ignore);
-            yield* box.destroy().pipe(Effect.ignore);
+            yield* dropBox;
             // SAFETY: the raw storage is this object's own; nothing reads it after the wipe.
             yield* Effect.promise(() => state.raw.storage.deleteAlarm());
             yield* Effect.promise(() => state.raw.storage.deleteAll());
@@ -2371,7 +2436,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Fault test: the container goes away mid-turn; thread state is left as it is. */
-        killContainer: () => box.destroy().pipe(Effect.ignore),
+        killContainer: () => dropBox,
 
         /* ---------- the workspace browser (see lib/BrowserBox.ts) ---------- */
 
@@ -2424,6 +2489,44 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* ensureContainer("openrouter-key");
 
             const coldStartMs = Date.now() - startedAt;
+            const cold = lastStart;
+
+            const warmStartMs = yield* timed(ensureContainer("openrouter-key"));
+            const execMs = yield* timed(Box.sh(box, "true"));
+            const cliVersionMs = yield* timed(Box.sh(box, "claude --version"));
+
+            // A turn as the Claude adapter starts it, with a token that is no sign-in: the
+            // CLI starts, reads its MCP servers, is refused and exits. No model runs.
+            const cliTurn = `probe-cli-${startedAt}`;
+            const cliFrom = Date.now();
+
+            yield* Box.sh(
+              box,
+              `cd /workspace/scratch && /opt/farstep/bin/turn ${quote(cliTurn)} claude -p hi --output-format stream-json --verbose --mcp-config /var/farstep/mcp.json`,
+              { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-speedprobe", IS_SANDBOX: "1" },
+            );
+
+            const cliLines = yield* turnLines(
+              (script) =>
+                Box.sh(box, script).pipe(
+                  Effect.map((out) => ({ output: out.stdout })),
+                  Effect.mapError(
+                    (cause) => new AdapterError({ message: String(cause), retryable: true }),
+                  ),
+                ),
+              cliTurn,
+              1,
+            ).pipe(
+              Stream.map((line) => ({ log: line.log, at: Date.now() - cliFrom })),
+              Stream.runCollect,
+              Effect.timeout("60 seconds"),
+              Effect.catch(() => Effect.succeed([])),
+            );
+
+            yield* Box.sh(box, "pkill -f 'claude -p hi' || true").pipe(Effect.ignore);
+
+            const cliFirstLineMs = [...cliLines].find((line) => line.log)?.at ?? null;
+            const cliExitMs = [...cliLines].find((line) => !line.log)?.at ?? null;
 
             const search = yield* Box.sh(
               box,
@@ -2478,7 +2581,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const [firstArrival = 0] = arrivals;
 
-            yield* box.destroy().pipe(Effect.ignore);
+            yield* dropBox;
 
             const restartedAt = Date.now();
 
@@ -2486,7 +2589,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const restartMs = Date.now() - restartedAt;
 
-            yield* box.destroy().pipe(Effect.ignore);
+            yield* dropBox;
 
             return {
               coldStartMs,
@@ -2499,8 +2602,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               unlistedStatus: unlisted.status,
               unlistedDeniedByProxy: unlisted.denied,
               streamLagMs: [...arrivals].map((at) => at - firstArrival),
+              speed: {
+                ...(cold ?? { armMs: 0, bootMs: 0, trustMs: 0, prepareMs: 0 }),
+                warmStartMs,
+                execMs,
+                cliVersionMs,
+                cliFirstLineMs,
+                cliExitMs,
+              },
             };
-          }).pipe(Effect.ensuring(box.destroy().pipe(Effect.ignore))),
+          }).pipe(Effect.ensuring(dropBox)),
 
         /** CI checks on the pull request, read through Egress so the GitHub token stays there. */
         checks: () =>

@@ -3,7 +3,6 @@ import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand, type WorkerReport } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { EffectiveControls } from "@farstep/contract/Controls";
@@ -59,11 +58,16 @@ export const parseTurnRead = (text: string) => {
       };
 };
 
-const READ_EVERY = "700 millis";
+/** How long one `read-turn` waits in the container for a new line. */
+const READ_WAIT_MS = 2000;
+
+/** The pause between reads when the container has an older `read-turn` that does not wait. */
+const OLD_READ_EVERY_MS = 700;
 
 /**
  * A turn's log lines from line `from`, as they are written. The log is read with short
  * commands, which do not depend on how the container delivers a long command's output.
+ * Each read waits in the container for a new line, so a line arrives when it is written.
  * The exit line comes last and is not a log line.
  */
 export const turnLines = (
@@ -73,23 +77,28 @@ export const turnLines = (
 ): Stream.Stream<{ text: string; log: boolean }, AdapterError, RuntimeContext> => {
   let next = from;
 
-  return Stream.fromEffectSchedule(
-    Effect.suspend(() => sh(`/opt/farstep/bin/read-turn ${quote(turnId)} ${next}`)).pipe(
-      Effect.map((out) => {
-        const read = parseTurnRead(out.output);
+  const read = Effect.gen(function* () {
+    const asked = Date.now();
+    const out = yield* sh(`/opt/farstep/bin/read-turn ${quote(turnId)} ${next} ${READ_WAIT_MS}`);
+    const got = parseTurnRead(out.output);
 
-        next += read.lines.length;
+    next += got.lines.length;
 
-        return read;
-      }),
-    ),
-    Schedule.spaced(READ_EVERY),
-  ).pipe(
-    Stream.takeUntil((read) => read.exit !== null),
-    Stream.flatMap((read) =>
+    // An empty answer that came at once is from a `read-turn` that does not wait.
+    const early = OLD_READ_EVERY_MS - (Date.now() - asked);
+
+    if (got.lines.length === 0 && got.exit === null && early > 0)
+      yield* Effect.sleep(`${early} millis`);
+
+    return got;
+  });
+
+  return Stream.fromEffectRepeat(read).pipe(
+    Stream.takeUntil((got) => got.exit !== null),
+    Stream.flatMap((got) =>
       Stream.fromIterable([
-        ...read.lines.map((text) => ({ text, log: true })),
-        ...(read.exit === null ? [] : [{ text: read.exit, log: false }]),
+        ...got.lines.map((text) => ({ text, log: true })),
+        ...(got.exit === null ? [] : [{ text: got.exit, log: false }]),
       ]),
     ),
   );
