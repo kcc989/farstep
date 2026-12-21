@@ -1,0 +1,411 @@
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { RESOURCE_PREFIX } from "./DeployConfig.ts";
+import * as Git from "./Git.ts";
+
+/**
+ * Project code stored in Farstep itself: one Cloudflare Artifacts repository per
+ * name, in the deployment's own namespace. Workspaces clone and push through the
+ * egress proxy at `code.farstep.internal`, which holds the tokens; no token ever
+ * enters a container. Agents may push any branch but the default one: that one
+ * moves only when the owner merges a thread's change.
+ */
+
+export const Namespace = Cloudflare.Artifacts.Namespace("Code", {
+  namespace: `${RESOURCE_PREFIX}-code`,
+});
+
+export const Binding = Cloudflare.Artifacts.ReadWriteNamespace(Namespace);
+
+export type Client = Effect.Success<typeof Binding>;
+
+export class CodeRepoError extends Schema.TaggedError<CodeRepoError>()("CodeRepoError", {
+  message: Schema.String,
+}) {}
+
+export const DEFAULT_BRANCH = "main";
+
+/** Tokens the proxy uses live this long; a cached one is reused until a minute before. */
+const PROXY_TOKEN_SECONDS = 900;
+
+/** A token for the owner's own machine. */
+export const OWNER_TOKEN_SECONDS = 3600;
+
+const IMPORT_POLLS = 12;
+
+/** Bodies up to this size are read whole; larger pushes are streamed after their commands. */
+export const BUFFER_LIMIT = 8 * 1024 * 1024;
+
+/** A push's commands must end within this many bytes. */
+const COMMAND_LIMIT = 256 * 1024;
+
+const failed = (what: string) => (cause: unknown) =>
+  new CodeRepoError({
+    message: `${what}: ${cause instanceof Error ? cause.message : String(cause)}`,
+  });
+
+/** One ref update in a push. */
+export interface RefUpdate {
+  readonly old: string;
+  readonly new: string;
+  readonly ref: string;
+}
+
+/** The ref updates of a push, and whether all of them were read. */
+export interface PushCommands {
+  readonly updates: ReadonlyArray<RefUpdate>;
+  readonly complete: boolean;
+}
+
+const decoder = new TextDecoder();
+const UPDATE = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) (\S+)$/;
+
+/**
+ * The ref updates at the start of a `git-receive-pack` request body. `complete`
+ * is false while the flush packet that ends them has not arrived, or when a line
+ * is not a ref update (a signed push), so the caller cannot know what the push does.
+ */
+export const receiveCommands = (bytes: Uint8Array): PushCommands => {
+  const updates: Array<RefUpdate> = [];
+  let offset = 0;
+
+  while (offset + 4 <= bytes.length) {
+    const size = Number.parseInt(decoder.decode(bytes.subarray(offset, offset + 4)), 16);
+
+    if (Number.isNaN(size)) return { updates, complete: false };
+
+    if (size === 0) return { updates, complete: true };
+
+    if (size < 4 || offset + size > bytes.length) return { updates, complete: false };
+
+    const line = decoder
+      .decode(bytes.subarray(offset + 4, offset + size))
+      .split("\0")[0]
+      ?.trimEnd();
+
+    offset += size;
+
+    if (line === undefined || line.startsWith("shallow ")) continue;
+
+    const match = UPDATE.exec(line);
+
+    if (match === null) return { updates, complete: false };
+
+    updates.push({ old: match[1] ?? "", new: match[2] ?? "", ref: match[3] ?? "" });
+  }
+
+  return { updates, complete: false };
+};
+
+/** Which repository and git service a workspace request names; null when it is neither. */
+export const route = (
+  url: URL,
+): { readonly name: string; readonly path: string; readonly write: boolean } | null => {
+  const match = /^\/([^/]+)\.git\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(
+    url.pathname,
+  );
+
+  if (match === null) return null;
+
+  const [, name = "", path = ""] = match;
+  const service = path === "info/refs" ? url.searchParams.get("service") : path;
+
+  if (service !== "git-upload-pack" && service !== "git-receive-pack") return null;
+
+  return { name, path, write: service === "git-receive-pack" };
+};
+
+/** The reason a push by an agent is refused, or null when it may go on. */
+export const pushProblem = (parsed: PushCommands, defaultBranch: string): string | null => {
+  if (!parsed.complete) return "the push could not be read";
+
+  return parsed.updates.some((update) => update.ref === `refs/heads/${defaultBranch}`)
+    ? `the branch ${defaultBranch} changes only when the owner merges a thread's change. Push your own branch.`
+    : null;
+};
+
+const isCode =
+  (...codes: ReadonlyArray<string>) =>
+  (cause: { readonly code?: string | undefined }) =>
+    cause.code !== undefined && codes.includes(cause.code);
+
+/** The repository once it is ready, or null when no repository has the name. */
+export const find = (client: Client, name: string) =>
+  client.get(name).pipe(
+    Effect.catchIf(isCode("NOT_FOUND"), () => Effect.succeed(null)),
+    Effect.mapError(failed(`open ${name}`)),
+  );
+
+const README = (name: string) => `# ${name}\n`;
+
+/**
+ * Make the repository, or return it when it exists. With `importUrl` it is a copy
+ * of that public remote; otherwise it starts with one commit, so that a clone has
+ * a branch to start from.
+ */
+export const create = (client: Client, name: string, importUrl: string | null) =>
+  Effect.gen(function* () {
+    const existing = yield* find(client, name).pipe(
+      Effect.catchIf(
+        () => importUrl !== null,
+        () => Effect.succeed(null),
+      ),
+    );
+
+    if (existing !== null) return yield* existing.info().pipe(Effect.mapError(failed("info")));
+
+    if (importUrl !== null) {
+      yield* client.import({ source: { url: importUrl }, target: { name } }).pipe(
+        Effect.catchIf(isCode("ALREADY_EXISTS", "IMPORT_IN_PROGRESS"), () => Effect.void),
+        Effect.mapError((cause) =>
+          cause instanceof CodeRepoError
+            ? cause
+            : new CodeRepoError({
+                message:
+                  cause.code === "REMOTE_AUTH_REQUIRED" || cause.code === "INVALID_URL"
+                    ? "Only a public https git remote can be imported."
+                    : `import: ${cause.message}`,
+              }),
+        ),
+      );
+
+      // An import runs in the background: look until the repository answers.
+      for (let poll = 0; poll < IMPORT_POLLS; poll++) {
+        const ready = yield* client.get(name).pipe(Effect.orElseSucceed(() => null));
+
+        if (ready !== null) return yield* ready.info().pipe(Effect.mapError(failed("info")));
+
+        yield* Effect.sleep("2 seconds");
+      }
+
+      return yield* new CodeRepoError({
+        message: `The import of ${name} is still running. Add the repository again by its name in a minute.`,
+      });
+    }
+
+    const created = yield* client
+      .create(name, { setDefaultBranch: DEFAULT_BRANCH })
+      .pipe(
+        Effect.mapError((cause) =>
+          cause.code === "INVALID_REPO_NAME"
+            ? new CodeRepoError({ message: `Cloudflare does not accept the name ${name}.` })
+            : failed(`create ${name}`)(cause),
+        ),
+      );
+
+    const empty: Git.TreeReader<RuntimeContext> = { tree: () => Effect.succeed([]) };
+
+    yield* Git.commit(
+      {
+        remote: created.remote.replace(/\/$/, ""),
+        token: created.token,
+        branch: DEFAULT_BRANCH,
+        head: null,
+        changes: [{ path: "README.md", content: README(name) }],
+        message: "Start the repository",
+        author: { name: "Farstep", email: "farstep@farstep.internal" },
+        at: Math.floor(Date.now() / 1000),
+      },
+      empty,
+    ).pipe(Effect.mapError((cause) => new CodeRepoError({ message: cause.message })));
+
+    const repo = yield* client.get(name).pipe(Effect.mapError(failed(`open ${name}`)));
+
+    return yield* repo.info().pipe(Effect.mapError(failed("info")));
+  });
+
+interface Access {
+  readonly remote: string;
+  readonly defaultBranch: string;
+  readonly token: string;
+  readonly expiresAt: number;
+}
+
+/**
+ * What the proxy needs to send a request on, kept for each isolate so that a
+ * clone (several requests) mints one token.
+ */
+export const makeAccess = (client: Client) => {
+  const cache = new Map<string, Access>();
+
+  return (name: string, write: boolean) =>
+    Effect.gen(function* () {
+      const key = `${write ? "w" : "r"}:${name}`;
+      const cached = cache.get(key);
+
+      if (cached !== undefined && cached.expiresAt - 60_000 > Date.now()) return cached;
+
+      const repo = yield* find(client, name);
+
+      if (repo === null) return null;
+
+      const info = yield* repo.info().pipe(Effect.mapError(failed("info")));
+
+      const token = yield* repo
+        .createToken(write ? "write" : "read", PROXY_TOKEN_SECONDS)
+        .pipe(Effect.mapError(failed("token")));
+
+      const access: Access = {
+        remote: info.remote.replace(/\/$/, ""),
+        defaultBranch: info.defaultBranch,
+        token: token.plaintext,
+        expiresAt: Date.now() + PROXY_TOKEN_SECONDS * 1000,
+      };
+
+      cache.set(key, access);
+
+      return access;
+    });
+};
+
+const concat = (parts: ReadonlyArray<Uint8Array>) => {
+  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let offset = 0;
+
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+
+  return out;
+};
+
+/**
+ * Read a push's commands from the start of its body, and give back a body that
+ * still holds every byte. A small body comes back as bytes; a large one as a stream.
+ */
+export const peekPush = async (
+  body: ReadableStream<Uint8Array> | null,
+  length: number | null,
+): Promise<{
+  readonly parsed: PushCommands;
+  readonly body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array>;
+}> => {
+  if (body === null) return { parsed: receiveCommands(new Uint8Array()), body: new Uint8Array() };
+
+  if (length !== null && length <= BUFFER_LIMIT) {
+    const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+
+    return { parsed: receiveCommands(bytes), body: bytes };
+  }
+
+  const reader = body.getReader();
+  const held: Array<Uint8Array> = [];
+  let seen: Uint8Array = new Uint8Array();
+  let parsed = receiveCommands(seen);
+  let ended = false;
+
+  while (!parsed.complete && seen.length < COMMAND_LIMIT) {
+    const next = await reader.read();
+
+    if (next.done) {
+      ended = true;
+      break;
+    }
+
+    held.push(next.value);
+    seen = concat(held);
+    parsed = receiveCommands(seen);
+  }
+
+  const rest = new ReadableStream<Uint8Array>({
+    start: (controller) => {
+      for (const chunk of held) controller.enqueue(chunk);
+
+      if (ended) controller.close();
+    },
+    pull: async (controller) => {
+      const next = await reader.read();
+
+      if (next.done) controller.close();
+      else controller.enqueue(next.value);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+
+  return { parsed, body: rest };
+};
+
+export type ProxyResult =
+  | { readonly refused: string; readonly response?: undefined }
+  | { readonly refused?: undefined; readonly response: Response };
+
+/** The headers a git client's request keeps on its way to the store. */
+const PASSED = ["accept", "content-type", "content-encoding", "git-protocol", "user-agent"];
+
+/**
+ * Send a workspace's git request to the repository's own remote, with the token.
+ * `system`: the request is one of the thread's own steps (it may move the default
+ * branch); an agent's push to the default branch is refused.
+ */
+export const proxy = (
+  access: Access,
+  request: globalThis.Request,
+  url: URL,
+  target: NonNullable<ReturnType<typeof route>>,
+  system: boolean,
+) =>
+  Effect.gen(function* (): Effect.fn.Return<ProxyResult, CodeRepoError> {
+    const headers = new Headers();
+
+    for (const name of PASSED) {
+      const value = request.headers.get(name);
+
+      if (value !== null) headers.set(name, value);
+    }
+
+    headers.set("authorization", `Bearer ${access.token}`);
+
+    let body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | null = null;
+
+    if (request.method === "POST") {
+      const size = Number(request.headers.get("content-length") ?? "");
+      const length = Number.isSafeInteger(size) && size >= 0 ? size : null;
+
+      if (target.path === "git-receive-pack" && !system) {
+        if (request.headers.has("content-encoding"))
+          return { refused: "the push could not be read" };
+
+        const peeked = yield* Effect.tryPromise({
+          try: () => peekPush(request.body, length),
+          catch: failed("read push"),
+        });
+
+        const problem = pushProblem(peeked.parsed, access.defaultBranch);
+
+        if (problem !== null) return { refused: problem };
+
+        body = peeked.body;
+      } else {
+        body = request.body;
+      }
+    } else if (request.method !== "GET") {
+      return { refused: `method ${request.method} is not a git request` };
+    }
+
+    const response = yield* Effect.tryPromise({
+      try: () =>
+        fetch(`${access.remote}/${target.path}${url.search}`, {
+          method: request.method,
+          headers,
+          body,
+          redirect: "manual",
+        }),
+      catch: failed("store"),
+    });
+
+    return { response };
+  });
+
+/** `git diff --shortstat` output as numbers. */
+export const shortStat = (text: string) => {
+  const number = (pattern: RegExp) => Number(pattern.exec(text)?.[1] ?? "0");
+
+  return {
+    files: number(/(\d+) files? changed/),
+    insertions: number(/(\d+) insertions?\(\+\)/),
+    deletions: number(/(\d+) deletions?\(-\)/),
+  };
+};

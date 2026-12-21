@@ -12,6 +12,7 @@ import type { MemoryFile, Project } from "@farstep/contract/Project";
 import {
   Entry,
   type ThreadShare,
+  type ChangeRequest,
   type ThreadSummary,
   type WorkerReport,
   type ContextUsage,
@@ -57,6 +58,7 @@ import {
   GetProject,
   GetThreadShare,
   LandThread,
+  GetChangeDiff,
   SetAutoFix,
   ListCustomizations,
   ListMcpCatalog,
@@ -128,6 +130,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedCopyLink: { id: Schema.String },
   ClickedShare: {},
   ClosedShare: {},
+  ClickedViewChange: {},
+  ClosedChange: {},
   ClickedMakeLink: {},
   ClickedUnshare: {},
   ClickedCopyShare: { url: Schema.String },
@@ -399,7 +403,10 @@ const diffView = (h: H, text: string) =>
             sign === "−" && "diff-del",
             line.startsWith("@@") && "diff-hunk",
           )
-          .children(h.span.class("diff-sign").children(sign), sign === "" ? line : line.slice(1));
+          .children(
+            h.span.class("diff-sign").children(sign),
+            sign === "" && !line.startsWith(" ") ? line : line.slice(1),
+          );
       }),
     ),
   );
@@ -1199,6 +1206,135 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
   );
 };
 
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/**
+ * The change card of a thread whose repository is stored in Farstep: what a
+ * pull request card is for GitHub. The owner reads the diff and merges here.
+ */
+const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline: boolean) =>
+  h.section
+    .class("pr-card", inline && "pr-card-inline")
+    .children(
+      h.div
+        .class("pr-card-head")
+        .children(
+          icon(h, "pullRequest", 14, 2),
+          h.span.children(`Change to ${change.repository}`),
+          h.span.class("spacer"),
+          h.span.children(change.state === "merged" ? "Merged" : prStatus[summary.state]),
+        ),
+      h.div.class("pr-card-title").children(summary.title),
+      h.div.class("pr-card-branch").children(`${change.branch} → ${change.base}`),
+      h.div
+        .class("change-stats")
+        .children(
+          h.span.children(plural(change.commits, "commit")),
+          h.span.children(plural(change.files, "file")),
+          h.span.class("change-add").children(`+${change.insertions}`),
+          h.span.class("change-del").children(`−${change.deletions}`),
+        ),
+      h.div
+        .class("pr-card-actions")
+        .children(
+          summary.state === "ReadyForReview" && change.state === "open"
+            ? h.button
+                .class("button button-primary")
+                .attr("title", `Merge into ${change.base} as one commit`)
+                .on("click", ThreadPageMessage.ClickedLand())
+                .children("Merge")
+            : null,
+          h.button
+            .class("button")
+            .attr("type", "button")
+            .on("click", ThreadPageMessage.ClickedViewChange())
+            .children("View changes"),
+        ),
+    );
+
+/** One file of a patch: its path and the hunks, without git's header lines. */
+const patchFiles = (patch: string) =>
+  patch
+    .split(/^diff --git /m)
+    .filter((part) => part.trim() !== "")
+    .map((part) => {
+      const lines = part.split("\n");
+      const path = / b\/(.+)$/.exec(lines[0] ?? "")?.[1] ?? lines[0] ?? "";
+      const start = lines.findIndex((line) => line.startsWith("@@"));
+
+      const note = lines.some((line) => line.startsWith("new file"))
+        ? "new"
+        : lines.some((line) => line.startsWith("deleted file"))
+          ? "deleted"
+          : lines.some((line) => line.startsWith("Binary files"))
+            ? "binary"
+            : "";
+
+      return { path, note, body: start === -1 ? "" : lines.slice(start).join("\n").trimEnd() };
+    });
+
+/** The diff of a change request, file by file. */
+const changeSheet = (
+  h: H,
+  change: ChangeRequest,
+  diff: { readonly patch: string; readonly truncated: boolean } | null,
+) =>
+  h.div.class("sheet-layer").children(
+    h.button
+      .class("sheet-scrim")
+      .attr("aria-label", "Close")
+      .on("click", ThreadPageMessage.ClosedChange()),
+    h.div
+      .class("auth-sheet change-sheet")
+      .attr("role", "dialog")
+      .attr("aria-modal", "true")
+      .attr("aria-labelledby", "change-sheet-title")
+      .children(
+        h.span.class("sheet-grip").attr("aria-hidden", "true"),
+        h.div.class("change-sheet-head").children(
+          h.div.children(
+            h.h2
+              .class("auth-sheet-title")
+              .attr("id", "change-sheet-title")
+              .children(`Changes in ${change.repository}`),
+            h.p
+              .class("pr-card-branch")
+              .children(
+                `${change.branch} → ${change.base} · ${plural(change.files, "file")} · +${change.insertions} −${change.deletions}`,
+              ),
+          ),
+          h.button
+            .class("icon-button")
+            .attr("aria-label", "Close")
+            .on("click", ThreadPageMessage.ClosedChange())
+            .children(icon(h, "close", 16)),
+        ),
+        h.div.class("change-files").children(
+          diff === null
+            ? h.p.class("muted").children("Loading")
+            : diff.patch.trim() === ""
+              ? h.p.class("muted").children("No diff is saved for this change yet.")
+              : patchFiles(diff.patch).map((file) =>
+                  h.section
+                    .key(file.path)
+                    .class("change-file")
+                    .children(
+                      h.div
+                        .class("change-file-head")
+                        .children(
+                          h.span.class("change-file-path").children(file.path),
+                          file.note === "" ? null : h.span.class("repo-host").children(file.note),
+                        ),
+                      file.body === "" ? null : diffView(h, file.body),
+                    ),
+                ),
+          diff !== null && diff.truncated
+            ? h.p.class("muted").children("The diff is long: only its first part is shown here.")
+            : null,
+        ),
+      ),
+  );
+
 /** The pull request card: in the rail on wide screens, at the end of the transcript on narrow ones. */
 const prCard = (
   h: H,
@@ -1207,7 +1343,8 @@ const prCard = (
   checks: ReadonlyArray<PullRequestCheck>,
   inline: boolean,
 ) => {
-  if (summary.prUrl === null) return null;
+  if (summary.prUrl === null)
+    return summary.change === undefined ? null : changeCard(h, summary, summary.change, inline);
 
   const base = project?.repositories[0]?.defaultBranch ?? "main";
 
@@ -2169,6 +2306,8 @@ export const ThreadPageNoDeps = Html.component({
     artifact: Schema.NullOr(Schema.Struct({ artifactId: Schema.String, version: Schema.Number })),
     /** The share dialog is open. */
     share: Schema.Boolean,
+    /** The diff of the thread's change request is open. */
+    change: Schema.Boolean,
     /** The owner message a rewind waits to be confirmed on. */
     rewind: Schema.NullOr(Schema.String),
     /** The highlighted row of the / or @ menu; Escape closes it until the draft changes. */
@@ -2197,6 +2336,11 @@ export const ThreadPageNoDeps = Html.component({
     checks: {
       query: ListPullRequestChecks,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+    },
+    changeDiff: {
+      query: GetChangeDiff,
+      args: ({ props, model }) =>
+        model.change ? { threadId: ThreadId.make(props.threadId) } : undefined,
     },
     memory: {
       query: ListMemory,
@@ -2229,6 +2373,7 @@ export const ThreadPageNoDeps = Html.component({
     reactions: loadReactions(),
     artifact: null,
     share: false,
+    change: false,
     rewind: null,
     slashIndex: 0,
     slashClosed: false,
@@ -2282,7 +2427,7 @@ export const ThreadPageNoDeps = Html.component({
                 LandThread.make({ threadId: $.props.threadId }).pipe(
                   Command.match({
                     onSuccess: done,
-                    onFailure: failed("Could not merge the pull request"),
+                    onFailure: failed("Could not start the merge"),
                   }),
                 ),
               );
@@ -2505,8 +2650,7 @@ export const ThreadPageNoDeps = Html.component({
         LandThread.make({ threadId: $.props.threadId }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
-            onFailure: () =>
-              ThreadPageMessage.FailedSend({ reason: "Could not merge the pull request" }),
+            onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not start the merge" }),
           }),
         ),
       ),
@@ -2538,6 +2682,8 @@ export const ThreadPageNoDeps = Html.component({
     Failed: ($, { reason }) => $.evolve({ notice: reason }),
     ClickedShare: ($) => $.evolve({ share: true, copied: null }),
     ClosedShare: ($) => $.evolve({ share: false }),
+    ClickedViewChange: ($) => $.evolve({ change: true }),
+    ClosedChange: ($) => $.evolve({ change: false }),
     ClickedMakeLink: ($) =>
       $.run(
         ShareThread.make({ threadId: $.props.threadId }).pipe(
@@ -2917,6 +3063,13 @@ export const ThreadPageNoDeps = Html.component({
                 { title: summary?.title ?? projectName, entries: value.entries },
               )
             : null,
+          model.change && summary?.change !== undefined
+            ? changeSheet(
+                h,
+                summary.change,
+                AsyncResult.getOrElse(h.queries.changeDiff, () => null),
+              )
+            : null,
           model.signIn === null || credential === undefined
             ? null
             : h.div.class("sheet-layer").children(
@@ -2993,6 +3146,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     GetModelSettings.layer,
     ListMemory.layer,
     ListPullRequestChecks.layer,
+    GetChangeDiff.layer,
     ListMcpCatalog.layer,
     ListCustomizations.layer,
     GetMcpPrompt.layer,

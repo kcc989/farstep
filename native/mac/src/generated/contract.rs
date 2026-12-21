@@ -25,11 +25,21 @@ pub struct EmptyPayload {}
 /// Every typed failure an RPC can return.
 pub type ApiFailure = ApiError;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RepositoryHost {
+    #[serde(rename = "github")]
+    Github,
+    #[serde(rename = "farstep")]
+    Farstep,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Repository {
     pub slug: String,
     #[serde(rename = "defaultBranch")]
     pub default_branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<RepositoryHost>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +170,26 @@ pub enum ThreadState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChangeRequestState {
+    #[serde(rename = "open")]
+    Open,
+    #[serde(rename = "merged")]
+    Merged,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeRequest {
+    pub repository: String,
+    pub branch: String,
+    pub base: String,
+    pub commits: Num,
+    pub files: Num,
+    pub insertions: Num,
+    pub deletions: Num,
+    pub state: ChangeRequestState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkerReportOutcome {
     #[serde(rename = "done")]
     Done,
@@ -209,6 +239,8 @@ pub struct ThreadSummary {
     pub branch: Option<String>,
     #[serde(rename = "prUrl", default)]
     pub pr_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeRequest>,
     #[serde(default)]
     pub model: Option<ModelChoice>,
     #[serde(default)]
@@ -462,6 +494,46 @@ pub struct StarThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub starred: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateCodeRepoPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub name: String,
+    #[serde(rename = "importUrl", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub import_url: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetCodeRepoAccessPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub name: String,
+    pub write: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CodeRepoAccessScope {
+    #[serde(rename = "read")]
+    Read,
+    #[serde(rename = "write")]
+    Write,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CodeRepoAccess {
+    pub remote: String,
+    pub token: String,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: Num,
+    pub scope: CodeRepoAccessScope,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeDiff {
+    pub patch: String,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1824,6 +1896,35 @@ impl Rpc for LandThread {
     const TAG: &'static str = "LandThread";
     type Payload = LandThreadPayload;
     type Success = ();
+}
+
+/// The `CreateCodeRepo` RPC.
+pub struct CreateCodeRepo;
+
+impl Rpc for CreateCodeRepo {
+    const TAG: &'static str = "CreateCodeRepo";
+    type Payload = CreateCodeRepoPayload;
+    type Success = Project;
+}
+
+/// The `GetCodeRepoAccess` RPC.
+pub struct GetCodeRepoAccess;
+
+impl Rpc for GetCodeRepoAccess {
+    const TAG: &'static str = "GetCodeRepoAccess";
+    type Payload = GetCodeRepoAccessPayload;
+    type Success = CodeRepoAccess;
+}
+
+pub type GetChangeDiffPayload = WatchThreadPayload;
+
+/// The `GetChangeDiff` RPC.
+pub struct GetChangeDiff;
+
+impl Rpc for GetChangeDiff {
+    const TAG: &'static str = "GetChangeDiff";
+    type Payload = GetChangeDiffPayload;
+    type Success = ChangeDiff;
 }
 
 pub type KillContainerPayload = WatchThreadPayload;
