@@ -27,21 +27,27 @@ export const StagedFile = Schema.Struct({
   contentType: Schema.String,
   /** An object URL for an image preview, or null. */
   preview: Schema.NullOr(Schema.String),
+  /** Where the file is already stored, when it comes from a message that was taken back. */
+  stored: Schema.optionalKey(Schema.String),
 });
 
 export type StagedFile = typeof StagedFile.Type;
 
 const staged = new Map<string, File>();
 
+/** A failure that names its own error class is for the console, not for the person. */
+const isTechnical = (text: string) => /^\w*Error\b|\bTransport error\b/.test(text);
+
 /** A failure as one line for the composer. */
 const reasonOf = <E>(error: E) =>
-  Predicate.isString(error) && error !== ""
+  Predicate.isString(error) && error !== "" && !isTechnical(error)
     ? error
     : Predicate.hasProperty(error, "message") &&
         Predicate.isString(error.message) &&
-        error.message !== ""
+        error.message !== "" &&
+        !isTechnical(error.message)
       ? error.message
-      : "The message could not be sent.";
+      : "Try again.";
 
 const fileUrl = (projectId: string, path: string) =>
   `${Session.apiUrl()}/files/${encodeURIComponent(projectId)}/${path
@@ -103,6 +109,17 @@ export const StageFiles = Command.make(
     }),
 );
 
+/** The files of a message that was taken back, for the composer. */
+export const stagedAgain = (attachments: ReadonlyArray<Attachment>): ReadonlyArray<StagedFile> =>
+  attachments.map((item) => ({
+    id: item.path,
+    name: item.name,
+    size: item.size,
+    contentType: item.contentType,
+    preview: null,
+    stored: item.path,
+  }));
+
 /** Forget a staged file, as when the person removes it from the composer. */
 export const UnstageFile = Command.make(
   "farstep/UnstageFile",
@@ -121,6 +138,14 @@ const upload = (projectId: string, threadId: string, files: ReadonlyArray<Staged
     files,
     (item) =>
       Effect.gen(function* () {
+        if (item.stored !== undefined)
+          return {
+            path: item.stored,
+            name: item.name,
+            contentType: item.contentType,
+            size: item.size,
+          };
+
         const file = staged.get(item.id);
 
         if (file === undefined) return yield* Effect.fail(`${item.name} is no longer available.`);

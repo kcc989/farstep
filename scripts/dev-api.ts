@@ -65,8 +65,10 @@ import {
   ThreadEvent,
   type ThreadShare,
   type ThreadSummary,
+  type WaitingMessage,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -1465,7 +1467,10 @@ const setState = (threadId: string, state: ThreadSummary["state"]) =>
     yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
   });
 
-const relabel = (threadId: string, patch: { title?: string; starred?: boolean }) =>
+const relabel = (
+  threadId: string,
+  patch: Partial<Pick<ThreadSummary, "title" | "starred" | "waiting">>,
+) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
 
@@ -1580,6 +1585,60 @@ const reply = (threadId: string, text: string) =>
     } else yield* streamedAnswer(threadId);
 
     yield* setState(threadId, "Idle");
+  });
+
+/** The answers being written now, by thread: a message sent meanwhile waits. */
+const answering = new Map<string, Fiber.Fiber<void>>();
+
+const waitingOf = (threadId: string) => threads.get(threadId)?.summary.waiting ?? [];
+
+const setWaiting = (threadId: string, waiting: NonNullable<ThreadSummary["waiting"]>) =>
+  relabel(threadId, { waiting });
+
+/** Take a message: show it, answer it, then take the first one that waits. */
+const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    yield* append(
+      threadId,
+      Entry.cases.User.make({
+        id: id("e"),
+        at: Date.now(),
+        text: message.text,
+        attachments: [...message.attachments],
+      }),
+    );
+
+    const fiber = yield* Effect.forkDetach(
+      Effect.gen(function* () {
+        yield* reply(threadId, message.text);
+        answering.delete(threadId);
+        yield* takeNext(threadId);
+      }).pipe(Effect.ignore),
+    );
+
+    answering.set(threadId, fiber);
+  });
+
+const takeNext = (threadId: string): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const [next, ...rest] = waitingOf(threadId);
+
+    if (next === undefined) return;
+
+    yield* setWaiting(threadId, rest).pipe(Effect.ignore);
+    yield* take(threadId, next);
+  });
+
+const interrupt = (threadId: string) =>
+  Effect.gen(function* () {
+    const fiber = answering.get(threadId);
+
+    answering.delete(threadId);
+
+    if (fiber !== undefined) yield* Fiber.interrupt(fiber);
+
+    yield* setState(threadId, "Idle");
+    yield* takeNext(threadId);
   });
 
 const missing = (kind: string, key: string) => Effect.fail(new NotFound({ what: kind, id: key }));
@@ -1868,21 +1927,35 @@ const handlers = Api.toLayer({
     Effect.sleep("600 millis").pipe(
       Effect.as({ text: "Find out why the lamp log stops on the ninth of March." }),
     ),
-  SendMessage: ({ threadId, text, attachments }) =>
+  SendMessage: ({ threadId, text, requestId, attachments }) =>
     Effect.gen(function* () {
-      yield* threadOf(threadId);
-      yield* append(
-        threadId,
-        Entry.cases.User.make({
-          id: id("e"),
-          at: Date.now(),
-          text,
-          attachments: [...(attachments ?? [])],
-        }),
-      );
-      yield* Effect.forkDetach(reply(threadId, text));
+      const thread = yield* threadOf(threadId);
+      const message = { requestId, text, attachments: attachments ?? [] };
+
+      if (answering.has(threadId) || thread.summary.state === "Working")
+        yield* setWaiting(threadId, [...waitingOf(threadId), message]);
+      else yield* take(threadId, message);
     }),
-  StopThread: ({ threadId }) => setState(threadId, "Idle"),
+  StopThread: ({ threadId }) => interrupt(threadId),
+  SendNow: ({ threadId, requestId }) =>
+    Effect.gen(function* () {
+      const waiting = waitingOf(threadId);
+
+      yield* setWaiting(threadId, [
+        ...waiting.filter((item) => item.requestId === requestId),
+        ...waiting.filter((item) => item.requestId !== requestId),
+      ]);
+      yield* interrupt(threadId);
+    }),
+  RemoveWaiting: ({ threadId, requestId }) =>
+    Effect.gen(function* () {
+      const waiting = waitingOf(threadId);
+      const rest = waiting.filter((item) => item.requestId !== requestId);
+
+      yield* setWaiting(threadId, rest);
+
+      return { removed: rest.length < waiting.length };
+    }),
   ResolveThread: ({ threadId, resolved }) => setState(threadId, resolved ? "Resolved" : "Idle"),
   RenameThread: ({ threadId, title }) => relabel(threadId, { title: title.trim() }),
   StarThread: ({ threadId, starred }) => relabel(threadId, { starred }),

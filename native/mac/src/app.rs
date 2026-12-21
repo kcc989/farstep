@@ -42,6 +42,7 @@ use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, Sav
 use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread};
 use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
+use crate::generated::contract::{RemoveWaiting, RemoveWaitingPayload, SendNow, SendNowPayload};
 use crate::generated::num::Num;
 use crate::rpc::Client;
 use std::collections::BTreeMap;
@@ -558,6 +559,8 @@ pub enum Update {
     SkillsDone(Result<(), String>),
     /// A rewind finished: reload the thread and edit the removed message.
     Rewound(Route, String),
+    /// The text of a waiting message that was taken back to edit.
+    TakenBack(String),
     /// `.claude/settings.json` was read for its editor.
     SettingsText(Result<String, String>),
     /// Settings > Models saved (reload), or why not.
@@ -1250,6 +1253,10 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     Err(reason) => s.integrations.linear_notice = Some(reason),
                 }
             }
+            Update::TakenBack(text) => {
+                let typed = s.draft.text.trim();
+                s.draft = rune::TextEdit::new(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
+            }
             Update::Rewound(route, text) => {
                 s.draft = rune::TextEdit::new(text);
                 navigate(s, route);
@@ -1888,6 +1895,51 @@ pub fn stop_thread(s: &mut State) {
     std::thread::spawn(move || {
         if client().call::<StopThread>(&WatchThreadPayload { thread_id }).is_err() {
             eprintln!("Farstep: the Api refused the stop");
+        }
+    });
+}
+
+/// Ends the running turn and runs a waiting message next (`ClickedSendNow`).
+pub fn send_now(s: &mut State, request_id: String) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    report(s, "Could not send it now. Try again.", move |client| {
+        client.call::<SendNow>(&SendNowPayload { thread_id, request_id }).map_err(|_| ()).map(|()| None)
+    });
+}
+
+/// Takes a waiting message back; with `edit`, its text goes in the composer (`ClickedTakeBack`).
+pub fn take_back(s: &mut State, request_id: String, text: String, edit: bool) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    report(s, "Could not take the message back. Try again.", move |client| {
+        let done = client.call::<RemoveWaiting>(&RemoveWaitingPayload { thread_id, request_id }).map_err(|_| ())?;
+        Ok(match (done.removed, edit) {
+            (false, _) => {
+                Some(Update::SendFailed("The agent already has this message.".into(), String::new(), Vec::new()))
+            }
+            (true, true) => Some(Update::TakenBack(text)),
+            (true, false) => None,
+        })
+    });
+}
+
+/// Runs a call off the UI thread; what it returns, or `failure`, comes back as an update.
+fn report(
+    s: &State,
+    failure: &'static str,
+    work: impl FnOnce(&crate::rpc::Client) -> Result<Option<Update>, ()> + Send + 'static,
+) {
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let update = match work(&client()) {
+            Ok(None) => return,
+            Ok(Some(update)) => update,
+            Err(()) => Update::SendFailed(failure.into(), String::new(), Vec::new()),
+        };
+        if sender.send((generation, update)).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
         }
     });
 }

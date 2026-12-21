@@ -1238,6 +1238,13 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         return command === null ? submitInput(input, fresh) : compact(command.instructions);
       };
 
+      const filesOf = (input: TurnInput) =>
+        host.runPromise(
+          Effect.forEach(input.attachments, (file) =>
+            host.readFile(file.path).pipe(Effect.map((bytes) => ({ file, bytes }))),
+          ),
+        );
+
       const submitInput = (input: TurnInput, fresh: boolean) =>
         Effect.tryPromise({
           try: async () => {
@@ -1257,16 +1264,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
             const expanded = await host.runPromise(host.mcp.expand(prompt));
 
-            const files = await host.runPromise(
-              Effect.forEach(input.attachments, (file) =>
-                host.readFile(file.path).pipe(Effect.map((bytes) => ({ file, bytes }))),
-              ),
-            );
-
             const submission = await conversation.submit(
               {
                 type: "input",
-                content: userContent(expanded, files),
+                content: userContent(expanded, await filesOf(input)),
                 requestId: input.requestId,
               },
               ctx,
@@ -1277,6 +1278,35 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           catch: (cause) =>
             new AdapterError({ message: `submit: ${String(cause)}`, retryable: true }),
         });
+
+      /**
+       * A steer: the harness places it after the current tool round. It refuses one that
+       * comes when the run is over, and the message then opens the next turn. So does one
+       * in a worker with prompt hooks, which may block it.
+       */
+      const join = (input: TurnInput) =>
+        worker && host.hooks.includes("UserPromptSubmit")
+          ? Effect.succeed(false)
+          : Effect.tryPromise(async () => {
+              const expanded = await host.runPromise(host.mcp.expand(input.text));
+
+              const submission = await conversation.submit(
+                {
+                  type: "input",
+                  content: userContent(expanded, await filesOf(input)),
+                  requestId: input.requestId,
+                  whenBusy: "steer",
+                  whenIdle: "reject",
+                },
+                ctx,
+              );
+
+              // One that comes while the last answer is written gets an answer of its own
+              // after it: the turn ends with the newest message, not with the first.
+              submissionId = submission.id;
+
+              return true;
+            }).pipe(Effect.catch(() => Effect.succeed(false)));
 
       const settled = Effect.suspend(() =>
         blocked !== undefined
@@ -1416,6 +1446,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
             yield* submit(input, false);
           }),
         stream,
+        join,
         stop: Effect.promise(() => conversation.abort(ctx)).pipe(Effect.ignore),
         report: Effect.sync((): WorkerReport => ({
           outcome: "done",

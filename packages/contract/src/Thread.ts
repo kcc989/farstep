@@ -96,6 +96,28 @@ export const ChangeDiff = Schema.Struct({
 
 export type ChangeDiff = typeof ChangeDiff.Type;
 
+/**
+ * A file or image sent with a message. The bytes are in project storage at
+ * `path`, under ATTACHMENTS_FOLDER; clients upload them first with PUT /files.
+ */
+export const Attachment = Schema.Struct({
+  path: Schema.String,
+  name: Schema.String,
+  contentType: Schema.String,
+  size: Schema.Number,
+});
+
+export type Attachment = typeof Attachment.Type;
+
+/** An owner message that waits for the running turn. It is not in the transcript yet. */
+export const WaitingMessage = Schema.Struct({
+  requestId: Schema.String,
+  text: Schema.String,
+  attachments: Schema.Array(Attachment),
+});
+
+export type WaitingMessage = typeof WaitingMessage.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -120,6 +142,8 @@ export const ThreadSummary = Schema.Struct({
   autoFix: Schema.optionalKey(Schema.Boolean),
   /** Starred threads sort first in lists. */
   starred: Schema.optionalKey(Schema.Boolean),
+  /** Owner messages the agent has not taken yet, in order; missing when there are none. */
+  waiting: Schema.optionalKey(Schema.Array(WaitingMessage)),
 });
 
 /** Longest thread title the owner can set. */
@@ -223,19 +247,6 @@ export const McpCompletionRef = Schema.Struct({
 });
 
 export type McpCompletionRef = typeof McpCompletionRef.Type;
-
-/**
- * A file or image sent with a message. The bytes are in project storage at
- * `path`, under ATTACHMENTS_FOLDER; clients upload them first with PUT /files.
- */
-export const Attachment = Schema.Struct({
-  path: Schema.String,
-  name: Schema.String,
-  contentType: Schema.String,
-  size: Schema.Number,
-});
-
-export type Attachment = typeof Attachment.Type;
 
 /** The storage folder for attachments: `attachments/<threadId>/<id>-<name>`. */
 export const ATTACHMENTS_FOLDER = "attachments";

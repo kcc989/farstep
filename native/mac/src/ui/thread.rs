@@ -4,7 +4,7 @@
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::button;
-use super::parts::{activity_line, composer, elevate, icon, icon_button, label, link, user_message};
+use super::parts::{activity_line, composer, elevate, icon, icon_button, label, link, user_message, waiting_messages};
 use super::prose::{live_prose, prose};
 use super::steps::{self, Call, Results};
 use crate::app::answer_approval;
@@ -421,6 +421,7 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
         .into_iter()
         .chain(transcript)
         .chain(activity.map(|line| ("activity".to_owned(), line)))
+        .chain(waiting_messages(s, p))
         .enumerate()
         .map(|(index, (id, row))| {
             let above = if index == 0 { 0.0 } else { 24.0 };

@@ -163,6 +163,16 @@ export const TurnContext = Schema.Struct({
 
 export type TurnContext = typeof TurnContext.Type;
 
+const Queued = Schema.Struct({
+  requestId: Schema.String,
+  text: Schema.String,
+  attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
+  waiting: Schema.optionalKey(Schema.Boolean),
+});
+
+type Queued = typeof Queued.Type;
+
 const Turn = Schema.Struct({
   requestId: Schema.String,
   text: Schema.String,
@@ -179,6 +189,8 @@ const Turn = Schema.Struct({
   startSeq: Schema.optionalKey(Schema.Number),
   /** When the turn asked for its credential: a rejection says nothing about a later sign-in. */
   grantedAt: Schema.optionalKey(Schema.Number),
+  /** Owner messages the agent got while the turn ran. */
+  joined: Schema.optionalKey(Schema.Array(Queued)),
 });
 
 type Turn = typeof Turn.Type;
@@ -187,12 +199,6 @@ const WebHosts = Schema.Array(Schema.String);
 
 /** The newest hosts kept for a chat's page reads. */
 const MAX_WEB_HOSTS = 500;
-
-const Queued = Schema.Struct({
-  requestId: Schema.String,
-  text: Schema.String,
-  attachments: Schema.optionalKey(Schema.Array(Attachment)),
-});
 
 const Meta = Schema.Struct({
   summary: ThreadSummary,
@@ -342,6 +348,25 @@ const keepsPrompt = (provider: Provider) => provider !== "antigravity-subscripti
 
 /** Below this share of the last context size, the provider summarized the conversation. */
 const COMPACTED_SHARE = 0.6;
+
+/** The summary with the messages that wait in the queue, which clients show above the input. */
+const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): ThreadSummary => {
+  const waiting = queue.flatMap((item) =>
+    item.waiting === true
+      ? [{ requestId: item.requestId, text: item.text, attachments: item.attachments ?? [] }]
+      : [],
+  );
+
+  const { waiting: _before, ...rest } = summary;
+
+  return waiting.length === 0 ? rest : { ...rest, waiting };
+};
+
+/** What the owner asked in a turn: its message, and the ones that joined it. */
+const askedIn = (turn: Turn) => ({
+  text: [turn, ...(turn.joined ?? [])].map((item) => item.text).join("\n\n"),
+  attachments: [turn, ...(turn.joined ?? [])].flatMap((item) => item.attachments ?? []),
+});
 
 const slug = (text: string) =>
   text
@@ -631,7 +656,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ),
       );
 
-      const saveMeta = (next: Meta) => kv.put(Meta, "meta", next);
+      const saveMeta = (next: Meta) =>
+        kv.put(Meta, "meta", { ...next, summary: withWaiting(next.summary, next.queue) });
 
       const loopback = Effect.fn(function* (props: InterceptProps) {
         const entry = state.exports["default"];
@@ -682,7 +708,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const setSummary = (patch: Partial<ThreadSummary>) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const summary: ThreadSummary = { ...current.summary, ...patch, updatedAt: Date.now() };
+
+          const summary = withWaiting(
+            { ...current.summary, ...patch, updatedAt: Date.now() },
+            current.queue,
+          );
 
           yield* saveMeta({ ...current, summary });
           yield* PubSub.publish(events, ThreadEvent.cases.Summary.make({ thread: summary }));
@@ -1658,7 +1688,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           current.summary.projectId,
           UpcallBody.cases.Turn.make({
             threadId: current.summary.id,
-            user: turn.text,
+            user: askedIn(turn).text,
             assistant: SystemOne.withoutMessageBlocks(SystemOne.withoutReportBlock(answer)),
           }),
         );
@@ -1671,15 +1701,70 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const stands = (turn: Turn) =>
         meta.pipe(Effect.map((now) => now.turn?.requestId === turn.requestId));
 
-      /** Take the turn and the queue away. The turn code sees it at its next `stands`. */
-      const dropTurn = Effect.gen(function* () {
-        const current = yield* meta;
+      /** Take the turn away, and leave `queue`. The turn code sees it at its next `stands`. */
+      const dropTurn = (queueOf: (current: Meta) => ReadonlyArray<Queued>) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
 
-        if (current.turn !== null) dropped = current.turn.requestId;
+          if (current.turn !== null) dropped = current.turn.requestId;
 
-        yield* saveMeta({ ...current, turn: null, queue: [] });
-        yield* drive.cancel("turn").pipe(Effect.ignore);
-      });
+          yield* saveMeta({ ...current, turn: null, queue: queueOf(current) });
+          yield* drive.cancel("turn").pipe(Effect.ignore);
+        });
+
+      /** What the agent wrote of an answer it did not finish stays in the transcript. */
+      const keepWriting = Effect.suspend(() =>
+        writing === null || writing.sent.trim() === ""
+          ? Effect.void
+          : append(Entry.cases.Assistant.make({ id: "", at: 0, text: writing.sent })).pipe(
+              Effect.asVoid,
+            ),
+      );
+
+      /** Put a message that waited in the transcript: the agent has it now. */
+      const showWaited = (item: Queued) =>
+        append(
+          Entry.cases.User.make({
+            id: "",
+            at: 0,
+            text: item.text,
+            attachments: [...(item.attachments ?? [])],
+          }),
+        ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
+
+      /**
+       * Give the running agent the first message that waits, where its provider can take one
+       * between two steps. When it cannot, the message stays and is the next turn.
+       */
+      const joinWaiting = (session: AgentSession, turn: Turn) =>
+        Effect.gen(function* () {
+          const next = (yield* meta).queue[0];
+
+          if (session.join === undefined || next?.waiting !== true) return;
+
+          // A command is a turn of its own.
+          if (next.text.startsWith("/")) return;
+
+          const taken = yield* session.join({
+            text: next.text,
+            requestId: next.requestId,
+            attachments: next.attachments ?? [],
+          });
+
+          if (!taken) return;
+
+          const now = yield* meta;
+
+          yield* saveMeta({
+            ...now,
+            queue: now.queue.filter((item) => item.requestId !== next.requestId),
+            turn:
+              now.turn?.requestId === turn.requestId
+                ? { ...now.turn, joined: [...(now.turn.joined ?? []), next] }
+                : now.turn,
+          });
+          yield* showWaited(next);
+        });
 
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
@@ -1767,6 +1852,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
+          const asked = askedIn(turn);
           let routed = true;
 
           if (routes.length > 0 || Routing.hasRouteBlock(text)) {
@@ -1776,9 +1862,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               UpcallBody.cases.Route.make({
                 threadId: current.summary.id,
                 requestId: turn.requestId,
-                message: turn.text,
+                message: asked.text,
                 decisions: routes.length > 0 ? routes : [Routing.ANSWER],
-                attachments: turn.attachments ?? [],
+                attachments: asked.attachments,
               }),
             );
           }
@@ -1847,6 +1933,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
             yield* changeRun((draft) => ({ ...draft, resumes: draft.resumes + 1 }));
             yield* session.resume(input);
+
+            for (const item of turn.joined ?? [])
+              yield* (
+                session.join?.({ ...item, attachments: item.attachments ?? [] }) ?? Effect.void
+              );
           }
 
           // A stop that came while the agent started found nothing to end.
@@ -1864,6 +1955,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
 
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
+
+              if (AgentEvent.guards.ToolResult(event))
+                return Effect.andThen(record(event), joinWaiting(session, turn));
 
               if (!AgentEvent.guards.TurnEnded(event)) return record(event);
 
@@ -1909,8 +2003,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return;
           }
 
-          if (current.summary.kind === "worker") yield* finishWorkerTurn(session, turn);
-          else yield* finishOrchestratorTurn(session, turn);
+          const done = (yield* meta).turn ?? turn;
+
+          if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done);
+          else yield* finishOrchestratorTurn(session, done);
         });
 
       const driveOnce = Effect.gen(function* () {
@@ -1934,9 +2030,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           };
 
           // `/compact` leaves the carry for the next real message.
-          if (compactCommand(next.text) !== null)
+          if (compactCommand(next.text) !== null) {
             yield* saveMeta({ ...current, turn, queue: rest });
-          else {
+
+            if (next.waiting === true) yield* showWaited(next);
+          } else {
             if (current.carry !== undefined && current.carry !== "")
               turn = { ...turn, prefix: current.carry };
             else {
@@ -1970,9 +2068,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 const said = yield* entriesUpTo(current.seq);
 
                 // The message of this turn is in the transcript already; the model gets it as the prompt.
-                const own = said.findLastIndex(
-                  (entry) => Entry.guards.User(entry) && entry.text === next.text,
-                );
+                // One that waited is not in there yet.
+                const own =
+                  next.waiting === true
+                    ? -1
+                    : said.findLastIndex(
+                        (entry) => Entry.guards.User(entry) && entry.text === next.text,
+                      );
 
                 turn = {
                   ...turn,
@@ -1990,6 +2092,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const { carry: _taken, ...withoutCarry } = now;
 
             yield* saveMeta({ ...withoutCarry, turn, queue: now.queue.slice(1) });
+
+            if (next.waiting === true) yield* showWaited(next);
           }
 
           yield* openRun(turn);
@@ -2104,6 +2208,35 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       );
 
       const kick = drive.schedule("turn", { after: 0, payload: null }).pipe(Effect.orDie);
+
+      /** End the running turn for the owner: Stop, or a waiting message sent now. */
+      const endTurn = (queueOf: (current: Meta) => ReadonlyArray<Queued>, said: boolean) =>
+        Effect.gen(function* () {
+          const running = live?.session;
+
+          // The stop is saved before the agent hears of it, so no new work starts in between.
+          yield* dropTurn(queueOf);
+          yield* keepWriting;
+
+          if (said) yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Stopped." }));
+
+          const settle = Effect.gen(function* () {
+            yield* closeRun(true);
+
+            const now = yield* meta;
+
+            // A message that waited goes on, and a thread resolved since then stays so.
+            if (now.summary.state === "Resolved") return;
+
+            if (now.queue.length > 0) yield* kick;
+            else if (now.turn === null) yield* setState("Idle");
+          });
+
+          yield* Effect.all([settle, running?.stop ?? Effect.void], {
+            concurrency: 2,
+            discard: true,
+          });
+        });
 
       /**
        * Start the workspace of a thread that someone opened, so the platform's boot (up to
@@ -2640,15 +2773,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (seen === true) return;
 
             yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
-            yield* append(
-              shown ??
-                Entry.cases.User.make({
-                  id: "",
-                  at: 0,
-                  text,
-                  attachments: [...attachments],
-                }),
-            );
+            const before = yield* meta;
+
+            // An owner message waits for the turn before it, and can be taken back until then.
+            const waiting =
+              shown === undefined && (before.turn !== null || before.queue.length > 0);
+
+            if (!waiting) {
+              yield* append(
+                shown ??
+                  Entry.cases.User.make({
+                    id: "",
+                    at: 0,
+                    text,
+                    attachments: [...attachments],
+                  }),
+              );
+            }
 
             const current = yield* meta;
             const model = current.override ?? context.model;
@@ -2656,7 +2797,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* saveMeta({
               ...current,
               context,
-              queue: [...current.queue, { requestId, text, attachments: [...attachments] }],
+              queue: [
+                ...current.queue,
+                { requestId, text, attachments: [...attachments], waiting },
+              ],
             });
             yield* setSummary({ model });
             yield* kick;
@@ -2834,28 +2978,40 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }),
           ),
 
-        stop: () =>
+        /** End the running turn. What waits in the queue goes on after it. */
+        stop: () => endTurn((current) => current.queue, true),
+
+        /** End the running turn and run this waiting message next. */
+        sendNow: (requestId: string) =>
           Effect.gen(function* () {
-            const running = live?.session;
+            const current = yield* meta;
 
-            // The stop is saved before the agent hears of it, so no new work starts in between.
-            yield* dropTurn;
-            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Stopped." }));
+            if (!current.queue.some((item) => item.requestId === requestId)) return;
 
-            const settle = Effect.gen(function* () {
-              yield* closeRun(true);
+            yield* endTurn(
+              (now) => [
+                ...now.queue.filter((item) => item.requestId === requestId),
+                ...now.queue.filter((item) => item.requestId !== requestId),
+              ],
+              false,
+            );
+          }),
 
-              const now = yield* meta;
+        /** Take a waiting message back; false when the agent already has it. */
+        removeWaiting: (requestId: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
 
-              // A message sent since then goes on, and a thread resolved since then stays so.
-              if (now.turn === null && now.queue.length === 0 && now.summary.state !== "Resolved")
-                yield* setState("Idle");
-            });
+            const queue = current.queue.filter(
+              (item) => item.requestId !== requestId || item.waiting !== true,
+            );
 
-            yield* Effect.all([settle, running?.stop ?? Effect.void], {
-              concurrency: 2,
-              discard: true,
-            });
+            if (queue.length === current.queue.length) return false;
+
+            yield* saveMeta({ ...current, queue });
+            yield* setSummary({});
+
+            return true;
           }),
 
         resolve: () =>
@@ -2864,7 +3020,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             live = null;
 
-            yield* dropTurn;
+            yield* dropTurn(() => []);
             yield* Effect.all(
               [
                 closeRun(true).pipe(Effect.andThen(setState("Resolved"))),
@@ -2922,7 +3078,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             live = null;
 
-            yield* dropTurn;
+            yield* dropTurn(() => []);
 
             const kept = yield* entriesUpTo(from - 1);
 
