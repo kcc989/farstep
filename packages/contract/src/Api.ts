@@ -13,6 +13,7 @@ import {
 import { ProjectCustomization } from "./Customization.ts";
 import { ControlsPatch, ControlsScope, ControlsView } from "./Controls.ts";
 import { Preferences } from "./Preferences.ts";
+import { Run } from "./Run.ts";
 import { PlanUsage, UsageRow } from "./Usage.ts";
 import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
@@ -500,6 +501,28 @@ const SaveModelSettings = Rpc.make("SaveModelSettings", {
 const ListUsage = Rpc.make("ListUsage", {
   payload: {},
   success: Schema.Array(UsageRow),
+  error: ApiError,
+});
+
+/**
+ * Finished runs, newest first: of one thread, one project, or everything.
+ * `before` pages back: pass the `endedAt` of the last run of the page before.
+ */
+const ListRuns = Rpc.make("ListRuns", {
+  payload: {
+    projectId: Schema.optional(ProjectId),
+    threadId: Schema.optional(ThreadId),
+    before: Schema.optional(Schema.Number),
+    limit: Schema.optional(Schema.Number),
+  },
+  success: Schema.Array(Run),
+  error: ApiError,
+});
+
+/** Threads that reported usage, across all projects: those that spent the most first. */
+const ListThreadSpend = Rpc.make("ListThreadSpend", {
+  payload: {},
+  success: Schema.Array(ThreadSummary),
   error: ApiError,
 });
 
@@ -1001,6 +1024,8 @@ export class Api extends RpcGroup.make(
   SaveModelSettings,
   ListProviderModels,
   ListUsage,
+  ListRuns,
+  ListThreadSpend,
   ListPlanUsage,
   ResolvePendingMemory,
   ListArtifacts,

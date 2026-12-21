@@ -95,6 +95,25 @@ comes back to the tab, where the browser lets it.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 
+## Runs and spend
+
+A run is one turn of a thread, from the moment it leaves the queue to its end. The
+thread keeps a draft of the run in its storage (key `run`) and adds each usage report,
+tool call and tool error to it. When the run ends (the agent finished, it failed, or the
+owner stopped it), the thread sends the finished record to its project in a `Run` upcall.
+The project keeps the newest 2000 records under `run:<end time>:<request id>` and never
+changes one after that. `ListRuns` reads them, newest first, for one thread, one project
+or all projects.
+
+What started a run comes from the turn's request id (`sched:`, `autofix:`, `route:`,
+`relay:`, `linear:`, `evt:`, `appr-`, `mcp:`); an id with no known prefix is an owner
+message. See `triggerOf` in `packages/contract/src/Run.ts`.
+
+A thread's summary also carries `spend`: cost, tokens and runs since the thread started.
+It changes with each usage report, so clients see it live. Cost is what the provider or
+CLI reports; for a subscription it is the API-equivalent cost, and a CLI that reports no
+cost gives zero.
+
 ## Network secrets
 
 A container starts with `enableInternet: false`. Every HTTP and HTTPS request goes to the

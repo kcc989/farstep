@@ -117,6 +117,7 @@ const settingsSections: ReadonlyArray<Section> = [
   "preferences",
   "models",
   "usage",
+  "runs",
   "integrations",
 ];
 
@@ -354,6 +355,7 @@ export const SidebarNoDeps = Html.component({
                 section === "integrations",
               ),
               settingsRow(h, AppRoute.Usage.href(), "Usage", section === "usage"),
+              settingsRow(h, AppRoute.Runs.href(), "Run history", section === "runs"),
               settingsRow(h, AppRoute.Device.href(), "This device", section === "device"),
             ]),
           ),

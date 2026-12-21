@@ -1,3 +1,4 @@
+import { Run } from "@farstep/contract/Run";
 import { Attachment, ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { ArtifactBlock } from "./Artifacts.ts";
@@ -94,6 +95,8 @@ export const UpcallBody = Schema.TaggedUnion({
     cacheWriteTokens: Schema.Number,
     costUsd: Schema.Number,
   },
+  /** A run ended: its record, for the project's run history. */
+  Run: { run: Run },
   /** A thread's message held artifact pages to save. */
   Artifact: {
     threadId: Schema.String,

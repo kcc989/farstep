@@ -1,0 +1,134 @@
+import { type Run, RUN_PROMPT_LIMIT, type RunOutcome, triggerOf } from "@farstep/contract/Run";
+import type { ThreadSummary } from "@farstep/contract/Thread";
+import * as Schema from "effect/Schema";
+import { AgentEvent } from "../adapter/Adapter.ts";
+
+/** A run in progress, kept in the thread's storage until the run ends. */
+export const Draft = Schema.Struct({
+  id: Schema.String,
+  prompt: Schema.String,
+  model: Schema.String,
+  credentialId: Schema.NullOr(Schema.String),
+  startedAt: Schema.Number,
+  firstEntryId: Schema.Number,
+  resumes: Schema.Number,
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  cacheReadTokens: Schema.Number,
+  cacheWriteTokens: Schema.Number,
+  costUsd: Schema.Number,
+  calls: Schema.Number,
+  tools: Schema.Record(Schema.String, Schema.Number),
+  toolErrors: Schema.Number,
+  /** How the agent's turn ended, once it said so. */
+  stop: Schema.NullOr(Schema.Literals(["end", "interrupted", "error"])),
+  error: Schema.NullOr(Schema.String),
+});
+
+export type Draft = typeof Draft.Type;
+
+export interface Start {
+  readonly requestId: string;
+  readonly text: string;
+  readonly model: string;
+  readonly credentialId: string | null;
+  readonly startedAt: number;
+  /** The newest entry of the thread when the run starts. */
+  readonly lastEntryId: number;
+}
+
+export const start = (from: Start): Draft => ({
+  id: from.requestId,
+  prompt: from.text.trim().slice(0, RUN_PROMPT_LIMIT),
+  model: from.model,
+  credentialId: from.credentialId,
+  startedAt: from.startedAt,
+  firstEntryId: from.lastEntryId + 1,
+  resumes: 0,
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+  costUsd: 0,
+  calls: 0,
+  tools: {},
+  toolErrors: 0,
+  stop: null,
+  error: null,
+});
+
+/** The draft after one agent event. Null when the event changes nothing, so no write is needed. */
+export const note = (draft: Draft, event: AgentEvent): Draft | null =>
+  AgentEvent.match(event, {
+    Usage: (value) => ({
+      ...draft,
+      inputTokens: draft.inputTokens + value.inputTokens,
+      outputTokens: draft.outputTokens + value.outputTokens,
+      cacheReadTokens: draft.cacheReadTokens + value.cacheReadTokens,
+      cacheWriteTokens: draft.cacheWriteTokens + value.cacheWriteTokens,
+      costUsd: draft.costUsd + value.costUsd,
+      calls: draft.calls + 1,
+    }),
+    ToolCall: (value) => ({
+      ...draft,
+      tools: { ...draft.tools, [value.name]: (draft.tools[value.name] ?? 0) + 1 },
+    }),
+    ToolResult: (value) => (value.isError ? { ...draft, toolErrors: draft.toolErrors + 1 } : null),
+    TurnEnded: (value) => ({ ...draft, stop: value.stopReason, error: value.error }),
+    TextDelta: () => null,
+    Text: () => null,
+    Thinking: () => null,
+    Session: () => null,
+    Context: () => null,
+  });
+
+const outcomeOf = (draft: Draft): RunOutcome => {
+  if (draft.stop === "interrupted") return "interrupted";
+
+  return draft.stop === "error" || draft.error !== null ? "failed" : "completed";
+};
+
+export interface End {
+  readonly thread: ThreadSummary;
+  readonly endedAt: number;
+  readonly lastEntryId: number;
+  /** The owner stopped the run, or resolved the thread while it ran. */
+  readonly stopped: boolean;
+}
+
+/** The finished record of a run. */
+export const finish = (draft: Draft, end: End): Run => ({
+  id: draft.id,
+  projectId: end.thread.projectId,
+  threadId: end.thread.id,
+  threadTitle: end.thread.title,
+  threadKind: end.thread.kind,
+  trigger: triggerOf(draft.id),
+  prompt: draft.prompt,
+  model: draft.model,
+  credentialId: draft.credentialId,
+  startedAt: draft.startedAt,
+  endedAt: end.endedAt,
+  outcome: end.stopped ? "stopped" : outcomeOf(draft),
+  error: end.stopped ? null : draft.error,
+  resumes: draft.resumes,
+  inputTokens: draft.inputTokens,
+  outputTokens: draft.outputTokens,
+  cacheReadTokens: draft.cacheReadTokens,
+  cacheWriteTokens: draft.cacheWriteTokens,
+  costUsd: draft.costUsd,
+  calls: draft.calls,
+  tools: Object.entries(draft.tools)
+    .map(([name, count]) => ({ name, count }))
+    .toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+  toolErrors: draft.toolErrors,
+  firstEntryId: draft.firstEntryId,
+  lastEntryId: Math.max(end.lastEntryId, draft.firstEntryId),
+});
+
+/** The storage key of a run in its project: ordered by end time, then id. */
+export const runKey = (run: Pick<Run, "endedAt" | "id">) =>
+  `run:${String(run.endedAt).padStart(15, "0")}:${run.id}`;
+
+/** The key every run that ended before `before` sorts under. */
+export const runKeyBefore = (before: number) => `run:${String(before).padStart(15, "0")}`;

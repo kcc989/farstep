@@ -27,6 +27,7 @@ import { EnvironmentPage } from "./components/Environment.ts";
 import { McpPage } from "./components/Mcp.ts";
 import { SkillsPage } from "./components/Skills.ts";
 import { PreferencesPage } from "./components/Preferences.ts";
+import { RunsPage } from "./components/Runs.ts";
 import { UsagePage } from "./components/Usage.ts";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { SchedulesPage } from "./components/Schedules.ts";
@@ -259,6 +260,12 @@ export const App = Html.component({
         Preferences: () => PreferencesPage(h, { key: "preferences" }),
         Models: () => ModelsPage(h, { key: "models" }),
         Usage: () => UsagePage(h, { key: "usage" }),
+        Runs: () => RunsPage(h, { key: "runs", props: { projectId: null, threadId: null } }),
+        ThreadRuns: ({ params }) =>
+          RunsPage(h, {
+            key: `runs-${params.threadId}`,
+            props: { projectId: params.projectId, threadId: params.threadId },
+          }),
         Integrations: () => IntegrationsPage(h, { key: "integrations" }),
         GeneralSkills: () =>
           SkillsPage(h, { key: "skills-general", props: { projectId: GENERAL_SCOPE } }),

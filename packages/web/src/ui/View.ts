@@ -121,6 +121,21 @@ export const duration = (ms: number) => {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 };
 
+/** "1.2M", "182k", "640": a token count. */
+export const tokenCount = (value: number) =>
+  value >= 1_000_000
+    ? `${(value / 1_000_000).toFixed(1)}M`
+    : value >= 1000
+      ? `${Math.round(value / 1000)}k`
+      : String(value);
+
+/** "$12.40", "$140", and "<$0.01" for a cost that would round to nothing. */
+export const money = (usd: number) => {
+  if (usd > 0 && usd < 0.005) return "<$0.01";
+
+  return `$${usd.toFixed(usd >= 100 ? 0 : 2)}`;
+};
+
 /** The state pill in a thread header. */
 export const statePill = <Msg>(h: Html.H<Msg>, state: ThreadState) =>
   h.span

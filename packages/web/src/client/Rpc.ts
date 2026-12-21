@@ -518,6 +518,26 @@ export class ListUsage extends UiRpc.QueryService<ListUsage>()("farstep/ListUsag
   staleTime: "1 minute",
 }) {}
 
+export class ListRuns extends UiRpc.QueryService<ListRuns>()("farstep/ListRuns", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRuns",
+  tags: [],
+  staleTime: "10 seconds",
+  refetchInterval: "20 seconds",
+}) {}
+
+export class ListThreadSpend extends UiRpc.QueryService<ListThreadSpend>()(
+  "farstep/ListThreadSpend",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListThreadSpend",
+    tags: [],
+    staleTime: "30 seconds",
+  },
+) {}
+
 /* The project's .claude folder: skills, subagents, commands, hooks and plugins. */
 
 export const CustomizationsTag = Query.Tag("customizations");
