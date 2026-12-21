@@ -16,6 +16,13 @@ export interface Intercepts {
 
 export const MCP_HOST = "mcp.farstep.internal";
 
+/**
+ * The size of a workspace: 1/2 vCPU, 4 GiB memory, 8 GB disk. The default ("lite":
+ * 256 MiB, 2 GB disk) cannot hold the image with its browser, so the container
+ * never ran, and it is too small for a vendor CLI with a build beside it.
+ */
+const INSTANCE = "standard-1";
+
 /** The per-container CA that signs intercepted HTTPS. It exists only at runtime. */
 export const EGRESS_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
 
@@ -67,7 +74,7 @@ export const start = (box: ContainerClient, intercepts: Intercepts) =>
 
     const started = !(yield* box.running);
 
-    if (started) yield* box.start({ enableInternet: false });
+    if (started) yield* box.start({ enableInternet: false, instance: INSTANCE });
 
     // The entrypoint can run before the CA exists; trust it on every start call.
     // A container that just started can drop the first exec, so this retries.
