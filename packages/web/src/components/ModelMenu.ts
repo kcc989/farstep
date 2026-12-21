@@ -1,4 +1,5 @@
-import { Provider } from "@farstep/contract/Credential";
+import { ModelEntry, Provider } from "@farstep/contract/Credential";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -18,6 +19,7 @@ export type ModelOption = typeof ModelOption.Type;
 
 const Message = UiSchema.TaggedEnum({
   Toggled: {},
+  Measured: { above: Schema.Number, below: Schema.Number, height: Schema.Number },
   Closed: {},
   ToggledMore: {},
   Picked: { value: Schema.String },
@@ -29,18 +31,59 @@ const Events = UiSchema.TaggedEnum({ Picked: { value: Schema.String } });
 
 const Panel = Html.ref("ModelMenuPanel", "div");
 
+const Trigger = Html.ref("ModelMenuTrigger", "button");
+
+/** Space between the button, the menu and the window's edge. */
+const GAP = 8;
+
+/**
+ * Where the menu opens: on the side of the button with more room, and never
+ * taller than that room. The side menu ends level with the menu's foot, so it
+ * can also use the height beside the button when the menu opens below.
+ */
+const Place = Schema.Struct({
+  side: Schema.Literals(["above", "below"]),
+  room: Schema.Number,
+  sideRoom: Schema.Number,
+});
+
+const placeOf = (space: { above: number; below: number; height: number }): typeof Place.Type =>
+  space.below > space.above
+    ? {
+        side: "below",
+        room: space.below - 2 * GAP,
+        sideRoom: space.above + space.height,
+      }
+    : { side: "above", room: space.above - 2 * GAP, sideRoom: space.above - 2 * GAP };
+
+/** Whose model a favorite is: the credential's label when it has its own, or the provider. */
+const sourceOf = (option: ModelOption) =>
+  option.label !== "" && option.label !== providerName[option.provider]
+    ? option.label
+    : providerShort[option.provider];
+
 /** Most rows that get a number key. */
 const SHORTCUTS = 9;
 
 const credentialOf = (value: string) => value.split("|")[0] ?? "";
 
 /**
- * The menu's two lists. The first holds the default row (when there is one) and
- * the models of the current model's provider; "More models" holds the rest,
- * grouped by provider.
+ * The menu's lists: the owner's favorites in their order, then the other models
+ * of the current model's provider; "More models" holds the rest, grouped by
+ * provider. A model shows once.
  */
-const listsOf = (options: ReadonlyArray<ModelOption>, current: string | null) => {
-  const head = options.find((option) => option.value === current) ?? options[0];
+const listsOf = (
+  all: ReadonlyArray<ModelOption>,
+  current: string | null,
+  favorites: ReadonlyArray<ModelEntry>,
+) => {
+  const starred = favorites.flatMap((entry) =>
+    all.filter((option) => option.provider === entry.provider && option.model === entry.model),
+  );
+
+  const options = all.filter((option) => !starred.includes(option));
+
+  const head = all.find((option) => option.value === current) ?? all[0];
 
   const mainCredential = head === undefined ? "" : credentialOf(head.value);
 
@@ -58,7 +101,7 @@ const listsOf = (options: ReadonlyArray<ModelOption>, current: string | null) =>
     else group.options.push(option);
   }
 
-  return { main, groups };
+  return { starred, main, groups };
 };
 
 const groupTitle = (option: ModelOption) =>
@@ -75,6 +118,7 @@ export const ModelMenu = Html.component({
   name: "ModelMenu",
   props: Schema.Struct({
     options: Schema.Array(ModelOption),
+    favorites: Schema.Array(ModelEntry),
     /** The picked value; "" is the default row. */
     current: Schema.String,
     /** The default row's label, such as "Project default (Opus 5.5)"; null for none. */
@@ -84,27 +128,50 @@ export const ModelMenu = Html.component({
     note: Schema.String,
     ariaLabel: Schema.String,
   }),
-  model: Schema.Struct({ open: Schema.Boolean, more: Schema.Boolean }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    more: Schema.Boolean,
+    place: Schema.NullOr(Place),
+  }),
   message: Message,
   events: Events,
 }).make({
-  init: () => ({ open: false, more: false }),
+  init: () => ({ open: false, more: false, place: null }),
   update: {
     Toggled: ($) =>
       $.model.open
         ? $.evolve({ open: false, more: false })
-        : $.evolve({ open: true, more: false }).run(
-            HtmlCommand.focus(Panel, () => Message.Focused()),
+        : $.run(
+            HtmlCommand.measure(Trigger, (rect) => {
+              const { top, bottom } = Option.getOrElse(rect, () => ({ top: 0, bottom: 0 }));
+
+              return Message.Measured({
+                above: top,
+                below: globalThis.innerHeight - bottom,
+                height: bottom - top,
+              });
+            }),
           ),
+    Measured: ($, space) =>
+      $.evolve({ open: true, more: false, place: placeOf(space) }).run(
+        HtmlCommand.focus(Panel, () => Message.Focused(), { preventScroll: true }),
+      ),
     Closed: ($) => $.evolve({ open: false, more: false }),
     ToggledMore: ($) => $.evolve({ more: (more) => !more }),
     Picked: ($, { value }) => $.evolve({ open: false, more: false }).emit(Events.Picked({ value })),
     PressedKey: ($, { key }) => {
       if (key === "Escape") return $.evolve({ open: false, more: false });
 
-      const { main } = listsOf($.props.options, $.props.current === "" ? null : $.props.current);
+      const { starred, main } = listsOf(
+        $.props.options,
+        $.props.current === "" ? null : $.props.current,
+        $.props.favorites,
+      );
 
-      const rows = [...($.props.defaultLabel === null ? [] : [""]), ...main.map((o) => o.value)];
+      const rows = [
+        ...($.props.defaultLabel === null ? [] : [""]),
+        ...[...starred, ...main].map((o) => o.value),
+      ];
 
       const picked = /^[1-9]$/.test(key) ? rows[Number(key) - 1] : undefined;
 
@@ -118,7 +185,11 @@ export const ModelMenu = Html.component({
     const props = h.props;
     const currentOption = props.options.find((option) => option.value === props.current);
 
-    const { main, groups } = listsOf(props.options, currentOption?.value ?? null);
+    const { starred, main, groups } = listsOf(
+      props.options,
+      currentOption?.value ?? null,
+      props.favorites,
+    );
 
     const shown =
       currentOption === undefined
@@ -182,6 +253,7 @@ export const ModelMenu = Html.component({
 
     return h.div.class("model-menu").children(
       h.button
+        .ref(Trigger)
         .class("model-picker")
         .attr("type", "button")
         .attr("aria-label", props.ariaLabel)
@@ -212,7 +284,13 @@ export const ModelMenu = Html.component({
       model.open
         ? h.div
             .ref(Panel)
-            .class("model-menu-panel")
+            .class("model-menu-panel", model.place?.side === "below" && "below")
+            .attr(
+              "style",
+              model.place === null
+                ? ""
+                : `--menu-room: ${model.place.room}px; --submenu-room: ${model.place.sideRoom}px`,
+            )
             .attr("role", "menu")
             .attr("aria-label", props.ariaLabel)
             .attr("tabindex", "-1")
@@ -220,11 +298,24 @@ export const ModelMenu = Html.component({
               key === "Escape" || /^[1-9]$/.test(key) ? Message.PressedKey({ key }) : undefined,
             )
             .children(
-              groups.length === 0 || mainTitle === null
+              starred.length > 0 || groups.length === 0 || mainTitle === null
                 ? null
                 : h.div.class("model-menu-title").children(mainTitle),
-              props.defaultLabel === null ? null : row("", props.defaultLabel, null),
-              ...main.map((option) => row(option.value, modelName(option.model), null)),
+              h.div
+                .class("model-menu-list")
+                .children(
+                  props.defaultLabel === null ? null : row("", props.defaultLabel, null),
+                  starred.length === 0
+                    ? null
+                    : h.div.class("model-menu-title").children("Favorites"),
+                  ...starred.map((option) =>
+                    row(option.value, modelName(option.model), sourceOf(option)),
+                  ),
+                  starred.length === 0 || mainTitle === null
+                    ? null
+                    : h.div.class("model-menu-title").children(mainTitle),
+                  ...main.map((option) => row(option.value, modelName(option.model), null)),
+                ),
               groups.length === 0
                 ? null
                 : h.div.class("model-menu-divider").attr("role", "separator"),

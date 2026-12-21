@@ -2,6 +2,7 @@ import {
   DEFAULT_MODELS,
   EMPTY_MODEL_SETTINGS,
   knownModels,
+  type ModelEntry,
   type ModelSettings,
   Provider,
 } from "@farstep/contract/Credential";
@@ -16,11 +17,14 @@ import {
   RefreshProviderModels,
   SaveModelSettings,
 } from "../client/Rpc.ts";
+import { icon } from "../ui/Icons.ts";
 import { ago, modelName, providerLogo, providerName } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
   ToggledModel: { provider: Provider, model: Schema.String, on: Schema.Boolean },
   ClickedRemove: { provider: Provider, model: Schema.String },
+  ToggledFavorite: { provider: Provider, model: Schema.String, on: Schema.Boolean },
+  MovedFavorite: { index: Schema.Number, by: Schema.Literals([-1, 1]) },
   ClickedAdd: { provider: Provider },
   ChangedDraft: { value: Schema.String },
   SubmittedDraft: {},
@@ -47,8 +51,20 @@ const save = (settings: ModelSettings) =>
     }),
   );
 
+const favoritesOf = (saved: ModelSettings): ReadonlyArray<ModelEntry> => saved.favorites ?? [];
+
+/** The list with one entry moved up (-1) or down (1). */
+const moved = (list: ReadonlyArray<ModelEntry>, index: number, by: -1 | 1) => {
+  const entry = list[index];
+
+  if (entry === undefined || index + by < 0 || index + by >= list.length) return list;
+
+  return list.toSpliced(index, 1).toSpliced(index + by, 0, entry);
+};
+
 /** Settings with one more model shown: a known model that was off comes back on. */
 const withModel = (saved: ModelSettings, provider: Provider, model: string): ModelSettings => ({
+  ...saved,
   added: knownModels(saved, provider).includes(model)
     ? saved.added
     : [...saved.added, { provider, model }],
@@ -68,6 +84,67 @@ const switchButton = (h: H, label: string, on: boolean, disabled: boolean, messa
     .attr("aria-label", label)
     .on("click", message)
     .children(h.span.class("switch-knob"));
+
+const starButton = (h: H, provider: Provider, model: string, on: boolean, disabled: boolean) =>
+  h.button
+    .class("icon-button model-star", on && "on")
+    .disabled(disabled)
+    .attr("type", "button")
+    .attr("aria-pressed", on ? "true" : "false")
+    .attr("aria-label", `Favorite ${modelName(model)} (${providerName[provider]})`)
+    .attr("title", on ? "Remove from favorites" : "Add to favorites")
+    .on("click", Message.ToggledFavorite({ provider, model, on: !on }))
+    .children(icon(h, "star", 16));
+
+/** The favorites in the picker's order, each with move and remove buttons. */
+const favoritesSection = (h: H, favorites: ReadonlyArray<ModelEntry>, busy: boolean) => {
+  const move = (index: number, by: -1 | 1, name: string) =>
+    h.button
+      .class("icon-button")
+      .disabled(busy || index + by < 0 || index + by >= favorites.length)
+      .attr("type", "button")
+      .attr("aria-label", `Move ${name} ${by === -1 ? "up" : "down"}`)
+      .attr("title", by === -1 ? "Move up" : "Move down")
+      .on("click", Message.MovedFavorite({ index, by }))
+      .children(icon(h, by === -1 ? "chevronUp" : "chevronDown", 16));
+
+  return h.div
+    .key("favorites")
+    .class("setting")
+    .children(
+      h.div.children(
+        h.h2.class("setting-title").children("Favorites"),
+        h.p
+          .class("setting-sub")
+          .children(
+            favorites.length === 0
+              ? "Star a model below to show it at the top of the picker."
+              : "These show at the top of the picker, in this order.",
+          ),
+      ),
+      favorites.length === 0
+        ? null
+        : h.div.class("set-list").children(
+            favorites.map(({ provider, model }, index) =>
+              h.div
+                .key(`${provider}|${model}`)
+                .class("set-row")
+                .children(
+                  providerLogo(h, provider, "sm"),
+                  h.span.class("set-row-name").children(modelName(model)),
+                  h.span.class("set-row-meta").children(providerName[provider]),
+                  h.div
+                    .class("model-moves")
+                    .children(
+                      move(index, -1, modelName(model)),
+                      move(index, 1, modelName(model)),
+                      starButton(h, provider, model, true, busy),
+                    ),
+                ),
+            ),
+          ),
+    );
+};
 
 /** Settings > Account > Models: which models the composer and project pickers offer. */
 export const ModelsPage = Html.component({
@@ -95,7 +172,36 @@ export const ModelsPage = Html.component({
         const hidden = saved.hidden.filter((entry) => !same(provider, model)(entry));
 
         return $.evolve({ notice: null }).run(
-          save({ ...saved, hidden: on ? hidden : [...hidden, { provider, model }] }),
+          save({
+            ...saved,
+            hidden: on ? hidden : [...hidden, { provider, model }],
+            favorites: on
+              ? favoritesOf(saved)
+              : favoritesOf(saved).filter((entry) => !same(provider, model)(entry)),
+          }),
+        );
+      },
+      // A favorite is always in the picker, so a model that was off comes back on.
+      ToggledFavorite: ($, { provider, model, on }) => {
+        const saved = AsyncResult.getOrElse($.queries.saved, () => EMPTY_MODEL_SETTINGS);
+        const others = favoritesOf(saved).filter((entry) => !same(provider, model)(entry));
+
+        return $.evolve({ notice: null }).run(
+          save(
+            on
+              ? {
+                  ...withModel(saved, provider, model),
+                  favorites: [...others, { provider, model }],
+                }
+              : { ...saved, favorites: others },
+          ),
+        );
+      },
+      MovedFavorite: ($, { index, by }) => {
+        const saved = AsyncResult.getOrElse($.queries.saved, () => EMPTY_MODEL_SETTINGS);
+
+        return $.evolve({ notice: null }).run(
+          save({ ...saved, favorites: moved(favoritesOf(saved), index, by) }),
         );
       },
       ClickedRemove: ($, { provider, model }) => {
@@ -103,7 +209,11 @@ export const ModelsPage = Html.component({
         const keep = (entry: { provider: string; model: string }) => !same(provider, model)(entry);
 
         return $.evolve({ notice: null }).run(
-          save({ added: saved.added.filter(keep), hidden: saved.hidden.filter(keep) }),
+          save({
+            added: saved.added.filter(keep),
+            hidden: saved.hidden.filter(keep),
+            favorites: favoritesOf(saved).filter(keep),
+          }),
         );
       },
       ClickedAdd: ($, { provider }) => $.evolve({ adding: provider, draft: "", notice: null }),
@@ -265,6 +375,7 @@ export const ModelsPage = Html.component({
             h.div.class("set-list").children(
               models.map((name) => {
                 const on = shown.includes(name);
+                const starred = favoritesOf(saved).some(same(provider, name));
                 const custom = !DEFAULT_MODELS[provider].includes(name);
 
                 return h.div
@@ -280,6 +391,7 @@ export const ModelsPage = Html.component({
                           .on("click", Message.ClickedRemove({ provider, model: name }))
                           .children("Remove")
                       : null,
+                    starButton(h, provider, name, starred, busy),
                     switchButton(
                       h,
                       `Show ${modelName(name)} in the picker`,
@@ -306,11 +418,12 @@ export const ModelsPage = Html.component({
                   h.p
                     .class("page-sub")
                     .children(
-                      "Choose which models the composer and project pickers offer. Add any model id the provider accepts.",
+                      "Choose which models the composer and project pickers offer, and star the ones you use most. Add any model id the provider accepts.",
                     ),
                 ),
             ),
           model.notice === null ? null : h.p.class("bad").children(model.notice),
+          favoritesSection(h, favoritesOf(saved), busy),
           ...Provider.literals.map(section),
         );
     },

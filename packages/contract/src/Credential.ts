@@ -57,16 +57,18 @@ export type ModelEntry = typeof ModelEntry.Type;
 
 /**
  * The owner's changes to the model pickers: models they added to a provider, and
- * models (default or added) they turned off.
+ * models (default or added) they turned off. `favorites` are the models the pickers
+ * show first, in the owner's order; clients older than favorites leave it out.
  */
 export const ModelSettings = Schema.Struct({
   added: Schema.Array(ModelEntry),
   hidden: Schema.Array(ModelEntry),
+  favorites: Schema.optional(Schema.Array(ModelEntry)),
 });
 
 export type ModelSettings = typeof ModelSettings.Type;
 
-export const EMPTY_MODEL_SETTINGS: ModelSettings = { added: [], hidden: [] };
+export const EMPTY_MODEL_SETTINGS: ModelSettings = { added: [], hidden: [], favorites: [] };
 
 /** One model in a provider's own list. */
 export const ProviderModel = Schema.Struct({

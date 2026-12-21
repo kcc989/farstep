@@ -33,6 +33,7 @@ export const iconPaths = {
   back: ["m15 18-6-6 6-6"],
   forward: ["m9 6 6 6-6 6"],
   chevronDown: ["m6 9 6 6 6-6"],
+  chevronUp: ["m6 15 6-6 6 6"],
   chevronRight: ["m9 6 6 6-6 6"],
   updown: ["m7 15 5 5 5-5M7 9l5-5 5 5"],
   panel: ["M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z", "M9 4v16"],

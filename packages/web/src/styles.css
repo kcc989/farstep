@@ -1662,14 +1662,24 @@ button.model-picker {
 .model-menu-panel {
   right: 0;
   bottom: calc(100% + 8px);
-  max-height: min(560px, 60vh);
+  max-height: min(560px, var(--menu-room, 60vh));
   overflow-y: auto;
 }
 
 @media (width > 760px) {
-  /* The side menu must not be clipped by the panel's scroll box. */
-  .model-menu-panel:has(.model-menu-more) {
+  /* Only the list scrolls: the panel's own scroll box would clip the side menu. */
+  .model-menu-panel {
     overflow: visible;
+  }
+
+  .model-menu-list {
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .model-menu-panel.below {
+    top: calc(100% + 8px);
+    bottom: auto;
   }
 }
 
@@ -1748,16 +1758,12 @@ button.model-picker {
   line-height: 1.45;
 }
 
-.model-menu-more {
-  position: relative;
-}
-
-/* More models opens to the side, on hover or click. */
+/* More models opens to the side of the panel, level with its foot, on hover or click. */
 .model-submenu {
-  right: calc(100% + 12px);
-  bottom: -6px;
+  right: calc(100% + 6px);
+  bottom: 0;
   display: none;
-  max-height: 60vh;
+  max-height: min(560px, var(--submenu-room, 60vh));
   overflow: auto;
 }
 
@@ -1766,12 +1772,13 @@ button.model-picker {
   display: flex;
 }
 
+/* Covers the gap, so the pointer can cross to the side menu at any height. */
 .model-menu-more:hover::after {
   position: absolute;
   top: 0;
-  right: 100%;
+  right: calc(100% - 6px);
   bottom: 0;
-  width: 16px;
+  width: 14px;
   content: "";
 }
 
@@ -3040,6 +3047,24 @@ input.chip-input {
 .models-browse-list {
   max-height: 320px;
   overflow-y: auto;
+}
+
+.model-moves {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.model-moves .icon-button:disabled {
+  opacity: 0.35;
+}
+
+.model-star.on {
+  color: var(--ink);
+}
+
+.model-star.on svg {
+  fill: currentColor;
 }
 
 .models-head {
