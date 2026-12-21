@@ -25,13 +25,21 @@ fn same(provider: Provider, model: &str) -> impl Fn(&ModelEntry) -> bool + '_ {
 }
 
 fn current(s: &State) -> ModelSettings {
-    s.data.model_settings.clone().unwrap_or(ModelSettings { added: Vec::new(), hidden: Vec::new() })
+    s.data.model_settings.clone().unwrap_or(ModelSettings { added: Vec::new(), hidden: Vec::new(), favorites: None })
+}
+
+/// A model that leaves the picker leaves the favorites too.
+fn drop_favorite(settings: &mut ModelSettings, provider: Provider, model: &str) {
+    if let Some(Some(favorites)) = settings.favorites.as_mut() {
+        favorites.retain(|entry| !same(provider, model)(entry));
+    }
 }
 
 fn toggle(s: &mut State, provider: Provider, model: &str, on: bool) {
     let mut settings = current(s);
     settings.hidden.retain(|entry| !same(provider, model)(entry));
     if !on {
+        drop_favorite(&mut settings, provider, model);
         settings.hidden.push(ModelEntry { provider, model: model.to_owned() });
     }
     save_model_settings(s, settings);
@@ -41,6 +49,7 @@ fn remove(s: &mut State, provider: Provider, model: &str) {
     let mut settings = current(s);
     settings.added.retain(|entry| !same(provider, model)(entry));
     settings.hidden.retain(|entry| !same(provider, model)(entry));
+    drop_favorite(&mut settings, provider, model);
     save_model_settings(s, settings);
 }
 

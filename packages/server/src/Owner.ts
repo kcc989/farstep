@@ -184,7 +184,17 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             .get(ModelSettings, "model-settings")
             .pipe(Effect.map(Option.getOrElse(() => EMPTY_MODEL_SETTINGS))),
 
-        saveModelSettings: (value: ModelSettings) => kv.put(ModelSettings, "model-settings", value),
+        // A client older than favorites saves without them: keep the ones already saved.
+        saveModelSettings: (value: ModelSettings) =>
+          kv.get(ModelSettings, "model-settings").pipe(
+            Effect.flatMap((saved) =>
+              kv.put(ModelSettings, "model-settings", {
+                ...value,
+                favorites:
+                  value.favorites ?? Option.getOrElse(saved, () => EMPTY_MODEL_SETTINGS).favorites,
+              }),
+            ),
+          ),
 
         /* ---------- GitHub App ---------- */
 

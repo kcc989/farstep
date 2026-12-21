@@ -1120,6 +1120,8 @@ pub struct ModelEntry {
 pub struct ModelSettings {
     pub added: Vec<ModelEntry>,
     pub hidden: Vec<ModelEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub favorites: Option<Option<Vec<ModelEntry>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

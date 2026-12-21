@@ -3037,6 +3037,24 @@ input.chip-input {
   overflow-y: auto;
 }
 
+.model-moves {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.model-moves .icon-button:disabled {
+  opacity: 0.35;
+}
+
+.model-star.on {
+  color: var(--ink);
+}
+
+.model-star.on svg {
+  fill: currentColor;
+}
+
 .models-head {
   display: flex;
   align-items: center;
