@@ -1724,6 +1724,7 @@ const modelPicker = (
     key: `model-${summary.id}`,
     props: {
       options,
+      favorites: modelSettings.favorites ?? [],
       current: choiceValue(summary.model),
       defaultLabel:
         project?.model == null ? "Default" : `Default (${modelName(project.model.model)})`,

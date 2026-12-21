@@ -304,6 +304,9 @@ export const NewChatPage = Html.component({
                         provider: option.credential.provider,
                         label: option.credential.label,
                       })),
+                      favorites:
+                        AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS)
+                          .favorites ?? [],
                       current: current.value,
                       defaultLabel: null,
                       defaultModel: null,
