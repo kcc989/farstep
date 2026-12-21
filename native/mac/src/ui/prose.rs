@@ -1,9 +1,14 @@
-//! Markdown as the web app's `.prose` sets it: paragraphs, lists, code, bold, italics, links.
+//! Markdown as the web app's `.prose` sets it: paragraphs, headings, lists, tables, quotes, code,
+//! bold, italics and links.
 
-use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use rune::{El, Span, TextHighlight, col, el, rich, row};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use rune::{Align, El, Link, Span, TextHighlight, Tx, col, el, rich, row};
 
-use super::parts::label;
+use super::parts::{icon, label};
+use crate::app::{State, copy};
+use crate::code::{Kind, pieces};
+use crate::generated::color::Rgba;
+use crate::generated::icons;
 use crate::generated::tokens::Palette;
 use crate::theme::{mono, sans};
 
@@ -11,25 +16,78 @@ use crate::theme::{mono, sans};
 const SIZE: f32 = 15.5;
 /// `.prose pre` is 12.5px, so its bottom margin is 0.75 × 12.5.
 const CODE_GAP: f32 = 12.5 * 0.75;
+/// How long a new word takes to fade in, in seconds.
+const WORD_FADE: f32 = 0.22;
 
-struct Inline {
+/// How the blocks of one text look.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    p: &'a Palette,
     /// The font size; the line is 1.65 of it.
     size: f32,
+    /// The text is being written: new words fade in.
+    live: bool,
+    /// Code blocks have a copy button; this is what was copied last.
+    copied: Option<Option<&'a str>>,
+}
+
+/// A block with the space it wants above and below it. Of two spaces that meet, the larger one
+/// stays, as margins do in CSS.
+struct Block {
+    view: El,
+    above: f32,
+    below: f32,
+}
+
+/// One run of text with its styles.
+#[derive(Default)]
+struct Inline {
     text: String,
     spans: Vec<Span>,
     /// Inline code boxes: `.prose code`'s sunken fill and hairline ring.
     boxes: Vec<TextHighlight>,
+    links: Vec<Link>,
     bold: usize,
     italic: usize,
-    link: usize,
-    /// The text is being written: new words fade in.
-    live: bool,
+    struck: usize,
+    /// The open link: where its text starts, and its address.
+    link: Option<(usize, String)>,
 }
 
-/// How long a new word takes to fade in, in seconds.
-const WORD_FADE: f32 = 0.22;
-
 impl Inline {
+    /// Takes an event that belongs in a line of text; the others come back.
+    fn take<'e>(&mut self, event: Event<'e>, p: &Palette) -> Option<Event<'e>> {
+        match event {
+            Event::Start(Tag::Strong) => self.bold += 1,
+            Event::End(TagEnd::Strong) => self.bold -= 1,
+            Event::Start(Tag::Emphasis) => self.italic += 1,
+            Event::End(TagEnd::Emphasis) => self.italic -= 1,
+            Event::Start(Tag::Strikethrough) => self.struck += 1,
+            Event::End(TagEnd::Strikethrough) => self.struck -= 1,
+            Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
+                self.link = Some((self.text.len(), dest_url.into_string()));
+            }
+            Event::End(TagEnd::Link | TagEnd::Image) => {
+                if let Some((start, url)) = self.link.take()
+                    && ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme))
+                    && start < self.text.len()
+                {
+                    self.links.push(Link::new(start..self.text.len(), url.clone()).href(url));
+                }
+            }
+            Event::Text(text) => self.push(&text, p, false),
+            Event::Code(text) => self.push_code(&text, p),
+            Event::SoftBreak => self.push(" ", p, false),
+            Event::HardBreak => self.push("\n", p, false),
+            Event::InlineHtml(html) => {
+                let line = html.starts_with("<br");
+                self.push(if line { "\n" } else { &html }, p, false);
+            }
+            other => return Some(other),
+        }
+        None
+    }
+
     /// Inline code: 5px of padding each side (two no-break spaces at 10px), then the code in a box.
     fn push_code(&mut self, content: &str, p: &Palette) {
         let start = self.text.len();
@@ -50,8 +108,7 @@ impl Inline {
     fn push(&mut self, content: &str, p: &Palette, code: bool) {
         let start = self.text.len();
         self.text.push_str(content);
-        let end = self.text.len();
-        let mut span = Span::new(start, end);
+        let mut span = Span::new(start, self.text.len());
         let mut styled = false;
         if self.bold > 0 {
             span = span.weight(600.0).color(p.ink.c());
@@ -61,7 +118,11 @@ impl Inline {
             span = span.italic();
             styled = true;
         }
-        if self.link > 0 {
+        if self.struck > 0 {
+            span = span.color(p.ink3.c());
+            styled = true;
+        }
+        if self.link.is_some() {
             span = span.color(p.ink.c()).underline(p.ink3.c());
             styled = true;
         }
@@ -74,19 +135,21 @@ impl Inline {
         }
     }
 
-    fn take(&mut self, p: &Palette) -> Option<El> {
-        if self.text.is_empty() {
+    /// The text so far as an element, and an empty run after it.
+    fn flush(&mut self, look: Look<'_>, font: rune::tok::TextStyle, ink: Rgba) -> Option<El> {
+        let run = std::mem::take(self);
+        if run.text.trim().is_empty() {
             return None;
         }
-        let text = std::mem::take(&mut self.text);
-        let spans = std::mem::take(&mut self.spans);
-        let boxes = std::mem::take(&mut self.boxes);
-        let block = rich(text, spans)
-            .font(sans(self.size, self.size * 1.65, 400.0))
-            .color(p.prose.c())
-            .wrap()
-            .text_highlights(boxes);
-        Some(if self.live { block.reveal(WORD_FADE).wrap_greedy() } else { block })
+        let linked = !run.links.is_empty();
+        let text = rich(run.text, run.spans).font(font).color(ink.c()).wrap().text_highlights(run.boxes);
+        let mut text = run.links.into_iter().fold(text, El::link);
+        if linked {
+            text = text.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
+                let _ = tx.open_url(url);
+            });
+        }
+        Some(if look.live { text.reveal(WORD_FADE).wrap_greedy() } else { text.selectable(true) })
     }
 }
 
@@ -95,117 +158,213 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
     prose_sized(markdown, p, SIZE)
 }
 
+/// `prose` for a message in a chat: its code has a copy button.
+pub fn message_prose(s: &State, markdown: &str, p: &Palette) -> El {
+    view(markdown, Look { p, size: SIZE, live: false, copied: Some(s.copied_id()) })
+}
+
 /// `prose` for an answer that is still being written (`liveProse`).
 pub fn live_prose(markdown: &str, p: &Palette) -> El {
-    blocks_of(&crate::reveal::steady_markdown(markdown), p, SIZE, true)
+    view(&crate::reveal::steady_markdown(markdown), Look { p, size: SIZE, live: true, copied: None })
 }
 
 /// `prose` at another font size (`.mem-prose` is 15px).
 pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
-    blocks_of(markdown, p, size, false)
+    view(markdown, Look { p, size, live: false, copied: None })
 }
 
-fn blocks_of(markdown: &str, p: &Palette, size: f32, live: bool) -> El {
-    let gap = size * 0.75;
-    // Each block with its bottom margin: 0.75em of its own font size.
-    let mut blocks: Vec<(El, f32)> = Vec::new();
-    let mut inline =
-        Inline { size, text: String::new(), spans: Vec::new(), boxes: Vec::new(), bold: 0, italic: 0, link: 0, live };
-    let mut list: Option<Vec<El>> = None;
-    let mut code: Option<String> = None;
-    let mut ends_with_list = false;
+fn view(markdown: &str, look: Look<'_>) -> El {
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
+    let (blocks, ends_with_list) = blocks_of(&mut Parser::new_ext(markdown, options), look);
+    // A list keeps its last paragraph's margin at the end of the prose.
+    let rest = ends_with_list.then(|| el().h(look.size * 0.75));
+    stack(blocks).children(rest)
+}
 
-    for event in Parser::new_ext(markdown, Options::ENABLE_STRIKETHROUGH) {
+fn stack(blocks: Vec<Block>) -> El {
+    let mut before: Option<f32> = None;
+    col().w_full().children(blocks.into_iter().map(|block| {
+        let space = before.map_or(0.0, |below| below.max(block.above));
+        before = Some(block.below);
+        block.view.mt(space)
+    }))
+}
+
+/// Reads blocks to the end of the one that holds them, and says if the last one is a list.
+fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -> (Vec<Block>, bool) {
+    let Look { p, size, .. } = look;
+    let gap = size * 0.75;
+    let body = sans(size, size * 1.65, 400.0);
+    let heading = sans(15.0, 21.0, 600.0);
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut inline = Inline::default();
+    let mut ends_with_list = false;
+    while let Some(event) = events.next() {
+        let Some(event) = inline.take(event, p) else { continue };
+        if let Event::TaskListMarker(done) = event {
+            inline.push(if done { "☑ " } else { "☐ " }, p, false);
+            continue;
+        }
+        let is_heading = matches!(event, Event::End(TagEnd::Heading(_)));
+        let (font, ink) = if is_heading { (heading, p.ink) } else { (body, p.prose) };
+        if let Some(view) = inline.flush(look, font, ink) {
+            let (above, below) = if is_heading { (18.0, 6.0) } else { (0.0, gap) };
+            blocks.push(Block { view, above, below });
+            ends_with_list = false;
+        }
+        ends_with_list = matches!(event, Event::Start(Tag::List(_))) || (ends_with_list && !starts_block(&event));
+        let (view, below) = match event {
+            Event::Start(Tag::CodeBlock(kind)) => {
+                let language = match &kind {
+                    CodeBlockKind::Fenced(info) => info.split([' ', ',', '{']).next().unwrap_or_default(),
+                    CodeBlockKind::Indented => "",
+                };
+                (code_block(&text_to_end(events), language, look), CODE_GAP)
+            }
+            Event::Start(Tag::List(first)) => (list(events, first, look), gap),
+            Event::Start(Tag::BlockQuote(_)) => {
+                let quoted = stack(blocks_of(events, look).0);
+                (quoted.pl(14.0).border_sides([0.0, 0.0, 0.0, 2.0], p.line.c()), gap)
+            }
+            Event::Start(Tag::Table(aligns)) => (table(events, &aligns, look), gap),
+            Event::Start(Tag::HtmlBlock) => (label(text_to_end(events).trim_end(), body, p.prose.c()).wrap(), gap),
+            Event::Rule => (el().w_full().h(1.0).fill(p.line.c()), gap),
+            Event::End(TagEnd::Item | TagEnd::BlockQuote(_)) => break,
+            _ => continue,
+        };
+        blocks.push(Block { view, above: 0.0, below });
+    }
+    if let Some(view) = inline.flush(look, body, p.prose) {
+        blocks.push(Block { view, above: 0.0, below: gap });
+        ends_with_list = false;
+    }
+    (blocks, ends_with_list)
+}
+
+fn starts_block(event: &Event<'_>) -> bool {
+    matches!(event, Event::Start(_) | Event::Rule)
+}
+
+/// The text of a block that has only text.
+fn text_to_end<'e>(events: &mut impl Iterator<Item = Event<'e>>) -> String {
+    events
+        .map_while(|event| match event {
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => Some(text.into_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A list: 1.3em of indent with a disc or the number in it, items 0.75em apart.
+fn list<'e>(events: &mut impl Iterator<Item = Event<'e>>, first: Option<u64>, look: Look<'_>) -> El {
+    let Look { p, size, .. } = look;
+    let mut items: Vec<El> = Vec::new();
+    while let Some(Event::Start(Tag::Item)) = events.next() {
+        items.push(stack(blocks_of(events, look).0));
+    }
+    let last = first.map(|first| (first + items.len() as u64).to_string().len()).unwrap_or(0);
+    // Two digits do not fit in 1.3em.
+    let indent = (size * 1.3).max(last as f32 * size * 0.62 + 11.0);
+    let mark = |index: usize| {
+        let place = el().w(indent).h(size * 1.65).items_center();
+        match first {
+            Some(first) => {
+                let number = format!("{}.", first + index as u64);
+                place.child(label(number, sans(size, size * 1.65, 400.0), p.prose.c()))
+            }
+            None => place.pl(7.0).child(el().size(5.0, 5.0).radius(999.0).fill(p.prose.c())),
+        }
+    };
+    let rows = items
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| row().w_full().child(mark(index)).child(item.grow(1.0).flex_basis(0.0).min_w(0.0)));
+    col().w_full().gap(size * 0.75).children(rows)
+}
+
+/// A table: 13.5px, a hairline under each row. A column is as wide as its longest text asks for.
+fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment], look: Look<'_>) -> El {
+    let p = look.p;
+    let mut rows: Vec<Vec<(El, usize)>> = Vec::new();
+    let mut inline = Inline::default();
+    for event in events {
+        let Some(event) = inline.take(event, p) else { continue };
         match event {
-            Event::Start(Tag::Strong) => inline.bold += 1,
-            Event::End(TagEnd::Strong) => inline.bold -= 1,
-            Event::Start(Tag::Emphasis) => inline.italic += 1,
-            Event::End(TagEnd::Emphasis) => inline.italic -= 1,
-            Event::Start(Tag::Link { .. }) => inline.link += 1,
-            Event::End(TagEnd::Link) => inline.link -= 1,
-            Event::Start(Tag::CodeBlock(_)) => {
-                ends_with_list = false;
-                code = Some(String::new());
-            }
-            Event::End(TagEnd::CodeBlock) => {
-                if let Some(source) = code.take() {
-                    blocks.push((code_block(source.trim_end_matches('\n'), p), CODE_GAP));
+            Event::Start(Tag::TableHead | Tag::TableRow) => rows.push(Vec::new()),
+            Event::Start(Tag::TableCell) => inline = Inline::default(),
+            Event::End(TagEnd::TableCell) => {
+                let head = rows.len() == 1;
+                let length = inline.text.chars().count();
+                let font = sans(13.5, 22.275, if head { 600.0 } else { 400.0 });
+                let cell = inline.flush(look, font, if head { p.ink } else { p.prose }).unwrap_or_else(el);
+                if let Some(row) = rows.last_mut() {
+                    row.push((cell, length));
                 }
             }
-            Event::Text(content) => match code.as_mut() {
-                Some(source) => source.push_str(&content),
-                None => inline.push(&content, p, false),
-            },
-            Event::Code(content) => inline.push_code(&content, p),
-            Event::SoftBreak => inline.push(" ", p, false),
-            Event::HardBreak => inline.push("\n", p, false),
-            Event::End(TagEnd::Paragraph) | Event::End(TagEnd::Heading(_)) => {
-                if let Some(block) = inline.take(p) {
-                    match list.as_mut() {
-                        Some(items) => items.push(block),
-                        None => blocks.push((block, gap)),
-                    }
-                }
-            }
-            Event::Start(Tag::List(_)) => list = Some(Vec::new()),
-            Event::Start(Tag::Paragraph) if list.is_none() => ends_with_list = false,
-            Event::End(TagEnd::Item) => {
-                if let Some(block) = inline.take(p)
-                    && let Some(items) = list.as_mut()
-                {
-                    items.push(block);
-                }
-            }
-            Event::End(TagEnd::List(_)) => {
-                if let Some(items) = list.take() {
-                    blocks.push((bullets(items, p, size), gap));
-                    ends_with_list = true;
-                }
-            }
+            Event::End(TagEnd::Table) => break,
             _ => {}
         }
     }
-    if let Some(block) = inline.take(p) {
-        blocks.push((block, gap));
-    }
-    // A loose list keeps its last paragraph's bottom margin at the end of the prose: the
-    // empty block adds one more gap.
-    if ends_with_list {
-        blocks.push((el(), 0.0));
-    }
-    let mut above = 0.0;
-    col().w_full().children(blocks.into_iter().map(|(block, below)| {
-        let block = block.mt(above);
-        above = below;
-        block
-    }))
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths: Vec<f32> = (0..columns)
+        .map(|at| {
+            let longest = rows.iter().filter_map(|row| row.get(at)).map(|(_, length)| *length).max().unwrap_or(0);
+            (longest as f32 * 7.4).clamp(24.0, 320.0) + 20.0
+        })
+        .collect();
+    let lines = rows.into_iter().map(|cells| {
+        let cells = cells.into_iter().enumerate().map(|(at, (cell, _))| {
+            let align = match aligns.get(at) {
+                Some(Alignment::Right) => Align::End,
+                Some(Alignment::Center) => Align::Center,
+                _ => Align::Start,
+            };
+            let width = widths[at];
+            col().grow(width).flex_basis(0.0).min_w(0.0).py(6.0).px(10.0).child(cell.w_full().align(align))
+        });
+        row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).border_layout().children(cells)
+    });
+    col().w_full().max_w(widths.iter().sum()).children(lines)
 }
 
-/// A bulleted list: 1.3em indent, a disc in the gutter, items 0.75em apart (loose list).
-fn bullets(items: Vec<El>, p: &Palette, size: f32) -> El {
-    col().w_full().gap(size * 0.75).children(items.into_iter().map(|item| {
-        row()
-            .w_full()
-            .child(
-                el().w(size * 1.3)
-                    .h(size * 1.65)
-                    .items_center()
-                    .pl(7.0)
-                    .child(el().size(5.0, 5.0).radius(999.0).fill(p.prose.c())),
-            )
-            .child(item.grow(1.0).shrink())
-    }))
+/// `.code-comment` and the others, for the light and the dark sheet.
+fn color_of(kind: Kind, p: &Palette) -> rune::Color {
+    let dark = p.sheet.rgb & 0xff < 0x80;
+    let pick = |light: u32, night: u32| rune::Color::srgb(if dark { night } else { light });
+    match kind {
+        Kind::Comment => p.ink3.c(),
+        Kind::Keyword => pick(0x7a3e9d, 0xc9a3e6),
+        Kind::String => pick(0x3d6b3a, 0xa3c99b),
+        Kind::Number => pick(0x8a5a00, 0xdcb878),
+    }
 }
 
-/// `.prose pre`: a sunken box in Geist Mono 12.5px / 1.7.
-fn code_block(source: &str, p: &Palette) -> El {
-    col()
-        .w_full()
-        .pt(12.0)
-        .pb(12.0)
-        .px(14.0)
-        .radius(12.0)
+/// `.prose pre`: a sunken box in Geist Mono 12.5px / 1.7, with a copy button on hover.
+fn code_block(source: &str, language: &str, look: Look<'_>) -> El {
+    let p = look.p;
+    let source = source.trim_end_matches('\n');
+    let spans = pieces(source, language)
+        .into_iter()
+        .map(|(range, kind)| Span::new(range.start, range.end).color(color_of(kind, p)))
+        .collect();
+    let text = rich(source.to_owned(), spans).font(mono(12.5, 21.25, 400.0)).color(p.prose.c());
+    let text = if look.live { text } else { text.selectable(true) };
+    let pane = row().w_full().scroll_x().child(text.py(12.0).px(14.0));
+    let block = col().w_full().hover_group().radius(12.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(pane);
+    let Some(copied) = look.copied else { return block };
+    let done = copied == Some(source);
+    let glyph = icon(if done { &icons::CHECK } else { &icons::COPY }, 14.0, p.ink3.c());
+    let rest = if done { 1.0 } else { 0.0 };
+    let source = source.to_owned();
+    let button = el()
+        .size(28.0, 28.0)
+        .center()
+        .radius(6.0)
         .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .children(source.lines().map(|line| label(line, mono(12.5, 21.25, 400.0), p.prose.c())))
+        .group_opacity(rest, 1.0)
+        .child(glyph.group_opacity(rest, 1.0))
+        .on_press(move |s: &mut State, tx: &mut Tx| copy(s, tx, source.clone(), source.clone()))
+        .help(if done { "Copied" } else { "Copy" })
+        .pin(None, Some(6.0), Some(6.0), None);
+    block.child(button)
 }

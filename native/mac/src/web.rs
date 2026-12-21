@@ -149,7 +149,7 @@ pub fn step_kind_of(name: &str) -> StepKind {
         "read" | "read_file" | "view" => StepKind::File,
         "write" | "write_file" | "edit" | "edit_file" | "multiedit" => StepKind::Edit,
         "grep" | "glob" | "search" | "ls" => StepKind::Code,
-        "todowrite" => StepKind::Plan,
+        "todowrite" | "taskcreate" | "taskupdate" | "update_plan" => StepKind::Plan,
         _ => StepKind::Tool,
     }
 }
@@ -166,7 +166,7 @@ fn done_phrase(kind: StepKind, count: usize) -> String {
         StepKind::File => counted("read a file", "read", "files"),
         StepKind::Edit => counted("edited a file", "made", "edits"),
         StepKind::Code => "searched the code".into(),
-        StepKind::Plan => "updated the plan".into(),
+        StepKind::Plan => "updated the task list".into(),
         StepKind::Tool => counted("used a tool", "used", "tools"),
     }
 }

@@ -15,6 +15,7 @@ use rune::Waker;
 use crate::files::Staged;
 
 use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
+use crate::generated::contract::{Attachment, ResolveThread, ResolveThreadPayload, ThreadState};
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
     ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, PermissionMode, RewindThread,
@@ -289,8 +290,16 @@ pub struct State {
     pub controls_error: Option<String>,
     /// The New task or Edit form on Scheduled tasks.
     pub task_form: Option<TaskForm>,
-    /// The owner message whose Rewind was pressed once.
-    pub confirm_rewind: Option<String>,
+    /// What was copied last, by name, and when: its button says so for a moment.
+    pub copied: Option<(String, f64)>,
+    /// The owner message that is edited in its place, and its text.
+    pub editing: Option<(String, rune::TextEdit)>,
+    /// The question whose Deny was pressed, and what to tell the agent.
+    pub denying: Option<(String, rune::TextEdit)>,
+    /// The task list over the message box is open.
+    pub tasks_open: bool,
+    /// The newest message is far below what is on show.
+    pub far_up: bool,
     /// The forms on Settings > Integrations.
     pub integrations: crate::integrations::Forms,
     /// The memory browser on Settings, Memory and on a project's settings.
@@ -506,7 +515,11 @@ impl Default for State {
             settings_text: rune::TextEdit::default(),
             skills_notice: None,
             confirm_delete: None,
-            confirm_rewind: None,
+            copied: None,
+            editing: None,
+            denying: None,
+            tasks_open: false,
+            far_up: false,
             integrations: crate::integrations::Forms::default(),
             memory: crate::memory::Browser::default(),
             task_form: None,
@@ -565,8 +578,6 @@ pub enum Update {
     Favicon(String, Vec<u8>),
     /// A change on Skills and plugins finished: the form closes, or says why it failed.
     SkillsDone(Result<(), String>),
-    /// A rewind finished: reload the thread and edit the removed message.
-    Rewound(Route, String),
     /// The text of a waiting message that was taken back to edit.
     TakenBack(String),
     /// `.claude/settings.json` was read for its editor.
@@ -663,7 +674,10 @@ pub fn navigate(s: &mut State, route: Route) {
     if route != s.route {
         close_skills_editor(s);
         s.confirm_delete = None;
-        s.confirm_rewind = None;
+        s.editing = None;
+        s.denying = None;
+        s.tasks_open = false;
+        s.far_up = false;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
         s.memory = crate::memory::Browser::default();
@@ -1000,10 +1014,15 @@ pub fn resolve_pending(s: &mut State, id: String, approve: bool) {
 /// Uploads the files into the thread's attachments folder, then sends the message.
 fn deliver(client: &Client, project_id: &str, thread_id: String, text: &str, files: &[Staged]) -> Result<(), String> {
     let attachments = if files.is_empty() { None } else { Some(crate::files::upload(project_id, &thread_id, files)?) };
-    let request_id = format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
     client
-        .call::<SendMessage>(&SendMessagePayload { thread_id, text: text.to_owned(), request_id, attachments })
+        .call::<SendMessage>(&message(thread_id, text.to_owned(), attachments))
         .map_err(|_| "The message could not be sent.".to_owned())
+}
+
+/// A message with a request id of its own, so that a repeat of the call does not send it twice.
+fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
+    let request_id = format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
+    SendMessagePayload { thread_id, text, request_id, attachments }
 }
 
 /// Adds files to the composer, within the attachment limits.
@@ -1299,10 +1318,6 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 let typed = s.draft.text.trim();
                 s.draft = rune::TextEdit::new(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
             }
-            Update::Rewound(route, text) => {
-                s.draft = rune::TextEdit::new(text);
-                navigate(s, route);
-            }
             Update::SkillsDone(Ok(())) => {
                 s.skills_uploading = false;
                 close_skills_editor(s);
@@ -1362,6 +1377,18 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         }
         changed = true;
     }
+    let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
+    if copied {
+        s.copied = None;
+    }
+    // The time beside the task list goes on by itself.
+    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let ticks = working && thread_on_show(s).is_some() && !crate::tasks::tasks_of(&s.data.entries).is_empty();
+    if ticks {
+        tx.wake_after(Duration::from_secs(1));
+        changed |= now_ms() - s.now >= 1000.0;
+    }
+    changed |= copied;
     if changed {
         s.now = now_ms();
         ask_thumbs(s, false);
@@ -1752,6 +1779,28 @@ pub fn entry_id(entry: &Entry) -> &str {
     }
 }
 
+/// When an entry was written (ms).
+pub fn entry_at(entry: &Entry) -> f64 {
+    match entry {
+        Entry::User { at, .. }
+        | Entry::Assistant { at, .. }
+        | Entry::Thinking { at, .. }
+        | Entry::ToolCall { at, .. }
+        | Entry::ToolResult { at, .. }
+        | Entry::Routed { at, .. }
+        | Entry::Report { at, .. }
+        | Entry::Message { at, .. }
+        | Entry::StateChanged { at, .. }
+        | Entry::Artifact { at, .. }
+        | Entry::Notice { at, .. }
+        | Entry::McpInput { at, .. }
+        | Entry::McpInputDone { at, .. }
+        | Entry::McpApp { at, .. }
+        | Entry::Approval { at, .. }
+        | Entry::ApprovalDone { at, .. } => at.0,
+    }
+}
+
 /// The controls in effect, as `resolveControls` adds the layers up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Effective {
@@ -1979,26 +2028,6 @@ fn report(
     });
 }
 
-/// Removes an owner message and everything after it, then puts its text back in the composer.
-pub fn rewind(s: &mut State, entry_id: String) {
-    let Some(thread_id) = thread_on_show(s) else { return };
-    s.confirm_rewind = None;
-    let generation = s.live.generation.load(Ordering::SeqCst);
-    let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
-    std::thread::spawn(move || {
-        let text = client().call::<RewindThread>(&RewindThreadPayload { thread_id, entry_id }).map(|done| done.text);
-        let update = match text {
-            Ok(text) => Update::Rewound(route, text),
-            Err(e) => Update::SendFailed(format!("Could not rewind: {e}"), String::new(), Vec::new()),
-        };
-        if sender.send((generation, update)).is_ok()
-            && let Some(wake) = &waker
-        {
-            wake();
-        }
-    });
-}
-
 /// The `.claude` folder the Skills and plugins screen on show edits: a project's, or `general`.
 pub fn customization_scope(route: &Route) -> Option<&str> {
     match route {
@@ -2196,12 +2225,141 @@ pub fn save_web_url(s: &mut State) {
     sheet.notice = crate::config::write(&saved).err().map(|_| "Could not save the address.".into());
 }
 
+impl State {
+    /// The name of what was copied a moment ago.
+    pub fn copied_id(&self) -> Option<&str> {
+        self.copied.as_ref().map(|(id, _)| id.as_str())
+    }
+}
+
+/// How long a button says "Copied" (ms).
+const COPIED_MS: f64 = 1600.0;
+
+/// Copies `text`; what was copied goes by `id`.
+pub fn copy(s: &mut State, tx: &mut rune::Tx, id: String, text: String) {
+    tx.copy(text);
+    s.copied = Some((id, now_ms()));
+    tx.wake_after(Duration::from_millis(COPIED_MS as u64 + 50));
+}
+
+/// Whether a plan waits for a yes: the last word in plan mode is the plan, whichever way the
+/// agent gave it. A question that is still open stands for the plan itself.
+pub fn plan_waits(s: &State) -> bool {
+    let planning = s.data.controls.as_ref().is_some_and(|view| resolve_controls(view).mode == PermissionMode::Plan);
+    let idle = s.data.thread.as_ref().is_some_and(|thread| {
+        thread.state == ThreadState::Idle && thread.waiting.as_deref().unwrap_or_default().is_empty()
+    });
+    let question = s.data.entries.iter().rev().find_map(|entry| match entry {
+        Entry::Approval { .. } => Some(true),
+        Entry::ApprovalDone { .. } => Some(false),
+        _ => None,
+    });
+    let said = s.data.entries.iter().rev().find(|entry| {
+        !matches!(entry, Entry::StateChanged { .. } | Entry::ApprovalDone { .. } | Entry::ToolResult { .. })
+    });
+    planning && idle && question != Some(true) && matches!(said, Some(Entry::Assistant { .. }))
+}
+
+/// Leaves plan mode and tells the agent to start.
+pub fn approve_plan(s: &mut State, mode: PermissionMode) {
+    let Some((scope, project_id, thread_id)) = controls_target(s) else { return };
+    let Some(thread) = thread_id.clone() else { return };
+    let patch = ControlsPatch {
+        mode: Some(Some(mode)),
+        effort: None,
+        web_search: None,
+        skills: None,
+        skill: None,
+        servers: None,
+        rules: None,
+    };
+    let payload = SetControlsPayload { scope, project_id, thread_id, patch };
+    s.send_error = None;
+    report(s, "Could not leave plan mode. Try again.", move |client| {
+        let view = client.call::<SetControls>(&payload).map_err(|_| ())?;
+        let text = "The plan is approved. Start the work now.";
+        client.call::<SendMessage>(&message(thread, text.into(), None)).map_err(|_| ())?;
+        Ok(Some(Update::ControlsSaved(Some(Box::new(view)))))
+    });
+}
+
+/// Removes an owner message and everything after it, and sends `text` with its files in its
+/// place: the changed message, or the same one again.
+fn send_instead(s: &mut State, entry_id: &str, text: String) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    let files = s.data.entries.iter().find_map(|entry| match entry {
+        Entry::User { id, attachments, .. } if id == entry_id => Some(attachments.clone()),
+        _ => None,
+    });
+    let entry_id = entry_id.to_owned();
+    s.send_error = None;
+    let kept = text.clone();
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
+    std::thread::spawn(move || {
+        let client = client();
+        let back = client.call::<RewindThread>(&RewindThreadPayload { thread_id: thread_id.clone(), entry_id });
+        let update = match back {
+            Err(_) => Update::SendFailed("Could not change the message. Try again.".into(), String::new(), Vec::new()),
+            Ok(_) => match client.call::<SendMessage>(&message(thread_id, text, files.flatten())) {
+                Ok(()) => return,
+                // The old message is gone, so its text must not be.
+                Err(_) => Update::Unsent(route, "The message could not be sent.".into(), kept, Vec::new()),
+            },
+        };
+        if sender.send((generation, update)).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Sends the edited message in the place of the old one.
+pub fn submit_edit(s: &mut State) {
+    let Some((id, _)) = s.editing.as_ref().filter(|(_, text)| !text.text.trim().is_empty()) else { return };
+    let id = id.clone();
+    if let Some((_, text)) = s.editing.take() {
+        send_instead(s, &id, text.text.trim().to_owned());
+    }
+}
+
+/// Asks the last message again.
+pub fn retry(s: &mut State) {
+    let last = s.data.entries.iter().rev().find_map(|entry| match entry {
+        Entry::User { id, text, .. } => Some((id.clone(), text.clone())),
+        _ => None,
+    });
+    if let Some((id, text)) = last {
+        send_instead(s, &id, text);
+    }
+}
+
+/// Resolves the thread on show, or opens it again.
+pub fn resolve_thread(s: &mut State, resolved: bool) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    report(s, "Could not change the thread. Try again.", move |client| {
+        client.call::<ResolveThread>(&ResolveThreadPayload { thread_id, resolved }).map_err(|_| ()).map(|()| None)
+    });
+}
+
+/// Denies the question whose reason is typed.
+pub fn submit_deny(s: &mut State) {
+    let Some((id, reason)) = s.denying.take() else { return };
+    answer_with(s, &id, EntryApprovalDoneDecision::Deny, Some(reason.text.trim().to_owned()).filter(|r| !r.is_empty()));
+}
+
 /// Answers an approval card; the card closes at once and opens again if the call fails.
 pub fn answer_approval(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision) {
+    answer_with(s, approval_id, decision, None);
+}
+
+fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision, reason: Option<String>) {
     let Some(thread_id) = thread_on_show(s) else { return };
     s.approvals_sent.insert(approval_id.to_owned(), decision);
     s.approval_error = None;
-    let payload = AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision, reason: None };
+    let payload =
+        AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision, reason: reason.map(Some) };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     std::thread::spawn(move || {

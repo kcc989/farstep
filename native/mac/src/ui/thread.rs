@@ -4,15 +4,16 @@
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::composer::composer;
-use super::parts::button;
-use super::parts::{activity_line, elevate, icon, icon_button, label, link, user_message, waiting_messages};
-use super::prose::{live_prose, prose};
-use super::steps::{self, Call, Results};
-use crate::app::answer_approval;
-use crate::app::open_share;
-use crate::app::{
-    Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, rewind, star_thread,
+use super::parts::{
+    activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button, tool_button,
+    user_message, waiting_messages,
 };
+use super::prose::{live_prose, message_prose, prose};
+use super::steps::{self, Call, Results};
+use super::tasks::over_composer;
+use crate::app::answer_approval;
+use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, star_thread};
+use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submit_edit};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::EntryApprovalDoneDecision;
 use crate::generated::contract::{
@@ -212,13 +213,12 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .child(el().w(10.0))
         .child(pill)
         .child(el().grow(1.0));
-    if thread.state != ThreadState::Resolved {
-        head = head.child(row().h(32.0).px(12.0).items_center().radius(tokens::RADIUS_CONTROL).child(label(
-            "Resolve",
-            sans(13.0, 16.0, 500.0),
-            p.ink2.c(),
-        )));
-    }
+    let resolved = thread.state == ThreadState::Resolved;
+    head = head.child(
+        quiet_button(p, if resolved { "Reopen" } else { "Resolve" })
+            .key("resolve-thread")
+            .on_press(move |s: &mut State| resolve_thread(s, !resolved)),
+    );
     head.child(el().w(10.0))
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(el().w(10.0))
@@ -256,22 +256,38 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
     });
 }
 
-/// `.turn-tools`: a tool under a message, shown while the message is hovered (or, for a
-/// pressed Rewind, until it is confirmed).
-fn turn_tool(p: &Palette, glyph: &'static rune::Icon, text: &str, shown: bool) -> El {
+/// `.turn-tools`: the row under a message, shown while the message is hovered, or always.
+fn turn_tools(shown: bool, tools: impl IntoIterator<Item = El>) -> El {
     let rest = if shown { 1.0 } else { 0.0 };
-    let ink = if shown { p.danger.c() } else { p.ink3.c() };
-    row()
-        .mt(4.0)
-        .h(26.0)
-        .px(8.0)
+    row().h(28.0).mt(4.0).gap(2.0).items_center().group_opacity(rest, 1.0).children(tools)
+}
+
+fn turn_time(p: &Palette, at: f64) -> El {
+    label(clock_time(at), sans(12.5, 18.75, 400.0), p.ink3.c()).px(6.0).group_opacity(0.0, 1.0)
+}
+
+/// An owner message while it is edited, in its own place (`editBox`).
+fn edit_box(p: &Palette, text: &rune::TextEdit) -> El {
+    let input = text_input(text, sans(14.5, 22.475, 400.0))
+        .key("turn-edit")
+        .label("Edit message")
+        .w_full()
+        .max_h(320.0)
+        .px(4.0)
+        .color(p.ink.c())
+        .on_edit(|s: &mut State| &mut s.editing.get_or_insert_with(Default::default).1)
+        .on_submit(|s: &mut State, _| submit_edit(s));
+    let note = "Removes the messages after this one. Files and branches do not change.";
+    let foot = row()
+        .w_full()
         .gap(6.0)
         .items_center()
-        .radius(6.0)
-        .hover_fill(p.sunken.c())
-        .group_opacity(rest, 1.0)
-        .child(icon(glyph, 14.0, ink).group_opacity(rest, 1.0))
-        .child(label(text, sans(12.5, 16.0, 500.0), ink).group_opacity(rest, 1.0))
+        .child(label(note, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap().pl(4.0).grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(button(p, "Cancel", false, 32.0).key("edit-cancel").on_press(|s: &mut State| s.editing = None))
+        .child(button(p, "Send", true, 32.0).key("edit-send").on_press(submit_edit));
+    elevate(col().w_full().max_w(640.0).padding(12.0).gap(10.0).radius(18.0).fill(p.raised.c()), p.control)
+        .child(input)
+        .child(foot)
 }
 
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
@@ -283,40 +299,47 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
     let blocks = blocks_of(&entries);
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let last = blocks.len().saturating_sub(1);
+    let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(_)));
+    let times: std::collections::HashMap<&str, f64> =
+        entries.iter().map(|entry| (steady_id(entry), entry_at(entry))).collect();
+    let at_of = |id: &str| times.get(id).copied().unwrap_or_default();
     // Null while the answer is written or a block of steps is last: each says it itself.
     let silent = live.is_some() || matches!(blocks.last(), Some((_, Block::Steps(_))));
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
-            Block::User(text, attachments) => {
-                let confirming = s.confirm_rewind.as_deref() == Some(id);
-                col().w_full().items_end().hover_group().child(user_message(s, p, text, attachments)).child(
-                    turn_tool(
-                        p,
-                        &icons::REWIND,
-                        if confirming { "Remove this and later messages" } else { "Rewind" },
-                        confirming,
-                    )
-                    .key(format!("rewind-{id}"))
-                    .on_press({
-                        let id = id.to_owned();
-                        move |s: &mut State| {
-                            if s.confirm_rewind.as_deref() == Some(id.as_str()) {
-                                rewind(s, id.clone());
-                            } else {
-                                s.confirm_rewind = Some(id.clone());
-                            }
+            Block::User(text, attachments) => match s.editing.as_ref().filter(|(edited, _)| edited == id) {
+                Some((_, draft)) => row().w_full().justify_end().child(edit_box(p, draft)),
+                None => {
+                    let edit = tool_button(p, &icons::PEN, "Edit").key(format!("edit-{id}")).on_press({
+                        let (id, text) = (id.to_owned(), text.to_owned());
+                        move |s: &mut State, tx: &mut Tx| {
+                            s.editing = Some((id.clone(), rune::TextEdit::new(text.clone())));
+                            tx.focus("turn-edit", false);
                         }
-                    }),
-                )
-            }
-            Block::Agent(text) => col()
-                .w_full()
-                .hover_group()
-                .child(if live == Some(id) { live_prose(text, p) } else { prose(text, p) })
-                .child(turn_tool(p, &icons::FORK, "Fork from here", false).key(format!("fork-{id}")).on_press({
+                    });
+                    col()
+                        .w_full()
+                        .items_end()
+                        .hover_group()
+                        .child(user_message(s, p, text, attachments))
+                        .child(turn_tools(false, [turn_time(p, at_of(id)), copy_button(s, p, id, text), edit]))
+                }
+            },
+            Block::Agent(text) => {
+                let newest = last_reply == Some(index) && !working;
+                let again = newest.then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
+                let branch = tool_button(p, &icons::FORK, "Fork from here").key(format!("fork-{id}")).on_press({
                     let id = id.to_owned();
                     move |s: &mut State| fork(s, Some(id.clone()))
-                })),
+                });
+                let writing = live == Some(id);
+                let tools = [Some(copy_button(s, p, id, text)), again, Some(branch), Some(turn_time(p, at_of(id)))];
+                col()
+                    .w_full()
+                    .hover_group()
+                    .child(if writing { live_prose(text, p) } else { message_prose(s, text, p) })
+                    .child(turn_tools(newest, tools.into_iter().flatten()).ml(-6.0))
+            }
             Block::Steps(calls) => steps::view(s, p, id, &calls, &results, working && index == last),
             Block::Message { incoming, thread_id, title, text } => {
                 let meta = sans(12.5, 18.75, 400.0);
@@ -351,7 +374,7 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
                                 ),
                             )),
                     )
-                    .child(prose(text, p))
+                    .child(message_prose(s, text, p))
             }
             Block::Artifact { title, version } => {
                 let sub = if version == 1.0 { "Artifact".to_owned() } else { format!("Artifact · version {version}") };
@@ -428,6 +451,7 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
         .px(40.0)
         .pb(190.0)
         .scroll(ScrollSpec { stick_bottom: true })
+        .on_far_from_bottom(120.0, |s: &mut State, far| s.far_up = far)
         .child(column);
     let dock = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
@@ -436,7 +460,11 @@ fn main(s: &State, p: &Palette, placeholder: &str) -> El {
         .pb(10.0)
         .items_center()
         .linear_gradient(1.57, [(0.0, p.sheet_clear.c()), (0.4, p.sheet.c()), (1.0, p.sheet.c())])
-        .child(col().w_full().max_w(tokens::COMPOSER_WIDTH).child(composer(s, p, placeholder)));
+        .child(col().w_full().max_w(tokens::COMPOSER_WIDTH).children(over_composer(s, p)).child(composer(
+            s,
+            p,
+            placeholder,
+        )));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
@@ -476,7 +504,21 @@ fn input_preview(input: &str) -> String {
     }
 }
 
-/// `ApprovalCard`: allow a tool call once, for the chat, or deny it.
+/// The plan of a question that asks to leave plan mode.
+fn plan_of(input: &str) -> String {
+    let plan = serde_json::from_str::<serde_json::Value>(input).ok();
+    let text = plan.and_then(|value| value.get("plan")?.as_str().map(str::to_owned));
+    text.unwrap_or_else(|| "The plan is in the messages above.".into())
+}
+
+/// One answer with the number key that picks it (`choice`).
+fn choice(p: &Palette, text: &str, number: &str, primary: bool) -> El {
+    let ink = if primary { p.on_ink.c() } else { p.ink3.c() };
+    button(p, text, primary, 36.0).gap(8.0).child(label(number, sans(12.0, 16.0, 400.0), ink).opacity(0.7))
+}
+
+/// `ApprovalCard`: allow a tool call once, for the chat, or deny it and say what to do instead.
+/// A plan shows as text, and its answers start the work or ask for changes.
 fn approval_card(
     s: &State,
     p: &Palette,
@@ -485,78 +527,122 @@ fn approval_card(
     input: &str,
     done: Option<EntryApprovalDoneDecision>,
 ) -> El {
+    use EntryApprovalDoneDecision::{Always, Deny, Once};
+    let plan = tool == PLAN_KEY;
     let name = TOOL_LABELS.iter().find(|(key, _)| *key == tool).map_or(tool, |(_, text)| text);
-    let lock = icon(&icons::LOCK, 15.0, if done.is_some() { p.ink3.c() } else { p.ink.c() });
-    let Some(decision) = done else {
-        let head = row().gap(10.0).items_center().child(lock).child(label(
-            format!("Allow: {name}?"),
-            sans(14.0, 21.0, 600.0),
-            p.ink.c(),
-        ));
-        let preview = label(input_preview(input), mono(12.5, 18.75, 400.0), p.ink.c())
+    let ink = if done.is_some() { p.ink3.c() } else { p.ink.c() };
+    let lock = icon(if plan { &icons::REPORT } else { &icons::LOCK }, 15.0, ink);
+    let heading = match (plan, done) {
+        (true, None) => "The plan".to_owned(),
+        (true, Some(Once)) => "Plan approved".into(),
+        (true, Some(Always)) => "Plan approved, edits accepted".into(),
+        (true, Some(Deny)) => "Plan: changes asked".into(),
+        (false, None) => format!("Allow: {name}?"),
+        (false, Some(Once)) => format!("{name}: allowed once"),
+        (false, Some(Always)) => format!("{name}: allowed in this chat"),
+        (false, Some(Deny)) => format!("{name}: denied"),
+    };
+    if done.is_some() {
+        let head = row().gap(10.0).items_center().child(lock).child(label(heading, sans(14.0, 21.0, 500.0), ink));
+        return col()
+            .w_full()
+            .max_w(640.0)
+            .py(10.0)
+            .px(14.0)
+            .gap(10.0)
+            .radius(tokens::RADIUS_CARD)
+            .fill(p.sunken.c())
+            .border(1.0, p.line.c())
+            .child(head)
+            .children(plan.then(|| prose(&plan_of(input), p)));
+    }
+    let [once, always, deny, hint] = if plan {
+        ["Approve", "Approve and accept edits", "Change the plan", "What to change"]
+    } else {
+        ["Allow once", "Allow in this chat", "Deny", "What to do instead (optional)"]
+    };
+    let asked = if plan {
+        col()
+            .key(format!("plan-{approval_id}"))
+            .w_full()
+            .max_h(480.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(prose(&plan_of(input), p))
+    } else {
+        label(input_preview(input), mono(12.5, 18.75, 400.0), p.ink.c())
             .wrap()
+            .selectable(true)
             .w_full()
             .max_h(180.0)
             .py(10.0)
             .px(12.0)
             .radius(tokens::RADIUS_CONTROL)
-            .fill(p.sunken.c());
-        let answer = |decision: EntryApprovalDoneDecision| {
-            let id = approval_id.to_owned();
-            move |s: &mut State| answer_approval(s, &id, decision)
-        };
-        let mut buttons = row().w_full().pt(4.0).gap(8.0).items_center().child(el().grow(1.0));
-        if let Some(error) = s.approval_error.as_ref().filter(|(id, _)| id == approval_id) {
-            buttons = buttons.child(label(&error.1, sans(13.0, 19.5, 400.0), p.danger.c()));
-        }
-        buttons = buttons
+            .fill(p.sunken.c())
+    };
+    let error = s.approval_error.as_ref().filter(|(id, _)| id == approval_id);
+    let mut buttons = row().w_full().pt(4.0).gap(8.0).items_center();
+    buttons = buttons.children(error.map(|(_, text)| label(text, sans(13.0, 19.5, 400.0), p.danger.c())));
+    buttons = match s.denying.as_ref().filter(|(id, _)| id == approval_id) {
+        Some((_, reason)) => buttons
             .child(
-                row()
-                    .h(32.0)
+                text_input(reason, sans(14.0, 21.0, 400.0))
+                    .key("deny-reason")
+                    .label(hint)
+                    .placeholder(hint, p.ink3.c())
+                    .color(p.ink.c())
+                    .grow(1.0)
+                    .flex_basis(0.0)
+                    .min_w(0.0)
+                    .h(36.0)
+                    .py(7.0)
                     .px(12.0)
-                    .center()
-                    .radius(tokens::RADIUS_CONTROL)
-                    .hover_fill(p.sunken.c())
-                    .child(label("Deny", sans(13.0, 16.0, 500.0), p.ink2.c()))
-                    .key(format!("deny-{approval_id}"))
-                    .on_press(answer(EntryApprovalDoneDecision::Deny)),
+                    .radius(10.0)
+                    .fill(p.sunken.c())
+                    .border(1.0, p.line.c())
+                    .on_edit(|s: &mut State| &mut s.denying.get_or_insert_with(Default::default).1)
+                    .on_submit(|s: &mut State, _| submit_deny(s)),
             )
-            .child(
-                button(p, "Allow in this chat", false, 36.0)
-                    .key(format!("always-{approval_id}"))
-                    .on_press(answer(EntryApprovalDoneDecision::Always)),
-            )
-            .child(
-                button(p, "Allow once", true, 36.0)
-                    .key(format!("once-{approval_id}"))
-                    .on_press(answer(EntryApprovalDoneDecision::Once)),
-            );
-        return elevate(
-            col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()),
-            p.card,
-        )
+            .child(button(p, "Cancel", false, 36.0).key("deny-cancel").on_press(|s: &mut State| s.denying = None))
+            .child(button(p, if plan { "Send" } else { "Deny" }, true, 36.0).key("deny-send").on_press(submit_deny)),
+        None => {
+            let answer = |decision: EntryApprovalDoneDecision| {
+                let id = approval_id.to_owned();
+                move |s: &mut State| answer_approval(s, &id, decision)
+            };
+            let id = approval_id.to_owned();
+            let quiet = row()
+                .h(36.0)
+                .px(14.0)
+                .gap(8.0)
+                .center()
+                .radius(tokens::RADIUS_BUTTON)
+                .hover_fill(p.sunken.c())
+                .child(label(deny, sans(13.0, 16.0, 500.0), p.ink2.c()))
+                .child(label("3", sans(12.0, 16.0, 400.0), p.ink3.c()).opacity(0.7))
+                .key(format!("deny-{approval_id}"))
+                .on_press(move |s: &mut State, tx: &mut Tx| start_deny(s, tx, &id));
+            buttons
+                .child(el().grow(1.0))
+                .child(quiet)
+                .child(choice(p, always, "2", false).key(format!("always-{approval_id}")).on_press(answer(Always)))
+                .child(choice(p, once, "1", true).key(format!("once-{approval_id}")).on_press(answer(Once)))
+        }
+    };
+    let head = row().gap(10.0).items_center().child(lock).child(label(heading, sans(14.0, 21.0, 600.0), ink));
+    elevate(col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
         .child(head)
-        .child(preview)
-        .child(buttons);
-    };
-    let text = match decision {
-        EntryApprovalDoneDecision::Once => "allowed once",
-        EntryApprovalDoneDecision::Always => "allowed in this chat",
-        EntryApprovalDoneDecision::Deny => "denied",
-    };
-    row()
-        .w_full()
-        .max_w(640.0)
-        .py(10.0)
-        .px(14.0)
-        .gap(10.0)
-        .items_center()
-        .radius(tokens::RADIUS_CARD)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .child(lock)
-        .child(label(format!("{name}: {text}"), sans(14.0, 21.0, 500.0), p.ink3.c()))
+        .child(asked)
+        .child(buttons)
 }
+
+/// Asks what to tell the agent before the question is denied.
+pub fn start_deny(s: &mut State, tx: &mut Tx, approval_id: &str) {
+    s.denying = Some((approval_id.to_owned(), rune::TextEdit::default()));
+    tx.focus("deny-reason", false);
+}
+
+/// The tool name of a question that asks to leave plan mode (`PLAN_KEY`).
+const PLAN_KEY: &str = "plan";
 
 /// `TOOL_KEYS`, for the approval card's question.
 const TOOL_LABELS: [(&str, &str); 9] = [
