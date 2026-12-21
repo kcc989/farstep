@@ -47,6 +47,7 @@ import { Sidebar } from "./components/Sidebar.ts";
 import { SharedPage } from "./components/Shared.ts";
 import { ThreadPage } from "./components/ThreadPage.ts";
 import { OverviewPage } from "./components/Overview.ts";
+import { WelcomePage } from "./components/Welcome.ts";
 import { AppRoute, focusOf } from "./routes.ts";
 import { icon } from "./ui/Icons.ts";
 
@@ -407,6 +408,7 @@ export const App = Html.component({
         Chat: ({ params }) =>
           ChatPage(h, { key: `chat-${params.projectId}`, props: { projectId: params.projectId } }),
         NewProject: () => NewProjectPage(h, { key: "new" }),
+        Welcome: () => WelcomePage(h, { key: "welcome" }),
         Settings: () => CredentialsPage(h, { key: "credentials" }),
         Device: () => DevicePage(h, { key: "device" }),
         Account: () => AccountPage(h, { key: "account" }),

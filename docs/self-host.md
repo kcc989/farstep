@@ -104,16 +104,24 @@ deployment, signs that device in and opens the app. Without
 the link the app asks for the claim code. Nobody without the code can claim
 it, so it does not matter who finds the workers.dev URL first.
 
-Then:
+A new deployment then opens the welcome flow (`/welcome`), which walks you
+through:
 
-1. Settings > Credentials: sign in to at least one model provider (Claude,
-   ChatGPT, Gemini or an API key).
-2. Settings > Profile and sign-in: add your email and a passkey, so you can
-   sign in on your other devices.
-3. Settings > People: invite others. Each gets their own space. See
-   [people.md](people.md).
-4. Settings > Integrations: connect GitHub and Linear (see below).
-5. Create a project.
+1. Connect a model: sign in to at least one provider (Claude, ChatGPT,
+   Antigravity or an OpenRouter key). This is the only step agents need.
+2. Connect GitHub and Linear (optional, see below).
+3. Tell agents about you (optional): your preferences.
+4. Start your first chat, from a suggested first message or your own.
+
+Each step is the settings page it stands for, so you can change anything later
+in Settings. The flow reads what is set up from the deployment, so another
+device shows the same progress. Close it with **Skip setup** or **Finish
+later**; Home shows a small "Finish setting up" card until you finish or hide
+it, and Search (⌘K) > "Set up Farstep" opens it again.
+
+Then, in Settings > Profile and sign-in, add your email and a passkey, so you
+can sign in on your other devices. To let others in, use Settings > People:
+each person gets their own space (see [people.md](people.md)).
 
 ## GitHub and Linear
 

@@ -247,10 +247,19 @@ export interface Proxy {
 
 const MAX_REDIRECTS = 5;
 
+/** Below this much text, an HTML page is taken to need JavaScript, and is rendered. */
+const THIN_TEXT = 400;
+
+/**
+ * Renders a page that needs JavaScript as Markdown (Kitesurf on Browser Run).
+ * Called only after Egress let the plain GET of the same URL through.
+ */
+export type Render<R> = (url: string) => Effect.Effect<string | null, never, R>;
+
 const MAX_CHARS = 60_000;
 
 /** Fetch one page as text. Each redirect goes back through Egress, so each host is checked. */
-export const fetchPage = (proxy: Proxy, rawUrl: string) =>
+export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Render<R>) =>
   Effect.gen(function* () {
     let url = yield* Effect.try({
       try: () => new URL(rawUrl),
@@ -292,7 +301,16 @@ export const fetchPage = (proxy: Proxy, rawUrl: string) =>
       if (body.startsWith("farstep egress:")) return yield* new WebError({ message: body.trim() });
 
       const type = response.headers["content-type"] ?? "";
-      const text = /html/i.test(type) ? htmlToText(body) : body;
+      const html = /html/i.test(type);
+      const plain = html ? htmlToText(body) : body;
+
+      // A JavaScript app sends a near-empty shell: render it to read what a person sees.
+      const rendered =
+        html && response.status < 400 && render !== undefined && plain.length < THIN_TEXT
+          ? yield* render(url.href)
+          : null;
+
+      const text = rendered ?? plain;
 
       return [
         `URL: ${url.href}`,

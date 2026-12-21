@@ -39,3 +39,7 @@ jobs:
           cache-to: type=gha,mode=max
       - name: Vendor CLIs are on PATH
         run: docker run --rm --entrypoint sh farstep-workspace -c "claude --version && agy --version && agy login --help"
+      - name: The workspace browser opens a page
+        run: |
+          docker run --rm --entrypoint sh farstep-workspace -c \
+            'browser open "data:text/html,<title>ok</title><button>Go</button>" | grep -q "button \"Go\"" && echo browser ok'

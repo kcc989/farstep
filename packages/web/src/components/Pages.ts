@@ -16,14 +16,29 @@ import { SendWithFiles, StagedFile, StageFiles, UnstageFile } from "../client/At
 import { AwaitChatTitle } from "../client/ChatTitle.ts";
 import {
   CreateProject,
+  GetGitHub,
+  GetLinear,
   GetModelSettings,
+  GetPreferences,
   GetProject,
   ListCredentials,
+  GetMe,
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { stagedFiles } from "./Attachments.ts";
 import { holdChat, newProjectId, takeChat } from "../client/PendingChat.ts";
+import {
+  doneSteps,
+  isFresh,
+  MarkOnboarding,
+  OnboardingMark,
+  readOnboarding,
+  type SetupFacts,
+  type SetupStep,
+  doneCount,
+  stepsFor,
+} from "../client/Onboarding.ts";
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
@@ -39,7 +54,7 @@ const Navigation = Router.navigable(AppRoute);
 
 const NEW_CHAT_MODEL_KEY = "farstep.newChatModel";
 
-const readNewChatModel = (): string | null => {
+export const readNewChatModel = (): string | null => {
   try {
     return globalThis.localStorage.getItem(NEW_CHAT_MODEL_KEY);
   } catch {
@@ -69,7 +84,7 @@ const choiceOf = (value: string): ModelChoice | null => {
 };
 
 /** Every model the picker offers: each usable credential with its picker models. */
-const newChatOptions = (credentials: ReadonlyArray<Credential>, settings: ModelSettings) =>
+export const newChatOptions = (credentials: ReadonlyArray<Credential>, settings: ModelSettings) =>
   credentials
     .filter((credential) => credential.status !== "failed")
     .flatMap((credential) =>
@@ -90,6 +105,9 @@ const NewChatMessage = UiSchema.TaggedEnum({
   StagedFiles: { files: Schema.Array(StagedFile), error: Schema.NullOr(Schema.String) },
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
+  /** The credentials or chats loaded: a fresh deployment opens the welcome flow once. */
+  LoadedSetup: {},
+  ClosedSetupCard: {},
 });
 
 export const NewChatPage = Html.component({
@@ -101,11 +119,36 @@ export const NewChatPage = Html.component({
     error: Schema.NullOr(Schema.String),
     /** The picked model as "credentialId|model"; null until a pick or a saved one. */
     picked: Schema.NullOr(Schema.String),
+    /** This device's place in the welcome flow (client/Onboarding.ts). */
+    onboarding: Schema.NullOr(OnboardingMark),
   }),
   message: NewChatMessage,
   queries: {
-    credentials: { query: ListCredentials, args: () => ({}) },
+    credentials: {
+      query: ListCredentials,
+      args: () => ({}),
+      onChange: () => NewChatMessage.LoadedSetup(),
+    },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    me: { query: GetMe, args: () => ({}) },
+    // Only read while the welcome flow is not done on this device.
+    projects: {
+      query: ListProjects,
+      args: ({ model }) => (model.onboarding === "done" ? undefined : {}),
+      onChange: () => NewChatMessage.LoadedSetup(),
+    },
+    github: {
+      query: GetGitHub,
+      args: ({ model }) => (model.onboarding === "seen" ? {} : undefined),
+    },
+    linear: {
+      query: GetLinear,
+      args: ({ model }) => (model.onboarding === "seen" ? {} : undefined),
+    },
+    preferences: {
+      query: GetPreferences,
+      args: ({ model }) => (model.onboarding === "seen" ? {} : undefined),
+    },
   },
 })
   .make({
@@ -115,6 +158,7 @@ export const NewChatPage = Html.component({
       dragging: false,
       error: null,
       picked: readNewChatModel(),
+      onboarding: readOnboarding(),
     }),
     update: {
       ChangedDraft: ($, { text }) => $.evolve({ draft: text }),
@@ -152,6 +196,28 @@ export const NewChatPage = Html.component({
           UnstageFile.make({ file }).pipe(Command.asNoop),
         ),
       DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+      LoadedSetup: ($) => {
+        if ($.model.onboarding !== null) return $.model;
+
+        const fresh = isFresh({
+          credentials: AsyncResult.getOrElse($.queries.credentials, () => null),
+          projects: AsyncResult.getOrElse($.queries.projects, () => null),
+          github: null,
+          linear: null,
+          preferences: null,
+        });
+
+        // The welcome page marks this device "seen", so Home opens it only once.
+        return fresh
+          ? $.evolve({ onboarding: "seen" }).run(
+              Navigation.Welcome.replace({}).pipe(Command.map(() => NewChatMessage.Navigated())),
+            )
+          : $.model;
+      },
+      ClosedSetupCard: ($) =>
+        $.evolve({ onboarding: "done" }).run(
+          MarkOnboarding.make({ mark: "done" }).pipe(Command.asNoop),
+        ),
     },
     view: (h, model) => {
       const options = newChatOptions(
@@ -164,6 +230,19 @@ export const NewChatPage = Html.component({
       const submit = NewChatMessage.SubmittedDraft({ choice: current?.value ?? "" });
 
       return h.section.class("page new-chat").children(
+        model.onboarding === "seen"
+          ? setupCard(
+              h,
+              stepsFor(AsyncResult.getOrElse(h.queries.me, () => null)?.member.role ?? null),
+              {
+                credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
+                projects: AsyncResult.getOrElse(h.queries.projects, () => null),
+                github: AsyncResult.getOrElse(h.queries.github, () => null),
+                linear: AsyncResult.getOrElse(h.queries.linear, () => null),
+                preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
+              },
+            )
+          : null,
         h.h1.class("new-chat-title").children("What can I help with?"),
         h.form
           .class("composer new-chat-composer", model.dragging && "composer-over")
@@ -250,7 +329,59 @@ export const NewChatPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ListCredentials.layer, GetModelSettings.layer]));
+  .pipe(
+    Component.provide([
+      ListCredentials.layer,
+      GetModelSettings.layer,
+      ListProjects.layer,
+      GetGitHub.layer,
+      GetLinear.layer,
+      GetPreferences.layer,
+      GetMe.layer,
+    ]),
+  );
+
+/** "Finish setting up" on Home, after the welcome flow was opened and left before the end. */
+const setupCard = (
+  h: Html.H<typeof NewChatMessage.Type>,
+  steps: ReadonlyArray<SetupStep>,
+  facts: SetupFacts,
+) => {
+  const done = doneSteps(facts);
+
+  const count = doneCount(steps, done);
+
+  if (count === steps.length) return null;
+
+  return h.div.class("setup-card").children(
+    h.span
+      .class("setup-card-ring")
+      .attr("aria-hidden", "true")
+      .attr("style", `--setup-done: ${count / steps.length}`),
+    h.div
+      .class("setup-card-text")
+      .children(
+        h.span.class("setup-card-title").children("Finish setting up Farstep"),
+        h.span
+          .class("setup-card-meta")
+          .children(
+            done.has("model")
+              ? `${count} of ${steps.length} steps done`
+              : "Connect a model so chats can answer",
+          ),
+      ),
+    h.a
+      .class("button button-small", !done.has("model") && "button-primary")
+      .attr("href", AppRoute.Welcome.href())
+      .children("Continue"),
+    h.button
+      .class("icon-button")
+      .attr("type", "button")
+      .attr("aria-label", "Hide setup")
+      .on("click", NewChatMessage.ClosedSetupCard())
+      .children(icon(h, "close", 15)),
+  );
+};
 
 /* ---------- Chat: a conversation, opened at once for a new one ---------- */
 
