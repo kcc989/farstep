@@ -7,7 +7,7 @@ description: Fix a deploy that fails, a sign-in that does not work, or a thread 
 
 | Message                                              | What to do                                                                                                   |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Docker is not running                                | Start Docker and run `npx farstep` again, or [deploy from a fork](/start/deploy/#deploy).                    |
+| The image build failed                               | Run `npx farstep` again: it starts a new build. If it fails again, the lines above the message say why.      |
 | This account already has a Farstep named …           | Choose another name with `npx farstep --name <name>`, or [update](/deploy/update/) the copy you have.        |
 | R2 is not turned on                                  | In the dashboard, open **R2 > Get started**. Then run the setup again.                                       |
 | A Containers or Artifacts error that names your plan | Move the account to Workers Paid.                                                                            |

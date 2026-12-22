@@ -7,10 +7,10 @@ this repository is tied to one owner.
 
 There are two ways to deploy. Both end with the same claim link.
 
-|     | Path                               | You need                |
-| --- | ---------------------------------- | ----------------------- |
-| A   | `npx farstep` on your machine      | git, and Docker running |
-| B   | Fork on GitHub, let Actions deploy | Only a browser          |
+|     | Path                               | You need       |
+| --- | ---------------------------------- | -------------- |
+| A   | `npx farstep` on your machine      | git            |
+| B   | Fork on GitHub, let Actions deploy | Only a browser |
 
 ## Before you start
 
@@ -52,7 +52,7 @@ There are two ways to deploy. Both end with the same claim link.
 npx farstep
 ```
 
-It needs macOS or Linux, git and Docker, and gets Bun itself if yours is missing
+It needs macOS or Linux and git, not Docker, and gets Bun itself if yours is missing
 or old. It asks for a name (default `farstep`), gets the code into
 `~/.farstep/copies/<name>`, and runs `setup` there. Keep that folder: it holds
 the copy's `.env`, and `update` and `remove` need it.
@@ -87,8 +87,7 @@ with the name of the copy, not in `.env`. Or paste an API token instead. Then `s
 checks that R2 is on, asks whether to turn on Cloudflare Access and whether to
 use your own domain, makes a claim
 code, saves all of it in `.env` (git ignores it) and deploys. The first deploy
-builds the workspace image and takes about 5 to 10 minutes. At the end it
-prints:
+takes about 5 to 10 minutes. At the end it prints:
 
 ```
 ✓ Deployed.
@@ -97,6 +96,18 @@ prints:
 
     https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
 ```
+
+### How it builds without Docker
+
+Agents work in a container image with git, Claude Code and Antigravity. Before
+the deploy, `setup` starts one temporary container in your own Cloudflare
+account, on Cloudflare's ready-made Debian image. That container builds the
+workspace image, copies the image that pipelines run in, and saves both in your
+account's private container registry as `<name>-workspace` and `<name>-sandbox`.
+Then `setup` removes the temporary container and its Worker
+(`<name>-image-builder-<stage>`), also when the build fails or you press Ctrl+C.
+The next runs use the saved images, and build again only when a new version
+changes them. The code is `scripts/cloud-build.ts`.
 
 Flags: `--stage <name>` (default `prod`), `--yes` (ask nothing, use `.env`
 and the environment), `--check` (run every check and save `.env`, but do not
@@ -261,8 +272,10 @@ it deletes and asks first.
 
 This deletes what the deploy created, with all its data: the Workers,
 Durable Objects, the container application, the buckets, the Artifacts
-namespace and the gateway. Things you made by hand (Zero Trust settings,
-service tokens, the API token) stay until you delete them in the dashboard.
+namespace and the gateway. The two images in the container registry stay
+(`<name>-workspace` and `<name>-sandbox`), and so do things you made by hand
+(Zero Trust settings, service tokens, the API token). Delete those in the
+dashboard.
 
 ## Why no "Deploy to Cloudflare" button
 
@@ -276,7 +289,7 @@ click.
 
 | Message                                              | Fix                                                                                                             |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Docker is not running                                | Start Docker Desktop, then run the command again, or use Path B.                                                |
+| The image build failed                               | The lines above the message say why. Run the command again: it starts a new build.                              |
 | R2 is not turned on                                  | Dashboard > R2 > Get started, then run `setup` again.                                                           |
 | A Containers or Artifacts error that names your plan | Move the account to Workers Paid.                                                                               |
 | Authentication error (10000) during the deploy       | The token lacks a permission from the table above.                                                              |

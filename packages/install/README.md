@@ -9,7 +9,7 @@ npx farstep update   # move a copy to the newest version
 npx farstep remove   # delete a copy and all its data
 ```
 
-You need macOS or Linux, git, Docker, and a Cloudflare account on the Workers
+You need macOS or Linux, git, and a Cloudflare account on the Workers
 Paid plan. The command gets everything else.
 
 Each copy has a name, so you can run more than one in the same account. The code
