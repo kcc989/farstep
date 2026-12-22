@@ -100,15 +100,20 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
     items
 }
 
-pub fn view(s: &State, p: &Palette, split: bool, room: bool) -> El {
+pub fn view(s: &State, p: &Palette, split: bool, window: f32) -> El {
     if crate::app::conversation_on_show(s).is_some() {
         return super::thread::conversation(s, p, split);
     }
     let name = project_name(s);
+    let room = window >= crate::beside::ROOM;
     col().w_full().h_full().child(header(s, p, split)).child(
-        row().grow(1.0).min_h(0.0).child(main(s, p, name, split, room)).children(
-            (!split).then(|| if s.context.open { super::context::panel(s, p) } else { threads_panel(s, p, room) }),
-        ),
+        row().grow(1.0).min_h(0.0).child(main(s, p, name, split, room)).children((!split).then(|| {
+            if s.context.open {
+                super::context::panel(s, p, super::context::width_in(window))
+            } else {
+                threads_panel(s, p, room)
+            }
+        })),
     )
 }
 

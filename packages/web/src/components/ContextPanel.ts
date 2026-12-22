@@ -2,6 +2,7 @@ import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId } from "@farstep/contract/Ids";
 import {
   isCodeRepoName,
+  MAX_FILE_BYTES,
   type ProjectFile,
   Repository,
   RepositoryHost,
@@ -24,7 +25,7 @@ import {
 import { icon, type IconName, spinner } from "../ui/Icons.ts";
 import { type Entry, entriesIn, filesMatching, type FileSort, formatBytes } from "../ui/Files.ts";
 import { ago } from "../ui/View.ts";
-import { fileView } from "./FileView.ts";
+import { FileThumb, fileView, hasThumb } from "./FileView.ts";
 import { RepoPicker } from "./Repositories.ts";
 
 /** Drag type for a file row dragged onto the Pinned zone. */
@@ -36,13 +37,6 @@ const SORT_LABEL: Record<FileSort, string> = {
   edited: "Last edited",
   name: "Name",
   size: "Size",
-};
-
-/** The head of the right column, with an arrow when it orders the list. */
-const TIME_COLUMN: Record<FileSort, string> = {
-  edited: "Edited ↓",
-  name: "Edited",
-  size: "Edited, by size",
 };
 
 const Editor = Schema.Literals(["none", "instructions", "repo", "note"]);
@@ -74,6 +68,9 @@ const Message = UiSchema.TaggedEnum({
   ToggledMenu: { menu: Schema.Literals(["add", "sort"]) },
   ClosedMenu: {},
   PickedSort: { sort: Sort },
+  /** A press on a column's head: order by it, or turn its order around. */
+  ClickedColumn: { sort: Sort },
+  ToggledStorage: {},
   ToggledSearch: {},
   ChangedQuery: { value: Schema.String },
   ClickedPin: { path: Schema.String, pinned: Schema.Boolean },
@@ -102,6 +99,10 @@ const Model = Schema.Struct({
   /** The search text; null while the search field is closed. */
   query: Schema.NullOr(Schema.String),
   sort: Sort,
+  /** The list runs the other way: oldest, Z or smallest first. */
+  reversed: Schema.Boolean,
+  /** The storage box shows its details. */
+  storageOpen: Schema.Boolean,
   menu: Schema.NullOr(Schema.Literals(["add", "sort"])),
   /** The path whose Delete was pressed once; a second press deletes. */
   confirmDelete: Schema.NullOr(Schema.String),
@@ -121,11 +122,14 @@ const kindOf = (file: ProjectFile) => {
 
   if (extension === "md" || extension === "markdown") return "Markdown";
 
-  if (file.contentType.startsWith("image/")) return "Image";
+  return extension === "" ? "File" : extension.toUpperCase();
+};
 
-  if (file.contentType === "application/pdf") return "PDF";
+/** "6h ago", "now". */
+const agoText = (at: number, now: number) => {
+  const text = ago(at, now);
 
-  return extension === "" ? "File" : `${extension.toUpperCase()} file`;
+  return text === "now" ? text : `${text} ago`;
 };
 
 const finish = Command.match({
@@ -165,17 +169,22 @@ const instructionsCard = (h: H, instructions: string, editing: boolean, draft: s
             ),
         )
     : h.button
-        .class("ctx-card")
+        .class("ctx-doc")
         .attr("type", "button")
+        .attr("title", "Edit the instructions")
         .on("click", Message.ClickedInstructions({ current: instructions }))
         .children(
-          h.span.class("ctx-card-title").children("Instructions"),
           h.span
-            .class("ctx-card-text", instructions.trim() === "" && "ctx-placeholder")
+            .class("ctx-doc-page")
             .children(
-              instructions.trim() === ""
-                ? "Tell Claude how to work in this project."
-                : instructions,
+              h.span.class("ctx-card-title").children("Instructions"),
+              h.span
+                .class("ctx-doc-text", instructions.trim() === "" && "ctx-placeholder")
+                .children(
+                  instructions.trim() === ""
+                    ? "Tell Claude how to work in this project."
+                    : instructions,
+                ),
             ),
         );
 
@@ -325,6 +334,7 @@ const fileActions = (h: H, file: ProjectFile, name: string, confirming: boolean)
 /** A folder or a file. `searching` shows the folder a found file is in. */
 const entryRow = (
   h: H,
+  projectId: string,
   entry: Entry,
   now: number,
   confirmDelete: string | null,
@@ -343,7 +353,9 @@ const entryRow = (
         ...(entry.file.pinned ? ["Pinned"] : []),
       ].join(" · ");
 
-  const row = h.li.key(`${isFolder ? "d" : "f"}:${path}`).class("ctx-row");
+  const row = h.li
+    .key(`${isFolder ? "d" : "f"}:${path}`)
+    .class("ctx-row", !isFolder && "ctx-row-file");
 
   return (
     isFolder
@@ -356,9 +368,14 @@ const entryRow = (
       .attr("title", path)
       .on("click", isFolder ? Message.OpenedFolder({ path }) : Message.OpenedFile({ path }))
       .children(
-        h.span
-          .class("ctx-row-icon", isFolder && "ctx-row-folder")
-          .children(icon(h, isFolder ? "folder" : "file", 20)),
+        h.span.class("ctx-row-icon", isFolder && "ctx-row-folder").children(
+          entry.kind === "file" && hasThumb(entry.file)
+            ? FileThumb(h, {
+                key: `thumb-${path}`,
+                props: { projectId, path, updatedAt: entry.file.updatedAt },
+              })
+            : icon(h, isFolder ? "folder" : "file", 22),
+        ),
         h.span
           .class("ctx-row-text")
           .children(
@@ -367,7 +384,7 @@ const entryRow = (
           ),
         h.span
           .class("ctx-row-time")
-          .children(ago(isFolder ? entry.updatedAt : entry.file.updatedAt, now)),
+          .children(agoText(isFolder ? entry.updatedAt : entry.file.updatedAt, now)),
       ),
     h.span
       .class("ctx-row-actions", confirming && "ctx-row-asking")
@@ -465,7 +482,7 @@ const sortMenu = (h: H, open: boolean, sort: FileSort) =>
     ),
   );
 
-/** "All files / design / plan.md": each part opens that folder. */
+/** "All files > design > plan.md": each part opens that folder. */
 const crumbsOf = (h: H, path: string) => {
   const parts = path === "" ? [] : path.split("/");
 
@@ -483,7 +500,7 @@ const crumbsOf = (h: H, path: string) => {
           .key(`${index}:${name}`)
           .class("ctx-crumb-part")
           .children(
-            h.span.class("ctx-crumb-sep").children("/"),
+            h.span.class("ctx-crumb-sep").children(icon(h, "chevronRight", 13)),
             index === parts.length - 1
               ? h.span.class("ctx-crumb ctx-crumb-current").attr("title", path).children(name)
               : h.button
@@ -575,13 +592,24 @@ const noteForm = (h: H, name: string, body: string, taken: boolean) =>
         ),
     );
 
-const storageMeter = (h: H, used: number, quota: number) => {
+/** The head of a column: a press orders the list by it, a second press turns the order around. */
+const columnHead = (h: H, sort: "name" | "edited", current: FileSort, reversed: boolean) => {
+  const on = sort === current;
+
+  return h.button
+    .class("ctx-column", `ctx-column-${sort}`, on && "ctx-column-on")
+    .attr("type", "button")
+    .attr("aria-label", `Sort by ${SORT_LABEL[sort].toLowerCase()}`)
+    .attr("aria-pressed", on ? "true" : "false")
+    .on("click", Message.ClickedColumn({ sort }))
+    .children(sort === "name" ? "Name" : "Edited", on ? (reversed ? " ↑" : " ↓") : null);
+};
+
+const storageMeter = (h: H, used: number, quota: number, count: number, open: boolean) => {
   const share = quota === 0 ? 0 : Math.min(1, used / quota);
 
-  return h.div
-    .class("ctx-storage")
-    .attr("title", `${formatBytes(used)} of ${formatBytes(quota)} used`)
-    .children(
+  return h.div.class("ctx-storage").children(
+    h.div.class("ctx-storage-line").children(
       h.span.class("ctx-storage-label").children("Project storage"),
       h.span.class("ctx-storage-left").children(`${formatBytes(Math.max(0, quota - used))} left`),
       h.span
@@ -596,7 +624,22 @@ const storageMeter = (h: H, used: number, quota: number) => {
             .class("ctx-meter-fill")
             .style({ width: `${Math.max(share * 100, used > 0 ? 2 : 0)}%` }),
         ),
-    );
+      h.button
+        .class("icon-button ctx-small", open && "ctx-on")
+        .attr("type", "button")
+        .attr("aria-label", "About project storage")
+        .attr("aria-expanded", open ? "true" : "false")
+        .on("click", Message.ToggledStorage())
+        .children(icon(h, "info", 16)),
+    ),
+    open
+      ? h.p
+          .class("ctx-storage-about")
+          .children(
+            `${formatBytes(used)} of ${formatBytes(quota)} used by ${count === 1 ? "1 file" : `${count} files`}. A file can be up to ${formatBytes(MAX_FILE_BYTES)}.`,
+          )
+      : null,
+  );
 };
 
 /**
@@ -631,6 +674,8 @@ const ContextPanelNoDeps = Html.component({
     file: null,
     query: null,
     sort: "edited" as const,
+    reversed: false,
+    storageOpen: false,
     menu: null,
     confirmDelete: null,
     over: null,
@@ -769,7 +814,10 @@ const ContextPanelNoDeps = Html.component({
     OpenedFile: ($, { path }) => $.evolve({ file: path, confirmDelete: null, notice: null }),
     ToggledMenu: ($, { menu }) => $.evolve({ menu: (open) => (open === menu ? null : menu) }),
     ClosedMenu: ($) => $.evolve({ menu: null }),
-    PickedSort: ($, { sort }) => $.evolve({ sort, menu: null }),
+    PickedSort: ($, { sort }) => $.evolve({ sort, reversed: false, menu: null }),
+    ClickedColumn: ($, { sort }) =>
+      $.evolve({ sort, reversed: $.model.sort === sort && !$.model.reversed }),
+    ToggledStorage: ($) => $.evolve({ storageOpen: (open) => !open }),
     ToggledSearch: ($) => $.evolve({ query: (query) => (query === null ? "" : null) }),
     ChangedQuery: ($, { value }) => $.evolve({ query: value, confirmDelete: null }),
     ClickedPin: ($, { path, pinned }) =>
@@ -815,7 +863,7 @@ const ContextPanelNoDeps = Html.component({
           h.p
             .class("ctx-file-meta")
             .children(
-              `${kindOf(open)} · ${formatBytes(open.size)} · edited ${ago(open.updatedAt, h.props.now)}`,
+              `${kindOf(open)} · ${formatBytes(open.size)} · edited ${agoText(open.updatedAt, h.props.now)}`,
             ),
           fileView(h, h.props.projectId, open),
         );
@@ -825,9 +873,11 @@ const ContextPanelNoDeps = Html.component({
     const searching = query.trim() !== "";
     const top = model.folder === "" && !searching;
 
-    const entries = searching
+    const inOrder = searching
       ? filesMatching(files, model.folder, query, model.sort)
       : entriesIn(files, model.folder, model.sort);
+
+    const entries = model.reversed ? inOrder.toReversed() : inOrder;
 
     const taken = files.some((file) => file.path === notePath(model.noteName.trim()));
 
@@ -893,10 +943,9 @@ const ContextPanelNoDeps = Html.component({
         .children(
           h.div
             .class("ctx-columns")
-            .attr("aria-hidden", "true")
             .children(
-              h.span.children(model.sort === "name" ? "Name ↓" : "Name"),
-              h.span.children(TIME_COLUMN[model.sort]),
+              columnHead(h, "name", model.sort, model.reversed),
+              columnHead(h, "edited", model.sort, model.reversed),
             ),
           storage === null
             ? h.p.class("ctx-empty").children("Loading files")
@@ -914,11 +963,20 @@ const ContextPanelNoDeps = Html.component({
                   .class("ctx-list")
                   .children(
                     entries.map((entry) =>
-                      entryRow(h, entry, h.props.now, model.confirmDelete, searching),
+                      entryRow(
+                        h,
+                        h.props.projectId,
+                        entry,
+                        h.props.now,
+                        model.confirmDelete,
+                        searching,
+                      ),
                     ),
                   ),
         ),
-      storage === null ? null : storageMeter(h, storage.usedBytes, storage.quotaBytes),
+      storage === null
+        ? null
+        : storageMeter(h, storage.usedBytes, storage.quotaBytes, files.length, model.storageOpen),
     );
   },
 });

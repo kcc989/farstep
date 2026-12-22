@@ -3,12 +3,13 @@ import { isTextFile, ProjectFile } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Query, UiSchema } from "effect/ui";
-import { Html, Markdown, MarkdownParser } from "effect/ui/html";
+import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
+import { Html, HtmlMount, Markdown, MarkdownParser } from "effect/ui/html";
 import { readFile } from "../client/Files.ts";
 import { WriteTextFile } from "../client/Rpc.ts";
 import { codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
+import { icon } from "../ui/Icons.ts";
 
 /** One project file, read in the Context panel: Markdown, text or an image. Text can be edited. */
 
@@ -168,6 +169,69 @@ const content = Html.component({
       },
     });
   },
+});
+
+/** Larger images show the file icon in the list: a small picture is not worth the bytes. */
+const THUMB_LIMIT = 5_000_000;
+
+export const hasThumb = (file: ProjectFile) =>
+  file.contentType.startsWith("image/") && file.size <= THUMB_LIMIT;
+
+const ThumbProps = Schema.Struct({
+  projectId: Schema.String,
+  path: Schema.String,
+  updatedAt: Schema.Number,
+});
+
+const ThumbImage = Html.component({
+  name: "FileThumbImage",
+  props: ThumbProps,
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+  queries: {
+    content: {
+      query: FileContent,
+      args: ({ props }) => ({
+        projectId: ProjectId.make(props.projectId),
+        path: props.path,
+        updatedAt: props.updatedAt,
+        image: true,
+      }),
+    },
+  },
+})
+  .make({
+    init: () => ({}),
+    update: {},
+    view: (h) =>
+      AsyncResult.match(h.queries.content, {
+        onInitial: () => h.span.class("ctx-thumb-wait"),
+        onFailure: () => icon(h, "file", 22),
+        onSuccess: ({ value }) => h.img.class("ctx-thumb-image").attr("src", value).attr("alt", ""),
+      }),
+  })
+  .pipe(Component.provide([FileContent.layer]));
+
+const ThumbMessage = UiSchema.TaggedEnum({ Showed: { visible: Schema.Boolean } });
+
+/** A small picture of an image file, loaded when its row first comes on screen. */
+export const FileThumb = Html.component({
+  name: "FileThumb",
+  props: ThumbProps,
+  model: Schema.Struct({ seen: Schema.Boolean }),
+  message: ThumbMessage,
+}).make({
+  init: () => ({ seen: false }),
+  update: {
+    Showed: ($, { visible }) => $.evolve({ seen: (seen) => seen || visible }),
+  },
+  view: (h, model) =>
+    h.span
+      .class("ctx-thumb")
+      .onMount(
+        HtmlMount.OnScreen({}).pipe(Mount.map((visible) => ThumbMessage.Showed({ visible }))),
+      )
+      .children(model.seen ? ThumbImage(h, { key: "image", props: h.props }) : null),
 });
 
 const FileText = content.pipe(Component.provide([FileContent.layer, WriteTextFile.layer]));

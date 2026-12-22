@@ -4147,7 +4147,53 @@ input.search-input:focus {
 }
 
 .rail-context {
+  width: clamp(var(--rail-width), 34vw, 480px);
   gap: 16px;
+}
+
+/* The instructions, as the top of a page that goes on below the edge. */
+.ctx-doc {
+  display: flex;
+  overflow: hidden;
+  width: 100%;
+  height: 112px;
+  flex: none;
+  flex-direction: column;
+  padding: 16px 16px 0;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--sunken);
+  color: inherit;
+  text-align: left;
+}
+
+.ctx-doc-page {
+  display: flex;
+  overflow: hidden;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  padding: 14px 16px 0;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  background: var(--raised);
+  box-shadow: var(--e1);
+  gap: 4px;
+}
+
+.ctx-doc:hover .ctx-doc-page {
+  background: var(--bubble);
+}
+
+.ctx-doc-text {
+  overflow: hidden;
+  min-height: 0;
+  flex: 1;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+  mask-image: linear-gradient(to bottom, #000 40%, transparent);
+  white-space: pre-line;
 }
 
 .ctx {
@@ -4169,10 +4215,6 @@ input.search-input:focus {
   gap: 6px;
   text-align: left;
   transition: border-color var(--duration) var(--easing);
-}
-
-button.ctx-card:hover {
-  border-color: var(--ink-3);
 }
 
 .ctx-card-open {
@@ -4376,8 +4418,8 @@ button.ctx-card:hover {
 }
 
 .ctx-over {
-  border-color: var(--signal);
-  background: color-mix(in srgb, var(--signal) 6%, transparent);
+  border-color: var(--ink-2);
+  background: var(--sunken);
 }
 
 .ctx-pinned {
@@ -4420,9 +4462,16 @@ button.ctx-card:hover {
 }
 
 .ctx-files-head {
+  position: sticky;
+  z-index: 5;
+  top: -20px;
   display: flex;
-  min-height: 28px;
+  min-height: 48px;
   align-items: center;
+  margin: -20px -20px 0;
+  padding: 0 15px 0 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sheet);
   gap: 4px;
 }
 
@@ -4490,6 +4539,7 @@ button.ctx-card:hover {
 }
 
 .ctx-crumb-sep {
+  display: inline-flex;
   color: var(--ink-3);
 }
 
@@ -4513,11 +4563,30 @@ button.ctx-card:hover {
 
 .ctx-columns {
   display: flex;
-  justify-content: space-between;
-  padding: 6px 0;
   border-bottom: 1px solid var(--line);
+}
+
+.ctx-column {
+  padding: 8px 0;
+  border: 0;
+  background: none;
   color: var(--ink-3);
-  font-size: 12px;
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.ctx-column:hover,
+.ctx-column-on {
+  color: var(--ink);
+}
+
+.ctx-column-name {
+  flex: 1;
+}
+
+.ctx-column-edited {
+  width: 92px;
+  flex: none;
 }
 
 .ctx-list {
@@ -4551,15 +4620,32 @@ button.ctx-card:hover {
 
 .ctx-row-icon {
   display: grid;
-  width: 24px;
-  height: 32px;
+  width: 32px;
+  height: 40px;
   flex: none;
   color: var(--ink-3);
   place-items: center;
 }
 
 .ctx-row-folder {
-  color: var(--signal);
+  color: var(--ink-2);
+}
+
+.ctx-thumb {
+  display: grid;
+  overflow: hidden;
+  width: 32px;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--sunken);
+  box-shadow: 0 0 0 1px var(--line);
+  place-items: center;
+}
+
+.ctx-thumb-image {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .ctx-row-text {
@@ -4585,6 +4671,7 @@ button.ctx-card:hover {
 }
 
 .ctx-row-time {
+  width: 92px;
   flex: none;
 }
 
@@ -4604,7 +4691,21 @@ button.ctx-card:hover {
   opacity: 1;
 }
 
+/* The actions stand where the time was. */
+@media (hover: hover) {
+  .ctx-row:hover .ctx-row-time,
+  .ctx-row:has(:focus-visible) .ctx-row-time,
+  .ctx-row:has(.ctx-row-asking) .ctx-row-time {
+    visibility: hidden;
+  }
+}
+
 @media (hover: none) {
+  /* With no hover they would push out the name; the open file has them too. */
+  .ctx-row-file .ctx-row-actions {
+    display: none;
+  }
+
   .ctx-row-actions,
   .ctx-hover {
     position: static;
@@ -4612,8 +4713,9 @@ button.ctx-card:hover {
     opacity: 1;
   }
 
-  .ctx-row-time {
-    display: none;
+  .ctx-row-time,
+  .ctx-column-edited {
+    width: auto;
   }
 }
 
@@ -4678,15 +4780,28 @@ button.ctx-card:hover {
 
 .ctx-storage {
   position: sticky;
-  bottom: -20px;
+  bottom: -12px;
+  display: flex;
+  flex-direction: column;
+  margin: 0 -12px -12px;
+  padding: 8px 8px 8px 12px;
+  border-radius: var(--radius-card);
+  background: var(--sunken);
+  box-shadow: 0 0 0 8px var(--sheet);
+  font-size: 13px;
+}
+
+.ctx-storage-line {
   display: flex;
   align-items: center;
-  margin: 0 -20px -20px;
-  padding: 14px 20px;
-  border-top: 1px solid var(--line);
-  background: var(--sheet);
-  font-size: 13px;
   gap: 8px;
+}
+
+.ctx-storage-about {
+  margin: 2px 0 4px;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .ctx-storage-label {
@@ -4695,12 +4810,13 @@ button.ctx-card:hover {
 
 .ctx-storage-left {
   flex: 1;
+  white-space: nowrap;
   color: var(--ink-3);
 }
 
 .ctx-meter {
   position: relative;
-  width: 96px;
+  width: 72px;
   height: 4px;
   overflow: hidden;
   border-radius: 999px;

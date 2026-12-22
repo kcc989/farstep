@@ -2,6 +2,7 @@
 //! project storage, and the instructions. What the panel shows, and the calls that change it.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rune::{FileDialogOptions, PopupItem, PopupMenu, TextEdit, Tx};
 
@@ -54,6 +55,10 @@ pub struct Panel {
     /// The search field; `None` while it is closed.
     pub query: Option<TextEdit>,
     pub sort: Sort,
+    /// The list runs the other way: oldest, Z or smallest first.
+    pub reversed: bool,
+    /// The storage box shows its details.
+    pub storage_open: bool,
     /// The path of the open file.
     pub file: Option<String>,
     /// The open file's text: its path, its edit time, and the text (`Err`: not loaded).
@@ -206,6 +211,39 @@ pub fn open_file(panel: &Panel) -> Option<&ProjectFile> {
 /// The key of an image in the thumbnails: a changed file loads again.
 pub fn image_key(file: &ProjectFile) -> String {
     format!("file:{}@{}", file.path, file.updated_at.0)
+}
+
+/// Larger images show the file icon in the list (`THUMB_LIMIT`).
+const THUMB_LIMIT: f64 = 5_000_000.0;
+
+pub fn has_thumb(file: &ProjectFile) -> bool {
+    files::IMAGE_TYPES.contains(&file.content_type.as_str()) && file.size.0 <= THUMB_LIMIT
+}
+
+/// The key of an image's small picture in the list.
+pub fn small_key(file: &ProjectFile) -> String {
+    format!("small:{}@{}", file.path, file.updated_at.0)
+}
+
+/// Decodes an image down to a list row's size, so that a long list stays small in memory.
+fn small_picture(bytes: Vec<u8>) -> Option<(u32, u32, Vec<u8>)> {
+    let image = rune::ImageCache::new(Arc::new(|| {})).load(bytes);
+    image.wait().ok()?;
+    let level = image.mip_level_for([96.0, 96.0]).unwrap_or(0);
+    image.mip_to_rgba(level)
+}
+
+/// Loads an image's small picture, once, when its row comes on screen.
+pub fn ask_small(s: &mut State, file: &ProjectFile) {
+    let (Some(id), key, path) = (project(s), small_key(file), file.path.clone()) else { return };
+    if !s.thumbs_asked.insert(key.clone()) {
+        return;
+    }
+    run_jobs(s, move |_, send| {
+        if let Some((width, height, pixels)) = files::download(&id, &path).and_then(small_picture) {
+            send(Update::Small(key, width, height, pixels));
+        }
+    });
 }
 
 fn storage(client: &Client, project_id: &str) -> Option<ProjectStorage> {
@@ -505,8 +543,15 @@ pub fn sort_menu(s: &mut State, tx: &mut Tx) {
     tx.popup_menu(PopupMenu::new().items(items), "ctx-sort", |s: &mut State, picked, _| {
         if let Some((sort, ..)) = SORTS.iter().find(|(_, id, _)| picked == Some(*id)) {
             s.context.sort = *sort;
+            s.context.reversed = false;
         }
     });
+}
+
+/// A press on a column's head: order by it, or turn its order around.
+pub fn sort_by(s: &mut State, sort: Sort) {
+    s.context.reversed = s.context.sort == sort && !s.context.reversed;
+    s.context.sort = sort;
 }
 
 pub fn toggle_search(s: &mut State, tx: &mut Tx) {

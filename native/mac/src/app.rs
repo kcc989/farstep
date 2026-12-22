@@ -699,6 +699,8 @@ pub enum Update {
     Unsent(Route, String, String, Vec<Staged>),
     /// An attachment's bytes arrived, for the thumbnail with this key.
     Thumb(String, Vec<u8>),
+    /// A small picture for a list: its key, size and RGBA pixels.
+    Small(String, u32, u32, Vec<u8>),
     /// What a job of this project's Context tab brought back.
     Context(String, crate::context::News),
     /// A site's icon arrived, for this host.
@@ -1431,6 +1433,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             changed = true;
             continue;
         }
+        if let Update::Small(key, width, height, pixels) = update {
+            let image = image_cache(s).rgba(width, height, pixels);
+            s.thumbs.insert(key, image);
+            changed = true;
+            continue;
+        }
         // An upload can outlast a reload of the chat.
         if let Update::Context(id, news) = update {
             changed = true;
@@ -1527,7 +1535,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
-            Update::Thumb(..) | Update::Favicon(..) | Update::Context(..) => {}
+            Update::Thumb(..) | Update::Small(..) | Update::Favicon(..) | Update::Context(..) => {}
             Update::GitHubStarted(started) => {
                 s.integrations.github_busy = None;
                 match started {
