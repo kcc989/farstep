@@ -88,21 +88,21 @@ pub const OVERVIEW_W24: Icon = Icon::svg(
     "overview_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4.5 3h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z\"/><path d=\"M15.5 3h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z\"/><path d=\"M4.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z\"/><path d=\"M15.5 14h4a1.5 1.5 0 0 1 1.5 1.5v4a1.5 1.5 0 0 1 -1.5 1.5h-4a1.5 1.5 0 0 1 -1.5 -1.5v-4a1.5 1.5 0 0 1 1.5 -1.5z\"/></svg>",
 );
-pub const ORCHESTRATOR: Icon = Icon::svg(
-    "orchestrator",
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0\"/><path d=\"M3 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M17 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M17 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"m7 7 3 3M17 7l-3 3M17 17l-3-3\"/></svg>",
+pub const THREADS: Icon = Icon::svg(
+    "threads",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 3H5a2 2 0 0 0-2 2v10l3.5-3H14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z\"/><path d=\"M20 9a1.8 1.8 0 0 1 1 1.6V21l-3.5-3H11a2 2 0 0 1-2-2\"/></svg>",
 );
-pub const ORCHESTRATOR_W2: Icon = Icon::svg(
-    "orchestrator_W2",
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0\"/><path d=\"M3 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M17 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M17 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"m7 7 3 3M17 7l-3 3M17 17l-3-3\"/></svg>",
+pub const THREADS_W2: Icon = Icon::svg(
+    "threads_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 3H5a2 2 0 0 0-2 2v10l3.5-3H14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z\"/><path d=\"M20 9a1.8 1.8 0 0 1 1 1.6V21l-3.5-3H11a2 2 0 0 1-2-2\"/></svg>",
 );
-pub const ORCHESTRATOR_W22: Icon = Icon::svg(
-    "orchestrator_W22",
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0\"/><path d=\"M3 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M17 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M17 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"m7 7 3 3M17 7l-3 3M17 17l-3-3\"/></svg>",
+pub const THREADS_W22: Icon = Icon::svg(
+    "threads_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 3H5a2 2 0 0 0-2 2v10l3.5-3H14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z\"/><path d=\"M20 9a1.8 1.8 0 0 1 1 1.6V21l-3.5-3H11a2 2 0 0 1-2-2\"/></svg>",
 );
-pub const ORCHESTRATOR_W24: Icon = Icon::svg(
-    "orchestrator_W24",
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0\"/><path d=\"M3 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M17 5a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"M17 19a2 2 0 1 0 4 0a2 2 0 1 0 -4 0\"/><path d=\"m7 7 3 3M17 7l-3 3M17 17l-3-3\"/></svg>",
+pub const THREADS_W24: Icon = Icon::svg(
+    "threads_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 3H5a2 2 0 0 0-2 2v10l3.5-3H14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z\"/><path d=\"M20 9a1.8 1.8 0 0 1 1 1.6V21l-3.5-3H11a2 2 0 0 1-2-2\"/></svg>",
 );
 pub const CHAT: Icon = Icon::svg(
     "chat",

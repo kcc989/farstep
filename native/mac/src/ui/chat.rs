@@ -201,7 +201,7 @@ fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
         .border_sides([0.0, 0.0, 1.0, 1.0], p.line.c())
         .border_layout()
         .child(
-            tab(&icons::ORCHESTRATOR, "Threads", !context && !issues, (waiting > 0).then_some(waiting))
+            tab(&icons::THREADS, "Threads", !context && !issues, (waiting > 0).then_some(waiting))
                 .key("tab-threads")
                 .on_press(crate::context::show_threads),
         )

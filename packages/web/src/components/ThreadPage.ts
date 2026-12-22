@@ -2243,7 +2243,7 @@ const railTabName: Record<RailTab, string> = {
   context: "Context",
 };
 
-const railTabIcon = { threads: "orchestrator", issues: "report", context: "book" } as const;
+const railTabIcon = { threads: "threads", issues: "report", context: "book" } as const;
 
 /** Opens and closes the side panel. It stays in one place, at the right end of the bar. */
 const panelToggle = (h: H, open: boolean, waiting: number) =>
