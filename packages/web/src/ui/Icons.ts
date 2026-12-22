@@ -207,7 +207,11 @@ export const icon = <Msg>(h: Html.H<Msg>, name: IconName, size = 17, strokeWidth
         : iconPaths[name].map((d) => h.path.attr("d", d)),
     );
 
-/** The spinner ring for a working thread: a track and a quarter arc that turns. */
+/** Three dots that swell in turn: an agent works. A wait for anything else shows the spinner. */
+export const workingDots = <Msg>(h: Html.H<Msg>) =>
+  h.span.class("working-dots").attr("aria-hidden", "true").children(h.span, h.span, h.span);
+
+/** The spinner ring for a short wait: a track and a quarter arc that turns. */
 export const spinner = <Msg>(h: Html.H<Msg>, size = 15) =>
   h.svg
     .class("icon spinner")
@@ -224,7 +228,7 @@ export const spinner = <Msg>(h: Html.H<Msg>, size = 15) =>
       h.path.attrs({ d: "M12 4a8 8 0 0 1 8 8", stroke: "currentColor", "stroke-linecap": "round" }),
     );
 
-/** What each state shows: a dot class, an icon, or the spinner. */
+/** What each state shows: a dot class, an icon, or the working dots. */
 const glyphOf: Record<
   ThreadState,
   { readonly dot: string | null; readonly icon: IconName | null }
@@ -239,7 +243,7 @@ const glyphOf: Record<
 
 /**
  * The state glyph used in every view: waiting is a cobalt dot, a needed
- * sign-in is a red alert, ready an outline check, working a spinner, landing
+ * sign-in is a red alert, ready an outline check, working three moving dots, landing
  * a merge mark, idle a hollow dot.
  */
 export const stateGlyph = <Msg>(h: Html.H<Msg>, state: ThreadState, signIn = false) => {
@@ -251,5 +255,5 @@ export const stateGlyph = <Msg>(h: Html.H<Msg>, state: ThreadState, signIn = fal
 
   return h.span
     .class("glyph")
-    .children(glyph.icon === null ? spinner(h) : icon(h, glyph.icon, 15, 2));
+    .children(glyph.icon === null ? workingDots(h) : icon(h, glyph.icon, 15, 2));
 };

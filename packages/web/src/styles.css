@@ -125,7 +125,7 @@ button {
 }
 
 .spinner {
-  animation: spin 1.1s linear infinite;
+  animation: spin 0.7s linear infinite;
   color: var(--ink);
 }
 
@@ -773,7 +773,7 @@ button.side-row {
 
 /* A word of an answer that is being written. */
 .word {
-  animation: word-in 220ms ease-out;
+  animation: word-in 220ms var(--ease-out);
 }
 
 @keyframes word-in {
@@ -902,7 +902,7 @@ button.side-row {
 .steps-summary .icon-chevronRight,
 .step-row .icon-chevronRight {
   flex: none;
-  transition: transform var(--duration) var(--easing);
+  transition: transform var(--duration) var(--ease-out);
 }
 
 .steps[open] > .steps-summary .icon-chevronRight,
@@ -2594,7 +2594,7 @@ select:focus {
   display: flex;
   align-items: center;
   gap: 8px;
-  transition: opacity 150ms ease-out;
+  transition: opacity var(--duration) var(--easing);
 }
 
 .cred-key-row.muted {
@@ -3795,7 +3795,7 @@ input.chip-input {
   border-radius: var(--pill);
   background: var(--sheet);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
-  transition: transform var(--duration) var(--easing);
+  transition: transform var(--duration) var(--ease-out);
 }
 
 .switch.on .switch-knob {
@@ -5377,7 +5377,7 @@ input.search-input:focus {
     width: min(86vw, 320px);
     transform: translateX(-105%);
     transition:
-      transform 200ms var(--easing),
+      transform 200ms var(--ease-drawer),
       visibility 200ms;
     visibility: hidden;
   }
@@ -5386,6 +5386,7 @@ input.search-input:focus {
     box-shadow: var(--e2);
     transform: none;
     visibility: visible;
+    transition-duration: 300ms;
   }
 
   .drawer-open .scrim {
@@ -5475,15 +5476,6 @@ input.search-input:focus {
 
   .step-result {
     display: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation: none !important;
-    transition: none !important;
   }
 }
 
@@ -5806,7 +5798,7 @@ input.search-input:focus {
   width: 3.5px;
   height: 3.5px;
   border-radius: var(--pill);
-  animation: thread-dot 1.2s var(--easing) infinite;
+  animation: thread-dot 1.2s ease-in-out infinite;
   background: currentcolor;
   opacity: 0.3;
 }
@@ -5834,13 +5826,6 @@ input.search-input:focus {
   30% {
     opacity: 1;
     transform: translateY(-2px);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .thread-dots > span {
-    animation: none;
-    opacity: 0.7;
   }
 }
 
@@ -6824,7 +6809,7 @@ button.attach-chip:hover {
 
 .run-row > svg {
   flex: none;
-  transition: transform 150ms ease-out;
+  transition: transform var(--duration) var(--ease-out);
 }
 
 .run[open] > .run-row > svg {
@@ -8128,7 +8113,7 @@ a.game:hover .game-logo-image img {
   height: 6px;
   flex: none;
   border-radius: 50%;
-  animation: game-live 1.6s var(--easing) infinite;
+  animation: game-live 1.6s ease-in-out infinite;
   background: var(--danger);
 }
 
@@ -8419,7 +8404,8 @@ a.game:hover .game-logo-image img {
   transform: translate(-50%, 6px);
   transition:
     opacity var(--duration) var(--easing),
-    transform var(--duration) var(--easing);
+    transform var(--duration) var(--ease-out),
+    visibility var(--duration);
   visibility: hidden;
 }
 
@@ -8749,7 +8735,7 @@ a.game:hover .game-logo-image img {
 
 .tasks-now .icon-chevronUp {
   color: var(--ink-3);
-  transition: transform var(--duration) var(--easing);
+  transition: transform var(--duration) var(--ease-out);
 }
 
 .tasks[open] .icon-chevronUp {
@@ -9326,5 +9312,363 @@ a.game:hover .game-logo-image img {
 @media (width <= 560px) {
   .thread-head .rail-tab-name {
     display: none;
+  }
+}
+
+/* ---------- Motion ---------- */
+
+/*
+ * What moves, and why: a press answers, a menu grows from the button that opened it, a window
+ * settles, a phone's sheet slides up. All of it is opacity and transform. Nothing that a key
+ * opens moves ([data-keys], set in client/InputKind.ts), and things close at once.
+ */
+
+/* The agent works: three dots that swell in turn. */
+.working-dots {
+  display: inline-flex;
+  width: 18px;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* Green where the agent speaks; gray in the lists, as every state is. */
+:is(.working-line, .steps-summary, .tasks-now, .aside-busy) .working-dots {
+  color: var(--primary);
+}
+
+.working-dots > span {
+  width: 4px;
+  height: 4px;
+  border-radius: var(--pill);
+  animation: working-dot 1.2s ease-in-out infinite;
+  background: currentcolor;
+}
+
+.working-dots > span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.working-dots > span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes working-dot {
+  0%,
+  70%,
+  100% {
+    opacity: 0.75;
+    transform: scale(0.7);
+  }
+
+  30% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+/* A light that passes over the words of what the agent does now. */
+.shimmer {
+  animation: shimmer 2.2s linear infinite;
+  background: linear-gradient(100deg, var(--ink-3) 40%, var(--ink) 50%, var(--ink-3) 60%) 100% 0 /
+    300% 100%;
+  background-clip: text;
+  color: transparent;
+}
+
+@keyframes shimmer {
+  to {
+    background-position: 0 0;
+  }
+}
+
+.working-time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A press answers. */
+.button,
+.button-quiet,
+.icon-button,
+.send-button,
+.segment,
+.rail-tab,
+.artifact-mode,
+.model-picker,
+.msg-action,
+.msg-reaction-pick,
+.msg-reacted-chip,
+.turn-tool,
+.code-copy,
+.mem-action,
+.mem-back,
+.look-button,
+.waiting-action,
+.welcome-starter {
+  transition:
+    background-color var(--duration) var(--easing),
+    box-shadow var(--duration) var(--easing),
+    color var(--duration) var(--easing),
+    opacity var(--duration) var(--easing),
+    scale var(--duration) var(--ease-out);
+}
+
+:is(
+    .button,
+    .button-quiet,
+    .model-picker,
+    .segment,
+    .rail-tab,
+    .artifact-mode,
+    .msg-reacted-chip,
+    .waiting-action
+  ):active:not(:disabled) {
+  scale: 0.97;
+}
+
+:is(
+    .icon-button,
+    .send-button,
+    .msg-action,
+    .msg-reaction-pick,
+    .turn-tool,
+    .code-copy,
+    .mem-action,
+    .mem-back,
+    .look-button
+  ):active:not(:disabled) {
+  scale: 0.95;
+}
+
+.welcome-starter:active {
+  scale: 0.985;
+}
+
+/* A menu grows from the button that opened it. */
+.menu,
+.msg-menu,
+.model-menu-panel,
+.model-submenu,
+.tools-popover {
+  transform-origin: top right;
+  transition:
+    opacity var(--duration) var(--ease-out),
+    scale var(--duration) var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    scale: 0.96;
+  }
+}
+
+.msg-menu.look-menu,
+.model-menu-panel.plus-panel.below {
+  transform-origin: top left;
+}
+
+.model-menu-panel,
+.msg-menu.user-menu,
+.model-submenu {
+  transform-origin: bottom right;
+}
+
+.model-menu-panel.below {
+  transform-origin: top right;
+}
+
+.msg-menu.user-menu {
+  transform-origin: bottom;
+}
+
+.model-menu-panel.plus-panel:not(.below),
+.tools-popover,
+.more-right .model-submenu {
+  transform-origin: bottom left;
+}
+
+/* A window settles over the page. It has no button to grow from. */
+.sheet-scrim {
+  transition: opacity 200ms var(--easing);
+
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.auth-sheet,
+.ps-window {
+  transition:
+    opacity 200ms var(--ease-out),
+    scale 200ms var(--ease-out);
+
+  @starting-style {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+/* "Copied": the check pops in where the copy icon was. */
+.code-copy .icon-check,
+.turn-tool .icon-check,
+.msg-action .icon-check,
+.icon-button .icon-check {
+  animation: mark-in 200ms var(--ease-out);
+}
+
+@keyframes mark-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+
+/* A task that starts or ends changes its mark in place. */
+.task,
+.task-mark {
+  transition:
+    border-color 200ms var(--easing),
+    border-width 200ms var(--ease-out),
+    background-color 200ms var(--easing),
+    color 200ms var(--easing);
+}
+
+/* What was folded fades in; it folds away at once. */
+:is(.steps, .step, .run, .tasks)::details-content {
+  opacity: 0;
+}
+
+:is(.steps, .step, .run, .tasks)[open]::details-content {
+  opacity: 1;
+  transition: opacity 180ms var(--easing);
+}
+
+/* The mark behind the chosen segment slides to the next one, where the browser can follow it. */
+@supports (anchor-scope: --segment) {
+  .segmented {
+    position: relative;
+    isolation: isolate;
+    anchor-scope: --segment;
+  }
+
+  .segmented > .segment.selected {
+    anchor-name: --segment;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .segmented:has(> .segment.selected)::before {
+    position: absolute;
+    z-index: -1;
+    top: anchor(--segment top);
+    left: anchor(--segment left);
+    width: anchor-size(--segment width);
+    height: anchor-size(--segment height);
+    border-radius: 8px;
+    background: var(--raised);
+    box-shadow: var(--shadow-control);
+    content: "";
+    transition:
+      top 200ms var(--ease-in-out),
+      left 200ms var(--ease-in-out),
+      width 200ms var(--ease-in-out);
+  }
+}
+
+/* The setup flow is seen once, so it may take its time: the step's parts come in one by one. */
+.welcome-panel-head,
+.welcome-embed,
+.welcome-nav {
+  animation: rise-in 300ms var(--ease-out) backwards;
+}
+
+.welcome-embed {
+  animation-delay: 50ms;
+}
+
+.welcome-nav {
+  animation-delay: 90ms;
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* On a phone, windows and the model menu come up from the foot of the screen. */
+@media (width <= 760px) {
+  .scrim {
+    transition: opacity 200ms var(--easing);
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+
+  .auth-sheet,
+  .model-menu-panel {
+    transition: translate 300ms var(--ease-drawer);
+
+    @starting-style {
+      opacity: 1;
+      scale: 1;
+      translate: 0 100%;
+    }
+  }
+
+  /* Part of the menu here, not a menu of its own. */
+  .model-submenu {
+    transition: none;
+  }
+}
+
+/* A key was pressed: menus and windows are there at once. */
+[data-keys]
+  :is(
+    .menu,
+    .msg-menu,
+    .model-menu-panel,
+    .model-submenu,
+    .tools-popover,
+    .sheet-scrim,
+    .auth-sheet,
+    .ps-window
+  ) {
+  transition: none;
+}
+
+/* The search palette has a key and is used all day. It never moves. */
+.search-layer .sheet-scrim {
+  transition: none;
+}
+
+/* Less motion: colors and opacity still change, but nothing moves or loops. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  *::details-content {
+    animation: none !important;
+    transition-property:
+      opacity, color, background-color, border-color, box-shadow, visibility !important;
+  }
+
+  /* Signs of work still need to read as live, so they pulse in place. */
+  .spinner,
+  .working-dots,
+  .thread-dots {
+    animation: still-live 2s ease-in-out infinite !important;
+  }
+
+  .working-dots > span,
+  .thread-dots > span {
+    opacity: 1;
+  }
+}
+
+@keyframes still-live {
+  50% {
+    opacity: 0.45;
   }
 }
