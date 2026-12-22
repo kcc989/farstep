@@ -2061,6 +2061,8 @@ const handlers = Api.toLayer({
       else yield* take(threadId, message);
     }),
   StopThread: ({ threadId }) => interrupt(threadId),
+  // The dev server has no workspaces to start.
+  WarmThread: () => Effect.void,
   SendNow: ({ threadId, requestId }) =>
     Effect.gen(function* () {
       const waiting = waitingOf(threadId);

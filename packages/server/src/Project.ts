@@ -1010,6 +1010,14 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             return project;
           }),
 
+        /** Start a new thread's workspace before its first message, with what that message would get. */
+        warmThread: (threadId: ThreadId, kind: "orchestrator" | "worker") =>
+          contextFor(kind).pipe(
+            Effect.flatMap((context) => threads.getByName(threadId).warm(context)),
+            Effect.asVoid,
+            Effect.ignore,
+          ),
+
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
 
