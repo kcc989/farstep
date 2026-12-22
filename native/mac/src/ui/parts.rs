@@ -3,17 +3,16 @@
 use rune::tok::TextStyle;
 use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text};
 
-use crate::app::{
-    Route, State, effort_label, entry_at, model_name, navigate, picker_models, provider_name, set_thread_model,
-};
+use crate::app::{Route, State, effort_label, entry_at, model_name, navigate, provider_name, set_thread_model};
 use crate::app::{inherited_model, new_chat_current, new_chat_options, pick_new_chat_model};
 use crate::beside::{go, on_side};
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Effort, Entry, EntryMessageDirection};
-use crate::generated::contract::{ModelChoice, ModelEntry, Provider, ThreadState};
+use crate::generated::contract::{ModelChoice, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::models::{FRONT, Offer, key_of, offer_for, value_of};
 use crate::theme::{self, sans};
 use crate::ui::context::format_bytes;
 use crate::ui::controls::{chat_effort, effort_menu, pick_chat_effort};
@@ -164,112 +163,25 @@ pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) 
     }
 }
 
-/// One model a picker menu offers (`ModelOption`): value is "credentialId|model".
-struct ModelOption {
-    value: String,
-    model: String,
-    provider: Provider,
-    label: String,
+/// "Opus 5.5", or "Opus 5.5 (Work)" when two accounts run it (`optionName`).
+fn offer_name(offer: &Offer) -> String {
+    let name = model_name(&offer.model);
+    if offer.account.is_empty() { name } else { format!("{name} ({})", offer.account) }
 }
 
-/// The menu's credential for a value.
-fn credential_of(value: &str) -> &str {
-    value.split('|').next().unwrap_or_default()
-}
-
-/// "Claude subscription", or "Claude subscription · Work" when the label differs.
-fn group_title(option: &ModelOption) -> String {
-    let name = provider_name(option.provider);
-    if option.label.is_empty() || option.label == name {
-        name.to_owned()
-    } else {
-        format!("{name} · {}", option.label)
-    }
-}
-
-/// Short provider names for the button (`providerShort`).
-fn provider_short(provider: Provider) -> &'static str {
-    match provider {
-        Provider::ClaudeSubscription => "Claude",
-        Provider::CodexSubscription => "Codex",
-        Provider::AntigravitySubscription => "Antigravity",
-        Provider::OpenrouterKey => "OpenRouter",
-        Provider::AnthropicKey => "Anthropic API",
-    }
-}
-
-/// Whose model a favorite is: the credential's label when it has its own, or the provider.
-fn source_of(option: &ModelOption) -> &str {
-    if option.label.is_empty() || option.label == provider_name(option.provider) {
-        provider_short(option.provider)
-    } else {
-        &option.label
-    }
-}
-
-/// The owner's favorite models, in their order.
-fn favorites(s: &State) -> &[ModelEntry] {
-    s.data
-        .model_settings
-        .as_ref()
-        .and_then(|settings| settings.favorites.as_ref())
-        .and_then(|favorites| favorites.as_deref())
-        .unwrap_or_default()
-}
-
-/// A menu like Claude's (`ModelMenu`): names only, a check on the current one, number keys,
-/// the owner's favorites first, "More models" for other providers grouped by credential, a
-/// muted note at the foot.
+/// A menu like Claude's (`ModelMenu`): names only, a check on the current one, number keys, the
+/// owner's list in their order with its end under "More models", a muted note at the foot.
 fn model_menu(
-    options: &[ModelOption],
-    favorites: &[ModelEntry],
+    options: &[Offer],
     current: &str,
     default_label: Option<String>,
     effort: Option<PopupMenu>,
     note: &str,
 ) -> PopupMenu {
-    let head = options.iter().find(|option| option.value == current).or(options.first());
-    let main_credential = head.map_or("", |option| credential_of(&option.value));
-    let is_favorite =
-        |option: &ModelOption| favorites.iter().any(|f| f.provider == option.provider && f.model == option.model);
-    let starred: Vec<&ModelOption> = favorites
-        .iter()
-        .flat_map(|f| options.iter().filter(move |option| option.provider == f.provider && option.model == f.model))
-        .collect();
-    let (main, rest): (Vec<&ModelOption>, Vec<&ModelOption>) = options
-        .iter()
-        .filter(|option| !is_favorite(option))
-        .partition(|option| credential_of(&option.value) == main_credential);
     let mut menu = PopupMenu::new();
-    let main_title = main.first().map(|first| PopupItem::new("title", group_title(first)).enabled(false));
-    if starred.is_empty()
-        && !rest.is_empty()
-        && let Some(title) = main_title.clone()
-    {
-        menu = menu.item(title);
-    }
-    let mut rows: Vec<(String, String)> = Vec::new();
-    if let Some(label) = default_label {
-        rows.push((String::new(), label));
-    }
-    let favorites_at = rows.len();
-    rows.extend(
-        starred
-            .iter()
-            .map(|option| (option.value.clone(), format!("{} · {}", model_name(&option.model), source_of(option)))),
-    );
-    let main_at = rows.len();
-    rows.extend(main.iter().map(|option| (option.value.clone(), model_name(&option.model))));
-    for (index, (value, title)) in rows.into_iter().enumerate() {
-        if !starred.is_empty() && index == favorites_at {
-            menu = menu.item(PopupItem::new("favorites", "Favorites").enabled(false));
-        }
-        if !starred.is_empty()
-            && index == main_at
-            && let Some(title) = main_title.clone()
-        {
-            menu = menu.item(title);
-        }
+    let front = options.iter().take(FRONT).map(|offer| (offer.value.clone(), offer_name(offer)));
+    let rows = default_label.map(|label| (String::new(), label)).into_iter().chain(front);
+    for (index, (value, title)) in rows.enumerate() {
         let mut item = PopupItem::new(menu_id(&value), title).checked(value == current);
         if index < 9
             && let Ok(shortcut) = (index + 1).to_string().parse::<Shortcut>()
@@ -278,26 +190,11 @@ fn model_menu(
         }
         menu = menu.item(item);
     }
-    if !rest.is_empty() {
-        let mut more = PopupMenu::new();
-        let mut groups: Vec<&str> = Vec::new();
-        for option in &rest {
-            let key = credential_of(&option.value);
-            if groups.contains(&key) {
-                continue;
-            }
-            if !groups.is_empty() {
-                more = more.separator();
-            }
-            groups.push(key);
-            more = more.item(PopupItem::new(format!("group:{key}"), group_title(option)).enabled(false));
-            for member in rest.iter().filter(|member| credential_of(&member.value) == key) {
-                more = more.item(
-                    PopupItem::new(menu_id(&member.value), model_name(&member.model)).checked(member.value == current),
-                );
-            }
-        }
-        menu = menu.separator().submenu("More models", more);
+    if options.len() > FRONT {
+        let more = options[FRONT..]
+            .iter()
+            .map(|offer| PopupItem::new(menu_id(&offer.value), offer_name(offer)).checked(offer.value == current));
+        menu = menu.separator().submenu("More models", PopupMenu::new().items(more));
     }
     if let Some(effort) = effort {
         menu = menu.separator().submenu("Effort", effort);
@@ -329,90 +226,63 @@ fn picker_button(s: &State, p: &Palette, shown: String, after: Option<&'static s
     picker
 }
 
-/// The provider to show beside the current option, when its name clashes.
-fn clash(options: &[ModelOption], current: &str) -> Option<&'static str> {
-    let option = options.iter().find(|option| option.value == current)?;
-    options
-        .iter()
-        .any(|other| other.provider != option.provider && model_name(&other.model) == model_name(&option.model))
-        .then(|| provider_short(option.provider))
-}
-
-/// The thread's options: each credential's picker models, with the thread's own model kept.
-fn thread_options(s: &State) -> Vec<ModelOption> {
-    options_with(s, s.data.thread.as_ref().and_then(|thread| thread.model.as_ref()))
-}
-
 /// The menu of a model in Project settings, General.
 pub fn settings_model_menu(s: &State, own: Option<&ModelChoice>) -> PopupMenu {
-    let current = own.map(|choice| format!("{}|{}", choice.credential_id, choice.model)).unwrap_or_default();
-    let note = "Change the list in Settings > Models.";
-    model_menu(&options_with(s, own), favorites(s), &current, None, None, note)
+    let (options, current) = options_with(s, own);
+    model_menu(&options, &current, None, None, "Change the list in Settings > Models.")
 }
 
-/// Each credential's picker models, with `own` kept when the pickers do not offer it.
-fn options_with(s: &State, own: Option<&ModelChoice>) -> Vec<ModelOption> {
-    s.data
-        .credentials
-        .iter()
-        .flat_map(|credential| {
-            let mut models = picker_models(s.data.model_settings.as_ref(), credential.provider);
-            if let Some(choice) = own.filter(|choice| choice.credential_id == credential.id)
-                && !models.contains(&choice.model)
-            {
-                models.insert(0, choice.model.clone());
-            }
-            models.into_iter().map(|model| ModelOption {
-                value: format!("{}|{model}", credential.id),
-                model,
-                provider: credential.provider,
-                label: credential.label.clone(),
-            })
-        })
-        .collect()
+/// The owner's list, and the value that stands for `own` in it. A model that is not in the
+/// list comes first, so the picker still shows it (`modelOptions`).
+fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {
+    let mut options = new_chat_options(s);
+    let Some(own) = own else { return (options, String::new()) };
+    let value = value_of(own);
+    if let Some(offer) = offer_for(&options, &value) {
+        let current = offer.value.clone();
+        return (options, current);
+    }
+    let (key, model) = (key_of(&own.model), own.model.clone());
+    options.insert(0, Offer { key, value: value.clone(), model, account: String::new() });
+    (options, value)
 }
 
-/// The thread's picked value: "" for the project default.
-fn thread_current(s: &State) -> String {
-    s.data
-        .thread
-        .as_ref()
-        .and_then(|thread| thread.model.as_ref())
-        .map(|choice| format!("{}|{}", choice.credential_id, choice.model))
-        .unwrap_or_default()
+/// The model picked for the thread on show; `None` for the project default.
+fn thread_choice(s: &State) -> Option<&ModelChoice> {
+    s.data.thread.as_ref().and_then(|thread| thread.model.as_ref())
+}
+
+/// The sign-in that the thread on show runs on, known from its first message on.
+fn thread_runs_on(s: &State) -> Option<&'static str> {
+    let choice = thread_choice(s)?;
+    let credential = s.data.credentials.iter().find(|credential| credential.id == choice.credential_id)?;
+    Some(provider_name(credential.provider))
 }
 
 /// The model picker in the composer, with the chat's effort: "Opus 5.6 Low".
 pub fn model_picker(s: &State, p: &Palette) -> El {
-    let options = thread_options(s);
-    let current = thread_current(s);
-    let inherited = inherited_model(s);
-    let own = options.iter().find(|option| option.value == current);
-    let shown = match own {
-        Some(option) => model_name(&option.model),
-        None => inherited.map_or_else(|| "Choose a model".to_owned(), |choice| model_name(&choice.model)),
+    let shown = thread_choice(s)
+        .or(inherited_model(s))
+        .map_or_else(|| "Choose a model".to_owned(), |choice| model_name(&choice.model));
+    let help = match thread_runs_on(s) {
+        Some(provider) => format!("{shown} · {provider}"),
+        None => "Model and effort".to_owned(),
     };
-    // The provider would be a third word: the tooltip and the menu say it.
-    let help = own.map_or_else(
-        || "Model and effort".to_owned(),
-        |option| format!("{} · {}", model_name(&option.model), provider_name(option.provider)),
-    );
     let effort: Option<Effort> = chat_effort(s);
     picker_button(s, p, shown, effort.map(effort_label)).help(&help).on_press(pick_thread_model)
 }
 
 /// Home's `.model-picker`: the model a new chat starts on, or Connect a model.
 pub fn home_model_picker(s: &State, p: &Palette) -> El {
-    let Some((current, model, _)) = new_chat_current(s) else {
+    let Some(current) = new_chat_current(s) else {
         return picker_button(s, p, "Connect a model".to_owned(), None)
             .on_press(|s: &mut State| navigate(s, Route::Settings));
     };
-    let options = home_options(s);
-    picker_button(s, p, model_name(&model), clash(&options, &current)).on_press(|s: &mut State, tx: &mut Tx| {
-        let selected = new_chat_current(s).map(|option| option.0).unwrap_or_default();
+    picker_button(s, p, model_name(&current.model), None).on_press(|s: &mut State, tx: &mut Tx| {
+        let selected = new_chat_current(s).map(|offer| offer.value).unwrap_or_default();
         let note = "New chats start on this model. Change the list in Settings > Models.";
         tx.popup_menu(
-            model_menu(&home_options(s), favorites(s), &selected, None, None, note),
+            model_menu(&new_chat_options(s), &selected, None, None, note),
             "model-picker",
             |s: &mut State, picked, _| {
                 if let Some(value) = picked.filter(|value| value.contains('|')) {
@@ -426,7 +296,7 @@ pub fn home_model_picker(s: &State, p: &Palette) -> El {
 /// The New project dialog's picker (`.model-picker`): the model the project's threads start on.
 pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form) -> El {
     let style = sans(13.0, 16.0, 500.0);
-    let options = home_options(s);
+    let options = new_chat_options(s);
     let current = crate::projects::current_model(s, form);
     let option = options.iter().find(|option| Some(&option.value) == current.as_ref());
     let shown = option.map_or_else(|| "Connect a model".to_owned(), |option| model_name(&option.model));
@@ -441,11 +311,10 @@ pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form
         .child(label(shown, style, p.ink.c()));
     let Some(option) = option else { return link(picker, Route::Settings) };
     let selected = option.value.clone();
-    let clash = clash(&options, &selected).map(|short| label(short, style, p.ink3.c()));
     let chevron = icon(&icons::CHEVRON_DOWN_W22, 12.0, p.ink2.c());
-    picker.children(clash).child(chevron).on_press(move |s: &mut State, tx: &mut Tx| {
+    picker.child(chevron).on_press(move |s: &mut State, tx: &mut Tx| {
         let note = "The project's threads start on this model. Each can use another.";
-        let menu = model_menu(&home_options(s), favorites(s), &selected, None, None, note);
+        let menu = model_menu(&new_chat_options(s), &selected, None, None, note);
         tx.popup_menu(menu, "new-project-model", |s: &mut State, picked, _| {
             let picked = picked.filter(|value| value.contains('|')).map(str::to_owned);
             if let (Some(form), Some(value)) = (crate::projects::form(s), picked) {
@@ -455,27 +324,19 @@ pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form
     })
 }
 
-/// Home's options, as the menu takes them.
-fn home_options(s: &State) -> Vec<ModelOption> {
-    new_chat_options(s)
-        .into_iter()
-        .map(|(value, model, credential)| ModelOption {
-            value,
-            model,
-            provider: credential.provider,
-            label: credential.label.clone(),
-        })
-        .collect()
-}
-
-/// The composer's model menu: the project default, then the current provider's models.
+/// The composer's model menu: the project default, then the owner's list.
 pub fn pick_thread_model(s: &mut State, tx: &mut Tx) {
     let default = match inherited_model(s) {
         Some(choice) => format!("Default ({})", model_name(&choice.model)),
         None => "Default".to_owned(),
     };
-    let note = "Applies to this thread. Change the list in Settings > Models.";
-    let menu = model_menu(&thread_options(s), favorites(s), &thread_current(s), Some(default), effort_menu(s), note);
+    let note = match thread_runs_on(s) {
+        Some(provider) => format!("Runs on {provider}. Change the list in Settings > Models."),
+        None => "Change the list in Settings > Models.".to_owned(),
+    };
+    let (options, current) = options_with(s, thread_choice(s).or(inherited_model(s)));
+    let current = if thread_choice(s).is_some() { current } else { String::new() };
+    let menu = model_menu(&options, &current, Some(default), effort_menu(s), &note);
     let right = s.right;
     tx.popup_menu(menu, s.at("model-picker"), move |s: &mut State, picked, _| {
         let Some(value) = picked else { return };

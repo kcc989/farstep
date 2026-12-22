@@ -279,12 +279,7 @@ export const WelcomePage = Html.component({
 const firstChatChoice = (
   credentials: ReadonlyArray<Credential>,
   settings: typeof EMPTY_MODEL_SETTINGS,
-) => {
-  const options = newChatOptions(credentials, settings);
-  const saved = readNewChatModel();
-
-  return (options.find((option) => option.value === saved) ?? options[0])?.value ?? "";
-};
+) => newChatOptions(credentials, settings, readNewChatModel()).current;
 
 const firstChat = (
   h: H,

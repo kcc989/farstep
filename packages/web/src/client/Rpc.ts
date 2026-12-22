@@ -710,6 +710,9 @@ export class SaveModelSettings extends UiRpc.CommandService<SaveModelSettings>()
     group: Api,
     client: ApiClient,
     tag: "SaveModelSettings",
+    // Each save is the whole list: the page shows it at once, and saves go out in order.
+    mode: "queue",
+    optimistic: ({ settings }) => [GetModelSettings.patch({}, () => settings)],
     invalidates: () => [ModelSettingsTag],
   },
 ) {}

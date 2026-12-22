@@ -3177,12 +3177,55 @@ input.chip-input {
   opacity: 0.35;
 }
 
-.model-star.on {
-  color: var(--ink);
+.model-row {
+  cursor: grab;
 }
 
-.model-star.on svg {
-  fill: currentColor;
+.model-row:active {
+  cursor: grabbing;
+}
+
+.model-row-over {
+  background: var(--sunken);
+}
+
+.model-row .logo-tile,
+.models-browse-list .logo-tile {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.model-row .logo-tile img,
+.models-browse-list .logo-tile img {
+  width: 16px;
+  height: 16px;
+}
+
+/* With a mouse the buttons come with the pointer; a keyboard or a finger always has them. */
+@media (hover: hover) {
+  .model-row:not(:hover, :focus-within) .model-moves {
+    opacity: 0;
+  }
+}
+
+.model-grip {
+  display: flex;
+  flex: none;
+  color: var(--ink-3);
+  margin-inline: -6px;
+}
+
+.model-rows-more {
+  padding: 14px 16px 6px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.model-rows-more + .set-row {
+  border-top: 0;
 }
 
 .models-head {

@@ -5,7 +5,6 @@ import {
   ModelChoice,
   ModelEfforts,
   ModelSettings,
-  pickerModels,
 } from "@farstep/contract/Credential";
 import { Invalid } from "@farstep/contract/Errors";
 import { CredentialId, ProjectId } from "@farstep/contract/Ids";
@@ -41,8 +40,8 @@ import {
 import { icon } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
 import { AppRoute } from "../routes.ts";
+import { modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
-import { modelName, providerName } from "../ui/View.ts";
 
 /** Who a model is for: the orchestrator (the project chat), or the threads it starts. */
 const Role = Schema.Literals(["orchestrator", "thread"]);
@@ -185,8 +184,6 @@ const ROLES: Record<Role, { readonly title: string; readonly sub: string }> = {
   },
 };
 
-const choiceValue = (choice: ModelChoice) => `${choice.credentialId}|${choice.model}`;
-
 const choiceOf = (value: string): ModelChoice | null => {
   const at = value.indexOf("|");
 
@@ -232,6 +229,12 @@ const roleSetting = (
   const credential = credentials.find((item) => item.id === model?.credentialId);
   const efforts = effortsOf(model, credentials, modelEfforts);
 
+  const { options, current } = modelOptions(
+    modelSettings,
+    credentials,
+    credential === undefined ? null : model,
+  );
+
   return h.div
     .key(role)
     .class("setting")
@@ -248,27 +251,13 @@ const roleSetting = (
               credential === undefined
                 ? h.option.attr("value", "").selected(true).children("Choose a model")
                 : null,
-              credentials.map((item) => {
-                const offered = pickerModels(modelSettings, item.provider);
-
-                const models =
-                  model === null || item.id !== model.credentialId || offered.includes(model.model)
-                    ? offered
-                    : [model.model, ...offered];
-
-                return h.optgroup
-                  .key(item.id)
-                  .attr("label", item.label || providerName[item.provider])
-                  .children(
-                    models.map((name) =>
-                      h.option
-                        .key(name)
-                        .attr("value", choiceValue({ credentialId: item.id, model: name }))
-                        .selected(item.id === model?.credentialId && name === model.model)
-                        .children(modelName(name)),
-                    ),
-                  );
-              }),
+              options.map((option) =>
+                h.option
+                  .key(option.value)
+                  .attr("value", option.value)
+                  .selected(option.value === current)
+                  .children(optionName(option)),
+              ),
             ),
           credentials.length === 0
             ? h.span.class("field-hint").children("Add a credential in Settings first.")

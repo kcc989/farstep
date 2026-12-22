@@ -1746,12 +1746,22 @@ pub struct ModelEntry {
     pub model: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ClaudeChats {
+    #[serde(rename = "key")]
+    Key,
+    #[serde(rename = "subscription")]
+    Subscription,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModelSettings {
     pub added: Vec<ModelEntry>,
     pub hidden: Vec<ModelEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub favorites: Option<Option<Vec<ModelEntry>>>,
+    #[serde(rename = "claudeChats", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub claude_chats: Option<Option<ClaudeChats>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
