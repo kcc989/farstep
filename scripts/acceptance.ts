@@ -128,6 +128,13 @@ const FAKE_CLAUDE_TOKEN = `sk-ant-oat01-${"farstepprobe".repeat(6)}`;
 const PROBE_LISTED_HOST = "example.com";
 const PROBE_UNLISTED_HOST = "example.org";
 
+/** A CI file with one step. */
+const ciFile = (step: string) =>
+  `export default async function build(ci: any): Promise<void> {
+  await ci.runner({ name: "check", command: ${JSON.stringify(step)} });
+}
+`;
+
 const settled = (state: ThreadSummary["state"]) =>
   state === "ReadyForReview" ||
   state === "WaitingOnYou" ||
@@ -1215,9 +1222,173 @@ git push -q origin HEAD:endless`,
       return;
     }
 
+    case "copies": {
+      // Threads on their own copies of a stored repository, in real workspaces with the agent left
+      // out (ProbeWork): clone, push, checks on a copy, merge, newer work taken in, a merge while
+      // checks run, and a merge that conflicts.
+      const project = yield* newProject(`acceptance-copies-${Date.now()}`);
+      const name = `copies-${Date.now().toString(36)}`;
+      const at = { projectId: project.id, repository: name };
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const work = (
+        title: string,
+        files: Readonly<Record<string, string>>,
+        threadId: ThreadId | null = null,
+      ) =>
+        client.ProbeWork({ projectId: project.id, threadId, title, files }).pipe(
+          Effect.tap((done) =>
+            Effect.sync(() => {
+              console.log(JSON.stringify({ title, ...done }));
+            }),
+          ),
+        );
+
+      const summaryOf = (threadId: ThreadId) =>
+        client
+          .ListThreads({ projectId: project.id })
+          .pipe(Effect.map((threads) => threads.find((thread) => thread.id === threadId)));
+
+      /** Ask every two seconds until the answer fits; the last answer after the time limit. */
+      const until = <A, E, R>(
+        ask: Effect.Effect<A, E, R>,
+        fits: (answer: A) => boolean,
+        limitMs = 3 * MINUTE,
+      ) =>
+        Effect.gen(function* () {
+          const from = Date.now();
+          let answer = yield* ask;
+
+          while (!fits(answer) && Date.now() - from < limitMs) {
+            yield* Effect.sleep("2 seconds");
+            answer = yield* ask;
+          }
+
+          return answer;
+        });
+
+      const pipelineOn = (branch: string | undefined) =>
+        client
+          .ListPipelines(at)
+          .pipe(Effect.map((list) => list.find((item) => item.branch === branch)));
+
+      const land = (threadId: ThreadId) =>
+        client.LandThread({ threadId }).pipe(
+          Effect.andThen(
+            until(summaryOf(threadId), (thread) => thread?.change?.state === "merged"),
+          ),
+          Effect.map((thread) => thread?.change?.state === "merged"),
+        );
+
+      const [a, b] = yield* Effect.all(
+        [
+          work("Add a", {
+            "a.txt": "a",
+            ".farstep/ci.ts": ciFile("test -f a.txt && echo checked"),
+          }),
+          work("Add b", { "b.txt": "b" }),
+        ],
+        { concurrency: 2 },
+      );
+
+      const checked = yield* until(
+        pipelineOn(a.change?.branch),
+        (item) => item !== undefined && item.state !== "queued" && item.state !== "running",
+      );
+
+      const landedA = yield* land(a.threadId);
+
+      const behind = yield* until(
+        summaryOf(b.threadId),
+        (thread) => thread?.change?.baseState === "behind",
+        MINUTE,
+      );
+
+      const again = yield* work("Add b", { "b.txt": "b, second turn" }, b.threadId);
+
+      const slow = ciFile('if [ "$FARSTEP_BRANCH" = main ]; then echo main; else sleep 240; fi');
+
+      const [c, d] = yield* Effect.all(
+        [
+          work("Edit as c", { "README.md": "c\n", ".farstep/ci.ts": slow }),
+          work("Edit as d", { "README.md": "d\n" }),
+        ],
+        { concurrency: 2 },
+      );
+
+      yield* until(pipelineOn(c.change?.branch), (item) => item?.state === "running");
+
+      const landedC = yield* land(c.threadId);
+      const cut = yield* pipelineOn(c.change?.branch);
+
+      yield* client.LandThread({ threadId: d.threadId });
+
+      const conflict = yield* until(
+        summaryOf(d.threadId),
+        (thread) => thread?.change?.baseState === "conflict",
+      );
+
+      yield* Effect.sleep("5 seconds");
+
+      const sentBack = (yield* transcript(d.threadId)).some(
+        (entry) =>
+          Entry.guards.Notice(entry) && entry.text.includes("The agent fixes the conflicts"),
+      );
+
+      const landedB = yield* land(b.threadId);
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: false });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+
+      // What the project's repository holds in the end: its branches and the files on main.
+      const held = yield* Effect.promise(async () => {
+        const dir = `/tmp/acceptance-copies-${Date.now()}`;
+
+        const child = Bun.spawn(
+          [
+            "sh",
+            "-c",
+            `git clone -q "$REMOTE" ${dir} 2>/dev/null; cd ${dir} && git branch -r | grep -v HEAD | tr -d ' ' | paste -sd, && git ls-files | paste -sd, && cat README.md`,
+          ],
+          {
+            env: {
+              ...process.env,
+              REMOTE: access.remote.replace(/^https:\/\//, `https://x:${secret}@`),
+            },
+          },
+        );
+
+        return (await new Response(child.stdout).text()).trim().split("\n");
+      });
+
+      const checks = {
+        pushedToCopy: a.change?.commits === 1 && b.change?.commits === 1,
+        defaultBranchClosed: ![a, b, again, c, d].some((item) => item.defaultBranchOpen),
+        checkedOnCopy: checked?.state === "success" && checked.steps.length === 1,
+        merged: landedA && landedB && landedC,
+        othersToldBehind: behind?.change?.baseState === "behind",
+        tookInNewerWork: again.files.includes("a.txt") && again.change?.baseState === "current",
+        checksEndedAtMerge: cut?.state === "cancelled",
+        conflictSentBack: conflict?.change?.baseState === "conflict" && sentBack,
+        onlyMainInRepository: held[0] === "origin/main",
+        mainHasAll: held[1] === ".farstep/ci.ts,README.md,a.txt,b.txt" && held[2] === "c",
+      };
+
+      const pass = Object.values(checks).every(Boolean);
+
+      console.log(JSON.stringify({ held, checked, cut, ...checks, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, signin, signin-agy",
+        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

@@ -1594,6 +1594,16 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
+/** How the change stands against newer work on its base; null when there is nothing to say. */
+const baseNote = (change: ChangeRequest) => {
+  if (change.baseState === "conflict")
+    return `Conflicts with newer work on ${change.base}. Merge asks your agent to fix them first.`;
+
+  return change.baseState === "behind"
+    ? `${change.base} has newer work. The merge puts the two together.`
+    : null;
+};
+
 /**
  * The change card of a thread whose repository is stored in Farstep: what a
  * pull request card is for GitHub. The owner reads the diff and merges here.
@@ -1620,6 +1630,11 @@ const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline:
           h.span.class("change-add").children(`+${change.insertions}`),
           h.span.class("change-del").children(`−${change.deletions}`),
         ),
+      change.state === "open" && baseNote(change) !== null
+        ? h.div
+            .class("change-base", change.baseState === "conflict" && "change-base-conflict")
+            .children(baseNote(change))
+        : null,
       h.div
         .class("pr-card-actions")
         .children(

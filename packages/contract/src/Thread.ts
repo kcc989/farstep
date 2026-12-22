@@ -77,6 +77,11 @@ export const ChangeRequest = Schema.Struct({
   insertions: Schema.Number,
   deletions: Schema.Number,
   state: Schema.Literals(["open", "merged"]),
+  /**
+   * The branch against the base as last seen: it has all of the base, it lacks
+   * newer work, or it lacks work that changed the same lines. Missing: not known.
+   */
+  baseState: Schema.optionalKey(Schema.Literals(["current", "behind", "conflict"])),
 });
 
 export type ChangeRequest = typeof ChangeRequest.Type;

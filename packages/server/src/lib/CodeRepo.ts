@@ -9,8 +9,13 @@ import * as Git from "./Git.ts";
  * Project code stored in Farstep itself: one Cloudflare Artifacts repository per
  * name, in the deployment's own namespace. Workspaces clone and push through the
  * egress proxy at `code.farstep.internal`, which holds the tokens; no token ever
- * enters a container. Agents may push any branch but the default one: that one
- * moves only when the owner merges a thread's change.
+ * enters a container.
+ *
+ * Each worker thread works in its own copy, an Artifacts fork of the repository
+ * (Cloudflare's practice: one repository for each unit of agent work, forked from
+ * a baseline). The repository itself changes only when the owner merges a
+ * thread's change. Threads from before the copies pushed branches to the
+ * repository itself; for them an agent's push to the default branch is refused.
  */
 
 export const Namespace = Cloudflare.Artifacts.Namespace("Code", {
@@ -100,21 +105,34 @@ export const receiveCommands = (bytes: Uint8Array): PushCommands => {
 };
 
 /** Which repository and git service a workspace request names; null when it is neither. */
-export const route = (
-  url: URL,
-): { readonly name: string; readonly path: string; readonly write: boolean } | null => {
-  const match = /^\/([^/]+)\.git\/(info\/refs|git-upload-pack|git-receive-pack)$/.exec(
-    url.pathname,
-  );
+export interface Route {
+  readonly name: string;
+  /** The thread whose copy the request names; null for the repository itself. */
+  readonly fork: string | null;
+  /** Empty for a request on the copy as a whole (its removal). */
+  readonly path: string;
+  readonly write: boolean;
+}
+
+/** Which repository (or which thread's copy of it) and git service a workspace request names. */
+export const route = (url: URL): Route | null => {
+  const match =
+    /^(?:\/fork\/([A-Za-z0-9_-]+))?\/([^/]+)\.git(?:\/(info\/refs|git-upload-pack|git-receive-pack))?$/.exec(
+      url.pathname,
+    );
 
   if (match === null) return null;
 
-  const [, name = "", path = ""] = match;
+  const [, thread, name = "", path] = match;
+  const fork = thread ?? null;
+
+  if (path === undefined) return fork === null ? null : { name, fork, path: "", write: true };
+
   const service = path === "info/refs" ? url.searchParams.get("service") : path;
 
   if (service !== "git-upload-pack" && service !== "git-receive-pack") return null;
 
-  return { name, path, write: service === "git-receive-pack" };
+  return { name, fork, path, write: service === "git-receive-pack" };
 };
 
 /** The reason a push by an agent is refused, or null when it may go on. */
@@ -137,6 +155,56 @@ export const find = (client: Client, name: string) =>
     Effect.catchIf(isCode("NOT_FOUND"), () => Effect.succeed(null)),
     Effect.mapError(failed(`open ${name}`)),
   );
+
+const FORK_POLLS = 40;
+
+/**
+ * Make sure a thread's copy of the repository exists: an Artifacts fork of its
+ * default branch. False when the repository itself does not exist. A fork runs
+ * in the background, and a copy that was just removed keeps its name for a few
+ * seconds, so this asks again until the copy answers.
+ */
+export const ensureFork = (client: Client, source: string, name: string) =>
+  Effect.gen(function* () {
+    const ready = client.get(name).pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+
+    if (yield* ready) return true;
+
+    const base = yield* find(client, source);
+
+    if (base === null) return false;
+
+    let asked = false;
+
+    for (let poll = 0; poll < FORK_POLLS; poll++) {
+      if (!asked) {
+        asked = yield* base
+          .fork(name, { defaultBranchOnly: true, description: `Copy of ${source}` })
+          .pipe(
+            Effect.as(true),
+            // The name is taken: another request of the same clone made the copy, or an
+            // older copy is still on its way out. The next look tells which.
+            Effect.catchIf(isCode("ALREADY_EXISTS", "FORK_IN_PROGRESS"), () =>
+              Effect.succeed(false),
+            ),
+            Effect.mapError(failed(`fork ${source}`)),
+          );
+      }
+
+      if (yield* ready) return true;
+
+      yield* Effect.sleep("500 millis");
+    }
+
+    return yield* new CodeRepoError({ message: `The copy of ${source} is not ready yet.` });
+  });
+
+/** Remove a thread's copy. True when there was one. */
+export const dropFork = (client: Client, name: string) =>
+  client.delete(name).pipe(Effect.orElseSucceed(() => false));
 
 const README = (name: string) => `# ${name}\n`;
 
@@ -230,7 +298,12 @@ interface Access {
 export const makeAccess = (client: Client) => {
   const cache = new Map<string, Access>();
 
-  return (name: string, write: boolean) =>
+  const forget = (name: string) => {
+    cache.delete(`r:${name}`);
+    cache.delete(`w:${name}`);
+  };
+
+  const get = (name: string, write: boolean) =>
     Effect.gen(function* () {
       const key = `${write ? "w" : "r"}:${name}`;
       const cached = cache.get(key);
@@ -258,6 +331,8 @@ export const makeAccess = (client: Client) => {
 
       return access;
     });
+
+  return { get, forget };
 };
 
 const concat = (parts: ReadonlyArray<Uint8Array>) => {
@@ -359,7 +434,7 @@ export const proxy = (
   access: Access,
   request: globalThis.Request,
   url: URL,
-  target: NonNullable<ReturnType<typeof route>>,
+  target: Route,
   system: boolean,
 ) =>
   Effect.gen(function* (): Effect.fn.Return<ProxyResult, CodeRepoError> {

@@ -77,6 +77,8 @@ export const RunRequest = Schema.Struct({
   defaultBranch: Schema.String,
   /** Empty: the tip of the branch. */
   sha: Schema.String,
+  /** The thread whose copy of the repository holds the commit; missing: the repository itself. */
+  fork: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export type RunRequest = typeof RunRequest.Type;
