@@ -20,6 +20,7 @@ import {
   GenerationTask,
   Harness,
   hook,
+  section,
   type AgentChange,
   type Conversation,
   type ConversationView,
@@ -27,9 +28,14 @@ import {
   type EntryRecord,
   type Extension,
   type Submission,
+  type ToolExecutionResult,
 } from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { arr, obj, opt, str, unsafe, type Schema as PiSchema } from "@earendil-works/pi-schema";
+import { CARDS_SERVER } from "@farstep/contract/Card";
 import { decide, mcpToolKey, type EffectiveControls } from "@farstep/contract/Controls";
 import { frontmatter } from "@farstep/contract/Customization";
 import { CONTEXT_HOST, isTextFile, PINNED_TEXT_LIMIT } from "@farstep/contract/Project";
@@ -54,6 +60,8 @@ import type { Verdict } from "../lib/Approvals.ts";
 import { WORK_RULES } from "../lib/Prompt.ts";
 import { isReadOnly, type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
+import * as CodeMode from "../lib/CodeMode.ts";
+import * as ToolSearch from "../lib/ToolSearch.ts";
 import {
   AdapterError,
   AgentEvent,
@@ -115,6 +123,8 @@ export interface PiHost {
     tool: string,
     input: string,
     readOnly: boolean,
+    /** The program that makes the call (code mode), if one does. */
+    program?: string,
   ) => Effect.Effect<Verdict, never, RuntimeContext>;
   /** The thread's id, as `session_id` for hooks. */
   readonly threadId: string;
@@ -133,6 +143,8 @@ export interface PiHost {
       server: string,
       tool: McpTool,
       args: Mcp.ToolArguments,
+      /** A program makes the call (code mode): the whole result, and no app page. */
+      program: boolean,
     ) => Effect.Effect<string, never, RuntimeContext>;
     /** Every server's resources and templates, as text for the model. */
     readonly resources: Effect.Effect<string, never, RuntimeContext>;
@@ -141,6 +153,8 @@ export interface PiHost {
     /** The message with each `@server:uri` resource it names added below it. */
     readonly expand: (text: string) => Effect.Effect<string, never, RuntimeContext>;
   };
+  /** Where the agent's programs run (code mode). */
+  readonly sandbox: CodemodeSandboxBase;
   /** Web tools on Cloudflare: provider search on this credential, fetch through Egress. */
   readonly web: {
     readonly search: (query: string) => Effect.Effect<string, never, RuntimeContext>;
@@ -360,7 +374,19 @@ type Settled =
   | { readonly kind: "blocked"; readonly reason: string }
   | { readonly kind: "failed"; readonly reason: string; readonly message: string };
 
-const text = (value: string) => ({ output: [{ type: "text" as const, text: value }] });
+const text = (value: string): ToolText => ({ output: [{ type: "text" as const, text: value }] });
+
+/** A tool's result: text for the model, and its value for a program that called the tool. */
+type ToolText = Omit<ToolExecutionResult, "output"> & { readonly output: Array<TextContent> };
+
+/** Whether a program (code mode) makes this call: Pi names those `<call>/c<number>`. */
+const fromProgram = (api: { readonly callId: string }) => programOf(api) !== undefined;
+
+const programOf = (api: { readonly callId: string }) => /^(.*)\/c\d+$/.exec(api.callId)?.[1];
+
+/** Why a call did not run. For a program that is an error, so it never takes the note for data. */
+const notRun = (api: { readonly callId: string }, why: string): ToolText =>
+  fromProgram(api) ? { ...text(`not run: ${why}`), isError: true } : text(`not run: ${why}`);
 
 /** The grant as Pi's credential shape. Refresh happens only in the Credential DO. */
 const piCredentialOf = (grant: AccessGrant) =>
@@ -455,19 +481,20 @@ const toolHook = async (host: PiHost, event: string, key: string, payload: HookI
  */
 const guarded = async (
   host: PiHost,
+  api: { readonly callId: string },
   key: string,
   readOnly: boolean,
   input: string,
-  run: () => Promise<ReturnType<typeof text>>,
-) => {
-  const verdict = await host.runPromise(host.gate(key, input, readOnly));
+  run: () => Promise<ToolText>,
+): Promise<ToolText> => {
+  const verdict = await host.runPromise(host.gate(key, input, readOnly, programOf(api)));
 
-  if (!verdict.ok) return text(`not run: ${verdict.message}`);
+  if (!verdict.ok) return notRun(api, verdict.message);
 
   const toolInput: unknown = JSON.parse(input);
   const blocked = await toolHook(host, "PreToolUse", key, { tool_input: toolInput });
 
-  if (blocked !== null) return text(`not run: a PreToolUse hook blocked it: ${blocked}`);
+  if (blocked !== null) return notRun(api, `a PreToolUse hook blocked it: ${blocked}`);
 
   const result = await run();
   const output = result.output.map((part) => part.text).join("");
@@ -477,7 +504,9 @@ const guarded = async (
     tool_response: output.slice(0, 20_000),
   });
 
-  return feedback === null ? result : text(`${output}\n\nPostToolUse hook: ${feedback}`);
+  return feedback === null
+    ? result
+    : { ...result, ...text(`${output}\n\nPostToolUse hook: ${feedback}`) };
 };
 
 /** The workspace tools' controls keys, and whether each changes nothing. */
@@ -501,8 +530,8 @@ const codingTools = (host: PiHost, controls: EffectiveControls) => {
       description:
         "Run a shell command in the workspace (/workspace). Returns combined output and exit code.",
       parameters: obj({ command: str() }),
-      execute: async (args) =>
-        guarded(host, "bash", false, JSON.stringify(args), async () => {
+      execute: async (args, api) =>
+        guarded(host, api, "bash", false, JSON.stringify(args), async () => {
           const result = await shell(args.command);
 
           return text(`exit ${result.exitCode}\n${result.output.slice(-30_000)}`);
@@ -513,8 +542,8 @@ const codingTools = (host: PiHost, controls: EffectiveControls) => {
       description: "Read a text file from the workspace.",
       parameters: obj({ path: str() }),
       replay: "safe",
-      execute: async (args) =>
-        guarded(host, "read", true, JSON.stringify(args), async () => {
+      execute: async (args, api) =>
+        guarded(host, api, "read", true, JSON.stringify(args), async () => {
           const result = await shell(`cat -- ${quoteSh(args.path)}`);
 
           return text(result.output.slice(0, 60_000));
@@ -525,8 +554,8 @@ const codingTools = (host: PiHost, controls: EffectiveControls) => {
       description: "Write a whole text file in the workspace, creating directories.",
       parameters: obj({ path: str(), content: str() }),
       replay: "safe",
-      execute: async (args) =>
-        guarded(host, "edit", false, JSON.stringify(args), async () => {
+      execute: async (args, api) =>
+        guarded(host, api, "edit", false, JSON.stringify(args), async () => {
           const encoded = btoa(String.fromCodePoint(...new TextEncoder().encode(args.content)));
 
           const result = await shell(
@@ -540,8 +569,8 @@ const codingTools = (host: PiHost, controls: EffectiveControls) => {
       name: "edit",
       description: "Replace one exact occurrence of old_text with new_text in a file.",
       parameters: obj({ path: str(), old_text: str(), new_text: str(), note: opt(str()) }),
-      execute: async (args) =>
-        guarded(host, "edit", false, JSON.stringify(args), async () => {
+      execute: async (args, api) =>
+        guarded(host, api, "edit", false, JSON.stringify(args), async () => {
           const script = `python3 - ${quoteSh(args.path)} <<'PY'
 import sys, json
 p = sys.argv[1]
@@ -583,6 +612,7 @@ const planTools = defineExtension({
         plan: arr(obj({ step: str(), status: str() })),
       }),
       replay: "safe",
+      callers: ["model"],
       execute: async () => text("The list is shown."),
     }),
   ],
@@ -599,8 +629,8 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
           "Search the web for current information. Returns a short summary and the source links. Cite the sources you use as markdown links.",
         parameters: obj({ query: str() }),
         replay: "safe",
-        execute: async (args) =>
-          guarded(host, "web_search", false, JSON.stringify(args), async () =>
+        execute: async (args, api) =>
+          guarded(host, api, "web_search", false, JSON.stringify(args), async () =>
             text(await host.runPromise(host.web.search(args.query))),
           ),
       }),
@@ -610,50 +640,123 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
           "Fetch one web page (https) and return it as text. Use it to read the pages a search found: search summaries are short and can be out of date. It reaches pages that a search result or the user named, and hosts the environment's network settings allow.",
         parameters: obj({ url: str() }),
         replay: "safe",
-        execute: async (args) =>
-          guarded(host, "web_fetch", false, JSON.stringify(args), async () =>
+        execute: async (args, api) =>
+          guarded(host, api, "web_fetch", false, JSON.stringify(args), async () =>
             text(await host.runPromise(host.web.fetch(args.url))),
           ),
       }),
     ].filter((tool) => offered(controls, tool.name, false)),
   });
 
-/** The project's MCP tools as Pi tools. A server that can't list its tools is left out. */
-const mcpTools = (host: PiHost, controls: EffectiveControls) =>
+/** The tools of each MCP server that the controls allow. A server that can't list its tools is left out. */
+const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
   Effect.forEach(host.mcp.servers, (server) =>
     host.mcp.list(server).pipe(
-      Effect.map((tools) =>
-        tools
-          .filter((tool) => offered(controls, mcpToolKey(server, tool.name), isReadOnly(tool)))
-          .map((tool) =>
-            defineTool({
-              name: toolName(server, tool.name),
-              description: `${server}: ${tool.description ?? tool.name}`.slice(0, 1000),
-              // SAFETY: the server's inputSchema is a JSON Schema; the server validates arguments itself.
-              parameters: unsafe<Mcp.ToolArguments>(
-                (tool.inputSchema ?? { type: "object" }) as PiSchema,
-              ),
-              execute: async (args) =>
-                guarded(
-                  host,
-                  mcpToolKey(server, tool.name),
-                  isReadOnly(tool),
-                  JSON.stringify(args),
-                  async () => text(await host.runPromise(host.mcp.call(server, tool, args))),
-                ),
-            }),
-          ),
-      ),
-      Effect.orElseSucceed(() => []),
-    ),
-  ).pipe(
-    Effect.map((groups) =>
-      defineExtension({
-        name: "farstep.mcp",
-        tools: [...groups.flat(), ...(host.mcp.servers.length === 0 ? [] : resourceTools(host))],
-      }),
+      Effect.map((tools) => ({
+        server,
+        tools: tools.filter((tool) =>
+          offered(controls, mcpToolKey(server, tool.name), isReadOnly(tool)),
+        ),
+      })),
+      Effect.orElseSucceed((): ToolSearch.ServerTools => ({ server, tools: [] })),
     ),
   );
+
+/** The project's MCP tools as Pi tools. Those of a `deferred` server load through `tool_search`. */
+const mcpTools = (
+  host: PiHost,
+  groups: ReadonlyArray<ToolSearch.ServerTools>,
+  deferred: ReadonlySet<string>,
+  programs: boolean,
+) =>
+  defineExtension({
+    name: "farstep.mcp",
+    sections:
+      deferred.size === 0
+        ? []
+        : [
+            section(
+              "searchable-tools",
+              () =>
+                `These connected servers have tools that are not loaded yet. ${programs ? 'For one or two short calls, load the tool with tool_search, then call it. For the same call over many items, or to count, add up, compare or join results, do not load or call the tools one by one: write one codemode program, which calls them without loading (`await api("<server>")` in it shows them) and returns only the answer.' : "When one fits the task, load it with tool_search first, then call it."}\n${ToolSearch.deferredPrompt(groups, deferred)}`,
+            ),
+          ],
+    tools: [
+      ...groups.flatMap(({ server, tools }) =>
+        tools.map((tool) => {
+          const definition = defineTool({
+            name: toolName(server, tool.name),
+            description: `${server}: ${tool.description ?? tool.name}`.slice(0, 1000),
+            // SAFETY: the server's inputSchema is a JSON Schema; the server validates arguments itself.
+            parameters: unsafe<Mcp.ToolArguments>(
+              (tool.inputSchema ?? { type: "object" }) as PiSchema,
+            ),
+            execute: async (args, api) =>
+              guarded(
+                host,
+                api,
+                mcpToolKey(server, tool.name),
+                isReadOnly(tool),
+                JSON.stringify(args),
+                async (): Promise<ToolText> => {
+                  const program = fromProgram(api);
+                  const result = await host.runPromise(host.mcp.call(server, tool, args, program));
+
+                  return program && result.startsWith("error: ")
+                    ? { ...text(result), isError: true }
+                    : { ...text(result), structuredOutput: CodeMode.valueOf(result) };
+                },
+              ),
+          });
+
+          const scripted = {
+            ...definition,
+            structuredOutputSchema: CodeMode.RESULT_SCHEMA,
+            namespace: { name: server, description: `The connected ${server} server` },
+            // A card is for the owner's eyes: the answer needs its own call for it.
+            callers: server === CARDS_SERVER ? (["model"] as const) : (["model", "tools"] as const),
+          };
+
+          return deferred.has(server) ? { ...scripted, deferred: true as const } : scripted;
+        }),
+      ),
+      ...(host.mcp.servers.length === 0 ? [] : resourceTools(host)),
+    ],
+  });
+
+/**
+ * Pi's code mode over this chat's tools, or null when it has no use or is turned off.
+ * Each call inside a program is a tool call of its own, with its own gate and hooks.
+ */
+const codeMode = (
+  host: PiHost,
+  controls: EffectiveControls,
+  groups: ReadonlyArray<ToolSearch.ServerTools>,
+) => {
+  const connected = groups.flatMap(({ server, tools }) => (tools.length === 0 ? [] : [server]));
+  const verdict = decide(controls, CodeMode.CODE_KEY, true);
+
+  if (!CodeMode.usefulWith(connected) || verdict === "deny") return null;
+
+  const extension = createCodemodeExtension({ sandbox: host.sandbox, models: false });
+
+  if (verdict === "allow") return extension;
+
+  // The owner wants to see each program first.
+  return defineExtension({
+    ...extension,
+    tools: (extension.tools ?? []).map((tool) => ({
+      ...tool,
+      execute: async (args, api, context) => {
+        const asked = await host.runPromise(
+          host.gate(CodeMode.CODE_KEY, JSON.stringify(args), true),
+        );
+
+        return asked.ok ? tool.execute(args, api, context) : notRun(api, asked.message);
+      },
+    })),
+  });
+};
 
 /** MCP resources for the model, as Claude Code offers them: list, then read by URI. */
 const resourceTools = (host: PiHost) => [
@@ -776,10 +879,11 @@ const subagentExtension = (
           ...host.agents.map((agent) => `- ${agent.name}: ${agent.description}`),
         ].join("\n"),
         parameters: obj({ subagent_type: str(), description: str(), prompt: str() }),
+        callers: ["model"],
         // A rerun after a restart finds the same child and the same submission.
         replay: "safe",
         execute: async (args, api, context) =>
-          guarded(host, "task", true, JSON.stringify(args), async () => {
+          guarded(host, api, "task", true, JSON.stringify(args), async () => {
             const agent = host.agents.find((item) => item.name === args.subagent_type);
 
             if (agent === undefined)
@@ -811,10 +915,18 @@ const subagentExtension = (
                 ownership: { kind: "task", taskId: api.taskId },
               });
 
+              // A named tool is there from the start, also one the main agent has to search for.
+              const named = tools.flatMap(({ extension: source }) =>
+                (source.tools ?? []).filter(
+                  (tool) => list !== null && tool.deferred === true && !removed.includes(tool),
+                ),
+              );
+
               const change: AgentChange = {
                 instructions: `You are the subagent "${agent.name}", started by another agent for one task. Work on it alone, then end with a final answer that reports what you found or did; only that answer goes back.\n\n${WORK_RULES}\n\n${file.replace(FRONTMATTER, "").trim()}`,
                 extensions: { remove: [extension, ...keepOut] },
                 tools: { remove: removed },
+                modelTools: { add: named },
               };
 
               // Claude aliases (sonnet, inherit) mean nothing here; a provider model id does.
@@ -983,7 +1095,13 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       const registry = createRegistry();
       const workspace = codingTools(host, context.controls);
-      const mcp = yield* mcpTools(host, context.controls);
+      const model = models.getModel(providerId, context.model);
+      const window = model?.contextWindow ?? null;
+      const groups = yield* mcpGroups(host, context.controls);
+      const deferred = ToolSearch.deferredServers(groups, window);
+      const code = codeMode(host, context.controls, groups);
+      const mcp = mcpTools(host, groups, deferred, code !== null);
+      const search = deferred.size === 0 ? null : createToolSearchExtension();
       const web = webTools(host, context.controls);
 
       // Hooks beyond tool events, and subagents, need the workspace: worker threads only.
@@ -1000,6 +1118,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
                 { extension: workspace, mcp: false },
                 { extension: mcp, mcp: true },
                 { extension: web, mcp: false },
+                ...(search === null ? [] : [{ extension: search, mcp: false }]),
+                ...(code === null ? [] : [{ extension: code, mcp: false }]),
               ],
               [hooks],
             )
@@ -1008,7 +1128,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const extensions = [
         ...(worker ? [workspace, planTools] : []),
         mcp,
+        ...(search === null ? [] : [search]),
         web,
+        ...(code === null ? [] : [code]),
         ...(worker && host.hooks.includes("Stop") ? [hooks] : []),
         ...(subagents === null ? [] : [subagents]),
       ];
@@ -1055,15 +1177,16 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       if (context.generation > 0 && known !== conversation.id)
         yield* host.conversations.put(context.generation, conversation.id);
 
-      const model = models.getModel(providerId, context.model);
-      const window = model?.contextWindow ?? null;
       const effort = context.controls.effort;
 
       // The chat's effort, as the model's nearest thinking level; unset follows the model default.
+      // The extensions too: a conversation keeps the list it was made with, and tool search
+      // comes and goes with the connected servers.
       yield* Effect.tryPromise({
         try: () =>
           conversation.configure(
             {
+              extensions,
               thinkingLevel:
                 effort === null || model === undefined ? effort : clampThinkingLevel(model, effort),
             },

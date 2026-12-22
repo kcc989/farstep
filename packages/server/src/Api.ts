@@ -72,6 +72,8 @@ import { RpcSerialization, RpcServer } from "effect/rpc";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import Credential from "./Credential.ts";
+import { ProgramWorker } from "./Programs.ts";
+import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as AgentMemory from "./lib/AgentMemory.ts";
@@ -362,7 +364,7 @@ const withCors = (response: HttpServerResponse.HttpServerResponse) =>
  */
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
-  {
+  Effect.map(ProgramWorker, (programs) => ({
     main: import.meta.url,
     // Optional custom domain (FARSTEP_API_DOMAIN). Unset: workers.dev only.
     domain: API_DOMAIN,
@@ -382,8 +384,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
       ),
       // Optional: the sender of magic links. Empty: no sign-in by email.
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
+      // Where the agents' programs run (code mode).
+      [CodeMode.BINDING]: Cloudflare.DurableObject("ProgramSandbox", {
+        scriptName: programs.workerName,
+      }),
     },
-  },
+  })),
   Effect.gen(function* () {
     const projects = yield* Project;
     const threads = yield* Thread;
@@ -1268,6 +1274,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const reply = yield* PermitMcp.handle(
           (tool, input) => stub.permit(tool, input),
+          { servers: stub.programServers(), run: (code) => stub.runProgram(code) },
           body.value,
         );
 

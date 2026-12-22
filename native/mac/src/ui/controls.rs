@@ -32,12 +32,13 @@ const MODES: [(PermissionMode, &str); 4] = [
 pub const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
 
 /// `TOOL_KEYS`.
-const TOOL_KEYS: [(&str, &str); 9] = [
+const TOOL_KEYS: [(&str, &str); 10] = [
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
     ("read", "Read files"),
     ("web_search", "Search the web"),
     ("web_fetch", "Fetch web pages"),
+    ("code_mode", "Run small programs that call the connected tools"),
     ("github", "Read GitHub (issues, pull requests, code)"),
     ("github_write", "Change GitHub (push, pull requests, comments, reviews)"),
     ("linear", "Read Linear (issues, projects, comments)"),

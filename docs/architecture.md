@@ -147,6 +147,42 @@ Connections belong to the project. Tokens live in the `Project` DO, encrypted.
 - Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
   `McpGateway` adds the token.
 
+### Tool search
+
+Each model call reads every loaded tool definition, so many connected servers cost context
+and time. Farstep's own servers (`memory`, `cards`, `files`) are always loaded; the tools of
+connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
+
+- Mode A: when the connected servers' definitions take more than 10% of the context window, or
+  more than 10,000 tokens, the agent gets their names and Pi's `tool_search`. A tool that it
+  loads stays loaded for the rest of the conversation. Below that size, all are loaded.
+- Claude Code has its own tool search, on by default. `mcp.json` sets `alwaysLoad` on
+  Farstep's servers, so a quick question needs no search step.
+- Antigravity: gets no connected MCP servers, so there is nothing to search.
+- Controls do not change: a tool that is off is not in the search, and a loaded tool passes
+  the same gate on each call.
+
+### Code mode
+
+The agent can write a small JavaScript program that calls tools, for work such as the same
+call over many items or a sum over long results. Only what the program returns enters the
+conversation (`lib/CodeMode.ts`). A chat gets it when it has a connected server; a chat
+without one keeps its short tool list.
+
+- The program runs in QuickJS, in a Durable Object of a Worker of its own (`Programs.ts`),
+  with no network, secret or data binding. It is not in the Api Worker because a program that
+  computes would hold up its chat, the Stop button included.
+- Each tool call comes back to the `Thread` DO and passes the chat's controls, approvals and
+  hooks like a call from the model. A refused call is an error in the program. One program
+  asks the owner at most one question; the agent runs it again after the answer.
+- Mode A uses Pi's `codemode`. A program that a restart interrupts goes on without making its
+  finished calls again.
+- Claude Code gets `run_program` on the built-in `farstep` server, for connected tools only.
+  Its own tools (Bash, Edit) are not in the program.
+- Antigravity: no MCP servers there, so no code mode.
+- The controls key is `code_mode`: off removes the tool, and ask puts each program to the
+  owner first.
+
 ## Web search and fetch
 
 Agents search and read the web in every run mode, and the thread shows each search with its

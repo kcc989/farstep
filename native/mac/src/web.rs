@@ -134,6 +134,8 @@ pub enum StepKind {
     Edit,
     Code,
     Plan,
+    Find,
+    Program,
     Tool,
 }
 
@@ -150,6 +152,8 @@ pub fn step_kind_of(name: &str) -> StepKind {
         "write" | "write_file" | "edit" | "edit_file" | "multiedit" => StepKind::Edit,
         "grep" | "glob" | "search" | "ls" => StepKind::Code,
         "todowrite" | "taskcreate" | "taskupdate" | "update_plan" => StepKind::Plan,
+        "tool_search" | "toolsearch" => StepKind::Find,
+        "codemode" | "run_program" => StepKind::Program,
         _ => StepKind::Tool,
     }
 }
@@ -167,6 +171,8 @@ fn done_phrase(kind: StepKind, count: usize) -> String {
         StepKind::Edit => counted("edited a file", "made", "edits"),
         StepKind::Code => "searched the code".into(),
         StepKind::Plan => "updated the task list".into(),
+        StepKind::Find => "looked for tools".into(),
+        StepKind::Program => counted("ran a program", "ran", "programs"),
         StepKind::Tool => counted("used a tool", "used", "tools"),
     }
 }
@@ -211,6 +217,8 @@ pub fn steps_live(running: Option<&str>) -> &'static str {
         Some(StepKind::Edit) => "Editing a file",
         Some(StepKind::Code) => "Searching the code",
         Some(StepKind::Plan) => "Planning",
+        Some(StepKind::Find) => "Looking for tools",
+        Some(StepKind::Program) => "Running a program",
         Some(StepKind::Tool) => "Using a tool",
     }
 }
@@ -241,7 +249,7 @@ pub fn verb_of(name: &str) -> String {
     }
     let short = name.rsplit("__").next().unwrap_or(name);
     let verb = match short.to_lowercase().as_str() {
-        "bash" | "shell" | "run" => "Ran",
+        "bash" | "shell" | "run" | "codemode" | "run_program" => "Ran",
         "read" | "read_file" | "view" => "Read",
         "write" | "write_file" => "Wrote",
         "edit" | "edit_file" | "multiedit" => "Edited",
@@ -249,6 +257,7 @@ pub fn verb_of(name: &str) -> String {
         "ls" => "Listed",
         "fetch" | "webfetch" => "Fetched",
         "todowrite" => "Planned",
+        "tool_search" | "toolsearch" => "Looked for",
         _ => short,
     };
     verb.to_owned()
@@ -262,7 +271,7 @@ fn one_line(text: &str) -> String {
 pub fn target_of(input: &str) -> String {
     let fields = serde_json::from_str::<serde_json::Value>(input).ok();
     let Some(serde_json::Value::Object(map)) = fields else { return one_line(input) };
-    let keys = ["command", "file_path", "path", "pattern", "query", "url"];
+    let keys = ["command", "file_path", "path", "pattern", "query", "url", "code"];
     // The web app's schema fails on a field of another type, and then shows the input as is.
     if keys.iter().any(|key| map.get(*key).is_some_and(|value| !value.is_string())) {
         return one_line(input);

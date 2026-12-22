@@ -1,7 +1,7 @@
 # Deploy your own copy
 
 Anyone can run their own copy on their own Cloudflare account. Everything runs
-in that account: two Workers, Durable Objects, one container image, R2 buckets,
+in that account: three Workers, Durable Objects, one container image, R2 buckets,
 an Artifacts namespace and an AI Gateway. Nothing calls home, and no value in
 this repository is tied to one owner.
 
@@ -178,7 +178,7 @@ old one's data.
 
 ### Cloudflare Access
 
-Puts a Cloudflare sign-in in front of both Workers, so only you reach the app
+Puts a Cloudflare sign-in in front of the Api and Web Workers, so only you reach the app
 at all. Turn on Zero Trust (free) on the account, add Access: Apps and Policies
 Edit to the token, then deploy with `FARSTEP_ACCESS=on` (answer yes in
 `setup`, or set the repo variable). Account members can sign in, plus the

@@ -513,6 +513,10 @@ const verbs = new Map([
   ["webfetch", "Fetched"],
   ["websearch", "Searched"],
   ["todowrite", "Planned"],
+  ["tool_search", "Looked for"],
+  ["toolsearch", "Looked for"],
+  ["codemode", "Ran"],
+  ["run_program", "Ran"],
 ]);
 
 const verbOf = (name: string) => {
@@ -534,6 +538,7 @@ const ToolTarget = Schema.fromJsonString(
     pattern: Schema.optional(Schema.String),
     query: Schema.optional(Schema.String),
     url: Schema.optional(Schema.String),
+    code: Schema.optional(Schema.String),
   }),
 );
 
@@ -553,6 +558,7 @@ const targetOf = (input: string) =>
           fields.pattern ??
           fields.query ??
           fields.url ??
+          fields.code ??
           input,
       ),
   });

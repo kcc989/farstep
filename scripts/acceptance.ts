@@ -775,6 +775,8 @@ const program = Effect.gen(function* () {
         outputArrivesWhenWritten:
           result.streamLagMs !== undefined &&
           result.streamLagMs.every((lag, index) => Math.abs(lag - index * 1000) < 500),
+        // Code mode: the program ran in its own Worker, its tool call came back, and it has no fetch.
+        programRuns: result.programTry === "3 undefined",
       };
 
       console.log(

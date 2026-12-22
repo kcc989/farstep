@@ -88,6 +88,7 @@ export const TOOL_KEYS = {
   read: "Read files",
   web_search: "Search the web",
   web_fetch: "Fetch web pages",
+  code_mode: "Run small programs that call the connected tools",
   github: "Read GitHub (issues, pull requests, code)",
   github_write: "Change GitHub (push, pull requests, comments, reviews)",
   linear: "Read Linear (issues, projects, comments)",
