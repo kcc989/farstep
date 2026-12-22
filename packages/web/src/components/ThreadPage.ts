@@ -199,6 +199,8 @@ const WARM_EVERY_MS = 60_000;
 
 export const ThreadPageMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
+  /** The person types: the new text, and when. */
+  TypedDraft: { text: Schema.String, at: Schema.Number },
   /** The message box got the focus, at this time. */
   FocusedComposer: { at: Schema.Number },
   Warmed: {},
@@ -3068,6 +3070,16 @@ const FocusComposer = Command.make(
     }),
 );
 
+/** Start the workspace while the person types. */
+const warmWorkspace = (threadId: ThreadId) =>
+  WarmThread.make({ threadId }).pipe(
+    // A start that fails here is tried again by the message itself.
+    Command.match({
+      onSuccess: () => ThreadPageMessage.Warmed(),
+      onFailure: () => ThreadPageMessage.Warmed(),
+    }),
+  );
+
 /** Text that comes back to the composer goes before what was typed meanwhile. */
 const joinDrafts = (back: string, draft: string) =>
   draft.trim() === "" ? back : back.trim() === "" ? draft : `${back.trimEnd()}\n\n${draft}`;
@@ -3608,20 +3620,20 @@ export const ThreadPageNoDeps = Html.component({
   }),
   update: {
     ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
+    // The message box can hold the focus for longer than the workspace stays up.
+    TypedDraft: ($, { text, at }) => {
+      const typed = $.evolve({ draft: text, slashIndex: 0, slashClosed: false });
+
+      return at - $.model.warmedAt < WARM_EVERY_MS
+        ? typed
+        : typed.evolve({ warmedAt: at }).run(warmWorkspace($.props.threadId));
+    },
     Warmed: ($) => $,
     // The workspace boots while the person types. Once a minute is enough: it stays up for longer.
     FocusedComposer: ($, { at }) =>
       at - $.model.warmedAt < WARM_EVERY_MS
         ? $
-        : $.evolve({ warmedAt: at }).run(
-            WarmThread.make({ threadId: $.props.threadId }).pipe(
-              // A start that fails here is tried again by the message itself.
-              Command.match({
-                onSuccess: () => ThreadPageMessage.Warmed(),
-                onFailure: () => ThreadPageMessage.Warmed(),
-              }),
-            ),
-          ),
+        : $.evolve({ warmedAt: at }).run(warmWorkspace($.props.threadId)),
     // Voice input: the words join the draft, and the person reads them before sending.
     Dictated: ($, { text, error }) =>
       $.evolve({ draft: (draft) => withHeard(draft, text), notice: error }).run(
@@ -4496,7 +4508,7 @@ export const ThreadPageNoDeps = Html.component({
                               )
                               .value(model.draft)
                               .on("input", ({ value: text }) =>
-                                ThreadPageMessage.ChangedDraft({ text }),
+                                ThreadPageMessage.TypedDraft({ text, at: Date.now() }),
                               )
                               .on("focus", () =>
                                 ThreadPageMessage.FocusedComposer({ at: Date.now() }),

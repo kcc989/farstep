@@ -935,7 +935,8 @@ pub fn navigate(s: &mut State, route: Route) {
     }
     s.layer = None;
     s.slash = crate::slash::Menu::default();
-    if route != s.route {
+    let opened = route != s.route;
+    if opened {
         // The words would go to another chat's message box.
         s.voice = Voice::Idle;
         close_skills_editor(s);
@@ -982,6 +983,11 @@ pub fn navigate(s: &mut State, route: Route) {
     let shown = thread_on_show(s);
     s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
     s.data.entries = crate::transcripts::of_shown(s);
+    // Someone opened this chat: its workspace starts while they read. A load of the same
+    // screen again does not start a workspace that stopped unused.
+    if opened && !s.data.entries.is_empty() {
+        warm_thread(s);
+    }
     let (sender, current) = (s.live.sender.clone(), s.live.generation.clone());
     let waker = s.live.waker.clone();
     let send = move |update: Update| {

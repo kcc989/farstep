@@ -1831,6 +1831,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** Claude Code's permission prompt tool, answered by the calling thread. */
     const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
+        // No stream from server to client. Claude Code asks for one with a GET, and any other
+        // answer than 405 makes it ask again each second, for as long as the CLI is open: that
+        // kept idle workspaces running.
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
         const threadId = props.threadId ?? "";
         const stub = threads.getByName(threadId);
         const summary = threadId === "" ? null : yield* stub.summary();

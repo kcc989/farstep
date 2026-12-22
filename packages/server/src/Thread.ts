@@ -126,6 +126,11 @@ import { isFetchTool, isKnownWebHost, isSearchTool, linkedHosts } from "@farstep
 import { ProjectFiles } from "./Storage.ts";
 import { Workspace } from "./Workspace.ts";
 
+/** How the thread plans the next look at an unused workspace: when, and unused since when. */
+interface IdleArm {
+  look: (after: number, since: number) => Effect.Effect<void, never, RuntimeContext>;
+}
+
 /** Polls this thread's MCP tasks; set once the MCP host exists. */
 interface McpPolling {
   run: Effect.Effect<void, never, RuntimeContext>;
@@ -432,6 +437,15 @@ const SNAP_AFTER_MS = 20_000;
 
 /** At most one save in this time; each one is a new stored filesystem. */
 const SNAP_EVERY_MS = 5 * 60 * 1000;
+
+/** A workspace where a command still runs is looked at again after this time. */
+const BUSY_AGAIN_MS = 5 * 60 * 1000;
+
+/** A command that the agent left running keeps an unused workspace up for this long at most. */
+const BUSY_MAX_MS = 2 * 60 * 60 * 1000;
+
+/** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
+const RESTED_KEY = "box:rested";
 
 /** Marks a workspace whose clones and setup are done. A restored one has it. */
 const READY_FILE = "/var/farstep/ready";
@@ -766,6 +780,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // One setup at a time: a second caller (tool calls of one turn run together) waits
       // for the clones of the first, and then finds the work done.
       const boxLock = yield* Semaphore.make(1);
+
+      /** When a person or a turn last used the workspace. */
+      let usedAt = 0;
+
+      /** Looks at the workspace after its idle time; the callback is made further down. */
+      const idleArm: IdleArm = { look: () => Effect.void };
+
+      /** The workspace is in use now: its idle time starts again. */
+      const touch = Effect.suspend(() => {
+        usedAt = Date.now();
+
+        return idleArm.look(Box.IDLE_MS, usedAt);
+      });
+
+      /** `touch` for input that comes many times a second. */
+      const touchOften = Effect.suspend(() => (Date.now() - usedAt < 60_000 ? Effect.void : touch));
 
       /** Stop the container; the next start sets everything up again. */
       const dropBox = Effect.suspend(() => {
@@ -1408,7 +1438,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             restored &&
             (yield* Box.sh(
               box,
-              `test -f ${READY_FILE} && rm -rf /var/farstep/chat /var/farstep/turn-*.pid`,
+              `test -f ${READY_FILE} && rm -rf /var/farstep/chat /var/farstep/turn-*.pid && ${Box.MARK_SAVED}`,
             )).exitCode === 0;
 
           yield* writeConfig;
@@ -1444,6 +1474,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* followForTurn;
           yield* showReviewed(true);
           prepared = { armed, config };
+          yield* state.storage.delete(RESTED_KEY).pipe(Effect.ignore);
+          yield* touch;
 
           yield* Effect.logInfo(
             `thread ${current.summary.id}: workspace ${kept ? "restored" : started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
@@ -2438,6 +2470,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * workspace a fresh disk; the next start restores this in place of a clone and a
        * setup, and the vendor CLI still has its conversation.
        */
+      const saveBox = (current: Meta) =>
+        Effect.gen(function* () {
+          const from = Date.now();
+          const made = yield* Box.snapshot(box, current.summary.id);
+
+          yield* state.storage.put(SNAP_KEY, made).pipe(Effect.orDie);
+          yield* Box.sh(box, Box.MARK_SAVED).pipe(Effect.ignore);
+          yield* Effect.logInfo(
+            `thread ${current.summary.id}: workspace saved ${JSON.stringify({ bytes: made.bytes, ms: Date.now() - from })}`,
+          );
+        });
+
       const snap = yield* Alchemy.makeCallback(
         "snap",
         Effect.fn(function* () {
@@ -2448,13 +2492,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* box.running)) return;
 
-          const from = Date.now();
-          const made = yield* Box.snapshot(box, current.summary.id);
-
-          yield* state.storage.put(SNAP_KEY, made).pipe(Effect.orDie);
-          yield* Effect.logInfo(
-            `thread ${current.summary.id}: workspace saved ${JSON.stringify({ bytes: made.bytes, ms: Date.now() - from })}`,
-          );
+          yield* saveBox(current);
         }, Effect.ignore),
       );
 
@@ -2471,6 +2509,77 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ),
             ),
       ).pipe(Effect.ignore);
+
+      /** A turn, a waiting message or a merge needs the workspace. */
+      const needsBox = (current: Meta) =>
+        current.turn !== null || current.queue.length > 0 || current.summary.state === "Landing";
+
+      /**
+       * Stop a workspace that nobody uses, with its files saved, so the next start goes on
+       * from them. False when something needed it meanwhile. A save that fails is an error,
+       * and the workspace stays up: its files are nowhere else.
+       */
+      const restBox = (saved: boolean) =>
+        Effect.gen(function* () {
+          const from = Date.now();
+          const ready = yield* Box.run(box, ["test", "-f", READY_FILE]);
+
+          // A workspace without the mark was never set up (a merge started it): a save of it
+          // would replace the save that has the agent's work.
+          if (!saved && ready.exitCode === 0) yield* saveBox(yield* meta);
+
+          return yield* Effect.gen(function* () {
+            // A save takes seconds: a message or a person can have come.
+            if (usedAt > from || needsBox(yield* meta)) return false;
+
+            yield* state.storage.put(RESTED_KEY, true).pipe(Effect.orDie);
+            yield* dropBox;
+
+            return true;
+          }).pipe(Semaphore.withPermit(boxLock));
+        });
+
+      /**
+       * Stop the workspace after its idle time. The platform's own timer starts only when
+       * this object goes quiet, and an open chat, the CI watch or auto-fix keeps it awake.
+       */
+      const stopUnused = yield* Alchemy.makeCallback("idle", (since: number) =>
+        Effect.gen(function* () {
+          if (!(yield* box.running)) return;
+
+          const current = yield* meta;
+
+          // Its end starts the idle time again; this is for a turn that ends in no usual way.
+          if (needsBox(current)) return yield* touch;
+
+          const { busy, saved } = yield* Box.use(box);
+
+          if (busy && Date.now() - since < BUSY_MAX_MS) {
+            yield* Effect.logInfo(
+              `thread ${current.summary.id}: workspace unused, but still at work`,
+            );
+
+            return yield* idleArm.look(BUSY_AGAIN_MS, since);
+          }
+
+          const stopped = yield* restBox(saved).pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning("workspace not saved; it stays up", error),
+            ),
+            Effect.orElseSucceed(() => false),
+          );
+
+          if (!stopped) return yield* touch;
+
+          yield* Effect.logInfo(`thread ${current.summary.id}: workspace stopped, unused`);
+        }).pipe(Effect.ignore),
+      );
+
+      idleArm.look = (after, since) =>
+        stopUnused
+          // `progress`: a look that plans the next one is not a failed try, so no backoff.
+          .schedule("unused", { after, payload: since, progress: Date.now() })
+          .pipe(Effect.ignore);
 
       const driveOnce = Effect.gen(function* () {
         const current = yield* meta;
@@ -2675,6 +2784,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* closeRun(false);
           yield* kickSnap;
 
+          // A chat that runs outside the workspace has none to stop.
+          if (yield* box.running.pipe(Effect.orElseSucceed(() => false))) yield* touch;
+
           const open = yield* McpThread.openInputs(kv);
           const asks = yield* approvals.open;
           const question = (yield* selfWake.questions)[0];
@@ -2784,6 +2896,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return;
 
           yield* ensureContainer(info.provider);
+          yield* touch;
         }, Effect.ignore),
       );
 
@@ -3117,6 +3230,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         // Landing arms its own egress, so the next turn arms the agent's again.
         prepared = null;
 
+        yield* touch;
         yield* Box.start(box, {
           egress: yield* loopback(
             InterceptProps.cases.Egress.make({
@@ -4116,7 +4230,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const current = yield* meta;
               const replay = yield* entriesAfter(after, 2000);
 
-              yield* kickWarm;
+              // A workspace that stopped unused waits for a person: a chat left open connects
+              // again by itself. Opening the chat or its message box starts it (`warm`).
+              if ((yield* state.storage.get<boolean>(RESTED_KEY).pipe(Effect.orDie)) !== true)
+                yield* kickWarm;
 
               const head = [
                 ThreadEvent.cases.Summary.make({ thread: current.summary }),
@@ -4160,6 +4277,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (current.context === null && current.turn === null && current.queue.length === 0)
               yield* saveMeta({ ...current, context });
 
+            // Known at once: a stop for no use that is under way then leaves the workspace up.
+            usedAt = Date.now();
             yield* kickWarm;
 
             return false;
@@ -4521,13 +4640,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         browserState: () => BrowserBox.state(box),
 
-        browserStart: () => BrowserBox.start(box),
+        browserStart: () => touchOften.pipe(Effect.andThen(BrowserBox.start(box))),
 
         browserFrame: (after: number) => BrowserBox.frame(box, after),
 
         /** Take over or hand back; the transcript says so, and the agent reads it next turn. */
         browserControl: (controller: BrowserController) =>
           Effect.gen(function* () {
+            yield* touchOften;
+
             const before = yield* BrowserBox.state(box);
             const after = yield* BrowserBox.control(box, controller);
 
@@ -4547,7 +4668,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return after;
           }),
 
-        browserInput: (event: BrowserInput) => BrowserBox.input(box, event),
+        browserInput: (event: BrowserInput) =>
+          touchOften.pipe(Effect.andThen(BrowserBox.input(box, event))),
 
         /** May this chat's agent read the host under the Limited network level? See noteWebHosts. */
         readsHost: (host: string) =>
@@ -4723,13 +4845,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const restartMs = Date.now() - restartedAt;
 
-            // Save the workspace, stop it, and start it from the save: how long each
-            // takes, and whether a file written before the save is there after.
+            // Save the workspace and stop it, as `stopUnused` does, and start it from the save: how
+            // long each takes, and whether a file written before the save is there after.
             yield* Box.sh(box, "echo kept > /workspace/scratch/probe-kept");
 
             const savingAt = Date.now();
-            const made = yield* Box.snapshot(box, "probe").pipe(Effect.option);
+
+            const rested = yield* Box.use(box).pipe(
+              Effect.flatMap(({ saved }) => restBox(saved)),
+              Effect.orElseSucceed(() => false),
+            );
+
             const snapshotMs = Date.now() - savingAt;
+            const made = rested ? Option.fromNullishOr(yield* savedSnapshot) : Option.none();
 
             yield* dropBox;
 
@@ -4737,7 +4865,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               onNone: () => Effect.succeed({}),
               onSome: (saved) =>
                 Effect.gen(function* () {
-                  yield* state.storage.put(SNAP_KEY, saved).pipe(Effect.orDie);
                   probeRestore = true;
 
                   const restoringAt = Date.now();
