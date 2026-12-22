@@ -910,13 +910,6 @@ const FindGitHubRepo = Rpc.make("FindGitHubRepo", {
   error: ApiError,
 });
 
-/** The names of a repository's branches (at most 300). */
-const ListGitHubBranches = Rpc.make("ListGitHubBranches", {
-  payload: { slug: Schema.String },
-  success: Schema.Array(Schema.String),
-  error: ApiError,
-});
-
 /** Forget the App and its key. The App itself stays on GitHub until the owner deletes it. */
 const ForgetGitHubApp = Rpc.make("ForgetGitHubApp", {
   payload: {},
@@ -1275,7 +1268,6 @@ export class Api extends RpcGroup.make(
   RefreshGitHub,
   ListGitHubRepos,
   FindGitHubRepo,
-  ListGitHubBranches,
   ForgetGitHubApp,
   GetLinear,
   SaveLinearApp,

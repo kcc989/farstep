@@ -3543,15 +3543,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return { repository, connected };
             }),
 
-          ListGitHubBranches: (payload) =>
-            Effect.gen(function* () {
-              const slug = yield* githubSlug(payload.slug);
-
-              return yield* GitHubApp.listBranches(yield* githubReader(slug), slug).pipe(
-                Effect.catch(githubSilent),
-              );
-            }),
-
           ForgetGitHubApp: () =>
             owner()
               .forgetGithubApp()

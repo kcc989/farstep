@@ -27,8 +27,8 @@ if you install it again.
 ## Choose repositories
 
 New project, a project's Context panel and Project settings share one picker. It
-lists every repository the App may use, the last pushed first, and reads the default
-branch and the other branches from GitHub. Type `owner/name` or paste a GitHub
+lists every repository the App may use, the last pushed first. Threads branch from the
+repository's default branch on GitHub, and their pull requests go to it. Type `owner/name` or paste a GitHub
 address to find one that is not in the list, such as a public repository.
 
 - With no App yet, the picker shows **Connect GitHub** to an admin: the same steps as

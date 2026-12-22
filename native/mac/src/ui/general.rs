@@ -5,13 +5,12 @@ use rune::{El, PopupMenu, Tx, col, row, text_input};
 
 use super::look::look_button;
 use super::parts::{button, icon, label, list_box, quiet_button, setting_head, window_head, window_page};
-use super::repos::{add_button, branch_select, repo_picker};
+use super::repos::{add_button, repo_picker};
 use crate::app::{State, credential_name, fill_forms, model_name, picker_models, save_project};
 use crate::generated::contract::{CredentialStatus, ModelChoice};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::Layer;
-use crate::repos::on_github;
 use crate::theme::{mono, sans};
 
 /// `input` and `textarea`: sunken, 10px radius, a hairline inside.
@@ -96,11 +95,7 @@ pub fn view(s: &State, p: &Palette) -> El {
             .items_center()
             .child(icon(&icons::BOOK, 16.0, p.ink3.c()))
             .child(label(&repo.slug, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0).shrink().truncate())
-            .child(if on_github(repo) {
-                branch_select(p, repo)
-            } else {
-                label(&repo.default_branch, mono(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
-            })
+            .child(label(&repo.default_branch, mono(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
             .child({
                 let slug = repo.slug.clone();
                 quiet_button(p, "Remove")

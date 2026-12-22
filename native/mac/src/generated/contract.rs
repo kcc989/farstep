@@ -3287,17 +3287,6 @@ impl Rpc for FindGitHubRepo {
     type Success = Option<GitHubLookup>;
 }
 
-pub type ListGitHubBranchesPayload = FindGitHubRepoPayload;
-
-/// The `ListGitHubBranches` RPC.
-pub struct ListGitHubBranches;
-
-impl Rpc for ListGitHubBranches {
-    const TAG: &'static str = "ListGitHubBranches";
-    type Payload = ListGitHubBranchesPayload;
-    type Success = Vec<String>;
-}
-
 pub type ForgetGitHubAppPayload = EmptyPayload;
 
 /// The `ForgetGitHubApp` RPC.

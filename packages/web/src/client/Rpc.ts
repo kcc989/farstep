@@ -729,17 +729,6 @@ export class FindGitHubRepo extends UiRpc.QueryService<FindGitHubRepo>()("farste
   staleTime: "10 seconds",
 }) {}
 
-export class ListGitHubBranches extends UiRpc.QueryService<ListGitHubBranches>()(
-  "farstep/ListGitHubBranches",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "ListGitHubBranches",
-    tags: [GitHubTag],
-    staleTime: "1 minute",
-  },
-) {}
-
 export class ForgetGitHubApp extends UiRpc.CommandService<ForgetGitHubApp>()(
   "farstep/ForgetGitHubApp",
   { group: Api, client: ApiClient, tag: "ForgetGitHubApp", invalidates: () => [GitHubTag] },

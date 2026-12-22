@@ -350,8 +350,6 @@ pub struct State {
     pub task_form: Option<TaskForm>,
     /// The open list of GitHub repositories on Project settings (the dialog has its own).
     pub repo_picker: Option<crate::repos::Picker>,
-    /// The branches of the repositories on show, by owner/name.
-    pub branches: HashMap<String, Vec<String>>,
     /// The repositories on the project's General settings, until saved.
     pub project_repos: Vec<Repository>,
     /// What the thread on show had before it was opened has begun to come.
@@ -641,7 +639,6 @@ impl Default for State {
             context: crate::context::Panel::default(),
             task_form: None,
             repo_picker: None,
-            branches: HashMap::new(),
             project_repos: Vec::new(),
             read: false,
             project_model: None,
@@ -721,8 +718,6 @@ pub enum Update {
     ProjectMade(String, Result<Box<crate::projects::Made>, String>),
     /// What the open list of repositories asked for.
     Repos(crate::repos::News),
-    /// A repository's branches (`None`: they could not be read).
-    Branches(String, Option<Vec<String>>),
     /// The credentials and the model settings, for the New project dialog.
     Models(Vec<Credential>, Option<ModelSettings>),
     /// A chat was deleted.
@@ -993,7 +988,6 @@ pub fn fill_forms(s: &mut State) {
         s.project_instructions = rune::TextEdit::new(project.instructions.clone());
         s.project_model = project.model.clone();
         s.project_repos = project.repositories.clone();
-        crate::repos::read_all_branches(s);
     }
     if s.route == Route::Preferences {
         let saved = s.data.preferences.as_ref();
@@ -1514,11 +1508,6 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Repos(news) => {
                 if let Some(picker) = crate::repos::picker(s) {
                     picker.take(news);
-                }
-            }
-            Update::Branches(slug, names) => {
-                if let Some(names) = names {
-                    s.branches.insert(slug, names);
                 }
             }
             Update::Models(credentials, settings) => {

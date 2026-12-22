@@ -398,25 +398,6 @@ export const reaches = (jwt: string, slug: string) =>
     Effect.map((answer) => answer !== null),
   );
 
-const BRANCH_PAGES = 3;
-
-/** Branch names, in GitHub's order. */
-export const listBranches = (token: string | null, slug: string) => {
-  const read = (page: number): Effect.Effect<ReadonlyArray<string>, GitHubError> =>
-    githubFetch(`${repoPath(slug)}/branches?per_page=${PAGE}&page=${page}`, reader(token)).pipe(
-      decodeJson(Schema.Array(Schema.Struct({ name: Schema.String }))),
-      Effect.flatMap((list) => {
-        const names = list.map((item) => item.name);
-
-        return list.length < PAGE || page === BRANCH_PAGES
-          ? Effect.succeed(names)
-          : Effect.map(read(page + 1), (more) => [...names, ...more]);
-      }),
-    );
-
-  return read(1);
-};
-
 /** The installation for a repository owner, matched without case. */
 export const installationFor = (
   installations: ReadonlyArray<GitHubInstallation>,

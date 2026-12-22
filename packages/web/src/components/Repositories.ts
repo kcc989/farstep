@@ -17,7 +17,6 @@ import {
   FindGitHubRepo,
   GetGitHub,
   GetMe,
-  ListGitHubBranches,
   ListGitHubRepos,
   StartGitHubApp,
 } from "../client/Rpc.ts";
@@ -466,46 +465,3 @@ export const RepoPicker = Html.component({
       StartGitHubApp.layer,
     ]),
   );
-
-/* ---------- The branch work starts from ---------- */
-
-const BranchMessage = UiSchema.TaggedEnum({ Changed: { value: Schema.String } });
-
-const BranchEvents = UiSchema.TaggedEnum({ Picked: { branch: Schema.String } });
-
-/** The base branch of a GitHub repository, chosen from the branches it has. */
-export const BranchSelect = Html.component({
-  name: "BranchSelect",
-  props: Schema.Struct({ slug: Schema.String, branch: Schema.String }),
-  model: Schema.Struct({}),
-  message: BranchMessage,
-  events: BranchEvents,
-  queries: { branches: { query: ListGitHubBranches, args: ({ props }) => ({ slug: props.slug }) } },
-})
-  .make({
-    init: () => ({}),
-    update: { Changed: ($, { value }) => $.emit(BranchEvents.Picked({ branch: value })) },
-    view: (h) => {
-      const { branch, slug } = h.props;
-      const read = AsyncResult.getOrElse(h.queries.branches, (): ReadonlyArray<string> => []);
-
-      // GitHub lists at most 300 here, and the chosen one is always a choice.
-      const names = read.includes(branch) ? read : [branch, ...read];
-
-      return h.select
-        .class("branch-select")
-        .attr("aria-label", `Base branch of ${slug}`)
-        .attr("title", "Threads branch from here")
-        .on("change", ({ value }) => BranchMessage.Changed({ value }))
-        .children(
-          names.map((name) =>
-            h.option
-              .key(name)
-              .attr("value", name)
-              .selected(name === branch)
-              .children(name),
-          ),
-        );
-    },
-  })
-  .pipe(Component.provide([ListGitHubBranches.layer]));

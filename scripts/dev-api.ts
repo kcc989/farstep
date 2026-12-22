@@ -2732,14 +2732,6 @@ const handlers = Api.toLayer({
 
       return repository === undefined ? null : { repository, connected: own !== undefined };
     }),
-  ListGitHubBranches: ({ slug }) =>
-    Effect.sleep("300 millis").pipe(
-      Effect.as([
-        [...DEV_REPOS, ...DEV_PUBLIC].find((repo) => repo.slug === slug)?.defaultBranch ?? "main",
-        "develop",
-        "release/2.4",
-      ]),
-    ),
   ForgetGitHubApp: () =>
     Effect.sync(() => {
       devGithub = NO_GITHUB;
