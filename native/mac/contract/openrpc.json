@@ -217,6 +217,53 @@
                   }
                 ]
               },
+              "icon": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "folder",
+                      "terminal",
+                      "keyboard",
+                      "database",
+                      "globe",
+                      "chart",
+                      "briefcase",
+                      "cart",
+                      "home",
+                      "heart",
+                      "book",
+                      "flask",
+                      "rocket",
+                      "camera",
+                      "music",
+                      "star"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hue": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "violet",
+                      "blue",
+                      "teal",
+                      "green",
+                      "orange",
+                      "pink",
+                      "gray"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "state": {
                 "anyOf": [
                   {
@@ -551,6 +598,53 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "icon": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "folder",
+                    "terminal",
+                    "keyboard",
+                    "database",
+                    "globe",
+                    "chart",
+                    "briefcase",
+                    "cart",
+                    "home",
+                    "heart",
+                    "book",
+                    "flask",
+                    "rocket",
+                    "camera",
+                    "music",
+                    "star"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hue": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "violet",
+                    "blue",
+                    "teal",
+                    "green",
+                    "orange",
+                    "pink",
+                    "gray"
+                  ]
                 },
                 {
                   "type": "null"
@@ -894,6 +988,53 @@
                 }
               ]
             },
+            "icon": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "folder",
+                    "terminal",
+                    "keyboard",
+                    "database",
+                    "globe",
+                    "chart",
+                    "briefcase",
+                    "cart",
+                    "home",
+                    "heart",
+                    "book",
+                    "flask",
+                    "rocket",
+                    "camera",
+                    "music",
+                    "star"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hue": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "violet",
+                    "blue",
+                    "teal",
+                    "green",
+                    "orange",
+                    "pink",
+                    "gray"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -1087,6 +1228,61 @@
             "anyOf": [
               {
                 "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "icon",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "folder",
+                  "terminal",
+                  "keyboard",
+                  "database",
+                  "globe",
+                  "chart",
+                  "briefcase",
+                  "cart",
+                  "home",
+                  "heart",
+                  "book",
+                  "flask",
+                  "rocket",
+                  "camera",
+                  "music",
+                  "star"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "hue",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "violet",
+                  "blue",
+                  "teal",
+                  "green",
+                  "orange",
+                  "pink",
+                  "gray"
+                ]
               },
               {
                 "type": "null"
@@ -1302,6 +1498,53 @@
                 }
               ]
             },
+            "icon": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "folder",
+                    "terminal",
+                    "keyboard",
+                    "database",
+                    "globe",
+                    "chart",
+                    "briefcase",
+                    "cart",
+                    "home",
+                    "heart",
+                    "book",
+                    "flask",
+                    "rocket",
+                    "camera",
+                    "music",
+                    "star"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hue": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "violet",
+                    "blue",
+                    "teal",
+                    "green",
+                    "orange",
+                    "pink",
+                    "gray"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -1455,6 +1698,53 @@
             "anyOf": [
               {
                 "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "folder",
+                  "terminal",
+                  "keyboard",
+                  "database",
+                  "globe",
+                  "chart",
+                  "briefcase",
+                  "cart",
+                  "home",
+                  "heart",
+                  "book",
+                  "flask",
+                  "rocket",
+                  "camera",
+                  "music",
+                  "star"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hue": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "violet",
+                  "blue",
+                  "teal",
+                  "green",
+                  "orange",
+                  "pink",
+                  "gray"
+                ]
               },
               {
                 "type": "null"
@@ -7496,6 +7786,53 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "icon": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "folder",
+                    "terminal",
+                    "keyboard",
+                    "database",
+                    "globe",
+                    "chart",
+                    "briefcase",
+                    "cart",
+                    "home",
+                    "heart",
+                    "book",
+                    "flask",
+                    "rocket",
+                    "camera",
+                    "music",
+                    "star"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hue": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "violet",
+                    "blue",
+                    "teal",
+                    "green",
+                    "orange",
+                    "pink",
+                    "gray"
+                  ]
                 },
                 {
                   "type": "null"
@@ -17167,6 +17504,53 @@
                 }
               ]
             },
+            "icon": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "folder",
+                    "terminal",
+                    "keyboard",
+                    "database",
+                    "globe",
+                    "chart",
+                    "briefcase",
+                    "cart",
+                    "home",
+                    "heart",
+                    "book",
+                    "flask",
+                    "rocket",
+                    "camera",
+                    "music",
+                    "star"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hue": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "violet",
+                    "blue",
+                    "teal",
+                    "green",
+                    "orange",
+                    "pink",
+                    "gray"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -17468,6 +17852,53 @@
                 }
               ]
             },
+            "icon": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "folder",
+                    "terminal",
+                    "keyboard",
+                    "database",
+                    "globe",
+                    "chart",
+                    "briefcase",
+                    "cart",
+                    "home",
+                    "heart",
+                    "book",
+                    "flask",
+                    "rocket",
+                    "camera",
+                    "music",
+                    "star"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hue": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "violet",
+                    "blue",
+                    "teal",
+                    "green",
+                    "orange",
+                    "pink",
+                    "gray"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -17755,6 +18186,53 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "icon": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "folder",
+                    "terminal",
+                    "keyboard",
+                    "database",
+                    "globe",
+                    "chart",
+                    "briefcase",
+                    "cart",
+                    "home",
+                    "heart",
+                    "book",
+                    "flask",
+                    "rocket",
+                    "camera",
+                    "music",
+                    "star"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "hue": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "violet",
+                    "blue",
+                    "teal",
+                    "green",
+                    "orange",
+                    "pink",
+                    "gray"
+                  ]
                 },
                 {
                   "type": "null"

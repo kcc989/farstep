@@ -231,14 +231,10 @@ button {
   background: var(--side-hover);
 }
 
-.brand-tile {
-  display: grid;
-  width: 24px;
-  height: 24px;
+.brand-mark {
+  display: flex;
   flex: none;
-  border-radius: 7px;
-  background: var(--ink);
-  color: var(--canvas);
+  margin: 0 -1px;
 }
 
 .brand-name {
@@ -596,7 +592,10 @@ button.side-row {
 }
 
 .card h3 {
+  display: flex;
+  align-items: center;
   margin: 0;
+  gap: 9px;
   font-size: 15px;
   font-weight: 600;
 }
@@ -1788,15 +1787,22 @@ button.model-picker {
   flex: none;
   border: 0;
   border-radius: var(--pill);
-  background: var(--ink);
-  color: var(--sheet);
+  background: var(--primary);
+  color: var(--on-primary);
   place-items: center;
   transition: opacity var(--duration) var(--easing);
 }
 
+/* Stop is not a send: it keeps the ink. */
+.stop-button {
+  background: var(--ink);
+  color: var(--sheet);
+}
+
 .send-button:disabled {
+  background: var(--track);
+  color: var(--ink-3);
   cursor: default;
-  opacity: 0.3;
 }
 
 /* ---------- Rails ---------- */
@@ -5349,8 +5355,15 @@ button.ctx-card:hover {
   flex-direction: column;
   align-items: stretch;
   margin: 0 auto;
-  padding-top: 18vh;
+  padding-top: 24vh;
   gap: 20px;
+}
+
+.new-chat-mark {
+  display: flex;
+  justify-content: center;
+  margin-bottom: -4px;
+  color: var(--primary);
 }
 
 .new-chat-title {
@@ -8280,15 +8293,24 @@ a.game:hover .game-logo-image img {
   color: var(--ink);
 }
 
-.jump-latest[data-fresh]::after {
-  position: absolute;
-  top: 1px;
-  right: 1px;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--pill);
-  background: var(--ink);
-  content: "";
+.jump-latest[data-fresh] {
+  display: flex;
+  width: auto;
+  align-items: center;
+  padding: 0 14px 0 11px;
+  background: var(--notice);
+  color: var(--on-notice);
+  font: 500 13.5px var(--font-sans);
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.jump-label {
+  display: none;
+}
+
+.jump-latest[data-fresh] .jump-label {
+  display: inline;
 }
 
 /* ---------- Permission question ---------- */
@@ -8400,6 +8422,103 @@ a.game:hover .game-logo-image img {
   top: 32px;
   right: 4px;
   width: 200px;
+}
+
+/* ---------- A project's icon and color ---------- */
+
+.hue-gray {
+  --hue: var(--hue-gray);
+}
+
+.hue-violet {
+  --hue: var(--hue-violet);
+}
+
+.hue-blue {
+  --hue: var(--hue-blue);
+}
+
+.hue-teal {
+  --hue: var(--hue-teal);
+}
+
+.hue-green {
+  --hue: var(--hue-green);
+}
+
+.hue-orange {
+  --hue: var(--hue-orange);
+}
+
+.hue-pink {
+  --hue: var(--hue-pink);
+}
+
+.project-icon {
+  color: var(--hue);
+}
+
+.thread-head .project-icon,
+.card .project-icon {
+  display: flex;
+  flex: none;
+}
+
+/* The owner's messages take the project's color. */
+.project-tint .bubble {
+  background: color-mix(in srgb, var(--hue) 15%, var(--sheet));
+}
+
+.look-hues,
+.look-icons {
+  display: grid;
+  padding: 4px;
+  gap: 2px;
+  grid-template-columns: repeat(7, 1fr);
+}
+
+.look-icons {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.look-hue,
+.look-icon {
+  display: grid;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  place-items: center;
+}
+
+.look-icon {
+  height: 38px;
+}
+
+.look-hue::before {
+  width: 16px;
+  height: 16px;
+  border-radius: var(--pill);
+  background: var(--hue);
+  content: "";
+}
+
+.look-hue:hover,
+.look-icon:hover {
+  background: var(--sunken);
+}
+
+.look-hue[aria-pressed="true"]::before {
+  box-shadow:
+    0 0 0 2px var(--raised),
+    0 0 0 3.5px var(--hue);
+}
+
+.look-icon[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--hue) 15%, transparent);
+  color: var(--hue);
 }
 
 .side-rename {

@@ -6,8 +6,8 @@ use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 use crate::app::{Route, State, Update, report, thread_on_show};
 use crate::beside::go;
 use crate::generated::contract::{
-    AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, Project, ProjectKind, SuggestNext,
-    SuggestNextPayload, ThreadKind, ThreadState, UpdateProject, UpdateProjectPayload,
+    AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, Project, ProjectHue, ProjectIcon,
+    ProjectKind, SuggestNext, SuggestNextPayload, ThreadKind, ThreadState, UpdateProject, UpdateProjectPayload,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +26,8 @@ pub enum Layer {
     NewProject(Box<crate::projects::Form>),
     /// A chat to delete, by id and name.
     Delete(String, String),
+    /// The icon and color of a project, by id.
+    Look(String),
 }
 
 /// How far a side question is.
@@ -217,19 +219,20 @@ pub fn row_menu(tx: &mut Tx, anchor: &str, project: &Project) {
     let (id, name, pinned) = (project.id.clone(), project.name.clone(), is_pinned(project));
     let menu = PopupMenu::new()
         .item(PopupItem::new("pin", if pinned { "Unpin" } else { "Pin" }))
-        .item(PopupItem::new("rename", "Rename"))
-        .separator()
-        .item(if is_chat(project) {
-            PopupItem::new("delete", "Delete…")
-        } else {
-            PopupItem::new("settings", "Project settings")
-        });
+        .item(PopupItem::new("rename", "Rename"));
+    let menu = if is_chat(project) { menu } else { menu.item(PopupItem::new("look", "Icon and color…")) };
+    let menu = menu.separator().item(if is_chat(project) {
+        PopupItem::new("delete", "Delete…")
+    } else {
+        PopupItem::new("settings", "Project settings")
+    });
     tx.popup_menu(menu, anchor, move |s: &mut State, picked, tx| match picked {
         Some("pin") => pin(s, id, !pinned),
         Some("rename") => {
             s.chat_name = Some((id, TextEdit::new(name)));
             tx.focus("chat-name", false);
         }
+        Some("look") => s.layer = Some(Layer::Look(id)),
         Some("settings") => go(s, Route::ProjectSettings(id)),
         Some("delete") => s.layer = Some(Layer::Delete(id, name)),
         _ => {}
@@ -257,8 +260,43 @@ fn pin(s: &mut State, id: String, pinned: bool) {
         environment_id: None,
         model: None,
         pinned: Some(Some(pinned)),
+        icon: None,
+        hue: None,
     };
     report(s, "Could not save the pin. Try again.", move |client| {
+        client.call::<UpdateProject>(&payload).map(|_| None).map_err(|_| ())
+    });
+}
+
+/// Shows a project's new icon at once, and saves it.
+pub fn pick_icon(s: &mut State, id: &str, icon: ProjectIcon) {
+    save_look(s, id, Some(icon), None);
+}
+
+/// Shows a project's new color at once, and saves it.
+pub fn pick_hue(s: &mut State, id: &str, hue: ProjectHue) {
+    save_look(s, id, None, Some(hue));
+}
+
+fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<ProjectHue>) {
+    let (icon, hue) = (icon.map(Some), hue.map(Some));
+    let on_show = s.data.projects.iter_mut().chain(&mut s.data.project).filter(|project| project.id == id);
+    for project in on_show {
+        project.icon = icon.or(project.icon);
+        project.hue = hue.or(project.hue);
+    }
+    let payload = UpdateProjectPayload {
+        project_id: id.to_owned(),
+        name: None,
+        instructions: None,
+        repositories: None,
+        environment_id: None,
+        model: None,
+        pinned: None,
+        icon,
+        hue,
+    };
+    report(s, "Could not save the icon and color. Try again.", move |client| {
         client.call::<UpdateProject>(&payload).map(|_| None).map_err(|_| ())
     });
 }
@@ -277,6 +315,8 @@ pub fn rename_chat(s: &mut State) {
         environment_id: None,
         model: None,
         pinned: None,
+        icon: None,
+        hue: None,
     };
     report(s, "Could not save the name. Try again.", move |client| {
         client.call::<UpdateProject>(&payload).map(|_| None).map_err(|_| ())

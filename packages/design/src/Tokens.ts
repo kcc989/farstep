@@ -6,8 +6,11 @@
  * Design language v2 (accepted by Casey, 2026-12-20): a light canvas holds the
  * sidebar; the white sheet sits flush beside it, split by a hairline (Casey,
  * 21:13 UTC: less depth, closer to Claude). Everything is set in Geist (Casey: no serif
- * anywhere), code in Geist Mono. Cobalt appears only when something needs the owner. Change a value
- * here; no other file holds a color.
+ * anywhere), code in Geist Mono. Change a value here; no other file holds a color.
+ *
+ * Color has three jobs (Casey, 2026-12-22), and all else stays gray:
+ * `primary` is the send button and the mark on Home; `signal` and `notice` are
+ * notifications and links; a `hue` is a project's icon and the owner's messages in it.
  */
 
 export const color = {
@@ -26,7 +29,18 @@ export const color = {
     ink3: "#73736E",
     onInk: "#FFFFFF",
     track: "#E6E6E1",
+    primary: "#2F8A57",
+    onPrimary: "#FFFFFF",
     signal: "#2350E6",
+    notice: "#2F62D9",
+    onNotice: "#FFFFFF",
+    hueGray: "#66665F",
+    hueViolet: "#6D4AD8",
+    hueBlue: "#1F74B8",
+    hueTeal: "#0F7A6B",
+    hueGreen: "#3E7D24",
+    hueOrange: "#B3560F",
+    huePink: "#B93A7E",
     danger: "#C93A27",
     diffAdd: "rgba(23,23,22,.045)",
     diffDel: "rgba(201,58,39,.07)",
@@ -61,7 +75,18 @@ export const color = {
     ink3: "#86867F",
     onInk: "#171716",
     track: "#33332F",
+    primary: "#2F8A57",
+    onPrimary: "#FFFFFF",
     signal: "#7C9BFF",
+    notice: "#2F62D9",
+    onNotice: "#FFFFFF",
+    hueGray: "#A5A59E",
+    hueViolet: "#A78BFA",
+    hueBlue: "#6CB2F5",
+    hueTeal: "#4CC9B0",
+    hueGreen: "#86CB6C",
+    hueOrange: "#F2A065",
+    huePink: "#EE8FBE",
     danger: "#F0705E",
     diffAdd: "rgba(255,255,255,.05)",
     diffDel: "rgba(240,112,94,.10)",
@@ -159,7 +184,18 @@ const vars = (palette: Palette) =>
     `--ink-3: ${palette.ink3};`,
     `--on-ink: ${palette.onInk};`,
     `--track: ${palette.track};`,
+    `--primary: ${palette.primary};`,
+    `--on-primary: ${palette.onPrimary};`,
     `--signal: ${palette.signal};`,
+    `--notice: ${palette.notice};`,
+    `--on-notice: ${palette.onNotice};`,
+    `--hue-gray: ${palette.hueGray};`,
+    `--hue-violet: ${palette.hueViolet};`,
+    `--hue-blue: ${palette.hueBlue};`,
+    `--hue-teal: ${palette.hueTeal};`,
+    `--hue-green: ${palette.hueGreen};`,
+    `--hue-orange: ${palette.hueOrange};`,
+    `--hue-pink: ${palette.huePink};`,
     `--danger: ${palette.danger};`,
     `--diff-add: ${palette.diffAdd};`,
     `--diff-del: ${palette.diffDel};`,

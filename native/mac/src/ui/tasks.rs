@@ -101,14 +101,27 @@ fn plan_row(p: &Palette) -> El {
     )
 }
 
-/// `.jump-latest`: shown when the newest message is far below.
+/// `.jump-latest`: shown when the newest message is far below. Blue when more came since.
 fn jump(s: &State, p: &Palette) -> El {
     let transcript = s.at("thread-scroll");
-    let circle = elevate(el().size(34.0, 34.0).radius(999.0).center().fill(p.raised.c()), p.control)
-        .child(icon(&icons::ARROW_DOWN_W2, 16.0, p.ink2.c()))
+    let fresh = s.data.entries.len() > s.seen;
+    let button = if fresh {
+        row()
+            .h(34.0)
+            .pl(11.0)
+            .pr(14.0)
+            .gap(7.0)
+            .items_center()
+            .fill(p.notice.c())
+            .child(icon(&icons::ARROW_DOWN_W2, 16.0, p.on_notice.c()))
+            .child(label("New messages", sans(13.5, 20.25, 500.0), p.on_notice.c()))
+    } else {
+        el().size(34.0, 34.0).center().fill(p.raised.c()).child(icon(&icons::ARROW_DOWN_W2, 16.0, p.ink2.c()))
+    };
+    let button = elevate(button.radius(999.0), p.control)
         .key("jump-latest")
         .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()));
-    row().w_full().justify_center().mb(8.0).child(circle)
+    row().w_full().justify_center().mb(8.0).child(button)
 }
 
 pub fn over_composer(s: &State, p: &Palette) -> Vec<El> {

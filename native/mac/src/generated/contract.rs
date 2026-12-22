@@ -94,6 +94,60 @@ pub enum ProjectKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ProjectIcon {
+    #[serde(rename = "folder")]
+    Folder,
+    #[serde(rename = "terminal")]
+    Terminal,
+    #[serde(rename = "keyboard")]
+    Keyboard,
+    #[serde(rename = "database")]
+    Database,
+    #[serde(rename = "globe")]
+    Globe,
+    #[serde(rename = "chart")]
+    Chart,
+    #[serde(rename = "briefcase")]
+    Briefcase,
+    #[serde(rename = "cart")]
+    Cart,
+    #[serde(rename = "home")]
+    Home,
+    #[serde(rename = "heart")]
+    Heart,
+    #[serde(rename = "book")]
+    Book,
+    #[serde(rename = "flask")]
+    Flask,
+    #[serde(rename = "rocket")]
+    Rocket,
+    #[serde(rename = "camera")]
+    Camera,
+    #[serde(rename = "music")]
+    Music,
+    #[serde(rename = "star")]
+    Star,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ProjectHue {
+    #[serde(rename = "violet")]
+    Violet,
+    #[serde(rename = "blue")]
+    Blue,
+    #[serde(rename = "teal")]
+    Teal,
+    #[serde(rename = "green")]
+    Green,
+    #[serde(rename = "orange")]
+    Orange,
+    #[serde(rename = "pink")]
+    Pink,
+    #[serde(rename = "gray")]
+    Gray,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThreadState {
     #[serde(rename = "Working")]
     Working,
@@ -128,6 +182,10 @@ pub struct Project {
     pub kind: Option<Option<ProjectKind>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub pinned: Option<Option<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub icon: Option<Option<ProjectIcon>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub hue: Option<Option<ProjectHue>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub state: Option<Option<ThreadState>>,
     #[serde(rename = "activeAt", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -167,6 +225,10 @@ pub struct UpdateProjectPayload {
     pub model: Option<Option<ModelChoice>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub pinned: Option<Option<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub icon: Option<Option<ProjectIcon>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub hue: Option<Option<ProjectHue>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -4,6 +4,7 @@
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::composer::composer;
+use super::look::project_icon;
 use super::parts::{
     activity_line, copy_button, elevate, icon, icon_button, label, state_glyph, tool_button, underlined, user_message,
     waiting_messages, working_dots,
@@ -18,6 +19,7 @@ use crate::generated::contract::{
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::layer::is_chat;
 use crate::reveal::{shown, steady_id, writing};
 use crate::theme::sans;
 use crate::web::steps_live;
@@ -159,6 +161,9 @@ fn header(s: &State, p: &Palette, split: bool) -> El {
         .gap(10.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .children(
+            s.data.project.as_ref().filter(|project| !is_chat(project)).map(|project| project_icon(p, project, 17.0)),
+        )
         .child(label(project_name(s), sans(14.0, 21.0, 600.0), p.ink.c()))
         .children((!split).then(|| sub.shrink().min_w(0.0).truncate()))
         .child(el().grow(1.0))
@@ -236,7 +241,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         .px(if split { 24.0 } else { 40.0 })
         .pb(170.0)
         .scroll(ScrollSpec { stick_bottom: true })
-        .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).far_up = far)
+        .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(
             col()
                 .w_full()
