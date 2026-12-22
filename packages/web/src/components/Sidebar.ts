@@ -1,6 +1,14 @@
 import { ProjectId } from "@farstep/contract/Ids";
 import type { Credential } from "@farstep/contract/Credential";
-import { isPinned, type PendingMemory, type Project } from "@farstep/contract/Project";
+import {
+  hueOf,
+  iconOf,
+  isPinned,
+  type PendingMemory,
+  type Project,
+  ProjectHue,
+  ProjectIcon,
+} from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema, type View } from "effect/ui";
@@ -27,6 +35,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ToggledChatMenu: { id: Schema.String },
   ClosedChatMenu: {},
   ClickedPin: { id: Schema.String, pinned: Schema.Boolean },
+  /** The icon and color of a project, in its menu. */
+  AskedLook: {},
+  PickedIcon: { id: Schema.String, icon: ProjectIcon },
+  PickedHue: { id: Schema.String, hue: ProjectHue },
   ClickedRename: { id: Schema.String, name: Schema.String },
   ChangedName: { name: Schema.String },
   SubmittedName: {},
@@ -116,6 +128,7 @@ const rowMark = (h: H, project: Project) => {
 type RowUi = {
   readonly chatMenu: string | null;
   readonly confirmDelete: boolean;
+  readonly choosingLook: boolean;
   readonly renaming: { readonly id: string; readonly name: string } | null;
 };
 
@@ -128,6 +141,45 @@ const menuItem = (h: H, glyph: IconName, label: string, message: Msg, danger = f
     .on("click", message)
     .children(icon(h, glyph, 15), label);
 
+/** The icons and colors a project can have. The menu stays open, so the owner can try some. */
+const lookPicker = (h: H, project: Project) => [
+  h.div
+    .key("hues")
+    .class("look-hues")
+    .attr("role", "group")
+    .attr("aria-label", "Color")
+    .children(
+      ProjectHue.literals.map((hue) =>
+        h.button
+          .key(hue)
+          .class("look-hue", `hue-${hue}`)
+          .attr("type", "button")
+          .attr("aria-label", hue)
+          .attr("title", hue)
+          .attr("aria-pressed", hue === hueOf(project) ? "true" : "false")
+          .on("click", SidebarMessage.PickedHue({ id: project.id, hue })),
+      ),
+    ),
+  h.div
+    .key("icons")
+    .class("look-icons", `hue-${hueOf(project)}`)
+    .attr("role", "group")
+    .attr("aria-label", "Icon")
+    .children(
+      ProjectIcon.literals.map((name) =>
+        h.button
+          .key(name)
+          .class("look-icon")
+          .attr("type", "button")
+          .attr("aria-label", name)
+          .attr("title", name)
+          .attr("aria-pressed", name === iconOf(project) ? "true" : "false")
+          .on("click", SidebarMessage.PickedIcon({ id: project.id, icon: name }))
+          .children(icon(h, name)),
+      ),
+    ),
+];
+
 /** The menu of a row. A chat can be deleted here; a project has more to lose, so its settings do that. */
 const rowMenu = (h: H, project: Project, ui: RowUi) => {
   const pinned = isPinned(project);
@@ -139,6 +191,8 @@ const rowMenu = (h: H, project: Project, ui: RowUi) => {
         .children("Delete this chat and its files? This cannot be undone."),
       menuItem(h, "trash", "Delete chat", SidebarMessage.ClickedDelete({ id: project.id }), true),
     ];
+
+  if (ui.choosingLook) return lookPicker(h, project);
 
   return [
     menuItem(
@@ -153,6 +207,9 @@ const rowMenu = (h: H, project: Project, ui: RowUi) => {
       "Rename",
       SidebarMessage.ClickedRename({ id: project.id, name: project.name }),
     ),
+    project.kind === "conversation"
+      ? null
+      : menuItem(h, iconOf(project), "Icon and color", SidebarMessage.AskedLook()),
     project.kind === "conversation"
       ? menuItem(h, "trash", "Delete", SidebarMessage.AskedDelete(), true)
       : h.a
@@ -212,7 +269,9 @@ const projectRow = (
         .attr("aria-current", selected ? here : undefined)
         .on("click", SidebarMessage.ClickedLink())
         .children(
-          h.span.class("side-icon").children(icon(h, chat ? "chat" : "folder")),
+          h.span
+            .class("side-icon", !chat && `project-icon hue-${hueOf(project)}`)
+            .children(icon(h, chat ? "chat" : iconOf(project))),
           h.span.class("side-label").children(project.name),
           draft ? h.span.class("side-meta").children("Draft") : null,
           rowMark(h, project),
@@ -301,6 +360,7 @@ export const SidebarNoDeps = Html.component({
     /** The chat or project whose menu is open, and if it asks to confirm a delete. */
     chatMenu: Schema.NullOr(Schema.String),
     confirmDelete: Schema.Boolean,
+    choosingLook: Schema.Boolean,
     /** The chat or project being renamed, with the name typed so far. */
     renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
     error: Schema.NullOr(Schema.String),
@@ -317,6 +377,7 @@ export const SidebarNoDeps = Html.component({
   init: () => ({
     chatMenu: null,
     confirmDelete: false,
+    choosingLook: false,
     renaming: null,
     error: null,
   }),
@@ -325,6 +386,7 @@ export const SidebarNoDeps = Html.component({
       $.evolve({
         chatMenu: $.model.chatMenu === id ? null : id,
         confirmDelete: false,
+        choosingLook: false,
         error: null,
       }),
     ClosedChatMenu: ($) => $.evolve({ chatMenu: null, confirmDelete: false }),
@@ -337,6 +399,25 @@ export const SidebarNoDeps = Html.component({
               SidebarMessage.Failed({
                 reason: pinned ? "Could not pin it." : "Could not unpin it.",
               }),
+          }),
+        ),
+      ),
+    AskedLook: ($) => $.evolve({ choosingLook: true }),
+    PickedIcon: ($, { id, icon: name }) =>
+      $.run(
+        UpdateProject.make({ projectId: ProjectId.make(id), icon: name }).pipe(
+          Command.match({
+            onSuccess: () => SidebarMessage.Saved(),
+            onFailure: () => SidebarMessage.Failed({ reason: "Could not save the icon." }),
+          }),
+        ),
+      ),
+    PickedHue: ($, { id, hue }) =>
+      $.run(
+        UpdateProject.make({ projectId: ProjectId.make(id), hue }).pipe(
+          Command.match({
+            onSuccess: () => SidebarMessage.Saved(),
+            onFailure: () => SidebarMessage.Failed({ reason: "Could not save the color." }),
           }),
         ),
       ),
@@ -423,7 +504,7 @@ export const SidebarNoDeps = Html.component({
         .attr("href", AppRoute.Home.href())
         .on("click", SidebarMessage.ClickedLink())
         .children(
-          h.span.class("brand-tile").attr("aria-hidden", "true").children(mark(h)),
+          h.span.class("brand-mark").attr("aria-hidden", "true").children(mark(h, 26)),
           h.span.class("brand-name").children("Farstep"),
         ),
       h.button

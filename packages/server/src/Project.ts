@@ -161,7 +161,15 @@ export type ProjectInit = typeof ProjectInit.Type;
 /** Fields an owner can change on a project. */
 export type ProjectPatch = {
   -readonly [
-    K in "name" | "instructions" | "repositories" | "environmentId" | "model" | "pinned"
+    K in
+      | "name"
+      | "instructions"
+      | "repositories"
+      | "environmentId"
+      | "model"
+      | "pinned"
+      | "icon"
+      | "hue"
   ]?: ProjectInfo[K];
 };
 

@@ -109,6 +109,41 @@ export const ProjectKind = Schema.Literals(["project", "conversation"]);
 
 export type ProjectKind = typeof ProjectKind.Type;
 
+/** The color of a project: its icon, and the owner's messages in it. */
+export const ProjectHue = Schema.Literals([
+  "violet",
+  "blue",
+  "teal",
+  "green",
+  "orange",
+  "pink",
+  "gray",
+]);
+
+export type ProjectHue = typeof ProjectHue.Type;
+
+/** The icon of a project in the sidebar and over its chat. */
+export const ProjectIcon = Schema.Literals([
+  "folder",
+  "terminal",
+  "keyboard",
+  "database",
+  "globe",
+  "chart",
+  "briefcase",
+  "cart",
+  "home",
+  "heart",
+  "book",
+  "flask",
+  "rocket",
+  "camera",
+  "music",
+  "star",
+]);
+
+export type ProjectIcon = typeof ProjectIcon.Type;
+
 export const Project = Schema.Struct({
   id: ProjectId,
   name: Schema.String,
@@ -123,6 +158,9 @@ export const Project = Schema.Struct({
   kind: Schema.optional(ProjectKind),
   /** Pinned in the sidebar, or not. Missing until the owner chooses: see `isPinned`. */
   pinned: Schema.optional(Schema.Boolean),
+  /** The owner's icon and color. Missing until they choose: see `iconOf` and `hueOf`. */
+  icon: Schema.optional(ProjectIcon),
+  hue: Schema.optional(ProjectHue),
   /** What its agents do now, a thread that needs the owner first. Read with the project, never stored. */
   state: Schema.optional(ThreadState),
   /** When one of its threads last changed. Read with the project, never stored. */
@@ -133,6 +171,26 @@ export type Project = typeof Project.Type;
 
 /** Projects start pinned and chats do not; the owner's choice goes first. */
 export const isPinned = (project: Project) => project.pinned ?? project.kind !== "conversation";
+
+/** The hues a new project gets. Gray is only for an owner who asks for it. */
+const STARTING_HUES: ReadonlyArray<ProjectHue> = [
+  "violet",
+  "blue",
+  "teal",
+  "green",
+  "orange",
+  "pink",
+];
+
+/** A project starts with a color from its id, so it is the same on every device. */
+export const hueOf = (project: Pick<Project, "id" | "hue">): ProjectHue =>
+  project.hue ??
+  STARTING_HUES[
+    [...project.id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % STARTING_HUES.length
+  ] ??
+  "gray";
+
+export const iconOf = (project: Pick<Project, "icon">): ProjectIcon => project.icon ?? "folder";
 
 /** The states a project shows for its threads, the most urgent first. */
 const URGENCY: ReadonlyArray<ThreadState> = [

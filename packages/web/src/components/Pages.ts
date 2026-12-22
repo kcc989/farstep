@@ -42,7 +42,7 @@ import {
 } from "../client/Onboarding.ts";
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
-import { icon } from "../ui/Icons.ts";
+import { icon, mark } from "../ui/Icons.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { ThreadPage } from "./ThreadPage.ts";
@@ -253,6 +253,7 @@ export const NewChatPage = Html.component({
               },
             )
           : null,
+        h.div.class("new-chat-mark").children(mark(h, 52)),
         h.h1.class("new-chat-title").children("What can I help with?"),
         h.form
           .class("new-chat-form")

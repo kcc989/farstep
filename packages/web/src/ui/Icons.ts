@@ -57,6 +57,38 @@ export const iconPaths = {
   report: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z", "M14 3v6h6M8 13h8M8 17h5"],
   file: ["M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z", "M14 3v6h6"],
   folder: ["M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"],
+  /* Icons an owner can give a project (`ProjectIcon`), with folder, globe, book and star. */
+  terminal: [tile(3, 3, 18, 3), "m7.5 9 3 3-3 3M13 15h3.5"],
+  keyboard: [
+    "M5 6h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
+    "M7 10h.01M10.3 10h.01M13.7 10h.01M17 10h.01M8 14h8",
+  ],
+  database: [
+    "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z",
+    "M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6",
+    "M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+  ],
+  chart: ["M4 20h16", "M7 16v-4M12 16V5M17 16V9"],
+  briefcase: [
+    "M5 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z",
+    "M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7M3 12.5h18",
+  ],
+  cart: [ring(9.5, 19.5, 1.2), ring(17, 19.5, 1.2), "M3 4h2.5l2.2 11h10l2-8H6.2"],
+  home: ["M4 11l8-7 8 7v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z", "M10 20.5V14h4v6.5"],
+  heart: [
+    "M12 20s-8-4.8-8-10.6A4.4 4.4 0 0 1 8.4 5c1.5 0 2.8.8 3.6 2 .8-1.2 2.1-2 3.6-2A4.4 4.4 0 0 1 20 9.4C20 15.2 12 20 12 20z",
+  ],
+  flask: ["M9 3h6M10 3v6.5L4.8 18a2 2 0 0 0 1.7 3h11a2 2 0 0 0 1.7-3L14 9.5V3", "M7.5 15h9"],
+  rocket: [
+    "M12 3c3 2 4.5 5 4.5 8.5L15 16H9l-1.5-4.5C7.5 8 9 5 12 3z",
+    "M7.7 11.5 5 14.500v3.500l4-2M16.3 11.5 19 14.500v3.500l-4-2M12 18.500V21",
+    ring(12, 9.5, 1.3),
+  ],
+  camera: [
+    "M5 7h2.500L9 4.500h6L16.5 7H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z",
+    ring(12, 13, 3.5),
+  ],
+  music: [ring(6.5, 17.5, 2.5), ring(17.5, 15.5, 2.5), "M9 17.500V6l11-2v11.5"],
   star: ["M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"],
   pin: ["M9 4h6l-1 6 3 3v1H7v-1l3-3z", "M12 14v6"],
   download: ["M12 4v11M7 10l5 5 5-5", "M5 20h14"],
@@ -121,7 +153,8 @@ export const iconPaths = {
 } as const;
 
 /**
- * The Farstep mark: three steps in a circle, filled, on the 24px grid of the sidebar tile.
+ * The Farstep mark: three steps in a circle, filled, on the 24px grid. In the app it stands alone,
+ * with no tile behind it.
  * `public/icon.svg` and `public/favicon.svg` hold the same mark drawn for other sizes.
  */
 export const markPath =
