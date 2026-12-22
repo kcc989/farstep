@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { ProjectId, ThreadId } from "./Ids.ts";
-import { ThreadKind } from "./Thread.ts";
+import { Author, ThreadKind } from "./Thread.ts";
 
 /** What started a run. */
 export const RunTrigger = Schema.Literals([
@@ -63,6 +63,8 @@ export const Run = Schema.Struct({
   threadTitle: Schema.String,
   threadKind: ThreadKind,
   trigger: RunTrigger,
+  /** Who started it, in a shared project. Missing for work that started by itself. */
+  author: Schema.optionalKey(Author),
   /** The start of the text that began the run. */
   prompt: Schema.String,
   model: Schema.String,

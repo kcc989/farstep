@@ -325,15 +325,15 @@ export const SendResult = Schema.Struct({
 
 /** Answer a sign-in step that needs input (an API key or a code). */
 export class AnswerAuth extends Command.Service<AnswerAuth>()("farstep/AnswerAuth", {
-  args: { sessionId: AuthSessionId, text: Schema.String },
+  args: { sessionId: AuthSessionId, text: Schema.String, team: Schema.Boolean },
   success: SendResult,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const client = yield* ApiClient;
 
-      return ({ sessionId, text }) =>
-        client.AuthInput({ sessionId, text }).pipe(
+      return ({ sessionId, text, team }) =>
+        client.AuthInput({ sessionId, text, team }).pipe(
           Effect.match({
             onSuccess: () => ({ ok: true, error: null }),
             onFailure: (error) => ({ ok: false, error: String(error) }),
@@ -402,6 +402,8 @@ export class AuthFeed extends Query.StreamService<AuthFeed>()("farstep/AuthFeed"
     renew: Schema.String,
     /** "token" pastes a token from `claude setup-token`; "browser" signs in on the provider's page. */
     method: Schema.Literals(["browser", "token"]),
+    /** A key of the organization, not the person's own. */
+    team: Schema.Boolean,
     attempt: Schema.Number,
   },
   success: AuthView,
@@ -419,6 +421,7 @@ export class AuthFeed extends Query.StreamService<AuthFeed>()("farstep/AuthFeed"
         provider: Provider,
         label: string,
         method: "browser" | "token",
+        team: boolean,
         credential: string,
         retries: number,
       ): Stream.Stream<AuthStep> =>
@@ -435,7 +438,7 @@ export class AuthFeed extends Query.StreamService<AuthFeed>()("farstep/AuthFeed"
               const id = yield* Ref.get(session);
 
               if (method === "browser" && retries > 0 && id !== "") {
-                return run(provider, label, method, id, retries - 1).pipe(
+                return run(provider, label, method, team, id, retries - 1).pipe(
                   Stream.onStart(Effect.sleep(RETRY_GAP)),
                 );
               }
@@ -447,8 +450,8 @@ export class AuthFeed extends Query.StreamService<AuthFeed>()("farstep/AuthFeed"
             return UiRpc.wrapStream(
               client.StartAuth(
                 credential === ""
-                  ? { provider, label, method }
-                  : { provider, label, method, credentialId: CredentialId.make(credential) },
+                  ? { provider, label, method, team }
+                  : { provider, label, method, team, credentialId: CredentialId.make(credential) },
               ),
             ).pipe(
               Stream.tap((step) =>
@@ -467,8 +470,8 @@ export class AuthFeed extends Query.StreamService<AuthFeed>()("farstep/AuthFeed"
           }),
         );
 
-      return ({ provider, label, renew, method }) =>
-        run(provider, label, method, renew, AUTH_RETRIES).pipe(
+      return ({ provider, label, renew, method, team }) =>
+        run(provider, label, method, team, renew, AUTH_RETRIES).pipe(
           Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
           Stream.mapAccum(
             () => noAuth,

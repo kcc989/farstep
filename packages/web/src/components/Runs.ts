@@ -112,7 +112,7 @@ const runRow = (h: H, run: Run, lookup: Lookup) => {
               .children(
                 [
                   timeOf(run.startedAt),
-                  TRIGGER[run.trigger],
+                  run.author === undefined ? TRIGGER[run.trigger] : run.author.name,
                   modelName(run.model),
                   duration(run.endedAt - run.startedAt),
                   count(calls, "tool call", "tool calls"),
@@ -131,7 +131,13 @@ const runRow = (h: H, run: Run, lookup: Lookup) => {
           .class("run-facts")
           .children(
             fact(h, "Outcome", OUTCOME[run.outcome]),
-            fact(h, "Started by", TRIGGER[run.trigger]),
+            fact(
+              h,
+              "Started by",
+              run.author === undefined
+                ? TRIGGER[run.trigger]
+                : `${run.author.name} (${TRIGGER[run.trigger]})`,
+            ),
             fact(h, "Started", exactTime(run.startedAt)),
             fact(h, "Ended", exactTime(run.endedAt)),
             fact(h, "Model", run.model),

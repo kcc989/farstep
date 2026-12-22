@@ -178,6 +178,16 @@ const rowMenu = (h: H, project: Project, ui: RowUi) => {
     project.kind === "conversation"
       ? null
       : menuItem(h, iconOf(project), "Icon and color", SidebarMessage.AskedLook()),
+    h.a
+      .key("people")
+      .class("msg-menu-item")
+      .attr("role", "menuitem")
+      .attr("href", AppRoute.ProjectPeople.href({ params: { projectId: project.id } }))
+      .on("click", SidebarMessage.ClickedLink())
+      .children(
+        icon(h, "people", 15),
+        project.sharing === undefined ? "Share with people" : "People",
+      ),
     project.kind === "conversation"
       ? menuItem(h, "trash", "Delete", SidebarMessage.AskedDelete(), true)
       : h.a
@@ -244,6 +254,14 @@ const projectRow = (
                 .class("side-icon", `project-icon hue-${hueOf(project)}`)
                 .children(icon(h, iconOf(project), 18)),
           h.span.class("side-label").children(project.name),
+          project.sharing === undefined
+            ? null
+            : h.span
+                .class("side-shared")
+                .attr("role", "img")
+                .attr("aria-label", "Shared")
+                .attr("title", "Shared with people")
+                .children(icon(h, "people", 13)),
           draft ? h.span.class("side-meta").children("Draft") : null,
           rowMark(h, project),
         ),
@@ -599,6 +617,12 @@ export const SidebarNoDeps = Html.component({
             admin
               ? group(h, "Deployment", [
                   settingsRow(h, AppRoute.People.href(), "People", section === "people"),
+                  settingsRow(
+                    h,
+                    AppRoute.Organization.href(),
+                    "Organization",
+                    section === "organization",
+                  ),
                 ])
               : null,
           ),

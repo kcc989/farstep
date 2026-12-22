@@ -13,6 +13,7 @@ export const AppRoute = Route.union({
   Device: Route.make("/settings/device"),
   Account: Route.make("/settings/account"),
   People: Route.make("/settings/people"),
+  Organization: Route.make("/settings/organization"),
   Memory: Route.make("/settings/memory"),
   Controls: Route.make("/settings/controls"),
   GeneralSkills: Route.make("/settings/skills"),
@@ -23,6 +24,8 @@ export const AppRoute = Route.union({
   Integrations: Route.make("/settings/integrations"),
   Project: Route.make("/p/:projectId", { params: { projectId: Schema.String } }),
   ProjectSettings: Route.make("/p/:projectId/settings", { params: { projectId: Schema.String } }),
+  /** Who works in the project. */
+  ProjectPeople: Route.make("/p/:projectId/people", { params: { projectId: Schema.String } }),
   /** The project's own memory, in its settings. */
   ProjectMemory: Route.make("/p/:projectId/memory", { params: { projectId: Schema.String } }),
   Environment: Route.make("/p/:projectId/environment", {
@@ -64,6 +67,7 @@ export type AppRoute = typeof AppRoute.Type;
  */
 export const ProjectSection = Schema.Literals([
   "general",
+  "projectPeople",
   "projectMemory",
   "environment",
   "mcp",
@@ -90,6 +94,7 @@ const accountSections: ReadonlyArray<Section> = [
   "device",
   "account",
   "people",
+  "organization",
   "memory",
   "controls",
   "generalSkills",
@@ -111,6 +116,7 @@ export const Section = Schema.Literals([
   "project",
   "thread",
   "general",
+  "projectPeople",
   "projectMemory",
   "environment",
   "mcp",
@@ -121,6 +127,7 @@ export const Section = Schema.Literals([
   "device",
   "account",
   "people",
+  "organization",
   "memory",
   "controls",
   "projectControls",
@@ -154,6 +161,7 @@ export const focusOf = (
     Device: () => ({ projectId: null, threadId: null, section: "device" as const }),
     Account: () => ({ projectId: null, threadId: null, section: "account" as const }),
     People: () => ({ projectId: null, threadId: null, section: "people" as const }),
+    Organization: () => ({ projectId: null, threadId: null, section: "organization" as const }),
     Memory: () => ({ projectId: null, threadId: null, section: "memory" as const }),
     Controls: () => ({ projectId: null, threadId: null, section: "controls" as const }),
     ProjectControls: ({ params }) => ({
@@ -178,6 +186,11 @@ export const focusOf = (
       projectId: params.projectId,
       threadId: null,
       section: "general" as const,
+    }),
+    ProjectPeople: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "projectPeople" as const,
     }),
     ProjectMemory: ({ params }) => ({
       projectId: params.projectId,

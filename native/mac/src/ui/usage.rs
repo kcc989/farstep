@@ -65,6 +65,19 @@ fn dollars(value: f64) -> String {
     if value >= 100.0 { format!("${value:.0}") } else { format!("${value:.2}") }
 }
 
+/// Credits as a whole number with separators, such as "35,533" (`creditCount`).
+pub fn credit_count(credits: f64) -> String {
+    let digits = format!("{:.0}", credits.max(0.0));
+    let mut text = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
 #[derive(Clone, Default)]
 struct Total {
     key: String,
@@ -153,23 +166,28 @@ fn plan_card(p: &Palette, plan: &PlanUsage, now: f64) -> El {
                 .child(
                     row()
                         .w_full()
-                        .gap(8.0)
+                        .justify_between()
+                        .flex_wrap()
+                        .gaps(0.0, 8.0)
                         .child(label(&window.label, sans(13.0, 19.5, 400.0), p.ink2.c()))
-                        .child(el().grow(1.0))
                         .child(label(format!("{left}% left{resets}"), sans(13.0, 19.5, 400.0), p.ink3.c())),
                 )
                 .child(meter),
         );
     }
+    let amount = |value: String, rest: String| {
+        row()
+            .items_end()
+            .child(label(value, sans(22.0, 33.0, 600.0), p.ink.c()))
+            .child(label(rest, sans(13.0, 19.5, 400.0), p.ink3.c()).pb(5.0))
+    };
     if let Some(balance) = &plan.balance {
         let rest =
             balance.limit_usd.map_or_else(|| " left".to_owned(), |limit| format!(" left of {}", dollars(limit.0)));
-        body = body.child(
-            row()
-                .items_end()
-                .child(label(dollars(balance.remaining_usd.0), sans(22.0, 33.0, 600.0), p.ink.c()))
-                .child(label(rest, sans(13.0, 19.5, 400.0), p.ink3.c()).pb(5.0)),
-        );
+        body = body.child(amount(dollars(balance.remaining_usd.0), rest));
+    }
+    if let Some(credits) = plan.credits.flatten() {
+        body = body.child(amount(credit_count(credits.0), " credits left".to_owned()));
     }
     let note = [plan.note.clone(), plan.checked_at.map(|at| checked_ago(at.0, now))]
         .into_iter()

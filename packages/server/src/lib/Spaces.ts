@@ -6,6 +6,14 @@ import * as Stream from "effect/Stream";
 import { type Caller, FIRST_SPACE } from "./Auth.ts";
 
 /**
+ * The organization's space: shared projects live here, and its credentials are the
+ * organization's keys. No person has it as their own, so nothing of one person (sign-ins,
+ * preferences, general skills, environments) loads in a shared project. A project moves
+ * here when it is shared, and never moves back.
+ */
+export const TEAM_SPACE = "team";
+
+/**
  * Each person has a space: an Owner Durable Object of their own (projects,
  * chats, model sign-ins, environments, preferences, notifications) and a
  * general scope (skills, files and general memory outside any project). The
@@ -38,6 +46,17 @@ export const generalScope = (spaceName: string) =>
 /** The memory scope of a space's general memory: null (the old "general") for the first space. */
 export const generalMemory = (spaceName: string) =>
   spaceName === FIRST_SPACE ? null : generalScope(spaceName);
+
+/** The stored name of a code repository made in a space. The first space uses the plain name. */
+export const codeName = (spaceName: string, name: string) =>
+  spaceName === FIRST_SPACE ? name : `${spaceName.toLowerCase().replaceAll("_", "-")}-${name}`;
+
+/**
+ * The stored name of a shared project's code repository. The project is in it, so nobody
+ * reaches the code of a shared project they are not in by adding its name to theirs.
+ */
+export const teamCodeName = (projectId: string, name: string) =>
+  codeName(`${TEAM_SPACE}-${projectId}`, name);
 
 export const isGeneralScope = (id: string) =>
   id === GENERAL_SCOPE || id.startsWith(`${GENERAL_SCOPE}-`);

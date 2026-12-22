@@ -466,6 +466,7 @@ export const McpPage = Html.component({
       });
 
       const expired = connections.filter((connection) => connection.status !== "active");
+      const shared = AsyncResult.getOrElse(h.queries.project, () => null)?.sharing !== undefined;
 
       return h.section
         .class("page settings-page")
@@ -477,7 +478,13 @@ export const McpPage = Html.component({
                 .class("page-head-text")
                 .children(
                   h.h1.class("page-title").children("MCP connections"),
-                  h.p.class("page-sub").children("Tools every thread in this project can use."),
+                  h.p
+                    .class("page-sub")
+                    .children(
+                      shared
+                        ? "Tools every thread in this project can use. Everyone in the project uses the sign-ins here."
+                        : "Tools every thread in this project can use.",
+                    ),
                 ),
               model.open
                 ? null

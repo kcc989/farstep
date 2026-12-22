@@ -25,6 +25,15 @@ export const Member = Schema.Struct({
 
 export type Member = typeof Member.Type;
 
+/** A person as the others on this Farstep see them. */
+export const Person = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  email: Schema.String,
+});
+
+export type Person = typeof Person.Type;
+
 /** The person this device is signed in as. */
 export const Me = Schema.Struct({
   member: Member,

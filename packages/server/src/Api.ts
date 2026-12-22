@@ -4,7 +4,9 @@ import {
   authStepKind,
   knownModels,
   MODEL_SETTINGS_LIMIT,
+  type ModelChoice,
   Provider,
+  TEAM_PROVIDERS,
 } from "@farstep/contract/Credential";
 import { PREFERENCES_LIMIT } from "@farstep/contract/Preferences";
 import { RUNS_LIMIT, RUNS_PAGE, SPEND_THREADS } from "@farstep/contract/Run";
@@ -41,6 +43,9 @@ import {
   type Repository,
   fallbackChatTitle,
   isCodeRepoName,
+  mayOpen,
+  modelOf,
+  type ProjectSharing,
   PINNED_TEXT_LIMIT,
   isTextFile,
   normalizeFilePath,
@@ -52,6 +57,9 @@ import { MAX_REVIEW_AGENTS, reviewAgentProblem } from "@farstep/contract/ReviewA
 import { scheduleProblem } from "@farstep/contract/Schedule";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
+  type Author,
+  Entry,
+  type ThreadSummary,
   ATTACHMENTS_FOLDER,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
@@ -125,7 +133,7 @@ import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import { MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
-import Thread from "./Thread.ts";
+import Thread, { MACHINE_REQUEST } from "./Thread.ts";
 import Users from "./Users.ts";
 import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 import {
@@ -137,6 +145,7 @@ import {
 } from "@farstep/contract/User";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
+import * as Team from "./lib/Team.ts";
 import * as Guard from "./lib/Guard.ts";
 import type { RuntimeContext } from "alchemy";
 import * as RpcSchema from "effect/rpc/RpcSchema";
@@ -283,15 +292,6 @@ const githubSilent = (error: GitHubApp.GitHubError) =>
       Effect.fail(new Invalid({ message: "GitHub did not answer. Try again in a minute." })),
     ),
   );
-
-/**
- * The stored name of a space's repository. Names share one namespace, so a
- * person's repositories carry their space, and nobody can reach another
- * person's repository by naming it in a project. The first space keeps
- * plain names (repositories made before people had spaces).
- */
-const codeName = (space: string, name: string) =>
-  space === Auth.FIRST_SPACE ? name : `${space.toLowerCase().replaceAll("_", "-")}-${name}`;
 
 /** True inside the deployed Worker (Alchemy sets the flag); false while the stack is planned. */
 // oxlint-disable-next-line no-underscore-dangle -- Alchemy's own global, named by Alchemy.
@@ -455,8 +455,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const owner = () => spaceOwner;
 
-    /** Which space a project belongs to. A project never moves, so each isolate keeps the answer. */
-    const projectSpaces = new Map<string, string>();
+    /**
+     * Which space a project belongs to. It can move once, to the organization's space when it
+     * is shared: that answer is kept, any other only for a short time.
+     */
+    const projectSpaces = new Map<string, { readonly space: string; readonly until: number }>();
 
     const spaceOfProject = (projectId: string) =>
       Effect.gen(function* () {
@@ -467,13 +470,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const cached = projectSpaces.get(projectId);
 
-        if (cached !== undefined) return cached;
+        if (cached !== undefined && cached.until > Date.now()) return cached.space;
 
         const found = yield* projects.getByName(projectId).space();
 
-        projectSpaces.set(projectId, found);
+        keepSpace(projectId, found);
 
         return found;
+      });
+
+    const keepSpace = (projectId: string, found: string) =>
+      projectSpaces.set(projectId, {
+        space: found,
+        until: found === Spaces.TEAM_SPACE ? Number.POSITIVE_INFINITY : Date.now() + 5000,
       });
 
     /** True when a project exists and its space lists it. */
@@ -542,10 +551,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /** Remove a thread's copies of all stored repositories that its project lists. */
-    const dropCopies = (space: string, repos: ReadonlyArray<Repository>, threadId: string) =>
+    const dropCopies = (projectId: string, repos: ReadonlyArray<Repository>, threadId: string) =>
       Effect.forEach(
         repos.filter((repo) => repositoryHost(repo) === "farstep"),
-        (repo) => dropCopy(codeName(space, repo.slug), threadId),
+        (repo) =>
+          Effect.flatMap(projects.getByName(projectId).codeStore(repo.slug), (store) =>
+            dropCopy(store, threadId),
+          ),
         { discard: true },
       );
 
@@ -588,7 +600,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (listed === undefined)
           return denied(`the repository ${target.name} is not in this project`);
 
-        const source = codeName(yield* spaceOfProject(props.projectId), target.name);
+        const source = yield* projects.getByName(props.projectId).codeStore(target.name);
         const stored = target.fork === null ? source : codeForkStore(source, target.fork);
         const key = props.systemKey ?? null;
         const system = key !== null && request.headers.get(GITHUB_SYSTEM_HEADER) === key;
@@ -1294,6 +1306,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const repos = new Map<Memory.MemoryScope, MemoryRepo.Repo>();
 
         const deps: MemoryMcp.Deps = {
+          scopes:
+            (yield* Spaces.space) === Spaces.TEAM_SPACE ? ["project"] : ["general", "project"],
           caller: {
             projectId: props.projectId,
             threadId,
@@ -1306,6 +1320,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const cached = repos.get(scope);
 
               if (cached !== undefined) return cached;
+
+              if (!deps.scopes.includes(scope))
+                return yield* new MemoryRepo.MemoryError({
+                  message: "A shared project has no general memory. Use the project scope.",
+                });
 
               const repo = yield* MemoryRepo.open(
                 memoryRepos,
@@ -1322,10 +1341,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           propose: (change) => owner().addPendingMemory(change),
           recall: (scope, query) =>
             Effect.flatMap(Spaces.space, (name) =>
-              agentMemory.recall(
-                scope === "general" ? Spaces.generalMemory(name) : props.projectId,
-                query,
-              ),
+              !deps.scopes.includes(scope)
+                ? Effect.succeed(null)
+                : agentMemory.recall(
+                    scope === "general" ? Spaces.generalMemory(name) : props.projectId,
+                    query,
+                  ),
             ),
         };
 
@@ -2058,7 +2079,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
             if (link === null) return;
 
-            yield* threads.getByName(link.threadId).stop();
+            yield* threads.getByName(link.threadId).stop(null);
 
             const token = yield* linearToken;
 
@@ -2101,6 +2122,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return HttpServerResponse.empty({ status: 200 });
       });
 
+    /* ---------- what shared projects cost ---------- */
+
+    /** Give the organization's keys no access until a time, or access again (0). */
+    const pauseTeamKeys = (until: number) =>
+      Effect.gen(function* () {
+        const ids = yield* owners.getByName(Spaces.TEAM_SPACE).credentialIds();
+
+        yield* Effect.forEach(ids, (id) => credentials.getByName(id).pause(until), {
+          discard: true,
+        });
+      });
+
+    /** Count a model call of a shared project. At the limit, the organization's keys pause until next month. */
+    const noteTeamSpend = (threadId: string, author: Author | null, costUsd: number) =>
+      Effect.gen(function* () {
+        if ((yield* Spaces.space) !== Spaces.TEAM_SPACE || costUsd <= 0) return;
+
+        const { mark, over } = yield* owners
+          .getByName(Spaces.TEAM_SPACE)
+          .addTeamSpend(author, costUsd);
+
+        if (over) yield* pauseTeamKeys(Team.nextMonth(Date.now()));
+
+        if (mark !== null && mark < 100)
+          yield* threads.getByName(threadId).note(
+            Entry.cases.Notice.make({
+              id: "",
+              at: 0,
+              text: `Shared projects used ${mark}% of this month's spend limit.`,
+            }),
+          );
+      });
+
     /* ---------- thread upcalls ---------- */
 
     const upcall = (props: Extract<InterceptProps, { _tag: "Upcall" }>) =>
@@ -2112,7 +2166,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         yield* UpcallBody.match(body, {
           Changed: (value) => project.threadChanged(value.summary),
-          Usage: (value) => project.recordUsage(value),
+          Usage: (value) =>
+            project
+              .recordUsage(value)
+              .pipe(
+                Effect.andThen(noteTeamSpend(value.threadId, value.author ?? null, value.costUsd)),
+              ),
           Run: (value) => project.recordRun(value.run),
           Route: (value) =>
             project.route(
@@ -2121,6 +2180,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               value.message,
               value.decisions,
               value.attachments ?? [],
+              value.author,
             ),
           Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
           Turn: (value) => project.ingestTurn(value.threadId, value.user, value.assistant),
@@ -2353,7 +2413,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (repo === undefined) return yield* notFound("repository", name);
 
-        const store = codeName(yield* Spaces.space, name);
+        const store = yield* projects.getByName(projectId).codeStore(name);
 
         return { repo, store, stub: pipelines.getByName(store) };
       });
@@ -2613,6 +2673,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "ListShadow",
       "LabelShadow",
       "ListMembers",
+      "GetTeamSpend",
+      "SetTeamLimit",
       "InviteMember",
       "NewInviteLink",
       "SetMemberRole",
@@ -2649,44 +2711,186 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return summary.projectId;
       });
 
+    /** Whether the caller is in a shared project. Asked for every call: people come and go. */
+    const inProject = (projectId: string, who: Auth.Caller) =>
+      projects
+        .getByName(projectId)
+        .sharing()
+        .pipe(Effect.map((sharing) => sharing !== null && mayOpen(sharing, who.userId)));
+
+    /** The space of a project the caller may open: their own, or the organization's. Null for no other. */
+    const openTo = (projectId: string, who: Auth.Caller) =>
+      Effect.gen(function* () {
+        const found = yield* spaceOfProject(projectId);
+
+        if (found === who.space) return found;
+
+        return found === Spaces.TEAM_SPACE && (yield* inProject(projectId, who)) ? found : null;
+      });
+
+    /** Ends when the caller is no longer in the shared project whose thread they watch. */
+    const untilOut = (projectId: string, who: Auth.Caller) =>
+      Effect.all([inProject(projectId, who), people().member(who.userId)]).pipe(
+        Effect.map(([still, person]) => still && person !== null),
+        Effect.delay("30 seconds"),
+        Effect.repeat({ while: (still: boolean) => still }),
+        Effect.asVoid,
+      );
+
+    /** The organization's keys. Everyone may see which there are; only an admin changes them. */
+    const TEAM_KEYS = new Set<string>(["StartAuth", "AuthInput", "DeleteCredential"]);
+
     /**
-     * Every call acts only in the caller's space: a project, thread or
-     * credential id from another space is "not found". "general" means the
-     * caller's own general scope (returned so the handler uses it).
+     * Every call acts in the caller's space, or in the organization's when it names a shared
+     * project the caller is in. Any other project, thread or credential id is "not found".
+     * "general" means the caller's own general scope (returned so the handler uses it).
      */
     const admit = (
       tag: string,
       ids: Guard.CallIds,
-    ): Effect.Effect<string | null, NotFound | Invalid, RuntimeContext> =>
+    ): Effect.Effect<Guard.Admitted, NotFound | Invalid, RuntimeContext> =>
       Effect.gen(function* () {
-        const mine = yield* Spaces.space;
+        const who = yield* currentCaller;
+        const mine = who.space;
+        let space = mine;
+        let watched: string | null = null;
 
         if (ADMIN_ONLY.has(tag)) yield* requireAdmin;
 
         const { projectId, threadId, credentialId } = ids;
 
-        if (projectId !== null && projectId !== GENERAL_SCOPE) {
-          const ok = Spaces.isGeneralScope(projectId)
-            ? projectId === Spaces.generalScope(mine)
-            : (yield* spaceOfProject(projectId)) === mine;
+        if (tag === "ListTeamCredentials") space = Spaces.TEAM_SPACE;
 
-          if (!ok) return yield* notFound("project", projectId);
+        if (ids.team && TEAM_KEYS.has(tag)) {
+          yield* requireAdmin;
+          space = Spaces.TEAM_SPACE;
+        }
+
+        if (projectId !== null && projectId !== GENERAL_SCOPE) {
+          const found = !Spaces.isGeneralScope(projectId)
+            ? yield* openTo(projectId, who)
+            : projectId === Spaces.generalScope(mine)
+              ? mine
+              : null;
+
+          if (found === null) return yield* notFound("project", projectId);
+
+          space = found;
+          watched = projectId;
         }
 
         if (threadId !== null) {
           const owning = yield* projectOfThread(threadId);
 
-          if (owning === null || (yield* spaceOfProject(owning)) !== mine)
+          const found = owning === null ? null : yield* openTo(owning, who);
+
+          if (found === null || (projectId !== null && found !== space))
             return yield* notFound("thread", threadId);
+
+          space = found;
+          watched = owning;
         }
 
         if (credentialId !== null && !OWN_CREDENTIAL_CHECK.has(tag)) {
-          const owned = yield* owner().credentialIds();
+          const owned = yield* owners.getByName(space).credentialIds();
 
           if (!owned.includes(credentialId)) return yield* notFound("credential", credentialId);
         }
 
-        return projectId === GENERAL_SCOPE ? Spaces.generalScope(mine) : null;
+        return {
+          projectId: projectId === GENERAL_SCOPE ? Spaces.generalScope(mine) : null,
+          space,
+          until:
+            space === Spaces.TEAM_SPACE && watched !== null && STREAMS.has(tag)
+              ? untilOut(watched, who)
+              : null,
+        };
+      });
+
+    /** The author of what the caller starts in a shared project; none elsewhere. */
+    const teamAuthor = Effect.gen(function* () {
+      if ((yield* Spaces.space) !== Spaces.TEAM_SPACE) return undefined;
+
+      const { userId, name } = yield* currentCaller;
+
+      return { userId, name };
+    });
+
+    /** Closing a shared project to people, or deleting it, is for the sharer and admins. */
+    const mayManage = (sharing: ProjectSharing | null) =>
+      Effect.gen(function* () {
+        const who = yield* currentCaller;
+
+        if (sharing === null || sharing.sharedBy === who.userId || who.role === "admin") return;
+
+        return yield* new Invalid({
+          message: "Only the person who shared this project or an admin can do that.",
+        });
+      });
+
+    /** The ids of these people, once each, without any that are not on this Farstep. */
+    const knownPeople = (ids: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const known = new Set((yield* people().members()).map((person) => person.id));
+
+        return [...new Set(ids)].filter((id) => known.has(id));
+      });
+
+    /** A shared project runs only on the organization's keys and environments, never on a person's. */
+    const onlyTeamThings = (
+      models: ReadonlyArray<ModelChoice | null | undefined>,
+      environmentId: string | null | undefined,
+    ) =>
+      Effect.gen(function* () {
+        if ((yield* Spaces.space) !== Spaces.TEAM_SPACE) return;
+
+        const chosen = models.filter((model) => model !== null && model !== undefined);
+
+        if (chosen.length > 0) {
+          const keys = yield* owner().credentialIds();
+
+          if (!chosen.every((model) => keys.includes(model.credentialId)))
+            return yield* new Invalid({
+              message: "A shared project runs only on the organization's keys.",
+            });
+        }
+
+        if (environmentId === null || environmentId === undefined) return;
+
+        if ((yield* owner().environment(EnvironmentId.make(environmentId))) === null)
+          return yield* notFound("environment", environmentId);
+      });
+
+    /**
+     * Whether a message in a shared project is for Farstep. In a thread it always is. In the
+     * project's chat a small model decides when people may be talking to each other; with no
+     * answer from it, Farstep replies.
+     */
+    const isForFarstep = (
+      summary: ThreadSummary,
+      sharing: ProjectSharing,
+      text: string,
+      author: Author,
+    ) =>
+      Effect.gen(function* () {
+        if (summary.kind !== "orchestrator") return true;
+
+        const { lines, others } = yield* threads.getByName(summary.id).recent(author.userId);
+        const answer = Team.answerTo(sharing.replies, text, others);
+
+        if (answer !== "ask") return answer === "yes";
+
+        const judged = yield* askSmall(
+          summary.model?.credentialId ?? null,
+          {
+            system: Team.JUDGE_SYSTEM,
+            user: Team.judgePrompt(lines, Team.withAuthor(text, author)),
+            maxTokens: 64,
+          },
+          Team.judged,
+        ).pipe(Effect.timeoutOrElse({ duration: "4 seconds", orElse: () => Effect.succeed(null) }));
+
+        return judged ?? true;
       });
 
     /** The person a request came from, as Me. */
@@ -2749,15 +2953,33 @@ export default class Api extends Cloudflare.Worker<Api>()(
         {
           ListProjects: () =>
             Effect.gen(function* () {
-              const list = yield* owner().projects();
+              const who = yield* currentCaller;
 
-              const all = yield* Effect.forEach(list, (item) => projects.getByName(item.id).get(), {
-                concurrency: 8,
-              });
+              const [list, team] = yield* Effect.all(
+                [owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()],
+                { concurrency: 2 },
+              );
+
+              const [mine, theirs] = yield* Effect.all(
+                [list, team].map((items) =>
+                  Effect.forEach(items, (item) => projects.getByName(item.id).get(), {
+                    concurrency: 8,
+                  }),
+                ),
+                { concurrency: 2 },
+              );
+
+              // One that was shared a moment ago can still be on its sharer's list.
+              const all = (mine ?? []).filter((project) => project.sharing === undefined);
 
               yield* exec.waitUntil(sweepChatTitles(all));
 
-              return all;
+              return [
+                ...all,
+                ...(theirs ?? []).filter(
+                  ({ sharing }) => sharing !== undefined && mayOpen(sharing, who.userId),
+                ),
+              ].toSorted((a, b) => b.createdAt - a.createdAt);
             }),
 
           CreateProject: (payload) =>
@@ -2790,10 +3012,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const stub = yield* projectOf(payload.projectId);
 
+              yield* mayManage(yield* stub.sharing());
+
               // Off the list first: a failure later leaves nothing the owner can open half-deleted.
               yield* owner().removeProject(payload.projectId);
 
-              const space = yield* Spaces.space;
               const { repositories } = yield* stub.get();
 
               yield* stub.dropReviews(null);
@@ -2804,7 +3027,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   Effect.gen(function* () {
                     yield* threads.getByName(thread.id).erase();
                     yield* owner().removeShare(thread.id);
-                    yield* dropCopies(space, repositories, thread.id);
+                    yield* dropCopies(payload.projectId, repositories, thread.id);
                   }).pipe(
                     Effect.catchCause((cause) => Effect.logWarning("thread not erased", cause)),
                   ),
@@ -2849,12 +3072,121 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.hue !== undefined) patch.hue = payload.hue;
 
+              yield* onlyTeamThings(
+                [payload.model, payload.orchestratorModel],
+                payload.environmentId,
+              );
+
               const project = yield* stub.update(patch);
 
               if (payload.name !== undefined)
                 yield* owner().renameProject(project.id, project.name);
 
               return project;
+            }).pipe(asApiError),
+
+          ShareProject: (payload) =>
+            Effect.gen(function* () {
+              const who = yield* currentCaller;
+              const stub = yield* projectOf(payload.projectId);
+              const team = owners.getByName(Spaces.TEAM_SPACE);
+
+              if ((yield* Spaces.space) === Spaces.TEAM_SPACE)
+                return yield* new Invalid({ message: "This project is shared already." });
+
+              const infos = yield* Effect.forEach(yield* team.credentialIds(), (id) =>
+                credentials.getByName(id).info(),
+              );
+
+              const keys = infos.filter((info) => info !== null);
+              const project = yield* stub.get();
+              const model = Team.teamModel(project.model, keys);
+              const orchestratorModel = Team.teamModel(modelOf(project, "orchestrator"), keys);
+
+              if (model === null || orchestratorModel === null)
+                return yield* new Invalid({
+                  message:
+                    "A shared project runs on the organization's keys, and there is none yet. An admin adds one in Settings > Organization.",
+                });
+
+              // The environment comes along without what is the sharer's: variables and secrets.
+              const environment =
+                project.environmentId === null
+                  ? null
+                  : yield* owner().environment(project.environmentId);
+
+              const environmentId = environment === null ? null : EnvironmentId.make(newId("env"));
+
+              if (environment !== null && environmentId !== null)
+                yield* team.saveEnvironment(
+                  { ...environment, id: environmentId, envVars: "", secrets: [] },
+                  {},
+                );
+
+              // On the organization's list first: until the project is shared, the list hides it.
+              yield* team.addProject({
+                id: project.id,
+                name: project.name,
+                createdAt: project.createdAt,
+              });
+
+              const moved = yield* stub.share({
+                sharing: {
+                  access: payload.access,
+                  members: yield* knownPeople([who.userId, ...payload.members]),
+                  sharedBy: who.userId,
+                  replies: "auto",
+                },
+                sharerSpace: who.space,
+                model,
+                orchestratorModel,
+                environmentId,
+                keepConnections: payload.keepConnections,
+              });
+
+              if (!moved) {
+                yield* team.removeProject(project.id);
+
+                return yield* new Invalid({
+                  message: "An agent works in this project now. Share it when the work has ended.",
+                });
+              }
+
+              yield* owner().removeProject(project.id);
+              keepSpace(project.id, Spaces.TEAM_SPACE);
+
+              return yield* stub.get();
+            }).pipe(asApiError),
+
+          SetProjectSharing: (payload) =>
+            Effect.gen(function* () {
+              const who = yield* currentCaller;
+              const stub = yield* projectOf(payload.projectId);
+              const before = yield* stub.sharing();
+
+              if (before === null)
+                return yield* new Invalid({ message: "This project is not shared." });
+
+              const members =
+                payload.members === undefined
+                  ? before.members
+                  : yield* knownPeople([before.sharedBy, ...payload.members]);
+
+              const gone = before.members.filter((id) => !members.includes(id));
+              const access = payload.access ?? before.access;
+
+              // Anyone in it adds people, and anyone may leave. The rest is for the sharer and admins.
+              if (access !== before.access || gone.some((id) => id !== who.userId))
+                yield* mayManage(before);
+
+              yield* stub.setSharing({
+                ...before,
+                access,
+                members,
+                replies: payload.replies ?? before.replies,
+              });
+
+              return yield* stub.get();
             }).pipe(asApiError),
 
           ListThreads: (payload) =>
@@ -2865,7 +3197,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           SendMessage: (payload) =>
             Effect.gen(function* () {
-              const { summary } = yield* threadOf(payload.threadId);
+              const { stub, summary } = yield* threadOf(payload.threadId);
               const sent = payload.attachments ?? [];
 
               if (payload.text.trim() === "" && sent.length === 0)
@@ -2900,7 +3232,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 }),
               );
 
-              yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
+              const sharing = yield* project.sharing();
+
+              if (sharing === null)
+                yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
+              else {
+                // These ids are for messages that Farstep makes, which carry no name.
+                if (MACHINE_REQUEST.test(payload.requestId))
+                  return yield* new Invalid({ message: "This request id is reserved." });
+
+                const who = yield* currentCaller;
+                const author = { userId: who.userId, name: who.name };
+
+                if (yield* isForFarstep(summary, sharing, payload.text, author))
+                  yield* project.send(
+                    payload.threadId,
+                    payload.text,
+                    payload.requestId,
+                    attachments,
+                    { author, space: who.space },
+                  );
+                else yield* stub.hear(payload.text, payload.requestId, attachments, author);
+              }
 
               // The reply does not wait for the title.
               if (summary.kind === "orchestrator")
@@ -2927,7 +3280,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           StopThread: (payload) =>
-            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.stop())),
+            Effect.gen(function* () {
+              const { stub } = yield* threadOf(payload.threadId);
+              const inTeam = (yield* Spaces.space) === Spaces.TEAM_SPACE;
+
+              yield* stub.stop(inTeam ? Team.plainName((yield* currentCaller).name) : null);
+            }),
 
           WarmThread: (payload) =>
             Effect.gen(function* () {
@@ -2987,10 +3345,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* (yield* projectOf(summary.projectId)).dropReviews(summary.id);
 
               // The thread's copies of stored repositories go with it.
-              const space = yield* Spaces.space;
               const project = yield* (yield* projectOf(summary.projectId)).get();
 
-              yield* dropCopies(space, project.repositories, summary.id);
+              yield* dropCopies(summary.projectId, project.repositories, summary.id);
 
               yield* owner().removeShare(summary.id);
               yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
@@ -3021,7 +3378,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "Import needs a public https git URL." });
 
               const project = yield* stub.get();
-              const stored = codeName(yield* Spaces.space, name);
+              const stored = yield* stub.codeStore(name);
 
               const listed = project.repositories.some(
                 (repo) => repositoryHost(repo) === "farstep" && repo.slug === name,
@@ -3059,14 +3416,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetCodeRepoAccess: (payload) =>
             Effect.gen(function* () {
-              const project = yield* (yield* projectOf(payload.projectId)).get();
+              const stub = yield* projectOf(payload.projectId);
+              const project = yield* stub.get();
 
               const listed = project.repositories.some(
                 (repo) => repositoryHost(repo) === "farstep" && repo.slug === payload.name,
               );
 
               const repo = listed
-                ? yield* CodeRepo.find(codeRepos, codeName(yield* Spaces.space, payload.name)).pipe(
+                ? yield* CodeRepo.find(codeRepos, yield* stub.codeStore(payload.name)).pipe(
                     Effect.mapError((error) => new Invalid({ message: error.message })),
                   )
                 : null;
@@ -3370,6 +3728,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (!/^[\w-]{1,60}$/.test(payload.agent.id))
                 return yield* new Invalid({ message: "The agent's id is not valid." });
 
+              yield* onlyTeamThings([payload.agent.model], null);
+
               const saved = yield* stub.saveReviewAgent({
                 ...payload.agent,
                 name: payload.agent.name.trim(),
@@ -3465,6 +3825,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 repositories: project.repositories,
                 kind: "conversation",
                 space: yield* Spaces.space,
+                sharing: project.sharing,
               });
 
               if (project.model !== null) yield* target.update({ model: project.model });
@@ -3500,6 +3861,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           SetThreadModel: (payload) =>
             threadOf(payload.threadId).pipe(
+              Effect.tap(() => onlyTeamThings([payload.model], undefined)),
               Effect.flatMap(({ stub }) => stub.setModel(payload.model)),
               Effect.asVoid,
             ),
@@ -3508,8 +3870,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           SetControls: (payload) =>
             Effect.gen(function* () {
-              if (payload.scope === "general") yield* owner().setControls(payload.patch);
-              else if (payload.projectId === null)
+              if (payload.scope === "general") {
+                if ((yield* Spaces.space) === Spaces.TEAM_SPACE) yield* requireAdmin;
+
+                yield* owner().setControls(payload.patch);
+              } else if (payload.projectId === null)
                 return yield* new Invalid({ message: "Project and chat controls need a project." });
               else if (payload.scope === "project") {
                 const stub = yield* projectOf(payload.projectId);
@@ -3912,7 +4277,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A chat has no threads for issues." });
 
               return yield* issueOrNotFound(
-                yield* stub.startIssue(payload.issueId),
+                yield* stub.startIssue(payload.issueId, yield* teamAuthor),
                 payload.issueId,
               );
             }),
@@ -3959,9 +4324,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return infos.flatMap((info) => (info === null ? [] : [info]));
             }),
 
+          ListTeamCredentials: () =>
+            Effect.gen(function* () {
+              const infos = yield* Effect.forEach(yield* owner().credentialIds(), (id) =>
+                credentials.getByName(id).info(),
+              );
+
+              return infos.flatMap((info) => (info === null ? [] : [info]));
+            }),
+
           StartAuth: (payload) =>
             Stream.unwrap(
               Effect.gen(function* () {
+                if (payload.team === true && !TEAM_PROVIDERS.includes(payload.provider))
+                  return yield* new Invalid({
+                    message:
+                      "An organization key is an API key. A subscription is for one person only.",
+                  });
+
                 const owned = yield* owner().credentialIds();
                 const renew = payload.credentialId;
                 const warm = yield* owner().warmId(payload.provider);
@@ -4026,13 +4406,48 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           DeleteCredential: (payload) => owner().removeCredential(payload.credentialId),
 
-          ListEnvironments: () => owner().environments(),
+          ListEnvironments: () =>
+            Effect.gen(function* () {
+              const who = yield* currentCaller;
+              const team = owners.getByName(Spaces.TEAM_SPACE);
+
+              // A shared project's environment is seen by the people in the project.
+              const shared = yield* Effect.forEach(
+                yield* team.projects(),
+                (item) =>
+                  Effect.gen(function* () {
+                    const { sharing, environmentId } = yield* projects.getByName(item.id).get();
+
+                    return environmentId === null ||
+                      sharing === undefined ||
+                      !mayOpen(sharing, who.userId)
+                      ? null
+                      : yield* team.environment(environmentId);
+                  }),
+                { concurrency: 8 },
+              );
+
+              return [
+                ...(yield* owner().environments()),
+                ...shared.filter((item) => item !== null),
+              ];
+            }),
 
           SaveEnvironment: (payload) =>
             Effect.gen(function* () {
               const problems = parseEnv(payload.envVars).errors;
 
               if (problems.length > 0) return yield* new Invalid({ message: problems.join(" ") });
+
+              // In the organization's space, a project changes only its own environment.
+              if (payload.id !== null && (yield* Spaces.space) === Spaces.TEAM_SPACE) {
+                const used =
+                  payload.projectId === undefined
+                    ? null
+                    : (yield* (yield* projectOf(payload.projectId)).get()).environmentId;
+
+                if (used !== payload.id) return yield* notFound("environment", payload.id);
+              }
 
               const id = payload.id ?? EnvironmentId.make(newId("env"));
               const sealed: Record<string, string> = {};
@@ -4409,6 +4824,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
           SetLinearProject: (payload, { headers }) =>
             Effect.gen(function* () {
               if (payload.projectId !== null) {
+                if ((yield* Spaces.space) === Spaces.TEAM_SPACE)
+                  return yield* new Invalid({
+                    message: "Linear starts work only in a project that is not shared.",
+                  });
+
                 const known = (yield* owner().projects()).some(
                   (item) => item.id === payload.projectId,
                 );
@@ -4480,6 +4900,29 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ).pipe(Effect.asVoid),
 
           ListMembers: () => people().members(),
+
+          ListPeople: () =>
+            Effect.map(people().members(), (list) =>
+              list.map(({ id, name, email }) => ({ id, name, email })),
+            ),
+
+          GetTeamSpend: () => owners.getByName(Spaces.TEAM_SPACE).teamSpend(),
+
+          SetTeamLimit: (payload) =>
+            Effect.gen(function* () {
+              const { limitUsd } = payload;
+
+              if (limitUsd !== null && !(Number.isFinite(limitUsd) && limitUsd > 0))
+                return yield* new Invalid({ message: "Give a limit above zero, or none." });
+
+              const spend = yield* owners.getByName(Spaces.TEAM_SPACE).setTeamLimit(limitUsd);
+
+              yield* pauseTeamKeys(
+                limitUsd !== null && spend.totalUsd >= limitUsd ? Team.nextMonth(Date.now()) : 0,
+              );
+
+              return spend;
+            }),
 
           InviteMember: (payload, { headers }) =>
             Effect.gen(function* () {
@@ -4870,15 +5313,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const asked = decodeURIComponent(files[1] ?? "");
           // "general" is the caller's own general scope.
           const projectId = asked === GENERAL_SCOPE ? Spaces.generalScope(mine) : asked;
-          const list = yield* owner().projects();
+          const own = projectId === Spaces.generalScope(mine);
 
-          if (
-            projectId !== Spaces.generalScope(mine) &&
-            !list.some((item) => item.id === projectId)
-          )
+          const space = own
+            ? mine
+            : !Spaces.isGeneralScope(projectId) && (yield* knownProject(projectId))
+              ? yield* openTo(projectId, yield* currentCaller)
+              : null;
+
+          if (space === null)
             return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
 
-          return withCors(yield* filesHttp(projectId, decodeURIComponent(files[2] ?? ""), true));
+          return withCors(
+            yield* filesHttp(projectId, decodeURIComponent(files[2] ?? ""), true).pipe(
+              Effect.provideService(Spaces.CurrentSpace, space),
+            ),
+          );
         }
 
         return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));

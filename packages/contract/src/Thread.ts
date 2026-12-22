@@ -113,11 +113,17 @@ export const Attachment = Schema.Struct({
 
 export type Attachment = typeof Attachment.Type;
 
+/** Who wrote a message in a shared project. */
+export const Author = Schema.Struct({ userId: Schema.String, name: Schema.String });
+
+export type Author = typeof Author.Type;
+
 /** An owner message that waits for the running turn. It is not in the transcript yet. */
 export const WaitingMessage = Schema.Struct({
   requestId: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(Attachment),
+  author: Schema.optionalKey(Author),
 });
 
 export type WaitingMessage = typeof WaitingMessage.Type;
@@ -291,6 +297,10 @@ export const Entry = Schema.TaggedUnion({
     at: Schema.Number,
     text: Schema.String,
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    /** Who wrote it; missing outside shared projects. */
+    author: Schema.optionalKey(Author),
+    /** People wrote to each other: the agent read it and did not reply. */
+    unanswered: Schema.optionalKey(Schema.Boolean),
   },
   Assistant: { id: Schema.String, at: Schema.Number, text: Schema.String },
   Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },

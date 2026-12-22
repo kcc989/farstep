@@ -27,6 +27,7 @@ import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
+import * as Team from "./lib/Team.ts";
 import * as TerminalLines from "./lib/TerminalLines.ts";
 import { InterceptProps, vendorHosts } from "./lib/Props.ts";
 import { AccessGrant, StoredSecret } from "./lib/Secrets.ts";
@@ -116,6 +117,7 @@ const UsageReading = Schema.Struct({
   balance: Schema.NullOr(
     Schema.Struct({ remainingUsd: Schema.Number, limitUsd: Schema.NullOr(Schema.Number) }),
   ),
+  credits: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   checkedAt: Schema.Number,
 });
 
@@ -857,6 +859,11 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
         }),
       );
 
+      const pausedUntil = state.storage.get<number>("paused-until").pipe(
+        Effect.map((until) => until ?? 0),
+        Effect.orDie,
+      );
+
       const readUsage = (provider: Provider) =>
         Effect.gen(function* () {
           const access = yield* grant.pipe(
@@ -963,7 +970,9 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
             label,
             plan: reading?.plan ?? null,
             windows: reading?.windows ?? [],
-            balance: reading?.balance ?? null,
+            // Readings stored before `credits` existed hold ChatGPT credits as dollars.
+            balance: provider === "codex-subscription" ? null : (reading?.balance ?? null),
+            credits: reading?.credits ?? null,
             checkedAt: reading?.checkedAt ?? null,
             note,
           });
@@ -987,6 +996,7 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
                   plan: read.plan,
                   windows: [...read.windows],
                   balance: read.balance,
+                  credits: read.credits,
                   checkedAt: Date.now(),
                 };
 
@@ -1157,7 +1167,17 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
           ),
 
         /** A short-lived grant for one session. Refreshes OAuth here, under a lock. */
-        access: () => grant,
+        access: () =>
+          pausedUntil.pipe(
+            Effect.flatMap((until) =>
+              until > Date.now()
+                ? Effect.fail(new CredentialError({ reason: Team.LIMIT_REACHED }))
+                : grant,
+            ),
+          ),
+
+        /** Give no access until this time: the organization's spend limit is reached. 0 ends it. */
+        pause: (until: number) => state.storage.put("paused-until", until).pipe(Effect.orDie),
 
         /** Claude Code's rate-limit headers, seen by the egress proxy on a Claude turn. */
         noteLimits: (windows: ReadonlyArray<UsageWindow>) =>

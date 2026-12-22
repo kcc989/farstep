@@ -17,9 +17,11 @@ import {
 import {
   CONTEXT_HOST,
   activityOf,
+  mayOpen,
   MemoryFile,
   modelOf,
   ProjectFile,
+  ProjectSharing,
   ProjectKind,
   Project as ProjectInfo,
   STORAGE_QUOTA_BYTES,
@@ -50,7 +52,13 @@ import * as Runs from "./lib/Runs.ts";
 import { describeCron, ScheduledTask } from "@farstep/contract/Schedule";
 import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
-import { Entry, ThreadSummary, type Attachment, type Notification } from "@farstep/contract/Thread";
+import {
+  Author,
+  Entry,
+  ThreadSummary,
+  type Attachment,
+  type Notification,
+} from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
@@ -86,6 +94,7 @@ import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
+import * as Team from "./lib/Team.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
 /** Runs one MCP event subscription's tick; set once the events host exists. */
@@ -211,6 +220,8 @@ export const ProjectInit = Schema.Struct({
   kind: ProjectKind,
   /** The space (Owner object) the project belongs to; absent: the first space. */
   space: Schema.optional(Schema.String),
+  /** For a copy of a shared project: it is shared the same way. */
+  sharing: Schema.optional(ProjectSharing),
 });
 
 export type ProjectInit = typeof ProjectInit.Type;
@@ -278,12 +289,66 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const saveInfo = (next: ProjectInfo) =>
         kv.put(ProjectInfo, "info", next).pipe(Effect.as(next));
 
+      const inTeam = () => spaceName === Spaces.TEAM_SPACE;
+
+      /* Who takes part in a shared project's threads: for notifications and spend. */
+
+      /** The space of someone who wrote here, by their id. */
+      const spaceOfPerson = (userId: string) =>
+        kv.get(Schema.String, `person:${userId}`).pipe(Effect.map(Option.getOrNull));
+
+      /** The ids of the people who wrote in a thread or asked for its work, the newest last. */
+      const peopleOf = (threadId: string) =>
+        kv
+          .get(Schema.Array(Author), `people:${threadId}`)
+          .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<Author> => [])));
+
+      const notePerson = (threadId: string, author: Author | undefined) =>
+        author === undefined
+          ? Effect.void
+          : Effect.flatMap(peopleOf(threadId), (people) =>
+              kv.put(Schema.Array(Author), `people:${threadId}`, [
+                ...people.filter((person) => person.userId !== author.userId),
+                author,
+              ]),
+            );
+
+      /** Whose work a thread does now: its messages to other threads are for the same person. */
+      const authorOf = (threadId: string) =>
+        Effect.map(peopleOf(threadId), (people) => people.at(-1));
+
+      /**
+       * Notifications go to a person's own space. In a shared project they go to the people of
+       * the thread who may still open it, and to the sharer when nobody has written in it.
+       */
+      const tell = (notification: Notification) =>
+        Effect.gen(function* () {
+          const { sharing } = yield* info;
+
+          if (!inTeam() || sharing === undefined) return yield* owner.notify(notification);
+
+          const people = (yield* peopleOf(notification.threadId)).map((person) => person.userId);
+
+          const spaces = yield* Effect.forEach(
+            (people.length === 0 ? [sharing.sharedBy] : people).filter((id) =>
+              mayOpen(sharing, id),
+            ),
+            spaceOfPerson,
+          );
+
+          yield* Effect.forEach(
+            spaces.filter((name) => name !== null),
+            (name) => owners.getByName(name).notify(notification),
+            { discard: true },
+          );
+        });
+
       const mcp = yield* McpConnections.make({
         kv,
         dataKey,
         info,
         saveInfo,
-        notify: (notification) => owner.notify(notification).pipe(Effect.ignore),
+        notify: (notification) => tell(notification).pipe(Effect.ignore),
       });
 
       const summaries = kv
@@ -360,6 +425,27 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /** The memory guide and the two indexes. Agents read the files through the memory tools. */
       const memoryPrompt = Effect.gen(function* () {
         const project = yield* info;
+
+        // General memory is one person's: a shared project has only its own.
+        if (inTeam()) {
+          const { index, ready } = yield* MemoryRepo.readIndex(memoryRepos, project.id);
+
+          if (!ready)
+            yield* kv.state.waitUntil(
+              MemoryRepo.open(memoryRepos, project.id, memory).pipe(Effect.ignore),
+            );
+
+          const only: ReadonlyArray<Prompt.Section> = [
+            {
+              key: "memory",
+              text: `${Memory.MEMORY_GUIDE}
+This project is shared, so it has no general memory: use only the project scope, also for facts about people.`,
+            },
+            { key: "memory-project", text: Memory.renderIndex("Project memory", index) },
+          ];
+
+          return only;
+        }
 
         // Two repositories, each read over the network: both at once.
         const [general, own] = yield* Effect.all(
@@ -566,9 +652,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         Effect.catchCause(() => Effect.succeed([])),
       );
 
-      const contextFor = (kind: "orchestrator" | "worker") =>
+      const contextNow = (kind: "orchestrator" | "worker") =>
         Effect.gen(function* () {
           const project = yield* info;
+          const team = inTeam() ? [{ key: "team", text: Team.TEAM_GUIDE }] : [];
           const chosen = modelOf(project, kind);
 
           // Every part is its own read (the owner, memory, files, Linear), so they run
@@ -680,6 +767,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             const conversation: TurnContext = {
               sections: [
                 { key: "role", text: `# Your role\n${Routing.CONVERSATION_ROLE}` },
+                ...team,
                 { key: "preferences", text: prefs },
                 ...art.guide,
                 ...mem,
@@ -710,6 +798,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           // What changes from message to message comes last: a provider's cache keeps the rest.
           const sections: ReadonlyArray<Prompt.Section> = [
             { key: "role", text: `# Your role\n${role}` },
+            ...team,
             { key: "preferences", text: prefs },
             {
               key: "project",
@@ -756,6 +845,51 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           return context;
         });
 
+      /**
+       * The threads of a project that was just shared leave what they had of the sharer: the
+       * model picks, the workspace and the prompt. Until all did, no message goes to any.
+       */
+      const settleMove = Effect.gen(function* () {
+        const moving = yield* kv.get(Schema.Boolean, "moving");
+
+        if (Option.isNone(moving)) return;
+
+        yield* Effect.forEach(
+          yield* summaries,
+          (summary) =>
+            Effect.gen(function* () {
+              const kind = summary.kind === "orchestrator" ? "orchestrator" : "worker";
+
+              yield* threads.getByName(summary.id).joinTeam(yield* contextNow(kind));
+            }),
+          { concurrency: 4, discard: true },
+        );
+
+        const reviewers = yield* kv.list(ThreadSummary, "reviewer:");
+
+        yield* Effect.forEach(
+          reviewers,
+          ([, { id }]) =>
+            Effect.gen(function* () {
+              const reviewed = yield* reviews.contextOf(id);
+
+              // Also when its change is gone: no thread keeps a sign-in of the sharer.
+              yield* threads
+                .getByName(id)
+                .joinTeam(
+                  reviewed === null
+                    ? yield* contextNow("worker")
+                    : yield* reviewContextNow(reviewed.agent, reviewed.target),
+                );
+            }),
+          { concurrency: 4, discard: true },
+        );
+        yield* kv.remove("moving");
+      });
+
+      const contextFor = (kind: "orchestrator" | "worker") =>
+        Effect.andThen(settleMove, contextNow(kind));
+
       const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
           if (previous?.state === next.state) return;
@@ -777,7 +911,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             at: Date.now(),
           };
 
-          yield* owner.notify(notification);
+          yield* tell(notification);
         });
 
       /** A worker finished a turn with a new report: the orchestrator reads it. */
@@ -852,6 +986,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         task: string,
         requestId: string,
         attachments: ReadonlyArray<Attachment> = [],
+        author?: Author,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -866,7 +1001,15 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           const summary = yield* worker.init({ id, projectId: project.id, kind: "worker", title });
 
           yield* kv.put(ThreadSummary, `thread:${id}`, summary);
-          yield* worker.send(task, requestId, yield* contextFor("worker"), undefined, attachments);
+          yield* notePerson(id, author);
+          yield* worker.send(
+            task,
+            requestId,
+            yield* contextFor("worker"),
+            undefined,
+            attachments,
+            author,
+          );
 
           return summary;
         });
@@ -874,7 +1017,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /* ---------- review agents ---------- */
 
       /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
-      const reviewContext = (agent: ReviewAgent, target: ReviewAgents.Target) =>
+      const reviewContextNow = (agent: ReviewAgent, target: ReviewAgents.Target) =>
         Effect.gen(function* () {
           const project = yield* info;
           const chosen = agent.model ?? modelOf(project, "worker");
@@ -882,6 +1025,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           const context: TurnContext = {
             sections: [
               { key: "role", text: ReviewAgents.role(agent) },
+              ...(inTeam() ? [{ key: "team", text: Team.TEAM_GUIDE }] : []),
               {
                 key: "project",
                 text: `# Project: ${project.name}${project.instructions === "" ? "" : `\nThe owner's instructions for this project, which the author has too:\n${project.instructions}`}`,
@@ -904,6 +1048,9 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           return context;
         });
+
+      const reviewContext = (agent: ReviewAgent, target: ReviewAgents.Target) =>
+        Effect.andThen(settleMove, reviewContextNow(agent, target));
 
       // The callback is made before the reviews that it runs, so it reads them here.
       const reviewRunner: ReviewRunner = { run: () => Effect.void };
@@ -1089,7 +1236,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             yield* agentMemory.ingest(project.id, job.threadId, messages);
 
-            if (summary.kind === "orchestrator")
+            if (summary.kind === "orchestrator" && !inTeam())
               yield* agentMemory.ingest(Spaces.generalMemory(spaceName), job.threadId, messages);
           }
 
@@ -1209,13 +1356,15 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         });
 
       /** A new worker thread for an issue, saved on the issue. */
-      const startIssueThread = (issue: Issue) =>
+      const startIssueThread = (issue: Issue, author?: Author) =>
         Effect.gen(function* () {
           // The old thread's id is in the request id: a second press starts no second thread.
           const summary = yield* startWorker(
             `#${issue.number} ${issue.title}`.slice(0, 200),
             issueTask(issue),
             `issue:${issue.id}:${issue.threadId ?? "first"}`,
+            [],
+            author,
           );
 
           const saved = yield* saveIssue({
@@ -1253,6 +1402,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               mcp: [],
               createdAt: Date.now(),
               kind: args.kind,
+              sharing: args.sharing,
             };
 
             const summary = yield* threads.getByName(orchestratorId).init({
@@ -1276,6 +1426,102 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
         /** The space this project belongs to. */
         space: () => Effect.sync(() => spaceName),
+
+        /** Who may open this project; null when it is one person's. */
+        sharing: () =>
+          kv.get(ProjectInfo, "info").pipe(
+            Effect.map(
+              Option.match({
+                onNone: () => null,
+                onSome: (project) => (inTeam() ? (project.sharing ?? null) : null),
+              }),
+            ),
+          ),
+
+        /** The stored name of a repository of this project. */
+        codeStore: (name: string) =>
+          kv.get(Schema.String, `store:${name}`).pipe(
+            Effect.flatMap(
+              Option.match({
+                onSome: Effect.succeed,
+                onNone: () =>
+                  inTeam()
+                    ? Effect.map(info, (project) => Spaces.teamCodeName(project.id, name))
+                    : Effect.succeed(Spaces.codeName(spaceName, name)),
+              }),
+            ),
+          ),
+
+        /**
+         * Move this project to the organization's space (see TEAM_SPACE). Refused while an
+         * agent works. The threads follow at once, or before the next message if that fails.
+         */
+        share: (args: {
+          readonly sharing: ProjectSharing;
+          readonly sharerSpace: string;
+          readonly model: ModelChoice;
+          readonly orchestratorModel: ModelChoice;
+          readonly environmentId: ProjectInfo["environmentId"];
+          readonly keepConnections: boolean;
+        }) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            if (!inTeam()) {
+              const busy = (yield* summaries).some(
+                (summary) =>
+                  summary.state === "Working" ||
+                  summary.state === "Landing" ||
+                  (summary.waiting ?? []).length > 0,
+              );
+
+              if (busy || (yield* reviews.list(null)).some((review) => review.state === "running"))
+                return false;
+
+              // A model picked for a reviewer is on a key of the sharer.
+              yield* Effect.forEach(
+                (yield* reviews.agents).filter((agent) => agent.model !== null),
+                (agent) => reviews.saveAgent({ ...agent, model: null }),
+                { discard: true },
+              );
+
+              // Repositories made before keep the names they are stored under.
+              yield* Effect.forEach(
+                project.repositories.filter((repo) => repositoryHost(repo) === "farstep"),
+                (repo) =>
+                  kv.put(
+                    Schema.String,
+                    `store:${repo.slug}`,
+                    Spaces.codeName(spaceName, repo.slug),
+                  ),
+                { discard: true },
+              );
+
+              if (!args.keepConnections)
+                yield* Effect.forEach(project.mcp, (connection) => mcp.remove(connection.id), {
+                  discard: true,
+                });
+
+              yield* kv.put(Schema.String, `person:${args.sharing.sharedBy}`, args.sharerSpace);
+              yield* kv.put(Schema.Boolean, "moving", true);
+              yield* saveInfo({
+                ...(yield* info),
+                sharing: args.sharing,
+                model: args.model,
+                orchestratorModel: args.orchestratorModel,
+                environmentId: args.environmentId,
+              });
+              spaceName = Spaces.TEAM_SPACE;
+              yield* kv.state.storage.put("space", spaceName).pipe(Effect.orDie);
+            }
+
+            yield* settleMove;
+
+            return true;
+          }),
+
+        setSharing: (sharing: ProjectSharing) =>
+          Effect.flatMap(info, (project) => saveInfo({ ...project, sharing })),
 
         /** A chat's title is settled: a model wrote it, or the owner renamed the chat. */
         titleDone: () =>
@@ -1403,9 +1649,17 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           text: string,
           requestId: string,
           attachments: ReadonlyArray<Attachment> = [],
+          /** In a shared project: who writes, and the space their notifications go to. */
+          sender?: { readonly author: Author; readonly space: string },
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
+
+            if (sender !== undefined) {
+              yield* kv.put(Schema.String, `person:${sender.author.userId}`, sender.space);
+              yield* notePerson(threadId, sender.author);
+            }
+
             const reviewed = yield* reviews.contextOf(threadId);
 
             // A question to a reviewer: it stays read-only, on the commit that it reviewed.
@@ -1418,13 +1672,21 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                   yield* reviewContext(reviewed.agent, reviewed.target),
                   undefined,
                   attachments,
+                  sender?.author,
                 );
 
             const kind = threadId === project.orchestratorId ? "orchestrator" : "worker";
 
             yield* threads
               .getByName(threadId)
-              .send(text, requestId, yield* contextFor(kind), undefined, attachments);
+              .send(
+                text,
+                requestId,
+                yield* contextFor(kind),
+                undefined,
+                attachments,
+                sender?.author,
+              );
           }),
 
         /**
@@ -1437,6 +1699,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           message: string,
           decisions: ReadonlyArray<Routing.RouteDecision>,
           attachments: ReadonlyArray<Attachment> = [],
+          author?: Author,
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -1503,6 +1766,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                       decision.task ?? message,
                       requestId,
                       attachments,
+                      author,
                     );
 
                     yield* routed(requestId, summary.id, summary.title, "started");
@@ -1511,6 +1775,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                     return;
                   }
 
+                  yield* notePerson(target.id, author);
                   yield* threads
                     .getByName(target.id)
                     .send(
@@ -1519,6 +1784,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                       yield* contextFor("worker"),
                       undefined,
                       attachments,
+                      author,
                     );
 
                   yield* routed(requestId, target.id, target.title, "followed-up");
@@ -1622,6 +1888,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                 title: sender.title,
                 text: body,
               }),
+              [],
+              yield* authorOf(sender.id),
             );
 
             return null;
@@ -1653,6 +1921,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               title,
               `Task from the thread "${sender.title}" (id ${sender.id}):\n\n${task}`,
               requestId,
+              [],
+              yield* authorOf(sender.id),
             );
 
             yield* threads.getByName(sender.id).note(
@@ -1920,7 +2190,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
          * A worker thread for the issue. The thread it has already is kept while that
          * thread is not resolved. Null when the id names no issue.
          */
-        startIssue: (id: IssueId) =>
+        startIssue: (id: IssueId, author?: Author) =>
           Effect.gen(function* () {
             const issue = yield* issueOf(id);
 
@@ -1930,7 +2200,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             if (current !== undefined && current.state !== "Resolved") return issue;
 
-            return (yield* startIssueThread(issue)).issue;
+            return (yield* startIssueThread(issue, author)).issue;
           }),
 
         /** Memory stored here before it moved to git: the seed of the project's repository. */

@@ -1,5 +1,5 @@
 import { type Card, cardOf } from "@farstep/contract/Card";
-import { Entry, type Attachment, type WorkerReport } from "@farstep/contract/Thread";
+import { type Author, Entry, type Attachment, type WorkerReport } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 
 /** A thread row under a message: one the project started, or one it wrote to. */
@@ -17,6 +17,10 @@ export type ChatItem =
       readonly at: number;
       readonly text: string;
       readonly attachments: ReadonlyArray<Attachment>;
+      /** Who wrote it, in a shared project. */
+      readonly author: Author | null;
+      /** The agent read it and did not reply. */
+      readonly unanswered: boolean;
     }
   | {
       readonly kind: "agent";
@@ -106,6 +110,8 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           at: item.at,
           text: item.text,
           attachments: item.attachments ?? [],
+          author: item.author ?? null,
+          unanswered: item.unanswered === true,
         }),
       Assistant: (item) => {
         const last = items.at(-1);

@@ -24,6 +24,7 @@ import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { codeForkRemote, codeRemote, Repository, repositoryHost } from "@farstep/contract/Project";
 import {
   Attachment,
+  Author,
   type ChangeRequest,
   Entry,
   NO_SPEND,
@@ -112,6 +113,7 @@ import * as Prompt from "./lib/Prompt.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Draft from "./lib/Draft.ts";
 import * as Runs from "./lib/Runs.ts";
+import * as Team from "./lib/Team.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
 import { isFetchTool, isKnownWebHost, isSearchTool, linkedHosts } from "@farstep/contract/Web";
@@ -141,7 +143,7 @@ interface LandHooks {
 }
 
 /** Request ids that Farstep makes: such a message is not the owner's own. */
-const MACHINE_REQUEST =
+export const MACHINE_REQUEST =
   /^(?:relay|route|sched|agent|issue|github-issue|evt|linear|autofix|review|appr|mcp|wake|ci|ask)[:-]/;
 
 /** The commit whose merge the owner approved, for the end of this turn. */
@@ -200,6 +202,8 @@ const Queued = Schema.Struct({
   requestId: Schema.String,
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  /** In a shared project: who wrote it, or whose work it carries on. */
+  author: Schema.optionalKey(Author),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
 });
@@ -210,6 +214,7 @@ const Turn = Schema.Struct({
   requestId: Schema.String,
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
+  author: Schema.optionalKey(Author),
   /** Deliveries of this turn so far; above zero means resume. */
   attempt: Schema.Number,
   /** Retryable adapter failures in a row. */
@@ -255,6 +260,8 @@ const Meta = Schema.Struct({
   rewoundFrom: Schema.optionalKey(Schema.Number),
   /** This chat's layer of agent controls. */
   controls: Schema.optionalKey(Controls),
+  /** What people wrote to each other since the last turn, for the next one. */
+  heard: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -330,7 +337,11 @@ const CARRY_LIMIT = 60_000;
 const conversationLines = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry): ReadonlyArray<string> =>
     Entry.match(entry, {
-      User: (value) => [`Owner: ${value.text}`],
+      User: (value) => [
+        value.author === undefined
+          ? `Owner: ${value.text}`
+          : Team.withAuthor(value.text, value.author),
+      ],
       Assistant: (value) => [`You: ${value.text}`],
       Thinking: () => [],
       ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
@@ -423,7 +434,14 @@ const COMPACTED_SHARE = 0.6;
 const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): ThreadSummary => {
   const waiting = queue.flatMap((item) =>
     item.waiting === true
-      ? [{ requestId: item.requestId, text: item.text, attachments: item.attachments ?? [] }]
+      ? [
+          {
+            requestId: item.requestId,
+            text: item.text,
+            attachments: item.attachments ?? [],
+            ...Runs.authored(item.author),
+          },
+        ]
       : [],
   );
 
@@ -437,6 +455,13 @@ const askedIn = (turn: Turn) => ({
   text: [turn, ...(turn.joined ?? [])].map((item) => item.text).join("\n\n"),
   attachments: [turn, ...(turn.joined ?? [])].flatMap((item) => item.attachments ?? []),
 });
+
+/** A message as the agent reads it. Only a person's own words carry their name. */
+const spoken = (item: Pick<Queued, "requestId" | "text" | "author">) =>
+  MACHINE_REQUEST.test(item.requestId) ? item.text : Team.withAuthor(item.text, item.author);
+
+/** The messages between people that a thread keeps for its next turn. */
+const HEARD_LIMIT = 100;
 
 const slug = (text: string) =>
   text
@@ -1650,6 +1675,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             "run",
             Runs.start({
               requestId: turn.requestId,
+              author: turn.author,
               text: turn.text,
               model: choice?.model ?? "unknown",
               credentialId: choice?.credentialId ?? null,
@@ -1714,10 +1740,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             },
           });
 
+          const draft = yield* kv.get(Runs.Draft, "run");
+
           yield* upcall(
             current.summary.projectId,
             UpcallBody.cases.Usage.make({
               threadId: current.summary.id,
+              ...Runs.authored(Option.getOrUndefined(draft)?.author),
               model: choiceOf(current)?.model ?? "unknown",
               inputTokens: value.inputTokens,
               outputTokens: value.outputTokens,
@@ -2033,6 +2062,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             at: 0,
             text: item.text,
             attachments: [...(item.attachments ?? [])],
+            ...Runs.authored(item.author),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
@@ -2050,7 +2080,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (next.text.startsWith("/")) return;
 
           const taken = yield* session.join({
-            text: next.text,
+            text: spoken(next),
             requestId: next.requestId,
             attachments: next.attachments ?? [],
           });
@@ -2171,6 +2201,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 message: asked.text,
                 decisions: routes.length > 0 ? routes : [Routing.ANSWER],
                 attachments: asked.attachments,
+                ...Runs.authored(turn.author),
               }),
             );
           }
@@ -2208,7 +2239,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const input = {
             // A command goes alone: the CLI only reads it at the start of the prompt.
-            text: compacting ? turn.text : `${update}${turn.prefix ?? ""}${turn.text}`,
+            text: compacting ? turn.text : `${update}${turn.prefix ?? ""}${spoken(turn)}`,
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
           };
@@ -2242,7 +2273,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             for (const item of turn.joined ?? [])
               yield* (
-                session.join?.({ ...item, attachments: item.attachments ?? [] }) ?? Effect.void
+                session.join?.({
+                  ...item,
+                  text: spoken(item),
+                  attachments: item.attachments ?? [],
+                }) ?? Effect.void
               );
           }
 
@@ -2372,6 +2407,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             requestId: next.requestId,
             text: next.text,
             attachments: next.attachments ?? [],
+            ...Runs.authored(next.author),
             attempt: 0,
             failures: 0,
           };
@@ -2437,8 +2473,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               return true;
 
             const { carry: _taken, ...withoutCarry } = now;
+            // A command must open the message, so its turn leaves this for the next one.
+            const hears = !next.text.startsWith("/");
 
-            yield* saveMeta({ ...withoutCarry, turn, queue: now.queue.slice(1) });
+            if (hears && (now.heard ?? []).length > 0)
+              turn = { ...turn, prefix: `${turn.prefix ?? ""}${Team.heardBlock(now.heard ?? [])}` };
+
+            yield* saveMeta({
+              ...withoutCarry,
+              turn,
+              queue: now.queue.slice(1),
+              heard: hears ? [] : (now.heard ?? []),
+            });
 
             if (next.waiting === true) yield* showWaited(next);
           }
@@ -2473,6 +2519,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const choice = choiceOf(failed);
 
               live = null;
+
+              // The key is good: the organization's money for the month is spent.
+              if (error.reason === Team.LIMIT_REACHED) {
+                if (yield* stands(turn)) yield* setState("WaitingOnYou", error.reason);
+
+                return false;
+              }
 
               if (choice !== null)
                 yield* credentials
@@ -2568,7 +2621,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const kick = drive.schedule("turn", { after: 0, payload: null }).pipe(Effect.orDie);
 
       /** End the running turn for the owner: Stop, or a waiting message sent now. */
-      const endTurn = (queueOf: (current: Meta) => ReadonlyArray<Queued>, said: boolean) =>
+      const endTurn = (
+        queueOf: (current: Meta) => ReadonlyArray<Queued>,
+        said: boolean,
+        by: string | null = null,
+      ) =>
         Effect.gen(function* () {
           const running = live?.session;
 
@@ -2576,7 +2633,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* dropTurn(queueOf);
           yield* keepWriting;
 
-          if (said) yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Stopped." }));
+          if (said)
+            yield* append(
+              Entry.cases.Notice.make({
+                id: "",
+                at: 0,
+                text: by === null ? "Stopped." : `Stopped by ${by}.`,
+              }),
+            );
 
           const settle = Effect.gen(function* () {
             yield* closeRun(true);
@@ -3365,6 +3429,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           context: TurnContext,
           shown?: EntryDraft,
           attachments: ReadonlyArray<Attachment> = [],
+          author?: Author,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -3390,6 +3455,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     at: 0,
                     text,
                     attachments: [...attachments],
+                    ...Runs.authored(author),
                   }),
               );
             }
@@ -3402,7 +3468,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               context,
               queue: [
                 ...current.queue,
-                { requestId, text, attachments: [...attachments], waiting },
+                {
+                  requestId,
+                  text,
+                  attachments: [...attachments],
+                  waiting,
+                  ...Runs.authored(author),
+                },
               ],
             });
             yield* setSummary({ model });
@@ -3411,6 +3483,91 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* kick;
             yield* Effect.logInfo(`thread ${current.summary.id}: turn scheduled for ${requestId}`);
+          }),
+
+        /**
+         * A message that people wrote to each other in a shared project's chat. The agent gets
+         * it with its next turn, and does not answer it. Idempotent on requestId.
+         */
+        hear: (
+          text: string,
+          requestId: string,
+          attachments: ReadonlyArray<Attachment>,
+          author: Author,
+        ) =>
+          Effect.gen(function* () {
+            const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
+
+            if (seen === true) return;
+
+            yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
+            yield* append(
+              Entry.cases.User.make({
+                id: "",
+                at: 0,
+                text,
+                attachments: [...attachments],
+                author,
+                unanswered: true,
+              }),
+            );
+
+            const current = yield* meta;
+            const files = attachments.map((file) => file.name).join(", ");
+            const line = `${Team.withAuthor(text, author)}${files === "" ? "" : ` (with files: ${files})`}`;
+
+            yield* saveMeta({
+              ...current,
+              heard: [...(current.heard ?? []), line].slice(-HEARD_LIMIT),
+            });
+            yield* setSummary({});
+          }),
+
+        /** The last messages, and whether anyone but this person wrote in the chat. */
+        recent: (userId: string) =>
+          Effect.gen(function* () {
+            const said = (yield* entriesAfter(Math.max(0, (yield* meta).seq - 60), 60)).filter(
+              (entry) => Entry.guards.User(entry) || Entry.guards.Assistant(entry),
+            );
+
+            return {
+              lines: conversationLines(said).slice(-8),
+              others: said.some(
+                (entry) =>
+                  Entry.guards.User(entry) &&
+                  entry.author !== undefined &&
+                  entry.author.userId !== userId,
+              ),
+            };
+          }),
+
+        /**
+         * The project moved to the organization. What the thread had of its sharer goes: the
+         * model pick, the workspace with its files and sign-ins, and the prompt. The
+         * conversation stays, and goes ahead of the next message to a new session.
+         */
+        joinTeam: (context: TurnContext) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            live = null;
+
+            const said = yield* entriesUpTo(current.seq);
+
+            yield* saveMeta({
+              ...current,
+              override: null,
+              turn: null,
+              context: current.context === null ? null : context,
+              sessionId: null,
+              sessionKey: null,
+              generation: (current.generation ?? 0) + 1,
+              carry: carryOf(said, "switched"),
+              grants: { always: [], once: [] },
+            });
+            yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
+            yield* setSummary({ model: context.model });
+            yield* dropBox;
           }),
 
         /** The owner answered an MCP server's request for input. */
@@ -3729,7 +3886,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** End the running turn. What waits in the queue goes on after it. */
-        stop: () => endTurn((current) => current.queue, true),
+        stop: (by: string | null) => endTurn((current) => current.queue, true, by),
 
         /**
          * Start the workspace ahead of a message. A thread that never ran a turn has no

@@ -68,6 +68,7 @@ export default defineConfig({
             "use/artifacts",
             "use/schedules",
             "use/browser",
+            "use/sharing",
             "use/shortcuts",
           ],
         },
@@ -89,6 +90,7 @@ export default defineConfig({
           label: "Run a deployment",
           items: [
             "deploy/people",
+            "deploy/organization",
             "deploy/domain",
             "deploy/access",
             "deploy/update",

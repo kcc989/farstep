@@ -200,6 +200,22 @@ pub const PERSON_W24: Icon = Icon::svg(
     "person_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\"/><path d=\"M4 21a8 8 0 0 1 16 0\"/></svg>",
 );
+pub const PEOPLE: Icon = Icon::svg(
+    "people",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5.4 8a3.6 3.6 0 1 0 7.2 0a3.6 3.6 0 1 0 -7.2 0\"/><path d=\"M2.500 20a6.500 6.500 0 0 1 13 0\"/><path d=\"M15.500 4.700a3.600 3.600 0 0 1 0 6.600\"/><path d=\"M18 14.300a6.500 6.500 0 0 1 3.500 5.700\"/></svg>",
+);
+pub const PEOPLE_W2: Icon = Icon::svg(
+    "people_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5.4 8a3.6 3.6 0 1 0 7.2 0a3.6 3.6 0 1 0 -7.2 0\"/><path d=\"M2.500 20a6.500 6.500 0 0 1 13 0\"/><path d=\"M15.500 4.700a3.600 3.600 0 0 1 0 6.600\"/><path d=\"M18 14.300a6.500 6.500 0 0 1 3.500 5.700\"/></svg>",
+);
+pub const PEOPLE_W22: Icon = Icon::svg(
+    "people_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5.4 8a3.6 3.6 0 1 0 7.2 0a3.6 3.6 0 1 0 -7.2 0\"/><path d=\"M2.500 20a6.500 6.500 0 0 1 13 0\"/><path d=\"M15.500 4.700a3.600 3.600 0 0 1 0 6.600\"/><path d=\"M18 14.300a6.500 6.500 0 0 1 3.500 5.700\"/></svg>",
+);
+pub const PEOPLE_W24: Icon = Icon::svg(
+    "people_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5.4 8a3.6 3.6 0 1 0 7.2 0a3.6 3.6 0 1 0 -7.2 0\"/><path d=\"M2.500 20a6.500 6.500 0 0 1 13 0\"/><path d=\"M15.500 4.700a3.600 3.600 0 0 1 0 6.600\"/><path d=\"M18 14.300a6.500 6.500 0 0 1 3.500 5.700\"/></svg>",
+);
 pub const DEVICE: Icon = Icon::svg(
     "device",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z\"/><path d=\"M8 20h8M12 16v4\"/></svg>",

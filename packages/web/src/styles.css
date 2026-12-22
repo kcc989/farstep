@@ -7106,8 +7106,9 @@ button.attach-chip:hover {
 
 .plan-window-text {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0 8px;
   color: var(--ink-2);
   font-size: 13px;
 }
@@ -10434,6 +10435,84 @@ a.game:hover .game-logo-image img {
   .run-detail:has(.pipe-steps) {
     padding-left: 14px;
   }
+}
+
+/* ---------- Shared projects and the organization ---------- */
+
+.shared-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--pill);
+  color: var(--ink-2);
+  font-size: var(--text-meta);
+  gap: 6px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.shared-mark:hover {
+  background: var(--sunken);
+}
+
+.side-shared {
+  display: grid;
+  flex: none;
+  color: var(--side-ink-3);
+  place-items: center;
+}
+
+.msg-author {
+  display: flex;
+  align-items: center;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  gap: 6px;
+}
+
+.msg-user > .msg-author {
+  margin-bottom: 6px;
+}
+
+.msg-author-mark {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+}
+
+.msg-unanswered {
+  color: var(--ink-3);
+  font-size: 12.5px;
+}
+
+.msg-user > .msg-unanswered {
+  margin-top: 6px;
+}
+
+.share-notes {
+  display: flex;
+  flex-direction: column;
+  padding-left: 18px;
+  margin: 0;
+  color: var(--ink-2);
+  gap: 6px;
+}
+
+.org-total {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.org-total-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.org-total-value {
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Review agents ---------- */

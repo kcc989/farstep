@@ -10,6 +10,7 @@ import { ProjectControlsPage } from "./Controls.ts";
 import { EnvironmentPage } from "./Environment.ts";
 import { McpPage } from "./Mcp.ts";
 import { ProjectMemoryPage } from "./Memory.ts";
+import { ProjectPeoplePage } from "./ProjectPeople.ts";
 import { ProjectSettingsPage } from "./ProjectSettings.ts";
 import { ReviewAgentsPage } from "./ReviewAgents.ts";
 import { SchedulesPage } from "./Schedules.ts";
@@ -27,6 +28,7 @@ const Navigation = Router.navigable(AppRoute);
 
 const sections: Record<ProjectSection, { readonly label: string; readonly glyph: IconName }> = {
   general: { label: "General", glyph: "gear" },
+  projectPeople: { label: "People", glyph: "people" },
   projectMemory: { label: "Memory", glyph: "book" },
   environment: { label: "Environment", glyph: "cloud" },
   mcp: { label: "MCP connections", glyph: "link" },
@@ -43,6 +45,8 @@ const show = (section: ProjectSection, projectId: string) => {
   switch (section) {
     case "general":
       return Navigation.ProjectSettings.replace(to);
+    case "projectPeople":
+      return Navigation.ProjectPeople.replace(to);
     case "projectMemory":
       return Navigation.ProjectMemory.replace(to);
     case "environment":
@@ -95,6 +99,7 @@ export const ProjectSettingsWindow = Html.component({
 
       const pages = {
         general: () => ProjectSettingsPage(h, options),
+        projectPeople: () => ProjectPeoplePage(h, options),
         projectMemory: () => ProjectMemoryPage(h, options),
         environment: () => EnvironmentPage(h, options),
         mcp: () => McpPage(h, options),
