@@ -3,7 +3,6 @@ import {
   ArtifactId,
   ArtifactSummary,
   ArtifactVersion,
-  type ArtifactView,
 } from "@farstep/contract/Artifact";
 import type { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import * as Effect from "effect/Effect";
@@ -38,7 +37,7 @@ export const make = (kv: Store) => {
       .list(ArtifactVersion, versionPrefix(id))
       .pipe(Effect.map((rows) => rows.map(([, version]) => version)));
 
-  /** One version (the latest for null), with the version numbers kept. */
+  /** One version (the latest for null), with the version numbers kept. The project adds the tools. */
   const view = (id: ArtifactId, version: number | null) =>
     Effect.gen(function* () {
       const head = yield* summary(id);
@@ -52,13 +51,11 @@ export const make = (kv: Store) => {
 
       const kept = yield* kv.list(ArtifactVersion, versionPrefix(id));
 
-      const out: ArtifactView = {
+      return {
         summary: head,
         current: current.value,
         versions: kept.map(([, item]) => item.version),
       };
-
-      return out;
     });
 
   /**
@@ -76,7 +73,8 @@ export const make = (kv: Store) => {
         if (
           Option.isSome(latest) &&
           latest.value.html === block.html &&
-          latest.value.title === block.title
+          latest.value.title === block.title &&
+          JSON.stringify(head.tools) === JSON.stringify(block.tools)
         )
           return { summary: head, created: false, changed: false };
       }
@@ -87,6 +85,7 @@ export const make = (kv: Store) => {
         id: ArtifactId.make(block.id),
         projectId,
         title: block.title,
+        tools: block.tools,
         version,
         threadId,
         createdAt: head?.createdAt ?? now,
