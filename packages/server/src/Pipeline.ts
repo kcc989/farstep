@@ -249,8 +249,11 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
       const next = Effect.gen(function* () {
         const list = yield* all;
 
-        for (const item of list.toReversed()) {
-          if (item.pipeline.state !== "queued") continue;
+        for (const { pipeline } of list.toReversed()) {
+          // A start waits for the Ci Worker: a later one can be cancelled meanwhile.
+          const item = yield* load(pipeline.id);
+
+          if (item?.pipeline.state !== "queued") continue;
 
           const busy =
             item.pipeline.branch === item.defaultBranch &&
