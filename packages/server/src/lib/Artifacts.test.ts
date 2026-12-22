@@ -41,6 +41,15 @@ describe("artifacts", () => {
     expect(sandboxDocument(page)).not.toContain("farstep");
   });
 
+  it("puts the shared stylesheet in a page that asks for it, with no bridge", () => {
+    const styled = sandboxDocument('<link rel="stylesheet" href="farstep.css"><p>Hi</p>', "dark");
+
+    expect(styled).toContain("@layer farstep{");
+    expect(styled).toContain("color-scheme:dark");
+    expect(styled).not.toContain("farstep.css");
+    expect(styled).not.toContain('"farstep", { value');
+  });
+
   it("refuses bad ids and empty pages", () => {
     expect(refusal([], { id: "Bad Id", title: "x", html: "<p>x</p>", tools: [] })).toContain(
       "not an artifact id",

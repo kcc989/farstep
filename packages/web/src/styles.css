@@ -5257,7 +5257,8 @@ input.search-input:focus {
   font-size: var(--text-ui);
 }
 
-.artifact-question {
+.artifact-question.approval {
+  max-width: none;
   flex: none;
   margin: 10px;
 }

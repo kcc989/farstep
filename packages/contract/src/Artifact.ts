@@ -1,3 +1,4 @@
+import { usesArtifactStyle, withArtifactStyle } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ProjectId, ThreadId } from "./Ids.ts";
@@ -257,7 +258,7 @@ export const ARTIFACT_BRIDGE_CSP = [
  * the tighter policy, so a page that can load from any host has no bridge, and
  * the app answers none of its messages.
  */
-export const usesArtifactBridge = (html: string) => /\bfarstep\b/.test(html);
+export const usesArtifactBridge = (html: string) => /\bfarstep\b(?!\.css)/.test(html);
 
 /**
  * The frame flags. Never add allow-same-origin: with allow-scripts it lifts the
@@ -270,10 +271,11 @@ export const ARTIFACT_SANDBOX = "allow-scripts allow-modals allow-downloads allo
  * The page as the frame loads it: the policy first, so no page markup can run
  * before it, then a canvas color that follows the page's own color scheme, so
  * a light-only page stays readable in dark mode, then the bridge. The page's
- * styles win.
+ * styles win. `theme` is the app's own light or dark, when the owner picked one:
+ * a page with the shared stylesheet follows it.
  */
-export const sandboxDocument = (html: string) => {
+export const sandboxDocument = (html: string, theme: "light" | "dark" | null = null) => {
   const bridge = usesArtifactBridge(html);
 
-  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}"><style>html{background-color:Canvas;color:CanvasText}</style>${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}${html.replace(/^\s*<!doctype html>/i, "")}`;
+  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${usesArtifactStyle(html) ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
 };
