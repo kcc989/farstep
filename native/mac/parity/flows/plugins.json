@@ -1,0 +1,8 @@
+[
+  { "t": 0.3, "type": "tap", "key": "project-settings" },
+  { "t": 1.5, "type": "tap", "key": "settings-Plugins" },
+  { "t": 3.0, "type": "tap", "key": "use-figma" },
+  { "t": 4.0, "type": "tap", "key": "tools-sentry" },
+  { "t": 4.5, "type": "tap", "key": "tool-create_project" },
+  { "t": 6.0, "type": "mark", "name": "end" }
+]

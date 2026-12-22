@@ -1,29 +1,36 @@
-//! Settings, Project, MCP connections (`Mcp.ts`, `McpEvents.ts`): the servers whose tools
-//! every thread of the project can call, and the events that start threads.
+//! The person's MCP connections (`Mcp.ts`) on the Plugins page: every sign-in and token is here
+//! once, for all projects. And the events of a server that start threads (`McpEvents.ts`).
 
-use rune::{El, col, el, row};
+use rune::{El, PopupMenu, Tx, col, row};
 
-use super::parts::{button, icon, label, list_box, quiet_button, window_head, window_page};
-use crate::app::{State, ago, run_then_reload};
+use super::flat::{field, input, share};
+use super::general::select_box;
+use super::parts::{button, elevate, icon, label, list_box, quiet_button};
+use super::plugins::{connection_line, failure, part_head};
+use crate::app::{State, ago};
 use crate::generated::contract::{
-    CheckMcpConnection, McpConnection, McpConnectionAuth, McpConnectionStatus, McpEventSubscription,
-    McpEventSubscriptionDelivery, RemoveMcpConnection, RemoveMcpConnectionPayload,
+    McpConnection, McpConnectionAuth, McpConnectionStatus, McpEventSubscription, McpEventSubscriptionDelivery,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::plugins::{ACCESS, Access, Form, check, close_form, open_form, remove, replace, save_form, start_sign_in};
 use crate::theme::{mono, sans};
 
 /// "LI" for linear (`monogram`).
-fn monogram(name: &str) -> String {
+pub fn monogram(name: &str) -> String {
     let letters: String = name.chars().filter(char::is_ascii_alphanumeric).take(2).collect();
     if letters.is_empty() { "MC".into() } else { letters.to_uppercase() }
 }
 
-fn status_text(connection: &McpConnection) -> String {
+pub fn short_url(url: &str) -> &str {
+    url.trim_start_matches("https://").trim_start_matches("http://")
+}
+
+pub fn status_text(connection: &McpConnection) -> String {
     match connection.status {
         McpConnectionStatus::Pending => "Needs sign-in".into(),
         McpConnectionStatus::Expired => "Paused".into(),
-        McpConnectionStatus::Active => match connection.tools.clone().flatten().map_or(0, |tools| tools.len()) {
+        McpConnectionStatus::Active => match connection.tools.as_ref().and_then(Option::as_ref).map_or(0, Vec::len) {
             0 => "Connected".into(),
             1 => "1 tool".into(),
             n => format!("{n} tools"),
@@ -31,35 +38,23 @@ fn status_text(connection: &McpConnection) -> String {
     }
 }
 
-pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
-    let head = window_head(
-        p,
-        "MCP connections",
-        "Tools every thread in this project can use.",
-        Some(button(p, "Add connection", true, 36.0)),
-    );
-    let connections = s.data.project.as_ref().map(|project| project.mcp.as_slice()).unwrap_or(&[]);
-    let body = if connections.is_empty() {
-        col()
-            .w_full()
-            .py(48.0)
-            .gap(6.0)
-            .items_center()
-            .child(label("No connections yet", sans(15.0, 22.5, 600.0), p.ink.c()))
-            .child(
-                label(
-                    "Add an MCP server, such as Linear or Sentry, and every thread in this project can call its tools. \
-                     Servers with OAuth sign in from here.",
-                    sans(13.5, 20.25, 400.0),
-                    p.ink3.c(),
-                )
-                .wrap()
-                .max_w(520.0),
-            )
-    } else {
-        list_box(p, connections.iter().map(|connection| connection_row(s, p, project_id, connection)))
-    };
-    let note = row()
+/// `.empty`: what a connection is, before there is one.
+fn empty(p: &Palette) -> El {
+    let what = "Add an MCP server, such as Sentry or Notion, and agents can use its tools. If it needs a sign-in, \
+                you do it once, here.";
+    col()
+        .w_full()
+        .py(48.0)
+        .gap(6.0)
+        .items_center()
+        .child(label("No connections yet", sans(15.0, 22.5, 600.0), p.ink.c()))
+        .child(label(what, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().max_w(520.0))
+}
+
+fn lock_note(p: &Palette) -> El {
+    let text =
+        "Tokens stay outside the workspace. Threads reach each server through a gateway address with no token in it.";
+    row()
         .w_full()
         .py(12.0)
         .px(16.0)
@@ -68,101 +63,185 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(icon(&icons::LOCK, 15.0, p.ink3.c()).mt(1.0))
-        .child(
-            label(
-                "Tokens stay outside the workspace. Threads reach each server through a gateway address with no token in it.",
-                sans(13.0, 19.5, 400.0),
-                p.ink2.c(),
-            )
-            .wrap()
-            .grow(1.0),
-        );
-    let mut items = vec![head, body, note];
-    let expired: Vec<&McpConnection> =
-        connections.iter().filter(|connection| connection.status == McpConnectionStatus::Expired).collect();
-    if !expired.is_empty() {
-        let title = match expired.as_slice() {
-            [one] => format!("{} is paused", one.name),
-            many => format!("{} connections are paused", many.len()),
-        };
-        items.push(col().w_full().gap(3.0).child(label(title, sans(14.0, 21.0, 600.0), p.ink.c())).child(label(
-            "Threads skip these tools until you sign in or replace the token. They keep working without them.",
-            sans(tokens::TYPE_META, 18.75, 400.0),
-            p.ink3.c(),
-        )));
-    }
-    window_page(items)
+        .child(label(text, sans(13.0, 19.5, 400.0), p.ink2.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
 }
 
-fn connection_row(s: &State, p: &Palette, project_id: &str, connection: &McpConnection) -> El {
-    let needs_you = connection.status != McpConnectionStatus::Active;
-    let oauth = connection.auth == Some(Some(McpConnectionAuth::Oauth));
-    let tint = if needs_you { p.signal.c() } else { p.ink2.c() };
-    let key = RemoveMcpConnectionPayload { project_id: project_id.to_owned(), connection_id: connection.id.clone() };
-
-    let mut actions = row().gap(8.0).items_center();
-    if needs_you {
-        let text = match (oauth, connection.status) {
-            (true, McpConnectionStatus::Pending) => "Sign in",
-            (true, _) => "Sign in again",
-            (false, _) => "Replace token",
-        };
-        actions = actions.child(button(p, text, true, 36.0));
+pub fn view(s: &State, p: &Palette) -> Vec<El> {
+    let page = &s.plugins;
+    let add = page.form.is_none().then(|| button(p, "Add connection", true, 36.0).key("mcp-add").on_press(open_form));
+    let sub = "Yours, with your sign-ins. Each project uses all of them, or only what you choose for it.";
+    let mut parts = part_head(p, "MCP connections", sub, add).to_vec();
+    match &page.form {
+        Some(draft) => parts.push(form(s, p, draft)),
+        None => parts.extend(failure(p, page.notice.as_ref())),
     }
-    let check = key.clone();
-    actions = actions.child(button(p, "Check", false, 36.0).on_press(move |s: &mut State| {
-        let check = check.clone();
-        run_then_reload(s, move |client| client.call::<CheckMcpConnection>(&check).is_ok());
-    }));
-    if !oauth && !needs_you {
-        actions = actions.child(button(p, "Change token", false, 36.0));
+    match &s.data.connections {
+        Some(connections) if !connections.is_empty() => {
+            parts.push(list_box(p, connections.iter().map(|connection| connection_row(s, p, connection))));
+        }
+        Some(_) if page.form.is_some() => {}
+        Some(_) => parts.push(empty(p)),
+        None => {
+            let text = if s.data.loaded { "The connections could not be loaded." } else { "Loading" };
+            parts.push(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
+        }
     }
-    let remove = key;
-    actions = actions.child(quiet_button(p, "Remove").on_press(move |s: &mut State| {
-        let remove = remove.clone();
-        run_then_reload(s, move |client| client.call::<RemoveMcpConnection>(&remove).is_ok());
-    }));
+    parts.push(lock_note(p));
+    parts
+}
 
-    let tile = row()
-        .size(34.0, 34.0)
-        .center()
-        .radius(tokens::RADIUS_CONTROL)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .child(label(monogram(&connection.name), mono(11.0, 14.0, 600.0).tracking(0.44), p.ink.c()));
-    let main = row()
+/// The form that is open. Its fields are on screen only while it is.
+fn edit(s: &mut State) -> &mut Form {
+    s.plugins.form.get_or_insert_default()
+}
+
+fn pick_access(_: &mut State, tx: &mut Tx, now: Access) {
+    let items: Vec<(String, String)> =
+        ACCESS.iter().map(|(_, name, _)| ((*name).to_owned(), (*name).to_owned())).collect();
+    let chosen = ACCESS.iter().find(|(access, ..)| *access == now).map_or("", |(_, name, _)| *name);
+    tx.popup_menu(PopupMenu::picker(items, chosen), "mcp-access", |s: &mut State, picked, _| {
+        if let Some((access, ..)) = ACCESS.iter().find(|(_, name, _)| Some(*name) == picked) {
+            edit(s).access = *access;
+        }
+    });
+}
+
+/// `.mcp-form`.
+fn form(s: &State, p: &Palette, draft: &Form) -> El {
+    let hint = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap();
+    let pair = |left: El, right: El| row().w_full().gap(16.0).child(share(left)).child(share(right));
+    let name = if draft.replacing {
+        // The name says which connection gets the new secret.
+        label(&draft.name.text, mono(13.0, 38.0, 400.0), p.ink.c())
+    } else {
+        input(p, "mcp-name", "Name", &draft.name, true, "linear")
+            .on_edit(|s: &mut State| &mut edit(s).name)
+            .on_submit(|s: &mut State, _| save_form(s))
+    };
+    let url = input(p, "mcp-url", "Server URL", &draft.url, true, "https://mcp.example.com/mcp")
+        .on_edit(|s: &mut State| &mut edit(s).url)
+        .on_submit(|s: &mut State, _| save_form(s));
+    let (now, title, about) = ACCESS[ACCESS.iter().position(|(access, ..)| *access == draft.access).unwrap_or(0)];
+    let access = col()
         .w_full()
-        .gap(14.0)
+        .gap(6.0)
+        .child(field(
+            p,
+            "Access",
+            select_box(p, title).key("mcp-access").on_press(move |s: &mut State, tx: &mut Tx| pick_access(s, tx, now)),
+        ))
+        .child(hint(about))
+        .children((now == Access::Client).then(|| {
+            let address = format!("{}/mcp/callback", crate::config::api_url().trim_end_matches('/'));
+            label(address, mono(12.5, 18.75, 400.0), p.ink2.c()).selectable(true).wrap_anywhere()
+        }));
+    let secret = match now {
+        Access::Auto => None,
+        Access::Token => Some(field(
+            p,
+            "Token",
+            input(p, "mcp-token", "Token", &draft.token, true, "")
+                .secure()
+                .on_edit(|s: &mut State| &mut edit(s).token)
+                .on_submit(|s: &mut State, _| save_form(s)),
+        )),
+        Access::Client | Access::App => {
+            let id = input(p, "mcp-client-id", "Client ID", &draft.client_id, true, "")
+                .on_edit(|s: &mut State| &mut edit(s).client_id)
+                .on_submit(|s: &mut State, _| save_form(s));
+            let none = if now == Access::Client { "Empty if the app has none" } else { "" };
+            let secret = input(p, "mcp-client-secret", "Client secret", &draft.client_secret, true, none)
+                .secure()
+                .on_edit(|s: &mut State| &mut edit(s).client_secret)
+                .on_submit(|s: &mut State, _| save_form(s));
+            Some(pair(field(p, "Client ID", id), field(p, "Client secret", secret)))
+        }
+    };
+    let save = match (s.plugins.busy, draft.replacing) {
+        (true, _) => "Saving",
+        (false, true) => "Save",
+        (false, false) => "Add connection",
+    };
+    let foot = row()
+        .w_full()
+        .gap(8.0)
+        .justify_end()
         .items_center()
-        .child(tile)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .child(label(&connection.name, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-                .child(
-                    label(
-                        connection.url.trim_start_matches("https://").trim_start_matches("http://"),
-                        mono(12.0, 18.0, 400.0),
-                        p.ink3.c(),
-                    )
-                    .truncate(),
-                ),
+        .children(
+            failure(p, s.plugins.notice.as_ref()).map(|why| row().grow(1.0).flex_basis(0.0).min_w(0.0).child(why)),
         )
-        .child(row().w(140.0).gap(8.0).items_center().child(el().size(6.0, 6.0).radius(999.0).fill(tint)).child(label(
-            status_text(connection),
-            sans(13.0, 19.5, 400.0),
-            tint,
-        )))
-        .child(actions);
+        .child(quiet_button(p, "Cancel").key("mcp-cancel").on_press(close_form))
+        .child(button(p, save, true, 36.0).key("mcp-save").on_press(save_form));
+    elevate(col().w_full().py(18.0).px(20.0).gap(14.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.group)
+        .child(pair(field(p, "Name", name), field(p, "Server URL", url)))
+        .child(access)
+        .children(secret)
+        .child(foot)
+}
+
+/// The buttons of a connection: what it needs first, then Check, the other way in, and Remove.
+fn actions(p: &Palette, connection: &McpConnection) -> El {
+    let needs_you = connection.status != McpConnectionStatus::Active;
+    let app = connection.app == Some(Some(true));
+    let oauth = connection.auth == Some(Some(McpConnectionAuth::Oauth)) && !app;
+    let id = || connection.id.clone();
+    let way_in = if oauth {
+        let id = id();
+        let text = if connection.status == McpConnectionStatus::Pending { "Sign in" } else { "Sign in again" };
+        button(p, text, needs_you, 36.0).on_press(move |s: &mut State| start_sign_in(s, id.clone()))
+    } else {
+        let text = match (needs_you, app) {
+            (true, true) => "Replace credentials",
+            (true, false) => "Replace token",
+            (false, true) => "Change credentials",
+            (false, false) => "Change token",
+        };
+        let connection = connection.clone();
+        button(p, text, needs_you, 36.0).on_press(move |s: &mut State| replace(s, &connection))
+    }
+    .key(format!("mcp-in-{}", connection.name));
+    let (checked, gone) = (id(), id());
+    let check = button(p, "Check", false, 36.0)
+        .key(format!("mcp-check-{}", connection.name))
+        .on_press(move |s: &mut State| check(s, checked.clone()));
+    let remove = quiet_button(p, "Remove")
+        .key(format!("mcp-remove-{}", connection.name))
+        .on_press(move |s: &mut State| remove(s, gone.clone()));
+    let first = if needs_you { [way_in, check] } else { [check, way_in] };
+    row().gap(8.0).items_center().children(first).child(remove)
+}
+
+/// `.mcp-signin`: the page that signs in opens in the browser; then the connection is checked.
+fn sign_in(p: &Palette, connection_id: &str, url: &str) -> El {
+    let (id, url) = (connection_id.to_owned(), url.to_owned());
+    let text = "Finish the sign-in in the browser, then check the connection.";
+    let open = button(p, "Open sign-in page", true, 36.0).key("mcp-sign-in-open").on_press(
+        move |_: &mut State, tx: &mut Tx| {
+            let _ = tx.open_url_redacted(&url);
+        },
+    );
+    let done = button(p, "I signed in", false, 36.0)
+        .key("mcp-sign-in-done")
+        .on_press(move |s: &mut State| check(s, id.clone()));
+    let cancel = quiet_button(p, "Cancel").on_press(|s: &mut State| s.plugins.sign_in = None);
+    col()
+        .w_full()
+        .gap(10.0)
+        .child(label(text, sans(13.0, 19.5, 400.0), p.ink2.c()).wrap())
+        .child(row().gap(8.0).items_center().children([open, done, cancel]))
+}
+
+fn connection_row(s: &State, p: &Palette, connection: &McpConnection) -> El {
+    let needs_you = connection.status != McpConnectionStatus::Active;
+    let main = connection_line(p, connection, status_text(connection), needs_you).child(actions(p, connection));
 
     // The detail lines sit under the name, past the tile (`grid-column: 2 / -1`).
-    let mut details = col().w_full().pl(48.0).gap(14.0);
-    if let Some(Some(error)) = &connection.error {
-        details = details.child(label(error, sans(13.0, 19.5, 400.0), p.danger.c()).wrap());
-    }
-    let tools = connection.tools.as_ref().and_then(Option::as_deref).unwrap_or(&[]);
-    if !tools.is_empty() && !needs_you {
+    let error = connection.error.as_ref().and_then(Option::as_ref);
+    let error = error.map(|error| label(error, sans(13.0, 19.5, 400.0), p.danger.c()).wrap());
+    let signing = s.plugins.sign_in.as_ref().filter(|(id, _)| *id == connection.id);
+    let signing = signing.map(|(id, url)| sign_in(p, id, url));
+    let tools = connection.tools.as_ref().and_then(Option::as_deref).unwrap_or_default();
+    let tools = (!tools.is_empty() && !needs_you).then(|| {
         let shown = tools.iter().take(8).map(|tool| {
             row().h(24.0).px(8.0).items_center().radius(6.0).fill(p.sunken.c()).child(label(
                 tool,
@@ -170,63 +249,56 @@ fn connection_row(s: &State, p: &Palette, project_id: &str, connection: &McpConn
                 p.ink2.c(),
             ))
         });
-        let mut line = row().w_full().gap(6.0).wrap().children(shown);
-        if tools.len() > 8 {
-            line = line.child(label(format!("+{}", tools.len() - 8), sans(12.0, 16.0, 400.0), p.ink3.c()));
-        }
-        details = details.child(line);
-    }
-    if !needs_you {
-        let has_events = s.data.mcp_event_types.iter().any(|(id, count)| *id == connection.id && *count > 0);
-        let subscriptions: Vec<&McpEventSubscription> =
-            s.data.mcp_subscriptions.iter().filter(|item| item.connection_id == connection.id).collect();
-        if has_events || !subscriptions.is_empty() {
-            details = details.child(events(p, has_events, &subscriptions, s.now));
-        }
-    }
-    let mut body = col().key(connection.id.clone()).w_full().py(14.0).px(16.0).gap(14.0).child(main);
-    if needs_you {
-        body = body.fill(p.sunken.c());
-    }
-    body.child(details)
+        let more =
+            (tools.len() > 8).then(|| label(format!("+{}", tools.len() - 8), sans(12.0, 16.0, 400.0), p.ink3.c()));
+        row().w_full().gap(6.0).items_center().flex_wrap().children(shown).children(more)
+    });
+    let details = [error, signing, tools].into_iter().flatten().map(|part| col().w_full().pl(48.0).child(part));
+    let body = col().key(connection.id.clone()).w_full().py(14.0).px(16.0).gap(14.0);
+    let body = if needs_you { body.fill(p.sunken.c()) } else { body };
+    body.child(main).children(details)
 }
 
-/// `.mcp-events`: the event subscriptions, and the button that adds one.
-fn events(p: &Palette, can_add: bool, subscriptions: &[&McpEventSubscription], now: f64) -> El {
-    let hint = sans(tokens::TYPE_META, 18.75, 400.0);
-    let mut head =
-        row().w_full().justify_between().gap(12.0).child(label("Events", sans(12.5, 18.75, 500.0), p.ink2.c()));
-    if can_add {
-        head = head.child(button(p, "Start a thread on an event", false, 36.0));
+/// `.mcp-events`: what the server reports that starts a thread in this project.
+pub fn events(s: &State, p: &Palette, connection_id: &str) -> Option<El> {
+    let subscriptions: Vec<&McpEventSubscription> =
+        s.data.mcp_subscriptions.iter().filter(|item| item.connection_id == connection_id).collect();
+    if subscriptions.is_empty() {
+        return None;
     }
-    let rows = subscriptions.iter().map(|subscription| {
+    let hint = sans(tokens::TYPE_META, 18.75, 400.0);
+    let rows = subscriptions.into_iter().map(|subscription| {
         let delivery = match subscription.delivery {
             McpEventSubscriptionDelivery::Webhook => "Pushed by the server",
             McpEventSubscriptionDelivery::Poll => "Checked every few minutes",
         };
         let last = match &subscription.last_event_at {
             None => "no events yet".to_owned(),
-            Some(at) => format!("last event {}", ago(at.0, now)),
+            Some(at) => format!("last event {}", ago(at.0, s.now)),
         };
-        let mut main = col()
+        let main = col()
             .grow(1.0)
+            .flex_basis(0.0)
             .min_w(0.0)
             .gap(2.0)
             .child(label(&subscription.event, mono(13.0, 19.5, 400.0), p.ink.c()))
             .child(label(&subscription.instructions, hint, p.ink3.c()).wrap())
-            .child(label(format!("{delivery} · {last}"), hint, p.ink3.c()));
-        if let Some(error) = &subscription.error {
-            main = main.child(label(error, hint, p.danger.c()));
-        }
-        row().key(subscription.id.clone()).w_full().gap(12.0).child(main).child(quiet_button(p, "Stop"))
+            .child(label(format!("{delivery} · {last}"), hint, p.ink3.c()))
+            .children(subscription.error.as_ref().map(|error| label(error, hint, p.danger.c()).wrap()));
+        let id = subscription.id.clone();
+        let stop = quiet_button(p, "Stop")
+            .key(format!("event-stop-{id}"))
+            .on_press(move |s: &mut State| crate::plugins::stop_event(s, id.clone()));
+        row().key(subscription.id.clone()).w_full().gap(12.0).items_center().child(main).child(stop)
     });
-    col()
-        .w_full()
-        .pt(10.0)
-        .mt(4.0)
-        .gap(8.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
-        .border_layout()
-        .child(head)
-        .children(rows)
+    Some(
+        col()
+            .w_full()
+            .pt(10.0)
+            .gap(8.0)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+            .border_layout()
+            .child(label("Events", sans(12.5, 18.75, 500.0), p.ink2.c()))
+            .children(rows),
+    )
 }

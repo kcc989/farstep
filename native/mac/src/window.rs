@@ -95,11 +95,11 @@ mod tests {
     fn the_page_stays_whole_under_the_window() {
         let mut s = State { route: Route::Project("p".into()), ..State::default() };
         s.set_draft("half a thought".into());
-        make_way(&mut s, &Route::Mcp("p".into()));
-        assert_eq!((s.route.clone(), s.draft.text.as_str()), (Route::Mcp("p".into()), ""));
+        make_way(&mut s, &Route::Environment("p".into()));
+        assert_eq!((s.route.clone(), s.draft.text.as_str()), (Route::Environment("p".into()), ""));
 
         // Another section stays in the same window.
-        make_way(&mut s, &Route::Skills("p".into()));
+        make_way(&mut s, &Route::ProjectMemory("p".into()));
         assert!(s.under.as_ref().is_some_and(|page| page.under.is_none()));
         on_page(&mut s, |page| {
             assert_eq!(page.draft.text, "half a thought");

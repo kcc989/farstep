@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
 
 use super::flat;
-use super::parts::{elevate, icon, label, link, window_head, window_page};
-use crate::app::{Route, State, controls_target, effort_label, resolve_controls, save_controls};
+use super::parts::{elevate, icon, label, window_head, window_page};
+use crate::app::{State, controls_target, effort_label, resolve_controls, save_controls};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
     Controls, ControlsPatch, ControlsScope, ControlsView, CustomizationKind, Effort, McpConnectionStatus, ToolRule,
@@ -581,41 +581,41 @@ pub fn tool_rules(s: &State, p: &Palette) -> Vec<El> {
         .collect()
 }
 
-/// `SkillsSummary`: the general skills, each with its switch. Their files have a page of their own.
-pub fn skills_summary(s: &State, p: &Palette) -> El {
-    let own = s.data.controls.as_ref().map(|view| &view.general);
-    let on = own.and_then(|own| own.skills).unwrap_or(true);
+/// Which skills are on for the scope of the Plugins page.
+pub struct Switches {
+    skill: BTreeMap<String, bool>,
+    general: bool,
+}
+
+/// What a switch saves. In the general layer "on" is no answer, so that a project's own one counts.
+fn switched(general: bool, on: bool) -> Option<bool> {
+    if general && on { None } else { Some(on) }
+}
+
+/// The switch for all skills, why it did not save, and the switches of the skills while it is on.
+/// A project shows what holds there: its own answer, or the general one.
+pub fn skills_switches(s: &State, p: &Palette, general: bool) -> (Option<Switches>, Vec<El>) {
+    let Some(view) = &s.data.controls else { return (None, Vec::new()) };
+    let holds = resolve_controls(view);
+    let on = holds.skills;
     let all = switch(p, on).key("use-skills").on_press(move |s: &mut State| {
         let mut patch = empty_patch();
-        patch.skills = Some(on.then_some(false));
+        patch.skills = Some(switched(general, !on));
         save_controls(s, patch);
     });
-    let mut lines = vec![flat::line(p, None, "Use skills", "Agents load a skill when a task fits it.", [all])];
-    let custom = s.data.customization.as_ref();
-    let names: Vec<&String> = custom
-        .iter()
-        .flat_map(|custom| &custom.items)
-        .filter(|item| item.kind == CustomizationKind::Skill)
-        .map(|item| &item.name)
-        .collect();
-    let plugins: Vec<&String> = custom.iter().flat_map(|custom| &custom.settings.plugins).collect();
-    if on {
-        lines.extend(names.iter().map(|name| {
-            let used = own.and_then(|own| own.skill.as_ref()?.get(*name).copied()).unwrap_or(true);
-            let key = (*name).clone();
-            let flip = switch(p, used).key(format!("skill-{name}")).on_press(move |s: &mut State| {
-                let mut patch = empty_patch();
-                patch.skill = one(&key, used.then_some(false));
-                save_controls(s, patch);
-            });
-            flat::line(p, None, name, "", [flip])
-        }));
-    }
-    lines.extend(plugins.iter().map(|id| flat::line(p, None, id, "", [flat::note(p, "Plugin")])));
-    let text =
-        if names.is_empty() && plugins.is_empty() { "Add a skill or plugin" } else { "Manage skills and plugins" };
-    let open = link(flat::soft_button(p, text), Route::GeneralSkills).key("manage-skills");
-    flat::section(p, "Skills and plugins", None, [flat::rows(p, lines), flat::buttons([open])])
+    let line = flat::line(p, None, "Use skills", "Agents load a skill when a task fits it.", [all]);
+    let lines = std::iter::once(line).chain(not_saved(s, p)).collect();
+    (on.then_some(Switches { skill: holds.skill, general }), lines)
+}
+
+pub fn skill_switch(p: &Palette, switches: &Switches, name: &str) -> El {
+    let on = switches.skill.get(name).copied().unwrap_or(true);
+    let (key, general) = (name.to_owned(), switches.general);
+    switch(p, on).key(format!("skill-{name}")).on_press(move |s: &mut State| {
+        let mut patch = empty_patch();
+        patch.skill = one(&key, switched(general, !on));
+        save_controls(s, patch);
+    })
 }
 
 /// `ThinkingSection`: how long agents think, unless a project or a chat says otherwise.
