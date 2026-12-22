@@ -98,6 +98,9 @@ says. The build then installs by itself (`src/update.rs`):
   lose. The app opens again behind the other windows, on the same chat;
 - at once, with **Update** at the bottom of the sidebar, which shows while a build is ready.
 
+Opened from its disk image, the app can't replace itself. The sidebar then shows **Install**: it
+puts the app in Applications (never over a newer build), ejects the image and opens the app there.
+
 **Check for Updates…** in the Farstep menu, or the button on This device, looks at once.
 This device shows the build, the progress, and why a check or an install failed.
 

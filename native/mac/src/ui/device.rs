@@ -47,6 +47,9 @@ pub fn view(s: &State, p: &Palette) -> El {
             Offer::Check => {
                 button(p, "Check for updates", false, 36.0).key("update-check").on_press(crate::update::check_now)
             }
+            Offer::Install => {
+                button(p, "Install", true, 36.0).key("update-install").on_press(crate::update::restart_now)
+            }
             Offer::Restart => {
                 button(p, "Restart to update", true, 36.0).key("update-install").on_press(crate::update::restart_now)
             }

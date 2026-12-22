@@ -53,11 +53,30 @@ struct Latest {
     sha256: String,
 }
 
-/// A newer build unpacked and ready: the new bundle, and the build number.
+/// A build that can go in at once.
 #[derive(Clone, Debug)]
 pub struct Ready {
-    pub app: PathBuf,
+    /// Its bundle, alone in a folder of its own; `None` when it already is where it goes.
+    app: Option<PathBuf>,
     pub build: u64,
+}
+
+impl Ready {
+    /// Deletes the unpacked bundle, with its folder.
+    fn discard(&self) {
+        if let Some(dir) = self.app.as_ref().and_then(|app| app.parent()) {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// Where builds go.
+#[derive(Clone, Debug, PartialEq)]
+struct Home {
+    bundle: PathBuf,
+    /// The app runs from a place it cannot change, such as its disk image: `bundle` is where it
+    /// belongs, in Applications. It goes there only when the person says so.
+    away: bool,
 }
 
 /// Where the check is.
@@ -78,6 +97,7 @@ pub struct Updates {
     pub ready: Option<Ready>,
     /// What the last look came to, or how far this one is.
     pub step: Step,
+    home: Option<Home>,
     /// Asks the check's thread to look now.
     ask: Option<Sender<()>>,
     /// When the Mac was last seen idle, with a build ready.
@@ -92,6 +112,27 @@ fn running_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let bundle = exe.parent()?.parent()?.parent()?.to_path_buf();
     bundle.extension().is_some_and(|ext| ext == "app").then_some(bundle)
+}
+
+/// Whether new files can go beside `bundle`.
+fn writable(bundle: &Path) -> bool {
+    let probe = beside(bundle, &format!("probe-{}", std::process::id()));
+    probe.is_some_and(|probe| std::fs::create_dir(&probe).is_ok() && std::fs::remove_dir(&probe).is_ok())
+}
+
+/// The place for the builds of the app that runs as `running`.
+fn home_of(running: &Path) -> Home {
+    let applications = Path::new("/Applications");
+    if running.parent() == Some(applications) || writable(running) {
+        return Home { bundle: running.to_path_buf(), away: false };
+    }
+    Home { bundle: applications.join("Farstep.app"), away: true }
+}
+
+/// The disk image a bundle runs from (`/Volumes/Farstep 2`), to eject once the app has left it.
+fn image_of(running: &Path) -> Option<&Path> {
+    let volume = running.parent().filter(|volume| volume.parent() == Some(Path::new("/Volumes")))?;
+    volume.file_name()?.to_str()?.starts_with("Farstep").then_some(volume)
 }
 
 /// Where releases come from: the server the app talks to, or the public feed.
@@ -192,26 +233,59 @@ fn team(bundle: &Path) -> Option<String> {
 /// The number must be right too, or the app would install the same build again and again.
 fn genuine(bundle: &Path, app: &Path, build: u64) -> Option<bool> {
     let rule = format!("=anchor apple generic and certificate leaf[subject.OU] = \"{}\"", team(bundle)?);
-    let plist = app.join("Contents/Info.plist");
-    let number = read("plutil", &["-extract", "CFBundleVersion", "raw", "-o", "-", plist.to_str()?])?;
     let signed = run("codesign", &["--verify", "--deep", "--strict", "-R", &rule, app.to_str()?]);
-    Some(signed && number.trim().parse() == Ok(build))
+    Some(signed && number(app)? == build)
+}
+
+/// The build number of a bundle.
+fn number(app: &Path) -> Option<u64> {
+    let plist = app.join("Contents/Info.plist");
+    read("plutil", &["-extract", "CFBundleVersion", "raw", "-o", "-", plist.to_str()?])?.trim().parse().ok()
+}
+
+/// For an app that is away from home: what puts it there. That is a copy of `running`, or
+/// nothing when the build in Applications is as new. The error is for the person.
+fn bring_home(running: &Path, current: u64, home: &Path) -> Result<Ready, String> {
+    if home.exists() {
+        if team(home).is_none() || team(home) != team(running) {
+            return Err("Applications has another app with the name Farstep. Move that one away first.".into());
+        }
+        if let Some(build) = number(home).filter(|build| *build >= current) {
+            return Ok(Ready { app: None, build });
+        }
+    }
+    let copy = || {
+        let dir = beside(home, "update-copy")?;
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok()?;
+        let app = dir.join("Farstep.app");
+        // The person already let this app open. A copy with the download's quarantine flag
+        // would run from a hidden read-only place, and could not update either.
+        let copied = run("ditto", &["--noqtn", running.to_str()?, app.to_str()?]);
+        let ready = Ready { app: Some(app.clone()), build: current };
+        if copied && genuine(running, &app, current) == Some(true) {
+            return Some(ready);
+        }
+        ready.discard();
+        None
+    };
+    copy().ok_or_else(|| "Farstep could not copy itself to Applications. Drag it there from its disk image.".into())
 }
 
 /// Downloads and unpacks a build above `newest`; `Ok(None)` when none is out. `on_download` hears
-/// the build's number before the download starts.
-fn fetch(newest: u64, bundle: &Path, on_download: impl FnOnce(u64)) -> Result<Option<Ready>, String> {
+/// the build's number before the download starts. It goes beside `home`; `running` says who signs.
+fn fetch(newest: u64, running: &Path, home: &Path, on_download: impl FnOnce(u64)) -> Result<Option<Ready>, String> {
     let (source, latest) = latest().map_err(|why| format!("Could not reach the update server ({why})."))?;
     let build = latest.build;
     let named = latest.file.contains("-mac-") && latest.file.ends_with(".zip") && !latest.file.contains('/');
     if build <= newest || !named {
         return Ok(None);
     }
-    let dir = beside(bundle, &format!("update-{build}")).ok_or("The app has no name to update under.")?;
+    let dir = beside(home, &format!("update-{build}")).ok_or("The app has no name to update under.")?;
     let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|error| {
-        let place = bundle.parent().unwrap_or(bundle).display();
-        format!("Build {build} is out, but Farstep can't write to {place} ({error}). Move Farstep to Applications.")
+    std::fs::create_dir_all(&dir).map_err(|_| {
+        let place = home.parent().unwrap_or(home).display();
+        format!("Build {build} is out, but your Mac account can't change the apps in {place}.")
     })?;
     on_download(build);
     let unpacked = || {
@@ -228,8 +302,8 @@ fn fetch(newest: u64, bundle: &Path, on_download: impl FnOnce(u64)) -> Result<Op
         }
         let app = unpack(&zip, &dir).ok_or_else(|| format!("Could not unpack build {build}."))?;
         let _ = std::fs::remove_file(&zip);
-        match genuine(bundle, &app, build) {
-            Some(true) => Ok(Some(Ready { app, build })),
+        match genuine(running, &app, build) {
+            Some(true) => Ok(Some(Ready { app: Some(app), build })),
             Some(false) => Err(format!("Build {build} is not signed by the maker of this app.")),
             None => Err(format!("Could not check the signature of build {build}.")),
         }
@@ -253,7 +327,7 @@ fn idle_in(text: &str) -> Option<Duration> {
 /// Looks for newer builds in the background for as long as the app is open; wakes the UI at each
 /// step, and again when a build is ready and the Mac is idle.
 pub fn watch(slot: Slot, waker: Waker) {
-    let (Some(current), Some(bundle)) = (BUILD.and_then(|build| build.parse::<u64>().ok()), running_bundle()) else {
+    let (Some(current), Some(running)) = (BUILD.and_then(|build| build.parse::<u64>().ok()), running_bundle()) else {
         if let Ok(mut updates) = slot.lock() {
             updates.step = Step::Failed("It does not run from an app, so it can't update.".into());
         }
@@ -264,7 +338,10 @@ pub fn watch(slot: Slot, waker: Waker) {
         updates.ask = Some(ask);
     }
     std::thread::spawn(move || {
-        sweep(&bundle);
+        let home = home_of(&running);
+        if let Ok(mut updates) = slot.lock() {
+            updates.home = Some(home.clone());
+        }
         let step = |step| {
             if let Ok(mut updates) = slot.lock() {
                 updates.step = step;
@@ -272,10 +349,29 @@ pub fn watch(slot: Slot, waker: Waker) {
             waker();
         };
         let mut newest = current;
+        if !home.away {
+            sweep(&home.bundle);
+        }
         loop {
             let mut tried = false;
             step(Step::Checking);
-            let found = fetch(newest, &bundle, |build| {
+            // Again after a failure, or after an install that did not work.
+            if home.away && slot.lock().is_ok_and(|updates| updates.ready.is_none()) {
+                match bring_home(&running, current, &home.bundle) {
+                    Ok(ready) => {
+                        newest = ready.build;
+                        if let Ok(mut updates) = slot.lock() {
+                            updates.ready = Some(ready);
+                        }
+                    }
+                    Err(why) => {
+                        step(Step::Failed(why));
+                        rest(&slot, &waker, &asked, CHECK_EVERY);
+                        continue;
+                    }
+                }
+            }
+            let found = fetch(newest, &running, &home.bundle, |build| {
                 tried = true;
                 step(Step::Downloading(build));
             });
@@ -285,9 +381,9 @@ pub fn watch(slot: Slot, waker: Waker) {
                     newest = ready.build;
                     if let Ok(mut updates) = slot.lock()
                         // An older one that still waits is of no more use.
-                        && let Some(dir) = updates.ready.replace(ready).as_ref().and_then(|old| old.app.parent())
+                        && let Some(old) = updates.ready.replace(ready)
                     {
-                        let _ = std::fs::remove_dir_all(dir);
+                        old.discard();
                     }
                     step(Step::Newest);
                 }
@@ -335,10 +431,10 @@ pub fn check_now(s: &mut State) {
     }
 }
 
-/// Puts `app` where `bundle` is. On any failure `bundle` stays as it was.
+/// Puts `app` where `bundle` is, or goes when there is none yet. On any failure `bundle` stays as it was.
 fn swap(bundle: &Path, app: &Path) -> bool {
     let Some(old) = beside(bundle, &format!("old-{}", std::process::id())) else { return false };
-    if std::fs::rename(bundle, &old).is_err() {
+    if bundle.exists() && std::fs::rename(bundle, &old).is_err() {
         return false;
     }
     if std::fs::rename(app, bundle).is_err() {
@@ -352,15 +448,32 @@ fn swap(bundle: &Path, app: &Path) -> bool {
     true
 }
 
-/// Puts the build that is ready in place of the running one, which goes on until it quits.
-pub fn install(s: &State) -> bool {
-    let (Some(bundle), Ok(mut updates)) = (running_bundle(), s.update.lock()) else { return false };
-    let Some(ready) = updates.ready.take() else { return false };
-    let done = swap(&bundle, &ready.app);
-    if !done {
-        updates.step = Step::Failed(format!("Could not put build {} in place of this one.", ready.build));
+/// As the app quits: puts in the build that is ready. An app away from home goes there only on a
+/// press, so its unused copy goes.
+pub fn on_quit(s: &State) {
+    if !away(s) {
+        install(s);
+    } else if let Some(ready) = s.update.lock().ok().and_then(|mut updates| updates.ready.take()) {
+        ready.discard();
     }
-    done
+}
+
+/// Whether the app runs from its disk image, or another place it cannot change.
+pub fn away(s: &State) -> bool {
+    s.update.lock().is_ok_and(|updates| updates.home.as_ref().is_some_and(|home| home.away))
+}
+
+/// Puts the build that is ready in place; the running one goes on until it quits. Returns the
+/// bundle to open next.
+fn install(s: &State) -> Option<PathBuf> {
+    let mut updates = s.update.lock().ok()?;
+    let bundle = updates.home.as_ref()?.bundle.clone();
+    let ready = updates.ready.take()?;
+    let done = ready.app.as_ref().is_none_or(|app| swap(&bundle, app));
+    if !done {
+        updates.step = Step::Failed(format!("Could not put build {} in {}.", ready.build, bundle.display()));
+    }
+    done.then_some(bundle)
 }
 
 /// `farstep-mac --try-update <zip> <build>`: unpacks, checks and swaps the bundle it runs from,
@@ -373,6 +486,19 @@ pub fn try_update(zip: &str, build: &str) -> bool {
         let app = unpack(Path::new(zip), &dir)?;
         println!("Unpacked {}; idle for {:?}", app.display(), idle_for()?);
         Some(genuine(&bundle, &app, build)? && swap(&bundle, &app))
+    };
+    tried().unwrap_or(false)
+}
+
+/// `farstep-mac --try-install`: from a disk image, puts the app in Applications, as Install does.
+/// The macOS job runs it from each disk image it makes.
+pub fn try_install() -> bool {
+    let tried = || {
+        let (running, build) = (running_bundle()?, BUILD?.parse().ok()?);
+        let home = home_of(&running);
+        let ready = bring_home(&running, build, &home.bundle).inspect_err(|why| println!("{why}")).ok()?;
+        println!("{} to {}, {ready:?}", running.display(), home.bundle.display());
+        Some(home.away && ready.app.is_none_or(|app| swap(&home.bundle, &app)))
     };
     tried().unwrap_or(false)
 }
@@ -455,30 +581,30 @@ pub fn first_place() -> Option<WindowPlacement> {
     reopened()?.place()
 }
 
-/// Opens a bundle once the process `$1` has ended.
+/// Once the process `$1` has ended, ejects the disk image `$2`, if any, and opens a bundle.
 const OPEN_AFTER: &str = r#"
-pid="$1"; shift; i=0
+pid="$1"; image="$2"; shift 2; i=0
 while kill -0 "$pid" 2>/dev/null; do
   [ "$i" -ge 1500 ] && exit 1
   sleep 0.02; i=$((i + 1))
 done
 sleep 0.3
+[ -n "$image" ] && /usr/bin/hdiutil detach -quiet "$image"
 exec /usr/bin/open "$@"
 "#;
 
 /// Installs the build that is ready, quits, and opens it on the same chat. `behind`: without
 /// taking the focus from the app in front.
 fn restart(s: &mut State, tx: &mut Tx, behind: bool) {
-    let Some(bundle) = running_bundle() else { return };
-    if !install(s) {
-        return;
-    }
+    let Some(bundle) = install(s) else { return };
+    let running = running_bundle().unwrap_or_default();
+    let image = image_of(&running).unwrap_or(Path::new(""));
     let page = s.under.as_deref().or(s.beside.as_deref().filter(|_| s.right)).unwrap_or(s);
     let page = page.beside.as_deref().filter(|_| page.right).unwrap_or(page);
     let route = &page.route;
     let reopen = Reopen::of(route, PLACE.lock().ok().and_then(|held| *held));
     let mut open = Command::new("/bin/sh");
-    open.args(["-c", OPEN_AFTER, "farstep-update", &std::process::id().to_string(), "-n"]);
+    open.args(["-c", OPEN_AFTER, "farstep-update", &std::process::id().to_string()]).arg(image).arg("-n");
     if behind {
         open.args(["-g", "--env", "RUNE_OPEN_INACTIVE=1"]);
     }
@@ -500,7 +626,7 @@ pub fn ready(s: &State) -> Option<u64> {
 /// A build that is ready, for the headless scene.
 pub fn pretend(s: &mut State) {
     if let Ok(mut updates) = s.update.lock() {
-        updates.ready = Some(Ready { app: PathBuf::new(), build: 202612220150 });
+        updates.ready = Some(Ready { app: None, build: 202612220150 });
     }
 }
 
@@ -530,7 +656,7 @@ fn at_rest(s: &State) -> bool {
 /// Each poll: installs the build that is ready when nobody is using the Mac.
 pub fn when_idle(s: &mut State, tx: &mut Tx) {
     let idle = s.update.lock().ok().and_then(|mut updates| updates.idle.take());
-    if idle.is_some_and(|at| at.elapsed() < IDLE_FRESH) && at_rest(s) {
+    if idle.is_some_and(|at| at.elapsed() < IDLE_FRESH) && !away(s) && at_rest(s) {
         restart(s, tx, true);
     }
 }
@@ -540,6 +666,13 @@ pub fn status(s: &State) -> (String, Option<Offer>) {
     let Some(build) = BUILD else { return ("This is a local build. It does not update by itself.".into(), None) };
     let Ok(updates) = s.update.lock() else { return (format!("Build {build}."), None) };
     if let Some(ready) = &updates.ready {
+        if updates.home.as_ref().is_some_and(|home| home.away) {
+            let text = format!(
+                "This copy of Farstep is not in Applications, so it can't update. Install puts build {} there and opens it.",
+                ready.build
+            );
+            return (text, Some(Offer::Install));
+        }
         let text = format!(
             "Build {build}. Build {} is ready: it installs when you quit or leave the Mac, or now.",
             ready.build
@@ -558,6 +691,8 @@ pub fn status(s: &State) -> (String, Option<Offer>) {
 pub enum Offer {
     Check,
     Restart,
+    /// Into Applications, from the disk image.
+    Install,
 }
 
 #[cfg(test)]
@@ -573,7 +708,8 @@ mod tests {
             std::fs::create_dir_all(app).unwrap();
             std::fs::write(app.join("build"), text).unwrap();
         };
-        write(&bundle, "1");
+        write(&staged.join("Farstep.app"), "1");
+        assert!(swap(&bundle, &staged.join("Farstep.app")), "a first install has nothing to replace");
         // Another copy of the app has its own updates.
         write(&root.join(".Other-update-2"), "");
         assert!(!swap(&bundle, &staged.join("Farstep.app")), "there is nothing to put in place");
@@ -587,6 +723,15 @@ mod tests {
         left.sort();
         assert_eq!(left, [".Other-update-2", "Farstep.app"]);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn ejects_only_its_own_disk_image() {
+        let image = |path| image_of(Path::new(path)).map(|image| image.to_str().unwrap().to_owned());
+        assert_eq!(image("/Volumes/Farstep 2/Farstep.app").as_deref(), Some("/Volumes/Farstep 2"));
+        assert_eq!(image("/Volumes/Backup/Farstep.app"), None);
+        assert_eq!(image("/Volumes/Farstep/apps/Farstep.app"), None);
+        assert_eq!(image("/Applications/Farstep.app"), None);
     }
 
     #[test]
