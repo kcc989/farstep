@@ -672,6 +672,8 @@ pub struct CreateCodeRepoPayload {
     pub name: String,
     #[serde(rename = "importUrl", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub import_url: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub fresh: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
