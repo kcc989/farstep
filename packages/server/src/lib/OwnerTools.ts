@@ -16,6 +16,8 @@ type Draft = Pick<ScheduledTask, "title" | "prompt" | "cron" | "timeZone">;
 
 export interface Deps {
   readonly now: () => number;
+  /** The zone of the person the thread works for; null when it is not known. */
+  readonly timeZone: Effect.Effect<string | null, never, RuntimeContext>;
   /** Wake the calling thread later. A string is why not. */
   readonly remind: (
     minutes: number,
@@ -77,9 +79,12 @@ export const CHAT_TOOLS = [
       title: text,
       prompt: { type: "string", description: "The whole task: a run has not seen this chat." },
       cron: { type: "string", description: "Five fields, minute first. At most once an hour." },
-      timeZone: { type: "string", description: "IANA name, such as America/New_York." },
+      timeZone: {
+        type: "string",
+        description: "IANA name, such as Europe/London. Omit it for the owner's own time zone.",
+      },
     },
-    ["title", "prompt", "cron", "timeZone"],
+    ["title", "prompt", "cron"],
     false,
   ),
   tool(
@@ -190,7 +195,7 @@ const createSchedule = (deps: Deps, args: Args) =>
       title: (args.title ?? "").trim().slice(0, 200),
       prompt: (args.prompt ?? "").trim(),
       cron: (args.cron ?? "").trim().replace(/\s+/g, " "),
-      timeZone: (args.timeZone ?? "").trim() || "UTC",
+      timeZone: (args.timeZone ?? "").trim() || ((yield* deps.timeZone) ?? "UTC"),
     };
 
     if (draft.title === "" || draft.prompt === "") return fail("Give a title and a prompt.");

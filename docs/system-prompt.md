@@ -17,7 +17,7 @@ In this order, so that what changes most comes last:
 2. Code rules, for worker threads only.
 3. The project's sections: role, preferences, instructions, memory guide and indexes, files, threads.
 4. The chat's sections: skills, browser, GitHub, Linear, controls.
-5. The date and the model.
+5. The date, in the person's time zone, and the model.
 
 A section can be marked for agents with or without a workspace. A chat or project chat on
 an API key or ChatGPT has none, so it is not told to use `curl`, `gh` or skill files.

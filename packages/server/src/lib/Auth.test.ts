@@ -50,6 +50,9 @@ describe("Auth", () => {
 
     const second = Auth.addMember(sql, { name: "Ana", email: "Ana@Example.com", role: "member" });
 
+    expect(Auth.spaceOfEmail(sql, "ANA@example.com")).toMatch(/^u_/);
+    expect(Auth.spaceOfEmail(sql, "nobody@example.com")).toBeNull();
+
     expect(second.ok).toBe(true);
 
     if (!second.ok) return;

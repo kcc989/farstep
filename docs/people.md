@@ -76,7 +76,8 @@ who pass Access.
   the Linear app and workspace, share links, provider model lists, the System
   One log. Every member's agents can use the repositories the GitHub App is
   installed on, so install it only on repositories everyone may use.
-- Per person: everything else. Linear's agent and MCP server only join the
-  first space's projects.
+- Per person: everything else, also the project where Linear requests start
+  their threads. A request goes to the person with the Linear user's email address,
+  else to the first space.
 - Removing a person deletes their sign-ins and devices. Their space's data
   stays in storage; inviting the same address again makes a new, empty space.

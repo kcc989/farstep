@@ -8,7 +8,7 @@ import {
   Provider,
   TEAM_PROVIDERS,
 } from "@farstep/contract/Credential";
-import { PREFERENCES_LIMIT } from "@farstep/contract/Preferences";
+import { isTimeZone, preferencesProblem } from "@farstep/contract/Preferences";
 import { RUNS_LIMIT, RUNS_PAGE, SPEND_THREADS } from "@farstep/contract/Run";
 import { USAGE_DAYS } from "@farstep/contract/Usage";
 import {
@@ -18,8 +18,10 @@ import {
   kindOf,
 } from "@farstep/contract/Customization";
 import {
+  DEFAULT_SIZE,
   parseEnv,
   SETUP_CACHE_TTL_MS,
+  WORKSPACE_IMAGE_NAME,
   type Environment,
   type NetworkSecret,
 } from "@farstep/contract/Environment";
@@ -1760,6 +1762,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const ownerTools: OwnerTools.Deps = {
           now: () => Date.now(),
           remind: (minutes, note) => stub.remind(minutes, note),
+          timeZone: project.timeZoneOf(threadId),
           schedules: project.scheduledTasks(),
           createSchedule: (draft) => project.saveScheduledTask(null, draft),
           pauseSchedule: (task, paused) => project.pauseScheduledTask(task.id, paused),
@@ -2231,15 +2234,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
         );
       });
 
-    /** The project a Linear request starts in: the chosen one, else the first. */
-    const linearProjectId = Effect.gen(function* () {
-      const chosen = yield* owner().linearProject();
-      const all = yield* owner().projects();
+    /**
+     * The project a Linear request starts in: the one its person chose, else their first.
+     * Someone in the Linear workspace who is not on this Farstep uses the first person's.
+     */
+    const linearProjectId = (email: string | null) =>
+      Effect.gen(function* () {
+        const known = email === null ? null : yield* people().spaceOfEmail(email);
+        const theirs = owners.getByName(known ?? Auth.FIRST_SPACE);
+        const chosen = yield* theirs.linearProject();
+        const all = yield* theirs.projects();
 
-      if (chosen !== null && all.some((item) => item.id === chosen)) return chosen;
+        if (chosen !== null && all.some((item) => item.id === chosen)) return chosen;
 
-      return all[0]?.id ?? null;
-    });
+        return all[0]?.id ?? null;
+      });
 
     /** Start, continue or stop the thread for a Linear agent session. Runs after the 2xx. */
     const linearAct = (action: Linear.WebhookAction, webUrl: string | null) =>
@@ -2254,7 +2263,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         Start: (start) =>
           Effect.gen(function* () {
             const token = yield* linearToken;
-            const projectId = yield* linearProjectId;
+            const projectId = yield* linearProjectId(start.email);
 
             if (projectId === null) {
               if (token !== null)
@@ -2966,7 +2975,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "ForgetGitHubApp",
       "SaveLinearApp",
       "StartLinearSignIn",
-      "SetLinearProject",
       "MovedLinearApp",
       "ForgetLinear",
       "ConnectCloudflare",
@@ -4539,13 +4547,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           SavePreferences: (payload) =>
-            payload.preferences.instructions.length > PREFERENCES_LIMIT
-              ? Effect.fail(
-                  new Invalid({
-                    message: `Keep preferences under ${PREFERENCES_LIMIT} characters.`,
-                  }),
-                )
-              : owner().savePreferences(payload.preferences),
+            Effect.gen(function* () {
+              const problem = preferencesProblem(payload.preferences);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              yield* owner().savePreferences(payload.preferences);
+            }),
+
+          NoteTimeZone: ({ timeZone }) =>
+            isTimeZone(timeZone) ? owner().noteTimeZone(timeZone) : Effect.void,
 
           ResolvePendingMemory: (payload) =>
             Effect.gen(function* () {
@@ -4822,6 +4833,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               }
 
               const id = payload.id ?? EnvironmentId.make(newId("env"));
+              const before = payload.id === null ? null : yield* owner().environment(payload.id);
               const sealed: Record<string, string> = {};
 
               for (const [name, value] of Object.entries(payload.secretValues)) {
@@ -4832,7 +4844,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 {
                   id,
                   name: payload.name,
-                  image: payload.image,
+                  image: WORKSPACE_IMAGE_NAME,
+                  size: payload.size ?? before?.size ?? DEFAULT_SIZE,
                   setupScript: payload.setupScript,
                   envVars: payload.envVars,
                   network: payload.network,

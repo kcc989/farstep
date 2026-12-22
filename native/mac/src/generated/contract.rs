@@ -1763,11 +1763,23 @@ pub enum ResponseStyle {
 pub struct Preferences {
     pub instructions: String,
     pub style: ResponseStyle,
+    #[serde(rename = "timeZone", default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    #[serde(rename = "commitName", default, skip_serializing_if = "Option::is_none")]
+    pub commit_name: Option<String>,
+    #[serde(rename = "commitEmail", default, skip_serializing_if = "Option::is_none")]
+    pub commit_email: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavePreferencesPayload {
     pub preferences: Preferences,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoteTimeZonePayload {
+    #[serde(rename = "timeZone")]
+    pub time_zone: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2583,6 +2595,8 @@ pub struct Environment {
     pub id: String,
     pub name: String,
     pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<WorkspaceSize>,
     #[serde(rename = "setupScript")]
     pub setup_script: String,
     #[serde(rename = "envVars", default, skip_serializing_if = "Option::is_none")]
@@ -2603,7 +2617,8 @@ pub struct SaveEnvironmentPayload {
     #[serde(rename = "projectId", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub project_id: Option<Option<String>>,
     pub name: String,
-    pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub size: Option<Option<WorkspaceSize>>,
     #[serde(rename = "setupScript")]
     pub setup_script: String,
     #[serde(rename = "envVars")]
@@ -3217,7 +3232,7 @@ pub struct Me {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UpdateMePayload {
+pub struct CommitAuthor {
     pub name: String,
     pub email: String,
 }
@@ -4062,6 +4077,15 @@ impl Rpc for SavePreferences {
     type Success = ();
 }
 
+/// The `NoteTimeZone` RPC.
+pub struct NoteTimeZone;
+
+impl Rpc for NoteTimeZone {
+    const TAG: &'static str = "NoteTimeZone";
+    type Payload = NoteTimeZonePayload;
+    type Success = ();
+}
+
 pub type GetModelSettingsPayload = EmptyPayload;
 
 /// The `GetModelSettings` RPC.
@@ -4856,6 +4880,8 @@ impl Rpc for GetMe {
     type Payload = ();
     type Success = Me;
 }
+
+pub type UpdateMePayload = CommitAuthor;
 
 /// The `UpdateMe` RPC.
 pub struct UpdateMe;

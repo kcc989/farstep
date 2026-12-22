@@ -18565,6 +18565,15 @@
                 "explanatory",
                 "formal"
               ]
+            },
+            "timeZone": {
+              "type": "string"
+            },
+            "commitName": {
+              "type": "string"
+            },
+            "commitEmail": {
+              "type": "string"
             }
           },
           "required": [
@@ -18600,6 +18609,15 @@
                   "explanatory",
                   "formal"
                 ]
+              },
+              "timeZone": {
+                "type": "string"
+              },
+              "commitName": {
+                "type": "string"
+              },
+              "commitEmail": {
+                "type": "string"
               }
             },
             "required": [
@@ -18634,6 +18652,15 @@
                   "explanatory",
                   "formal"
                 ]
+              },
+              "timeZone": {
+                "type": "string"
+              },
+              "commitName": {
+                "type": "string"
+              },
+              "commitEmail": {
+                "type": "string"
               }
             },
             "required": [
@@ -18645,6 +18672,37 @@
         },
         "required": [
           "preferences"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "NoteTimeZone",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "timeZone",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "timeZone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timeZone"
         ],
         "additionalProperties": false
       }
@@ -25320,6 +25378,16 @@
               "image": {
                 "type": "string"
               },
+              "size": {
+                "type": "string",
+                "enum": [
+                  "basic",
+                  "standard-1",
+                  "standard-2",
+                  "standard-3",
+                  "standard-4"
+                ]
+              },
               "setupScript": {
                 "type": "string"
               },
@@ -25404,13 +25472,6 @@
         },
         {
           "name": "name",
-          "schema": {
-            "type": "string"
-          },
-          "required": true
-        },
-        {
-          "name": "image",
           "schema": {
             "type": "string"
           },
@@ -25513,6 +25574,27 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "size",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "basic",
+                  "standard-1",
+                  "standard-2",
+                  "standard-3",
+                  "standard-4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -25528,6 +25610,16 @@
             },
             "image": {
               "type": "string"
+            },
+            "size": {
+              "type": "string",
+              "enum": [
+                "basic",
+                "standard-1",
+                "standard-2",
+                "standard-3",
+                "standard-4"
+              ]
             },
             "setupScript": {
               "type": "string"
@@ -25617,8 +25709,22 @@
           "name": {
             "type": "string"
           },
-          "image": {
-            "type": "string"
+          "size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "basic",
+                  "standard-1",
+                  "standard-2",
+                  "standard-3",
+                  "standard-4"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "setupScript": {
             "type": "string"
@@ -25680,7 +25786,6 @@
         "required": [
           "id",
           "name",
-          "image",
           "setupScript",
           "envVars",
           "network",
