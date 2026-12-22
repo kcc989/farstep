@@ -329,7 +329,10 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
         .px(4.0)
         .placeholder(placeholder, p.ink3.c())
         .color(p.ink.c())
-        .on_edit(move |s: &mut State| &mut s.side(right).draft)
+        .on_edit(move |s: &mut State| {
+            crate::app::warm_thread(s);
+            &mut s.side(right).draft
+        })
         .on_key_preview(move |s: &mut State, ev, tx| on_side(s, right, |s| in_box(s, ev, tx)))
         .on_submit(move |s: &mut State, _| on_side(s, right, send));
     let empty = s.draft.text.trim().is_empty() && s.staged.is_empty();

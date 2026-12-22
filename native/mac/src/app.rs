@@ -42,7 +42,7 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{GetMe, Repository, ThreadKind};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
-use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread};
+use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread, WarmThread};
 use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
 use crate::generated::contract::{RemoveWaiting, RemoveWaitingPayload, SendNow, SendNowPayload};
@@ -247,6 +247,8 @@ pub struct State {
     pub opening: crate::reveal::Opening,
     /// The composer's text.
     pub draft: rune::TextEdit,
+    /// The thread whose workspace was last asked to start ahead of a message, and when.
+    pub warmed: Option<(String, std::time::Instant)>,
     /// The drafts of the chats that are not on show.
     pub drafts: crate::drafts::Drafts,
     /// Home's picked model as `credentialId|model`, kept in config.json between runs.
@@ -594,6 +596,7 @@ impl Default for State {
             answer: None,
             opening: crate::reveal::Opening::default(),
             draft: rune::TextEdit::default(),
+            warmed: None,
             drafts: crate::drafts::Drafts::default(),
             voice: Voice::Idle,
             send_error: None,
@@ -2447,6 +2450,21 @@ pub fn conversation_on_show(s: &State) -> Option<&Project> {
         .filter(|project| &project.id == id)
         .or_else(|| s.data.projects.iter().find(|project| &project.id == id))
         .filter(|project| project.kind == Some(Some(ProjectKind::Conversation)))
+}
+
+/// Asks the server to start the workspace of the thread on show, so it boots while the
+/// person types. Called on each edit of the message; once a minute for a thread is enough.
+pub fn warm_thread(s: &mut State) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    let fresh = |(id, at): &(String, std::time::Instant)| id == &thread_id && at.elapsed().as_secs() < 60;
+    if s.warmed.as_ref().is_some_and(fresh) {
+        return;
+    }
+    s.warmed = Some((thread_id.clone(), std::time::Instant::now()));
+    std::thread::spawn(move || {
+        // A start that fails here is tried again by the message itself.
+        let _ = client().call::<WarmThread>(&WatchThreadPayload { thread_id });
+    });
 }
 
 /// Stops the agent's turn on the thread on show (`ClickedStop`). The thread's events say when it stopped.

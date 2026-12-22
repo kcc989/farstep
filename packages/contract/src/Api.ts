@@ -164,6 +164,17 @@ const TranscribeSpeech = Rpc.make("TranscribeSpeech", {
   error: ApiError,
 });
 
+/**
+ * Start the thread's workspace ahead of a message: a client calls it when the message box
+ * gets the focus, so the workspace boots while the person types. It does nothing for a
+ * thread that needs no workspace, and an unused workspace stops after its idle time.
+ */
+const WarmThread = Rpc.make("WarmThread", {
+  payload: { threadId: ThreadId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** End the running turn. Messages that wait go on: the first one runs next. */
 const StopThread = Rpc.make("StopThread", {
   payload: { threadId: ThreadId },
@@ -306,6 +317,17 @@ export const ProbeResult = Schema.Struct({
        */
       chatFirstMs: Schema.optional(Schema.NullOr(Schema.Number)),
       chatNextMs: Schema.optional(Schema.NullOr(Schema.Number)),
+      /**
+       * A save of the whole workspace and a start from that save: the time to save, the
+       * size, the start (in all, the platform's boot, and the rest), and whether a file
+       * written before the save was there after. Absent when the platform gave no save.
+       */
+      snapshotMs: Schema.optional(Schema.Number),
+      snapshotBytes: Schema.optional(Schema.Number),
+      restoreMs: Schema.optional(Schema.Number),
+      restoreBootMs: Schema.optional(Schema.Number),
+      restorePrepareMs: Schema.optional(Schema.Number),
+      restoreKept: Schema.optional(Schema.Boolean),
     }),
   ),
 });
@@ -1260,6 +1282,7 @@ export class Api extends RpcGroup.make(
   SendMessage,
   TranscribeSpeech,
   StopThread,
+  WarmThread,
   SendNow,
   RemoveWaiting,
   ResolveThread,

@@ -2512,6 +2512,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
           StopThread: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.stop())),
 
+          WarmThread: (payload) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+
+              // A thread that never ran a turn does not know its repositories yet.
+              if (yield* stub.warm(null))
+                yield* projects.getByName(summary.projectId).warmThread(summary.id, summary.kind);
+            }).pipe(asApiError),
+
           SendNow: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => stub.sendNow(payload.requestId)),
