@@ -62,6 +62,8 @@ flowchart LR
 7. A program that the agent writes (code mode) runs in the `Programs` Worker, which has no
    secret, no network API for the program and no public URL. The `Thread` DO makes the
    program's tool calls, after the same gate as any other call.
+8. Text and skills from an MCP server are not instructions from the owner. The prompt marks a
+   server's own text as such, and a skill loads only after the owner approves it.
 
 ## Canary
 
@@ -87,7 +89,7 @@ An outer gate in front of the app's own sign-in (see [people.md](people.md)), on
   `FARSTEP_ACCESS_EMAIL` (allow); any service token of the account (non_identity). CORS preflights
   pass through.
 - **`<name>` public callbacks**: hostname rules (they win over Worker rules)
-  that bypass Access for `/mcp/callback`, `/mcp/events/*` and the MCP Apps
+  that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*` and the MCP Apps
   sandbox page on the Api host. Each checks its own secret or serves static HTML.
 
 The browser reaches the Api through the web Worker at `/api` (a service

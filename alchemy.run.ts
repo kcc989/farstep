@@ -9,12 +9,13 @@ import * as Effect from "effect/Effect";
 
 /**
  * Api paths that must stay reachable without an Access sign-in: the MCP OAuth
- * callback (the provider's redirect), MCP event deliveries (servers post them),
+ * callback (the provider's redirect) and client metadata document (the provider reads it), MCP event deliveries (servers post them),
  * the GitHub App's manifest redirects and webhooks, Linear's OAuth redirect and webhooks, and the MCP Apps sandbox page (an iframe on the Api's own origin). Each
  * checks its own secret, or serves only static HTML.
  */
 const PUBLIC_API_PATHS = [
   "/mcp/callback",
+  "/mcp/client.json",
   "/mcp/events/*",
   MCP_SANDBOX_PATH,
   "/github/*",

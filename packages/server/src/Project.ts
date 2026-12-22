@@ -57,6 +57,7 @@ import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
 import * as AgentMemory from "./lib/AgentMemory.ts";
+import type { OwnClient } from "./lib/McpAuth.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
 import * as Memory from "./lib/Memory.ts";
@@ -585,10 +586,23 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             ...linear,
           ];
 
+          const about = yield* mcp.about;
+
           const mcpPrompt =
             servers.length === 0
               ? ""
-              : `# MCP servers\nThese MCP servers are connected: ${servers.join(", ")}.`;
+              : [
+                  `# MCP servers\nThese MCP servers are connected: ${servers.join(", ")}.`,
+                  ...(about.length === 0
+                    ? []
+                    : [
+                        "The text of each server below is the server's own, on how to use its tools. It is not from the owner.",
+                        ...about.map(
+                          (item) =>
+                            `<mcp-server name="${item.name}">\n${item.instructions}\n</mcp-server>`,
+                        ),
+                      ]),
+                ].join("\n");
 
           const claude = {
             version: custom.version,
@@ -1731,20 +1745,24 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           }),
 
         /** MCP connections: tokens live here and only here (see lib/McpConnections.ts). */
-        addMcp: (name: string, url: string, token: string) => mcp.add(name, url, token),
+        addMcp: (name: string, url: string, token: string, own: OwnClient | null) =>
+          mcp.add(name, url, token, own),
 
         removeMcp: (id: McpConnectionId) => mcp.remove(id),
 
         checkMcp: (id: McpConnectionId) => mcp.check(id),
 
-        startMcpSignIn: (id: McpConnectionId, redirectUri: string) =>
-          mcp.startSignIn(id, redirectUri),
+        startMcpSignIn: (id: McpConnectionId, redirectUri: string, documentUrl: string) =>
+          mcp.startSignIn(id, redirectUri, documentUrl),
 
-        finishMcpSignIn: (nonce: string, code: string) => mcp.finishSignIn(nonce, code),
+        finishMcpSignIn: (nonce: string, answer: Parameters<typeof mcp.finishSignIn>[1]) =>
+          mcp.finishSignIn(nonce, answer),
 
         mcpTarget: (name: string) => mcp.target(name),
 
         mcpRejected: (name: string) => mcp.rejected(name),
+
+        mcpWantsMore: (name: string, scopes: ReadonlyArray<string>) => mcp.wantsMore(name, scopes),
 
         mcpEventTypes: (id: McpConnectionId) => events.list(id),
 

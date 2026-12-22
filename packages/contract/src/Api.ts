@@ -999,6 +999,16 @@ const AddMcpConnection = Rpc.make("AddMcpConnection", {
     name: Schema.String,
     url: Schema.String,
     token: Schema.String,
+    /** The owner's own OAuth client, for a server that lets no new client register. */
+    client: Schema.optional(
+      Schema.Struct({
+        id: Schema.String,
+        /** Empty: a public client. */
+        secret: Schema.String,
+        /** person: the owner signs in. app: the client signs in as itself. */
+        signIn: Schema.Literals(["person", "app"]),
+      }),
+    ),
   },
   success: Project,
   error: ApiError,

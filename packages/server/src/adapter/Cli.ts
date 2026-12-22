@@ -518,6 +518,15 @@ const claude: CliSpec = {
       : Effect.fail(new AdapterError({ message: "wrong grant for Claude", retryable: false })),
 };
 
+/** The MCP servers of an Antigravity thread, written by the Thread DO with the container's files. */
+export const AGY_MCP_FILE = "/var/farstep/agy-mcp.json";
+
+/**
+ * Put the servers where the CLI reads them: `~/.gemini/config/mcp_config.json` (its docs,
+ * 2026-12), and the path that its older versions used. A missing file is not an error.
+ */
+const AGY_MCP_INSTALL = `{ [ ! -f ${AGY_MCP_FILE} ] || for dir in /root/.gemini/config /root/.gemini/antigravity; do mkdir -p "$dir" && cp ${AGY_MCP_FILE} "$dir/mcp_config.json"; done; }`;
+
 const antigravity: CliSpec = {
   provider: "antigravity-subscription",
   // No confirmed agy command or flag for compaction or effort yet.
@@ -543,7 +552,8 @@ const antigravity: CliSpec = {
     AccessGrant.guards.AgyCache(grant)
       ? host
           .sh(
-            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf -`,
+            // The servers go in after the sign-in files, which may hold a config of their own.
+            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf - && ${AGY_MCP_INSTALL}`,
           )
           .pipe(Effect.as({}))
       : Effect.fail(new AdapterError({ message: "wrong grant for Antigravity", retryable: false })),

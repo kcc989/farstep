@@ -192,6 +192,16 @@
                         }
                       ]
                     },
+                    "app": {
+                      "anyOf": [
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "tools": {
                       "anyOf": [
                         {
@@ -647,6 +657,16 @@
                       }
                     ]
                   },
+                  "app": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "tools": {
                     "anyOf": [
                       {
@@ -1093,6 +1113,16 @@
                           "token",
                           "oauth"
                         ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "app": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
                       },
                       {
                         "type": "null"
@@ -1751,6 +1781,16 @@
                           "token",
                           "oauth"
                         ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "app": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
                       },
                       {
                         "type": "null"
@@ -8224,6 +8264,16 @@
                           "token",
                           "oauth"
                         ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "app": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
                       },
                       {
                         "type": "null"
@@ -19935,6 +19985,41 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "client",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "secret": {
+                    "type": "string"
+                  },
+                  "signIn": {
+                    "type": "string",
+                    "enum": [
+                      "person",
+                      "app"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "secret",
+                  "signIn"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -20112,6 +20197,16 @@
                           "token",
                           "oauth"
                         ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "app": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
                       },
                       {
                         "type": "null"
@@ -20323,6 +20418,37 @@
           },
           "token": {
             "type": "string"
+          },
+          "client": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "secret": {
+                    "type": "string"
+                  },
+                  "signIn": {
+                    "type": "string",
+                    "enum": [
+                      "person",
+                      "app"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "secret",
+                  "signIn"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -20528,6 +20654,16 @@
                           "token",
                           "oauth"
                         ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "app": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
                       },
                       {
                         "type": "null"
@@ -20936,6 +21072,16 @@
                           "token",
                           "oauth"
                         ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "app": {
+                    "anyOf": [
+                      {
+                        "type": "boolean"
                       },
                       {
                         "type": "null"

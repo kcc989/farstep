@@ -88,6 +88,8 @@ import * as Artifacts from "./lib/Artifacts.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
+import * as McpAuth from "./lib/McpAuth.ts";
+import * as McpBridge from "./lib/McpBridge.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
@@ -217,6 +219,9 @@ const forward = (request: globalThis.Request, headers: Headers) =>
 const SUGGEST_WITHIN_MS = 60 * 60 * 1000;
 
 const MCP_CALLBACK = "/mcp/callback";
+
+/** This deployment's OAuth client metadata document: its address is the client ID. */
+const MCP_CLIENT = "/mcp/client.json";
 
 /** Where MCP servers POST webhook events: /mcp/events/{projectId}/{subscriptionId}. */
 const MCP_EVENTS = "/mcp/events/";
@@ -1327,6 +1332,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
+    /** A connected server for a CLI agent, answered by the calling thread. */
+    const bridgeServer = (threadId: string, projectId: string, name: string, request: Request) =>
+      Effect.gen(function* () {
+        // No stream from server to client: the thread delivers late results as new turns.
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const stub = threads.getByName(threadId);
+        const summary = yield* stub.summary();
+
+        if (summary === null || summary.projectId !== projectId)
+          return denied("MCP needs a thread of this project");
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const reply = yield* stub
+          .mcpBridge(name, text)
+          .pipe(Effect.catchTag("McpThreadError", () => Effect.succeed(undefined)));
+
+        if (reply === undefined) return denied(`no MCP connection named ${name}`);
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
     /* ---------- MCP gateway ---------- */
 
     const mcpGateway = (props: Extract<InterceptProps, { _tag: "Mcp" }>) =>
@@ -1338,6 +1371,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const url = new URL(request.url);
         const [, name = "", ...rest] = url.pathname.split("/");
 
+        if (name.startsWith(McpBridge.GATE_PREFIX) && props.threadId !== undefined)
+          return yield* bridgeServer(
+            props.threadId,
+            props.projectId,
+            decodeURIComponent(name.slice(McpBridge.GATE_PREFIX.length)),
+            request,
+          );
+
         if (decodeURIComponent(name) === Memory.MEMORY_SERVER)
           return yield* memoryServer(props, request);
 
@@ -1348,6 +1389,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (name === FilesMcp.FILES_SERVER) return yield* filesServer(props.projectId, request);
 
         if (name === LINEAR_SERVER) return yield* linearServer(props, request, rest, url.search);
+
+        // A CLI agent in a container: its thread is the server's client, and the CLI
+        // gets a plain server in front of it (lib/McpBridge.ts).
+        if (props.threadId !== undefined && props.threadId !== "")
+          return yield* bridgeServer(
+            props.threadId,
+            props.projectId,
+            decodeURIComponent(name),
+            request,
+          );
 
         const target = yield* projects
           .getByName(props.projectId)
@@ -1372,6 +1423,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const response = yield* forward(new Request(upstream, request), headers);
 
+        if (response.status === 403) {
+          const scopes = McpAuth.missingScopes(response.headers["www-authenticate"] ?? null);
+
+          if (scopes !== null)
+            yield* projects
+              .getByName(props.projectId)
+              .mcpWantsMore(decodeURIComponent(name), scopes);
+        }
+
         if (response.status !== 401) return response;
 
         // The token failed: pause the connection, and keep the server's OAuth
@@ -1390,21 +1450,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const mcpCallback = (url: URL) =>
       Effect.gen(function* () {
         const [projectId = "", nonce = ""] = (url.searchParams.get("state") ?? "").split("~");
-        const code = url.searchParams.get("code");
         const known = yield* knownProject(projectId);
 
-        if (!known || nonce === "" || code === null) {
-          return signInPage(
-            "Sign-in failed",
-            url.searchParams.get("error_description") ??
-              url.searchParams.get("error") ??
-              "The link is not valid.",
-          );
-        }
+        if (!known || nonce === "") return signInPage("Sign-in failed", "The link is not valid.");
 
         return yield* projects
           .getByName(projectId)
-          .finishMcpSignIn(nonce, code)
+          .finishMcpSignIn(nonce, {
+            code: url.searchParams.get("code"),
+            iss: url.searchParams.get("iss"),
+            error: url.searchParams.get("error_description") ?? url.searchParams.get("error"),
+          })
           .pipe(
             Effect.map((name) =>
               signInPage(`${name} is connected`, "You can close this window and go back."),
@@ -3613,8 +3669,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "Use an https URL." });
               }
 
+              const { client } = payload;
+
+              if (client?.signIn === "app" && client.secret.trim() === "") {
+                return yield* new Invalid({
+                  message: "An app that signs in as itself needs a client secret.",
+                });
+              }
+
               return yield* stub
-                .addMcp(payload.name, payload.url, payload.token.trim())
+                .addMcp(
+                  payload.name,
+                  payload.url,
+                  client === undefined ? payload.token.trim() : "",
+                  client === undefined
+                    ? null
+                    : {
+                        clientId: client.id.trim(),
+                        clientSecret: client.secret.trim() || null,
+                        signIn: client.signIn,
+                        issuer: null,
+                      },
+                )
                 .pipe(
                   Effect.catchTag("McpConnectionError", (cause) =>
                     Effect.fail(new Invalid({ message: cause.message })),
@@ -3739,7 +3815,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
 
               return yield* stub
-                .startMcpSignIn(payload.connectionId, `https://${host}${MCP_CALLBACK}`)
+                .startMcpSignIn(
+                  payload.connectionId,
+                  `https://${host}${MCP_CALLBACK}`,
+                  `https://${host}${MCP_CLIENT}`,
+                )
                 .pipe(
                   Effect.catchTag("McpConnectionError", (cause) =>
                     Effect.fail(new Invalid({ message: cause.message })),
@@ -4122,6 +4202,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
       if (url.pathname === MCP_SANDBOX_PATH && request.method === "GET") {
         return HttpServerResponse.html(MCP_SANDBOX_HTML).pipe(
           HttpServerResponse.setHeader("cache-control", "public, max-age=300"),
+        );
+      }
+
+      // Public: authorization servers fetch it during a sign-in.
+      if (url.pathname === MCP_CLIENT && request.method === "GET") {
+        const origin = `https://${request.headers["x-forwarded-host"] ?? request.headers["host"] ?? url.host}`;
+
+        return yield* HttpServerResponse.json(
+          McpAuth.clientDocument(`${origin}${MCP_CLIENT}`, `${origin}${MCP_CALLBACK}`),
+          { headers: { "cache-control": "public, max-age=3600" } },
         );
       }
 

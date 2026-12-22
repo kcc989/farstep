@@ -147,6 +147,25 @@ Connections belong to the project. Tokens live in the `Project` DO, encrypted.
 - Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
   `McpGateway` adds the token.
 
+Farstep speaks revision 2026-07-28 (`lib/McpModern.ts`) and the older ones with a handshake,
+2024-11-05 to 2025-11-25 (`lib/McpLegacy.ts`). The Tasks, Apps, Events and Skills extensions
+are supported.
+
+- The CLIs do not support all of this, so a CLI never talks to a connected server itself. The
+  gateway gives it a plain older server (`lib/McpBridge.ts`), and the `Thread` DO makes the
+  real call. Forms, tasks and App pages therefore work in every run mode.
+- A call that needs the owner, or takes longer than the CLI waits, returns a note to the
+  agent. The result comes later as a new turn. If a restart cuts off such a call, the agent
+  is told that the result is lost.
+- A server's skills are behind one tool, `load_skill`. The owner approves each skill once per
+  chat. Farstep checks the size and digest of each file, and asks again if the skill changes.
+- Sign-in (`lib/McpAuth.ts`) uses the owner's own OAuth client if there is one, then the
+  client metadata document at `/mcp/client.json`, then dynamic registration. An owner's client
+  can also sign in as an app (client credentials with a secret).
+- Not supported: the old HTTP+SSE transport of 2024-11-05, the experimental tasks of
+  2025-11-25, and enterprise-managed authorization. A server's model requests need an API key
+  or Codex credential on the thread.
+
 ### Tool search
 
 Each model call reads every loaded tool definition, so many connected servers cost context
@@ -158,7 +177,7 @@ connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
   loads stays loaded for the rest of the conversation. Below that size, all are loaded.
 - Claude Code has its own tool search, on by default. `mcp.json` sets `alwaysLoad` on
   Farstep's servers, so a quick question needs no search step.
-- Antigravity: gets no connected MCP servers, so there is nothing to search.
+- Antigravity: gets the connected servers' tools with no search.
 - Controls do not change: a tool that is off is not in the search, and a loaded tool passes
   the same gate on each call.
 
@@ -179,7 +198,7 @@ without one keeps its short tool list.
   finished calls again.
 - Claude Code gets `run_program` on the built-in `farstep` server, for connected tools only.
   Its own tools (Bash, Edit) are not in the program.
-- Antigravity: no MCP servers there, so no code mode.
+- Antigravity: does not get the `farstep` server, so no code mode.
 - The controls key is `code_mode`: off removes the tool, and ask puts each program to the
   owner first.
 

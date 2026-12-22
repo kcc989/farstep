@@ -67,6 +67,8 @@ export const McpConnection = Schema.Struct({
   status: Schema.Literals(["active", "expired", "pending"]),
   /** How the gateway signs requests. Missing on connections made before OAuth: token. */
   auth: Schema.optional(Schema.Literals(["none", "token", "oauth"])),
+  /** Signs in as an app of its own (client credentials): nobody has to sign in. */
+  app: Schema.optional(Schema.Boolean),
   /** Tool names from the last check. */
   tools: Schema.optional(Schema.Array(Schema.String)),
   /** Why the last check failed, or null when it passed. */

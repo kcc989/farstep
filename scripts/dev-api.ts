@@ -2978,19 +2978,20 @@ const handlers = Api.toLayer({
   GetSetupCache: () =>
     Effect.succeed({ builtAt: Date.now() - 3 * 60 * MINUTE, bytes: 184_000_000 }),
   ClearSetupCache: () => Effect.void,
-  AddMcpConnection: ({ projectId: key, name, url, token }) =>
+  AddMcpConnection: ({ projectId: key, name, url, token, client }) =>
     Effect.flatMap(projectOf(key), (project) =>
       patchProject(key, {
         mcp: [
           ...project.mcp,
-          token === ""
+          token === "" && client?.signIn !== "app"
             ? { id: McpConnectionId.make(id("mcp")), name, url, status: "pending", auth: "oauth" }
             : {
                 id: McpConnectionId.make(id("mcp")),
                 name,
                 url,
                 status: "active",
-                auth: "token",
+                auth: client === undefined ? "token" : "oauth",
+                app: client?.signIn === "app",
                 tools: ["search", "create_issue"],
               },
         ],

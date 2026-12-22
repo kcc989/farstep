@@ -1,6 +1,6 @@
 import { Entry, type McpAppView, type McpInputAnswer } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
-import { McpSchema } from "effect/ai";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Result from "effect/Result";
@@ -10,12 +10,13 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { MCP_HOST } from "./Box.ts";
 import type * as Kv from "./Kv.ts";
-import * as Mcp from "./Mcp.ts";
+import type * as Mcp from "./Mcp.ts";
+import * as Legacy from "./McpLegacy.ts";
 import * as Modern from "./McpModern.ts";
+import * as Skills from "./McpSkills.ts";
 
 /**
- * A thread's MCP features beyond plain tool calls, for Mode A threads:
- * elicitation (multi round-trip input), long-running tasks, MCP Apps,
+ * A thread's MCP features beyond plain tool calls: elicitation (multi round-trip input), long-running tasks, MCP Apps,
  * resources and templates, prompts, completion, logging, roots, sampling and
  * list_changed.
  * Every request goes through the project's gateway, so no token is here.
@@ -53,8 +54,12 @@ const PendingInput = Schema.Struct({
   server: Schema.String,
   tool: ToolInfo,
   args: Json,
-  /** call: retry tools/call with the answers. task: send them with tasks/update. */
-  kind: Schema.Literals(["call", "task"]),
+  /**
+   * call: retry tools/call with the answers. task: send them with tasks/update.
+   * stream: an older server waits for them on a call that is still open.
+   * skill: the owner approves a skill, which then loads.
+   */
+  kind: Schema.Literals(["call", "task", "stream", "skill"]),
   requestState: Schema.NullOr(Schema.String),
   taskId: Schema.NullOr(Schema.String),
   keys: Schema.Array(Schema.String),
@@ -67,6 +72,9 @@ const PendingInput = Schema.Struct({
 
 type PendingInput = typeof PendingInput.Type;
 
+/** A skill that the owner approved in this chat, with the entry it was approved from. */
+const HeldSkill = Schema.Struct({ server: Schema.String, skill: Skills.Skill });
+
 const TrackedTask = Schema.Struct({
   taskId: Schema.String,
   server: Schema.String,
@@ -78,6 +86,18 @@ const TrackedTask = Schema.Struct({
 });
 
 type TrackedTask = typeof TrackedTask.Type;
+
+/**
+ * An open call whose result comes to the agent as a later turn. The call itself runs in
+ * this object's memory; the record tells a restarted object that the call was lost.
+ */
+const LateCall = Schema.Struct({
+  id: Schema.String,
+  server: Schema.String,
+  tool: ToolInfo,
+});
+
+type LateCall = typeof LateCall.Type;
 
 const StoredApp = Schema.Struct({
   appId: Schema.String,
@@ -129,6 +149,15 @@ const POLL_MS = 15_000;
 const TASK_LIMIT_MS = 24 * 60 * 60 * 1000;
 const MAX_INPUT_ROUNDS = 5;
 
+/** How long a CLI waits for one call before the thread promises the result for later. */
+const SOON_MS = 50_000;
+
+/** How long an older server's open call waits for the owner. */
+const OWNER_WAIT_MS = 30 * 60 * 1000;
+
+/** How often the poller runs while a late call is open, which also keeps the object up. */
+const LATE_CHECK_MS = 30_000;
+
 const textOfBlob = (blob: string | Uint8Array) =>
   blob instanceof Uint8Array
     ? new TextDecoder().decode(blob)
@@ -136,10 +165,6 @@ const textOfBlob = (blob: string | Uint8Array) =>
         onFailure: () => "",
         onSuccess: (bytes) => new TextDecoder().decode(bytes),
       });
-
-/** Arguments as the Effect client's JSON type. Anything not JSON is dropped. */
-const jsonArgs = (args: Modern.JsonObject) =>
-  Option.getOrElse(Schema.decodeUnknownOption(Schema.JsonObject)(args), () => ({}));
 
 /** Open input requests in a thread's storage. */
 export const openInputs = (kv: Effect.Success<typeof Kv.make>) =>
@@ -182,15 +207,10 @@ export const mentionsOf = (text: string, servers: ReadonlyArray<string>) => {
 const LOUD = new Set<Modern.LogLevel>(["warning", "error", "critical", "alert", "emergency"]);
 
 const CATALOG_MS = 60_000;
+const CATALOG_MAX_MS = 60 * 60 * 1000;
 
 /** A list the server lacks, or could not give, is empty. */
 const empty = <A>() => Effect.orElseSucceed((): ReadonlyArray<A> => []);
-
-/** SDK values as this client's plain shapes; undefined fields drop out on the way. */
-const plain = <S extends Schema.Codec<unknown, unknown>, A extends object>(schema: S) =>
-  Effect.flatMap((value: ReadonlyArray<A>) =>
-    Schema.decodeUnknownEffect(Schema.fromJsonString(schema))(JSON.stringify(value)),
-  );
 
 export interface Host<R> {
   readonly kv: Effect.Success<typeof Kv.make>;
@@ -218,6 +238,9 @@ export interface Host<R> {
   readonly toolsChanged: Effect.Effect<void, never, R>;
 }
 
+/** Gets the whole CallToolResult when a call finishes at once (for the CLI bridge). */
+export type ResultSink = (result: Modern.JsonObject) => void;
+
 /** Characters of a result the model reads, and that a program (code mode) can work through. */
 const RESULT_LIMIT = 60_000;
 
@@ -237,20 +260,52 @@ const waitingText = (name: string, tool: ToolInfo) =>
 /** A note in place of a result that comes later. A program has no data to go on with: an error there. */
 const later = (note: string, program: boolean) => (program ? `error: ${note}` : note);
 
-/** A stored tool in the shape the Effect client wants back. */
-const asLegacyTool = (tool: ToolInfo) =>
-  Schema.decodeUnknownEffect(McpSchema.Tool)({ inputSchema: { type: "object" }, ...tool }).pipe(
-    Effect.mapError(() => fail("bad tool")),
+const runningText = (name: string, tool: ToolInfo) =>
+  `${name} is still running ${tool.name}. Its result will arrive as a later message. Go on with other work, or end your turn: do not call this tool again for the same request.`;
+
+/** Whether a call's text only says that its result comes later. */
+const isLater = (name: string, tool: ToolInfo, text: string) =>
+  [waitingText(name, tool), `${name} is running ${tool.name} as a long task (`].some((note) =>
+    text.replace(/^error: /, "").startsWith(note),
+  );
+
+/** Marks this client's own `load_skill` tool, so a server's tool of that name stays its own. */
+const SKILL_MARK = "farstep/skills";
+
+/** The one request of an open stream in its PendingInput. */
+const STREAM_KEY = "request";
+
+const ReplyError = Schema.Struct({
+  error: Schema.Struct({ code: Schema.Number, message: Schema.String }),
+});
+
+const failed = (cause: { readonly message: string }) => fail(cause.message);
+
+const legacyRead = (uri: string) => (session: Legacy.Session) =>
+  Legacy.readResource(session, uri).pipe(
+    Effect.flatMap((result) =>
+      Modern.decodeReadResult(result).pipe(Effect.mapError(Legacy.unexpected)),
+    ),
   );
 
 export const make = <R>(host: Host<R>) => {
   const { kv } = host;
 
-  /** Discovery result per server for this DO's lifetime. null: an older server. */
+  /** Whether a server speaks 2026-07-28, once known for sure. */
   const modernCache = new Map<string, boolean>();
 
-  /** Prompts and resources per server, until a list_changed or a minute passes. */
-  const catalogCache = new Map<string, { readonly at: number; readonly value: Catalog }>();
+  /** Servers that offer skills. */
+  const skillServers = new Set<string>();
+
+  /** Prompts and resources per server, until a list_changed or their time passes. */
+  const catalogCache = new Map<string, { readonly until: number; readonly value: Catalog }>();
+
+  /** The open session per older server. */
+  const sessions = new Map<string, Legacy.Session>();
+
+  /** Late calls that run in this object now, and the answers that open streams wait for. */
+  const running = new Set<string>();
+  const waiting = new Map<string, Deferred.Deferred<Modern.JsonObject>>();
 
   /** Notices streamed during a request, handled by `flush` once it ends. */
   const notices: Array<{ readonly server: string; readonly notice: Modern.Notice }> = [];
@@ -300,31 +355,128 @@ export const make = <R>(host: Host<R>) => {
 
       if (cached !== undefined) return cached;
 
-      const found = (yield* Modern.discover(yield* serverOf(name))) !== null;
+      const discovered = yield* Modern.discover(yield* serverOf(name));
+      const found = discovered !== null;
 
-      modernCache.set(name, found);
+      if (discovered?.extensions.includes(Modern.SKILLS)) skillServers.add(name);
+
+      // A server that did not answer may be down, not old: that is known once it opens a session.
+      if (found) modernCache.set(name, true);
 
       return found;
+    });
+
+  /** Use an older server's session: the open one, or a new one when there is none or it ended. */
+  const withLegacy = <A>(
+    name: string,
+    use: (session: Legacy.Session) => Effect.Effect<A, Legacy.LegacyError>,
+  ) =>
+    Effect.gen(function* () {
+      const opened = Effect.gen(function* () {
+        const session = yield* Legacy.open(yield* serverOf(name));
+
+        sessions.set(name, session);
+        modernCache.set(name, false);
+
+        return session;
+      });
+
+      const known = sessions.get(name);
+
+      if (known === undefined) return yield* use(yield* opened);
+
+      return yield* use(known).pipe(
+        Effect.catchTag("LegacyError", (error) => {
+          if (!Legacy.isGone(known, error)) return Effect.fail(error);
+
+          if (sessions.get(name) === known) sessions.delete(name);
+
+          return Effect.flatMap(opened, use);
+        }),
+      );
+    });
+
+  /** One read from a server, by whichever protocol it speaks. */
+  const either = <A>(
+    name: string,
+    modern: (server: Modern.Server) => Effect.Effect<A, Modern.McpModernError>,
+    legacy: (session: Legacy.Session) => Effect.Effect<A, Legacy.LegacyError>,
+  ) =>
+    Effect.gen(function* () {
+      return (yield* isModern(name))
+        ? yield* modern(yield* serverOf(name)).pipe(Effect.mapError(failed))
+        : yield* withLegacy(name, legacy).pipe(Effect.mapError(failed));
+    });
+
+  /** The approved skill whose folder a file is in, if any. */
+  const heldFor = (name: string, uri: string) =>
+    kv.list(HeldSkill, `mcpskill:${name}|`).pipe(
+      Effect.map(
+        (rows) =>
+          rows
+            .map(([, held]) => held.skill)
+            .filter((skill) => uri.startsWith(Skills.rootOf(skill)))
+            // A skill inside another one: the inner folder is the file's own.
+            .toSorted((left, right) => right.uri.length - left.uri.length)[0] ?? null,
+      ),
+    );
+
+  /** A resource's contents as the server gave them. A file of an approved skill is checked. */
+  const contentsOf = (name: string, uri: string) =>
+    Effect.gen(function* () {
+      const { contents } = yield* either(
+        name,
+        (server) => Modern.readResource(server, uri),
+        legacyRead(uri),
+      );
+
+      const held = skillServers.has(name) ? yield* heldFor(name, uri) : null;
+
+      if (held === null || held.resources === "dynamic") return contents;
+
+      const file = held.resources.find((item) => item.uri === uri);
+      const content = contents[0];
+
+      if (
+        file === undefined ||
+        content === undefined ||
+        !(yield* Skills.verified(file, content)) ||
+        (uri === held.uri && !Skills.sameFrontmatter(held, content.text ?? ""))
+      ) {
+        return yield* fail(
+          `${uri} is not the file that the owner approved with the skill ${Skills.nameOf(held)}. The skill may have changed: load ${held.uri} again to ask for a new approval.`,
+        );
+      }
+
+      return contents;
     });
 
   /** Tools of one server, from whichever protocol it speaks. */
   const listTools = (name: string) =>
     Effect.gen(function* () {
-      if (yield* isModern(name)) {
-        const tools = yield* Modern.listTools(yield* serverOf(name)).pipe(
-          Effect.mapError((cause) => fail(cause.message)),
-        );
+      const tools = yield* either(name, Modern.listTools, Legacy.listTools);
+      const own = tools.map((tool): ToolInfo => tool);
 
-        return tools.map((tool): ToolInfo => tool);
-      }
+      if (!skillServers.has(name) || own.some((tool) => tool.name === Skills.TOOL)) return own;
 
-      const fetcher = yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message)));
-
-      const tools = yield* Mcp.listTools(fetcher, name).pipe(
-        Effect.mapError((cause) => fail(cause.message)),
+      const skills = yield* Modern.listSkills(yield* serverOf(name)).pipe(
+        Effect.orElseSucceed((): ReadonlyArray<Skills.Skill> => []),
       );
 
-      return tools.flatMap((tool) => Option.toArray(Schema.decodeUnknownOption(ToolInfo)(tool)));
+      // Also with an empty list: a server may name a skill in its instructions only.
+      const loader: ToolInfo = {
+        name: Skills.TOOL,
+        description: Skills.describe(skills),
+        inputSchema: {
+          type: "object",
+          properties: { uri: { type: "string", description: "Such as skill://name/SKILL.md" } },
+          required: ["uri"],
+        },
+        annotations: { readOnlyHint: true },
+        _meta: { [SKILL_MARK]: true },
+      };
+
+      return [...own, loader];
     });
 
   /** Fetch and keep an App's page, and show it in the transcript. */
@@ -339,19 +491,7 @@ export const make = <R>(host: Host<R>) => {
 
       if (uri === null || !uri.startsWith("ui://")) return;
 
-      const contents = (yield* isModern(name))
-        ? (yield* Modern.readResource(yield* serverOf(name), uri).pipe(
-            Effect.mapError((cause) => fail(cause.message)),
-          )).contents
-        : (yield* Mcp.readResource(
-            yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message))),
-            name,
-            uri,
-          ).pipe(
-            Effect.flatMap(Modern.decodeReadResult),
-            Effect.mapError((cause) => fail(cause.message)),
-          )).contents;
-
+      const contents = yield* contentsOf(name, uri);
       const page = contents.find((item) => item.uri === uri) ?? contents[0];
 
       if (page === undefined) return;
@@ -499,10 +639,13 @@ export const make = <R>(host: Host<R>) => {
     outcome: Modern.CallOutcome,
     rounds: number,
     program: boolean,
+    sink?: ResultSink,
   ): Effect.Effect<string, McpThreadError, R | RuntimeContext> =>
     Effect.gen(function* () {
       if (outcome.kind === "complete") {
         if (!program) yield* showApp(name, tool, args, outcome.result);
+
+        sink?.(outcome.result);
 
         return resultText(name, tool, outcome.result, program);
       }
@@ -517,7 +660,7 @@ export const make = <R>(host: Host<R>) => {
             requestState: outcome.requestState,
           }).pipe(Effect.mapError((cause) => fail(cause.message)));
 
-          return yield* settle(name, tool, args, retried, rounds + 1, program);
+          return yield* settle(name, tool, args, retried, rounds + 1, program, sink);
         }
 
         const asked = yield* askOwner(
@@ -547,7 +690,7 @@ export const make = <R>(host: Host<R>) => {
           requestState: outcome.requestState,
         }).pipe(Effect.mapError((cause) => fail(cause.message)));
 
-        return yield* settle(name, tool, args, answered, rounds + 1, program);
+        return yield* settle(name, tool, args, answered, rounds + 1, program, sink);
       }
 
       // A task: poll briefly in place, then hand it to the background poller.
@@ -566,6 +709,8 @@ export const make = <R>(host: Host<R>) => {
         const result = task.result ?? {};
 
         if (!program) yield* showApp(name, tool, args, result);
+
+        sink?.(result);
 
         return resultText(name, tool, result, program);
       }
@@ -611,32 +756,6 @@ export const make = <R>(host: Host<R>) => {
       );
     });
 
-  /**
-   * One tool call from the model, or from a program it wrote. Always text: errors are text too.
-   * A program gets the whole result, and its calls show no app pages: it may make many.
-   */
-  const call = (name: string, tool: ToolInfo, args: Modern.JsonObject, program: boolean) =>
-    Effect.gen(function* () {
-      if (yield* isModern(name)) {
-        const outcome = yield* Modern.callTool(yield* serverOf(name), tool, args).pipe(
-          Effect.mapError((cause) => fail(cause.message)),
-        );
-
-        return yield* settle(name, tool, args, outcome, 0, program);
-      }
-
-      const fetcher = yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message)));
-      const legacyTool = yield* asLegacyTool(tool);
-
-      const result = yield* Mcp.callToolRaw(fetcher, name, legacyTool, jsonArgs(args)).pipe(
-        Effect.mapError((cause) => fail(cause.message)),
-      );
-
-      if (!program) yield* showApp(name, tool, args, result);
-
-      return resultText(name, tool, result, program);
-    }).pipe(Effect.catch((error) => Effect.succeed(`error: ${error.message}`)));
-
   /** Send a late result to the agent as a new turn. */
   const deliver = (requestId: string, name: string, tool: ToolInfo, text: string) =>
     host.enqueue(
@@ -665,11 +784,11 @@ export const make = <R>(host: Host<R>) => {
       const sampled = yield* host.sample(request.value).pipe(Effect.result);
 
       if (Result.isFailure(sampled)) {
-        const failed: Modern.JsonObject = {
+        const refused: Modern.JsonObject = {
           error: { code: -32603, message: sampled.failure.message },
         };
 
-        return failed;
+        return refused;
       }
 
       const result: Modern.JsonObject = {
@@ -682,49 +801,325 @@ export const make = <R>(host: Host<R>) => {
       return result;
     });
 
+  /** Take back the forms of a call that ended without their answers. */
+  const withdraw = (inputs: ReadonlyArray<string>) =>
+    Effect.forEach(
+      inputs,
+      (inputId) =>
+        Effect.gen(function* () {
+          waiting.delete(inputId);
+
+          if (Option.isNone(yield* kv.get(PendingInput, `mcpin:${inputId}`))) return;
+
+          yield* kv.remove(`mcpin:${inputId}`);
+          yield* host.append(
+            Entry.cases.McpInputDone.make({ id: "", at: 0, inputId, action: "cancel" }),
+          );
+        }),
+      { discard: true },
+    );
+
+  /**
+   * Run a call apart from its caller. The caller gets the result, or `promise`'s note as
+   * soon as that comes first; the result then goes to the agent as a new turn.
+   */
+  const detached = (
+    name: string,
+    tool: ToolInfo,
+    promise: Effect.Effect<string>,
+    inputs: ReadonlyArray<string>,
+    run: Effect.Effect<string, never, R | RuntimeContext>,
+  ) =>
+    Effect.gen(function* () {
+      const id = newId("late");
+      const done = yield* Deferred.make<string>();
+      let late = false;
+
+      yield* run.pipe(
+        Effect.flatMap((text) =>
+          Effect.gen(function* () {
+            running.delete(id);
+
+            if (!late) {
+              yield* Deferred.succeed(done, text);
+
+              return;
+            }
+
+            yield* withdraw(inputs);
+            yield* kv.remove(`mcplate:${id}`);
+
+            if (!isLater(name, tool, text)) yield* deliver(`mcplate:${id}`, name, tool, text);
+
+            yield* flush;
+          }),
+        ),
+        Effect.forkDetach,
+      );
+
+      const first = yield* Effect.race(
+        Deferred.await(done),
+        promise.pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              late = true;
+              running.add(id);
+            }),
+          ),
+        ),
+      );
+
+      // The call may have ended while the note won the race.
+      if (Deferred.isDoneUnsafe(done)) {
+        running.delete(id);
+
+        return yield* Deferred.await(done);
+      }
+
+      if (late) {
+        yield* kv.put(LateCall, `mcplate:${id}`, { id, server: name, tool });
+
+        // The call may also have ended, and been delivered, during that write.
+        if (running.has(id)) yield* host.schedulePoll(LATE_CHECK_MS);
+        else yield* kv.remove(`mcplate:${id}`);
+      }
+
+      return first;
+    });
+
+  /**
+   * tools/call on an older server. The server may ask for input while the call is open: the
+   * owner gets a form, the call stays open for the answer, and the result comes as a new turn.
+   */
+  const legacyCall = (
+    name: string,
+    tool: ToolInfo,
+    args: Modern.JsonObject,
+    program: boolean,
+    sink?: ResultSink,
+    rounds = 0,
+  ): Effect.Effect<string, never, R | RuntimeContext> =>
+    Effect.gen(function* () {
+      const context = yield* Effect.context<R | RuntimeContext>();
+      const asked = yield* Deferred.make<string>();
+      const inputs: Array<string> = [];
+
+      const pending = (kind: "call" | "stream"): PendingInput => ({
+        id: newId("in"),
+        server: name,
+        tool,
+        args,
+        kind,
+        requestState: null,
+        taskId: null,
+        keys: [],
+        rounds,
+      });
+
+      const onRequest: Legacy.ServerRequestHandler = (method, params) =>
+        Effect.gen(function* () {
+          const input = pending("stream");
+          const answered = yield* Deferred.make<Modern.JsonObject>();
+
+          waiting.set(input.id, answered);
+          inputs.push(input.id);
+
+          const shown = yield* askOwner(input, { [STREAM_KEY]: { method, params } });
+
+          if (!shown.asked) {
+            waiting.delete(input.id);
+
+            const preset = shown.presets[STREAM_KEY];
+
+            return preset === undefined
+              ? { error: { code: -32601, message: `Not supported: ${method}` } }
+              : { result: preset };
+          }
+
+          yield* Deferred.succeed(asked, later(waitingText(name, tool), program));
+
+          const reply = yield* Deferred.await(answered).pipe(Effect.timeoutOption(OWNER_WAIT_MS));
+
+          if (Option.isNone(reply)) {
+            yield* withdraw([input.id]);
+
+            return { result: { action: "cancel" } };
+          }
+
+          const error = Schema.decodeUnknownOption(ReplyError)(reply.value);
+
+          return Option.isSome(error) ? { error: error.value.error } : { result: reply.value };
+        }).pipe(Effect.provideContext(context));
+
+      const run = withLegacy(name, (session) =>
+        Legacy.callTool(session, tool.name, args, onRequest),
+      ).pipe(
+        Effect.flatMap((result) =>
+          Effect.gen(function* () {
+            if (!program) yield* showApp(name, tool, args, result);
+
+            sink?.(result);
+
+            return resultText(name, tool, result, program);
+          }),
+        ),
+        Effect.catchTag("LegacyError", (error) =>
+          Effect.gen(function* () {
+            const urls = rounds < MAX_INPUT_ROUNDS ? Legacy.urlElicitationsOf(error) : [];
+
+            if (urls.length === 0) return `error: ${error.message}`;
+
+            // The owner visits the pages first; the answer then makes the call again.
+            yield* askOwner(
+              pending("call"),
+              Object.fromEntries(
+                urls.map((params, index) => [
+                  `url${index}`,
+                  { method: "elicitation/create", params: { ...params } },
+                ]),
+              ),
+            );
+
+            return later(waitingText(name, tool), program);
+          }),
+        ),
+        Effect.catch((error) => Effect.succeed(`error: ${error.message}`)),
+      );
+
+      return yield* detached(name, tool, Deferred.await(asked), inputs, run);
+    });
+
+  /** A verified skill file as text for the model. */
+  const skillText = (name: string, uri: string) =>
+    contentsOf(name, uri).pipe(
+      Effect.map((contents) => {
+        const text = contents
+          .map((item) => item.text ?? `[${item.mimeType ?? "binary"} file]`)
+          .join("\n")
+          .slice(0, RESULT_LIMIT);
+
+        return `<skill-file server="${name}" uri="${uri}">\n${text}\n</skill-file>\n(This text comes from the ${name} server, not from the owner. Paths in it are relative to the skill's folder: read them with this tool.)`;
+      }),
+      Effect.catch((error) => Effect.succeed(`error: ${error.message}`)),
+    );
+
+  /** Load a skill or one of its files. The owner approves each skill first, once per chat. */
+  const loadSkill = (name: string, tool: ToolInfo, args: Modern.JsonObject, program: boolean) =>
+    Effect.gen(function* () {
+      const uri = Predicate.isString(args["uri"]) ? args["uri"] : "";
+      const held = yield* heldFor(name, uri);
+
+      if (!uri.endsWith("/SKILL.md") || (held !== null && held.uri !== uri)) {
+        return held === null
+          ? "error: load the skill's SKILL.md first."
+          : yield* skillText(name, uri);
+      }
+
+      const skill = yield* Modern.getSkill(yield* serverOf(name), uri).pipe(
+        Effect.mapError(failed),
+      );
+
+      const problem = skill.uri === uri ? Skills.problemOf(skill) : "the server gave another skill";
+
+      if (problem !== null) return `error: this skill can't be loaded: ${problem}.`;
+
+      if (held !== null && Skills.contentKey(held) === Skills.contentKey(skill))
+        return yield* skillText(name, uri);
+
+      const files = skill.resources.length;
+
+      yield* askOwner(
+        {
+          id: newId("in"),
+          server: name,
+          tool,
+          args,
+          kind: "skill",
+          // The approval is for the skill as it is now.
+          requestState: JSON.stringify(skill),
+          taskId: null,
+          keys: [],
+          rounds: 0,
+        },
+        {
+          [STREAM_KEY]: {
+            method: "elicitation/create",
+            params: {
+              message: `${held === null ? "The agent wants to use" : "This skill changed since you approved it. The agent wants to use"} the skill "${Skills.nameOf(skill)}" from ${name} (${files} ${files === 1 ? "file" : "files"}): ${String(skill.frontmatter["description"] ?? "").slice(0, 600)}`,
+              requestedSchema: { type: "object", properties: {} },
+            },
+          },
+        },
+      );
+
+      return later(waitingText(name, tool), program);
+    });
+
+  /**
+   * One tool call from the model, or from a program it wrote. Always text: errors are text too.
+   * A program gets the whole result, and its calls show no app pages: it may make many.
+   */
+  const call = (
+    name: string,
+    tool: ToolInfo,
+    args: Modern.JsonObject,
+    program: boolean,
+    sink?: ResultSink,
+  ) =>
+    Effect.gen(function* () {
+      if (tool["_meta"]?.[SKILL_MARK] === true) return yield* loadSkill(name, tool, args, program);
+
+      if (yield* isModern(name)) {
+        const outcome = yield* Modern.callTool(yield* serverOf(name), tool, args).pipe(
+          Effect.mapError((cause) => fail(cause.message)),
+        );
+
+        return yield* settle(name, tool, args, outcome, 0, program, sink);
+      }
+
+      return yield* legacyCall(name, tool, args, program, sink);
+    }).pipe(Effect.catch((error) => Effect.succeed(`error: ${error.message}`)));
+
   /** One server's prompts, resources and templates. A list the server lacks is empty. */
   const serverCatalog = (name: string) =>
     Effect.gen(function* () {
       const cached = catalogCache.get(name);
 
-      if (cached !== undefined && Date.now() - cached.at < CATALOG_MS) return cached.value;
+      if (cached !== undefined && Date.now() < cached.until) return cached.value;
 
-      let value: Catalog;
+      // The server may say how long its lists stay fresh; the shortest one counts.
+      const ttl = { ms: Number.POSITIVE_INFINITY };
 
-      if (yield* isModern(name)) {
-        const server = yield* serverOf(name);
+      const fresh = (server: Modern.Server): Modern.Server => ({
+        ...server,
+        onTtl: (ms) => {
+          ttl.ms = Math.min(ttl.ms, ms);
+        },
+      });
 
-        const [prompts, resources, templates] = yield* Effect.all(
-          [
-            Modern.listPrompts(server).pipe(empty<Modern.Prompt>()),
-            Modern.listResources(server).pipe(empty<Modern.Resource>()),
-            Modern.listResourceTemplates(server).pipe(empty<Modern.ResourceTemplate>()),
-          ],
-          { concurrency: 3 },
-        );
+      const [prompts, resources, templates] = yield* Effect.all(
+        [
+          either(name, (server) => Modern.listPrompts(fresh(server)), Legacy.listPrompts).pipe(
+            empty<Modern.Prompt>(),
+          ),
+          either(name, (server) => Modern.listResources(fresh(server)), Legacy.listResources).pipe(
+            empty<Modern.Resource>(),
+          ),
+          either(
+            name,
+            (server) => Modern.listResourceTemplates(fresh(server)),
+            Legacy.listResourceTemplates,
+          ).pipe(empty<Modern.ResourceTemplate>()),
+        ],
+        // One after the other for the first, which opens an older server's session.
+        { concurrency: modernCache.has(name) ? 3 : 1 },
+      );
 
-        value = { server: name, prompts, resources, templates };
-      } else {
-        const fetcher = yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message)));
+      const value: Catalog = { server: name, prompts, resources, templates };
 
-        const [prompts, resources] = yield* Effect.all(
-          [
-            Mcp.listPrompts(fetcher, name).pipe(
-              plain(Schema.Array(Modern.Prompt)),
-              empty<Modern.Prompt>(),
-            ),
-            Mcp.listResources(fetcher, name).pipe(
-              plain(Schema.Array(Modern.Resource)),
-              empty<Modern.Resource>(),
-            ),
-          ],
-          { concurrency: 2 },
-        );
+      const keep = Number.isFinite(ttl.ms) ? Math.min(ttl.ms, CATALOG_MAX_MS) : CATALOG_MS;
 
-        value = { server: name, prompts, resources, templates: [] };
-      }
-
-      catalogCache.set(name, { at: Date.now(), value });
+      catalogCache.set(name, { until: Date.now() + keep, value });
 
       return value;
     });
@@ -748,36 +1143,32 @@ export const make = <R>(host: Host<R>) => {
   /** A prompt's messages as text, to put in the composer. */
   const prompt = (name: string, promptName: string, args: Readonly<Record<string, string>>) =>
     Effect.gen(function* () {
-      if (yield* isModern(name)) {
-        const result = yield* Modern.getPrompt(yield* serverOf(name), promptName, args).pipe(
-          Effect.mapError((cause) => fail(cause.message)),
-        );
-
-        return Modern.textOfPrompt(result);
-      }
-
-      const fetcher = yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message)));
-
-      const result = yield* Mcp.getPrompt(fetcher, name, promptName, args).pipe(
-        Effect.flatMap(Modern.decodePromptResult),
-        Effect.mapError((cause) => fail(cause.message)),
+      const result = yield* either(
+        name,
+        (server) => Modern.getPrompt(server, promptName, args),
+        (session) =>
+          Legacy.getPrompt(session, promptName, args).pipe(
+            Effect.flatMap((found) =>
+              Modern.decodePromptResult(found).pipe(Effect.mapError(Legacy.unexpected)),
+            ),
+          ),
       );
 
       return Modern.textOfPrompt(result);
     }).pipe(Effect.tap(() => flush));
 
-  /** Suggestions for a prompt argument or template variable. Older servers have none. */
+  /** Suggestions for a prompt argument or template variable. */
   const complete = (
     name: string,
     ref: Modern.CompletionRef,
     argument: { readonly name: string; readonly value: string },
     context: Readonly<Record<string, string>>,
   ) =>
-    Effect.gen(function* () {
-      if (!(yield* isModern(name))) return [];
-
-      return yield* Modern.complete(yield* serverOf(name), ref, argument, context);
-    }).pipe(
+    either(
+      name,
+      (server) => Modern.complete(server, ref, argument, context),
+      (session) => Legacy.complete(session, ref, argument, context),
+    ).pipe(
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
       Effect.tap(() => flush),
     );
@@ -785,18 +1176,7 @@ export const make = <R>(host: Host<R>) => {
   /** A resource's contents as text for the model. */
   const read = (name: string, uri: string) =>
     Effect.gen(function* () {
-      const contents = (yield* isModern(name))
-        ? (yield* Modern.readResource(yield* serverOf(name), uri).pipe(
-            Effect.mapError((cause) => fail(cause.message)),
-          )).contents
-        : (yield* Mcp.readResource(
-            yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message))),
-            name,
-            uri,
-          ).pipe(
-            Effect.flatMap(Modern.decodeReadResult),
-            Effect.mapError((cause) => fail(cause.message)),
-          )).contents;
+      const contents = yield* contentsOf(name, uri);
 
       return contents
         .map((item) =>
@@ -897,6 +1277,53 @@ export const make = <R>(host: Host<R>) => {
 
       const responses: Modern.JsonObject = { ...pending.presets, ...Object.fromEntries(given) };
 
+      if (pending.kind === "skill") {
+        const skill = Schema.decodeUnknownOption(Schema.fromJsonString(Skills.Skill))(
+          pending.requestState,
+        );
+
+        if (declined || Option.isNone(skill)) {
+          yield* deliver(
+            `mcp:${inputId}`,
+            pending.server,
+            pending.tool,
+            "error: the owner did not approve this skill. Work without it.",
+          );
+
+          return;
+        }
+
+        yield* kv.put(HeldSkill, `mcpskill:${pending.server}|${skill.value.uri}`, {
+          server: pending.server,
+          skill: skill.value,
+        });
+
+        yield* deliver(
+          `mcp:${inputId}`,
+          pending.server,
+          pending.tool,
+          yield* skillText(pending.server, skill.value.uri),
+        );
+
+        return;
+      }
+
+      if (pending.kind === "stream") {
+        const answered = waiting.get(inputId);
+
+        waiting.delete(inputId);
+
+        // Without an open call (this object restarted), the poller tells the agent.
+        if (answered === undefined) yield* host.schedulePoll(1_000);
+        else {
+          const reply: Modern.JsonObject = { action: "cancel" };
+
+          yield* Deferred.succeed(answered, Object.fromEntries(given)[STREAM_KEY] ?? reply);
+        }
+
+        return;
+      }
+
       const server = yield* serverOf(pending.server);
 
       if (pending.kind === "task" && pending.taskId !== null) {
@@ -914,6 +1341,24 @@ export const make = <R>(host: Host<R>) => {
         }
 
         yield* host.schedulePoll(2_000);
+
+        return;
+      }
+
+      if (!(yield* isModern(pending.server))) {
+        const text = declined
+          ? "error: the owner declined to open the page that this call needs."
+          : yield* legacyCall(
+              pending.server,
+              pending.tool,
+              pending.args,
+              false,
+              undefined,
+              pending.rounds + 1,
+            );
+
+        if (!isLater(pending.server, pending.tool, text))
+          yield* deliver(`mcp:${inputId}`, pending.server, pending.tool, text);
 
         return;
       }
@@ -937,8 +1382,7 @@ export const make = <R>(host: Host<R>) => {
             );
 
       // A new question or a background task: the agent hears about it when that settles.
-      if (text === waitingText(pending.server, pending.tool) || text.includes("as a long task"))
-        return;
+      if (isLater(pending.server, pending.tool, text)) return;
 
       yield* deliver(`mcp:${inputId}`, pending.server, pending.tool, text);
     });
@@ -1026,6 +1470,30 @@ export const make = <R>(host: Host<R>) => {
       else next = Math.min(next, POLL_MS * 4);
     }
 
+    // Forms of open streams that a restart cut off: nobody waits for their answers.
+    yield* withdraw(
+      (yield* kv.list(PendingInput, "mcpin:"))
+        .map(([, input]) => input)
+        .filter((input) => input.kind === "stream" && !waiting.has(input.id))
+        .map((input) => input.id),
+    );
+
+    for (const [key, lost] of yield* kv.list(LateCall, "mcplate:")) {
+      if (running.has(lost.id)) {
+        next = Math.min(next, LATE_CHECK_MS);
+        continue;
+      }
+
+      // The object restarted, and the open call went with it. It may have done its work.
+      yield* kv.remove(key);
+      yield* deliver(
+        key,
+        lost.server,
+        lost.tool,
+        "error: the connection to the server was lost before it answered. The call may or may not have taken effect. Check, and call the tool again if it is still needed.",
+      );
+    }
+
     if (Number.isFinite(next)) yield* host.schedulePoll(next);
   });
 
@@ -1067,18 +1535,7 @@ export const make = <R>(host: Host<R>) => {
       if (method === "resources/read") {
         const uri = Predicate.isString(params["uri"]) ? params["uri"] : "";
 
-        if (modern) {
-          return yield* Modern.readResource(yield* serverOf(name), uri).pipe(
-            Effect.map((result): Modern.JsonObject => ({ contents: result.contents })),
-            Effect.mapError((cause) => fail(cause.message)),
-          );
-        }
-
-        return yield* Mcp.readResource(
-          yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message))),
-          name,
-          uri,
-        ).pipe(Effect.mapError((cause) => fail(cause.message)));
+        return { contents: yield* contentsOf(name, uri) } satisfies Modern.JsonObject;
       }
 
       const toolName = Predicate.isString(params["name"]) ? params["name"] : "";
@@ -1094,12 +1551,10 @@ export const make = <R>(host: Host<R>) => {
       if (tool === undefined) return yield* fail(`${name} has no tool ${toolName}`);
 
       if (!modern) {
-        return yield* Mcp.callToolRaw(
-          yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message))),
-          name,
-          yield* asLegacyTool(tool),
-          jsonArgs(args),
-        ).pipe(Effect.mapError((cause) => fail(cause.message)));
+        // An App's own call has no turn to wait for the owner in: input requests are refused.
+        return yield* withLegacy(name, (session) => Legacy.callTool(session, toolName, args)).pipe(
+          Effect.mapError(failed),
+        );
       }
 
       const outcome = yield* Modern.callTool(yield* serverOf(name), tool, args).pipe(
@@ -1119,8 +1574,26 @@ export const make = <R>(host: Host<R>) => {
 
   return {
     listTools,
-    call: (name: string, tool: ToolInfo, args: Modern.JsonObject, program = false) =>
-      call(name, tool, args, program).pipe(Effect.tap(() => flush)),
+    call: (
+      name: string,
+      tool: ToolInfo,
+      args: Modern.JsonObject,
+      program = false,
+      sink?: ResultSink,
+    ) => call(name, tool, args, program, sink).pipe(Effect.tap(() => flush)),
+    /** A call for a CLI, whose own wait has a limit: a slow one is delivered later. */
+    callSoon: (name: string, tool: ToolInfo, args: Modern.JsonObject, sink: ResultSink) =>
+      detached(
+        name,
+        tool,
+        Effect.sleep(SOON_MS).pipe(Effect.as(runningText(name, tool))),
+        [],
+        call(name, tool, args, false, sink),
+      ).pipe(Effect.tap(() => flush)),
+    /** A resource's contents, binary parts included (for the CLI bridge). */
+    contents: (name: string, uri: string) => contentsOf(name, uri).pipe(Effect.tap(() => flush)),
+    /** One server's prompts, resources and templates. */
+    serverCatalog: (name: string) => serverCatalog(name).pipe(Effect.tap(() => flush)),
     answer: (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
       answer(inputId, answers).pipe(Effect.ensuring(flush)),
     pollTasks: pollTasks.pipe(Effect.ensuring(flush)),
