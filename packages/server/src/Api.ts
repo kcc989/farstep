@@ -25,6 +25,7 @@ import { DEFAULT_POLICY, hostAllowed, hostMatches } from "@farstep/contract/Netw
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem, slugIn } from "@farstep/contract/GitHub";
 import { CARDS_SERVER } from "@farstep/contract/Card";
+import type { CheckSummary } from "@farstep/contract/Checks";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
@@ -81,6 +82,7 @@ import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as Checks from "./lib/Checks.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
@@ -106,6 +108,7 @@ import {
   UpcallBody,
 } from "./lib/Props.ts";
 import Owner, { type LinearAppRecord } from "./Owner.ts";
+import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import { MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
@@ -395,6 +398,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const threads = yield* Thread;
     const owners = yield* Owner;
     const credentials = yield* Credential;
+    const pipelines = yield* Pipeline;
     const dataKey = yield* Keys.dataKey;
     const exec = yield* Cloudflare.WorkerExecutionContext;
     const bucket = yield* Cloudflare.R2.ReadWriteBucket(ProjectFiles);
@@ -542,6 +546,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
           yield* Effect.logInfo(`code: refused for ${props.threadId}: ${result.refused}`);
 
           return denied(result.refused);
+        }
+
+        // Every branch a push moved gets its checks. A failure here must not fail the push.
+        const defaultBranch =
+          project.repositories.find(
+            (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
+          )?.defaultBranch ?? CodeRepo.DEFAULT_BRANCH;
+
+        for (const moved of CodeRepo.pushedBranches(result.pushed)) {
+          yield* pipelines
+            .getByName(stored)
+            .start({
+              projectId: props.projectId,
+              repository: target.name,
+              defaultBranch,
+              branch: moved.branch,
+              sha: moved.sha,
+              trigger: "push",
+            })
+            .pipe(
+              Effect.catchCause((cause) => Effect.logWarning("code: no pipeline started", cause)),
+            );
         }
 
         return HttpServerResponse.fromWeb(result.response);
@@ -1943,6 +1969,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return projects.getByName(projectId);
       });
 
+    /** The pipelines of a repository stored in Farstep that the project lists. */
+    const pipelineOf = (projectId: ProjectId, name: string) =>
+      Effect.gen(function* () {
+        const project = yield* (yield* projectOf(projectId)).get();
+
+        const repo = project.repositories.find(
+          (item) => repositoryHost(item) === "farstep" && item.slug === name,
+        );
+
+        if (repo === undefined) return yield* notFound("repository", name);
+
+        return { repo, stub: pipelines.getByName(codeName(yield* Spaces.space, name)) };
+      });
+
     /** One memory repository: general for null, else the project's. Older memory seeds it. */
     const repoOf = (projectId: string | null) =>
       Effect.flatMap(Spaces.space, (name) =>
@@ -2630,6 +2670,93 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetChangeDiff: (payload) =>
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.changeDiff())),
+
+          GetChecks: (payload) =>
+            pipelineOf(payload.projectId, payload.repository).pipe(
+              Effect.flatMap(({ stub }) => stub.checks(payload.repository, [payload.sha])),
+              Effect.map((list) => list[0] ?? Checks.noChecks(payload.repository, payload.sha)),
+              asApiError,
+            ),
+
+          ListChecks: (payload) =>
+            Effect.gen(function* () {
+              // One call for each repository, then back into the order asked.
+              const names = [...new Set(payload.commits.map((commit) => commit.repository))];
+              const found = new Map<string, CheckSummary>();
+
+              yield* Effect.forEach(
+                names,
+                (name) =>
+                  Effect.gen(function* () {
+                    const shas = payload.commits
+                      .filter((commit) => commit.repository === name)
+                      .map((commit) => commit.sha);
+
+                    // A repository that is not in the project has no checks to show.
+                    const list = yield* pipelineOf(payload.projectId, name).pipe(
+                      Effect.flatMap(({ stub }) => stub.checks(name, shas)),
+                      Effect.catchTag("NotFound", () => Effect.succeed([])),
+                    );
+
+                    for (const item of list) found.set(`${name}\n${item.sha}`, item);
+                  }),
+                { concurrency: 4 },
+              );
+
+              return payload.commits.map(
+                (commit) =>
+                  found.get(`${commit.repository}\n${commit.sha}`) ??
+                  Checks.noChecks(commit.repository, commit.sha),
+              );
+            }).pipe(asApiError),
+
+          ListPipelines: (payload) =>
+            pipelineOf(payload.projectId, payload.repository).pipe(
+              Effect.flatMap(({ stub }) => stub.list()),
+              asApiError,
+            ),
+
+          GetPipeline: (payload) =>
+            pipelineOf(payload.projectId, payload.repository).pipe(
+              Effect.flatMap(({ stub }) => stub.get(payload.pipelineId)),
+              Effect.flatMap((pipeline) =>
+                pipeline === null
+                  ? Effect.fail(notFound("pipeline", payload.pipelineId))
+                  : Effect.succeed(pipeline),
+              ),
+              asApiError,
+            ),
+
+          GetPipelineLog: (payload) =>
+            pipelineOf(payload.projectId, payload.repository).pipe(
+              Effect.flatMap(({ stub }) => stub.log(payload.pipelineId, payload.step)),
+              asApiError,
+            ),
+
+          StartPipeline: (payload) =>
+            Effect.gen(function* () {
+              const { stub, repo } = yield* pipelineOf(payload.projectId, payload.repository);
+              const branch = payload.branch?.trim() || repo.defaultBranch;
+
+              if (!Checks.isBranch(branch))
+                return yield* new Invalid({ message: `"${branch}" is not a branch name.` });
+
+              return yield* stub.start({
+                projectId: payload.projectId,
+                repository: repo.slug,
+                defaultBranch: repo.defaultBranch,
+                branch,
+                sha: "",
+                trigger: "manual",
+              });
+            }).pipe(asApiError),
+
+          CancelPipeline: (payload) =>
+            pipelineOf(payload.projectId, payload.repository).pipe(
+              Effect.flatMap(({ stub }) => stub.cancel(payload.pipelineId)),
+              Effect.asVoid,
+              asApiError,
+            ),
 
           ProbeContainer: (payload) =>
             projectOf(payload.projectId).pipe(

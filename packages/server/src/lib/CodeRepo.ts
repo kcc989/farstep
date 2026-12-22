@@ -330,7 +330,22 @@ export const peekPush = async (
 
 export type ProxyResult =
   | { readonly refused: string; readonly response?: undefined }
-  | { readonly refused?: undefined; readonly response: Response };
+  | {
+      readonly refused?: undefined;
+      readonly response: Response;
+      /** The ref updates of a push that was sent on; empty for every other request. */
+      readonly pushed: ReadonlyArray<RefUpdate>;
+    };
+
+const NO_COMMIT = /^0+$/;
+
+/** The branches a push moved to a commit (not the ones it deleted), for the checks. */
+export const pushedBranches = (updates: ReadonlyArray<RefUpdate>) =>
+  updates.flatMap((update) =>
+    update.ref.startsWith("refs/heads/") && !NO_COMMIT.test(update.new)
+      ? [{ branch: update.ref.slice("refs/heads/".length), sha: update.new }]
+      : [],
+  );
 
 /** The headers a git client's request keeps on its way to the store. */
 const PASSED = ["accept", "content-type", "content-encoding", "git-protocol", "user-agent"];
@@ -359,25 +374,28 @@ export const proxy = (
     headers.set("authorization", `Bearer ${access.token}`);
 
     let body: Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array> | null = null;
+    let pushed: ReadonlyArray<RefUpdate> = [];
 
     if (request.method === "POST") {
       const size = Number(request.headers.get("content-length") ?? "");
       const length = Number.isSafeInteger(size) && size >= 0 ? size : null;
+      const encoded = request.headers.has("content-encoding");
 
-      if (target.path === "git-receive-pack" && !system) {
-        if (request.headers.has("content-encoding"))
-          return { refused: "the push could not be read" };
+      if (target.path === "git-receive-pack" && !(system && encoded)) {
+        if (encoded) return { refused: "the push could not be read" };
 
         const peeked = yield* Effect.tryPromise({
           try: () => peekPush(request.body, length),
           catch: failed("read push"),
         });
 
-        const problem = pushProblem(peeked.parsed, access.defaultBranch);
+        // The thread's own steps may move the default branch; their push is read only for the checks.
+        const problem = system ? null : pushProblem(peeked.parsed, access.defaultBranch);
 
         if (problem !== null) return { refused: problem };
 
         body = peeked.body;
+        pushed = peeked.parsed.updates;
       } else {
         body = request.body;
       }
@@ -396,7 +414,7 @@ export const proxy = (
       catch: failed("store"),
     });
 
-    return { response };
+    return { response, pushed: response.ok ? pushed : [] };
   });
 
 /** `git diff --shortstat` output as numbers. */

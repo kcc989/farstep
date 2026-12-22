@@ -18,6 +18,8 @@ import {
   parseSettings,
 } from "@farstep/contract/Customization";
 import { Api } from "@farstep/contract/Api";
+import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
+import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
 import { ArtifactId, type ArtifactSummary, type ArtifactVersion } from "@farstep/contract/Artifact";
 import {
@@ -1960,6 +1962,100 @@ const devBrowserState = () =>
       : { ...body, reason: body.running ? "" : "The agent has not opened the browser yet." };
   });
 
+/* ---------- sample pipelines for repositories stored in Farstep ---------- */
+
+const devStarted = new Map<string, ReadonlyArray<Pipeline>>();
+
+const DEV_EXIT: Record<PipelineStep["state"], number | null> = {
+  queued: null,
+  running: null,
+  success: 0,
+  failure: 1,
+  skipped: null,
+};
+
+const devStep = (
+  kind: PipelineStep["kind"],
+  name: string,
+  command: string,
+  state: PipelineStep["state"],
+  from: number,
+  seconds: number,
+): PipelineStep => ({
+  name,
+  kind,
+  command,
+  state,
+  startedAt: state === "queued" || state === "skipped" ? null : from,
+  endedAt: state === "success" || state === "failure" ? from + seconds * 1000 : null,
+  exitCode: DEV_EXIT[state],
+});
+
+const DEV_T0 = Date.now() - 40_000;
+
+const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
+  const hour = 3_600_000;
+
+  const base = (at: number, sha: string, branch: string) => ({
+    id: `${at.toString(36).padStart(9, "0")}-${sha.slice(0, 7)}`,
+    repository,
+    sha,
+    branch,
+    trigger: "push" as const,
+    note: null,
+    createdAt: at,
+    startedAt: at + 4000,
+  });
+
+  const t1 = DEV_T0;
+  const t2 = DEV_T0 - 2 * hour;
+  const t3 = DEV_T0 - 26 * hour;
+
+  return [
+    ...(devStarted.get(repository) ?? []),
+    {
+      ...base(t1, "9c1e4b7a2d5f8e3b6a9c1e4b7a2d5f8e3b6a9c1e", "farstep/cart-totals"),
+      state: "running",
+      endedAt: null,
+      steps: [
+        devStep("setup", "setup", "bun install --frozen-lockfile", "success", t1 + 5000, 9),
+        devStep("check", "lint", "bun run lint", "success", t1 + 14_000, 6),
+        devStep("check", "typecheck", "bun run typecheck", "running", t1 + 20_000, 0),
+        devStep("check", "test", "bun run test", "queued", 0, 0),
+      ],
+    },
+    {
+      ...base(t2, "4f2a9d1c7b3e5a8f0d2c4f2a9d1c7b3e5a8f0d2c", "main"),
+      state: "success",
+      endedAt: t2 + 96_000,
+      steps: [
+        devStep("setup", "setup", "bun install --frozen-lockfile", "success", t2 + 5000, 11),
+        devStep("check", "lint", "bun run lint", "success", t2 + 16_000, 6),
+        devStep("check", "typecheck", "bun run typecheck", "success", t2 + 22_000, 19),
+        devStep("check", "test", "bun run test", "success", t2 + 41_000, 27),
+        devStep("deploy", "deploy", "bunx wrangler deploy", "success", t2 + 68_000, 24),
+      ],
+    },
+    {
+      ...base(t3, "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c", "farstep/tax-rounding"),
+      state: "failure",
+      endedAt: t3 + 71_000,
+      steps: [
+        devStep("setup", "setup", "bun install --frozen-lockfile", "success", t3 + 5000, 10),
+        devStep("check", "lint", "bun run lint", "success", t3 + 15_000, 6),
+        devStep("check", "typecheck", "bun run typecheck", "success", t3 + 21_000, 18),
+        devStep("check", "test", "bun run test", "failure", t3 + 39_000, 28),
+      ],
+    },
+  ];
+};
+
+const devChecks = (repository: string, sha: string) => {
+  const found = devPipelines(repository).find((item) => item.sha === sha);
+
+  return found === undefined ? noChecks(repository, sha) : summaryOf(found);
+};
+
 const handlers = Api.toLayer({
   ListProjects: () =>
     Effect.sync(() =>
@@ -2116,6 +2212,64 @@ const handlers = Api.toLayer({
       patch: thread.summary.change === undefined ? "" : SAMPLE_PATCH,
       truncated: false,
     })),
+  GetChecks: ({ repository, sha }) => Effect.succeed(devChecks(repository, sha)),
+  ListChecks: ({ commits }) =>
+    Effect.succeed(commits.map((commit) => devChecks(commit.repository, commit.sha))),
+  ListPipelines: ({ repository }) => Effect.succeed(devPipelines(repository)),
+  GetPipeline: ({ repository, pipelineId }) => {
+    const found = devPipelines(repository).find((item) => item.id === pipelineId);
+
+    return found === undefined
+      ? Effect.fail(new NotFound({ what: "pipeline", id: pipelineId }))
+      : Effect.succeed(found);
+  },
+  GetPipelineLog: ({ repository, pipelineId, step }) => {
+    const item = devPipelines(repository).find((one) => one.id === pipelineId)?.steps[step];
+
+    return Effect.succeed({
+      text:
+        item === undefined || item.startedAt === null
+          ? ""
+          : item.state === "failure"
+            ? `$ ${item.command}\n\n src/cart.test.ts > total > adds tax\nAssertionError: expected 10.7 to be 10.71\n\n Test Files  1 failed | 11 passed (12)\n      Tests  1 failed | 86 passed (87)\nerror: script "test" exited with code 1\n`
+            : item.kind === "deploy"
+              ? `$ ${item.command}\nTotal Upload: 182.44 KiB / gzip: 41.07 KiB\nUploaded field-notes (3.21 sec)\nDeployed field-notes triggers (0.48 sec)\n  https://field-notes.example.workers.dev\n`
+              : `$ ${item.command}\nFound 0 warnings and 0 errors.\nFinished in 412ms on 96 files.\n`,
+      truncated: false,
+    });
+  },
+  StartPipeline: ({ repository, branch }) => {
+    const at = Date.now();
+
+    const pipeline: Pipeline = {
+      id: `${at.toString(36).padStart(9, "0")}-manual0`,
+      repository,
+      sha: "",
+      branch: branch ?? "main",
+      trigger: "manual",
+      state: "queued",
+      steps: [],
+      note: null,
+      createdAt: at,
+      startedAt: null,
+      endedAt: null,
+    };
+
+    devStarted.set(repository, [pipeline, ...(devStarted.get(repository) ?? [])]);
+
+    return Effect.succeed(pipeline);
+  },
+  CancelPipeline: ({ repository, pipelineId }) =>
+    Effect.sync(() => {
+      devStarted.set(
+        repository,
+        (devStarted.get(repository) ?? []).map((item) =>
+          item.id === pipelineId
+            ? { ...item, state: "cancelled" as const, note: "Cancelled.", endedAt: Date.now() }
+            : item,
+        ),
+      );
+    }),
   KillContainer: ({ threadId }) => Effect.asVoid(threadOf(threadId)),
   // A real browser server on this machine (packages/server/workspace/browser/browserd.mjs).
   GetBrowser: () => devBrowserState(),

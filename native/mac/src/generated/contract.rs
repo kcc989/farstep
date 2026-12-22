@@ -703,6 +703,191 @@ pub struct ChangeDiff {
     pub truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetChecksPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+    pub sha: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CheckSummaryState {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "success")]
+    Success,
+    #[serde(rename = "failure")]
+    Failure,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PullRequestCheckState {
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "success")]
+    Success,
+    #[serde(rename = "failure")]
+    Failure,
+    #[serde(rename = "neutral")]
+    Neutral,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequestCheck {
+    pub name: String,
+    pub state: PullRequestCheckState,
+    #[serde(default)]
+    pub seconds: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckSummary {
+    pub repository: String,
+    pub sha: String,
+    pub state: CheckSummaryState,
+    pub checks: Vec<PullRequestCheck>,
+    #[serde(rename = "pipelineId", default)]
+    pub pipeline_id: Option<String>,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommitRef {
+    pub repository: String,
+    pub sha: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListChecksPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub commits: Vec<CommitRef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListPipelinesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PipelineTrigger {
+    #[serde(rename = "push")]
+    Push,
+    #[serde(rename = "manual")]
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PipelineState {
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "success")]
+    Success,
+    #[serde(rename = "failure")]
+    Failure,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StepKind {
+    #[serde(rename = "setup")]
+    Setup,
+    #[serde(rename = "check")]
+    Check,
+    #[serde(rename = "deploy")]
+    Deploy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StepState {
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "success")]
+    Success,
+    #[serde(rename = "failure")]
+    Failure,
+    #[serde(rename = "skipped")]
+    Skipped,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PipelineStep {
+    pub name: String,
+    pub kind: StepKind,
+    pub command: String,
+    pub state: StepState,
+    #[serde(rename = "startedAt", default)]
+    pub started_at: Option<Num>,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    #[serde(rename = "exitCode", default)]
+    pub exit_code: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pipeline {
+    pub id: String,
+    pub repository: String,
+    pub sha: String,
+    pub branch: String,
+    pub trigger: PipelineTrigger,
+    pub state: PipelineState,
+    pub steps: Vec<PipelineStep>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: Num,
+    #[serde(rename = "startedAt", default)]
+    pub started_at: Option<Num>,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetPipelinePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+    #[serde(rename = "pipelineId")]
+    pub pipeline_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetPipelineLogPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+    #[serde(rename = "pipelineId")]
+    pub pipeline_id: String,
+    pub step: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PipelineLog {
+    pub text: String,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartPipelinePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub branch: Option<Option<String>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BrowserController {
     #[serde(rename = "agent")]
@@ -886,26 +1071,6 @@ pub struct ProbeResult {
     pub stream_lag_ms: Option<Option<Vec<Num>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub speed: Option<Option<ProbeResultSpeed>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum PullRequestCheckState {
-    #[serde(rename = "pending")]
-    Pending,
-    #[serde(rename = "success")]
-    Success,
-    #[serde(rename = "failure")]
-    Failure,
-    #[serde(rename = "neutral")]
-    Neutral,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PullRequestCheck {
-    pub name: String,
-    pub state: PullRequestCheckState,
-    #[serde(default)]
-    pub seconds: Option<Num>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2655,6 +2820,71 @@ impl Rpc for GetChangeDiff {
     const TAG: &'static str = "GetChangeDiff";
     type Payload = GetChangeDiffPayload;
     type Success = ChangeDiff;
+}
+
+/// The `GetChecks` RPC.
+pub struct GetChecks;
+
+impl Rpc for GetChecks {
+    const TAG: &'static str = "GetChecks";
+    type Payload = GetChecksPayload;
+    type Success = CheckSummary;
+}
+
+/// The `ListChecks` RPC.
+pub struct ListChecks;
+
+impl Rpc for ListChecks {
+    const TAG: &'static str = "ListChecks";
+    type Payload = ListChecksPayload;
+    type Success = Vec<CheckSummary>;
+}
+
+/// The `ListPipelines` RPC.
+pub struct ListPipelines;
+
+impl Rpc for ListPipelines {
+    const TAG: &'static str = "ListPipelines";
+    type Payload = ListPipelinesPayload;
+    type Success = Vec<Pipeline>;
+}
+
+/// The `GetPipeline` RPC.
+pub struct GetPipeline;
+
+impl Rpc for GetPipeline {
+    const TAG: &'static str = "GetPipeline";
+    type Payload = GetPipelinePayload;
+    type Success = Pipeline;
+}
+
+/// The `GetPipelineLog` RPC.
+pub struct GetPipelineLog;
+
+impl Rpc for GetPipelineLog {
+    const TAG: &'static str = "GetPipelineLog";
+    type Payload = GetPipelineLogPayload;
+    type Success = PipelineLog;
+}
+
+/// The `StartPipeline` RPC.
+pub struct StartPipeline;
+
+impl Rpc for StartPipeline {
+    const TAG: &'static str = "StartPipeline";
+    type Payload = StartPipelinePayload;
+    type Success = Pipeline;
+}
+
+pub type CancelPipelinePayload = GetPipelinePayload;
+
+/// The `CancelPipeline` RPC.
+pub struct CancelPipeline;
+
+impl Rpc for CancelPipeline {
+    const TAG: &'static str = "CancelPipeline";
+    type Payload = CancelPipelinePayload;
+    type Success = ();
 }
 
 pub type KillContainerPayload = WatchThreadPayload;

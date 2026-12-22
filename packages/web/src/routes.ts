@@ -37,6 +37,10 @@ export const AppRoute = Route.union({
   Thread: Route.make("/p/:projectId/t/:threadId", {
     params: { projectId: Schema.String, threadId: Schema.String },
   }),
+  /** The checks and deploys of one repository stored in Farstep. */
+  Checks: Route.make("/p/:projectId/checks/:repository", {
+    params: { projectId: Schema.String, repository: Schema.String },
+  }),
   /** The run history of one thread. */
   ThreadRuns: Route.make("/p/:projectId/t/:threadId/runs", {
     params: { projectId: Schema.String, threadId: Schema.String },
@@ -199,6 +203,11 @@ export const focusOf = (
       projectId: params.projectId,
       threadId: params.threadId,
       section: "thread" as const,
+    }),
+    Checks: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "project" as const,
     }),
     ThreadRuns: ({ params }) => ({
       projectId: params.projectId,
