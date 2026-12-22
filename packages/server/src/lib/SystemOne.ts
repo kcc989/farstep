@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { withoutReportBlock } from "./Report.ts";
 import { RouteAction, type RouteDecision } from "./Routing.ts";
 import type { ShadowRecord } from "@farstep/contract/SystemOne";
 import type { WorkerReport } from "@farstep/contract/Thread";
@@ -10,7 +11,7 @@ import * as Schema from "effect/Schema";
 /**
  * System One: Decide (Clef 2) and Extract (Clairic) on Workers AI, through
  * AI Gateway. Each has an LLM baseline on the thread's own credential:
- * the orchestrator's thread tool calls and the worker's report block.
+ * the orchestrator's thread tool calls and the worker's report.
  *
  * A backend is adopted only after it beats the baseline on at least 200
  * labeled real examples, on accuracy and latency, with zero false approvals
@@ -71,52 +72,6 @@ const run = (ai: Ai, model: string, input: ClairicInput | ClefInput) =>
   });
 
 /* ---------- Extract: the worker report ---------- */
-
-const ReportBlock = Schema.Struct({
-  outcome: Schema.Literals(["done", "blocked", "failed"]),
-  summary: Schema.optional(Schema.String),
-  prUrl: Schema.optional(Schema.NullOr(Schema.String)),
-  testsPassed: Schema.optional(Schema.NullOr(Schema.Number)),
-  testsFailed: Schema.optional(Schema.NullOr(Schema.Number)),
-  failureCause: Schema.optional(Schema.NullOr(Schema.String)),
-});
-
-const REPORT_FENCE = /```farstep-report\s*([\s\S]*?)```/;
-
-const PR_URL = /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/;
-
-/** The text a worker shows, without its report block. */
-export const withoutReportBlock = (text: string) => text.replace(REPORT_FENCE, "").trim();
-
-/** Baseline: the report block the worker's own model writes at the end of its turn. */
-export const baselineReport = (summary: string): WorkerReport => {
-  const block = Option.fromNullishOr(REPORT_FENCE.exec(summary)?.[1]).pipe(
-    Option.flatMap((json) => Schema.decodeUnknownOption(Schema.fromJsonString(ReportBlock))(json)),
-  );
-
-  const prose = withoutReportBlock(summary);
-
-  return Option.match(block, {
-    onNone: () => ({
-      outcome: "done",
-      summary: prose,
-      prUrl: PR_URL.exec(prose)?.[0] ?? null,
-      branch: null,
-      testsPassed: null,
-      testsFailed: null,
-      failureCause: null,
-    }),
-    onSome: (value) => ({
-      outcome: value.outcome,
-      summary: value.summary ?? prose,
-      prUrl: value.prUrl ?? PR_URL.exec(prose)?.[0] ?? null,
-      branch: null,
-      testsPassed: value.testsPassed ?? null,
-      testsFailed: value.testsFailed ?? null,
-      failureCause: value.failureCause ?? null,
-    }),
-  });
-};
 
 const Answer = Schema.Struct({ value: Schema.optional(Schema.NullOr(Schema.Json)) });
 

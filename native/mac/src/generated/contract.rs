@@ -438,6 +438,8 @@ pub enum WorkerReportOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkerReport {
     pub outcome: WorkerReportOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<bool>,
     pub summary: String,
     #[serde(rename = "prUrl", default)]
     pub pr_url: Option<String>,
