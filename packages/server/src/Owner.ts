@@ -113,10 +113,15 @@ export const CloudflareRecord = Schema.Struct({
 
 export type CloudflareRecord = typeof CloudflareRecord.Type;
 
-/** What reads this Farstep's own Cloudflare usage: the token sealed by the data key, and the last report. */
+/**
+ * What reads this Farstep's own Cloudflare usage: the token sealed by the data key, and the last
+ * report. An empty token: the installer's (FARSTEP_USAGE_TOKEN) read it.
+ */
 export const CloudflareCostRecord = Schema.Struct({
   token: Schema.String,
   report: CloudflareCostReport,
+  /** The token is the one for deploys, so it goes when that one goes. */
+  shared: Schema.optionalKey(Schema.Boolean),
 });
 
 export type CloudflareCostRecord = typeof CloudflareCostRecord.Type;

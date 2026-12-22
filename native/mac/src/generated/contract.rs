@@ -2871,6 +2871,7 @@ pub struct CloudflareCostReport {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloudflareCost {
     pub connected: bool,
+    pub installed: bool,
     #[serde(default)]
     pub report: Option<CloudflareCostReport>,
     #[serde(default)]

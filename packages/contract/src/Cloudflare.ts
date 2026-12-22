@@ -12,6 +12,7 @@ export type CloudflareAccount = typeof CloudflareAccount.Type;
 export const CloudflareStatus = Schema.Struct({
   /** Null: not connected. */
   account: Schema.NullOr(CloudflareAccount),
+  /** Null with an account: the installer set it up, so there is nothing to disconnect here. */
   connectedAt: Schema.NullOr(Schema.Number),
 });
 
@@ -25,7 +26,7 @@ export const CloudflareConnected = Schema.TaggedUnion({
 
 export type CloudflareConnected = typeof CloudflareConnected.Type;
 
-/** What a deploy may change: Workers, their storage and queues, and their routes on a domain. */
+/** What a deploy may change (Workers, their storage and queues, their routes on a domain), and reading usage. */
 const PERMISSIONS = [
   { key: "workers_scripts", type: "edit" },
   { key: "workers_kv_storage", type: "edit" },
@@ -35,12 +36,13 @@ const PERMISSIONS = [
   { key: "account_settings", type: "read" },
   { key: "workers_routes", type: "edit" },
   { key: "zone", type: "read" },
+  { key: "account_analytics", type: "read" },
 ];
 
 /** Cloudflare's form for a new account token, with the name and the permissions filled in. */
 export const CLOUDFLARE_TOKEN_URL = `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodeURIComponent(
   JSON.stringify(PERMISSIONS),
-)}&name=${encodeURIComponent("Farstep deploys")}`;
+)}&name=${encodeURIComponent("Farstep")}`;
 
 /* ---------- what this Farstep costs on Cloudflare ---------- */
 
@@ -81,6 +83,8 @@ export type CloudflareCostReport = typeof CloudflareCostReport.Type;
 export const CloudflareCost = Schema.Struct({
   /** Whether Farstep has a token to read the usage with. */
   connected: Schema.Boolean,
+  /** The installer made the token, so there is nothing to disconnect here. */
+  installed: Schema.Boolean,
   report: Schema.NullOr(CloudflareCostReport),
   /** Why there is no newer report, in plain words. */
   problem: Schema.NullOr(Schema.String),

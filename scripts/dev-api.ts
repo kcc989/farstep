@@ -2314,7 +2314,11 @@ const DEV_ACCOUNTS = [
   { id: "b".repeat(32), name: "Side projects" },
 ];
 
-let devCloudflare: CloudflareStatus = { account: null, connectedAt: null };
+/** Set FARSTEP_DEPLOY_TOKEN to see the account as the installer sets it up. */
+let devCloudflare: CloudflareStatus = {
+  account: process.env["FARSTEP_DEPLOY_TOKEN"] === undefined ? null : (DEV_ACCOUNTS[0] ?? null),
+  connectedAt: null,
+};
 
 /* ---------- what this Farstep costs on Cloudflare ---------- */
 
@@ -2392,6 +2396,7 @@ const devCostReport = () => {
 
   return {
     connected: true,
+    installed: false,
     report: {
       from: `${day.slice(0, 8)}01`,
       checkedAt: Date.now(),
@@ -2401,9 +2406,18 @@ const devCostReport = () => {
   } satisfies CloudflareCost;
 };
 
-const DEV_NO_COST: CloudflareCost = { connected: false, report: null, problem: null };
+const DEV_NO_COST: CloudflareCost = {
+  connected: false,
+  installed: false,
+  report: null,
+  problem: null,
+};
 
-let devCost: CloudflareCost = DEV_NO_COST;
+/** Set FARSTEP_USAGE_TOKEN to see the cost as the installer sets it up. */
+let devCost: CloudflareCost =
+  process.env["FARSTEP_USAGE_TOKEN"] === undefined
+    ? DEV_NO_COST
+    : { ...devCostReport(), installed: true };
 
 /* ---------- sample pipelines for repositories stored in Farstep ---------- */
 
@@ -3816,12 +3830,14 @@ const handlers = Api.toLayer({
             return CloudflareConnected.cases.PickAccount.make({ accounts });
 
           devCloudflare = { account, connectedAt: Date.now() };
+          devCost = devCostReport();
 
           return CloudflareConnected.cases.Connected.make({ status: devCloudflare });
         }),
   DisconnectCloudflare: () =>
     Effect.sync(() => {
       devCloudflare = { account: null, connectedAt: null };
+      devCost = DEV_NO_COST;
 
       return devCloudflare;
     }),

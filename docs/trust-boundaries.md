@@ -75,6 +75,11 @@ flowchart LR
 11. The Cloudflare token for the cost on the Usage page is a second one, sealed in the same
     `Owner` DO. It has one permission, Account Analytics: Read. Only the Api uses it, to ask
     `api.cloudflare.com/client/v4/graphql`, and only admins see the answer or change the token.
+12. The installer can make both tokens in the deployment's own account: `FARSTEP_USAGE_TOKEN`,
+    and `FARSTEP_DEPLOY_TOKEN` when the person allows deploys. They are Worker secrets, saved in
+    `.env` like the claim code, and items 10 and 11 hold for them too. A deploy token can change
+    every Worker in the account, Farstep too, so the installer asks first and the default is no.
+    An account that an admin connects in the app goes before the installer's.
 
 ## Canary
 

@@ -115,7 +115,7 @@ export const CloudflareCostSection = Html.component({
           h.p
             .class("setting-sub")
             .children(
-              "See what this Farstep's containers, Workers and storage cost. Create a token in the account Farstep runs in, then paste it here. It can only read usage numbers.",
+              "See what this Farstep's containers, Workers and storage cost. Create a token in the account Farstep runs in, then paste it here. It can only read usage numbers. If you connect that account in Settings > Tools for deploys, you do not need this one.",
             ),
           h.div.class("button-row").children(
             h.a
@@ -144,7 +144,7 @@ export const CloudflareCostSection = Html.component({
           ),
         );
 
-      const report = ({ report: value, problem }: CloudflareCost) => {
+      const report = ({ report: value, problem, installed }: CloudflareCost) => {
         if (value === null) return h.p.class("bad").children(problem ?? "No usage yet.");
 
         const products = byProduct(value.lines);
@@ -204,17 +204,18 @@ export const CloudflareCostSection = Html.component({
           problem === null
             ? null
             : h.p.class("bad").attr("role", "alert").children(`Not updated. ${problem}`),
-          h.p
-            .class("plan-note usage-cost-note")
-            .children(
-              checked === "now" ? "Checked just now. " : `Checked ${checked} ago. `,
-              h.button
-                .class("button button-quiet button-small")
-                .attr("type", "button")
-                .disabled(h.isRunning(DisconnectCloudflareCost))
-                .on("click", Message.ClickedDisconnect())
-                .children("Disconnect"),
-            ),
+          h.p.class("plan-note usage-cost-note").children(
+            checked === "now" ? "Checked just now. " : `Checked ${checked} ago. `,
+            // The installer's token is part of the deployment.
+            installed
+              ? null
+              : h.button
+                  .class("button button-quiet button-small")
+                  .attr("type", "button")
+                  .disabled(h.isRunning(DisconnectCloudflareCost))
+                  .on("click", Message.ClickedDisconnect())
+                  .children("Disconnect"),
+          ),
         );
       };
 

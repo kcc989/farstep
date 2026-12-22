@@ -5,6 +5,8 @@ description: Connect the Cloudflare account that your projects deploy to.
 
 Farstep can put your projects live on Cloudflare. You connect an account one time, and all projects can use it. It can be the account that runs Farstep, or another one.
 
+If you allowed deploys when you ran `npx farstep`, the account that runs Farstep is connected already. Go to [Turn on deploys for a project](#turn-on-deploys-for-a-project).
+
 You must be an [admin](/deploy/people/) of the deployment.
 
 ## Connect
@@ -16,7 +18,7 @@ You can do this in the welcome flow, at **Choose where projects deploy**, or lat
 3. Pick the account and create the token. Your role in the account must let you create account tokens.
 4. Copy the token to Farstep and press **Connect**.
 
-The token can change Workers, KV, R2, D1, Queues and Workers routes. If a project needs more, such as Containers, add the permission to the token on Cloudflare.
+The token can change Workers, KV, R2, D1, Queues and Workers routes, and it can read usage. If it is for the account that runs Farstep, the [cost on the Usage page](/deploy/usage/#see-the-cost-in-farstep) uses it too. If a project needs more, such as Containers, add the permission to the token on Cloudflare.
 
 ## Turn on deploys for a project
 
@@ -38,4 +40,4 @@ With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy do
 
 Agents never get the token. The proxy adds it only to a deploy step, and only in projects where deploys are on. Everyone on your Farstep can turn on deploys in their own projects, and their deploy steps can do what the token allows. Deploys use the default branch, so anyone who can merge to it can change what goes live.
 
-To stop all deploys, press **Disconnect**. Then delete the token on Cloudflare.
+To stop all deploys, press **Disconnect**. Then delete the token on Cloudflare. If the installer set up the account, set `FARSTEP_DEPLOYS=off` and an empty `FARSTEP_DEPLOY_TOKEN` in the `.env` file of your copy, run `npx farstep` again, and delete the token on Cloudflare.

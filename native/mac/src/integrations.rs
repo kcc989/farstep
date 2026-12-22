@@ -6,7 +6,7 @@ use rune::TextEdit;
 
 use crate::app::{State, Update, now_ms, run_job};
 use crate::generated::contract::{
-    ApiFailure, CloudflareAccount, CloudflareConnected, CloudflareStatus, ConnectCloudflare, ConnectCloudflarePayload,
+    ApiFailure, CloudflareAccount, CloudflareConnected, ConnectCloudflare, ConnectCloudflarePayload,
     DisconnectCloudflare, EmptyPayload, ForgetGitHubApp, ForgetLinear, GetCloudflare, GetGitHub, GetLinear,
     ListMemoryPayload, MovedLinearApp, RefreshGitHub, SaveLinearApp, SaveLinearAppPayload, SetLinearProject,
     StartGitHubApp, StartGitHubAppPayload, StartLinearSignIn,
@@ -172,10 +172,10 @@ pub fn disconnect_cloudflare(s: &mut State) {
     s.integrations.cloudflare_confirm_remove = false;
     s.integrations.cloudflare_busy = true;
     run_job(s, |client| {
+        // The answer can still have an account: the one the installer set up.
         let gone = client.call::<DisconnectCloudflare>(&EmptyPayload {});
-        let status = CloudflareStatus { account: None, connected_at: None };
         Update::Cloudflare(
-            gone.map(|_| CloudflareConnected::Connected { status })
+            gone.map(|status| CloudflareConnected::Connected { status })
                 .map_err(|_| "Could not disconnect the account.".to_owned()),
         )
     });

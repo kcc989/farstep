@@ -1024,6 +1024,8 @@ export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/
 
 export const CloudflareTag = Query.Tag("cloudflare");
 
+export const CloudflareCostTag = Query.Tag("cloudflare-cost");
+
 export class GetCloudflare extends UiRpc.QueryService<GetCloudflare>()("farstep/GetCloudflare", {
   group: Api,
   client: ApiClient,
@@ -1038,7 +1040,8 @@ export class ConnectCloudflare extends UiRpc.CommandService<ConnectCloudflare>()
     group: Api,
     client: ApiClient,
     tag: "ConnectCloudflare",
-    invalidates: () => [CloudflareTag],
+    // One token can serve both.
+    invalidates: () => [CloudflareTag, CloudflareCostTag],
   },
 ) {}
 
@@ -1048,11 +1051,10 @@ export class DisconnectCloudflare extends UiRpc.CommandService<DisconnectCloudfl
     group: Api,
     client: ApiClient,
     tag: "DisconnectCloudflare",
-    invalidates: () => [CloudflareTag],
+    // One token can serve both.
+    invalidates: () => [CloudflareTag, CloudflareCostTag],
   },
 ) {}
-
-export const CloudflareCostTag = Query.Tag("cloudflare-cost");
 
 export class GetCloudflareCost extends UiRpc.QueryService<GetCloudflareCost>()(
   "farstep/GetCloudflareCost",

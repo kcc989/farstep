@@ -433,7 +433,7 @@ fn cloudflare_body(s: &State, p: &Palette, status: &CloudflareStatus) -> El {
     let Some(account) = &status.account else { return cloudflare_form(s, p, false) };
     let forms = &s.integrations;
     let since = match status.connected_at.map(|at| ago(at.0, s.now)) {
-        None => String::new(),
+        None => "Set up by the installer".into(),
         Some(text) if text == "now" => "Connected just now".into(),
         Some(text) => format!("Connected {text} ago"),
     };
@@ -444,15 +444,17 @@ fn cloudflare_body(s: &State, p: &Palette, status: &CloudflareStatus) -> El {
             s.integrations.cloudflare_confirm_remove = false
         })
     } else {
-        buttons([
-            soft_button(p, "Change account").key("cloudflare-change").on_press(|s: &mut State| {
-                s.integrations.cloudflare_editing = true;
-                s.integrations.cloudflare_notice = None;
-            }),
+        let change = soft_button(p, "Change account").key("cloudflare-change").on_press(|s: &mut State| {
+            s.integrations.cloudflare_editing = true;
+            s.integrations.cloudflare_notice = None;
+        });
+        // The installer's token is part of the deployment.
+        let remove = status.connected_at.is_some().then(|| {
             quiet_button(p, "Disconnect")
                 .key("cloudflare-remove")
-                .on_press(|s: &mut State| s.integrations.cloudflare_confirm_remove = true),
-        ])
+                .on_press(|s: &mut State| s.integrations.cloudflare_confirm_remove = true)
+        });
+        buttons([change].into_iter().chain(remove))
     };
     block([named(p, &account.name, &since, []), foot])
 }
@@ -461,7 +463,8 @@ fn cloudflare(s: &State, p: &Palette, room: f32) -> Option<El> {
     let Some(Ok(status)) = &s.data.cloudflare else { return None };
     let title = if status.account.is_none() { "Connect Cloudflare" } else { "Cloudflare" };
     let notice = s.integrations.cloudflare_notice.as_ref().map(|notice| bad(p, notice));
-    let about = "Agents never see the token. Farstep adds it only to a deploy, in projects where deploys are on.";
+    let about = "Agents never see the token. Farstep adds it only to a deploy, in projects where deploys are on. \
+                 A token you paste also reads the cost on the Usage page, if it is for the account Farstep runs in.";
     let children = notice.into_iter().chain([cloudflare_body(s, p, status), note(p, about)]);
     Some(dialog(p, service_logo(Service::Cloudflare), title, room, close_service, children))
 }

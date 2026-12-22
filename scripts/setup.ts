@@ -24,6 +24,7 @@ import {
   toHostname,
 } from "../packages/server/src/lib/DeployConfig.ts";
 import { buildImages, type Images } from "./cloud-build.ts";
+import { type TokenUse, tokenRequest } from "./cloudflare-tokens.ts";
 
 const CF = "https://api.cloudflare.com/client/v4";
 
@@ -34,6 +35,7 @@ const TOKEN_PERMISSIONS = [
   "Account / Artifacts / Edit",
   "Account / AI Gateway / Edit",
   "Account / Account Settings / Read",
+  "Account / Account API Tokens / Edit   (only so that Farstep can show its cost without another token)",
   "Account / Access: Apps and Policies / Edit   (only for Cloudflare Access)",
   "Zone / Zone / Read, Zone / DNS / Edit, Zone / Workers Routes / Edit   (only for your own domain)",
 ];
@@ -257,6 +259,8 @@ if (savedAccount !== "" && savedAccount !== accountId)
       "  Sign in to the first account, or install a new copy under another name.",
   );
 
+let accountName = "";
+
 /** False when a browser sign-in's token could not be read: the account checks are skipped. */
 const canCheck = token !== "";
 
@@ -270,7 +274,8 @@ if (canCheck) {
         : `The token was not accepted: ${errorsOf(account)}`,
     );
 
-  say(`  ${account.result.name} ${dim(accountId)}`);
+  accountName = account.result.name;
+  say(`  ${accountName} ${dim(accountId)}`);
 } else {
   say("  Could not read the sign-in here, so the account checks are skipped.");
 }
@@ -457,7 +462,25 @@ const apiDomain =
 
 if (domain === "") say("  workers.dev only.");
 
-// 9. The last look before anything is made or changed.
+// 9. Whether projects may deploy to this account.
+step("Deploys from your projects (optional)");
+
+let deploys = known("FARSTEP_DEPLOYS");
+
+if (deploys === "") {
+  say(
+    "  Farstep can put your projects live in this same account. For that it keeps a token that can",
+  );
+  say("  change every Worker in the account, Farstep too. Only deploy steps use it, in projects");
+  say("  where you turn deploys on. You can also connect an account later, in Settings > Tools.");
+
+  // With --yes nobody answers, so the next run by hand asks again.
+  if (!yes) deploys = confirm("  Allow deploys to this account?", false) ? "on" : "off";
+} else {
+  say(`  ${deploys === "on" ? "On" : "Off"}.`);
+}
+
+// 10. The last look before anything is made or changed.
 if (!flag("check")) {
   step(ours ? "Ready to update" : "Ready to deploy");
   say(`  Account    ${accountId}`);
@@ -467,7 +490,38 @@ if (!flag("check")) {
   if (!yes && !confirm("  Deploy?", true)) fail("Stopped. Nothing was deployed.");
 }
 
-// 10. The claim code: only someone who has it can claim the new deployment.
+/** A token of Farstep's own: the one it has, or a new one. Empty when Cloudflare refuses. */
+const ownToken = async (use: TokenUse, name: string) => {
+  const have = known(name);
+
+  if (have !== "" || !canCheck || flag("check")) return have;
+
+  const made = await cf<{ value?: string }>(token, `/accounts/${accountId}/tokens`, {
+    method: "POST",
+    body: JSON.stringify(tokenRequest(use, RESOURCE_PREFIX, accountId)),
+  });
+
+  if (made.success && made.result.value !== undefined) {
+    say(`  Made the token "${RESOURCE_PREFIX} ${use}".`);
+
+    return made.result.value;
+  }
+
+  say(`  Could not make a token for ${use}: ${errorsOf(made)}`);
+  say(
+    use === "usage"
+      ? "  The deploy goes on. To see the cost, connect Cloudflare on the Usage page."
+      : "  The deploy goes on. To deploy projects, connect Cloudflare in Settings > Tools.",
+  );
+
+  return "";
+};
+
+// 11. Farstep's own tokens: to read what it costs, and for deploys when wanted.
+const usageToken = await ownToken("usage", "FARSTEP_USAGE_TOKEN");
+const deployToken = deploys === "on" ? await ownToken("deploys", "FARSTEP_DEPLOY_TOKEN") : "";
+
+// 12. The claim code: only someone who has it can claim the new deployment.
 const claimCode = known("FARSTEP_CLAIM_CODE") || randomBytes(12).toString("hex");
 
 writeEnvFile({
@@ -481,6 +535,9 @@ writeEnvFile({
   FARSTEP_ACCESS_EMAIL: accessEmail,
   FARSTEP_DOMAIN: domain,
   FARSTEP_API_DOMAIN: apiDomain,
+  FARSTEP_DEPLOYS: deploys,
+  FARSTEP_USAGE_TOKEN: usageToken,
+  FARSTEP_DEPLOY_TOKEN: deployToken,
 });
 
 say(`\n  Saved to ${ENV_FILE} (git ignores it).`);
@@ -490,7 +547,7 @@ if (flag("check")) {
   process.exit(0);
 }
 
-// 11. The container images, built in the account. Only a change to them builds again.
+// 13. The container images, built in the account. Only a change to them builds again.
 step("Building the container images in your Cloudflare account (the first time: some minutes)");
 
 if (!canCheck)
@@ -512,7 +569,7 @@ const makeImages = async (): Promise<Images> => {
 
 const images = await makeImages();
 
-// 12. Deploy.
+// 14. Deploy.
 step(`Deploying stage "${stage}"`);
 
 const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--yes"], {
@@ -529,6 +586,9 @@ const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--y
     FARSTEP_ACCESS_EMAIL: accessEmail,
     FARSTEP_DOMAIN: domain,
     FARSTEP_API_DOMAIN: apiDomain,
+    FARSTEP_USAGE_TOKEN: usageToken,
+    FARSTEP_DEPLOY_TOKEN: deployToken,
+    FARSTEP_ACCOUNT_NAME: accountName,
     FARSTEP_WORKSPACE_IMAGE: images.workspace,
     FARSTEP_SANDBOX_IMAGE: images.sandbox,
   },
@@ -537,7 +597,7 @@ const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--y
 if (deploy.exitCode !== 0)
   fail(`The deploy failed. Fix the error above, then run \`${COMMAND}\` again.`);
 
-// 13. Find the web Worker and print the claim link.
+// 15. Find the web Worker and print the claim link.
 const web = canCheck ? (await workersOf("web"))[0] : undefined;
 
 const workersDevUrl =

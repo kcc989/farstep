@@ -207,7 +207,7 @@ export const CloudflareSection = Html.component({
                             .class("set-row-meta")
                             .children(
                               value.connectedAt === null
-                                ? ""
+                                ? "Set up by the installer"
                                 : ago(value.connectedAt, Date.now()) === "now"
                                   ? "Connected just now"
                                   : `Connected ${ago(value.connectedAt, Date.now())} ago`,
@@ -224,27 +224,29 @@ export const CloudflareSection = Html.component({
                             .attr("type", "button")
                             .on("click", Message.ClickedReplace())
                             .children("Change account"),
-                          model.confirmRemove
-                            ? h.span
-                                .class("github-remove")
-                                .children(
-                                  h.span.children("Stop deploys from this Farstep?"),
-                                  h.button
-                                    .class("button button-small button-danger")
-                                    .attr("type", "button")
-                                    .on("click", Message.ConfirmedRemove())
-                                    .children("Disconnect"),
-                                  h.button
-                                    .class("button button-quiet button-small")
-                                    .attr("type", "button")
-                                    .on("click", Message.CancelledRemove())
-                                    .children("Keep"),
-                                )
-                            : h.button
-                                .class("button button-quiet")
-                                .attr("type", "button")
-                                .on("click", Message.ClickedRemove())
-                                .children("Disconnect"),
+                          value.connectedAt === null
+                            ? null
+                            : model.confirmRemove
+                              ? h.span
+                                  .class("github-remove")
+                                  .children(
+                                    h.span.children("Stop deploys from this Farstep?"),
+                                    h.button
+                                      .class("button button-small button-danger")
+                                      .attr("type", "button")
+                                      .on("click", Message.ConfirmedRemove())
+                                      .children("Disconnect"),
+                                    h.button
+                                      .class("button button-quiet button-small")
+                                      .attr("type", "button")
+                                      .on("click", Message.CancelledRemove())
+                                      .children("Keep"),
+                                  )
+                              : h.button
+                                  .class("button button-quiet")
+                                  .attr("type", "button")
+                                  .on("click", Message.ClickedRemove())
+                                  .children("Disconnect"),
                         ),
                 ),
       });
@@ -288,7 +290,7 @@ export const CloudflareSection = Html.component({
               h.p
                 .class("st-note")
                 .children(
-                  "Agents never see the token. Farstep adds it only to a deploy, in projects where deploys are on.",
+                  "Agents never see the token. Farstep adds it only to a deploy, in projects where deploys are on. A token you paste also reads the cost on the Usage page, if it is for the account Farstep runs in.",
                 ),
             )
           : null,
