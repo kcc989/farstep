@@ -492,6 +492,22 @@ pub struct WatchThreadPayload {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReactionBy {
+    #[serde(rename = "person")]
+    Person,
+    #[serde(rename = "agent")]
+    Agent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub by: ReactionBy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum EntryRoutedAction {
     #[serde(rename = "started")]
     Started,
@@ -562,9 +578,17 @@ pub enum Entry {
         author: Option<Author>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unanswered: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reactions: Option<Vec<Reaction>>,
     },
     #[serde(rename = "Assistant")]
-    Assistant { id: String, at: Num, text: String },
+    Assistant {
+        id: String,
+        at: Num,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reactions: Option<Vec<Reaction>>,
+    },
     #[serde(rename = "Thinking")]
     Thinking { id: String, at: Num, text: String },
     #[serde(rename = "ToolCall")]
@@ -602,6 +626,8 @@ pub enum Entry {
         #[serde(rename = "threadId")]
         thread_id: String,
         report: WorkerReport,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reactions: Option<Vec<Reaction>>,
     },
     #[serde(rename = "Message")]
     Message {
@@ -612,6 +638,8 @@ pub enum Entry {
         thread_id: String,
         title: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reactions: Option<Vec<Reaction>>,
     },
     #[serde(rename = "StateChanged")]
     StateChanged { id: String, at: Num, state: ThreadState },
@@ -724,6 +752,16 @@ pub struct SendNowPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemoveWaitingSuccess {
     pub removed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReactPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "entryId")]
+    pub entry_id: String,
+    pub emoji: String,
+    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3311,6 +3349,15 @@ impl Rpc for RemoveWaiting {
     const TAG: &'static str = "RemoveWaiting";
     type Payload = RemoveWaitingPayload;
     type Success = RemoveWaitingSuccess;
+}
+
+/// The `React` RPC.
+pub struct React;
+
+impl Rpc for React {
+    const TAG: &'static str = "React";
+    type Payload = ReactPayload;
+    type Success = ();
 }
 
 /// The `ResolveThread` RPC.

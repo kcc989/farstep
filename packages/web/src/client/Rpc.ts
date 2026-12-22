@@ -315,6 +315,12 @@ export class RemoveWaiting extends UiRpc.CommandService<RemoveWaiting>()("farste
   tag: "RemoveWaiting",
 }) {}
 
+export class React extends UiRpc.CommandService<React>()("farstep/React", {
+  group: Api,
+  client: ApiClient,
+  tag: "React",
+}) {}
+
 export class ResolveThread extends UiRpc.CommandService<ResolveThread>()("farstep/ResolveThread", {
   group: Api,
   client: ApiClient,

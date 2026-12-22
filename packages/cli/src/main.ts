@@ -137,10 +137,17 @@ const program = Effect.gen(function* () {
     }
 
     case "watch": {
+      let newest = 0;
+
       return yield* client.WatchThread({ threadId: ThreadId.make(args[0] ?? "") }).pipe(
         Stream.runForEach((event) =>
           ThreadEvent.match(event, {
             Appended: ({ entry }) => {
+              // An entry comes again when someone reacts to it.
+              if (Number(entry.id) <= newest) return Effect.void;
+
+              newest = Number(entry.id);
+
               const text = entryLine(entry);
 
               return text === "" ? Effect.void : line(text);

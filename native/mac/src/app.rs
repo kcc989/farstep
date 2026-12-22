@@ -167,6 +167,8 @@ pub struct Data {
     pub project: Option<Project>,
     /// The owner's name, for the greeting of a project with no threads yet.
     pub person: Option<String>,
+    /// Their id: which reactions of a shared project are theirs.
+    pub person_id: Option<String>,
     pub threads: Vec<ThreadSummary>,
     /// The checks of the project's open change requests.
     pub change_checks: Vec<CheckSummary>,
@@ -2063,11 +2065,14 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
             data.thread = Some(thread);
         }
         ThreadEvent::Appended { entry } => {
+            // An entry that is here already comes again when its reactions changed.
+            if let Some(known) = data.entries.iter_mut().find(|known| entry_id(known) == entry_id(&entry)) {
+                *known = entry;
+                return;
+            }
             // A stored entry ends the answer in progress: it has the complete text.
             data.entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
-            if !data.entries.iter().any(|known| entry_id(known) == entry_id(&entry)) {
-                data.entries.push(entry);
-            }
+            data.entries.push(entry);
         }
         ThreadEvent::Delta { entry_id, text, offset } => write_draft(&mut data.entries, &entry_id, &text, offset),
         // A rewind drops its entry and every later one.
@@ -2159,7 +2164,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     }
 
     // Every screen: the sidebar shows who is signed in.
-    data_out.person = client.call::<GetMe>(&()).ok().map(|me| me.member.name);
+    if let Ok(me) = client.call::<GetMe>(&()) {
+        data_out.person = Some(me.member.name);
+        data_out.person_id = Some(me.member.id);
+    }
     if let Route::Project(id) | Route::Thread(id, _) = route {
         let thread_id = match route {
             Route::Thread(_, thread_id) => Some(thread_id.clone()),
@@ -2262,7 +2270,7 @@ fn write_draft(entries: &mut Vec<Entry>, id: &str, delta: &str, offset: Num) {
         return;
     }
     entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
-    entries.push(Entry::Assistant { id: draft_id, at: Num(now_ms()), text: delta.to_string() });
+    entries.push(Entry::Assistant { id: draft_id, at: Num(now_ms()), text: delta.to_string(), reactions: None });
 }
 
 /// The web app's `ago`: "now", "5m", "3h", "2d".

@@ -63,6 +63,7 @@ import {
   ATTACHMENTS_FOLDER,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
+  isEmoji,
   safeFileName,
   sharedEntriesOf,
   type SharedThread,
@@ -1564,6 +1565,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           saveInstructions: (instructions) => project.update({ instructions }),
           approve,
           ask: (question, options) => stub.askOwner(question, options),
+          react: (emoji, on) => stub.agentReact(emoji, on),
         };
 
         const reply = yield* ProjectMcp.handle(
@@ -3309,6 +3311,25 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap(({ stub }) => stub.removeWaiting(payload.requestId)),
               Effect.map((removed) => ({ removed })),
             ),
+
+          React: (payload) =>
+            Effect.gen(function* () {
+              if (!isEmoji(payload.emoji))
+                return yield* new Invalid({ message: "Give one emoji." });
+
+              const { stub, summary } = yield* threadOf(payload.threadId);
+              const sharing = yield* projects.getByName(summary.projectId).sharing();
+              const who = sharing === null ? null : yield* currentCaller;
+
+              const found = yield* stub.react(
+                payload.entryId,
+                payload.emoji,
+                payload.on,
+                who === null ? undefined : { userId: who.userId, name: who.name },
+              );
+
+              if (!found) return yield* new Invalid({ message: "This message is not there." });
+            }).pipe(asApiError),
 
           ResolveThread: (payload) =>
             threadOf(payload.threadId).pipe(

@@ -44,11 +44,18 @@ export interface Deps {
     question: string,
     options: ReadonlyArray<string>,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** The agent's emoji on the message of this turn. A string is why not. */
+  readonly react: (
+    emoji: string,
+    on: boolean,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
 }
 
 const text = { type: "string" };
 
 export const SETTINGS_TOOL = "settings_update";
+
+export const REACT_TOOL = "react";
 
 /** Tools for every chat, also one that belongs to no project. */
 export const CHAT_TOOLS = [
@@ -94,6 +101,17 @@ export const CHAT_TOOLS = [
       },
     },
     ["question"],
+    true,
+  ),
+  tool(
+    REACT_TOOL,
+    "Put one emoji on the message you are answering, or take yours off with remove. See the Reactions section of your instructions.",
+    {
+      emoji: { type: "string", description: "One emoji character, such as 👍." },
+      remove: { type: "boolean" },
+    },
+    ["emoji"],
+    // It asks no one for approval.
     true,
   ),
 ];
@@ -155,6 +173,8 @@ export const Args = Schema.Struct({
   name: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String),
+  emoji: Schema.optional(Schema.String),
+  remove: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
@@ -402,6 +422,12 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
       case "secret_request":
         return yield* requestSecret(deps, args);
+
+      case REACT_TOOL: {
+        const problem = yield* deps.react((args.emoji ?? "").trim(), args.remove !== true);
+
+        return problem === null ? ok("Done.") : fail(problem);
+      }
 
       default: {
         const question = (args.question ?? "").trim();

@@ -6084,8 +6084,29 @@ input.search-input:focus {
   font-size: 17px;
 }
 
-.msg-reaction-pick:hover {
+.msg-reaction-pick:hover,
+.msg-reaction-mine {
   background: var(--sunken);
+}
+
+/* In a thread the button stands among the tools under a message. */
+.turn-react {
+  position: relative;
+  display: inline-flex;
+}
+
+.block-agent .turn-react .msg-reactions {
+  right: auto;
+  left: 0;
+}
+
+.block-menu-open {
+  z-index: 21;
+}
+
+.block-menu-open .turn-tools {
+  opacity: 1;
+  pointer-events: auto;
 }
 
 .msg-menu-item {
@@ -6125,7 +6146,8 @@ input.search-input:focus {
   gap: 4px;
 }
 
-.msg-user .msg-reacted {
+.msg-user .msg-reacted,
+.block-user .msg-reacted {
   justify-content: flex-end;
 }
 
@@ -6137,6 +6159,17 @@ input.search-input:focus {
   background: var(--sunken);
   box-shadow: inset 0 0 0 1px var(--line);
   font-size: 14px;
+}
+
+.msg-reacted-mine {
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+
+.msg-reacted-count {
+  margin-left: 5px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Thread rows hang under the reply that started them, on a curved line. */

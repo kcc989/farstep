@@ -13,6 +13,7 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                  | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
 | `settings_read`, `settings_update`, `secret_request`                          | Instructions and environment. A change always needs the owner's approval.              |
 | `wake_me`, `schedule_list`, `schedule_create`, `schedule_update`, `ask_owner` | Reminders, tasks that repeat, and a question card.                                     |
+| `react`                                                                       | An emoji on the message that the agent answers.                                        |
 
 ## One name for a change
 
@@ -32,6 +33,19 @@ use the caller's own change. The same tools work on both hosts.
   are read by the Api Worker, with the App's token.
 - No tool shows the value of a variable or a secret. `secret_request` asks the owner to add
   one in Settings.
+
+## Reactions
+
+`Thread.react` (a person, from the `React` RPC) and `Thread.agentReact` (the `react` tool) keep
+emoji on the entry itself (`reactions`). Watchers get the entry again as `Appended` with the
+same id; older clients skip an id they know. The rules are in `lib/Reactions.ts`:
+
+- 👍, ✅, 👎 or ❌ on the newest message, when that message asks a question, starts a turn
+  (`react:<entry id>`, once for each message). It answers that question and nothing else.
+- Any other reaction to the agent's messages waits in `reacted` and goes ahead of the next
+  message in a `<reactions>` block. It starts no turn, so it costs nothing.
+- The agent's 👀 goes when it answers or is stopped. A turn that only reacted ends with no
+  notice and no new report. The `react` step is not in the transcript.
 
 ## Reviewers
 

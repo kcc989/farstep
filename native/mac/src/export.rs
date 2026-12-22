@@ -133,6 +133,7 @@ mod tests {
                 attachments: None,
                 author: None,
                 unanswered: None,
+                reactions: None,
             },
             Entry::ToolCall {
                 id: "2".into(),

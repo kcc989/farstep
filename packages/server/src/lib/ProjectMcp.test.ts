@@ -177,6 +177,7 @@ const setup = (caller: Caller, planning = false) => {
       saveInstructions: () => unused,
       approve: () => unused,
       ask: () => unused,
+      react: () => unused,
     },
     threads,
     start: (title) =>

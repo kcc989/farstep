@@ -22,6 +22,7 @@ pub mod parts;
 mod preferences;
 mod projects;
 mod prose;
+mod reactions;
 mod repos;
 mod reviews;
 mod schedules;

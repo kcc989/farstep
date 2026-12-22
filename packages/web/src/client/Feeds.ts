@@ -217,7 +217,8 @@ const sameView = (one: ThreadView, other: ThreadView) =>
         entry.id === twin.id &&
         Entry.guards.Assistant(entry) &&
         Entry.guards.Assistant(twin) &&
-        entry.text === twin.text)
+        entry.text === twin.text &&
+        sameReactions(entry, twin))
     );
   });
 
@@ -273,6 +274,11 @@ export const pacedViews = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
     }),
   );
 
+const reactionsOf = (entry: Entry) => ("reactions" in entry ? (entry.reactions ?? []) : []);
+
+const sameReactions = (one: Entry, other: Entry) =>
+  JSON.stringify(reactionsOf(one)) === JSON.stringify(reactionsOf(other));
+
 /**
  * Fold one live event into the view. Replays after a reconnect are deduplicated by entry id;
  * a rewind drops its entry and every later one.
@@ -280,10 +286,17 @@ export const pacedViews = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
 export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
   ThreadEvent.match(event, {
     Summary: ({ thread }) => ({ ...view, summary: thread }),
-    Appended: ({ entry }) =>
-      view.entries.some((existing) => existing.id === entry.id)
+    Appended: ({ entry }) => {
+      const index = view.entries.findIndex((existing) => existing.id === entry.id);
+      const known = view.entries[index];
+
+      if (known === undefined) return { ...view, entries: [...view.entries, entry] };
+
+      // Sent again: only its reactions can be new.
+      return sameReactions(known, entry)
         ? view
-        : { ...view, entries: [...view.entries, entry] },
+        : { ...view, entries: view.entries.with(index, entry) };
+    },
     Delta: () => view,
     Rewound: ({ from }) => {
       const index = view.entries.findIndex((entry) => entry.id === from);

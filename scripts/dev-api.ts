@@ -9,7 +9,7 @@
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
 import { readFileSync } from "node:fs";
-import type * as Schema from "effect/Schema";
+import * as Schema from "effect/Schema";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import { type Review, REVIEW_PRESETS, type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
@@ -54,6 +54,7 @@ import {
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
 import { Card, formatCard } from "@farstep/contract/Card";
+import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
 import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
@@ -906,6 +907,7 @@ addThread(
       id: "e1",
       at: now - 40 * MINUTE,
       text: "The export button does nothing on Safari. Can you look?",
+      reactions: [{ emoji: "👍", by: "agent" }],
     }),
     Entry.cases.Routed.make({
       id: "e2",
@@ -928,6 +930,7 @@ addThread(
       id: "e5",
       at: now - 12 * MINUTE,
       text: "A crashed turn is **redelivered** by the durable callback with doubling backoff, up to five times. The worker resumes from its last pushed WIP commit, so no work is lost.\n\n- First retry after 2 s\n- The fifth failure marks the thread *Waiting on you*",
+      reactions: [{ emoji: "❤️", by: "person" }],
     }),
     Entry.cases.Report.make({
       id: "e6",
@@ -2534,6 +2537,31 @@ const handlers = Api.toLayer({
       yield* setWaiting(threadId, rest);
 
       return { removed: rest.length < waiting.length };
+    }),
+  React: ({ threadId, entryId, emoji, on }, { headers }) =>
+    Effect.gen(function* () {
+      const thread = yield* threadOf(threadId);
+      const { sharing } = yield* projectOf(thread.summary.projectId);
+      const by = me(callerId(headers));
+      const index = thread.entries.findIndex((entry) => entry.id === entryId);
+      const entry = thread.entries[index];
+
+      if (entry === undefined || Reactions.textOf(entry) === null)
+        return yield* new Invalid({ message: "This message is not there." });
+
+      const base = { emoji, by: "person" as const };
+      const known = "reactions" in entry ? (entry.reactions ?? []) : [];
+
+      const reactions = Reactions.changed(
+        known,
+        sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } },
+        on,
+      );
+
+      const next = Schema.decodeUnknownSync(Entry)({ ...entry, reactions });
+
+      thread.entries[index] = next;
+      yield* publish(threadId, ThreadEvent.cases.Appended.make({ entry: next }));
     }),
   ResolveThread: ({ threadId, resolved }) => setState(threadId, resolved ? "Resolved" : "Idle"),
   RenameThread: ({ threadId, title }) => relabel(threadId, { title: title.trim() }),
