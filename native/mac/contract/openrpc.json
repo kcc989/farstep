@@ -420,6 +420,22 @@
                   }
                 ]
               },
+              "mergeMethod": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "squash",
+                      "merge",
+                      "rebase"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "tabs": {
                 "anyOf": [
                   {
@@ -1047,6 +1063,22 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mergeMethod": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "squash",
+                    "merge",
+                    "rebase"
+                  ]
                 },
                 {
                   "type": "null"
@@ -1683,6 +1715,22 @@
                 }
               ]
             },
+            "mergeMethod": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "squash",
+                    "merge",
+                    "rebase"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tabs": {
               "anyOf": [
                 {
@@ -2122,6 +2170,26 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "mergeMethod",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "squash",
+                  "merge",
+                  "rebase"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -2533,6 +2601,22 @@
                 }
               ]
             },
+            "mergeMethod": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "squash",
+                    "merge",
+                    "rebase"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tabs": {
               "anyOf": [
                 {
@@ -2901,6 +2985,22 @@
             "anyOf": [
               {
                 "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mergeMethod": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "squash",
+                  "merge",
+                  "rebase"
+                ]
               },
               {
                 "type": "null"
@@ -3388,6 +3488,22 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mergeMethod": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "squash",
+                    "merge",
+                    "rebase"
+                  ]
                 },
                 {
                   "type": "null"
@@ -4035,6 +4151,22 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mergeMethod": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "squash",
+                    "merge",
+                    "rebase"
+                  ]
                 },
                 {
                   "type": "null"
@@ -11353,6 +11485,22 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mergeMethod": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "squash",
+                    "merge",
+                    "rebase"
+                  ]
                 },
                 {
                   "type": "null"
@@ -21692,6 +21840,22 @@
                 }
               ]
             },
+            "mergeMethod": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "squash",
+                    "merge",
+                    "rebase"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tabs": {
               "anyOf": [
                 {
@@ -26954,6 +27118,22 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "mergeMethod": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "auto",
+                    "squash",
+                    "merge",
+                    "rebase"
+                  ]
                 },
                 {
                   "type": "null"

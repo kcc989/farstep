@@ -254,6 +254,7 @@ export type ProjectPatch = {
       | "icon"
       | "hue"
       | "deploys"
+      | "mergeMethod"
   ]?: ProjectInfo[K];
 };
 

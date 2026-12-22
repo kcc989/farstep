@@ -129,6 +129,7 @@ import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
 import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as GitHubHost from "./lib/GitHubHost.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
@@ -1733,16 +1734,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
         /** A stored repository's pipelines. Its name comes from a change of this project. */
         const pipelinesOf = (name: string) => pipelineOf(info.id, name).pipe(Effect.orDie);
 
+        const askGithub: GitHubWork.Call = (method, path, content) =>
+          stub.githubRequest(method, path, content);
+
+        const github = GitHubHost.make(askGithub);
+
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
-          githubRepos: onGithub,
-          github: (method, path, content) => stub.githubRequest(method, path, content),
-          githubLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
+          remotes: onGithub.map((slug) => ({ slug, host: github })),
+          jobLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
           open: (title, content) => stub.openChange(title, content),
           storedDiff: (id) => threads.getByName(id).changeDiff(),
           approve,
-          land: (id, head) => threads.getByName(id).landApproved(head, id === threadId),
+          land: (id, head) =>
+            threads.getByName(id).landApproved(head, id === threadId, info.mergeMethod ?? "auto"),
+          mergeMethod: info.mergeMethod ?? "auto",
           reviews: (id) => project.reviews(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
@@ -1834,7 +1841,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
             startIssue: (number) => project.agentStartIssue(threadId, number),
             githubRepos: onGithub,
-            github: change.github,
+            github: askGithub,
             startGithubIssue: (key, title, task) =>
               project.agentStartGithubIssue(threadId, key, title, task),
           },
@@ -3412,6 +3419,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.deploys !== undefined) patch.deploys = payload.deploys;
 
+              if (payload.mergeMethod !== undefined) patch.mergeMethod = payload.mergeMethod;
+
               yield* onlyTeamThings(
                 [payload.model, payload.orchestratorModel],
                 payload.environmentId,
@@ -3722,7 +3731,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           LandThread: (payload) =>
             threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) => stub.land()),
+              Effect.flatMap(({ stub, summary }) =>
+                projectOf(summary.projectId).pipe(
+                  Effect.flatMap((project) => project.get()),
+                  Effect.flatMap((project) => stub.land(project.mergeMethod ?? "auto")),
+                ),
+              ),
               Effect.flatMap((ok) =>
                 ok
                   ? Effect.void

@@ -42,6 +42,7 @@ import {
   ThreadId,
 } from "./Ids.ts";
 import {
+  MergeMethod,
   CodeRepoAccess,
   McpConnection,
   McpEventSubscription,
@@ -136,6 +137,7 @@ const UpdateProject = Rpc.make("UpdateProject", {
     icon: Schema.optional(ProjectIcon),
     hue: Schema.optional(ProjectHue),
     deploys: Schema.optional(Schema.Boolean),
+    mergeMethod: Schema.optional(MergeMethod),
   },
   success: Project,
   error: ApiError,

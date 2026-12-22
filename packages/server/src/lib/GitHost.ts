@@ -1,0 +1,120 @@
+import type { MergeMethod } from "@farstep/contract/Project";
+import type { BranchDiff } from "@farstep/contract/Review";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type { Check, CommitCi } from "./GitHubCi.ts";
+
+/**
+ * A place where repositories live and changes are proposed. Everything Farstep does with a
+ * change on such a host (open, read, review, check, merge) goes through this interface, so
+ * a new host is one new file. Repositories stored in Farstep have no such host: their
+ * changes are ChangeRequests, merged by the thread itself.
+ */
+
+/** Why a host did not do it, in words for the agent and the owner. */
+export class HostRefused extends Schema.TaggedError<HostRefused>()("HostRefused", {
+  message: Schema.String,
+}) {}
+
+/** One proposed change: a pull request on GitHub. */
+export interface Pull {
+  readonly slug: string;
+  readonly number: number;
+  readonly title: string;
+  readonly body: string;
+  readonly state: "open" | "draft" | "merged" | "closed";
+  readonly url: string;
+  readonly author: string;
+  readonly branch: string;
+  /** The newest commit of the branch. */
+  readonly head: string;
+  readonly base: string;
+}
+
+export type PullRow = Pick<Pull, "number" | "title" | "state" | "url">;
+
+/** Something a person or a bot said on a change. */
+export interface Remark {
+  /** The end of a review, a comment on a line, or a comment on the whole change. */
+  readonly kind: "review" | "line" | "talk";
+  readonly who: string;
+  readonly bot: boolean;
+  readonly text: string;
+  /** ISO time; "" when the host does not say. */
+  readonly at: string;
+  /** For a review: the host's word for its result, in lower case. */
+  readonly result: string;
+  readonly path: string;
+  readonly line: number | null;
+}
+
+type Answer<A> = Effect.Effect<A, HostRefused, RuntimeContext>;
+
+export interface Host {
+  /** The host's name in messages, such as GitHub. */
+  readonly name: string;
+  /** What the host calls a proposed change, such as "pull request". */
+  readonly noun: string;
+  readonly urlOf: (slug: string, number: number) => string;
+  /** The change that a web address on this host names, or null. */
+  readonly parse: (url: string) => { readonly slug: string; readonly number: number } | null;
+  readonly pull: (slug: string, number: number) => Answer<Pull>;
+  readonly openPulls: (slug: string) => Answer<ReadonlyArray<PullRow>>;
+  readonly openPull: (
+    slug: string,
+    draft: {
+      readonly title: string;
+      readonly body: string;
+      readonly branch: string;
+      readonly base: string;
+    },
+  ) => Answer<{ readonly url: string }>;
+  /** What was said on a change; with `since` (ISO), at least all that was said after it. */
+  readonly remarks: (
+    slug: string,
+    number: number,
+    since: string | null,
+  ) => Answer<ReadonlyArray<Remark>>;
+  /** Comment on the whole change. The answer is the comment's address. */
+  readonly remark: (slug: string, number: number, text: string) => Answer<string>;
+  readonly pullDiff: (slug: string, number: number) => Answer<BranchDiff>;
+  /** A pushed branch against the default branch of its repository. */
+  readonly branchDiff: (slug: string, base: string, branch: string) => Answer<BranchDiff>;
+  /** The paths of all files at a branch, tag or commit. */
+  readonly files: (slug: string, ref: string) => Answer<ReadonlyArray<string>>;
+  readonly ci: (slug: string, sha: string) => Answer<CommitCi>;
+  /** Run the failed ones of these checks again. False: none of them can run again. */
+  readonly rerun: (slug: string, checks: ReadonlyArray<Check>) => Answer<boolean>;
+  /**
+   * Merge a change, if its newest commit is still `head`. "waiting": the host merges it by
+   * itself when its checks and reviews allow.
+   */
+  readonly merge: (
+    pull: Pull,
+    wanted: MergeMethod,
+    head: string | null,
+  ) => Answer<"merged" | "waiting">;
+}
+
+/** A repository of the project that is on a host. */
+export interface Remote {
+  readonly slug: string;
+  readonly host: Host;
+}
+
+/** A change on a host, by its number. */
+export interface PullAt extends Remote {
+  readonly number: number;
+}
+
+/** The change that a web address names, on whichever of these hosts it is. */
+export const pullAt = (hosts: ReadonlyArray<Host>, url: string | null): PullAt | null => {
+  for (const host of hosts) {
+    const found = url === null ? null : host.parse(url);
+
+    if (found !== null) return { ...found, host };
+  }
+
+  return null;
+};

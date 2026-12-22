@@ -5,6 +5,7 @@ import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
+import * as GitHubHost from "./GitHubHost.ts";
 import { sumUp } from "./GitHubCi.ts";
 import { changed } from "./OwnerTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
@@ -66,6 +67,8 @@ const GITHUB = new Map<string, object>([
   [
     "/pulls/9",
     {
+      number: 9,
+      node_id: "PR_9",
       title: "Add search",
       body: null,
       state: "open",
@@ -141,9 +144,9 @@ const setup = (caller: Caller, off = false) => {
     change: {
       caller: caller.threadId,
       threads,
-      githubRepos: ["acme/app"],
-      github,
-      githubLog: () => Effect.succeed("log"),
+      remotes: [{ slug: "acme/app", host: GitHubHost.make(github) }],
+      mergeMethod: "auto",
+      jobLog: () => Effect.succeed("log"),
       open: () => unused,
       storedDiff: () => unused,
       approve: (_tool, input) =>
