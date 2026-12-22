@@ -20,10 +20,10 @@ export const iconPaths = {
   reload: ["M20 12a8 8 0 1 1-2.3-5.7", "M20 4v5h-5"],
   search: [ring(11, 11, 7), "m20 20-3.5-3.5"],
   overview: [tile(3, 3, 7, 1.5), tile(14, 3, 7, 1.5), tile(3, 14, 7, 1.5), tile(14, 14, 7, 1.5)],
-  /** Two speech bubbles: the Threads tab. */
+  /** A speech bubble with lines of text: the Threads tab. */
   threads: [
-    "M14 3H5a2 2 0 0 0-2 2v10l3.5-3H14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z",
-    "M20 9a1.8 1.8 0 0 1 1 1.6V21l-3.5-3H11a2 2 0 0 1-2-2",
+    "M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9l-5 4v-4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
+    "M8 8.7h8M8 12.3h5",
   ],
   chat: ["M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4V7a2 2 0 0 1 1-2z"],
   bell: ["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.9 1.9 0 0 0 3.4 0"],
