@@ -235,6 +235,7 @@ button {
   display: flex;
   flex: none;
   margin: 0 -1px;
+  color: var(--primary);
 }
 
 .brand-name {
