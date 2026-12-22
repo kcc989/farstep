@@ -4031,7 +4031,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           SetThreadModel: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.tap(() => onlyTeamThings([payload.model], undefined)),
-              Effect.flatMap(({ stub }) => stub.setModel(payload.model)),
+              // The project knows what the thread does, and so which credential runs the model.
+              Effect.flatMap(({ summary }) =>
+                projects.getByName(summary.projectId).setThreadModel(summary.id, payload.model),
+              ),
               Effect.asVoid,
             ),
 

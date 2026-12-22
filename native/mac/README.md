@@ -242,8 +242,8 @@ What still differs:
 - Layout follows web PR 82: the sheet sits flush beside the sidebar past a hairline, the
   composer has the lighter `composer` shadow, and Home's model picker follows Settings >
   Models and keeps the last pick in config.json (`newChatModel`).
-- Settings > Models lists each provider's models with a switch and Add model, as on the
-  web; the thread and project model pickers offer the models it leaves on.
+- Settings > Models is one ordered list of models (`models.rs`), as on the web, but it is
+  sorted with buttons only, not by dragging. Every model picker offers that list.
 - Threads: approval cards (Allow once, Allow in this chat, Deny) and the waiting banner,
   with Sign in again opening the browser, work as on the web.
 - Threads: Fork (the header button and "Fork from here") and Rewind work. Share opens the

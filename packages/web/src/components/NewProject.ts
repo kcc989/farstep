@@ -279,17 +279,15 @@ export const NewProjectDialog = Html.component({
       Navigated: ($) => $.model,
     },
     view: (h, model) => {
-      const settings = AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS);
-
-      const options = newChatOptions(
+      const { options, current } = newChatOptions(
         AsyncResult.getOrElse(
           model.access === null ? h.queries.credentials : h.queries.teamKeys,
           (): ReadonlyArray<Credential> => [],
         ),
-        settings,
+        AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS),
+        model.picked,
       );
 
-      const current = options.find((option) => option.value === model.picked) ?? options[0];
       const busy = h.isRunning(SetUpProject);
       const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
 
@@ -298,7 +296,8 @@ export const NewProjectDialog = Html.component({
         (): ReadonlyArray<Person> => [],
       ).filter((person) => person.id !== me?.id);
 
-      const noKey = model.access !== null && AsyncResult.isSuccess(h.queries.teamKeys) && !current;
+      const noKey =
+        model.access !== null && AsyncResult.isSuccess(h.queries.teamKeys) && current === "";
 
       return h.div.class("sheet-layer np-layer").children(
         h.button
@@ -311,7 +310,7 @@ export const NewProjectDialog = Html.component({
           .attr("role", "dialog")
           .attr("aria-modal", "true")
           .attr("aria-labelledby", "np-title")
-          .on("submit", Message.Submitted({ choice: current?.value ?? "" }), {
+          .on("submit", Message.Submitted({ choice: current }), {
             preventDefault: true,
           })
           .children(
@@ -469,7 +468,7 @@ export const NewProjectDialog = Html.component({
             h.div.class("np-foot").children(
               noKey
                 ? null
-                : current === undefined
+                : current === ""
                   ? h.a
                       .class("model-picker")
                       .attr("href", AppRoute.Settings.href())
@@ -477,14 +476,8 @@ export const NewProjectDialog = Html.component({
                   : ModelMenu(h, {
                       key: "new-project-model",
                       props: {
-                        options: options.map((option) => ({
-                          value: option.value,
-                          model: option.model,
-                          provider: option.credential.provider,
-                          label: option.credential.label,
-                        })),
-                        favorites: settings.favorites ?? [],
-                        current: current.value,
+                        options,
+                        current,
                         defaultLabel: null,
                         defaultModel: null,
                         note: "The project's threads start on this model. Each can use another.",

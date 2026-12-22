@@ -17807,6 +17807,20 @@
                   "type": "null"
                 }
               ]
+            },
+            "claudeChats": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "key",
+                    "subscription"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -17915,6 +17929,20 @@
                     "type": "null"
                   }
                 ]
+              },
+              "claudeChats": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "key",
+                      "subscription"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -18017,6 +18045,20 @@
                       ],
                       "additionalProperties": false
                     }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "claudeChats": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "key",
+                      "subscription"
+                    ]
                   },
                   {
                     "type": "null"

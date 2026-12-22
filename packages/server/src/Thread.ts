@@ -40,6 +40,7 @@ import {
   compactCommand,
   isEmoji,
   type Reaction,
+  autoFixes,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import type { RuntimeContext } from "alchemy";
@@ -85,6 +86,7 @@ import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
+import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
@@ -2917,7 +2919,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             Effect.map(({ summary }) => {
               const [, repo = "", number = ""] = PR_URL.exec(summary.prUrl ?? "") ?? [];
 
-              return summary.autoFix === true && change === `${repo}#${number}`;
+              // A change stored in Farstep goes by its thread's id.
+              return (
+                autoFixes(summary) &&
+                change === (summary.prUrl === null ? summary.id : `${repo}#${number}`)
+              );
             }),
           ),
       });
@@ -4003,6 +4009,64 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          * Add a system entry (routing, reports, notices) without running a turn. A caller that
          * may try again gives a `noteId`, and the entry is added once.
          */
+        /** Something happened that this chat's agent must look at: run a turn on it. */
+        wake: (requestId: string, text: string, notice: string, context: TurnContext) =>
+          Effect.gen(function* () {
+            yield* saveMeta({ ...(yield* meta), context });
+            yield* enqueue(
+              requestId,
+              text,
+              Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+            );
+          }),
+
+        /** The pipeline of this thread's change ended. With auto-fix on, a failure gets a turn. */
+        checksEnded: (ended: Lifecycle.Ended) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const { summary } = current;
+
+            if (
+              summary.change?.state !== "open" ||
+              summary.state === "Resolved" ||
+              summary.state === "Landing" ||
+              !autoFixes(summary)
+            )
+              return;
+
+            const seen = current.autoFix ?? AutoFix.fresh(Date.now());
+            const { sha } = ended.pipeline;
+
+            yield* Lifecycle.ThreadStep.match(
+              Lifecycle.forThread(ended, { head: summary.change.head, seen }),
+              {
+                Wait: () => Effect.void,
+                Passed: () =>
+                  saveMeta({ ...current, autoFix: { ...seen, rounds: 0, failedSha: null } }),
+                GiveUp: () =>
+                  Effect.gen(function* () {
+                    const text = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and the checks still fail.`;
+
+                    yield* saveMeta({ ...current, autoFix: { ...seen, failedSha: sha } });
+                    yield* append(Entry.cases.Notice.make({ id: "", at: 0, text }));
+                    yield* setState("WaitingOnYou", text);
+                  }),
+                Fix: ({ text, notice }) =>
+                  Effect.gen(function* () {
+                    yield* saveMeta({
+                      ...current,
+                      autoFix: { ...seen, failedSha: sha, rounds: seen.rounds + 1 },
+                    });
+                    yield* enqueue(
+                      Lifecycle.requestIdOf(ended),
+                      text,
+                      Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+                    );
+                  }),
+              },
+            );
+          }),
+
         note: (draft: EntryDraft, noteId?: string) =>
           Effect.gen(function* () {
             if (noteId !== undefined) {

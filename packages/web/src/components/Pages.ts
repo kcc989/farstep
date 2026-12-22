@@ -3,7 +3,8 @@ import {
   EMPTY_MODEL_SETTINGS,
   type ModelChoice,
   type ModelSettings,
-  pickerModels,
+  offerFor,
+  offersOf,
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
@@ -44,7 +45,7 @@ import {
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, mark } from "../ui/Icons.ts";
-import { ModelMenu } from "./ModelMenu.ts";
+import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { ThreadPage } from "./ThreadPage.ts";
 
@@ -85,17 +86,20 @@ export const choiceOf = (value: string): ModelChoice | null => {
     : { credentialId: CredentialId.make(credentialId), model };
 };
 
-/** Every model the picker offers: each usable credential with its picker models. */
-export const newChatOptions = (credentials: ReadonlyArray<Credential>, settings: ModelSettings) =>
-  credentials
-    .filter((credential) => credential.status !== "failed")
-    .flatMap((credential) =>
-      pickerModels(settings, credential.provider).map((model) => ({
-        value: `${credential.id}|${model}`,
-        model,
-        credential,
-      })),
-    );
+/** The picker of something new: the saved pick while its model is offered, else the first. */
+export const newChatOptions = (
+  credentials: ReadonlyArray<Credential>,
+  settings: ModelSettings,
+  picked: string | null,
+) => {
+  const chosen = picked === null ? null : choiceOf(picked);
+  const offers = offersOf(settings, credentials);
+  // A pick that is no longer in the list is not kept: nothing runs on it yet.
+  const kept = offerFor(offers, chosen) === undefined ? null : chosen;
+  const { options, current } = modelOptions(settings, credentials, kept);
+
+  return { options, current: current === "" ? (options[0]?.value ?? "") : current };
+};
 
 const NewChatMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
@@ -236,14 +240,13 @@ export const NewChatPage = Html.component({
         (): ReadonlyArray<Credential> => [],
       );
 
-      const options = newChatOptions(
+      const { options, current } = newChatOptions(
         credentials,
         AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS),
+        model.picked,
       );
 
-      const current = options.find((option) => option.value === model.picked) ?? options[0];
-
-      const submit = NewChatMessage.SubmittedDraft({ choice: current?.value ?? "" });
+      const submit = NewChatMessage.SubmittedDraft({ choice: current });
 
       return h.section.class("page new-chat").children(
         model.onboarding === "seen"
@@ -327,7 +330,7 @@ export const NewChatPage = Html.component({
                 ? null
                 : h.span.class("composer-notice").attr("role", "alert").children(model.error),
               h.span.class("spacer"),
-              current === undefined
+              current === ""
                 ? h.a
                     .class("model-picker")
                     .attr("href", AppRoute.Settings.href())
@@ -335,16 +338,8 @@ export const NewChatPage = Html.component({
                 : ModelMenu(h, {
                     key: "new-chat-model",
                     props: {
-                      options: options.map((option) => ({
-                        value: option.value,
-                        model: option.model,
-                        provider: option.credential.provider,
-                        label: option.credential.label,
-                      })),
-                      favorites:
-                        AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS)
-                          .favorites ?? [],
-                      current: current.value,
+                      options,
+                      current,
                       defaultLabel: null,
                       defaultModel: null,
                       note: "New chats start on this model. Change the list in Settings > Models.",

@@ -15,6 +15,7 @@ use crate::generated::contract::{
 };
 use crate::integrations::error_text;
 use crate::layer::Layer;
+use crate::models::offer_for;
 use crate::repos::Picker;
 use crate::rpc::Client;
 
@@ -177,8 +178,8 @@ pub fn pick_files(_: &mut State, tx: &mut Tx) {
 /// else the first.
 pub fn current_model(s: &State, form: &Form) -> Option<String> {
     let options = new_chat_options(s);
-    let picked = options.iter().position(|option| Some(&option.0) == form.picked.as_ref());
-    options.into_iter().nth(picked.unwrap_or(0)).map(|option| option.0)
+    let picked = form.picked.as_deref().and_then(|value| offer_for(&options, value));
+    picked.or(options.first()).map(|option| option.value.clone())
 }
 
 /// Makes the project, then opens its chat.

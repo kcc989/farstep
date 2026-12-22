@@ -1,9 +1,4 @@
-import {
-  Credential,
-  EMPTY_MODEL_SETTINGS,
-  ModelSettings,
-  pickerModels,
-} from "@farstep/contract/Credential";
+import { Credential, EMPTY_MODEL_SETTINGS, ModelSettings } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   type Finding,
@@ -38,7 +33,8 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
-import { field, modelName, providerName } from "../ui/View.ts";
+import { modelOptions, optionName } from "./ModelMenu.ts";
+import { field } from "../ui/View.ts";
 
 /**
  * Review agents in the app. `ReviewFindings` is the part of a change's card that shows
@@ -384,6 +380,7 @@ const agentForm = (
   modelSettings: ModelSettings,
 ) => {
   const { agent } = form;
+  const { options, current } = modelOptions(modelSettings, credentials, agent.model);
 
   return h.form
     .key("form")
@@ -430,29 +427,13 @@ const agentForm = (
               .attr("value", "")
               .selected(agent.model === null)
               .children("The model of the project's threads"),
-            credentials.map((item) => {
-              const offered = pickerModels(modelSettings, item.provider);
-
-              const models =
-                agent.model === null ||
-                item.id !== agent.model.credentialId ||
-                offered.includes(agent.model.model)
-                  ? offered
-                  : [agent.model.model, ...offered];
-
-              return h.optgroup
-                .key(item.id)
-                .attr("label", item.label || providerName[item.provider])
-                .children(
-                  models.map((name) =>
-                    h.option
-                      .key(name)
-                      .attr("value", `${item.id}|${name}`)
-                      .selected(item.id === agent.model?.credentialId && name === agent.model.model)
-                      .children(modelName(name)),
-                  ),
-                );
-            }),
+            options.map((option) =>
+              h.option
+                .key(option.value)
+                .attr("value", option.value)
+                .selected(option.value === current)
+                .children(optionName(option)),
+            ),
           ),
       ),
       h.div

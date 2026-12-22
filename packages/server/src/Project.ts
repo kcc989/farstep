@@ -72,6 +72,7 @@ import * as Artifacts from "./lib/Artifacts.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Crypto from "./lib/Crypto.ts";
+import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Linear from "./lib/Linear.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
@@ -653,6 +654,16 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.catchCause(() => Effect.succeed([])),
       );
 
+      /** A chosen model on the credential that runs it best for what the thread does. */
+      const runsOn = (chosen: ModelChoice | null, use: ModelRoute.Use) =>
+        chosen === null
+          ? Effect.succeed(null)
+          : Effect.all([workingCredentials, owner.modelSettings()], { concurrency: 2 }).pipe(
+              Effect.map(([working, settings]) =>
+                ModelRoute.route(chosen, working, use, settings.claudeChats),
+              ),
+            );
+
       const contextNow = (kind: "orchestrator" | "worker") =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -671,7 +682,7 @@ This project is shared, so it has no general memory: use only the project scope,
             fileContext,
             custom,
             layers,
-            working,
+            model,
           ] = yield* Effect.all(
             [
               project.environmentId === null
@@ -685,19 +696,16 @@ This project is shared, so it has no general memory: use only the project scope,
               filesPrompt,
               effectiveCustomization,
               controlLayers(kind),
-              chosen === null ? Effect.succeed([]) : workingCredentials,
+              // A chat (no project) and a project's orchestrator answer the owner; workers work on code.
+              runsOn(
+                chosen,
+                project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
+              ),
             ],
             { concurrency: "unbounded" },
           );
 
           const prefs = preferencesPrompt(preferences);
-
-          // A chat (no project) and a project's orchestrator answer the owner; workers work on code.
-          const model = ModelRoute.route(
-            chosen,
-            working,
-            project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
-          );
 
           const environmentContext = {
             environmentId: environment?.id ?? null,
@@ -716,6 +724,10 @@ This project is shared, so it has no general memory: use only the project scope,
                 `- ${repo.slug} (default branch ${repo.defaultBranch}${repositoryHost(repo) === "farstep" ? ", stored in Farstep, not on GitHub" : ""})`,
             )
             .join("\n");
+
+          const runsActions =
+            project.deploys === true ||
+            project.repositories.some((repo) => repositoryHost(repo) === "farstep");
 
           // Paused and unsigned connections are left out: threads work on without them.
           // Linear's own MCP server comes with the Linear integration, for every project.
@@ -810,7 +822,7 @@ This project is shared, so it has no general memory: use only the project scope,
               text:
                 repos === ""
                   ? ""
-                  : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}`,
+                  : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}${runsActions ? `\n\n${Lifecycle.ACTIONS_GUIDE}` : ""}`,
             },
             ...art.guide,
             ...mem,
@@ -1032,11 +1044,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 text: `# Project: ${project.name}${project.instructions === "" ? "" : `\nThe owner's instructions for this project, which the author has too:\n${project.instructions}`}`,
               },
             ],
-            model: ModelRoute.route(
-              chosen,
-              chosen === null ? [] : yield* workingCredentials,
-              "code",
-            ),
+            model: yield* runsOn(chosen, "code"),
             repositories: [target.repository],
             setupScript: "",
             mcp: [PROJECT_SERVER],
@@ -1564,6 +1572,39 @@ This project is shared, so it has no general memory: use only the project scope,
 
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
+
+        /** A pipeline of one of the repositories ended: tell the agent it is about. */
+        pipelineEnded: (ended: Lifecycle.Ended) =>
+          Effect.gen(function* () {
+            const { pipeline, fork, defaultBranch } = ended;
+            const project = yield* info;
+            const requestId = Lifecycle.requestIdOf(ended);
+
+            if (fork !== null || pipeline.branch !== defaultBranch) {
+              const owns = (yield* summaries).find(
+                (item) =>
+                  item.change?.repository === pipeline.repository &&
+                  item.change.branch === pipeline.branch &&
+                  (fork === null || item.id === fork),
+              );
+
+              if (owns !== undefined) yield* threads.getByName(owns.id).checksEnded(ended);
+
+              return;
+            }
+
+            const chat = threads.getByName(project.orchestratorId);
+
+            yield* Lifecycle.ProjectStep.match(Lifecycle.forProject(ended), {
+              Wait: () => Effect.void,
+              Note: ({ notice }) =>
+                chat.note(Entry.cases.Notice.make({ id: "", at: 0, text: notice }), requestId),
+              Wake: ({ text, notice }) =>
+                contextFor("orchestrator").pipe(
+                  Effect.flatMap((context) => chat.wake(requestId, text, notice, context)),
+                ),
+            });
+          }),
 
         /** Drop a deleted thread from the list. */
         forgetThread: (threadId: ThreadId) => kv.remove(`thread:${threadId}`),
@@ -2572,8 +2613,18 @@ This project is shared, so it has no general memory: use only the project scope,
             return next;
           }),
 
+        // Routed when it is picked: a pick from before stays on the credential it had.
         setThreadModel: (threadId: ThreadId, choice: ModelChoice | null) =>
-          threads.getByName(threadId).setModel(choice),
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            const use =
+              project.kind === "conversation" || project.orchestratorId === threadId
+                ? "chat"
+                : "code";
+
+            return yield* threads.getByName(threadId).setModel(yield* runsOn(choice, use));
+          }),
 
         repositories: () =>
           info.pipe(Effect.map((project): ReadonlyArray<Repository> => project.repositories)),

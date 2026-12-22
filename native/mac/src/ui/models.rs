@@ -1,189 +1,201 @@
-//! Settings > Account > Models (`Models.ts`): which models the composer and project pickers
-//! offer, per provider. Each change saves the whole list.
+//! Settings > Account > Models (`Models.ts`): the one list of models that every picker offers,
+//! in the owner's order. Each change saves the whole list.
 
 use rune::{El, col, el, row, text_input};
 
-use super::controls::switch;
-use super::parts::{button, label, list_box, page_head, settings_page};
-use super::settings::logo_tile;
-use crate::app::{State, known_models, model_name, provider_name, save_model_settings, suggested_models};
-use crate::generated::contract::{ModelEntry, ModelSettings, Provider};
-use crate::generated::tokens::{self, Palette};
+use super::parts::{
+    button, icon_button, label, link, list_box, page_head, quiet_button, segmented, setting_head, settings_page,
+};
+use super::settings::logo;
+use crate::app::{Route, State, model_name};
+use crate::generated::contract::{ClaudeChats, Provider};
+use crate::generated::icons;
+use crate::generated::tokens::Palette;
+use crate::models::{self, FRONT, Listed};
 use crate::theme::{mono, sans};
 
-/// `Provider.literals`, the order the page lists them in.
-const PROVIDERS: [Provider; 5] = [
-    Provider::ClaudeSubscription,
-    Provider::AntigravitySubscription,
-    Provider::CodexSubscription,
-    Provider::OpenrouterKey,
-    Provider::AnthropicKey,
-];
+/// Most search results shown at once; typing narrows them.
+const RESULT_LIMIT: usize = 60;
 
-fn same(provider: Provider, model: &str) -> impl Fn(&ModelEntry) -> bool + '_ {
-    move |entry| entry.provider == provider && entry.model == model
+/// `.model-row .logo-tile`: the provider's logo on a small white tile.
+fn small_logo(provider: Provider) -> El {
+    el().size(28.0, 28.0)
+        .center()
+        .radius(7.0)
+        .fill(rune::Color::srgb(0xffffff))
+        .border(1.0, rune::Color::srgb(0x000000).alpha(0.08))
+        .child(rune::icon(logo(provider), 16.0))
 }
 
-fn current(s: &State) -> ModelSettings {
-    s.data.model_settings.clone().unwrap_or(ModelSettings { added: Vec::new(), hidden: Vec::new(), favorites: None })
+/// `.set-row` with a logo and a name; the caller adds what goes at the right.
+fn line(p: &Palette, provider: Provider, name: &str) -> El {
+    row()
+        .w_full()
+        .h(52.0)
+        .pl(16.0)
+        .pr(12.0)
+        .gap(12.0)
+        .items_center()
+        .child(small_logo(provider))
+        .child(label(name, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0).truncate())
 }
 
-/// A model that leaves the picker leaves the favorites too.
-fn drop_favorite(settings: &mut ModelSettings, provider: Provider, model: &str) {
-    if let Some(Some(favorites)) = settings.favorites.as_mut() {
-        favorites.retain(|entry| !same(provider, model)(entry));
-    }
+fn model_row(s: &State, p: &Palette, list: &[Listed], index: usize) -> Option<El> {
+    let item = &list[index];
+    let run = item.runs.iter().find(|run| models::connected(s, run.provider)).or(item.runs.first())?;
+    let name = model_name(&run.model);
+    let mover = |glyph, word: &str, to: Option<&Listed>| {
+        let control = icon_button(p, glyph).key(format!("{word}-{}", item.key));
+        match to {
+            Some(to) => {
+                let (key, to) = (item.key.clone(), to.key.clone());
+                control.help(format!("Move {name} {word}")).on_press(move |s: &mut State| models::move_to(s, &key, &to))
+            }
+            None => control.opacity(0.35),
+        }
+    };
+    let before = index.checked_sub(1).and_then(|at| list.get(at));
+    let key = item.key.clone();
+    let limit = models::limit_of(s, item).map(|text| label(text, sans(13.0, 19.5, 400.0), p.ink3.c()));
+    let controls = row()
+        .gap(2.0)
+        .child(mover(&icons::CHEVRON_UP, "up", before))
+        .child(mover(&icons::CHEVRON_DOWN, "down", list.get(index + 1)))
+        .child(
+            icon_button(p, &icons::CLOSE)
+                .key(format!("remove-{key}"))
+                .help(format!("Remove {name}"))
+                .on_press(move |s: &mut State| models::remove(s, &key)),
+        );
+    Some(line(p, run.provider, &name).children(limit).child(controls))
 }
 
-fn toggle(s: &mut State, provider: Provider, model: &str, on: bool) {
-    let mut settings = current(s);
-    settings.hidden.retain(|entry| !same(provider, model)(entry));
-    if !on {
-        drop_favorite(&mut settings, provider, model);
-        settings.hidden.push(ModelEntry { provider, model: model.to_owned() });
-    }
-    save_model_settings(s, settings);
-}
-
-fn remove(s: &mut State, provider: Provider, model: &str) {
-    let mut settings = current(s);
-    settings.added.retain(|entry| !same(provider, model)(entry));
-    settings.hidden.retain(|entry| !same(provider, model)(entry));
-    drop_favorite(&mut settings, provider, model);
-    save_model_settings(s, settings);
-}
-
-/// Adds the typed model id; a known model that was off comes back on.
-fn add(s: &mut State) {
-    let Some((provider, draft)) = s.models_adding.take() else { return };
-    let model = draft.text.trim().to_owned();
-    if model.is_empty() {
-        return;
-    }
-    let mut settings = current(s);
-    if !known_models(Some(&settings), provider).contains(&model) {
-        settings.added.push(ModelEntry { provider, model: model.clone() });
-    }
-    settings.hidden.retain(|entry| !same(provider, &model)(entry));
-    save_model_settings(s, settings);
-}
-
-fn section(s: &State, p: &Palette, provider: Provider) -> El {
-    let settings = s.data.model_settings.as_ref();
-    let models = known_models(settings, provider);
-    let hidden = |model: &str| settings.is_some_and(|s| s.hidden.iter().any(same(provider, model)));
-    let shown = models.iter().filter(|model| !hidden(model)).count();
-    let busy = settings.is_none();
-
-    let title = row().gap(12.0).items_center().child(logo_tile(provider)).child(
-        col().child(label(provider_name(provider), sans(14.0, 21.0, 600.0), p.ink.c())).child(
-            label(format!("{shown} of {} in the picker", models.len()), sans(12.5, 18.75, 400.0), p.ink3.c()).mt(3.0),
-        ),
-    );
-    let head = row().w_full().gap(12.0).items_end().child(title).child(el().grow(1.0)).child(
-        button(p, "Add model", false, 36.0).key(format!("add-model-{}", provider_name(provider))).on_press(
-            move |s: &mut State| {
-                if s.data.model_settings.is_some() {
-                    s.models_adding = Some((provider, rune::TextEdit::new("")));
-                    s.models_notice = None;
-                }
-            },
-        ),
-    );
-
-    let mut block = col().w_full().gap(12.0).child(head);
-    if let Some((_, draft)) = s.models_adding.as_ref().filter(|(adding, _)| *adding == provider) {
-        let placeholder = suggested_models(provider).first().copied().unwrap_or("model-id");
-        block = block.child(
+/// Add model: one search over the lists of all connected providers.
+fn search(s: &State, p: &Palette, draft: &rune::TextEdit) -> El {
+    let found = models::search(s);
+    let first = found.results.first().cloned();
+    let field = text_input(draft, sans(14.0, 21.0, 400.0))
+        .key("model-draft")
+        .label("Search models")
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .h(38.0)
+        .py(8.0)
+        .px(12.0)
+        .radius(10.0)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .placeholder("Search all your providers, or type a model id", p.ink3.c())
+        .color(p.ink.c())
+        .on_edit(|s: &mut State| s.models.adding.get_or_insert_with(|| rune::TextEdit::new("")))
+        .on_submit(move |s: &mut State, _| {
+            if let Some(item) = &first {
+                models::add(s, item);
+            }
+        });
+    let done = button(p, "Done", false, 36.0).key("models-done").on_press(|s: &mut State| s.models.adding = None);
+    let refresh = quiet_button(p, if s.models.reading > 0 { "Refreshing" } else { "Refresh" })
+        .key("models-refresh")
+        .on_press(|s: &mut State| models::read_lists(s, true));
+    let count = found.results.len();
+    let status =
+        if count > RESULT_LIMIT { format!("Showing {RESULT_LIMIT} of {count}. Type to narrow.") } else { found.status };
+    let rows: Vec<El> = found
+        .results
+        .into_iter()
+        .take(RESULT_LIMIT)
+        .filter_map(|item| {
+            let run = item.runs.first()?;
+            Some(
+                line(p, run.provider, &model_name(&run.model))
+                    .child(label(run.model.clone(), mono(12.5, 18.75, 400.0), p.ink3.c()))
+                    .child(
+                        button(p, "Add", false, 32.0)
+                            .key(format!("add-{}", item.key))
+                            .on_press(move |s: &mut State| models::add(s, &item)),
+                    ),
+            )
+        })
+        .collect();
+    let results = (!rows.is_empty()).then(|| {
+        col()
+            .key("model-results")
+            .w_full()
+            .max_h(320.0)
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .child(list_box(p, rows))
+    });
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(row().w_full().gap(8.0).items_center().child(field).child(done))
+        .child(
             row()
                 .w_full()
-                .gap(8.0)
-                .child(
-                    text_input(draft, mono(13.0, 19.5, 400.0))
-                        .key("model-draft")
-                        .label("Model id")
-                        .grow(1.0)
-                        .flex_basis(0.0)
-                        .min_w(0.0)
-                        .h(38.0)
-                        .px(12.0)
-                        .radius(10.0)
-                        .fill(p.sunken.c())
-                        .border(1.0, p.line.c())
-                        .placeholder(placeholder, p.ink3.c())
-                        .color(p.ink.c())
-                        .on_edit(|s: &mut State| {
-                            &mut s.models_adding.get_or_insert((provider_none(), rune::TextEdit::new(""))).1
-                        })
-                        .on_submit(|s: &mut State, _| add(s)),
-                )
-                .child(
-                    row()
-                        .h(36.0)
-                        .px(14.0)
-                        .center()
-                        .radius(tokens::RADIUS_BUTTON)
-                        .hover_fill(p.sunken.c())
-                        .child(label("Cancel", sans(13.0, 16.0, 500.0), p.ink2.c()))
-                        .key("model-cancel")
-                        .on_press(|s: &mut State| s.models_adding = None),
-                )
-                .child(button(p, "Add", true, 36.0).key("model-add").on_press(add)),
-        );
-    }
-
-    let rows = models.into_iter().map(|name| {
-        let on = !hidden(&name);
-        let custom = !suggested_models(provider).contains(&name.as_str());
-        let (toggled, removed) = (name.clone(), name.clone());
-        let mut line = row()
-            .w_full()
-            .h(52.0)
-            .pl(16.0)
-            .pr(12.0)
-            .gap(12.0)
-            .items_center()
-            .child(label(model_name(&name), sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0).truncate())
-            .child(label(name.clone(), mono(12.5, 18.75, 400.0), p.ink3.c()));
-        if custom {
-            line = line.child(
-                row()
-                    .h(32.0)
-                    .px(12.0)
-                    .center()
-                    .radius(tokens::RADIUS_CONTROL)
-                    .hover_fill(p.sunken.c())
-                    .child(label("Remove", sans(13.0, 16.0, 500.0), p.ink2.c()))
-                    .key(format!("remove-{name}"))
-                    .on_press(move |s: &mut State| remove(s, provider, &removed)),
-            );
-        }
-        let toggle_switch = switch(p, on).key(format!("model-{name}"));
-        line.child(if busy {
-            toggle_switch
-        } else {
-            toggle_switch.on_press(move |s: &mut State| toggle(s, provider, &toggled, !on))
-        })
-    });
-    block.child(list_box(p, rows))
+                .gap(12.0)
+                .items_center()
+                .child(label(status, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap().grow(1.0).min_w(0.0))
+                .child(refresh),
+        )
+        .children(results)
 }
 
-/// The provider an edit lands on when the field is gone: never used, the field only shows open.
-fn provider_none() -> Provider {
-    Provider::ClaudeSubscription
+/// Only shown with both Claude sign-ins: the one place where the difference costs money.
+fn claude_chats(s: &State, p: &Palette) -> Option<El> {
+    let both = models::connected(s, Provider::ClaudeSubscription) && models::connected(s, Provider::AnthropicKey);
+    let settings = s.data.model_settings.as_ref().filter(|_| both)?;
+    let chats = settings.claude_chats.flatten().unwrap_or(ClaudeChats::Key);
+    let sub = match chats {
+        ClaudeChats::Key => "Chats answer faster and use API credits. Threads that work on code use your subscription.",
+        ClaudeChats::Subscription => {
+            "Claude always uses your subscription, with no API credits. Chats take longer to start."
+        }
+    };
+    let choices = [(ClaudeChats::Key, "API key"), (ClaudeChats::Subscription, "Subscription")];
+    Some(row().w_full().gap(12.0).items_center().child(setting_head(p, "Claude in chats", sub)).child(segmented(
+        p,
+        &choices,
+        chats,
+        models::pick_claude_chats,
+    )))
 }
 
 pub fn view(s: &State, p: &Palette) -> El {
-    let mut children = vec![page_head(
-        p,
-        "Models",
-        "Choose which models the composer and project pickers offer. Add any model id the provider accepts.",
-        None,
-    )];
-    if let Some(notice) = &s.models_notice {
+    let quiet = |text: &str| label(text, sans(13.5, 20.25, 400.0), p.ink3.c());
+    let loaded = s.data.model_settings.is_some();
+    let none = s.data.credentials.is_empty();
+    let add = (loaded && !none && s.models.adding.is_none())
+        .then(|| button(p, "Add model", false, 36.0).key("add-model").on_press(models::open_search));
+    let mut children = vec![page_head(p, "Models", "Your list, in the order that every model menu shows it.", add)];
+    if let Some(notice) = &s.models.notice {
         children.push(label(notice, sans(14.0, 21.0, 400.0), p.danger.c()));
     }
-    children.extend(PROVIDERS.iter().map(|provider| section(s, p, *provider)));
+    if let Some(draft) = &s.models.adding {
+        children.push(search(s, p, draft));
+    }
+    let list = models::visible(s);
+    if !loaded {
+        children.push(quiet(if s.data.loaded { "Could not load your models." } else { "Loading your models" }));
+    } else if none {
+        children.push(row().child(link(button(p, "Connect a provider", false, 36.0), Route::Settings)));
+    } else if list.is_empty() {
+        children.push(quiet("Your list is empty. Add a model to use one."));
+    } else {
+        let mut rows: Vec<El> = Vec::new();
+        for index in 0..list.len() {
+            if index == FRONT {
+                rows.push(row().w_full().pt(14.0).px(16.0).pb(6.0).child(label(
+                    "Under More models",
+                    sans(12.0, 18.0, 500.0),
+                    p.ink3.c(),
+                )));
+            }
+            rows.extend(model_row(s, p, &list, index));
+        }
+        children.push(list_box(p, rows));
+    }
+    children.extend(claude_chats(s, p));
     col()
         .key("models-page")
         .w_full()
