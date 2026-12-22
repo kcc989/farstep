@@ -7,7 +7,8 @@ description: Fix a deploy that fails, a sign-in that does not work, or a thread 
 
 | Message                                              | What to do                                                                                                   |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| Docker is not running                                | Start Docker and run `bun run setup` again, or [deploy from a fork](/start/deploy/#deploy).                  |
+| Docker is not running                                | Start Docker and run `npx farstep` again, or [deploy from a fork](/start/deploy/#deploy).                    |
+| This account already has a Farstep named …           | Choose another name with `npx farstep --name <name>`, or [update](/deploy/update/) the copy you have.        |
 | R2 is not turned on                                  | In the dashboard, open **R2 > Get started**. Then run the setup again.                                       |
 | A Containers or Artifacts error that names your plan | Move the account to Workers Paid.                                                                            |
 | Authentication error (10000)                         | The token does not have a [permission it needs](/start/deploy/#api-token-permissions).                       |
@@ -17,7 +18,7 @@ description: Fix a deploy that fails, a sign-in that does not work, or a thread 
 
 | Problem                                       | What to do                                                                                                         |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| "That claim code was not accepted"            | Use the code in `.env` (`FARSTEP_CLAIM_CODE`), or the repository secret in a fork.                                 |
+| "That claim code was not accepted"            | Use the code in `~/.farstep/copies/<name>/.env` (`FARSTEP_CLAIM_CODE`), or the repository secret in a fork.        |
 | A new deployment asks for a token, not a code | It was claimed before the claim code was set. [Remove it](/deploy/update/#remove) and deploy again with the setup. |
 | A passkey does not work after a domain change | Sign in another way, then add a new passkey on the new address.                                                    |
 | You lost all your devices                     | Ask an admin for a **New sign-in link** in **Settings > Team**.                                                    |

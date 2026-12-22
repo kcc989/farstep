@@ -351,7 +351,7 @@ export const App = Html.component({
               h.p
                 .class("muted")
                 .children(
-                  "This deployment is new. Paste the claim code from your deploy (bun run setup prints it). You become its first admin.",
+                  "This deployment is new. Paste the claim code from your deploy (the install prints it). You become its first admin.",
                 ),
               h.input
                 .attr("type", "password")
