@@ -148,6 +148,9 @@ export const make = (kv: Store) => {
   /** Answer one request. A refusal is an answer, not a failure. */
   const run = (id: string, request: ArtifactDataRequest, known: boolean) =>
     Effect.gen(function* () {
+      // Not saved data: the Api answers it from the whole project (lib/PageProject.ts).
+      if (request.op === "project") return refuse("Only a page can read its project.");
+
       if (request.op === "list")
         return yield* list(id, request.prefix, request.after, request.limit);
 

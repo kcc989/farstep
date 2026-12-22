@@ -21,6 +21,7 @@ mod mcp;
 mod mcp_input;
 mod memory;
 mod models;
+mod page;
 pub mod parts;
 mod preferences;
 mod projects;

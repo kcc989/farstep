@@ -4307,6 +4307,7 @@ input.search-input:focus {
   padding: 0 10px 0 12px;
   border-left: 1px solid var(--line);
   margin-right: -16px;
+  container: panel-head / inline-size;
 }
 
 /* The button that opens the panel shows only while there is no panel. */
@@ -4365,12 +4366,23 @@ input.search-input:focus {
 
 .rail-tabs {
   display: flex;
+  min-width: 0;
+  overflow-x: auto;
   gap: 2px;
+  scrollbar-width: none;
+}
+
+/* Pages with a tab make the row long: on a narrow panel only the tab on show keeps its name. */
+@container panel-head (width < 580px) {
+  .rail-tabs-more .rail-tab:not(.rail-tab-on) .rail-tab-name {
+    display: none;
+  }
 }
 
 .rail-tab {
   display: inline-flex;
   height: 32px;
+  flex: none;
   align-items: center;
   padding: 0 10px;
   border: 0;
@@ -4399,6 +4411,35 @@ input.search-input:focus {
 
 .rail-context {
   gap: 16px;
+}
+
+/* A page an agent made, as a tab. */
+.rail-page {
+  overflow: hidden;
+  width: var(--panel-width);
+  padding: 0;
+  gap: 0;
+}
+
+.rail-page .artifact-in-tab {
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  border-left: 0;
+}
+
+.artifact-in-tab .artifact-head {
+  min-height: 40px;
+  padding: 4px 10px 4px 12px;
+  flex-wrap: nowrap;
+}
+
+.artifact-in-tab .artifact-head > .spacer {
+  display: block;
+}
+
+.artifact-in-tab .artifact-sub {
+  display: inline;
 }
 
 /* The Issues panel. */
@@ -5267,6 +5308,24 @@ input.search-input:focus {
   box-shadow: var(--shadow-card);
 }
 
+/* A page that got a tab: the card opens it, and its button turns the change around. */
+.artifact-card-tab {
+  padding: 0 10px 0 0;
+}
+
+.artifact-card-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  padding: 10px 0 10px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  gap: 12px;
+  text-align: left;
+}
+
 .artifact-card-tile {
   display: grid;
   width: 40px;
@@ -5351,6 +5410,10 @@ input.search-input:focus {
 .artifact-head .icon-button:disabled {
   cursor: default;
   opacity: 0.35;
+}
+
+.artifact-head .icon-button.artifact-tab-on {
+  color: var(--ink);
 }
 
 .artifact-title-block {

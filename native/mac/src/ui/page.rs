@@ -1,0 +1,153 @@
+//! Pages of agents in the side panel (`pageRail` in `ThreadPage.ts`), and the card in the chat
+//! that says a page got a tab or lost it (`tabCard`).
+
+use rune::{El, ScrollSpec, col, el, row};
+
+use super::look::glyph;
+use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
+use crate::app::{State, ago};
+use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectTab};
+use crate::generated::icons;
+use crate::generated::tokens::{self, Palette};
+use crate::page::{self, Call};
+use crate::theme::{mono, sans};
+
+pub fn panel(s: &State, p: &Palette, width: f32, tab: &ProjectTab) -> El {
+    let meta = sans(12.5, 18.75, 400.0);
+    let wait = |text: &str| el().w_full().grow(1.0).center().child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
+    let frame = s.page.frame.as_ref();
+    let view = frame.and_then(|frame| frame.view.as_ref()?.as_ref());
+    let id = tab.artifact_id.clone();
+    let head = row()
+        .w_full()
+        .h(40.0)
+        .pl(12.0)
+        .pr(10.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .children(view.map(|view| label(format!("Updated {}", when(view.current.at.0, s.now)), meta, p.ink3.c())))
+        .child(el().grow(1.0))
+        .child(
+            icon_button(p, &icons::PIN)
+                .help("Remove the tab")
+                .key("page-unpin")
+                .on_press(move |s: &mut State| page::set_tab(s, id.clone(), None)),
+        );
+    let body = match frame.map(|frame| (frame, &frame.view)) {
+        None | Some((_, None)) => wait("Loading the page"),
+        Some((_, Some(None))) => wait("This page could not be loaded."),
+        Some((frame, Some(Some(_)))) => {
+            frame.dark.set(p.canvas == tokens::DARK.canvas);
+            el().w_full().grow(1.0).min_h(0.0).native_view(&frame.slot)
+        }
+    };
+    col()
+        .w(width)
+        .h_full()
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+        .border_layout()
+        .child(head)
+        .child(body)
+        .children(frame.and_then(|frame| frame.question()).map(|call| question(p, call)))
+}
+
+fn when(at: f64, now: f64) -> String {
+    match ago(at, now).as_str() {
+        "now" => "now".into(),
+        time => format!("{time} ago"),
+    }
+}
+
+/// The page wants to call a tool (`questionCard`). It takes no focus and no keys: the page picks
+/// the moment, and the person may be typing in it.
+fn question(p: &Palette, call: &Call) -> El {
+    let args = serde_json::from_str::<serde_json::Value>(&call.args_json)
+        .and_then(|args| serde_json::to_string_pretty(&args))
+        .unwrap_or_else(|_| call.args_json.clone());
+    let says = format!("This page wants to call {} on {}", call.tool, call.server);
+    let press = |button: El, grant: ArtifactToolGrant| button.on_press(move |s: &mut State| page::answer(s, grant));
+    col()
+        .w_full()
+        .py(14.0)
+        .px(14.0)
+        .gap(10.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+        .child(
+            row()
+                .w_full()
+                .gap(10.0)
+                .items_center()
+                .child(icon(&icons::LOCK, 15.0, p.ink.c()))
+                .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0)),
+        )
+        .child(
+            col()
+                .key("page-question-args")
+                .w_full()
+                .max_h(180.0)
+                .py(10.0)
+                .px(12.0)
+                .radius(tokens::RADIUS_CONTROL)
+                .fill(p.sunken.c())
+                .scroll(ScrollSpec { stick_bottom: false })
+                .child(label(args, mono(12.5, 18.75, 400.0), p.ink.c()).wrap().selectable(true).w_full()),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(el().grow(1.0))
+                .child(press(quiet_button(p, "Deny"), ArtifactToolGrant::None).key("page-deny"))
+                .child(
+                    press(button(p, "Always for this page", false, 32.0), ArtifactToolGrant::Always).key("page-always"),
+                )
+                .child(press(button(p, "Allow once", true, 32.0), ArtifactToolGrant::Once).key("page-once")),
+        )
+}
+
+/// A thread put a page in the side panel, or took it out. The button turns that around, whoever
+/// changed the tab since: it goes by the tabs the project has now. `id` is the entry's.
+pub fn tab_card(s: &State, p: &Palette, id: &str, artifact_id: &str, change: &ArtifactTabChange, panel: bool) -> El {
+    let on = page::tab_of(s, artifact_id).is_some();
+    let added = change.change == ArtifactTabChangeChange::Added;
+    let sub = if on { "Tab in the side panel" } else { "Tab removed from the side panel" };
+    let turn = match (on, added) {
+        (true, true) | (false, false) => "Undo",
+        (false, true) => "Put back",
+        (true, false) => "Remove",
+    };
+    let main = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .py(10.0)
+        .pl(10.0)
+        .gap(12.0)
+        .items_center()
+        .child(
+            el().size(40.0, 40.0)
+                .center()
+                .radius(tokens::RADIUS_CONTROL)
+                .fill(p.sunken.c())
+                .border(1.0, p.line.c())
+                .child(icon(glyph(change.icon), 18.0, p.ink2.c())),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(label(&change.name, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
+                .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate()),
+        )
+        .key(format!("page-open-{id}"));
+    let (open, artifact) = (artifact_id.to_owned(), artifact_id.to_owned());
+    let main = if on && panel { main.on_press(move |s: &mut State| page::show(s, open.clone())) } else { main };
+    let back = (!on).then(|| (change.name.clone(), change.icon));
+    let card = row().w_full().max_w(460.0).pr(10.0).items_center().radius(tokens::RADIUS_CARD).fill(p.raised.c());
+    elevate(card, p.group).child(main).child(
+        quiet_button(p, turn)
+            .key(format!("page-undo-{id}"))
+            .on_press(move |s: &mut State| page::set_tab(s, artifact.clone(), back.clone())),
+    )
+}

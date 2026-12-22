@@ -259,6 +259,7 @@ pub fn show(s: &mut State) {
     s.panel_hidden = false;
     s.context.open = true;
     s.issues.open = false;
+    s.page.open = None;
     let Some(id) = project(s) else { return };
     run_jobs(s, move |client, send| {
         let now = storage(client, &id);
@@ -281,6 +282,7 @@ pub fn show_threads(s: &mut State) {
     s.panel_hidden = false;
     s.context.open = false;
     s.issues.open = false;
+    s.page.open = None;
 }
 
 pub fn open_folder(s: &mut State, path: String) {

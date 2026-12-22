@@ -23,11 +23,14 @@ import {
   ProjectFile,
   ProjectSharing,
   ProjectKind,
+  type ProjectTab,
+  withTab,
   Project as ProjectInfo,
   STORAGE_QUOTA_BYTES,
   type ProjectStorage,
   Repository,
   repositoryHost,
+  tabOf,
 } from "@farstep/contract/Project";
 import type {
   ArtifactDataRequest,
@@ -67,6 +70,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as ArtifactData from "./lib/ArtifactData.ts";
 import * as ArtifactStore from "./lib/ArtifactStore.ts";
+import type * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as Keys from "./lib/Keys.ts";
@@ -361,20 +365,34 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const artifactData = ArtifactData.make(kv);
 
       /** How to make artifacts, then the ones this project already has. */
-      const artifactPrompt = artifacts.list.pipe(
-        Effect.map((list) => {
+      const artifactPrompt = Effect.all([artifacts.list, info]).pipe(
+        Effect.map(([list, project]) => {
           const guide: ReadonlyArray<Prompt.Section> = [
             { key: "artifacts", text: Artifacts.ARTIFACT_GUIDE },
+            // A plain chat has no side panel.
+            ...(project.kind === "conversation"
+              ? []
+              : [{ key: "artifact-tabs", text: Artifacts.ARTIFACT_TAB_GUIDE }]),
             { key: "artifact-read", text: Artifacts.ARTIFACT_READ_GUIDE, workspace: true },
           ];
 
           const made: ReadonlyArray<Prompt.Section> = [
-            { key: "artifact-list", text: Artifacts.renderArtifacts(list), list: true },
+            {
+              key: "artifact-list",
+              text: Artifacts.renderArtifacts(list, project.tabs),
+              list: true,
+            },
           ];
 
           return { guide, list: made };
         }),
       );
+
+      /** Give an artifact a tab in the side panel, or take it away. A tab that stays keeps its place. */
+      const saveTab = (artifactId: string, tab: Omit<ProjectTab, "artifactId"> | null) =>
+        Effect.flatMap(info, (project) =>
+          saveInfo({ ...project, tabs: withTab(project.tabs ?? [], artifactId, tab) }),
+        );
 
       /** This project's layer of agent controls. */
       const controls = kv
@@ -2463,6 +2481,84 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* artifacts.remove(id);
             yield* artifactData.clear(id);
             yield* artifactTools.clear(id);
+            yield* saveTab(id, null);
+          }),
+
+        /** A person changes an artifact's tab. `refused` says why not. */
+        setTab: (id: ArtifactId, tab: Omit<ProjectTab, "artifactId"> | null) =>
+          Effect.gen(function* () {
+            if (tab !== null) {
+              const why = Artifacts.tabRefusal((yield* info).tabs ?? [], id);
+
+              if (why !== null) return { refused: why, project: null };
+            }
+
+            yield* saveTab(id, tab);
+
+            return { refused: null, project: yield* settled };
+          }),
+
+        /** An agent changes a tab; its thread shows the change with Undo. */
+        agentTab: (threadId: string, id: string, request: ArtifactsMcp.TabRequest) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const page = yield* artifacts.summary(id);
+            const had = tabOf(project, id);
+
+            if (project.kind === "conversation")
+              return { ok: false, text: "A plain chat has no side panel for tabs." };
+
+            if (page === null)
+              return { ok: false, text: `The project has no artifact ${id}. Save its page first.` };
+
+            if (request === null && had === undefined)
+              return { ok: true, text: `${id} has no tab.` };
+
+            const why = request === null ? null : Artifacts.tabRefusal(project.tabs ?? [], id);
+
+            if (why !== null) return { ok: false, text: why };
+
+            const tab =
+              request === null
+                ? null
+                : {
+                    name: request.name,
+                    icon:
+                      request.icon === undefined && had !== undefined
+                        ? had.icon
+                        : Artifacts.tabIconOf(request.icon),
+                  };
+
+            yield* saveTab(id, tab);
+
+            const shown = tab ?? had;
+
+            // A new name on a tab that was there already is no new tab to undo.
+            if (shown !== undefined && (tab === null || had === undefined))
+              yield* threads.getByName(threadId).note(
+                Entry.cases.Artifact.make({
+                  id: "",
+                  at: 0,
+                  artifactId: id,
+                  title: page.title,
+                  version: page.version,
+                  tab: {
+                    change: tab === null ? "removed" : "added",
+                    name: shown.name,
+                    icon: shown.icon,
+                  },
+                }),
+              );
+
+            return {
+              ok: true,
+              text:
+                tab === null
+                  ? `Took the tab of ${id} away. The page is still there.`
+                  : had === undefined
+                    ? `${id} is now the tab "${tab.name}".`
+                    : `The tab of ${id} is now "${tab.name}".`,
+            };
           }),
 
         /** Read or change an artifact's saved data, for its page or an agent. */
@@ -2518,15 +2614,38 @@ This project is shared, so it has no general memory: use only the project scope,
 
               yield* artifactTools.prune(saved.summary.id, saved.summary.tools);
 
+              // Only a new page gets its tab here, so a tab the owner took away stays away.
+              const project = yield* info;
+
+              const tab = saved.created && project.kind !== "conversation" ? block.tab : undefined;
+
+              const full =
+                tab === undefined
+                  ? null
+                  : Artifacts.tabRefusal(project.tabs ?? [], saved.summary.id);
+
+              const added = full === null ? tab : undefined;
+
+              if (added !== undefined) yield* saveTab(saved.summary.id, added);
+
+              const card = {
+                id: "",
+                at: 0,
+                artifactId: saved.summary.id,
+                title: saved.summary.title,
+                version: saved.summary.version,
+              };
+
               yield* thread.note(
-                Entry.cases.Artifact.make({
-                  id: "",
-                  at: 0,
-                  artifactId: saved.summary.id,
-                  title: saved.summary.title,
-                  version: saved.summary.version,
-                }),
+                Entry.cases.Artifact.make(
+                  added === undefined ? card : { ...card, tab: { change: "added", ...added } },
+                ),
               );
+
+              if (full !== null)
+                yield* thread.note(
+                  Entry.cases.Notice.make({ id: "", at: 0, text: `Tab not added: ${full}` }),
+                );
             }
           }),
 

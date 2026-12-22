@@ -99,6 +99,10 @@ jobs:
       - name: Try an MCP App
         run: target/release/farstep-mac --try-app
         timeout-minutes: 3
+      # The same for a page that an agent put in the side panel.
+      - name: Try a page
+        run: target/release/farstep-mac --try-page
+        timeout-minutes: 3
       # The window and menu bar say Farstep whatever the bundle is called.
       - name: Bundle the app
         run: |

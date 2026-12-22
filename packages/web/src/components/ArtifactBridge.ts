@@ -198,9 +198,9 @@ export const ArtifactBridge = Mount.makeStream(
                 ? parse(reply.json)
                 : Effect.fail(new BridgeError({ code: "refused", message: reply.message })),
             ),
-            request.op === "get" || request.op === "list"
-              ? Semaphore.withPermit(requests)
-              : Semaphore.withPermit(writes),
+            request.op === "set" || request.op === "delete"
+              ? Semaphore.withPermit(writes)
+              : Semaphore.withPermit(requests),
           );
 
         const run = (call: typeof CallParams.Type, grant: ArtifactToolGrant) =>
@@ -275,6 +275,8 @@ export const ArtifactBridge = Mount.makeStream(
                 });
               }
 
+              case "project.get":
+                return yield* data({ op: "project" });
               case "tools.list":
                 return (yield* host.tools(target)).map(({ server, tool, state }) => ({
                   server,

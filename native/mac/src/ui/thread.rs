@@ -23,8 +23,8 @@ use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
-    Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadKind, ThreadState,
-    ThreadSummary,
+    ArtifactTabChange, Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadKind,
+    ThreadState, ThreadSummary,
 };
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
@@ -53,6 +53,11 @@ enum Block<'a> {
         thread_id: &'a str,
         title: &'a str,
         text: &'a str,
+    },
+    /// A page got a tab in the side panel, or lost it.
+    Tab {
+        artifact_id: &'a str,
+        change: &'a ArtifactTabChange,
     },
     Artifact {
         title: &'a str,
@@ -148,6 +153,9 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 id,
                 Block::Message { incoming: *direction == EntryMessageDirection::In, thread_id, title, text },
             )),
+            Entry::Artifact { artifact_id, tab: Some(change), .. } => {
+                blocks.push((id, Block::Tab { artifact_id, change }));
+            }
             Entry::Artifact { title, version, .. } => blocks.push((id, Block::Artifact { title, version: version.0 })),
             Entry::McpInput { input_id, tool, requests, .. } if tool == "ask_owner" => {
                 let Some(request) = requests.first() else { continue };
@@ -615,6 +623,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     )
                     .child(message_prose(s, text, p))
             }
+            Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
             Block::Artifact { title, version } => {
                 let sub = if version == 1.0 { "Artifact".to_owned() } else { format!("Artifact · version {version}") };
                 elevate(

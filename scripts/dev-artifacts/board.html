@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta name="viewport" content="width=device-width" />
+    <link rel="stylesheet" href="farstep.css" />
+    <title>Release board</title>
+    <style>
+      main {
+        padding-top: 20px;
+      }
+      #date {
+        width: auto;
+        min-height: 36px;
+      }
+      .list .grow b {
+        display: block;
+        font-weight: 500;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header class="bar">
+        <h1>Release 2.4</h1>
+        <input id="date" type="date" aria-label="Release date" />
+      </header>
+      <div class="stats">
+        <div class="stat"><b id="ready">–</b>Ready</div>
+        <div class="stat"><b id="left">–</b>In work</div>
+        <div class="stat"><b id="open">–</b>Open issues</div>
+      </div>
+      <p class="error" id="problem" role="status" hidden></p>
+      <section>
+        <h2>Threads</h2>
+        <div class="list" id="threads"></div>
+      </section>
+      <section>
+        <h2>Open issues</h2>
+        <div class="list" id="issues"></div>
+      </section>
+      <script type="module">
+        const $ = (id) => document.getElementById(id);
+        const el = (tag, name, text) =>
+          Object.assign(document.createElement(tag), { className: name, textContent: text ?? "" });
+        const states = {
+          Working: "Working",
+          WaitingOnYou: "Needs you",
+          ReadyForReview: "Ready",
+          Landing: "Merging",
+          Idle: "Paused",
+        };
+        const checks = {
+          none: "No checks",
+          pending: "Checks run",
+          success: "Checks passed",
+          failure: "Checks failed",
+        };
+        const row = (title, about, state) => {
+          const item = el("div", "");
+          const text = el("div", "grow");
+          text.append(el("b", "", title), el("small", "muted", about));
+          item.append(text, el("span", "badge", state));
+          return item;
+        };
+        const show = async () => {
+          try {
+            const { threads, issues } = await farstep.project.get();
+            const work = threads.filter((thread) => thread.state !== "Resolved");
+            const open = issues.filter((issue) => issue.status !== "Closed");
+            const ready = work.filter((thread) => thread.state === "ReadyForReview").length;
+            $("ready").textContent = ready;
+            $("left").textContent = work.length - ready;
+            $("open").textContent = open.length;
+            $("threads").replaceChildren(
+              ...work.map((thread) =>
+                row(
+                  thread.title,
+                  thread.change ? checks[thread.change.checks.state] : "No change yet",
+                  states[thread.state],
+                ),
+              ),
+            );
+            $("issues").replaceChildren(
+              ...open.map((issue) => row(issue.title, `#${issue.number}`, issue.status)),
+            );
+            $("problem").hidden = true;
+          } catch (error) {
+            $("problem").textContent = error.message;
+            $("problem").hidden = false;
+          }
+        };
+        $("date").value = (await farstep.data.get("date")) ?? "";
+        $("date").onchange = () => farstep.data.set("date", $("date").value);
+        window.addEventListener("focus", show);
+        setInterval(show, 60_000);
+        await show();
+      </script>
+    </main>
+  </body>
+</html>

@@ -440,6 +440,8 @@ pub struct State {
     pub context: crate::context::Panel,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
+    /// The pages that agents put in the side panel.
+    pub page: crate::page::Panel,
     /// What is open on the card of the thread's change.
     pub reviews: crate::reviews::Card,
     /// Review agents in the project's settings.
@@ -708,6 +710,7 @@ impl Default for State {
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
             issues: crate::issues::Panel::default(),
+            page: crate::page::Panel::default(),
             reviews: crate::reviews::Card::default(),
             review_agents: crate::reviews::Agents::default(),
             task_form: None,
@@ -776,6 +779,8 @@ pub enum Update {
     Context(String, crate::context::News),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
+    /// The project after a change of the tabs in its side panel, or the change failed.
+    Tabs(Result<Box<Project>, ()>),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
     /// A site's icon arrived, for this host.
@@ -948,6 +953,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
         s.issues = crate::issues::Panel::default();
+        s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
         s.review_agents = crate::reviews::Agents::default();
         s.task_form = None;
@@ -1802,6 +1808,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     s.data.change_checks = checks;
                 }
             }
+            Update::Tabs(result) => crate::page::take(s, result),
             Update::Reviews(news) => crate::reviews::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
@@ -1979,6 +1986,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     // Asked first: a sooner wake below takes its place, and each poll asks again.
     track_cards(s, tx);
     changed |= crate::mcp_app::track(s, tx);
+    changed |= crate::page::track(s, tx);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let ticks = working && thread_on_show(s).is_some();

@@ -46,7 +46,7 @@ fn icon_of(project: &Project) -> ProjectIcon {
     project.icon.flatten().unwrap_or(ProjectIcon::Folder)
 }
 
-const fn glyph(name: ProjectIcon) -> &'static Icon {
+pub const fn glyph(name: ProjectIcon) -> &'static Icon {
     match name {
         ProjectIcon::Folder => &icons::FOLDER,
         ProjectIcon::Terminal => &icons::TERMINAL,

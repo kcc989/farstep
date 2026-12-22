@@ -8,6 +8,7 @@ import {
   EMPTY_MODEL_SETTINGS,
   type ModelSettings,
 } from "@farstep/contract/Credential";
+import { ArtifactId } from "@farstep/contract/Artifact";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { Effort, resolveControls } from "@farstep/contract/Controls";
 import {
@@ -16,11 +17,15 @@ import {
   isPinned,
   modelOf,
   type Project,
+  ProjectIcon,
+  type ProjectTab,
   repositoryHost,
+  tabOf,
 } from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
   type Attachment,
+  type ArtifactTabChange,
   Entry,
   type ThreadShare,
   type ChangeRequest,
@@ -50,10 +55,20 @@ import {
 } from "../ui/Steps.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Head, Router, Subscription, UiSchema, type View } from "effect/ui";
+import {
+  Command,
+  Component,
+  Head,
+  Mount,
+  Router,
+  Subscription,
+  UiSchema,
+  type View,
+} from "effect/ui";
 import { Html, HtmlFiles, HtmlSubscription, Markdown, MarkdownParser } from "effect/ui/html";
 import {
   Detail,
@@ -138,6 +153,8 @@ import {
   RemoveWaiting,
   React,
   UnshareThread,
+  ReadPagesAgain,
+  SetArtifactTab,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
@@ -168,8 +185,13 @@ import {
   tokenCount,
 } from "../ui/View.ts";
 
-/** The side panels of the project chat. */
-const RailTab = Schema.Literals(["threads", "issues", "context"]);
+/** The side panel's own tabs in the project chat. */
+const OwnTab = Schema.Literals(["threads", "issues", "context"]);
+
+type OwnTab = typeof OwnTab.Type;
+
+/** What the side panel shows: one of its own tabs, or a page that has a tab in this project. */
+const RailTab = Schema.Union([OwnTab, Schema.TemplateLiteral(["page:", Schema.String])]);
 
 type RailTab = typeof RailTab.Type;
 
@@ -233,6 +255,13 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ToggledBrowser: {},
   ClosedBrowser: {},
   PickedRailTab: { tab: RailTab },
+  /** Give a page its tab back, or take it away (null). */
+  ChangedPageTab: {
+    artifactId: Schema.String,
+    tab: Schema.NullOr(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
+  },
+  /** A card of a page that was saved just now came on the screen. */
+  SawNewPage: {},
   ToggledPanel: {},
   ToggledPanelFull: {},
   ClickedPin: { pinned: Schema.Boolean },
@@ -986,8 +1015,91 @@ const workerCard = (
         .children(thread === undefined ? "" : stateLabel[thread.state]),
     );
 
+const ArtifactAppeared = Mount.make("ArtifactAppeared", {}, (_card: HTMLElement) => Effect.void);
+
+/** A card this new can be ahead of what the page knows about the project's tabs and pages. */
+const JUST_SAVED_MS = 60_000;
+
+/**
+ * The thread put a page in the side panel, or took it out. The button turns that around,
+ * whoever changed the tab since: it goes by the tabs the project has now.
+ */
+const tabCard = (
+  h: H,
+  entry: Extract<Entry, { _tag: "Artifact" }>,
+  change: ArtifactTabChange,
+  project: Project | null,
+  panel: boolean,
+) => {
+  const on = project !== null && tabOf(project, entry.artifactId) !== undefined;
+  const added = change.change === "added";
+
+  return h.div.class("artifact-card artifact-card-tab").children(
+    h.button
+      .class("artifact-card-main")
+      .attr("type", "button")
+      .on(
+        "click",
+        on && panel
+          ? ThreadPageMessage.PickedRailTab({ tab: `page:${entry.artifactId}` })
+          : ThreadPageMessage.OpenedArtifact({
+              artifactId: entry.artifactId,
+              version: entry.version,
+            }),
+      )
+      .children(
+        h.span.class("artifact-card-tile").children(icon(h, change.icon, 18)),
+        h.span
+          .class("artifact-card-text")
+          .children(
+            h.span.class("artifact-card-title").children(change.name),
+            h.span
+              .class("artifact-card-sub")
+              .children(
+                project === null
+                  ? entry.title
+                  : on
+                    ? "Tab in the side panel"
+                    : "Tab removed from the side panel",
+              ),
+          ),
+      ),
+    project === null
+      ? null
+      : h.button
+          .class("button button-quiet")
+          .attr("type", "button")
+          .on(
+            "click",
+            ThreadPageMessage.ChangedPageTab({
+              artifactId: entry.artifactId,
+              tab: on ? null : { name: change.name, icon: change.icon },
+            }),
+          )
+          .children(on === added ? "Undo" : added ? "Put back" : "Remove"),
+  );
+};
+
 /** An artifact the thread saved: opens it in the panel beside the chat. */
 const artifactCard = (
+  h: H,
+  entry: Extract<Entry, { _tag: "Artifact" }>,
+  open: { readonly artifactId: string; readonly version: number } | null,
+  project: Project | null,
+  /** The side panel with the tabs is on this page: only in the project's own chat. */
+  panel: boolean,
+) => {
+  const card =
+    entry.tab === undefined
+      ? pageCard(h, entry, open)
+      : tabCard(h, entry, entry.tab, project, panel);
+
+  return Date.now() - entry.at > JUST_SAVED_MS
+    ? card
+    : card.onMount(ArtifactAppeared().pipe(Mount.map(() => ThreadPageMessage.SawNewPage())));
+};
+
+const pageCard = (
   h: H,
   entry: Extract<Entry, { _tag: "Artifact" }>,
   open: { readonly artifactId: string; readonly version: number } | null,
@@ -1375,6 +1487,8 @@ type TurnUi = {
   readonly editing: { readonly entryId: string; readonly text: string } | null;
   /** The id of the person signed in: in a shared project, others' messages are not theirs to edit. */
   readonly me: string | null;
+  /** For the tabs its pages have. */
+  readonly project: Project | null;
   readonly forkable: boolean;
 };
 
@@ -2396,7 +2510,35 @@ const issuesRail = (h: H, projectId: string, picked: boolean, now: number) =>
       }),
     );
 
-const railTabName: Record<RailTab, string> = {
+/** A page an agent made, in the side panel. */
+const pageRail = (h: H, projectId: string, tab: ProjectTab, picked: boolean) =>
+  h.aside
+    .key(`page-${tab.artifactId}`)
+    .class("rail rail-page", picked && "rail-picked")
+    .attr("aria-label", tab.name)
+    .children(
+      ArtifactPanel(h, {
+        key: `tab-${tab.artifactId}`,
+        props: {
+          projectId,
+          artifactId: tab.artifactId,
+          version: null,
+          standalone: false,
+          tab: true,
+        },
+      }),
+    );
+
+/** The tab on show. A page whose tab is gone gives its place to Threads. */
+const tabOnShow = (tab: RailTab | null, pages: ReadonlyArray<ProjectTab>): RailTab | null =>
+  tab === null || OwnTab.literals.some((own) => own === tab) || pageOf(tab, pages) !== undefined
+    ? tab
+    : "threads";
+
+const pageOf = (tab: RailTab | null, pages: ReadonlyArray<ProjectTab>) =>
+  pages.find((page) => `page:${page.artifactId}` === tab);
+
+const railTabName: Record<OwnTab, string> = {
   threads: "Threads",
   issues: "Issues",
   context: "Context",
@@ -2423,11 +2565,18 @@ const panelToggle = (h: H, open: boolean, waiting: number) =>
  * The bar of the side panel, over the panel and apart from the chat's own bar.
  * With the panel closed, only the button that opens it.
  */
-const panelHead = (h: H, tab: RailTab | null, picked: boolean, full: boolean, waiting: number) => [
+const panelHead = (
+  h: H,
+  tab: RailTab | null,
+  pages: ReadonlyArray<ProjectTab>,
+  picked: boolean,
+  full: boolean,
+  waiting: number,
+) => [
   tab === null
     ? null
     : h.div.class("panel-head", picked && "rail-picked").children(
-        railTabs(h, tab, waiting),
+        railTabs(h, tab, pages, waiting),
         h.span.class("spacer"),
         h.button
           .class("icon-button panel-full-toggle")
@@ -2442,24 +2591,36 @@ const panelHead = (h: H, tab: RailTab | null, picked: boolean, full: boolean, wa
   panelToggle(h, false, waiting),
 ];
 
-/** Threads, Issues and Context: what the side panel can show. */
-const railTabs = (h: H, tab: RailTab, waiting: number) =>
+/** Threads, Issues and Context, then the pages that have a tab: what the side panel can show. */
+const railTabs = (h: H, tab: RailTab, pages: ReadonlyArray<ProjectTab>, waiting: number) =>
   h.div
-    .class("rail-tabs")
+    .class("rail-tabs", pages.length > 0 && "rail-tabs-more")
     .attr("role", "tablist")
     .attr("aria-label", "Side panel")
     .children(
-      RailTab.literals.map((item) =>
+      [
+        ...OwnTab.literals.map((item) => ({
+          item,
+          name: railTabName[item],
+          glyph: railTabIcon[item],
+        })),
+        ...pages.map((page) => ({
+          item: `page:${page.artifactId}` as const,
+          name: page.name,
+          glyph: page.icon,
+        })),
+      ].map(({ item, name, glyph }) =>
         h.button
           .key(item)
           .class("rail-tab", tab === item && "rail-tab-on")
-          .attr("aria-label", railTabName[item])
+          .attr("aria-label", name)
+          .attr("title", name)
           .attr("role", "tab")
           .attr("aria-selected", tab === item ? "true" : "false")
           .on("click", ThreadPageMessage.PickedRailTab({ tab: item }))
           .children(
-            icon(h, railTabIcon[item], 15),
-            h.span.class("rail-tab-name").children(railTabName[item]),
+            icon(h, glyph, 15),
+            h.span.class("rail-tab-name").children(name),
             item === "threads" && waiting > 0
               ? h.span
                   .class("rail-tab-count")
@@ -2777,7 +2938,7 @@ const transcript = (
             },
           });
         case "artifact":
-          return artifactCard(h, block.entry, open);
+          return artifactCard(h, block.entry, open, ui.project, false);
         case "card":
           return LiveCard(h, {
             key: `card-${block.entry.id}`,
@@ -2961,6 +3122,8 @@ type ChatUi = {
   readonly copied: string | null;
   /** The id of the person signed in. */
   readonly me: string | null;
+  /** For the tabs its pages have. */
+  readonly project: Project | null;
 };
 
 /** Time, react, reply, copy and more: shown over a message on hover or focus. */
@@ -3151,7 +3314,7 @@ const chatTranscript = (
         return h.div
           .key(item.id)
           .class("msg")
-          .children(artifactCard(h, item.entry, open));
+          .children(artifactCard(h, item.entry, open, ui.project, true));
       case "card":
         return h.div
           .key(item.id)
@@ -3574,7 +3737,28 @@ export const ThreadPageNoDeps = Html.component({
         notice: reason,
       }),
     CancelledPrompt: ($) => $.evolve({ prompt: null, notice: null }),
-    PickedRailTab: ($, { tab }) => $.evolve({ railTab: tab, railPicked: true }),
+    PickedRailTab: ($, { tab }) =>
+      $.evolve({ railTab: tab, railPicked: true, artifact: null, review: false, browser: false }),
+    ChangedPageTab: ($, { artifactId, tab }) =>
+      $.run(
+        SetArtifactTab.make({
+          projectId: ProjectId.make($.props.projectId),
+          artifactId: ArtifactId.make(artifactId),
+          tab,
+        }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: (error) =>
+              ThreadPageMessage.Failed({
+                reason: Predicate.isTagged(error, "Invalid")
+                  ? error.message
+                  : "Could not change the tab.",
+              }),
+          }),
+        ),
+      ),
+    SawNewPage: ($) =>
+      $.run(ReadPagesAgain.make({}).pipe(Command.map(() => ThreadPageMessage.FinishedAction()))),
     ToggledPanel: ($) => {
       // On a narrow page the panel lies over the chat, so it waits until it is asked for.
       const shown =
@@ -4107,6 +4291,10 @@ export const ThreadPageNoDeps = Html.component({
 
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
 
+        const pages = project?.tabs ?? [];
+        const railTab = tabOnShow(model.railTab, pages);
+        const page = pageOf(railTab, pages);
+
         const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
 
         return h.section
@@ -4130,7 +4318,8 @@ export const ThreadPageNoDeps = Html.component({
                   orchestrator && model.artifact === null
                     ? panelHead(
                         h,
-                        model.railTab,
+                        railTab,
+                        pages,
                         model.railPicked,
                         model.panelFull,
                         threads.filter(
@@ -4198,7 +4387,7 @@ export const ThreadPageNoDeps = Html.component({
                               value.entries,
                               value.live?.entryId ?? null,
                               threads,
-                              { ...model, me: me?.id ?? null },
+                              { ...model, me: me?.id ?? null, project },
                               model.artifact,
                             )
                           : transcript(
@@ -4212,6 +4401,7 @@ export const ThreadPageNoDeps = Html.component({
                               {
                                 ...model,
                                 me: me?.id ?? null,
+                                project,
                                 forkable: summary?.kind !== "reviewer",
                               },
                             )),
@@ -4459,25 +4649,27 @@ export const ThreadPageNoDeps = Html.component({
                       : summary === null || conversation
                         ? null
                         : orchestrator
-                          ? model.railTab === null
+                          ? railTab === null
                             ? null
-                            : model.railTab === "context"
-                              ? contextRail(h, h.props.projectId, model.railPicked, now)
-                              : model.railTab === "issues"
-                                ? issuesRail(h, h.props.projectId, model.railPicked, now)
-                                : threadsPanel(
-                                    h,
-                                    threads,
-                                    AsyncResult.getOrElse(h.queries.changeChecks, () => []),
-                                    {
-                                      query: model.threadQuery,
-                                      filter: model.threadFilter,
-                                      menuOpen: model.menu === FILTER_MENU,
-                                    },
-                                    model.railPicked,
-                                    now,
-                                    AsyncResult.isInitial(h.queries.threads),
-                                  )
+                            : page !== undefined
+                              ? pageRail(h, h.props.projectId, page, model.railPicked)
+                              : railTab === "context"
+                                ? contextRail(h, h.props.projectId, model.railPicked, now)
+                                : railTab === "issues"
+                                  ? issuesRail(h, h.props.projectId, model.railPicked, now)
+                                  : threadsPanel(
+                                      h,
+                                      threads,
+                                      AsyncResult.getOrElse(h.queries.changeChecks, () => []),
+                                      {
+                                        query: model.threadQuery,
+                                        filter: model.threadFilter,
+                                        menuOpen: model.menu === FILTER_MENU,
+                                      },
+                                      model.railPicked,
+                                      now,
+                                      AsyncResult.isInitial(h.queries.threads),
+                                    )
                           : workerRail(
                               h,
                               summary,
@@ -4585,6 +4777,8 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ShareThread.layer,
     UnshareThread.layer,
     UpdateProject.layer,
+    SetArtifactTab.layer,
+    ReadPagesAgain.layer,
     GetThreadShare.layer,
     ForkThread.layer,
     RewindThread.layer,
