@@ -10,6 +10,7 @@ export const EnvironmentsTag = Query.Tag("environments");
 export const MemoryTag = Query.Tag("memory");
 export const ArtifactsTag = Query.Tag("artifacts");
 export const SchedulesTag = Query.Tag("schedules");
+export const IssuesTag = Query.Tag("issues");
 export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 
@@ -442,6 +443,45 @@ export class RunScheduledTask extends UiRpc.CommandService<RunScheduledTask>()(
     invalidates: () => [SchedulesTag, ThreadsTag],
   },
 ) {}
+
+/* Issues. */
+
+export class ListIssues extends UiRpc.QueryService<ListIssues>()("farstep/ListIssues", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListIssues",
+  tags: [IssuesTag],
+  staleTime: "10 seconds",
+  refetchInterval: "30 seconds",
+}) {}
+
+export class SaveIssue extends UiRpc.CommandService<SaveIssue>()("farstep/SaveIssue", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveIssue",
+  invalidates: () => [IssuesTag],
+}) {}
+
+export class SetIssueState extends UiRpc.CommandService<SetIssueState>()("farstep/SetIssueState", {
+  group: Api,
+  client: ApiClient,
+  tag: "SetIssueState",
+  invalidates: () => [IssuesTag],
+}) {}
+
+export class DeleteIssue extends UiRpc.CommandService<DeleteIssue>()("farstep/DeleteIssue", {
+  group: Api,
+  client: ApiClient,
+  tag: "DeleteIssue",
+  invalidates: () => [IssuesTag],
+}) {}
+
+export class StartIssue extends UiRpc.CommandService<StartIssue>()("farstep/StartIssue", {
+  group: Api,
+  client: ApiClient,
+  tag: "StartIssue",
+  invalidates: () => [IssuesTag, ThreadsTag],
+}) {}
 
 /* Project storage. */
 

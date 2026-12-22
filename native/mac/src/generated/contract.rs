@@ -300,6 +300,8 @@ pub struct ChangeRequest {
     pub repository: String,
     pub branch: String,
     pub base: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     pub commits: Num,
     pub files: Num,
     pub insertions: Num,
@@ -1705,6 +1707,56 @@ pub struct DeleteScheduledTaskPayload {
     pub project_id: String,
     #[serde(rename = "taskId")]
     pub task_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum IssueState {
+    #[serde(rename = "open")]
+    Open,
+    #[serde(rename = "closed")]
+    Closed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Issue {
+    pub id: String,
+    pub number: Num,
+    pub title: String,
+    pub body: String,
+    pub state: IssueState,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: Num,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveIssuePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "issueId", default)]
+    pub issue_id: Option<String>,
+    pub title: String,
+    pub body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetIssueStatePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "issueId")]
+    pub issue_id: String,
+    pub state: IssueState,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeleteIssuePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "issueId")]
+    pub issue_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -3220,6 +3272,55 @@ impl Rpc for RunScheduledTask {
     const TAG: &'static str = "RunScheduledTask";
     type Payload = RunScheduledTaskPayload;
     type Success = ScheduledTask;
+}
+
+pub type ListIssuesPayload = GetProjectPayload;
+
+/// The `ListIssues` RPC.
+pub struct ListIssues;
+
+impl Rpc for ListIssues {
+    const TAG: &'static str = "ListIssues";
+    type Payload = ListIssuesPayload;
+    type Success = Vec<Issue>;
+}
+
+/// The `SaveIssue` RPC.
+pub struct SaveIssue;
+
+impl Rpc for SaveIssue {
+    const TAG: &'static str = "SaveIssue";
+    type Payload = SaveIssuePayload;
+    type Success = Issue;
+}
+
+/// The `SetIssueState` RPC.
+pub struct SetIssueState;
+
+impl Rpc for SetIssueState {
+    const TAG: &'static str = "SetIssueState";
+    type Payload = SetIssueStatePayload;
+    type Success = Issue;
+}
+
+/// The `DeleteIssue` RPC.
+pub struct DeleteIssue;
+
+impl Rpc for DeleteIssue {
+    const TAG: &'static str = "DeleteIssue";
+    type Payload = DeleteIssuePayload;
+    type Success = ();
+}
+
+pub type StartIssuePayload = DeleteIssuePayload;
+
+/// The `StartIssue` RPC.
+pub struct StartIssue;
+
+impl Rpc for StartIssue {
+    const TAG: &'static str = "StartIssue";
+    type Payload = StartIssuePayload;
+    type Success = Issue;
 }
 
 /// The `ListCredentials` RPC.

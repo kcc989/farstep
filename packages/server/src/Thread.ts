@@ -1687,6 +1687,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             [
               `git fetch -q origin ${quote(primary.defaultBranch)}`,
               `git rev-list --count ${base}..HEAD`,
+              `git rev-parse HEAD`,
               `git diff --shortstat ${base}...HEAD`,
               `echo ${DIFF_MARK}`,
               `git diff ${base}...HEAD | head -c ${CHANGE_DIFF_LIMIT + 1}`,
@@ -1696,6 +1697,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const [head = "", patch = ""] = out.output.split(`${DIFF_MARK}\n`);
           const commits = Number(head.split("\n")[0]?.trim() ?? "");
+          const sha = head.split("\n")[1]?.trim() ?? "";
 
           if (!Number.isSafeInteger(commits) || commits === 0) return null;
 
@@ -1713,7 +1715,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             state: "open",
           };
 
-          return change;
+          return /^[0-9a-f]{40,64}$/.test(sha) ? { ...change, head: sha } : change;
         }).pipe(Effect.catch(() => Effect.succeed(null)));
 
       const openPr = (current: Meta, report: WorkerReport) =>
