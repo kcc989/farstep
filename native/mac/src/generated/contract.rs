@@ -1045,6 +1045,23 @@ pub struct ProbeResultSpeed {
     pub chat_first_ms: Option<Option<Num>>,
     #[serde(rename = "chatNextMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub chat_next_ms: Option<Option<Num>>,
+    #[serde(rename = "snapshotMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub snapshot_ms: Option<Option<Num>>,
+    #[serde(rename = "snapshotBytes", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub snapshot_bytes: Option<Option<Num>>,
+    #[serde(rename = "restoreMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub restore_ms: Option<Option<Num>>,
+    #[serde(rename = "restoreBootMs", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub restore_boot_ms: Option<Option<Num>>,
+    #[serde(
+        rename = "restorePrepareMs",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub restore_prepare_ms: Option<Option<Num>>,
+    #[serde(rename = "restoreKept", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub restore_kept: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2721,6 +2738,17 @@ pub struct StopThread;
 impl Rpc for StopThread {
     const TAG: &'static str = "StopThread";
     type Payload = StopThreadPayload;
+    type Success = ();
+}
+
+pub type WarmThreadPayload = WatchThreadPayload;
+
+/// The `WarmThread` RPC.
+pub struct WarmThread;
+
+impl Rpc for WarmThread {
+    const TAG: &'static str = "WarmThread";
+    type Payload = WarmThreadPayload;
     type Success = ();
 }
 

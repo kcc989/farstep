@@ -124,6 +124,7 @@ import {
   SetThreadModel,
   ShareThread,
   StopThread,
+  WarmThread,
   SendNow,
   RemoveWaiting,
   UnshareThread,
@@ -155,8 +156,13 @@ import {
   tokenCount,
 } from "../ui/View.ts";
 
+const WARM_EVERY_MS = 60_000;
+
 export const ThreadPageMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
+  /** The message box got the focus, at this time. */
+  FocusedComposer: { at: Schema.Number },
+  Warmed: {},
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   SubmittedDraft: {},
   /** Up in an empty composer: the last message again, or the one that still waits. */
@@ -2919,6 +2925,8 @@ export const ThreadPageNoDeps = Html.component({
   }),
   model: Schema.Struct({
     draft: Schema.String,
+    /** When the server was last asked to start the workspace ahead of a message. */
+    warmedAt: Schema.Number,
     notice: Schema.NullOr(Schema.String),
     /** Files added to the composer, sent with the next message. */
     files: Schema.Array(StagedFile),
@@ -3039,6 +3047,7 @@ export const ThreadPageNoDeps = Html.component({
 }).make({
   init: ({ props }) => ({
     draft: readDraft(props.threadId),
+    warmedAt: 0,
     notice: null,
     files: [],
     dragging: false,
@@ -3066,6 +3075,20 @@ export const ThreadPageNoDeps = Html.component({
   }),
   update: {
     ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
+    Warmed: ($) => $,
+    // The workspace boots while the person types. Once a minute is enough: it stays up for longer.
+    FocusedComposer: ($, { at }) =>
+      at - $.model.warmedAt < WARM_EVERY_MS
+        ? $
+        : $.evolve({ warmedAt: at }).run(
+            WarmThread.make({ threadId: $.props.threadId }).pipe(
+              // A start that fails here is tried again by the message itself.
+              Command.match({
+                onSuccess: () => ThreadPageMessage.Warmed(),
+                onFailure: () => ThreadPageMessage.Warmed(),
+              }),
+            ),
+          ),
     // Voice input: the words join the draft, and the person reads them before sending.
     Dictated: ($, { text, error }) =>
       $.evolve({ draft: (draft) => withHeard(draft, text), notice: error }).run(
@@ -3887,6 +3910,9 @@ export const ThreadPageNoDeps = Html.component({
                               .on("input", ({ value: text }) =>
                                 ThreadPageMessage.ChangedDraft({ text }),
                               )
+                              .on("focus", () =>
+                                ThreadPageMessage.FocusedComposer({ at: Date.now() }),
+                              )
                               .on(
                                 "paste",
                                 ({ files }) =>
@@ -4138,6 +4164,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ThreadFeed.layer,
     SendWithFiles.layer,
     StopThread.layer,
+    WarmThread.layer,
     SendNow.layer,
     RemoveWaiting.layer,
     ResolveThread.layer,

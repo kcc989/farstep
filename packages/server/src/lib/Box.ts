@@ -100,6 +100,8 @@ export const startTimed = (
   box: ContainerClient,
   intercepts: Intercepts,
   size: WorkspaceSize = INSTANCE,
+  /** A saved filesystem (see `snapshot`) to start from in place of the image. */
+  snapshotId?: string,
 ) =>
   Effect.gen(function* () {
     const t0 = Date.now();
@@ -115,7 +117,30 @@ export const startTimed = (
     const started = !(yield* box.running);
     const t1 = Date.now();
 
-    if (started) yield* box.start({ enableInternet: false, instance: size });
+    const plain = { enableInternet: false, instance: size };
+    let restored = false;
+
+    if (started && snapshotId === undefined) yield* box.start(plain);
+
+    if (started && snapshotId !== undefined) {
+      // A snapshot can be gone (30 days unused) or belong to an older image. A start
+      // that cannot use it is seen at the first command; then the image starts.
+      restored = yield* box.start({ ...plain, containerSnapshot: { id: snapshotId } }).pipe(
+        Effect.andThen(
+          run(box, ["true"]).pipe(
+            Effect.retry({ schedule: Schedule.exponential("100 millis", 1.6), times: 8 }),
+          ),
+        ),
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.logWarning("workspace snapshot not restored; starting from the image", error).pipe(
+            Effect.andThen(box.destroy().pipe(Effect.ignore)),
+            Effect.andThen(box.start(plain)),
+            Effect.as(false),
+          ),
+        ),
+      );
+    }
 
     // Set on every call: a restarted Durable Object starts without a timeout.
     yield* box
@@ -146,7 +171,34 @@ export const startTimed = (
       trustMs: Date.now() - t2,
     };
 
-    return { started, times };
+    return { started, restored, times };
+  });
+
+/** A saved workspace filesystem, and the image it was made on: it restores on no other. */
+export interface Snapshot {
+  readonly id: string;
+  readonly image: string;
+  readonly bytes: number;
+  readonly at: number;
+}
+
+/**
+ * Save the running container's whole filesystem: the repositories with their
+ * uncommitted work, what setup installed, and the vendor CLI's conversation files.
+ * Processes and memory are not saved. The platform keeps a snapshot for 30 days
+ * after its last use.
+ */
+export const snapshot = (box: ContainerClient, name: string) =>
+  Effect.gen(function* () {
+    const image = yield* box.image;
+
+    // Written data must be on the disk that is saved.
+    yield* run(box, ["sync"]).pipe(Effect.ignore);
+
+    const saved = yield* box.snapshotContainer({ name: name.slice(0, 60) });
+    const made: Snapshot = { id: saved.id, image, bytes: saved.size, at: Date.now() };
+
+    return made;
   });
 
 const decoder = new TextDecoder();

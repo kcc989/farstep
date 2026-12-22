@@ -257,6 +257,13 @@ export class StopThread extends UiRpc.CommandService<StopThread>()("farstep/Stop
   invalidates: () => [ThreadsTag],
 }) {}
 
+/** Starts the thread's workspace while the person types; nothing on the page depends on it. */
+export class WarmThread extends UiRpc.CommandService<WarmThread>()("farstep/WarmThread", {
+  group: Api,
+  client: ApiClient,
+  tag: "WarmThread",
+}) {}
+
 export class SendNow extends UiRpc.CommandService<SendNow>()("farstep/SendNow", {
   group: Api,
   client: ApiClient,

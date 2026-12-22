@@ -21,6 +21,9 @@ import {
   type TurnInput,
 } from "./Adapter.ts";
 
+/** How the text of an earlier conversation starts (Thread.carryOf). */
+export const CARRY_OPEN = "<earlier-conversation>";
+
 /** What the Thread DO gives a Mode B adapter: its container, its grant, its saved progress. */
 export interface CliHost {
   readonly grant: Effect.Effect<AccessGrant, AdapterError, RuntimeContext>;
@@ -37,6 +40,8 @@ export interface CliHost {
   /** The newest running cost total a CLI conversation reported, and which conversation. */
   readonly costSeen: Effect.Effect<CostSeen | undefined, never, RuntimeContext>;
   readonly saveCostSeen: (seen: CostSeen) => Effect.Effect<void, never, RuntimeContext>;
+  /** The conversation before the message `text`, as text for a CLI that has lost its own copy. */
+  readonly earlier: (text: string) => Effect.Effect<string, never, RuntimeContext>;
 }
 
 export interface CostSeen {
@@ -611,12 +616,26 @@ const cliAdapter =
 
             yield* host.ensureContainer;
 
+            // The CLI keeps its conversations on the workspace disk. A workspace that
+            // started from the image (no snapshot, or a new image) has none, and a resume
+            // of a missing conversation fails. The CLI gets the conversation as text then.
+            const lost =
+              sessionId !== null &&
+              (yield* host.sh("ls /var/farstep/turn-*.jsonl >/dev/null 2>&1")).exitCode !== 0;
+
+            if (lost) sessionId = null;
+
+            const before =
+              lost && !input.text.startsWith("/") && !input.text.startsWith(CARRY_OPEN)
+                ? yield* host.earlier(input.text)
+                : "";
+
             const grant = yield* host.grant;
             const env = yield* spec.prepare(host, grant);
 
             const files = yield* fetchAttachments(host, input);
 
-            const prompt = `${input.text}${attachmentNote(files)}`;
+            const prompt = `${before}${input.text}${attachmentNote(files)}`;
 
             const settings = {
               model: context.model,
