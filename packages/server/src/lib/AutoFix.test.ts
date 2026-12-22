@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decide, Decision, fresh, MARKER, MAX_CI_ROUNDS, type Input } from "./AutoFix.ts";
+import type { Remark } from "./GitHost.ts";
 import type { Check } from "./GitHubCi.ts";
 
 const tagOf = Decision.$match({
@@ -27,15 +28,22 @@ const run = (state: Check["state"]): Check => ({
 });
 
 const input = (patch: Partial<Input> = {}): Input => ({
-  pull: { state: "open", merged: false, head: { sha: "abc1234" } },
+  pull: { state: "open", head: "abc1234" },
   checks: [run("success")],
-  reviewComments: [],
-  issueComments: [],
-  reviews: [],
+  remarks: [],
   ...patch,
 });
 
-const person = { login: "casey", type: "User" };
+const remark = (kind: Remark["kind"], text: string, at: string, bot = false): Remark => ({
+  kind,
+  who: "casey",
+  bot,
+  text,
+  at,
+  result: "",
+  path: "a.ts",
+  line: 3,
+});
 
 describe("AutoFix.decide", () => {
   it("fixes a failed run once per commit and gives up after the limit", () => {
@@ -55,29 +63,11 @@ describe("AutoFix.decide", () => {
   it("takes new comments from people, not its own or old ones", () => {
     const decision = decide(
       input({
-        reviewComments: [
-          {
-            user: person,
-            body: "rename this",
-            path: "a.ts",
-            line: 3,
-            created_at: "2026-12-20T11:00:00Z",
-          },
-          {
-            user: person,
-            body: `done ${MARKER}`,
-            path: "a.ts",
-            line: 3,
-            created_at: "2026-12-20T11:01:00Z",
-          },
-        ],
-        issueComments: [
-          {
-            user: { login: "deploy", type: "Bot" },
-            body: "preview",
-            created_at: "2026-12-20T11:02:00Z",
-          },
-          { user: person, body: "stale remark", created_at: "2026-12-20T09:00:00Z" },
+        remarks: [
+          remark("line", "rename this", "2026-12-20T11:00:00Z"),
+          remark("line", `done ${MARKER}`, "2026-12-20T11:01:00Z"),
+          remark("talk", "preview", "2026-12-20T11:02:00Z", true),
+          remark("talk", "stale remark", "2026-12-20T09:00:00Z"),
         ],
       }),
       seen,
@@ -93,7 +83,7 @@ describe("AutoFix.decide", () => {
   });
 
   it("stops when the pull request merges", () => {
-    const pull = { state: "closed", merged: true, head: { sha: "x" } };
+    const pull = { state: "merged" as const, head: "x" };
 
     expect(decide(input({ pull }), seen, URL)).toEqual(Decision.Stop({ reason: "merged" }));
   });

@@ -123,6 +123,7 @@ import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
 import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as GitHubHost from "./lib/GitHubHost.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
@@ -1712,12 +1713,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
         /** A stored repository's pipelines. Its name comes from a change of this project. */
         const pipelinesOf = (name: string) => pipelineOf(info.id, name).pipe(Effect.orDie);
 
+        const askGithub: GitHubWork.Call = (method, path, content) =>
+          stub.githubRequest(method, path, content);
+
+        const github = GitHubHost.make(askGithub);
+
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
-          githubRepos: onGithub,
-          github: (method, path, content) => stub.githubRequest(method, path, content),
-          githubLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
+          remotes: onGithub.map((slug) => ({ slug, host: github })),
+          jobLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
           open: (title, content) => stub.openChange(title, content),
           storedDiff: (id) => threads.getByName(id).changeDiff(),
           approve,
@@ -1814,7 +1819,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
             startIssue: (number) => project.agentStartIssue(threadId, number),
             githubRepos: onGithub,
-            github: change.github,
+            github: askGithub,
             startGithubIssue: (key, title, task) =>
               project.agentStartGithubIssue(threadId, key, title, task),
           },

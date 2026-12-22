@@ -1,0 +1,336 @@
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Diff from "./Diff.ts";
+import { type Host, HostRefused, type Pull, type Remark } from "./GitHost.ts";
+import * as GitHubCi from "./GitHubCi.ts";
+import * as GitHubWork from "./GitHubWork.ts";
+import * as MergeMethod from "./MergeMethod.ts";
+
+/** GitHub behind the interface that every Git host has. `call` carries who is asking. */
+
+const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
+
+const Person = Schema.NullOr(
+  Schema.Struct({ login: Schema.String, type: Schema.optional(Schema.String) }),
+);
+
+const PullAnswer = Schema.Struct({
+  number: Schema.Number,
+  node_id: Schema.String,
+  title: Schema.String,
+  body: Schema.NullOr(Schema.String),
+  state: Schema.String,
+  merged: Schema.Boolean,
+  draft: Schema.optional(Schema.Boolean),
+  html_url: Schema.String,
+  user: Person,
+  head: Schema.Struct({
+    sha: Schema.String,
+    ref: Schema.String,
+    /** Null when the fork that the branch is in was deleted. */
+    repo: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: Schema.String }))),
+  }),
+  base: Schema.Struct({ ref: Schema.String }),
+  /** Set while GitHub waits to merge it by itself. */
+  auto_merge: Schema.optional(Schema.NullOr(Schema.Unknown)),
+});
+
+const Row = Schema.Struct({
+  number: Schema.Number,
+  title: Schema.String,
+  draft: Schema.optional(Schema.Boolean),
+  html_url: Schema.String,
+});
+
+const Review = Schema.Struct({
+  user: Person,
+  body: Schema.NullOr(Schema.String),
+  state: Schema.String,
+  /** Missing on a review that its author did not send yet. */
+  submitted_at: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const Comment = Schema.Struct({
+  user: Person,
+  body: Schema.String,
+  created_at: Schema.String,
+});
+
+const LineComment = Schema.Struct({
+  ...Comment.fields,
+  path: Schema.String,
+  line: Schema.optional(Schema.NullOr(Schema.Number)),
+});
+
+const Page = Schema.Struct({ html_url: Schema.String });
+
+const Mutation = Schema.fromJsonString(
+  Schema.Struct({
+    errors: Schema.optional(Schema.Array(Schema.Struct({ message: Schema.String }))),
+  }),
+);
+
+const AUTO_MERGE = `mutation($pull: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID) {
+  enablePullRequestAutoMerge(input: { pullRequestId: $pull, mergeMethod: $method, expectedHeadOid: $head }) { clientMutationId }
+}`;
+
+const remarkOf = (
+  kind: Remark["kind"],
+  user: typeof Person.Type,
+  text: string,
+  at: string,
+): Remark => ({
+  kind,
+  who: user?.login ?? "someone",
+  bot: user?.type === "Bot",
+  text,
+  at,
+  result: "",
+  path: "",
+  line: null,
+});
+
+const stateOf = (pull: Pick<typeof PullAnswer.Type, "state" | "merged" | "draft">) =>
+  pull.merged
+    ? "merged"
+    : pull.state !== "open"
+      ? "closed"
+      : pull.draft === true
+        ? "draft"
+        : "open";
+
+export const make = (call: GitHubWork.Call): Host => {
+  const root = GitHubWork.repoPath;
+
+  const answerOf = (slug: string, number: number) =>
+    GitHubWork.ask(call, PullAnswer, "GET", `${root(slug)}/pulls/${number}`);
+
+  /** GitHub merges it when its checks and reviews allow. A string is why it does not. */
+  const mergeLater = (id: string, way: string, head: string | null) =>
+    Effect.gen(function* () {
+      const answer = yield* call("POST", "/graphql", {
+        query: AUTO_MERGE,
+        variables: { pull: id, method: way.toUpperCase(), head },
+      });
+
+      const said = yield* Schema.decodeUnknownEffect(Mutation)(answer.text).pipe(
+        Effect.orElseSucceed(() => ({
+          errors: [{ message: `GitHub answered ${answer.status}.` }],
+        })),
+      );
+
+      return said.errors === undefined || said.errors.length === 0
+        ? null
+        : said.errors.map((error) => error.message).join(" ");
+    });
+
+  return {
+    name: "GitHub",
+    noun: "pull request",
+    urlOf: (slug, number) => `https://github.com/${slug}/pull/${number}`,
+    parse: (url) => {
+      const [, slug = "", number = ""] = PR_URL.exec(url) ?? [];
+
+      return slug === "" ? null : { slug, number: Number(number) };
+    },
+
+    pull: (slug, number) =>
+      answerOf(slug, number).pipe(
+        Effect.map((pull): Pull => ({
+          slug,
+          number: pull.number,
+          title: pull.title,
+          body: pull.body ?? "",
+          state: stateOf(pull),
+          url: pull.html_url,
+          author: pull.user?.login ?? "someone",
+          branch: pull.head.ref,
+          head: pull.head.sha,
+          base: pull.base.ref,
+        })),
+      ),
+
+    openPulls: (slug) =>
+      GitHubWork.ask(
+        call,
+        Schema.Array(Row),
+        "GET",
+        `${root(slug)}/pulls?state=open&per_page=100`,
+      ).pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            number: row.number,
+            title: row.title,
+            state: row.draft === true ? "draft" : "open",
+            url: row.html_url,
+          })),
+        ),
+      ),
+
+    openPull: (slug, { title, body, branch, base }) =>
+      GitHubWork.ask(call, Page, "POST", `${root(slug)}/pulls`, {
+        title,
+        body,
+        head: branch,
+        base,
+      }).pipe(Effect.map((made) => ({ url: made.html_url }))),
+
+    remarks: (slug, number, since) =>
+      Effect.gen(function* () {
+        const pull = `${root(slug)}/pulls/${number}`;
+        const page = `per_page=100${since === null ? "" : `&since=${encodeURIComponent(since)}`}`;
+
+        const [reviews, lines, talk] = yield* Effect.all(
+          [
+            GitHubWork.ask(call, Schema.Array(Review), "GET", `${pull}/reviews?per_page=100`),
+            GitHubWork.ask(call, Schema.Array(LineComment), "GET", `${pull}/comments?${page}`),
+            GitHubWork.ask(
+              call,
+              Schema.Array(Comment),
+              "GET",
+              `${root(slug)}/issues/${number}/comments?${page}`,
+            ),
+          ],
+          { concurrency: 3 },
+        );
+
+        return [
+          ...reviews.map((item) => ({
+            ...remarkOf("review", item.user, item.body ?? "", item.submitted_at ?? ""),
+            result: item.state.toLowerCase(),
+          })),
+          ...lines.map((item) => ({
+            ...remarkOf("line", item.user, item.body, item.created_at),
+            path: item.path,
+            line: item.line ?? null,
+          })),
+          ...talk.map((item) => remarkOf("talk", item.user, item.body, item.created_at)),
+        ];
+      }),
+
+    remark: (slug, number, text) =>
+      GitHubWork.ask(call, Page, "POST", `${root(slug)}/issues/${number}/comments`, {
+        body: text,
+      }).pipe(Effect.map((made) => made.html_url)),
+
+    pullDiff: (slug, number) =>
+      Effect.gen(function* () {
+        const at = `${root(slug)}/pulls/${number}`;
+
+        const [pull, ...pages] = yield* Effect.all(
+          [
+            GitHubWork.ask(call, Diff.GitHubPull, "GET", at),
+            ...Array.from({ length: Diff.MAX_PAGES }, (_, index) =>
+              GitHubWork.ask(
+                call,
+                Schema.Array(Diff.GitHubFile),
+                "GET",
+                `${at}/files?per_page=${Diff.PAGE}&page=${index + 1}`,
+              ),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        return Diff.ofPull(slug, pull, pages.flat());
+      }),
+
+    branchDiff: (slug, base, branch) => {
+      const compare = (from: string) =>
+        GitHubWork.ask(
+          call,
+          Diff.GitHubCompare,
+          "GET",
+          `${root(slug)}/compare/${from}...${Diff.refPath(branch)}`,
+        );
+
+      return compare(Diff.refPath(base)).pipe(
+        // The repository may not have the saved branch; HEAD is its default.
+        Effect.catch(() => compare("HEAD")),
+        Effect.map((found) => Diff.ofCompare(slug, base, branch, found)),
+      );
+    },
+
+    files: (slug, ref) =>
+      GitHubWork.ask(
+        call,
+        Diff.GitHubTree,
+        "GET",
+        `${root(slug)}/git/trees/${Diff.refPath(ref)}?recursive=1`,
+      ).pipe(Effect.map(Diff.filesOfTree)),
+
+    ci: (slug, sha) => GitHubCi.read(call, slug, sha),
+
+    rerun: (slug, checks) =>
+      Effect.gen(function* () {
+        const runs = new Set(
+          checks.flatMap((check) =>
+            check.state === "failure" && check.run !== null ? [check.run] : [],
+          ),
+        );
+
+        for (const run of runs) {
+          const answer = yield* call(
+            "POST",
+            `${root(slug)}/actions/runs/${run}/rerun-failed-jobs`,
+            null,
+          );
+
+          if (answer.status === 403)
+            return yield* new HostRefused({
+              message:
+                "GitHub refused. This chat's controls may turn GitHub changes off, or Farstep's GitHub App may lack \"Actions: write\", which the owner can add in the App's settings on GitHub. A new push also starts CI.",
+            });
+
+          if (answer.status >= 300)
+            return yield* new HostRefused({
+              message: `GitHub answered ${answer.status} for run ${run}.`,
+            });
+        }
+
+        return runs.size > 0;
+      }),
+
+    merge: (pull, wanted, head) =>
+      Effect.gen(function* () {
+        const { slug, number } = pull;
+        const way = yield* MergeMethod.forGitHub(call, slug, pull.base, wanted);
+        const only = head === null ? {} : { sha: head };
+
+        const merged = yield* call("PUT", `${root(slug)}/pulls/${number}/merge`, {
+          merge_method: way,
+          ...only,
+        });
+
+        const found = yield* answerOf(slug, number);
+
+        if (merged.status === 200) {
+          // The branch of a fork is not ours to delete, and GitHub may have deleted this one.
+          if (found.head.repo?.full_name.toLowerCase() === slug.toLowerCase())
+            yield* call(
+              "DELETE",
+              `${root(slug)}/git/refs/heads/${Diff.refPath(pull.branch)}`,
+              null,
+            );
+
+          return "merged" as const;
+        }
+
+        // Another merge can win the race, and GitHub may be waiting already.
+        if (found.merged) return "merged" as const;
+
+        // A merge of a commit that is not the newest one any more must not wait either.
+        const moved = head !== null && found.head.sha !== head;
+
+        if (!moved && found.auto_merge != null) return "waiting" as const;
+
+        const problem = moved ? "" : yield* mergeLater(found.node_id, way, head);
+
+        if (problem === null) return "waiting" as const;
+
+        return yield* new HostRefused({
+          message: `${GitHubWork.problemOf(merged)}${problem === "" ? "" : ` It cannot merge later by itself either: ${problem}`}`,
+        });
+      }),
+  };
+};
