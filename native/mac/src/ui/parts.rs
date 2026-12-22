@@ -567,7 +567,8 @@ pub fn list_box(p: &Palette, rows: impl IntoIterator<Item = El>) -> El {
 
 /// A person's message: its attachments, then the grey bubble (`.msg-user-body`).
 pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachment]) -> El {
-    let mut body = col().max_w(560.0).items_end().gap(6.0);
+    // A row child keeps its full width unless it has `shrink`, and then runs past its box.
+    let mut body = col().shrink().max_w(560.0).items_end().gap(6.0);
     if !attachments.is_empty() {
         body = body.child(row().justify_end().wrap().gap(6.0).children(attachments.iter().map(|item| {
             if files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
@@ -583,7 +584,7 @@ pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachmen
                 .px(16.0)
                 .radius(18.0)
                 .fill(look::bubble(s, p))
-                .child(label(text, sans(14.5, 22.475, 400.0), p.ink.c()).wrap().selectable(true)),
+                .child(label(text, sans(14.5, 22.475, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true)),
         );
     }
     row().w_full().justify_end().child(body)
