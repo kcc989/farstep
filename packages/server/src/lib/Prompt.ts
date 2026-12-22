@@ -64,6 +64,9 @@ This chat has no workspace: you cannot run commands, open repositories or change
 const WORKSPACE = `# Tools
 You have a workspace: a Linux container where you can run commands and keep files while you work. Run independent tool calls at the same time.`;
 
+const READ_ONLY = `# Tools
+You have a workspace with the code: a Linux container where you can read and search files under /workspace, with absolute paths. You cannot run commands or change files. Run independent tool calls at the same time.`;
+
 /** Code work, for worker threads. */
 const CODE = `# Code
 - Read the code around a change first, and follow the repository's own instructions (AGENTS.md, CLAUDE.md, README). Write code that looks like its neighbors: same naming, idiom and amount of comments.
@@ -73,7 +76,7 @@ const CODE = `# Code
 
 /** What a prompt depends on besides the project: who the agent is and what it runs on. */
 export interface Agent {
-  readonly kind: "orchestrator" | "worker";
+  readonly kind: "orchestrator" | "worker" | "reviewer";
   readonly model: string;
   readonly workspace: boolean;
   readonly now: Date;
@@ -91,7 +94,10 @@ export const sections = (agent: Agent, own: ReadonlyArray<Section>): ReadonlyArr
   { key: "identity", text: IDENTITY },
   { key: "work", text: WORK_RULES },
   { key: "writing", text: WRITING },
-  { key: "tools", text: agent.workspace ? WORKSPACE : NO_WORKSPACE },
+  {
+    key: "tools",
+    text: agent.kind === "reviewer" ? READ_ONLY : agent.workspace ? WORKSPACE : NO_WORKSPACE,
+  },
   ...(agent.kind === "worker" ? [{ key: "code", text: CODE }] : []),
   ...own.filter(
     (section) =>

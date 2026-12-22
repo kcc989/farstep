@@ -4,7 +4,7 @@
 use rune::{El, Icon, col, el, row};
 
 use super::parts::{elevate, icon, icon_button, label, link};
-use super::{controls, environment, general, mcp, memory, schedules, skills};
+use super::{controls, environment, general, mcp, memory, reviews, schedules, skills};
 use crate::app::{Route, State};
 use crate::generated::contract::McpConnectionStatus;
 use crate::generated::icons;
@@ -15,13 +15,14 @@ use crate::window::close;
 /// A section's name, its icon and its route.
 type Section = (&'static str, &'static Icon, fn(String) -> Route);
 
-const SECTIONS: [Section; 7] = [
+const SECTIONS: [Section; 8] = [
     ("General", &icons::GEAR, Route::ProjectSettings),
     ("Memory", &icons::BOOK, Route::ProjectMemory),
     ("Environment", &icons::CLOUD, Route::Environment),
     ("MCP connections", &icons::LINK, Route::Mcp),
     ("Skills and plugins", &icons::STAR, Route::Skills),
     ("Agent controls", &icons::SLIDERS, Route::ProjectControls),
+    ("Review agents", &icons::SEARCH, Route::ReviewAgents),
     ("Scheduled tasks", &icons::CLOCK, Route::Schedules),
 ];
 
@@ -52,6 +53,7 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
         Route::Mcp(id) => mcp::view(s, p, id),
         Route::Skills(_) => skills::view(s, p, false),
         Route::ProjectControls(_) => controls::view(s, p),
+        Route::ReviewAgents(_) => reviews::view(s, p),
         Route::Schedules(id) => schedules::view(s, p, id),
         _ => general::view(s, p),
     };

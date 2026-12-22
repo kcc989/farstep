@@ -73,6 +73,8 @@ pub enum Route {
     Preferences,
     /// `/p/:projectId/schedules`: scheduled tasks.
     Schedules(String),
+    /// `/p/:projectId/review-agents`: the agents that review changes.
+    ReviewAgents(String),
     /// `/p/:projectId/settings`: the project's name, instructions and defaults.
     ProjectSettings(String),
     /// `/p/:projectId/memory`: what the project's threads know.
@@ -101,6 +103,7 @@ impl Route {
             Route::Project(id)
             | Route::Thread(id, _)
             | Route::Schedules(id)
+            | Route::ReviewAgents(id)
             | Route::ProjectSettings(id)
             | Route::ProjectMemory(id)
             | Route::Environment(id)
@@ -132,6 +135,7 @@ impl Route {
                 | Route::Skills(_)
                 | Route::ProjectControls(_)
                 | Route::Schedules(_)
+                | Route::ReviewAgents(_)
         )
     }
 
@@ -186,6 +190,10 @@ pub struct Data {
     pub mcp_subscriptions: Vec<McpEventSubscription>,
     /// The project's scheduled tasks.
     pub schedules: Vec<ScheduledTask>,
+    /// What the review agents found in the change of the thread on show.
+    pub reviews: Vec<crate::generated::contract::Review>,
+    /// The project's review agents, in its settings.
+    pub review_agents: Vec<crate::generated::contract::ReviewAgent>,
     /// General memory files, on the Memory screen.
     pub general_memory: Vec<MemoryFile>,
     /// Every commit of the memory on show (general, or the project's), newest first.
@@ -415,6 +423,10 @@ pub struct State {
     pub context: crate::context::Panel,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
+    /// What is open on the card of the thread's change.
+    pub reviews: crate::reviews::Card,
+    /// Review agents in the project's settings.
+    pub review_agents: crate::reviews::Agents,
 }
 
 /// What a `farstep://connect?api=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -678,6 +690,8 @@ impl Default for State {
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
             issues: crate::issues::Panel::default(),
+            reviews: crate::reviews::Card::default(),
+            review_agents: crate::reviews::Agents::default(),
             task_form: None,
             repo_picker: None,
             project_repos: Vec::new(),
@@ -744,6 +758,8 @@ pub enum Update {
     Context(String, crate::context::News),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
+    /// What a job on reviews or review agents brought back.
+    Reviews(crate::reviews::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
     /// A card's facts read again, for the block with this id: the tool output and its time.
@@ -906,6 +922,8 @@ pub fn navigate(s: &mut State, route: Route) {
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
         s.issues = crate::issues::Panel::default();
+        s.reviews = crate::reviews::Card::default();
+        s.review_agents = crate::reviews::Agents::default();
         s.task_form = None;
         s.renaming = None;
         s.tools_open = false;
@@ -927,6 +945,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.loaded = false;
         show_kept(&mut s.data, load(&client().kept(), &route, false));
     }
+    s.data.reviews.clear();
     // The thread's summary from the list shows its header and rail before the load lands.
     s.data.thread = match &route {
         Route::Thread(_, id) => s.data.threads.iter().find(|thread| &thread.id == id).cloned(),
@@ -945,7 +964,7 @@ pub fn navigate(s: &mut State, route: Route) {
         }
         live
     };
-    follow_rows(route.project_id().map(str::to_owned), send.clone());
+    follow_rows(&route, send.clone());
     std::thread::spawn(move || {
         let client = client();
         let data = load(&client.clone().or_kept(), &route, false);
@@ -986,7 +1005,12 @@ fn show_kept(data: &mut Data, kept: Data) {
 }
 
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show.
-fn follow_rows(project_id: Option<String>, send: impl Fn(Update) -> bool + Send + 'static) {
+fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
+    let project_id = route.project_id().map(str::to_owned);
+    let shown = match route {
+        Route::Thread(project_id, thread_id) => Some((project_id.clone(), thread_id.clone())),
+        _ => None,
+    };
     std::thread::spawn(move || {
         let client = client();
         loop {
@@ -1002,6 +1026,11 @@ fn follow_rows(project_id: Option<String>, send: impl Fn(Update) -> bool + Send 
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
+            }
+            if let Some((project_id, thread_id)) = &shown
+                && let Some(now) = crate::reviews::list(&client, project_id, thread_id)
+            {
+                send(Update::Reviews(crate::reviews::News::Listed(now)));
             }
         }
     });
@@ -1089,7 +1118,7 @@ pub fn project_model(project: &Project, role: Role) -> Option<&ModelChoice> {
 
 /// The model the thread on show gets from its project.
 pub fn inherited_model(s: &State) -> Option<&ModelChoice> {
-    let worker = s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Worker);
+    let worker = s.data.thread.as_ref().is_some_and(|thread| thread.kind != ThreadKind::Orchestrator);
     project_model(s.data.project.as_ref()?, if worker { Role::Thread } else { Role::Orchestrator })
 }
 
@@ -1736,6 +1765,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     s.data.change_checks = checks;
                 }
             }
+            Update::Reviews(news) => crate::reviews::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
                 if let Some(picker) = crate::repos::picker(s) {
@@ -2152,6 +2182,13 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     if let Some(scope) = customization_scope(route) {
         data_out.customization =
             client.call::<ListCustomizations>(&GetProjectPayload { project_id: scope.to_owned() }).ok();
+    }
+
+    if let Route::Thread(project_id, thread_id) = route {
+        data_out.reviews = crate::reviews::list(client, project_id, thread_id).unwrap_or_default();
+    }
+    if let Route::ReviewAgents(project_id) = route {
+        data_out.review_agents = crate::reviews::agents(client, project_id);
     }
 
     if let Route::Schedules(project_id) = route {

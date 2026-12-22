@@ -1,12 +1,14 @@
 import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Checks";
 import { type ChangeDiff, type ChangeRequest, type ThreadSummary } from "@farstep/contract/Thread";
 import { hasOpenChange } from "@farstep/contract/Issue";
+import { mergeProblem, type Review as AgentReview } from "@farstep/contract/ReviewAgent";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
 import * as GitHubWork from "./GitHubWork.ts";
+import * as ReviewAgents from "./ReviewAgents.ts";
 
 /**
  * The change and CI tools of the `project` server. A change is a pull request on GitHub or a
@@ -44,6 +46,10 @@ export interface Deps {
     threadId: string,
     head: string,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** What the project's review agents found in a thread's change. */
+  readonly reviews: (
+    threadId: string,
+  ) => Effect.Effect<ReadonlyArray<AgentReview>, never, RuntimeContext>;
   readonly checks: (
     repository: string,
     sha: string,
@@ -110,7 +116,7 @@ export const TOOLS = [
   ),
   tool(
     "change_read",
-    "Read one change: title, state, description, checks, and on GitHub its reviews and comments.",
+    "Read one change: title, state, description, checks, what the review agents found, and on GitHub its reviews and comments.",
     { change },
     [],
     true,
@@ -138,7 +144,7 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    "Merge a change. The owner is always asked first, for exactly the commit that is at its tip now. Checks must have passed. Your own change merges when your turn ends. Call this only when the owner wants the merge.",
+    "Merge a change. The owner is always asked first, for exactly the commit that is at its tip now. Checks must have passed, and no review finding of high severity may be open. Your own change merges when your turn ends. Call this only when the owner wants the merge.",
     { change },
     [],
     false,
@@ -463,8 +469,14 @@ const TEXT_LIMIT = 3000;
 const said = (who: { readonly login: string } | null, text: string) =>
   `${who?.login ?? "someone"}: ${text.trim().slice(0, TEXT_LIMIT)}`;
 
+const reviewsOf = (deps: Deps, target: Target) =>
+  target.thread === undefined ? Effect.succeed([]) : deps.reviews(target.thread.id);
+
 const read = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
+    const found = ReviewAgents.describe(yield* reviewsOf(deps, target), Date.now());
+    const agents = found === "" ? [] : [found];
+
     if (target.host === "farstep") {
       const { change: item, thread } = target;
 
@@ -473,6 +485,7 @@ const read = (deps: Deps, target: Target) =>
           `${thread.title} (change request, ${item.state})\n${item.repository}: ${item.branch} into ${item.base}, ${item.commits} commits, ${item.files} files, +${item.insertions} -${item.deletions}`,
           thread.report?.summary ?? "No report yet.",
           describeCi(target, yield* ciOf(deps, target)),
+          ...agents,
         ].join("\n\n"),
       );
     }
@@ -508,6 +521,7 @@ const read = (deps: Deps, target: Target) =>
         `${pull.title} (pull request, ${state})\n${pull.html_url}\n${pull.head.ref} into ${pull.base.ref}, by ${pull.user?.login ?? "someone"}`,
         (pull.body ?? "").trim() || "(no description)",
         describeCi(target, ci),
+        ...agents,
         ...reviews.map(
           (review) =>
             `Review, ${review.state.toLowerCase()}. ${said(review.user, review.body ?? "")}`,
@@ -603,6 +617,10 @@ const merge = (deps: Deps, target: Target) =>
       return fail(
         `${describeCi(target, ci)}\n${ci.state === "pending" ? "Call ci_wait, end your turn, and merge when they pass." : "Fix them first. The owner can still merge in the app."}`,
       );
+
+    const findings = mergeProblem(yield* reviewsOf(deps, target), Date.now());
+
+    if (findings !== null) return fail(findings);
 
     if (ci.sha === "")
       return fail("The change's newest commit is not known. The owner can merge it in the app.");

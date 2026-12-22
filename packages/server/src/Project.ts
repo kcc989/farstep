@@ -48,6 +48,7 @@ import { MAX_RUNS, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
 import { describeCron, ScheduledTask } from "@farstep/contract/Schedule";
+import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
 import { Entry, ThreadSummary, type Attachment, type Notification } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -77,6 +78,8 @@ import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
+import * as Reviews from "./lib/Reviews.ts";
+import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Credential from "./Credential.ts";
@@ -88,6 +91,11 @@ import Thread, { type TurnContext } from "./Thread.ts";
 /** Runs one MCP event subscription's tick; set once the events host exists. */
 interface EventRunner {
   run: (subscriptionId: string) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** Moves the reviews of one thread's change on; set once the reviews exist. */
+interface ReviewRunner {
+  run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 /** When each recent message from one thread was sent. */
@@ -863,6 +871,89 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           return summary;
         });
 
+      /* ---------- review agents ---------- */
+
+      /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
+      const reviewContext = (agent: ReviewAgent, target: ReviewAgents.Target) =>
+        Effect.gen(function* () {
+          const project = yield* info;
+          const chosen = agent.model ?? modelOf(project, "worker");
+
+          const context: TurnContext = {
+            sections: [
+              { key: "role", text: ReviewAgents.role(agent) },
+              {
+                key: "project",
+                text: `# Project: ${project.name}${project.instructions === "" ? "" : `\nThe owner's instructions for this project, which the author has too:\n${project.instructions}`}`,
+              },
+            ],
+            model: ModelRoute.route(
+              chosen,
+              chosen === null ? [] : yield* workingCredentials,
+              "code",
+            ),
+            repositories: [target.repository],
+            setupScript: "",
+            mcp: [PROJECT_SERVER],
+            environmentId: null,
+            envVars: [],
+            cacheInputs: "",
+            controls: yield* controlLayers("worker"),
+            review: target,
+          };
+
+          return context;
+        });
+
+      // The callback is made before the reviews that it runs, so it reads them here.
+      const reviewRunner: ReviewRunner = { run: () => Effect.void };
+
+      const reviewTick = yield* Alchemy.makeCallback(
+        "reviews",
+        Effect.fn(function* (payload: { readonly threadId: string }) {
+          yield* reviewRunner.run(ThreadId.make(payload.threadId));
+        }),
+      );
+
+      const reviews = Reviews.make({
+        kv,
+        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        repositories: info.pipe(Effect.map((project) => project.repositories)),
+        newThreadId: () => ThreadId.make(newId("thr")),
+        open: (id, title) =>
+          info.pipe(
+            Effect.flatMap((project) =>
+              threads.getByName(id).init({ id, projectId: project.id, kind: "reviewer", title }),
+            ),
+          ),
+        send: (reviewer, agent, target, text, requestId) =>
+          reviewContext(agent, target).pipe(
+            Effect.flatMap((context) => threads.getByName(reviewer).send(text, requestId, context)),
+          ),
+        ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
+        waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
+        taskOf: (id) => threads.getByName(id).firstUserText(),
+        filesOf: (id) =>
+          threads
+            .getByName(id)
+            .diff()
+            .pipe(
+              Effect.map(({ diff }) =>
+                diff === null || diff.truncated
+                  ? null
+                  : diff.files.flatMap((file) =>
+                      file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+                    ),
+              ),
+              Effect.catchCause(() => Effect.succeed(null)),
+            ),
+        erase: (reviewer) => threads.getByName(reviewer).erase(),
+        later: (id) =>
+          reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
+      });
+
+      reviewRunner.run = reviews.advance;
+
       const scheduled = kv
         .list(ScheduledTask, "sched:")
         .pipe(Effect.map((rows) => rows.map(([, task]) => task)));
@@ -1241,6 +1332,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         /** A thread's summary changed (from its upcall). */
         threadChanged: (next: ThreadSummary) =>
           Effect.gen(function* () {
+            if (next.kind === "reviewer") return yield* reviews.reviewerChanged(next);
+
             const previous = yield* kv
               .get(ThreadSummary, `thread:${next.id}`)
               .pipe(Effect.map(Option.getOrNull));
@@ -1253,7 +1346,34 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
+            yield* reviews.authorChanged(previous, next);
           }),
+
+        reviews: (threadId: ThreadId | null) => reviews.list(threadId),
+
+        reviewer: (threadId: string) => reviews.reviewer(threadId),
+
+        startReview: (threadId: ThreadId, agentId: string | null) =>
+          reviews.startNow(threadId, agentId),
+
+        setFinding: (
+          threadId: ThreadId,
+          reviewId: string,
+          findingId: string,
+          status: Exclude<Finding["status"], "fixed">,
+        ) => reviews.setFinding(threadId, reviewId, findingId, status),
+
+        submitReview: (reviewer: string, result: ReviewAgents.Submission) =>
+          reviews.submit(reviewer, result),
+
+        reviewAgents: () => reviews.agents,
+
+        saveReviewAgent: (agent: ReviewAgent) => reviews.saveAgent(agent),
+
+        deleteReviewAgent: (agentId: string) => reviews.deleteAgent(agentId),
+
+        /** Remove the reviews of one thread, or all, with their reviewer threads. */
+        dropReviews: (threadId: ThreadId | null) => reviews.drop(threadId),
 
         /**
          * A Linear mention or delegation: a new worker thread, or in a conversation,
@@ -1286,6 +1406,20 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
+            const reviewed = yield* reviews.contextOf(threadId);
+
+            // A question to a reviewer: it stays read-only, on the commit that it reviewed.
+            if (reviewed !== null)
+              return yield* threads
+                .getByName(threadId)
+                .send(
+                  text,
+                  requestId,
+                  yield* reviewContext(reviewed.agent, reviewed.target),
+                  undefined,
+                  attachments,
+                );
+
             const kind = threadId === project.orchestratorId ? "orchestrator" : "worker";
 
             yield* threads
@@ -1854,7 +1988,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           Effect.gen(function* () {
             const known = yield* summaries;
 
-            if (!known.some((summary) => summary.id === run.threadId)) return;
+            if (
+              !known.some((summary) => summary.id === run.threadId) &&
+              (yield* reviews.reviewer(run.threadId)) === null
+            )
+              return;
 
             yield* kv.put(Run, Runs.runKey(run), run);
 

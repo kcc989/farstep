@@ -86,7 +86,7 @@ export const attachmentNote = (
 /** What a thread hands its adapter when it opens a session. */
 export interface SessionContext {
   readonly threadId: string;
-  readonly kind: "orchestrator" | "worker";
+  readonly kind: "orchestrator" | "worker" | "reviewer";
   readonly model: string;
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */

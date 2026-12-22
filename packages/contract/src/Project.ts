@@ -201,7 +201,7 @@ export type Project = typeof Project.Type;
 /** The model a project gives its orchestrator, or its other threads. */
 export const modelOf = (
   project: Pick<Project, "model" | "orchestratorModel">,
-  kind: "orchestrator" | "worker",
+  kind: "orchestrator" | "worker" | "reviewer",
 ): ModelChoice | null =>
   kind === "orchestrator" ? (project.orchestratorModel ?? project.model) : project.model;
 

@@ -12,6 +12,7 @@ use super::parts::{
     user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose};
+use super::reviews;
 use super::steps::{self, Call, Results};
 use super::tasks::over_composer;
 use crate::app::answer_approval;
@@ -21,7 +22,8 @@ use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
-    Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadState, ThreadSummary,
+    Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadKind, ThreadState,
+    ThreadSummary,
 };
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
@@ -357,6 +359,11 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         // Beside another chat the width goes to the title.
         .children((!right).then(|| row().pl(10.0).child(pill)))
         .child(el().grow(1.0));
+    let share = icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share);
+    // A reviewer's thread belongs to its change: it is not renamed, resolved, forked or deleted by hand.
+    if thread.kind == ThreadKind::Reviewer {
+        return head.child(share);
+    }
     let resolved = thread.state == ThreadState::Resolved;
     head = head.child(
         quiet_button(p, if resolved { "Reopen" } else { "Resolve" })
@@ -366,7 +373,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     head.child(el().w(10.0))
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(el().w(10.0))
-        .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share))
+        .child(share)
         .child(el().w(10.0))
         .child(icon_button(p, &icons::MORE).key(s.at("thread-menu")).on_press(thread_menu))
         .children(right.then(|| {
@@ -527,12 +534,14 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Agent(text) => {
                 let newest = last_reply == Some(index) && !working;
                 let again = newest.then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
+                let own = s.data.thread.as_ref().is_none_or(|thread| thread.kind != ThreadKind::Reviewer);
                 let branch = tool_button(p, &icons::FORK, "Fork from here").key(format!("fork-{id}")).on_press({
                     let id = id.to_owned();
                     move |s: &mut State| fork(s, Some(id.clone()))
                 });
                 let writing = live == Some(id);
-                let tools = [Some(copy_button(s, p, id, text)), again, Some(branch), Some(turn_time(p, at_of(id)))];
+                let tools =
+                    [Some(copy_button(s, p, id, text)), again, own.then_some(branch), Some(turn_time(p, at_of(id)))];
                 let tools = turn_tools(newest, tools.into_iter().flatten());
                 let tools = if kinds[index] == Turn::Text {
                     elevate(tools.h(32.0).mt(0.0).px(2.0).radius(tokens::RADIUS_CONTROL).fill(p.raised.c()), p.control)
@@ -1054,7 +1063,7 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
                 .child(label(check_note(check), sans(12.0, 18.0, 400.0), p.ink3.c()))
         })));
     }
-    card = card.child(auto_fix_row(p, thread.auto_fix == Some(true)));
+    card = card.child(auto_fix_row(p, thread.auto_fix == Some(true))).children(reviews::findings(s, p, thread));
     let button = |text: &str, primary: bool| {
         // `flex: 1` from a zero basis: equal widths unless a label needs more.
         let base = row().grow(1.0).flex_basis(0.0).px(14.0).h(36.0).center().radius(tokens::RADIUS_BUTTON);
@@ -1090,23 +1099,25 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .and_then(|choice| s.data.credentials.iter().find(|credential| credential.id == choice.credential_id))
         .map(|credential| provider_name(credential.provider).to_owned())
         .unwrap_or_else(|| "Project default".into());
+    // A reviewer has no branch of its own and sends no report.
+    let own = thread.kind == ThreadKind::Worker;
     let facts = col()
         .child(el().mb(6.0).child(label("Thread", sans(12.5, 18.75, 500.0), p.ink3.c())))
         .child(fact("Started by", project.to_owned()))
         .child(fact("Model", model))
         .child(fact("Credential", credential))
-        .child(fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into())))
+        .children(own.then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))))
         .child(fact(
             "Container",
             if thread.state == ThreadState::Working { "Running".into() } else { "Asleep, resumes on reply".into() },
         ))
-        .child(fact(
-            "Report",
-            match thread.report {
+        .children(own.then(|| {
+            let sent = match thread.report {
                 None => "Not sent yet".into(),
                 Some(_) => format!("Sent {} ago", ago(thread.updated_at.0, s.now)),
-            },
-        ));
+            };
+            fact("Report", sent)
+        }));
     let mut panel = col()
         .w(tokens::RAIL_WIDTH)
         .h_full()
@@ -1115,8 +1126,10 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .pr(20.0)
         .gap(22.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c());
-    if let Some(url) = &thread.pr_url {
-        panel = panel.child(pr_card(s, p, thread, url));
-    }
-    panel.child(facts)
+    panel = panel.children(match &thread.pr_url {
+        Some(url) => Some(pr_card(s, p, thread, url)),
+        None => reviews::change_card(s, p, thread),
+    });
+    // Findings can be longer than the window.
+    panel.key("rail").scroll(ScrollSpec { stick_bottom: false }).child(facts)
 }

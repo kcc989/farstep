@@ -2278,7 +2278,8 @@
                 "type": "string",
                 "enum": [
                   "orchestrator",
-                  "worker"
+                  "worker",
+                  "reviewer"
                 ]
               },
               "title": {
@@ -2334,6 +2335,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "prHead": {
+                "type": "string"
               },
               "change": {
                 "type": "object",
@@ -2424,6 +2428,9 @@
                       "behind",
                       "conflict"
                     ]
+                  },
+                  "patch": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -3823,7 +3830,8 @@
                       "type": "string",
                       "enum": [
                         "orchestrator",
-                        "worker"
+                        "worker",
+                        "reviewer"
                       ]
                     },
                     "title": {
@@ -3879,6 +3887,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "prHead": {
+                      "type": "string"
                     },
                     "change": {
                       "type": "object",
@@ -3969,6 +3980,9 @@
                             "behind",
                             "conflict"
                           ]
+                        },
+                        "patch": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -5353,7 +5367,8 @@
                           "type": "string",
                           "enum": [
                             "orchestrator",
-                            "worker"
+                            "worker",
+                            "reviewer"
                           ]
                         },
                         "title": {
@@ -5409,6 +5424,9 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "prHead": {
+                          "type": "string"
                         },
                         "change": {
                           "type": "object",
@@ -5499,6 +5517,9 @@
                                 "behind",
                                 "conflict"
                               ]
+                            },
+                            "patch": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -6880,7 +6901,8 @@
                         "type": "string",
                         "enum": [
                           "orchestrator",
-                          "worker"
+                          "worker",
+                          "reviewer"
                         ]
                       },
                       "title": {
@@ -6936,6 +6958,9 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "prHead": {
+                        "type": "string"
                       },
                       "change": {
                         "type": "object",
@@ -7026,6 +7051,9 @@
                               "behind",
                               "conflict"
                             ]
+                          },
+                          "patch": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -11643,6 +11671,9 @@
                         "behind",
                         "conflict"
                       ]
+                    },
+                    "patch": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -12292,6 +12323,985 @@
       }
     },
     {
+      "name": "ListReviews",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "threadId",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "agentName": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "reviewerId": {
+                "type": "string"
+              },
+              "repository": {
+                "type": "string"
+              },
+              "head": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "running",
+                  "done",
+                  "failed",
+                  "skipped"
+                ]
+              },
+              "summary": {
+                "type": "string"
+              },
+              "problem": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "high",
+                        "medium",
+                        "low"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "explanation": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "side": {
+                      "type": "string",
+                      "enum": [
+                        "old",
+                        "new"
+                      ]
+                    },
+                    "line": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "fixed",
+                        "dismissed"
+                      ]
+                    },
+                    "note": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "severity",
+                    "title",
+                    "explanation",
+                    "path",
+                    "side",
+                    "line",
+                    "code",
+                    "status",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "rounds": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "startedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "endedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "agentId",
+              "agentName",
+              "threadId",
+              "reviewerId",
+              "repository",
+              "head",
+              "state",
+              "summary",
+              "problem",
+              "findings",
+              "rounds",
+              "startedAt",
+              "endedAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "threadId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "threadId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "StartReview",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "agentId",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "agentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "agentId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SetFinding",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "reviewId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "findingId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "status",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "open",
+              "dismissed"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "agentId": {
+              "type": "string"
+            },
+            "agentName": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "reviewerId": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "head": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "running",
+                "done",
+                "failed",
+                "skipped"
+              ]
+            },
+            "summary": {
+              "type": "string"
+            },
+            "problem": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "findings": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "severity": {
+                    "type": "string",
+                    "enum": [
+                      "high",
+                      "medium",
+                      "low"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "explanation": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "side": {
+                    "type": "string",
+                    "enum": [
+                      "old",
+                      "new"
+                    ]
+                  },
+                  "line": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "open",
+                      "fixed",
+                      "dismissed"
+                    ]
+                  },
+                  "note": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "severity",
+                  "title",
+                  "explanation",
+                  "path",
+                  "side",
+                  "line",
+                  "code",
+                  "status",
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "rounds": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "startedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "endedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "agentId",
+            "agentName",
+            "threadId",
+            "reviewerId",
+            "repository",
+            "head",
+            "state",
+            "summary",
+            "problem",
+            "findings",
+            "rounds",
+            "startedAt",
+            "endedAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "reviewId": {
+            "type": "string"
+          },
+          "findingId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "dismissed"
+            ]
+          }
+        },
+        "required": [
+          "threadId",
+          "reviewId",
+          "findingId",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ListReviewAgents",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "fix": {
+                "type": "boolean"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "credentialId": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credentialId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "instructions",
+              "enabled",
+              "fix",
+              "paths",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SaveReviewAgent",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "agent",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "fix": {
+                "type": "boolean"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "credentialId": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credentialId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "instructions",
+              "enabled",
+              "fix",
+              "paths",
+              "model"
+            ],
+            "additionalProperties": false
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "fix": {
+                "type": "boolean"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "credentialId": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credentialId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "instructions",
+              "enabled",
+              "fix",
+              "paths",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "fix": {
+                "type": "boolean"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "credentialId": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credentialId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "instructions",
+              "enabled",
+              "fix",
+              "paths",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "projectId",
+          "agent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "DeleteReviewAgent",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "agentId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "instructions": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "fix": {
+                "type": "boolean"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "credentialId": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "credentialId",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "instructions",
+              "enabled",
+              "fix",
+              "paths",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "agentId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "agentId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "SetAutoFix",
       "paramStructure": "by-name",
       "params": [
@@ -12325,7 +13335,8 @@
               "type": "string",
               "enum": [
                 "orchestrator",
-                "worker"
+                "worker",
+                "reviewer"
               ]
             },
             "title": {
@@ -12381,6 +13392,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "prHead": {
+              "type": "string"
             },
             "change": {
               "type": "object",
@@ -12471,6 +13485,9 @@
                     "behind",
                     "conflict"
                   ]
+                },
+                "patch": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -15498,7 +16515,8 @@
                 "type": "string",
                 "enum": [
                   "orchestrator",
-                  "worker"
+                  "worker",
+                  "reviewer"
                 ]
               },
               "trigger": {
@@ -15876,7 +16894,8 @@
                 "type": "string",
                 "enum": [
                   "orchestrator",
-                  "worker"
+                  "worker",
+                  "reviewer"
                 ]
               },
               "title": {
@@ -15932,6 +16951,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "prHead": {
+                "type": "string"
               },
               "change": {
                 "type": "object",
@@ -16022,6 +17044,9 @@
                       "behind",
                       "conflict"
                     ]
+                  },
+                  "patch": {
+                    "type": "string"
                   }
                 },
                 "required": [

@@ -85,6 +85,7 @@ import * as AutoFix from "./lib/AutoFix.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
+import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -141,7 +142,7 @@ interface LandHooks {
 
 /** Request ids that Farstep makes: such a message is not the owner's own. */
 const MACHINE_REQUEST =
-  /^(?:relay|route|sched|agent|issue|github-issue|evt|linear|autofix|appr|mcp|wake|ci|ask)[:-]/;
+  /^(?:relay|route|sched|agent|issue|github-issue|evt|linear|autofix|review|appr|mcp|wake|ci|ask)[:-]/;
 
 /** The commit whose merge the owner approved, for the end of this turn. */
 const LAND_AFTER = "land-after";
@@ -189,6 +190,8 @@ export const TurnContext = Schema.Struct({
   ),
   /** Settings and project layers of agent controls; the chat's own layer goes on top. */
   controls: Schema.optionalKey(Schema.Array(Controls)),
+  /** Only for a reviewer: the commit that its workspace shows. */
+  review: Schema.optionalKey(ReviewAgents.Target),
 });
 
 export type TurnContext = typeof TurnContext.Type;
@@ -955,7 +958,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** Settings, then project, then this chat. */
       const controlsOf = (current: Meta): EffectiveControls =>
-        resolveControls(...(current.context?.controls ?? []), current.controls ?? null);
+        resolveControls(
+          ...(current.context?.controls ?? []),
+          current.controls ?? null,
+          // Last, so that no setting of the project or the chat gives a reviewer more.
+          current.summary.kind === "reviewer" ? ReviewAgents.REVIEW_CONTROLS : null,
+        );
 
       /** The project's MCP servers this chat may use. The memory server is always on. */
       const serversOf = (current: Meta) => {
@@ -1013,6 +1021,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               snapshotWrite,
               credentialId: choiceOf(current)?.credentialId ?? null,
               systemKey: yield* systemKey,
+              reviewer: current.summary.kind === "reviewer",
             }),
           );
         });
@@ -1072,7 +1081,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 box,
                 [
                   "mkdir -p /workspace/scratch /var/farstep",
-                  "echo /workspace/scratch > /var/farstep/cwd",
+                  // Above the checkout, so a CLI takes no settings from the reviewed code.
+                  `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
                   clones,
                   `touch ${READY_FILE}`,
                 ].join("\n"),
@@ -1149,6 +1159,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }).pipe(
           Effect.catchCause((cause) => Effect.logWarning("thread: base not taken in", cause)),
         );
+
+      /** Show a reviewer the commit of its turn. A workspace that started again shows it again. */
+      const showReviewed = (started: boolean) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const target = current.context?.review;
+          const turn = current.turn?.requestId ?? null;
+
+          if (target === undefined || (!started && turn === followed)) return;
+
+          const out = yield* Box.sh(
+            box,
+            ReviewAgents.checkout(
+              target,
+              repoDir(target.repository),
+              baseOf(target.repository.defaultBranch),
+            ),
+            yield* systemEnv,
+          );
+
+          if (out.exitCode !== 0)
+            return yield* new AdapterError({
+              message: `The change could not be checked out: ${`${out.stdout}${out.stderr}`.trim().slice(0, 400)}`,
+              retryable: true,
+            });
+
+          followed = turn;
+        });
 
       /** Once for each turn, before the agent's first look at the files. */
       const followForTurn = Effect.gen(function* () {
@@ -1247,6 +1285,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }
 
             yield* followForTurn;
+            yield* showReviewed(false);
 
             return false;
           }
@@ -1320,8 +1359,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           lastStart = { ...times, prepareMs: Date.now() - preparing };
-          prepared = { armed, config };
           yield* followForTurn;
+          yield* showReviewed(true);
+          prepared = { armed, config };
 
           yield* Effect.logInfo(
             `thread ${current.summary.id}: workspace ${kept ? "restored" : started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
@@ -1443,7 +1483,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const controls = controlsOf(current);
         const kind = current.summary.kind;
         // A CLI always runs in the container; Mode A gives one to worker threads only.
-        const workspace = kind === "worker" || !inThread(provider);
+        const workspace = kind !== "orchestrator" || !inThread(provider);
 
         const own: ReadonlyArray<Prompt.Section> = [
           ...(current.context?.sections ?? []).map((section) =>
@@ -1482,7 +1522,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             key: "cards",
             // Not for workers, and not when the chat's controls turn the server off.
             text:
-              kind !== "worker" && serversOf(current).includes(CARDS_SERVER)
+              kind === "orchestrator" && serversOf(current).includes(CARDS_SERVER)
                 ? Cards.CARD_GUIDE
                 : "",
           },
@@ -1854,6 +1894,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `git rev-list --count ${base}..HEAD`,
               `git rev-parse HEAD`,
               `if git merge-base --is-ancestor ${base} HEAD; then echo base:current; elif git merge-tree --write-tree HEAD ${base} >/dev/null 2>&1; then echo base:behind; else echo base:conflict; fi`,
+              `echo "patch:$(git diff ${base}...HEAD | git patch-id --stable | cut -d' ' -f1)"`,
               `git diff --shortstat ${base}...HEAD`,
               `echo ${DIFF_MARK}`,
               `git diff ${base}...HEAD | head -c ${CHANGE_DIFF_LIMIT + 1}`,
@@ -1885,8 +1926,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               against === "conflict" || against === "behind" ? against : ("current" as const),
           };
 
-          return /^[0-9a-f]{40,64}$/.test(sha) ? { ...change, head: sha } : change;
+          const patchId = /^patch:([0-9a-f]{40,64})$/m.exec(head)?.[1];
+          const known = patchId === undefined ? change : { ...change, patch: patchId };
+
+          return /^[0-9a-f]{40,64}$/.test(sha) ? { ...known, head: sha } : known;
         }).pipe(Effect.catch(() => Effect.succeed(null)));
+
+      /** The commit the thread pushed last, for a pull request on GitHub. Null when not known. */
+      const readPrHead = shIn("git rev-parse HEAD").pipe(
+        Effect.map((out) => /^[0-9a-f]{40,64}$/m.exec(out.output)?.[0] ?? null),
+        Effect.catch(() => Effect.succeed(null)),
+      );
 
       const openPr = (current: Meta, report: WorkerReport) =>
         Effect.gen(function* () {
@@ -2070,6 +2120,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           const change = yield* readChange(current);
+          const prHead = change === null && report.prUrl !== null ? yield* readPrHead : null;
 
           if (!(yield* stands(turn))) {
             // The pull request is open all the same: the thread keeps its link.
@@ -2078,11 +2129,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return;
           }
 
-          const summary = yield* setSummary(
+          const result: Partial<ThreadSummary> =
             change === null
               ? { report, prUrl: report.prUrl }
-              : { report, prUrl: report.prUrl, change },
-          );
+              : { report, prUrl: report.prUrl, change };
+
+          const summary = yield* setSummary(prHead === null ? result : { ...result, prHead });
 
           if (summary.autoFix === true && summary.prUrl !== null) yield* autoFixArm.run;
 
@@ -2260,6 +2312,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const done = (yield* meta).turn ?? turn;
 
           if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done);
+          // Its result went to the project with `review_submit`.
+          else if (current.summary.kind === "reviewer") yield* setState("Idle");
           else yield* finishOrchestratorTurn(session, done);
         });
 
@@ -3610,6 +3664,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }
 
             yield* append(draft);
+          }),
+
+        /** Queue work that Farstep asks of the agent, shown as a notice. Once for each id. */
+        ask: (requestId: string, text: string, notice: string) =>
+          enqueue(requestId, text, Entry.cases.Notice.make({ id: "", at: 0, text: notice })),
+
+        /** Tell the owner in the chat why it waits, when no turn runs. */
+        waitForOwner: (reason: string) =>
+          Effect.gen(function* () {
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
+
+            const current = yield* meta;
+
+            if (current.turn === null && current.queue.length === 0)
+              yield* setState("WaitingOnYou", reason);
           }),
 
         entries: (after: number) => entriesAfter(after),

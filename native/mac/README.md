@@ -177,6 +177,12 @@ The lists of projects, chats and threads, and usage, are kept in `cache.json` be
 (`src/cache.rs`): a screen shows the last answer at once, then the Api's new one. Sign out deletes
 the file.
 
+Review agents: the card of a thread's change shows what they found, with Ask for a fix and
+Dismiss, and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
+`parity/flows/reviews.json` (on `--scene finding-open`) and `parity/flows/review-agents.json`
+(on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
+`--scene reviewer` and `--scene review-agents` render it.
+
 The widths of the sidebar, the side panel and a thread beside the page can be dragged
 (`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
 
