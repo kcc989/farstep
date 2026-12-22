@@ -225,6 +225,16 @@ jobs:
               --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER" --wait --timeout 2h
             xcrun stapler staple "$dmg"
             spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+            # Opened from the image, the app puts itself in Applications, where it can update.
+            volume="$RUNNER_TEMP/image"
+            hdiutil attach -readonly -nobrowse -mountpoint "$volume" "$dmg"
+            rm -rf /Applications/Farstep.app
+            for try in first again; do
+              "$volume/Farstep.app/Contents/MacOS/$PREFIX" --try-install
+              codesign --verify --deep --strict /Applications/Farstep.app
+            done
+            test -z "$(ls -A /Applications | grep '^\.Farstep-' || true)"
+            hdiutil detach "$volume"
           fi
       - uses: actions/upload-artifact@v4
         with:

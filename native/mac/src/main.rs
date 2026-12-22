@@ -163,6 +163,9 @@ fn main() -> std::process::ExitCode {
         let url = args.get(index + 1).map(String::as_str).unwrap_or("http://localhost:8787");
         return probe(url, args.get(index + 2).cloned());
     }
+    if args.get(1).is_some_and(|flag| flag == "--try-install") {
+        return if update::try_install() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
+    }
     if let [_, flag, zip, build] = args.as_slice()
         && flag == "--try-update"
     {
@@ -192,7 +195,7 @@ fn main() -> std::process::ExitCode {
     }))
     .on_quit(|s: &mut State, _| {
         drafts::save(s);
-        update::install(s);
+        update::on_quit(s);
     });
     match update::first_place() {
         Some(place) => app.window_placement(place),

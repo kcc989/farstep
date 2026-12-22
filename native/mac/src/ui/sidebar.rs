@@ -254,14 +254,19 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
         icon(&icons::UPDOWN, 14.0, p.side_ink3.c())
     };
     let update = crate::update::ready(app).map(|build| {
+        let (text, help) = if crate::update::away(app) {
+            ("Install", format!("Put build {build} in Applications, so that Farstep can update"))
+        } else {
+            ("Update", format!("Restart to update to build {build}"))
+        };
         row()
             .h(28.0)
             .px(12.0)
             .center()
             .radius(999.0)
             .fill(p.ink.c())
-            .child(label("Update", sans(12.5, 16.0, 500.0), p.on_ink.c()))
-            .help(format!("Restart to update to build {build}"))
+            .child(label(text, sans(12.5, 16.0, 500.0), p.on_ink.c()))
+            .help(help)
             .key("update")
             .on_press(crate::update::restart_now)
     });
