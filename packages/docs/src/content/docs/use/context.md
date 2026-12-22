@@ -17,7 +17,7 @@ Keep pull requests small. One change each.
 
 If a message in a thread says something different, the message wins.
 
-For rules that apply to all your work, use **Settings > Preferences**. You can also choose a response style there: Normal, Concise, Explanatory, Formal or Learning.
+For rules that apply to all your work, use **Settings > Preferences**. You can also choose a response style there: Normal, Concise, Explanatory or Formal.
 
 ## Repositories
 

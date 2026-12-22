@@ -1,13 +1,7 @@
 import * as Schema from "effect/Schema";
 
 /** Response styles, as in the Claude apps' styles and Claude Code's output styles. */
-export const ResponseStyle = Schema.Literals([
-  "normal",
-  "concise",
-  "explanatory",
-  "formal",
-  "learning",
-]);
+export const ResponseStyle = Schema.Literals(["normal", "concise", "explanatory", "formal"]);
 
 export type ResponseStyle = typeof ResponseStyle.Type;
 
@@ -22,6 +16,21 @@ export type Preferences = typeof Preferences.Type;
 
 export const DEFAULT_PREFERENCES: Preferences = { instructions: "", style: "normal" };
 
+/** Preferences as storage holds them: the style may be one that Farstep no longer has. */
+export const StoredPreferences = Schema.Struct({
+  instructions: Schema.String,
+  style: Schema.String,
+});
+
+/** The saved preferences, with a removed style read as "normal" and the instructions kept. */
+export const fromStored = ({
+  instructions,
+  style,
+}: typeof StoredPreferences.Type): Preferences => ({
+  instructions,
+  style: Schema.is(ResponseStyle)(style) ? style : DEFAULT_PREFERENCES.style,
+});
+
 export const PREFERENCES_LIMIT = 4000;
 
 export const STYLE_LABEL = {
@@ -29,7 +38,6 @@ export const STYLE_LABEL = {
   concise: "Concise",
   explanatory: "Explanatory",
   formal: "Formal",
-  learning: "Learning",
 } as const satisfies Record<ResponseStyle, string>;
 
 export const STYLE_HINT = {
@@ -37,7 +45,6 @@ export const STYLE_HINT = {
   concise: "Shorter answers, fewer words.",
   explanatory: "Explains the why behind choices, with short insights.",
   formal: "Clear, polished and professional.",
-  learning: "Teaches as it works and leaves small parts for you to write.",
 } as const satisfies Record<ResponseStyle, string>;
 
 const STYLE_PROMPT = {
@@ -47,8 +54,6 @@ const STYLE_PROMPT = {
   explanatory:
     "When you make a choice in code or in an answer, explain the reason in one or two short sentences, so the owner learns the codebase and the trade-offs as you work.",
   formal: "Write in a clear, polished and professional register. Avoid slang and casual phrasing.",
-  learning:
-    "Help the owner learn by doing: explain your approach, and where a small, well-bounded piece of code would teach something, leave it for the owner with a clear TODO and say what it must do.",
 } as const satisfies Record<ResponseStyle, string>;
 
 /** The preferences section of a prompt, or "" when there is nothing to say. */

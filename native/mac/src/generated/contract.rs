@@ -1757,8 +1757,6 @@ pub enum ResponseStyle {
     Explanatory,
     #[serde(rename = "formal")]
     Formal,
-    #[serde(rename = "learning")]
-    Learning,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

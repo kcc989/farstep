@@ -21,7 +21,9 @@ const Message = UiSchema.TaggedEnum({
   Paused: { edit: Schema.Number },
   LeftInstructions: {},
   ClickedStarter: { text: Schema.String },
+  /** Shows the style's sample; nothing is saved. */
   PickedStyle: { style: ResponseStyle },
+  UsedStyle: { style: ResponseStyle },
   Saved: { edit: Schema.Number, error: Schema.NullOr(Schema.String) },
 });
 
@@ -48,8 +50,6 @@ const SAMPLE: Record<ResponseStyle, string> = {
     "The build ran out of memory while it bundled the docs site. Bundlers keep every page in memory at once, and the docs doubled last week. I raised the limit to 8 GB, because splitting the build would take longer than it saves. The deploy passed.",
   formal:
     "The deployment failed because the build exceeded its memory limit while bundling the documentation site. I have increased the limit to 8 GB and repeated the deployment, which completed successfully.",
-  learning:
-    "The build ran out of memory while it bundled the docs site. To find this yourself, look for “heap out of memory” near the end of the log. I raised the limit to 8 GB and the deploy passed. One part is left for you: set the same limit in the test job.",
 };
 
 const savedOf = (result: AsyncResult.AsyncResult<Preferences, unknown>) =>
@@ -74,6 +74,8 @@ export const PreferencesPage = Html.component({
     /** Edits not saved yet; null shows the saved values. */
     instructions: Schema.NullOr(Schema.String),
     style: Schema.NullOr(ResponseStyle),
+    /** The style whose sample is on show; it saves only when the person uses it. */
+    preview: Schema.NullOr(ResponseStyle),
     /** Counts the edits, so that an old save does not drop a newer edit. */
     edit: Schema.Number,
     notice: Schema.NullOr(Schema.String),
@@ -83,7 +85,14 @@ export const PreferencesPage = Html.component({
   queries: { saved: { query: GetPreferences, args: () => ({}) } },
 })
   .make({
-    init: () => ({ instructions: null, style: null, edit: 0, notice: null, failed: false }),
+    init: () => ({
+      instructions: null,
+      style: null,
+      preview: null,
+      edit: 0,
+      notice: null,
+      failed: false,
+    }),
     update: {
       ChangedInstructions: ($, { value }) => {
         const edit = $.model.edit + 1;
@@ -126,11 +135,12 @@ export const PreferencesPage = Html.component({
           save({ instructions, style: $.model.style ?? saved.style }, edit),
         );
       },
-      PickedStyle: ($, { style }) => {
+      PickedStyle: ($, { style }) => $.evolve({ preview: style }),
+      UsedStyle: ($, { style }) => {
         const edit = $.model.edit + 1;
         const saved = savedOf($.queries.saved);
 
-        return $.evolve({ style, edit, notice: null, failed: false }).run(
+        return $.evolve({ style, preview: null, edit, notice: null, failed: false }).run(
           save({ instructions: $.model.instructions ?? saved.instructions, style }, edit),
         );
       },
@@ -147,6 +157,7 @@ export const PreferencesPage = Html.component({
       const loaded = AsyncResult.isSuccess(h.queries.saved);
       const instructions = model.instructions ?? saved.instructions;
       const style = model.style ?? saved.style;
+      const shown = model.preview ?? style;
       const starters = STARTERS.filter((text) => !instructions.includes(text));
 
       return h.div.class("st-page").children(
@@ -182,24 +193,35 @@ export const PreferencesPage = Html.component({
             h,
             "How agents answer",
             ResponseStyle.literals.map((value) => [value, STYLE_LABEL[value]] as const),
-            style,
+            shown,
             (value) => Message.PickedStyle({ style: value }),
           ),
           h.div
             .class("st-sample")
-            .attr("aria-label", `A sample answer: ${STYLE_LABEL[style]}`)
+            .attr("aria-label", `A sample answer: ${STYLE_LABEL[shown]}`)
             .attr("role", "group")
             .children(
               h.p.class("st-sample-ask").children(QUESTION),
-              h.p.key(style).class("st-sample-answer").children(SAMPLE[style]),
+              h.p.key(shown).class("st-sample-answer").children(SAMPLE[shown]),
+              shown === style
+                ? h.p.key("used").class("st-sample-used").children("Agents use this style.")
+                : h.button
+                    .key("use")
+                    .class("button st-sample-use")
+                    .attr("type", "button")
+                    .disabled(!loaded)
+                    .on("click", Message.UsedStyle({ style: shown }))
+                    .children(`Use ${STYLE_LABEL[shown]}`),
             ),
         ),
         h.p
           .class("st-saved", model.failed && "bad")
           .attr("role", "status")
           .children(
-            model.failed ? null : icon(h, "check", 13, 2),
-            model.notice ?? "Changes save by themselves.",
+            model.failed || shown !== style ? null : icon(h, "check", 13, 2),
+            model.failed || shown === style
+              ? (model.notice ?? "Changes save by themselves.")
+              : `This is a preview. Agents still use ${STYLE_LABEL[style]}.`,
           ),
       );
     },

@@ -51,11 +51,16 @@ export type ModelChoice = typeof ModelChoice.Type;
 
 /** Each provider's part of the model list when the owner has changed nothing. */
 export const DEFAULT_MODELS: Record<Provider, ReadonlyArray<string>> = {
-  "claude-subscription": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+  "claude-subscription": [
+    "claude-opus-5-6",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+  ],
   "codex-subscription": ["gpt-5-codex"],
   "antigravity-subscription": ["gemini-3-pro"],
   "openrouter-key": ["anthropic/claude-sonnet-5.5", "openai/gpt-5", "google/gemini-3-pro"],
-  "anthropic-key": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+  "anthropic-key": ["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
 };
 
 export const ModelEntry = Schema.Struct({ provider: Provider, model: Schema.String });
