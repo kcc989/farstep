@@ -38,6 +38,13 @@ const SORT_LABEL: Record<FileSort, string> = {
   size: "Size",
 };
 
+/** The head of the right column, with an arrow when it orders the list. */
+const TIME_COLUMN: Record<FileSort, string> = {
+  edited: "Edited ↓",
+  name: "Edited",
+  size: "Edited, by size",
+};
+
 const Editor = Schema.Literals(["none", "instructions", "repo", "note"]);
 
 const Message = UiSchema.TaggedEnum({
@@ -493,11 +500,7 @@ const pinnedZone = (h: H, pinned: ReadonlyArray<ProjectFile>, over: boolean) =>
   h.section.class("ctx-section").children(
     h.h3.class("ctx-label").children("Pinned"),
     h.div
-      .class(
-        "ctx-dropzone",
-        over && "ctx-over",
-        pinned.length > 0 && "ctx-dropzone-filled",
-      )
+      .class("ctx-dropzone", over && "ctx-over", pinned.length > 0 && "ctx-dropzone-filled")
       .dropTarget({ accepts: ["Files", PATH_TYPE], dropEffect: "link" })
       .on("dragenter", Message.EnteredZone({ zone: "pin" }))
       .on("dragleave", Message.LeftZone())
@@ -829,32 +832,27 @@ const ContextPanelNoDeps = Html.component({
     const taken = files.some((file) => file.path === notePath(model.noteName.trim()));
 
     return h.div.class("ctx").children(
-      h.div
-        .class("ctx-files-head")
-        .children(
-          crumbsOf(h, model.folder),
-          uploading ? h.span.class("ctx-uploading").children(spinner(h, 13), "Uploading") : null,
-          addMenu(h, model.menu === "add"),
-          h.button
-            .class("icon-button ctx-small", model.query !== null && "ctx-on")
-            .attr("type", "button")
-            .attr("aria-label", "Search files")
-            .attr("title", "Search files")
-            .attr("aria-pressed", model.query === null ? "false" : "true")
-            .on("click", Message.ToggledSearch())
-            .children(icon(h, "search", 16)),
-          sortMenu(h, model.menu === "sort", model.sort),
-        ),
+      h.div.class("ctx-files-head").children(
+        crumbsOf(h, model.folder),
+        uploading ? h.span.class("ctx-uploading").children(spinner(h, 13), "Uploading") : null,
+        addMenu(h, model.menu === "add"),
+        h.button
+          .class("icon-button ctx-small", model.query !== null && "ctx-on")
+          .attr("type", "button")
+          .attr("aria-label", "Search files")
+          .attr("title", "Search files")
+          .attr("aria-pressed", model.query === null ? "false" : "true")
+          .on("click", Message.ToggledSearch())
+          .children(icon(h, "search", 16)),
+        sortMenu(h, model.menu === "sort", model.sort),
+      ),
       model.query === null
         ? null
         : h.input
             .class("ctx-search")
             .attr("type", "search")
             .attr("aria-label", "Search files")
-            .attr(
-              "placeholder",
-              model.folder === "" ? "Search files" : `Search in ${model.folder}`,
-            )
+            .attr("placeholder", model.folder === "" ? "Search files" : `Search in ${model.folder}`)
             .attr("autofocus", "autofocus")
             .value(model.query)
             .on("input", ({ value }) => Message.ChangedQuery({ value }))
@@ -898,9 +896,7 @@ const ContextPanelNoDeps = Html.component({
             .attr("aria-hidden", "true")
             .children(
               h.span.children(model.sort === "name" ? "Name ↓" : "Name"),
-              h.span.children(
-                model.sort === "edited" ? "Edited ↓" : model.sort === "size" ? "Size ↓" : "Edited",
-              ),
+              h.span.children(TIME_COLUMN[model.sort]),
             ),
           storage === null
             ? h.p.class("ctx-empty").children("Loading files")

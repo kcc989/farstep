@@ -143,7 +143,13 @@ export const claudeArgs = (
     mode,
     ...(mode === "bypassPermissions"
       ? []
-      : ["--permission-prompt-tool", "mcp__farstep__permit", "--allowedTools", "mcp__memory__*", ...READ_TOOLS]),
+      : [
+          "--permission-prompt-tool",
+          "mcp__farstep__permit",
+          "--allowedTools",
+          "mcp__memory__*",
+          ...READ_TOOLS,
+        ]),
     ...(denied.size === 0 ? [] : ["--disallowedTools", ...denied]),
   ];
 };

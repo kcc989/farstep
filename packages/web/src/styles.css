@@ -4554,12 +4554,14 @@ button.ctx-card:hover {
   position: relative;
 }
 
+/* On the line above the file, beside its type and size. */
 .file-edit-button {
   position: absolute;
-  z-index: 1;
-  top: 0;
+  top: -40px;
   right: 0;
-  background: var(--sheet);
+  height: 28px;
+  padding: 0 8px;
+  font-size: 13px;
 }
 
 .file-prose {

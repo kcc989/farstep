@@ -157,16 +157,14 @@ const content = Html.component({
                     h.code.children(codeSpans(h, value, languageOfPath(h.props.file.path))),
                   );
 
-        return h.div
-          .class("file-body")
-          .children(
-            h.button
-              .class("button button-quiet file-edit-button")
-              .attr("type", "button")
-              .on("click", Message.ClickedEdit({ text: value }))
-              .children("Edit"),
-            body,
-          );
+        return h.div.class("file-body").children(
+          h.button
+            .class("button button-quiet file-edit-button")
+            .attr("type", "button")
+            .on("click", Message.ClickedEdit({ text: value }))
+            .children("Edit"),
+          body,
+        );
       },
     });
   },
