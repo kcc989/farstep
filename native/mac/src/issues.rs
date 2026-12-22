@@ -1,13 +1,12 @@
-//! The Issues tab of the project chat (`Issues.ts`): the changes that wait for the owner, and
-//! the project's issues. What the panel holds, and the calls that change it.
+//! The Issues tab of the project chat (`Issues.ts`): the project's issues. What the panel holds, and the calls that change it.
 
 use rune::{TextEdit, Tx};
 
 use crate::app::{Route, State, Update, run_jobs};
 use crate::generated::contract::{
-    ChangeRequestState, DeleteIssue, DeleteIssuePayload, GetProjectPayload, Issue, IssueState, ListIssues, SaveIssue,
-    SaveIssuePayload, SetIssueState, SetIssueStatePayload, StartIssue, StartIssuePayload, ThreadKind, ThreadState,
-    ThreadSummary,
+    ChangeRequestState, CheckSummary, CommitRef, DeleteIssue, DeleteIssuePayload, GetProjectPayload, Issue, IssueState,
+    ListChecks, ListChecksPayload, ListIssues, SaveIssue, SaveIssuePayload, SetIssueState, SetIssueStatePayload,
+    StartIssue, StartIssuePayload, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -63,21 +62,29 @@ pub fn status(issue: &Issue, thread: Option<&ThreadSummary>) -> Status {
     }
 }
 
-/// The threads with a change that waits for the owner, newest first (`openChanges`).
-pub fn open_changes(threads: &[ThreadSummary]) -> Vec<&ThreadSummary> {
-    let mut rows: Vec<&ThreadSummary> = threads
+/// Whether a thread has a change that is not merged yet (`hasOpenChange`).
+pub fn has_open_change(thread: &ThreadSummary) -> bool {
+    thread.state != ThreadState::Resolved
+        && match &thread.change {
+            Some(change) => change.state == ChangeRequestState::Open,
+            None => thread.pr_url.is_some(),
+        }
+}
+
+/// The checks of the project's open change requests, for the Threads panel (`changeCommits`).
+pub fn change_checks(client: &Client, project_id: &str, threads: &[ThreadSummary]) -> Vec<CheckSummary> {
+    let commits: Vec<CommitRef> = threads
         .iter()
-        .filter(|thread| {
-            thread.kind == ThreadKind::Worker
-                && thread.state != ThreadState::Resolved
-                && match &thread.change {
-                    Some(change) => change.state == ChangeRequestState::Open,
-                    None => thread.pr_url.is_some(),
-                }
+        .filter(|thread| thread.kind == ThreadKind::Worker && has_open_change(thread))
+        .filter_map(|thread| {
+            let change = thread.change.as_ref()?;
+            Some(CommitRef { repository: change.repository.clone(), sha: change.head.clone()? })
         })
         .collect();
-    rows.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
-    rows
+    if commits.is_empty() {
+        return Vec::new();
+    }
+    client.call::<ListChecks>(&ListChecksPayload { project_id: project_id.to_owned(), commits }).unwrap_or_default()
 }
 
 /// Why an issue cannot be saved (`issueProblem`).

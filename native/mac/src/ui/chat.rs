@@ -6,8 +6,8 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 use super::composer::composer;
 use super::look::project_icon;
 use super::parts::{
-    activity_line, copy_button, elevate, icon, icon_button, label, link, state_glyph, tool_button, underlined,
-    user_message, waiting_messages, working_dots,
+    activity_line, copy_button, elevate, icon, icon_button, label, state_glyph, tool_button, underlined, user_message,
+    waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::tasks::over_composer;
@@ -15,10 +15,12 @@ use super::thread::dock;
 use crate::app::{Filter, Route, State, ago, entry_at};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    Attachment, Entry, EntryMessageDirection, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
+    Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, ThreadKind, ThreadState, ThreadSummary,
+    WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::issues::has_open_change;
 use crate::layer::is_chat;
 use crate::reveal::{shown, steady_id, writing};
 use crate::theme::sans;
@@ -123,13 +125,12 @@ fn project_name(s: &State) -> &str {
     s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project")
 }
 
-/// `.thread-head`: title, subtitle and the panel's tabs, over a hairline. With a thread in the
-/// panel's place, only the title, Share and Project settings.
+/// `.thread-head`: title, the "more" menu and the panel's tabs, over a hairline. With a thread in
+/// the panel's place, no tabs.
 fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
     let issues = s.issues.open;
     let context = s.context.open && !issues;
     let waiting = s.data.threads.iter().filter(|thread| is_waiting(thread)).count();
-    let settings = Route::ProjectSettings(s.route.project_id().unwrap_or_default().to_owned());
     let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
         let mut t = row()
             .h(32.0)
@@ -151,7 +152,6 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
         }
         t
     };
-    let sub = label("Project chat · starts threads and reads their reports", sans(12.5, 18.75, 400.0), p.ink3.c());
     let tabs = (!split).then(|| {
         row()
             .ml(6.0)
@@ -175,11 +175,24 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
             s.data.project.as_ref().filter(|project| !is_chat(project)).map(|project| project_icon(p, project, 17.0)),
         )
         .child(label(project_name(s), sans(14.0, 21.0, 600.0), p.ink.c()))
-        .children((!split).then(|| sub.shrink().min_w(0.0).truncate()))
         .child(el().grow(1.0))
-        .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(crate::app::open_share))
-        .child(link(icon_button(p, &icons::GEAR).help("Project settings"), settings).key("project-settings"))
+        .child(icon_button(p, &icons::MORE).key("project-menu").on_press(project_menu))
         .children(tabs)
+}
+
+/// What is not needed often enough for its own button (`projectMenu`).
+fn project_menu(_: &mut State, tx: &mut Tx) {
+    let menu = PopupMenu::new()
+        .item(PopupItem::new("settings", "Project settings"))
+        .item(PopupItem::new("share", "Share or export"));
+    tx.popup_menu(menu, "project-menu", |s: &mut State, picked, _| match picked {
+        Some("settings") => {
+            let id = s.route.project_id().unwrap_or_default().to_owned();
+            crate::beside::go(s, Route::ProjectSettings(id));
+        }
+        Some("share") => crate::app::open_share(s),
+        _ => {}
+    });
 }
 
 fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
@@ -372,8 +385,8 @@ fn is_waiting(thread: &ThreadSummary) -> bool {
     thread.kind == ThreadKind::Worker && thread.state == ThreadState::WaitingOnYou
 }
 
-/// The threads the panel lists (`listed`): what needs the owner, then starred threads, then the
-/// newest. A search looks through all of them.
+/// The threads the panel lists (`listed`): what needs the owner, then changes that are ready to
+/// merge, then starred threads, then the newest. A search looks through all of them.
 fn listed(s: &State) -> Vec<&ThreadSummary> {
     let words = s.thread_query.text.trim().to_lowercase();
     let fits = |thread: &ThreadSummary| match s.thread_filter {
@@ -384,8 +397,9 @@ fn listed(s: &State) -> Vec<&ThreadSummary> {
     };
     let rank = |thread: &ThreadSummary| match thread.state {
         ThreadState::WaitingOnYou => 0,
-        _ if thread.starred == Some(true) => 1,
-        _ => 2,
+        ThreadState::ReadyForReview if has_open_change(thread) => 1,
+        _ if thread.starred == Some(true) => 2,
+        _ => 3,
     };
     let mut threads: Vec<_> =
         s.data.threads.iter().filter(|thread| thread.kind == ThreadKind::Worker && fits(thread)).collect();
@@ -476,7 +490,37 @@ fn threads_panel(s: &State, p: &Palette, room: bool) -> El {
         .child(body)
 }
 
-/// `.rail-thread`: a thread's state, title and age.
+/// `.rail-thread-change`: the open pull request or change request of a thread (`railChange`).
+/// Checks that failed or still run say more than the thread's own state.
+fn change_line(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
+    let small = sans(12.0, 18.0, 400.0);
+    let checks = thread.change.as_ref().and_then(|change| {
+        let of = |item: &&CheckSummary| item.repository == change.repository && Some(&item.sha) == change.head.as_ref();
+        s.data.change_checks.iter().find(of).map(|item| item.state)
+    });
+    let status = match (checks, thread.state) {
+        (Some(CheckSummaryState::Failure), _) => Some(("Checks failed", p.danger.c())),
+        (Some(CheckSummaryState::Pending), _) => Some(("Checks running", p.ink3.c())),
+        (_, ThreadState::ReadyForReview) => Some(("Ready to merge", p.signal.c())),
+        (_, ThreadState::Landing) => Some(("Merging", p.ink3.c())),
+        _ => None,
+    };
+    let what = match &thread.change {
+        None => {
+            let number = thread.pr_url.as_deref().and_then(|url| url.rsplit('/').next()).unwrap_or("");
+            row().child(label(format!("Pull request #{number}"), small, p.ink3.c()))
+        }
+        Some(change) => row()
+            .child(label("Change request ", small, p.ink3.c()))
+            .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
+            .child(label(format!(" −{}", change.deletions.0), small, p.danger.c())),
+    };
+    what.children(
+        status.map(|(word, color)| row().child(label(" · ", small, p.ink3.c())).child(label(word, small, color))),
+    )
+}
+
+/// `.rail-thread`: a thread's state, title, open change and age.
 fn panel_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
     let small = sans(12.0, 18.0, 400.0);
     let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
@@ -493,14 +537,23 @@ fn panel_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
     row()
         .key(format!("panel-{}", thread.id))
         .w_full()
-        .h(36.0)
+        .min_h(36.0)
+        .py(6.0)
         .px(10.0)
         .gap(9.0)
         .items_center()
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
         .child(el().w(15.0).center().child(state_glyph(thread.state, sign_in, p, p.ink2.c())))
-        .child(title.grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
+        .child(
+            col()
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(title.truncate())
+                .children(has_open_change(thread).then(|| change_line(s, p, thread))),
+        )
         .children((thread.starred == Some(true)).then(|| icon(&icons::STAR, 13.0, p.ink3.c())))
         .child(meta)
         .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))

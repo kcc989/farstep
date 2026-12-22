@@ -683,14 +683,6 @@ button.side-row {
   white-space: nowrap;
 }
 
-.thread-sub {
-  overflow: hidden;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .pill {
   display: inline-flex;
   height: 24px;
@@ -2164,10 +2156,10 @@ button.model-picker {
 
 .rail-thread {
   display: flex;
-  height: 36px;
+  min-height: 36px;
   flex: none;
   align-items: center;
-  padding: 0 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-control);
   color: inherit;
   font-size: 13.5px;
@@ -2186,10 +2178,28 @@ button.model-picker {
   place-items: center;
 }
 
-.rail-thread-title {
-  overflow: hidden;
+.rail-thread-text {
+  display: flex;
   min-width: 0;
   flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.rail-thread-change {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-thread-change .signal {
+  color: var(--signal);
+}
+
+.rail-thread-title {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -4196,7 +4206,7 @@ input.search-input:focus {
   gap: 16px;
 }
 
-/* The Issues panel: open changes, then the project's issues. */
+/* The Issues panel. */
 .issues {
   display: flex;
   flex-direction: column;
@@ -4266,14 +4276,6 @@ input.search-input:focus {
 
 .issue-row-title {
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.issue-row-sub {
-  overflow: hidden;
-  color: var(--ink-3);
-  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5624,8 +5626,7 @@ input.search-input:focus {
   }
 
   .crumb,
-  .crumb-sep,
-  .thread-sub {
+  .crumb-sep {
     display: none;
   }
 
@@ -9217,7 +9218,6 @@ a.game:hover .game-logo-image img {
 /* The open thread stands where the panel was; its state shows in the thread itself. */
 .sheet-split .rail,
 .sheet-split .rail-tabs,
-.sheet-split .thread-sub,
 .beside .thread-title-block .pill,
 .beside .thread-back,
 .beside .crumb,

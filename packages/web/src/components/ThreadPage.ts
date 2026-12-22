@@ -1,4 +1,6 @@
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import type { CheckSummary } from "@farstep/contract/Checks";
+import { hasOpenChange } from "@farstep/contract/Issue";
 import { LiveCard } from "./LiveCard.ts";
 import {
   type Credential,
@@ -115,6 +117,7 @@ import {
   SuggestNext,
   ListCredentials,
   GetMe,
+  ListChecks,
   ListPullRequestChecks,
   ListThreads,
   ResolveThread,
@@ -1080,11 +1083,7 @@ const header = (
                   .children(icon(h, "star", 14))
               : null,
           ),
-      worker
-        ? statePill(h, summary.state)
-        : h.span
-            .class("thread-sub")
-            .children("Project chat · starts threads and reads their reports"),
+      worker ? statePill(h, summary.state) : null,
       h.span
         .class("thread-mobile-sub")
         .children(worker ? stateLabel[summary.state] : "Project chat"),
@@ -1096,15 +1095,8 @@ const header = (
           .on("click", ThreadPageMessage.ClickedResolve({ resolved: summary.state !== "Resolved" }))
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
-    threadTools(h, worker),
-    worker
-      ? threadMenu(h, summary, edit)
-      : h.a
-          .class("icon-button")
-          .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
-          .attr("aria-label", "Project settings")
-          .attr("title", "Project settings")
-          .children(icon(h, "gear", 17)),
+    worker ? threadTools(h, true) : null,
+    worker ? threadMenu(h, summary, edit) : projectMenu(h, projectId, edit.menuOpen),
     beside
       ? h.a
           .class("icon-button")
@@ -1181,7 +1173,39 @@ const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
 
 const THREAD_MENU = "thread";
 
-/** Fork (workers and chats) and Share (every thread) in the thread's header. */
+/** The "more" menu of a project chat: what is not needed often enough for its own button. */
+const projectMenu = (h: H, projectId: string, open: boolean) =>
+  h.div.class("thread-menu-anchor").children(
+    h.button
+      .class("icon-button")
+      .attr("type", "button")
+      .attr("aria-label", "More project actions")
+      .attr("aria-haspopup", "menu")
+      .attr("aria-expanded", open ? "true" : "false")
+      .on("click", ThreadPageMessage.ToggledMenu({ id: THREAD_MENU }))
+      .children(icon(h, "more", 17)),
+    open
+      ? h.div
+          .class("msg-menu thread-menu")
+          .attr("role", "menu")
+          .children(
+            h.a
+              .class("msg-menu-item")
+              .attr("role", "menuitem")
+              .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
+              .on("click", ThreadPageMessage.ClosedMenu())
+              .children(icon(h, "gear", 15), "Project settings"),
+            h.button
+              .class("msg-menu-item")
+              .attr("type", "button")
+              .attr("role", "menuitem")
+              .on("click", ThreadPageMessage.ClickedShare())
+              .children(icon(h, "share", 15), "Share or export"),
+          )
+      : null,
+  );
+
+/** Fork and Share in the header of a thread or a chat. */
 const threadTools = (h: H, forkable: boolean) => [
   // Threads with a workspace (the forkable ones) have a browser.
   forkable
@@ -1973,11 +1997,13 @@ const inFilter = (thread: ThreadSummary, filter: ThreadFilter) => {
   return (thread.state === "Resolved") === (filter === "resolved");
 };
 
-/** What needs the owner goes first, then starred threads. */
+/** What needs the owner goes first, then changes that are ready to merge, then starred threads. */
 const threadRank = (thread: ThreadSummary) => {
   if (thread.state === "WaitingOnYou") return 0;
 
-  return thread.starred === true ? 1 : 2;
+  if (thread.state === "ReadyForReview" && hasOpenChange(thread)) return 1;
+
+  return thread.starred === true ? 2 : 3;
 };
 
 /** The threads the panel lists; a search looks through all of them. */
@@ -2004,8 +2030,60 @@ const opensBeside = (threadId: string) => (press: Html.PointerPayload) =>
     ? undefined
     : ThreadPageMessage.OpenedThread({ threadId });
 
-/** One thread in the panel: its state, title and age. */
-const railThread = (h: H, thread: ThreadSummary, now: number) => {
+/** The commits whose checks the Threads panel shows: the tips of the open change requests. */
+const changeCommits = (threads: ReadonlyArray<ThreadSummary>) =>
+  threads.flatMap(({ kind, state, change }) =>
+    kind === "worker" &&
+    state !== "Resolved" &&
+    change?.state === "open" &&
+    change.head !== undefined
+      ? [{ repository: change.repository, sha: change.head }]
+      : [],
+  );
+
+/** Checks that failed or still run say more than the thread's own state. */
+const changeStatus = (h: H, thread: ThreadSummary, checks: CheckSummary["state"]) => {
+  if (checks === "failure") return h.span.class("danger").children("Checks failed");
+
+  if (checks === "pending") return "Checks running";
+
+  if (thread.state === "ReadyForReview") return h.span.class("signal").children("Ready to merge");
+
+  return thread.state === "Landing" ? "Merging" : null;
+};
+
+/** The line under a thread's title: its open pull request or change request. */
+const railChange = (h: H, thread: ThreadSummary, summaries: ReadonlyArray<CheckSummary>) => {
+  const { change, prUrl } = thread;
+
+  const checks =
+    summaries.find((item) => item.repository === change?.repository && item.sha === change.head)
+      ?.state ?? "none";
+
+  const status = changeStatus(h, thread, checks);
+
+  return h.span
+    .class("rail-thread-change")
+    .children(
+      change === undefined
+        ? `Pull request #${prNumber(prUrl ?? "")}`
+        : [
+            "Change request ",
+            h.span.class("change-add").children(`+${change.insertions}`),
+            " ",
+            h.span.class("change-del").children(`−${change.deletions}`),
+          ],
+      status === null ? null : [" · ", status],
+    );
+};
+
+/** One thread in the panel: its state, title, open change and age. */
+const railThread = (
+  h: H,
+  thread: ThreadSummary,
+  checks: ReadonlyArray<CheckSummary>,
+  now: number,
+) => {
   const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
   const draft = readDraft(thread.id).trim() !== "";
 
@@ -2019,7 +2097,12 @@ const railThread = (h: H, thread: ThreadSummary, now: number) => {
     .on("click", opensBeside(thread.id), { preventDefault: true })
     .children(
       h.span.class("rail-thread-glyph").children(stateGlyph(h, thread.state, signIn)),
-      h.span.class("rail-thread-title").children(thread.title),
+      h.span
+        .class("rail-thread-text")
+        .children(
+          h.span.class("rail-thread-title").children(thread.title),
+          hasOpenChange(thread) ? railChange(h, thread, checks) : null,
+        ),
       thread.starred === true
         ? h.span
             .class("rail-thread-meta")
@@ -2038,6 +2121,7 @@ const FILTER_MENU = "thread-filter";
 const threadsPanel = (
   h: H,
   threads: ReadonlyArray<ThreadSummary>,
+  checks: ReadonlyArray<CheckSummary>,
   search: { readonly query: string; readonly filter: ThreadFilter; readonly menuOpen: boolean },
   picked: boolean,
   now: number,
@@ -2104,7 +2188,9 @@ const threadsPanel = (
       ),
       rows.length === 0
         ? h.p.class("rail-none").children(empty)
-        : h.div.class("rail-list").children(rows.map((thread) => railThread(h, thread, now))),
+        : h.div
+            .class("rail-list")
+            .children(rows.map((thread) => railThread(h, thread, checks, now))),
     );
 };
 
@@ -2115,7 +2201,7 @@ const contextRail = (h: H, projectId: string, picked: boolean, now: number) =>
     .attr("aria-label", "Context")
     .children(ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now } }));
 
-/** The project chat's Issues panel: open changes, then issues. */
+/** The project chat's Issues panel. */
 const issuesRail = (h: H, projectId: string, picked: boolean, now: number) =>
   h.aside
     .class("rail rail-context", picked && "rail-picked")
@@ -3068,6 +3154,24 @@ export const ThreadPageNoDeps = Html.component({
       query: ListPullRequestChecks,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
     },
+    // The checks of the project's open change requests, while the Threads panel shows them.
+    changeChecks: {
+      query: ListChecks,
+      args: ({ props, model, queries }) => {
+        const threads = AsyncResult.getOrElse(
+          queries.threads,
+          (): ReadonlyArray<ThreadSummary> => [],
+        );
+
+        const commits = changeCommits(threads);
+
+        return model.railTab === "threads" &&
+          commits.length > 0 &&
+          threads.some(({ id, kind }) => id === props.threadId && kind === "orchestrator")
+          ? { projectId: ProjectId.make(props.projectId), commits }
+          : undefined;
+      },
+    },
     // Only read for the greeting of a project chat.
     me: { query: GetMe, args: () => ({}) },
     changeDiff: {
@@ -3586,7 +3690,7 @@ export const ThreadPageNoDeps = Html.component({
     },
     FinishedAction: ($) => $.model,
     Failed: ($, { reason }) => $.evolve({ notice: reason }),
-    ClickedShare: ($) => $.evolve({ share: true, copied: null }),
+    ClickedShare: ($) => $.evolve({ share: true, copied: null, menu: null }),
     ClosedShare: ($) => $.evolve({ share: false }),
     ClickedViewChange: ($) => $.evolve({ change: true }),
     ClosedChange: ($) => $.evolve({ change: false }),
@@ -4168,6 +4272,7 @@ export const ThreadPageNoDeps = Html.component({
                                 : threadsPanel(
                                     h,
                                     threads,
+                                    AsyncResult.getOrElse(h.queries.changeChecks, () => []),
                                     {
                                       query: model.threadQuery,
                                       filter: model.threadFilter,
@@ -4288,6 +4393,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     GetModelSettings.layer,
     GetMe.layer,
     ListPullRequestChecks.layer,
+    ListChecks.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
     GetControls.layer,

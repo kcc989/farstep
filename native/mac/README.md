@@ -157,8 +157,8 @@ lists, searches, sorts, uploads (files or a folder), opens, edits, pins and dele
 project's files. `parity/flows/context.json` is its scripted check against the dev Api; it
 reads `/tmp/site`, `/tmp/notes.md` and `/tmp/shot.png`, so create those first.
 
-Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs`) lists the open
-changes and the project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
+Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs`) lists the
+project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.
 
 `parity/flows/reply.json` is a scripted check of that path against the dev Api: it
