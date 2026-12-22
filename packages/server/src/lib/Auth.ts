@@ -134,6 +134,9 @@ export const FIRST_SPACE = "owner";
 /** The Owner Durable Object name of a person's space. */
 export const spaceFor = (userId: string) => `u_${userId}`;
 
+/** Whether text from outside has the form of a person's space. */
+export const isSpace = (name: string) => name === FIRST_SPACE || /^u_[\w-]{1,64}$/.test(name);
+
 /** Who sent a request: the person, their space and the device token used. */
 export interface Caller {
   readonly userId: string;

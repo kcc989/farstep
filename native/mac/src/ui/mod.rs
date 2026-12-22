@@ -23,6 +23,7 @@ mod memory;
 mod models;
 mod page;
 pub mod parts;
+mod plugins;
 mod preferences;
 mod projects;
 mod prose;
@@ -142,20 +143,18 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
         Route::Project(_) => chat::view(s, p, split, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, title_at),
         Route::Usage => usage::view(s, p),
+        Route::Plugins(project_id, part) => plugins::view(s, p, project_id.as_deref(), *part),
         // These stand over the page (`window.rs`).
         Route::General
         | Route::Preferences
         | Route::Memory
         | Route::Models
         | Route::Tools
-        | Route::GeneralSkills
         | Route::Account
         | Route::Team
         | Route::ProjectSettings(_)
         | Route::ProjectMemory(_)
         | Route::Environment(_)
-        | Route::Mcp(_)
-        | Route::Skills(_)
         | Route::ProjectControls(_)
         | Route::ReviewAgents(_)
         | Route::Schedules(_) => col(),

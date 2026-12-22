@@ -112,6 +112,7 @@ import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as McpAuth from "./lib/McpAuth.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
+import * as Gateway from "./lib/McpGateway.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
@@ -1845,6 +1846,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (target === null) return denied(`no MCP connection named ${name}`);
 
+        if (target.tools !== null && request.method === "POST") {
+          const tool = Gateway.refusedTool(
+            target.tools,
+            yield* Effect.promise(() => request.clone().text()),
+          );
+
+          if (tool !== null)
+            return denied(`this project's gateway does not let ${tool} of ${name} through`);
+        }
+
         const upstream = new URL(target.url);
 
         if (rest.length > 0)
@@ -1884,17 +1895,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /**
      * Where an MCP server's authorization server sends the owner back. Public:
-     * the single-use state names the project and its pending sign-in.
+     * the single-use state names the person's space and the pending sign-in.
      */
     const mcpCallback = (url: URL) =>
       Effect.gen(function* () {
-        const [projectId = "", nonce = ""] = (url.searchParams.get("state") ?? "").split("~");
-        const known = yield* knownProject(projectId);
+        const [space = "", nonce = ""] = (url.searchParams.get("state") ?? "").split("~");
 
-        if (!known || nonce === "") return signInPage("Sign-in failed", "The link is not valid.");
+        if (!Auth.isSpace(space) || nonce === "")
+          return signInPage("Sign-in failed", "The link is not valid. Start the sign-in again.");
 
-        return yield* projects
-          .getByName(projectId)
+        return yield* owners
+          .getByName(space)
           .finishMcpSignIn(nonce, {
             code: url.searchParams.get("code"),
             iss: url.searchParams.get("iss"),
@@ -4774,10 +4785,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               } while (cursor !== undefined);
             }),
 
+          ListMcpConnections: () => owner().mcpConnections(),
+
           AddMcpConnection: (payload) =>
             Effect.gen(function* () {
-              const stub = yield* projectOf(payload.projectId);
-
               if (!/^[a-z0-9-]{1,40}$/.test(payload.name)) {
                 return yield* new Invalid({
                   message: "Use lowercase letters, digits and dashes for the name.",
@@ -4838,7 +4849,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 });
               }
 
-              return yield* stub
+              return yield* owner()
                 .addMcp(
                   payload.name,
                   payload.url,
@@ -4859,18 +4870,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 );
             }),
 
-          RemoveMcpConnection: (payload) =>
-            projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.removeMcp(payload.connectionId)),
-            ),
+          RemoveMcpConnection: (payload) => owner().removeMcp(payload.connectionId),
 
           CheckMcpConnection: (payload) =>
-            projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.checkMcp(payload.connectionId)),
-              Effect.catchTag("McpConnectionError", (cause) =>
-                Effect.fail(new Invalid({ message: cause.message })),
+            owner()
+              .checkMcp(payload.connectionId)
+              .pipe(
+                Effect.catchTag("McpConnectionError", (cause) =>
+                  Effect.fail(new Invalid({ message: cause.message })),
+                ),
               ),
-            ),
+
+          SetMcpGateway: (payload) =>
+            Effect.gen(function* () {
+              const who = yield* currentCaller;
+              const stub = yield* projectOf(payload.projectId);
+
+              return yield* stub.setGateway(payload.gateway, who);
+            }),
 
           AnswerMcpInput: (payload) =>
             threadOf(payload.threadId).pipe(
@@ -4972,11 +4989,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           StartMcpSignIn: (payload, { headers }) =>
             Effect.gen(function* () {
-              const stub = yield* projectOf(payload.projectId);
+              const who = yield* currentCaller;
               const host = headers["x-forwarded-host"] ?? headers["host"] ?? "";
 
-              return yield* stub
+              return yield* owner()
                 .startMcpSignIn(
+                  who.space,
                   payload.connectionId,
                   `https://${host}${MCP_CALLBACK}`,
                   `https://${host}${MCP_CLIENT}`,

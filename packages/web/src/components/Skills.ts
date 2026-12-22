@@ -3,6 +3,12 @@ import {
   GENERAL_SCOPE,
   type ProjectCustomization,
 } from "@farstep/contract/Customization";
+import {
+  type ControlsPatch,
+  type ControlsView,
+  type EffectiveControls,
+  resolveControls,
+} from "@farstep/contract/Controls";
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
@@ -12,7 +18,14 @@ import { Html } from "effect/ui/html";
 import { ReadSettings, SaveSettings, type SettingsResult } from "../client/Customize.ts";
 import { UploadFiles } from "../client/Files.ts";
 import { UploadSkillZip } from "../client/SkillZip.ts";
-import { DeleteFile, ListCustomizations, WriteTextFile } from "../client/Rpc.ts";
+import {
+  DeleteFile,
+  GetControls,
+  ListCustomizations,
+  SetControls,
+  WriteTextFile,
+} from "../client/Rpc.ts";
+import { settingsRow, toggle } from "../ui/Settings.ts";
 
 const Field = Schema.Literals(["name", "description", "body", "plugin", "source", "settings"]);
 
@@ -30,6 +43,9 @@ const Message = UiSchema.TaggedEnum({
   SubmittedSettings: {},
   GotSettings: { ok: Schema.Boolean, text: Schema.String, error: Schema.NullOr(Schema.String) },
   ClickedDelete: { path: Schema.String },
+  ToggledSkills: { on: Schema.Boolean },
+  SavedSwitch: { ok: Schema.Boolean },
+  ToggledSkill: { name: Schema.String, on: Schema.Boolean },
   Finished: { ok: Schema.Boolean, error: Schema.NullOr(Schema.String) },
 });
 
@@ -78,7 +94,11 @@ const KIND_EMPTY = {
     "No slash commands. A command is a Markdown prompt in .claude/commands that you run with /name.",
 } as const;
 
-const itemRow = (h: H, item: Customization, confirm: string | null) => {
+type Switches = Pick<EffectiveControls, "skill">;
+
+/** `switches`: the layer of controls that turns skills on and off; null for what has no switch. */
+const itemRow = (h: H, item: Customization, confirm: string | null, switches: Switches | null) => {
+  const on = switches?.skill?.[item.name] ?? true;
   const path = deletePath(item);
   const confirming = confirm === path;
 
@@ -110,6 +130,9 @@ const itemRow = (h: H, item: Customization, confirm: string | null) => {
           .class("button button-quiet", confirming && "danger")
           .on("click", Message.ClickedDelete({ path }))
           .children(confirming ? "Delete for good" : "Delete"),
+        switches === null
+          ? null
+          : toggle(h, item.name, on, Message.ToggledSkill({ name: item.name, on: !on })),
       ),
     );
 };
@@ -119,6 +142,7 @@ const section = (
   kind: Customization["kind"],
   items: ReadonlyArray<Customization>,
   confirm: string | null,
+  switches: Switches | null,
   action: View.Input<Msg>,
 ) =>
   h.div
@@ -129,7 +153,9 @@ const section = (
         .children(h.h2.class("setting-title").children(KIND_TITLE[kind]), action),
       items.length === 0
         ? h.p.class("setting-sub").children(KIND_EMPTY[kind])
-        : h.div.class("mcp-list").children(items.map((item) => itemRow(h, item, confirm))),
+        : h.div
+            .class("mcp-list")
+            .children(items.map((item) => itemRow(h, item, confirm, switches))),
     );
 
 const skillForm = (h: H, draft: typeof Draft.Type, notice: string | null) =>
@@ -272,6 +298,23 @@ const settingsForm = (h: H, draft: typeof Draft.Type, notice: string | null) =>
         ),
     );
 
+const scopeOf = (projectId: string) =>
+  projectId === GENERAL_SCOPE ? null : ProjectId.make(projectId);
+
+/** Null takes the layer's own answer away: on, unless a layer below says otherwise. */
+const saveControls = (projectId: string, patch: ControlsPatch) =>
+  SetControls.make({
+    scope: projectId === GENERAL_SCOPE ? "general" : "project",
+    projectId: scopeOf(projectId),
+    threadId: null,
+    patch,
+  }).pipe(
+    Command.match({
+      onSuccess: () => Message.SavedSwitch({ ok: true }),
+      onFailure: () => Message.SavedSwitch({ ok: false }),
+    }),
+  );
+
 const EMPTY: ProjectCustomization = {
   items: [],
   settings: { marketplaces: [], plugins: [], hooks: [], error: null },
@@ -280,7 +323,11 @@ const EMPTY: ProjectCustomization = {
 
 export const SkillsPage = Html.component({
   name: "SkillsPage",
-  props: Schema.Struct({ projectId: Schema.String }),
+  props: Schema.Struct({
+    projectId: Schema.String,
+    /** Skills, subagents and commands; or plugins, hooks and settings.json. */
+    part: Schema.Literals(["skills", "plugins"]),
+  }),
   model: Schema.Struct({
     editor: Editor,
     draft: Draft,
@@ -292,6 +339,10 @@ export const SkillsPage = Html.component({
     custom: {
       query: ListCustomizations,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+    controls: {
+      query: GetControls,
+      args: ({ props }) => ({ projectId: scopeOf(props.projectId), threadId: null }),
     },
   },
 })
@@ -412,6 +463,19 @@ export const SkillsPage = Html.component({
                 }),
               ),
             ),
+      ToggledSkills: ($, { on }) =>
+        $.run(
+          saveControls($.props.projectId, {
+            skills: $.props.projectId === GENERAL_SCOPE && on ? null : on,
+          }),
+        ),
+      ToggledSkill: ($, { name, on }) =>
+        $.run(
+          saveControls($.props.projectId, {
+            skill: { [name]: $.props.projectId === GENERAL_SCOPE && on ? null : on },
+          }),
+        ),
+      SavedSwitch: ($, { ok }) => $.evolve({ notice: ok ? null : "Could not save. Try again." }),
       Finished: ($, { ok, error }) =>
         ok
           ? $.evolve({ editor: "none", draft: emptyDraft, notice: null })
@@ -431,140 +495,159 @@ export const SkillsPage = Html.component({
 
       const general = h.props.projectId === GENERAL_SCOPE;
 
-      return h.section.class("page settings-page").children(
-        h.div
-          .class("page-head")
+      const controls = AsyncResult.getOrElse(h.queries.controls, (): ControlsView | null => null);
+
+      // A project shows what holds there: its own answer, or the general one.
+      const own = general
+        ? resolveControls(controls?.general ?? null)
+        : resolveControls(controls?.general ?? null, controls?.project ?? null);
+
+      const skills = h.props.part === "skills";
+      const allOn = own.skills ?? true;
+
+      return h.div.class("plug-part").children(
+        h.p
+          .class("setting-sub")
           .children(
-            h.div
-              .class("page-head-text")
-              .children(
-                h.h1
-                  .class("page-title")
-                  .children(general ? "General skills and plugins" : "Skills and plugins"),
-                h.p
-                  .class("page-sub")
-                  .children(
-                    general
-                      ? "Skills, plugins and hooks for every project and chat. A project's own skill with the same name wins."
-                      : "Skills, subagents, slash commands, hooks and plugins for every thread in this project. They live in the project's .claude folder, so agents can add skills too.",
-                  ),
-              ),
+            general
+              ? "For every project and chat. A project's own skill with the same name wins."
+              : "Only for this project. They live in its .claude folder, so agents can add skills too.",
           ),
         model.editor === "none" && model.notice !== null
           ? h.p.class("mcp-error bad").attr("role", "alert").children(model.notice)
           : null,
-        model.editor === "skill" ? skillForm(h, model.draft, model.notice) : null,
-        section(
-          h,
-          "skill",
-          ofKind("skill"),
-          model.confirm,
-          model.editor === "skill"
-            ? null
-            : h.div.class("button-row").children(
-                h.label
-                  .class("button", h.isRunning(UploadSkillZip) && "disabled")
-                  .attr("title", "A .zip with a SKILL.md, as Claude exports skills")
-                  .children(
-                    h.isRunning(UploadSkillZip) ? "Uploading…" : "Upload .zip",
-                    h.input
-                      .attr("type", "file")
-                      .attr("accept", ".zip,application/zip")
-                      .class("ctx-file-input")
-                      .disabled(h.isRunning(UploadSkillZip))
-                      .value("")
-                      .on("change", ({ files }) => Message.ChoseSkillZip({ files })),
-                  ),
-                h.button
-                  .class("button button-primary")
-                  .on("click", Message.ClickedNewSkill())
-                  .children("New skill"),
-              ),
-        ),
-        h.div.class("setting").children(
-          h.div
-            .class("setting-head")
-            .children(
-              h.h2.class("setting-title").children("Plugins"),
-              model.editor === "plugin"
+        skills
+          ? h.div
+              .class("st-section plug-switch")
+              .children(
+                settingsRow(
+                  h,
+                  { label: "Use skills", sub: "Agents load a skill when a task fits it." },
+                  toggle(h, "Use skills", allOn, Message.ToggledSkills({ on: !allOn })),
+                ),
+              )
+          : null,
+        skills && model.editor === "skill" ? skillForm(h, model.draft, model.notice) : null,
+        !skills
+          ? null
+          : section(
+              h,
+              "skill",
+              ofKind("skill"),
+              model.confirm,
+              allOn ? own : null,
+              model.editor === "skill"
                 ? null
-                : h.button
-                    .class("button")
-                    .on("click", Message.ClickedAddPlugin())
-                    .children("Add plugin"),
+                : h.div.class("button-row").children(
+                    h.label
+                      .class("button", h.isRunning(UploadSkillZip) && "disabled")
+                      .attr("title", "A .zip with a SKILL.md, as Claude exports skills")
+                      .children(
+                        h.isRunning(UploadSkillZip) ? "Uploading…" : "Upload .zip",
+                        h.input
+                          .attr("type", "file")
+                          .attr("accept", ".zip,application/zip")
+                          .class("ctx-file-input")
+                          .disabled(h.isRunning(UploadSkillZip))
+                          .value("")
+                          .on("change", ({ files }) => Message.ChoseSkillZip({ files })),
+                      ),
+                    h.button
+                      .class("button button-primary")
+                      .on("click", Message.ClickedNewSkill())
+                      .children("New skill"),
+                  ),
             ),
-          model.editor === "plugin" ? pluginForm(h, model.draft, model.notice) : null,
-          settings.plugins.length === 0
-            ? h.p
-                .class("setting-sub")
+        skills
+          ? null
+          : h.div.class("setting").children(
+              h.div
+                .class("setting-head")
                 .children(
-                  "No plugins. A plugin bundles skills, agents, hooks and MCP servers, installed from a marketplace repository.",
-                )
-            : h.div.class("mcp-list").children(
-                settings.plugins.map((id) =>
-                  h.div
-                    .key(id)
-                    .class("mcp-row")
+                  h.h2.class("setting-title").children("Plugins"),
+                  model.editor === "plugin"
+                    ? null
+                    : h.button
+                        .class("button")
+                        .on("click", Message.ClickedAddPlugin())
+                        .children("Add plugin"),
+                ),
+              model.editor === "plugin" ? pluginForm(h, model.draft, model.notice) : null,
+              settings.plugins.length === 0
+                ? h.p
+                    .class("setting-sub")
                     .children(
-                      h.span.class("mono-tile").attr("aria-hidden", "true").children("PL"),
+                      "No plugins. A plugin bundles skills, agents, hooks and MCP servers, installed from a marketplace repository.",
+                    )
+                : h.div.class("mcp-list").children(
+                    settings.plugins.map((id) =>
                       h.div
-                        .class("mcp-name")
+                        .key(id)
+                        .class("mcp-row")
                         .children(
-                          h.div.class("mcp-title mono").children(id),
-                          h.div.class("mcp-url").children("Claude threads only"),
-                        ),
-                      h.span.class("mcp-status").children(""),
-                      h.div
-                        .class("button-row")
-                        .children(
-                          h.button
-                            .class("button button-quiet")
-                            .disabled(h.isRunning(SaveSettings))
-                            .on("click", Message.ClickedRemovePlugin({ id }))
-                            .children("Remove"),
+                          h.span.class("mono-tile").attr("aria-hidden", "true").children("PL"),
+                          h.div
+                            .class("mcp-name")
+                            .children(
+                              h.div.class("mcp-title mono").children(id),
+                              h.div.class("mcp-url").children("Claude threads only"),
+                            ),
+                          h.span.class("mcp-status").children(""),
+                          h.div
+                            .class("button-row")
+                            .children(
+                              h.button
+                                .class("button button-quiet")
+                                .disabled(h.isRunning(SaveSettings))
+                                .on("click", Message.ClickedRemovePlugin({ id }))
+                                .children("Remove"),
+                            ),
                         ),
                     ),
-                ),
-              ),
-          settings.marketplaces.length === 0
-            ? null
-            : h.p
-                .class("setting-sub")
-                .children(`Marketplaces: ${settings.marketplaces.join(", ")}`),
-        ),
-        section(h, "agent", ofKind("agent"), model.confirm, null),
-        section(h, "command", ofKind("command"), model.confirm, null),
-        h.div
-          .class("setting")
-          .children(
-            h.div
-              .class("setting-head")
+                  ),
+              settings.marketplaces.length === 0
+                ? null
+                : h.p
+                    .class("setting-sub")
+                    .children(`Marketplaces: ${settings.marketplaces.join(", ")}`),
+            ),
+        skills ? section(h, "agent", ofKind("agent"), model.confirm, null, null) : null,
+        skills ? section(h, "command", ofKind("command"), model.confirm, null, null) : null,
+        skills
+          ? null
+          : h.div
+              .class("setting")
               .children(
-                h.h2.class("setting-title").children("Hooks and settings"),
-                model.editor === "settings"
-                  ? null
-                  : h.button
-                      .class("button")
-                      .disabled(h.isRunning(ReadSettings))
-                      .on("click", Message.ClickedEditSettings())
-                      .children("Edit settings.json"),
+                h.div
+                  .class("setting-head")
+                  .children(
+                    h.h2.class("setting-title").children("Hooks and settings"),
+                    model.editor === "settings"
+                      ? null
+                      : h.button
+                          .class("button")
+                          .disabled(h.isRunning(ReadSettings))
+                          .on("click", Message.ClickedEditSettings())
+                          .children("Edit settings.json"),
+                  ),
+                model.editor === "settings" ? settingsForm(h, model.draft, model.notice) : null,
+                h.p
+                  .class("setting-sub", settings.error !== null && "bad")
+                  .children(
+                    settings.error ??
+                      (settings.hooks.length === 0
+                        ? "No hooks. Hooks run shell commands on events such as PreToolUse or Stop."
+                        : `Hooks on ${settings.hooks.join(", ")}. Every worker thread runs them; API-key threads run PreToolUse, PostToolUse, UserPromptSubmit, Stop and SessionStart.`),
+                  ),
               ),
-            model.editor === "settings" ? settingsForm(h, model.draft, model.notice) : null,
-            h.p
-              .class("setting-sub", settings.error !== null && "bad")
-              .children(
-                settings.error ??
-                  (settings.hooks.length === 0
-                    ? "No hooks. Hooks run shell commands on events such as PreToolUse or Stop."
-                    : `Hooks on ${settings.hooks.join(", ")}. Every worker thread runs them; API-key threads run PreToolUse, PostToolUse, UserPromptSubmit, Stop and SessionStart.`),
-              ),
-          ),
       );
     },
   })
   .pipe(
     Component.provide([
       ListCustomizations.layer,
+      GetControls.layer,
+      SetControls.layer,
       WriteTextFile.layer,
       DeleteFile.layer,
       UploadFiles.layer,

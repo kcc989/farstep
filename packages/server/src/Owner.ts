@@ -12,7 +12,13 @@ import { Environment } from "@farstep/contract/Environment";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
 import { CloudflareAccount } from "@farstep/contract/Cloudflare";
 import { LinearWorkspace } from "@farstep/contract/Linear";
-import { CredentialId, EnvironmentId, ProjectId, type ThreadId } from "@farstep/contract/Ids";
+import {
+  CredentialId,
+  EnvironmentId,
+  type McpConnectionId,
+  ProjectId,
+  type ThreadId,
+} from "@farstep/contract/Ids";
 import { MemoryFile, PendingMemory } from "@farstep/contract/Project";
 import type { TeamSpend } from "@farstep/contract/Usage";
 import { type Author, Notification, ThreadShare } from "@farstep/contract/Thread";
@@ -21,7 +27,10 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
+import * as McpConnections from "./lib/McpConnections.ts";
+import type { OwnClient } from "./lib/McpAuth.ts";
 import * as Team from "./lib/Team.ts";
 import { ShadowRecord } from "@farstep/contract/SystemOne";
 
@@ -128,9 +137,12 @@ const KEEP_NOTIFICATIONS = 200;
  */
 export default class Owner extends Cloudflare.DurableObject<Owner>()(
   "Owner",
-  Effect.succeed(
-    Effect.gen(function* () {
+  Effect.gen(function* () {
+    const dataKey = yield* Keys.dataKey;
+
+    return Effect.gen(function* () {
       const kv = yield* Kv.make;
+      const mcp = yield* McpConnections.make({ kv, dataKey });
       const state = kv.state;
       const notifications = yield* PubSub.unbounded<Notification>();
 
@@ -168,6 +180,38 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
       });
 
       return {
+        /* ---------- this person's MCP connections: tokens live here and only here ---------- */
+
+        mcpConnections: () => mcp.list,
+
+        adoptMcp: (handover: McpConnections.Handover) => mcp.adopt(handover),
+
+        addMcp: (name: string, url: string, token: string, own: OwnClient | null) =>
+          mcp.add(name, url, token, own),
+
+        removeMcp: (id: McpConnectionId) => mcp.remove(id),
+
+        checkMcp: (id: McpConnectionId) => mcp.check(id),
+
+        startMcpSignIn: (
+          space: string,
+          id: McpConnectionId,
+          redirectUri: string,
+          documentUrl: string,
+        ) => mcp.startSignIn(space, id, redirectUri, documentUrl),
+
+        finishMcpSignIn: (nonce: string, answer: Parameters<typeof mcp.finishSignIn>[1]) =>
+          mcp.finishSignIn(nonce, answer),
+
+        /** For a project that lets the request through. */
+        mcpTarget: (id: string) => mcp.target(id),
+
+        mcpAbout: (connectionIds: ReadonlyArray<string>) => mcp.about(connectionIds),
+
+        mcpRejected: (id: string) => mcp.rejected(id),
+
+        mcpWantsMore: (id: string, scopes: ReadonlyArray<string>) => mcp.wantsMore(id, scopes),
+
         /* ---------- what shared projects cost (the organization's space only) ---------- */
 
         teamSpend: () => teamSpend,
@@ -708,6 +752,6 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             ),
           ),
       };
-    }),
-  ),
+    });
+  }),
 ) {}

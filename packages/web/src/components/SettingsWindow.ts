@@ -9,13 +9,11 @@ import { icon, type IconName } from "../ui/Icons.ts";
 import { DeploysPage } from "./Cloudflare.ts";
 import { ProjectControlsPage } from "./Controls.ts";
 import { EnvironmentPage } from "./Environment.ts";
-import { McpPage } from "./Mcp.ts";
 import { ProjectMemoryPage } from "./Memory.ts";
 import { ProjectPeoplePage } from "./ProjectPeople.ts";
 import { ProjectSettingsPage } from "./ProjectSettings.ts";
 import { ReviewAgentsPage } from "./ReviewAgents.ts";
 import { SchedulesPage } from "./Schedules.ts";
-import { SkillsPage } from "./Skills.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedSection: { section: ProjectSection },
@@ -32,8 +30,6 @@ const sections: Record<ProjectSection, { readonly label: string; readonly glyph:
   projectPeople: { label: "People", glyph: "people" },
   projectMemory: { label: "Memory", glyph: "book" },
   environment: { label: "Environment", glyph: "cloud" },
-  mcp: { label: "MCP connections", glyph: "link" },
-  skills: { label: "Skills and plugins", glyph: "star" },
   projectControls: { label: "Agent controls", glyph: "sliders" },
   reviewAgents: { label: "Review agents", glyph: "search" },
   deploys: { label: "Deploys", glyph: "rocket" },
@@ -53,10 +49,6 @@ const show = (section: ProjectSection, projectId: string) => {
       return Navigation.ProjectMemory.replace(to);
     case "environment":
       return Navigation.Environment.replace(to);
-    case "mcp":
-      return Navigation.Mcp.replace(to);
-    case "skills":
-      return Navigation.Skills.replace(to);
     case "projectControls":
       return Navigation.ProjectControls.replace(to);
     case "reviewAgents":
@@ -106,8 +98,6 @@ export const ProjectSettingsWindow = Html.component({
         projectPeople: () => ProjectPeoplePage(h, options),
         projectMemory: () => ProjectMemoryPage(h, options),
         environment: () => EnvironmentPage(h, options),
-        mcp: () => McpPage(h, options),
-        skills: () => SkillsPage(h, options),
         projectControls: () => ProjectControlsPage(h, options),
         reviewAgents: () => ReviewAgentsPage(h, options),
         deploys: () => DeploysPage(h, options),
@@ -150,14 +140,23 @@ export const ProjectSettingsWindow = Html.component({
                     .children(
                       h.span.class("side-icon").children(icon(h, sections[item].glyph)),
                       h.span.class("side-label").children(sections[item].label),
-                      item === "mcp" && expired > 0
-                        ? h.span
-                            .class("dot-signal")
-                            .attr("role", "img")
-                            .attr("aria-label", `${expired} needs you`)
-                        : null,
                     ),
                 ),
+                // A page of its own, with this project chosen.
+                h.a
+                  .key("plugins")
+                  .class("side-row ps-tab")
+                  .attr("href", AppRoute.ProjectPlugins.href({ params: { projectId } }))
+                  .children(
+                    h.span.class("side-icon").children(icon(h, "plug")),
+                    h.span.class("side-label").children("Plugins"),
+                    expired > 0
+                      ? h.span
+                          .class("dot-signal")
+                          .attr("role", "img")
+                          .attr("aria-label", `${expired} needs you`)
+                      : null,
+                  ),
               ),
             h.div.key(section).class("ps-body").children(pages[section]()),
           ),

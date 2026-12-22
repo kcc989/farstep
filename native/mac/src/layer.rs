@@ -251,12 +251,14 @@ pub fn user_menu(tx: &mut Tx, anchor: &str) {
     };
     let menu = PopupMenu::new()
         .item(keyed("settings", "Settings", "mod+,"))
+        .item(PopupItem::new("plugins", "Plugins"))
         .item(PopupItem::new("usage", "Usage"))
         .item(keyed("keys", "Keyboard shortcuts", "mod+/"))
         .separator()
         .item(PopupItem::new("sign-out", "Sign out"));
     tx.popup_menu(menu, anchor, |s: &mut State, picked, _| match picked {
         Some("settings") => crate::window::open_settings(s),
+        Some("plugins") => go(s, Route::Plugins(None, crate::plugins::Part::Connections)),
         Some("usage") => go(s, Route::Usage),
         Some("keys") => s.layer = Some(Layer::Keys),
         Some("sign-out") => {

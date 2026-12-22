@@ -1,9 +1,9 @@
 //! Settings > Tools (`Integrations.ts`, `Controls.ts`): the services agents work in, what agents
-//! may do, and their skills.
+//! may do.
 
 use rune::{El, Icon};
 
-use super::controls::{skills_summary, tool_rules};
+use super::controls::tool_rules;
 use super::flat::{line, page, primary, rows, section, soft_button, tile};
 use crate::app::{State, ago};
 use crate::generated::tokens::Palette;
@@ -83,5 +83,5 @@ pub fn view(s: &State, p: &Palette) -> El {
         },
     );
     let services = section(p, "Services", None, [rows(p, services)]);
-    page("tools-page", std::iter::once(services).chain(tool_rules(s, p)).chain([skills_summary(s, p)]))
+    page("tools-page", std::iter::once(services).chain(tool_rules(s, p)))
 }

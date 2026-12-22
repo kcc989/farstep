@@ -6,6 +6,9 @@ import { ApiClient } from "./ApiClient.ts";
 
 /** Invalidation tags: a Command invalidates a tag and every query carrying it refetches. */
 export const ProjectsTag = Query.Tag("projects");
+
+/** The person's own MCP connections. */
+const McpTag = Query.Tag("mcp");
 export const ThreadsTag = Query.Tag("threads");
 export const CredentialsTag = Query.Tag("credentials");
 export const EnvironmentsTag = Query.Tag("environments");
@@ -522,19 +525,54 @@ export class ForgetArtifactTool extends UiRpc.CommandService<ForgetArtifactTool>
   { group: Api, client: ApiClient, tag: "ForgetArtifactTool", invalidates: () => [ArtifactsTag] },
 ) {}
 
+export class ListMcpConnections extends UiRpc.QueryService<ListMcpConnections>()(
+  "farstep/ListMcpConnections",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListMcpConnections",
+    tags: [McpTag],
+    staleTime: "10 seconds",
+    // A sign-in ends in another tab.
+    refetchInterval: "20 seconds",
+  },
+) {}
+
+export class SetMcpGateway extends UiRpc.CommandService<SetMcpGateway>()("farstep/SetMcpGateway", {
+  group: Api,
+  client: ApiClient,
+  tag: "SetMcpGateway",
+  invalidates: () => [ProjectsTag],
+}) {}
+
 export class AddMcpConnection extends UiRpc.CommandService<AddMcpConnection>()(
   "farstep/AddMcpConnection",
-  { group: Api, client: ApiClient, tag: "AddMcpConnection", invalidates: () => [ProjectsTag] },
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AddMcpConnection",
+    invalidates: () => [McpTag, ProjectsTag],
+  },
 ) {}
 
 export class RemoveMcpConnection extends UiRpc.CommandService<RemoveMcpConnection>()(
   "farstep/RemoveMcpConnection",
-  { group: Api, client: ApiClient, tag: "RemoveMcpConnection", invalidates: () => [ProjectsTag] },
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "RemoveMcpConnection",
+    invalidates: () => [McpTag, ProjectsTag],
+  },
 ) {}
 
 export class CheckMcpConnection extends UiRpc.CommandService<CheckMcpConnection>()(
   "farstep/CheckMcpConnection",
-  { group: Api, client: ApiClient, tag: "CheckMcpConnection", invalidates: () => [ProjectsTag] },
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "CheckMcpConnection",
+    invalidates: () => [McpTag, ProjectsTag],
+  },
 ) {}
 
 export class StartMcpSignIn extends UiRpc.CommandService<StartMcpSignIn>()(

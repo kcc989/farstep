@@ -25,6 +25,7 @@ import {
   ProjectKind,
   type ProjectTab,
   withTab,
+  type McpGateway,
   Project as ProjectInfo,
   STORAGE_QUOTA_BYTES,
   type ProjectStorage,
@@ -68,6 +69,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as ArtifactData from "./lib/ArtifactData.ts";
 import * as ArtifactStore from "./lib/ArtifactStore.ts";
 import type * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
@@ -84,8 +86,8 @@ import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
 import * as AgentMemory from "./lib/AgentMemory.ts";
-import type { OwnClient } from "./lib/McpAuth.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
+import * as Gateway from "./lib/McpGateway.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
@@ -349,13 +351,170 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           );
         });
 
-      const mcp = yield* McpConnections.make({
-        kv,
-        dataKey,
-        info,
-        saveInfo,
-        notify: (notification) => tell(notification).pipe(Effect.ignore),
+      /* MCP connections belong to people; this project knows which of them it may use. */
+
+      /** The space whose connections an entry of the gateway names. */
+      const spaceOfEntry = (userId: string | undefined) =>
+        userId === undefined ? Effect.succeed(spaceName) : spaceOfPerson(userId);
+
+      const handing = yield* Semaphore.make(1);
+
+      /**
+       * A project from before connections belonged to a person hands them over with their
+       * sign-ins, once. Its gateway then lets through those and no others, so it gains nothing.
+       * Its own copy stays, so that the version before this one still works after a rollback.
+       */
+      const gateway = handing.withPermits(1)(
+        Effect.gen(function* () {
+          const project = yield* info;
+
+          if (project.gateway !== undefined) return project.gateway;
+
+          const userId = inTeam() ? project.sharing?.sharedBy : undefined;
+          const space = yield* spaceOfEntry(userId);
+
+          if (space === null) return { servers: [] };
+
+          yield* Effect.forEach(
+            project.mcp,
+            (connection) =>
+              Effect.flatMap(McpConnections.pack(kv, connection), (handover) =>
+                owners.getByName(space).adoptMcp(handover),
+              ),
+            { discard: true },
+          );
+
+          const next: McpGateway = {
+            servers: project.mcp.map(({ id, name }) => ({
+              connectionId: id,
+              name,
+              tools: null,
+              userId,
+            })),
+          };
+
+          yield* saveInfo({ ...(yield* info), gateway: next });
+
+          return next;
+        }),
+      );
+
+      /** Drops the copy of each connection that its person has removed since, with its sign-in. */
+      const forgetRemoved = Effect.gen(function* () {
+        const project = yield* info;
+
+        if (project.gateway === undefined || project.mcp.length === 0) return;
+
+        const space = yield* spaceOfEntry(inTeam() ? project.sharing?.sharedBy : undefined);
+
+        if (space === null) return;
+
+        const held = yield* owners.getByName(space).mcpConnections();
+        const gone = project.mcp.filter(({ id }) => !held.some((item) => item.id === id));
+
+        if (gone.length === 0) return;
+
+        yield* Effect.forEach(gone, ({ id }) => McpConnections.unpack(kv, id), { discard: true });
+        yield* saveInfo({
+          ...(yield* info),
+          mcp: project.mcp.filter((item) => !gone.includes(item)),
+        });
       });
+
+      /** The connections this project may use now, with the space that holds each. */
+      const reach = Effect.gen(function* () {
+        const own = yield* gateway;
+        const { sharing } = yield* info;
+
+        if (own === null)
+          return Gateway.inherit(yield* owner.mcpConnections()).map((item) => ({
+            ...item,
+            space: spaceName,
+          }));
+
+        const entries = Gateway.entriesOf(own, inTeam() ? (sharing ?? null) : null);
+
+        const spaces = yield* Effect.forEach(
+          [...new Set(entries.map((entry) => entry.userId))],
+          (userId) =>
+            Effect.gen(function* () {
+              const space = yield* spaceOfEntry(userId);
+
+              return space === null
+                ? null
+                : {
+                    userId: userId ?? null,
+                    space,
+                    connections: yield* owners.getByName(space).mcpConnections(),
+                  };
+            }),
+        );
+
+        const known = spaces.filter((item) => item !== null);
+
+        // An entry reaches only the connections of the person that it names.
+        const real = entries.filter((entry) =>
+          known
+            .find((item) => item.userId === (entry.userId ?? null))
+            ?.connections.some((connection) => connection.id === entry.connectionId),
+        );
+
+        return Gateway.reach(
+          real,
+          known.flatMap((item) => item.connections),
+        ).flatMap((item) => {
+          const space = known.find((one) => one.userId === item.userId)?.space;
+
+          return space === undefined ? [] : [{ ...item, space }];
+        });
+      });
+
+      const reachById = (id: string) =>
+        Effect.map(reach, (all) => all.find((item) => item.connection.id === id) ?? null);
+
+      const reachByName = (name: string) =>
+        Effect.map(reach, (all) => all.find((item) => item.connection.name === name) ?? null);
+
+      /** A client to one connection, signed with its token, for this object's own calls. */
+      const signed = (id: string) =>
+        Effect.gen(function* () {
+          const found = yield* reachById(id);
+
+          if (found === null)
+            return yield* new McpConnections.McpConnectionError({
+              message: "This project may not use that connection.",
+            });
+
+          const target = yield* owners.getByName(found.space).mcpTarget(id);
+
+          if (target === null)
+            return yield* new McpConnections.McpConnectionError({
+              message: `${found.connection.name} needs sign-in`,
+            });
+
+          return {
+            connection: found.connection,
+            server: yield* McpConnections.serverWith(target.url, target.token),
+          };
+        });
+
+      /** Tell the person whose connection it is, not everyone in the project. */
+      const tellTrouble = (space: string, trouble: McpConnections.Trouble | null) =>
+        Effect.gen(function* () {
+          if (trouble === null) return;
+
+          const project = yield* info;
+
+          yield* owners.getByName(space).notify({
+            id: newId("ntf"),
+            kind: "WaitingOnYou",
+            projectId: project.id,
+            threadId: project.orchestratorId,
+            title: trouble.title,
+            body: trouble.body,
+            at: Date.now(),
+          });
+        });
 
       const summaries = kv
         .list(ThreadSummary, "thread:")
@@ -415,6 +574,15 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         };
       });
 
+      /** The project as clients see it, with the connections it may use. */
+      const toClient = Effect.gen(function* () {
+        const connections = (yield* reach).map((item) => item.connection);
+
+        yield* forgetRemoved;
+
+        return { ...(yield* settled), mcp: connections };
+      });
+
       /** The project's layer for one kind of thread, with that kind's effort. */
       const controlsFor = (kind: ThreadSummary["kind"]) =>
         Effect.gen(function* () {
@@ -427,8 +595,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
       const artifactTools = ArtifactTools.make({
         kv,
-        connections: info.pipe(Effect.map((project) => project.mcp)),
-        signed: (id) => mcp.signed(id),
+        connections: Effect.map(reach, (all) =>
+          all.map(({ connection, tools }) => ({ ...connection, allowed: tools })),
+        ),
+        signed,
         controls: Effect.all([owner.controls(), controls]).pipe(
           Effect.map((layers) => resolveControls(...layers)),
         ),
@@ -751,12 +921,19 @@ This project is shared, so it has no general memory: use only the project scope,
           // Linear's own MCP server comes with the Linear integration, for every project.
           const linear = linearToken === null ? [] : [LINEAR_SERVER];
 
-          const connected = project.mcp
-            .filter(
-              // Its name was free before the built-in server took it.
-              (connection) => connection.status === "active" && connection.name !== PROJECT_SERVER,
-            )
-            .map((connection) => connection.name);
+          const usable = (yield* reach).filter(
+            // Its name was free before the built-in server took it.
+            ({ connection }) =>
+              connection.status === "active" && connection.name !== PROJECT_SERVER,
+          );
+
+          const connected = usable.map(({ connection }) => connection.name);
+
+          const mcpTools = Object.fromEntries(
+            usable.flatMap(({ connection, tools }) =>
+              tools === null ? [] : [[connection.name, tools]],
+            ),
+          );
 
           const servers = [...connected, ...linear];
 
@@ -765,7 +942,21 @@ This project is shared, so it has no general memory: use only the project scope,
             text: Artifacts.artifactToolsGuide(connected),
           };
 
-          const about = yield* mcp.about;
+          const about = (yield* Effect.forEach(
+            [...new Set(usable.map((item) => item.space))],
+            (space) =>
+              owners
+                .getByName(space)
+                .mcpAbout(
+                  usable.filter((item) => item.space === space).map((item) => item.connection.id),
+                ),
+          ))
+            .flat()
+            .flatMap(({ id, instructions }) =>
+              usable
+                .filter((item) => item.connection.id === id)
+                .map((item) => ({ name: item.connection.name, instructions })),
+            );
 
           const mcpPrompt =
             servers.length === 0
@@ -816,6 +1007,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 PROJECT_SERVER,
                 ...servers,
               ],
+              mcpTools,
               ...environmentContext,
               claude,
               controls: layers,
@@ -868,6 +1060,7 @@ This project is shared, so it has no general memory: use only the project scope,
               PROJECT_SERVER,
               ...servers,
             ],
+            mcpTools,
             ...environmentContext,
             claude,
             controls: layers,
@@ -1307,7 +1500,7 @@ This project is shared, so it has no general memory: use only the project scope,
       const events = McpEvents.make({
         kv,
         signed: (id) =>
-          mcp.signed(id).pipe(
+          signed(id).pipe(
             Effect.map(({ connection, server }) => ({ server, name: connection.name })),
             Effect.mapError((cause) => new McpEvents.McpEventsError({ message: cause.message })),
           ),
@@ -1427,6 +1620,8 @@ This project is shared, so it has no general memory: use only the project scope,
               model: null,
               orchestratorId,
               mcp: [],
+              // One person's project uses all that they connect; a shared one starts with none.
+              gateway: args.sharing === undefined ? null : { servers: [] },
               createdAt: Date.now(),
               kind: args.kind,
               sharing: args.sharing,
@@ -1446,7 +1641,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
         get: () =>
           Effect.gen(function* () {
-            const project = yield* settled;
+            const project = yield* toClient;
 
             return { ...project, ...activityOf(yield* summaries) };
           }),
@@ -1524,16 +1719,25 @@ This project is shared, so it has no general memory: use only the project scope,
                 { discard: true },
               );
 
-              if (!args.keepConnections)
-                yield* Effect.forEach(project.mcp, (connection) => mcp.remove(connection.id), {
-                  discard: true,
-                });
+              const used = yield* reach;
+
+              const kept: McpGateway = {
+                servers: args.keepConnections
+                  ? used.map(({ connection, tools }) => ({
+                      connectionId: connection.id,
+                      name: connection.name,
+                      tools,
+                      userId: args.sharing.sharedBy,
+                    }))
+                  : [],
+              };
 
               yield* kv.put(Schema.String, `person:${args.sharing.sharedBy}`, args.sharerSpace);
               yield* kv.put(Schema.Boolean, "moving", true);
               yield* saveInfo({
                 ...(yield* info),
                 sharing: args.sharing,
+                gateway: kept,
                 model: args.model,
                 orchestratorModel: args.orchestratorModel,
                 environmentId: args.environmentId,
@@ -1577,7 +1781,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 .getByName(project.orchestratorId)
                 .followProject(newModel ? model : undefined, newEffort);
 
-            return project;
+            return yield* toClient;
           }),
 
         /** Start a new thread's workspace before its first message, with what that message would get. */
@@ -2495,7 +2699,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* saveTab(id, tab);
 
-            return { refused: null, project: yield* settled };
+            return { refused: null, project: yield* toClient };
           }),
 
         /** An agent changes a tab; its thread shows the change with Undo. */
@@ -2649,25 +2853,63 @@ This project is shared, so it has no general memory: use only the project scope,
             }
           }),
 
-        /** MCP connections: tokens live here and only here (see lib/McpConnections.ts). */
-        addMcp: (name: string, url: string, token: string, own: OwnClient | null) =>
-          mcp.add(name, url, token, own),
+        /** Which connections this project may use. In a shared project: only the caller's part. */
+        setGateway: (
+          next: McpGateway | null,
+          who: { readonly userId: string; readonly space: string },
+        ) =>
+          Effect.gen(function* () {
+            const current = yield* gateway;
 
-        removeMcp: (id: McpConnectionId) => mcp.remove(id),
+            if (inTeam()) {
+              yield* kv.put(Schema.String, `person:${who.userId}`, who.space);
 
-        checkMcp: (id: McpConnectionId) => mcp.check(id),
+              yield* saveInfo({
+                ...(yield* info),
+                gateway: Gateway.withOwn(
+                  current ?? { servers: [] },
+                  next === null ? [] : next.servers,
+                  who.userId,
+                ),
+              });
+            } else yield* saveInfo({ ...(yield* info), gateway: next });
 
-        startMcpSignIn: (id: McpConnectionId, redirectUri: string, documentUrl: string) =>
-          mcp.startSignIn(id, redirectUri, documentUrl),
+            return yield* toClient;
+          }),
 
-        finishMcpSignIn: (nonce: string, answer: Parameters<typeof mcp.finishSignIn>[1]) =>
-          mcp.finishSignIn(nonce, answer),
+        /** For the Api's gate: where a server is, its token, and the tools that this project may call. */
+        mcpTarget: (name: string) =>
+          Effect.gen(function* () {
+            const found = yield* reachByName(name);
 
-        mcpTarget: (name: string) => mcp.target(name),
+            if (found === null) return null;
 
-        mcpRejected: (name: string) => mcp.rejected(name),
+            const target = yield* owners.getByName(found.space).mcpTarget(found.connection.id);
 
-        mcpWantsMore: (name: string, scopes: ReadonlyArray<string>) => mcp.wantsMore(name, scopes),
+            return target === null ? null : { ...target, tools: found.tools };
+          }),
+
+        mcpRejected: (name: string) =>
+          Effect.gen(function* () {
+            const found = yield* reachByName(name);
+
+            if (found !== null)
+              yield* tellTrouble(
+                found.space,
+                yield* owners.getByName(found.space).mcpRejected(found.connection.id),
+              );
+          }),
+
+        mcpWantsMore: (name: string, scopes: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const found = yield* reachByName(name);
+
+            if (found !== null)
+              yield* tellTrouble(
+                found.space,
+                yield* owners.getByName(found.space).mcpWantsMore(found.connection.id, scopes),
+              );
+          }),
 
         mcpEventTypes: (id: McpConnectionId) => events.list(id),
 

@@ -5,6 +5,7 @@
 
 use crate::generated::contract::{CredentialStatus, RefreshCard, TranscribeSpeech, TranscribeSpeechPayload};
 use crate::models::{Offer, offer_for};
+use crate::plugins::Part;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -35,9 +36,9 @@ use crate::generated::contract::{
     EmptyPayload, GetModelSettings, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels,
 };
 use crate::generated::contract::{
-    Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpEventSubscriptions,
-    ListMcpEvents, ListScheduledTasks, McpConnectionStatus, McpEventSubscription, NetworkAccess, ProjectCustomization,
-    RemoveMcpConnectionPayload, SaveEnvironment, SaveEnvironmentPayload, ScheduledTask, SetupCache, UpdateProject,
+    Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpConnections,
+    ListMcpEventSubscriptions, ListScheduledTasks, McpConnection, McpEventSubscription, NetworkAccess,
+    ProjectCustomization, SaveEnvironment, SaveEnvironmentPayload, ScheduledTask, SetupCache, UpdateProject,
     UpdateProjectPayload,
 };
 use crate::generated::contract::{GetMe, Repository, ThreadKind};
@@ -79,12 +80,9 @@ pub enum Route {
     ProjectMemory(String),
     /// `/p/:projectId/environment`: the container template.
     Environment(String),
-    /// `/p/:projectId/mcp`: MCP connections.
-    Mcp(String),
-    /// `/p/:projectId/skills`: the project's skills, plugins and hooks.
-    Skills(String),
-    /// `/settings/skills`: skills and plugins for every project and chat.
-    GeneralSkills,
+    /// `/plugins/:tab` and `/p/:projectId/plugins/:tab`: MCP connections, skills, plugins and
+    /// hooks, of the person or as one project uses them.
+    Plugins(Option<String>, Part),
     /// `/settings/models`: the accounts that run agents, and the models the pickers offer.
     Models,
     /// `/p/:projectId/controls`: the project's agent controls.
@@ -107,14 +105,13 @@ impl Route {
             | Route::ProjectSettings(id)
             | Route::ProjectMemory(id)
             | Route::Environment(id)
-            | Route::Mcp(id)
-            | Route::Skills(id)
+            | Route::Plugins(Some(id), _)
             | Route::ProjectControls(id) => Some(id),
             Route::Home
             | Route::Projects
             | Route::General
             | Route::Memory
-            | Route::GeneralSkills
+            | Route::Plugins(None, _)
             | Route::Models
             | Route::Usage
             | Route::Tools
@@ -132,8 +129,6 @@ impl Route {
                 Route::ProjectSettings(_)
                     | Route::ProjectMemory(_)
                     | Route::Environment(_)
-                    | Route::Mcp(_)
-                    | Route::Skills(_)
                     | Route::ProjectControls(_)
                     | Route::Schedules(_)
                     | Route::ReviewAgents(_)
@@ -149,7 +144,6 @@ impl Route {
                 | Route::Memory
                 | Route::Models
                 | Route::Tools
-                | Route::GeneralSkills
                 | Route::Account
                 | Route::Team
         )
@@ -187,8 +181,6 @@ pub struct Data {
     pub environment: Option<Environment>,
     /// The environment's setup cache: `None` when it could not be read, `Some(None)` when none was built.
     pub setup_cache: Option<Option<SetupCache>>,
-    /// How many event types each MCP connection offers, by connection id.
-    pub mcp_event_types: Vec<(String, usize)>,
     pub mcp_subscriptions: Vec<McpEventSubscription>,
     /// The project's scheduled tasks.
     pub schedules: Vec<ScheduledTask>,
@@ -203,6 +195,8 @@ pub struct Data {
     pub memory_files: usize,
     /// Skills, subagents, commands and settings, on Skills and plugins.
     pub customization: Option<ProjectCustomization>,
+    /// The person's own MCP connections, on Plugins.
+    pub connections: Option<Vec<McpConnection>>,
     /// The owner's changes to the model pickers (Settings > Models).
     pub model_settings: Option<ModelSettings>,
     /// The effort levels of the known models, for Project settings.
@@ -259,6 +253,8 @@ pub struct State {
     pub settings_query: rune::TextEdit,
     /// The forms on Models, Account and Team.
     pub account: crate::account::Page,
+    /// The forms on Plugins.
+    pub plugins: crate::plugins::Page,
     /// This state is the right side.
     pub right: bool,
     /// The pointer is over the right side.
@@ -635,6 +631,7 @@ impl Default for State {
             page_is_old: false,
             settings_query: rune::TextEdit::default(),
             account: crate::account::Page::default(),
+            plugins: crate::plugins::Page::default(),
             route: Route::Home,
             data: Data::default(),
             now: now_ms(),
@@ -781,6 +778,8 @@ pub enum Update {
     Issues(String, crate::issues::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
     Tabs(Result<Box<Project>, ()>),
+    /// What a call on the Plugins page brought back.
+    Plugins(crate::plugins::News),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
     /// A site's icon arrived, for this host.
@@ -950,6 +949,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
         s.account = crate::account::Page::default();
+        s.plugins = crate::plugins::Page::default();
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
         s.issues = crate::issues::Panel::default();
@@ -1809,6 +1809,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
             }
             Update::Tabs(result) => crate::page::take(s, result),
+            Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
@@ -2196,16 +2197,13 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         }
     }
 
-    if let (Route::Mcp(project_id), Some(project)) = (route, &data_out.project) {
-        for connection in project.mcp.iter().filter(|c| c.status == McpConnectionStatus::Active) {
-            let key =
-                RemoveMcpConnectionPayload { project_id: project_id.clone(), connection_id: connection.id.clone() };
-            let count = client.call::<ListMcpEvents>(&key).map(|types| types.len()).unwrap_or(0);
-            data_out.mcp_event_types.push((connection.id.clone(), count));
+    if let Route::Plugins(project_id, Part::Connections) = route {
+        data_out.connections = client.call::<ListMcpConnections>(&()).ok();
+        if let Some(project_id) = project_id {
+            data_out.mcp_subscriptions = client
+                .call::<ListMcpEventSubscriptions>(&GetProjectPayload { project_id: project_id.clone() })
+                .unwrap_or_default();
         }
-        data_out.mcp_subscriptions = client
-            .call::<ListMcpEventSubscriptions>(&GetProjectPayload { project_id: project_id.clone() })
-            .unwrap_or_default();
     }
 
     // Every screen: the sidebar shows who is signed in.
@@ -2224,6 +2222,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     }
     if let Route::ProjectControls(id) = route {
         let payload = GetControlsPayload { project_id: Some(id.clone()), thread_id: None };
+        data_out.controls = client.call::<GetControls>(&payload).ok();
+    }
+    if let Route::Plugins(project_id, Part::Skills) = route {
+        let payload = GetControlsPayload { project_id: project_id.clone(), thread_id: None };
         data_out.controls = client.call::<GetControls>(&payload).ok();
     }
     if let Route::Tools | Route::Models = route {
@@ -2487,8 +2489,10 @@ pub fn resolve_controls(view: &ControlsView) -> Effective {
 /// The layer the controls editor on show changes, and the ids it needs.
 pub fn controls_target(s: &State) -> Option<(ControlsScope, Option<String>, Option<String>)> {
     match &s.route {
-        Route::Tools | Route::Models => Some((ControlsScope::General, None, None)),
-        Route::ProjectControls(id) => Some((ControlsScope::Project, Some(id.clone()), None)),
+        Route::Tools | Route::Models | Route::Plugins(None, _) => Some((ControlsScope::General, None, None)),
+        Route::ProjectControls(id) | Route::Plugins(Some(id), _) => {
+            Some((ControlsScope::Project, Some(id.clone()), None))
+        }
         Route::Thread(id, _) | Route::Project(id) => {
             Some((ControlsScope::Chat, Some(id.clone()), Some(thread_on_show(s)?)))
         }
@@ -2684,11 +2688,11 @@ pub fn report(
     });
 }
 
-/// The `.claude` folder the Skills and plugins screen on show edits: a project's, or `general`.
+/// The `.claude` folder that the Plugins page on show edits: a project's, or `general`.
 pub fn customization_scope(route: &Route) -> Option<&str> {
     match route {
-        Route::Skills(id) => Some(id),
-        Route::GeneralSkills | Route::Tools => Some(GENERAL_SCOPE),
+        Route::Plugins(_, Part::Connections) => None,
+        Route::Plugins(project_id, _) => Some(project_id.as_deref().unwrap_or(GENERAL_SCOPE)),
         _ => None,
     }
 }

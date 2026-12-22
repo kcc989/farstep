@@ -5,25 +5,26 @@ use rune::{El, Icon, col, el, row, text_input};
 
 use super::parts::{elevate, icon, icon_button, label, link};
 use super::{
-    account, app_general, controls, environment, general, integrations, mcp, memory, models, preferences, reviews,
-    schedules, sidebar, skills, team, tools,
+    account, app_general, controls, environment, general, integrations, memory, models, preferences, reviews,
+    schedules, sidebar, team, tools,
 };
 use crate::app::{Route, State};
 use crate::generated::contract::{McpConnectionStatus, Role};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::plugins::Part;
 use crate::theme::{UI, sans};
 use crate::window::close;
 
 /// A section's name, its icon and its route.
 type Section = (&'static str, &'static Icon, fn(String) -> Route);
 
-const SECTIONS: [Section; 8] = [
+const SECTIONS: [Section; 7] = [
     ("General", &icons::GEAR, Route::ProjectSettings),
     ("Memory", &icons::BOOK, Route::ProjectMemory),
     ("Environment", &icons::CLOUD, Route::Environment),
-    ("MCP connections", &icons::LINK, Route::Mcp),
-    ("Skills and plugins", &icons::STAR, Route::Skills),
+    // A page of its own: the window closes.
+    ("Plugins", &icons::PLUG, |id| Route::Plugins(Some(id), Part::Connections)),
     ("Agent controls", &icons::SLIDERS, Route::ProjectControls),
     ("Review agents", &icons::SEARCH, Route::ReviewAgents),
     ("Scheduled tasks", &icons::CLOCK, Route::Schedules),
@@ -43,7 +44,7 @@ fn tab(p: &Palette, name: &str, glyph: &'static Icon, route: Route, on: bool, do
 
 fn project_tab(s: &State, p: &Palette, id: &str, (name, glyph, route): Section) -> El {
     let route = route(id.to_owned());
-    let expired = matches!(route, Route::Mcp(_))
+    let expired = matches!(route, Route::Plugins(..))
         && s.data.project.as_ref().is_some_and(|project| {
             project.mcp.iter().any(|connection| connection.status == McpConnectionStatus::Expired)
         });
@@ -107,7 +108,7 @@ fn nav(p: &Palette, tabs: impl IntoIterator<Item = El>) -> El {
 type Entry = (&'static str, &'static str, Route);
 
 /// Each setting by its name, and by the names it had before.
-const INDEX: [Entry; 27] = [
+const INDEX: [Entry; 26] = [
     ("Appearance", "theme dark light system mode color", Route::General),
     ("How much of the work shows", "detail thinking steps verbose chats", Route::General),
     ("Suggest the next message", "suggestions chats", Route::General),
@@ -124,7 +125,6 @@ const INDEX: [Entry; 27] = [
     ("Run commands", "agent controls permissions bash allow ask", Route::Tools),
     ("Change files", "agent controls permissions edit", Route::Tools),
     ("Search the web and read pages", "agent controls permissions browse", Route::Tools),
-    ("Skills and plugins", "hooks subagents slash commands marketplace", Route::GeneralSkills),
     ("Name and email", "profile", Route::Account),
     ("Signed in on", "devices sign out token cli sessions", Route::Account),
     ("Passkeys", "touch id face id sign-in security", Route::Account),
@@ -142,7 +142,7 @@ fn page_name(route: &Route) -> &'static str {
     match route {
         Route::Preferences | Route::Memory => "Preferences",
         Route::Models => "Models",
-        Route::Tools | Route::GeneralSkills => "Tools",
+        Route::Tools => "Tools",
         Route::Account => "Account",
         Route::Team => "Team",
         _ => "General",
@@ -278,7 +278,6 @@ fn account_view(s: &State, p: &Palette, width: f32, height: f32) -> El {
         Route::Memory => below(p, "Preferences", Route::Preferences, memory::view(s, p)),
         Route::Models => models::view(s, p),
         Route::Tools => tools::view(s, p),
-        Route::GeneralSkills => below(p, "Tools", Route::Tools, skills::view(s, p, true)),
         Route::Account => account::view(s, p),
         Route::Team => team::view(s, p),
         _ => app_general::view(s, p),
@@ -299,8 +298,6 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     let section = match &s.route {
         Route::ProjectMemory(_) => memory::project_view(s, p),
         Route::Environment(_) => environment::view(s, p),
-        Route::Mcp(id) => mcp::view(s, p, id),
-        Route::Skills(_) => skills::view(s, p, false),
         Route::ProjectControls(_) => controls::view(s, p),
         Route::ReviewAgents(_) => reviews::view(s, p),
         Route::Schedules(id) => schedules::view(s, p, id),

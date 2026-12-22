@@ -214,8 +214,6 @@ differ by more than 16):
 | Scheduled tasks      | 0.9%  | 0.9% |
 | Project settings     | 2.1%  | 1.8% |
 | Environment          | 1.8%  | 1.6% |
-| MCP connections      | 0.8%  | 0.7% |
-| Skills and plugins   | 1.5%  | 1.4% |
 | Agent controls       | 1.3%  | 1.1% |
 | Thread with approval | 1.5%  | 1.3% |
 | Usage                | 1.6%  | 1.5% |
@@ -259,8 +257,8 @@ What still differs:
   the Time field takes 24-hour `HH:MM` where the browser shows a time picker. Project settings: the default model and
   credential pick from the system pop-up menu and save with Save; New file, Add repository and
   Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add
-  secret and Replace open no form yet, and .env lines are not checked before saving. MCP: Add connection, Change token, sign-in and new
-  event subscriptions are still to come (Check and Remove work).
+  secret and Replace open no form yet, and .env lines are not checked before saving. Plugins: a
+  new event subscription still needs the web app (Stop works here).
 
 ## Fonts
 
