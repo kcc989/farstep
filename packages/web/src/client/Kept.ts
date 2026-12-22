@@ -1,12 +1,9 @@
 import * as Effect from "effect/Effect";
-import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import { KeyValueStore } from "effect/persistence";
 import { QueryPersistence } from "effect/ui";
 import * as Session from "./Session.ts";
-
-/** Names a server and token without holding the token. */
-const ownerOf = (url: string, token: string) => String(Hash.string(`${url} ${token}`));
+import * as Transcripts from "./Transcripts.ts";
 
 /** Drop what was kept for another server or token. */
 const forgetOthers = (owner: string | null) => {
@@ -22,11 +19,11 @@ const forgetOthers = (owner: string | null) => {
  * signs in next never sees what someone else had.
  */
 export const layer = Layer.unwrap(
-  Effect.sync(() => {
-    const token = Session.token();
-    const owner = token === null ? null : ownerOf(Session.apiUrl(), token);
+  Effect.gen(function* () {
+    const owner = Session.owner();
 
     forgetOthers(owner);
+    yield* Effect.forkDetach(Transcripts.forgetOthers(owner));
 
     return owner === null
       ? Layer.empty

@@ -896,6 +896,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.before = Some(s.route.clone());
     }
     crate::beside::page_goes(s, &route);
+    crate::transcripts::keep(s);
     let generation = s.live.generation.fetch_add(1, Ordering::SeqCst) + 1;
     crate::drafts::swap(s, &route);
     if route.project_id() != s.route.project_id() {
@@ -934,7 +935,6 @@ pub fn navigate(s: &mut State, route: Route) {
         s.controls_expanded = None;
         s.controls_error = None;
     }
-    s.data.entries.clear();
     s.answer = None;
     s.opening = crate::reveal::Opening::default();
     s.read = false;
@@ -946,12 +946,11 @@ pub fn navigate(s: &mut State, route: Route) {
         show_kept(&mut s.data, load(&client().kept(), &route, false));
     }
     s.data.reviews.clear();
-    // The thread's summary from the list shows its header and rail before the load lands.
-    s.data.thread = match &route {
-        Route::Thread(_, id) => s.data.threads.iter().find(|thread| &thread.id == id).cloned(),
-        _ => None,
-    };
     s.route = route.clone();
+    // The thread's summary from the list shows its header and rail before the load lands.
+    let shown = thread_on_show(s);
+    s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
+    s.data.entries = crate::transcripts::of_shown(s);
     let (sender, current) = (s.live.sender.clone(), s.live.generation.clone());
     let waker = s.live.waker.clone();
     let send = move |update: Update| {
@@ -1751,7 +1750,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         match update {
             Update::Connected(..) | Update::BrowserSignedIn(..) | Update::Unsent(..) => {}
             Update::Loaded(data) => {
+                // The kept messages stay until the thread's own come. Without the project, the
+                // person may not see them any more.
+                let kept = std::mem::take(&mut s.data.entries);
                 s.data = *data;
+                if s.data.project.is_some() {
+                    s.data.entries = kept;
+                }
                 crate::window::tell_page(s);
                 fill_forms(s);
             }
@@ -1960,6 +1965,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let metered = meter_voice(s, clock, tx);
     let (more_text, text_next) = crate::reveal::track(&mut s.answer, &s.data.entries, clock);
     let (opened, open_next) = s.opening.track(s.read, clock);
+    if opened {
+        crate::transcripts::keep(s);
+    }
     for next in [text_next, open_next] {
         match next {
             // Zero is the next frame of the display.
@@ -2053,7 +2061,7 @@ fn meter_voice(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
 }
 
 /// One `WatchThread` event. A stream starts by replaying the thread, so entries already held
-/// are skipped.
+/// keep their place.
 pub fn apply(data: &mut Data, event: ThreadEvent) {
     match event {
         ThreadEvent::Summary { thread } => {
@@ -2065,8 +2073,10 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
         ThreadEvent::Appended { entry } => {
             // A stored entry ends the answer in progress: it has the complete text.
             data.entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
-            if !data.entries.iter().any(|known| entry_id(known) == entry_id(&entry)) {
-                data.entries.push(entry);
+            match data.entries.iter_mut().find(|known| entry_id(known) == entry_id(&entry)) {
+                // A kept entry may have its long texts cut.
+                Some(known) => *known = entry,
+                None => data.entries.push(entry),
             }
         }
         ThreadEvent::Delta { entry_id, text, offset } => write_draft(&mut data.entries, &entry_id, &text, offset),
@@ -2509,8 +2519,11 @@ pub fn delete_thread(s: &mut State) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     std::thread::spawn(move || {
-        let update = match client().call::<DeleteThread>(&WatchThreadPayload { thread_id }) {
-            Ok(()) => Update::Open(Route::Project(project_id)),
+        let update = match client().call::<DeleteThread>(&WatchThreadPayload { thread_id: thread_id.clone() }) {
+            Ok(()) => {
+                crate::transcripts::deleted(&thread_id);
+                Update::Open(Route::Project(project_id))
+            }
             Err(e) => Update::SendFailed(format!("Could not delete the thread: {e}"), String::new(), Vec::new()),
         };
         if sender.send((generation, update)).is_ok()

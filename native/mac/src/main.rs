@@ -36,6 +36,7 @@ mod sizes;
 mod slash;
 mod tasks;
 mod theme;
+mod transcripts;
 mod ui;
 mod update;
 mod web;
@@ -251,6 +252,7 @@ fn main() -> std::process::ExitCode {
     .on_quit(|s: &mut State, _| {
         drafts::save(s);
         cache::save();
+        transcripts::keep_all(s);
         update::on_quit(s);
     });
     match update::first_place() {
