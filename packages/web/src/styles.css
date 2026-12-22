@@ -1815,7 +1815,7 @@ button.model-picker {
 }
 
 .model-menu-panel {
-  right: 0;
+  right: calc(-1 * var(--menu-shift, 0px));
   bottom: calc(100% + 8px);
   max-height: min(560px, var(--menu-room, 60vh));
   overflow-y: auto;
@@ -1935,6 +1935,48 @@ button.model-picker {
   bottom: 0;
   width: 14px;
   content: "";
+}
+
+@media (width > 760px) {
+  .more-right .model-submenu {
+    right: auto;
+    left: calc(100% + 6px);
+  }
+
+  .more-right .model-menu-more:hover::after {
+    right: auto;
+    left: calc(100% - 6px);
+  }
+
+  /* No room on either side: the list opens inside the menu, on click, and the menu scrolls. */
+  .model-menu-panel.more-inside {
+    overflow-y: auto;
+  }
+
+  .more-inside .model-menu-list {
+    flex: none;
+    overflow: visible;
+  }
+
+  .more-inside .model-submenu {
+    position: static;
+    width: auto;
+    max-height: none;
+    padding: 0;
+    box-shadow: none;
+  }
+
+  .more-inside .model-menu-more:hover::after {
+    content: none;
+  }
+
+  .more-inside .model-menu-more:not(.open) > .model-submenu {
+    display: none;
+  }
+
+  .more-inside .model-menu-more.open .model-menu-chevron {
+    transform: rotate(90deg);
+  }
 }
 
 .send-button {
