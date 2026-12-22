@@ -34,6 +34,11 @@ export const AgentEvent = Schema.TaggedUnion({
     usedTokens: Schema.NullOr(Schema.Number),
     windowTokens: Schema.NullOr(Schema.Number),
   },
+  /**
+   * The provider summarized the older turns so the conversation fits its window. `auto` when
+   * it did so on its own, not for `/compact`. Only what the model sees changes.
+   */
+  Compacted: { auto: Schema.Boolean },
   TurnEnded: {
     stopReason: Schema.Literals(["end", "interrupted", "error"]),
     error: Schema.NullOr(Schema.String),

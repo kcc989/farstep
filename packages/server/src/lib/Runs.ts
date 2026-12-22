@@ -90,6 +90,7 @@ export const note = (draft: Draft, event: AgentEvent): Draft | null =>
     Thinking: () => null,
     Session: () => null,
     Context: () => null,
+    Compacted: () => null,
   });
 
 const outcomeOf = (draft: Draft): RunOutcome => {

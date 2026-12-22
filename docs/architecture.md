@@ -85,6 +85,10 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
+Context: Mode A threads compact at a budget from the model's window and the thread kind
+(`lib/ContextBudget.ts`); Claude Code compacts by itself; Antigravity cannot. See
+`docs/context-management.md`.
+
 ## Durability
 
 - Mode A: the Pi Durable harness stores loop, transcript and queue in the `Thread` DO

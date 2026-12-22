@@ -164,8 +164,13 @@ const Line = Schema.Struct({
       ),
     }),
   ),
-  /** Claude Code `compact_boundary`: the context size after a compaction, when it says. */
-  compact_metadata: Schema.optional(Schema.Struct({ post_tokens: Schema.optional(Schema.Number) })),
+  /** Claude Code `compact_boundary`: what started a compaction, and the context size after it. */
+  compact_metadata: Schema.optional(
+    Schema.Struct({
+      trigger: Schema.optional(Schema.String),
+      post_tokens: Schema.optional(Schema.Number),
+    }),
+  ),
   /** Set on a subagent's messages; their usage is not the main context. */
   parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)),
   /** Claude Code result: per model, with its context window. */
@@ -326,6 +331,11 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
       // Synthetic messages (such as a command's answer) report zero; they say nothing of the context.
       if (line.type === "assistant" && used > 0 && (line.parent_tool_use_id ?? null) === null)
         events.push(AgentEvent.cases.Context.make({ usedTokens: used, windowTokens: null }));
+
+      if (line.subtype === "compact_boundary")
+        events.push(
+          AgentEvent.cases.Compacted.make({ auto: line.compact_metadata?.trigger !== "manual" }),
+        );
 
       const compactedTo = line.compact_metadata?.post_tokens;
 

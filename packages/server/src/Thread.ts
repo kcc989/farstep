@@ -326,6 +326,10 @@ const MAX_FAILURES = 5;
 const UPCALL_TRIES = 3;
 
 /** What the chat shows when a turn ends with no text from the model and no error. */
+/** What the owner reads when the agent compacted its context by itself. */
+export const AUTO_COMPACT_NOTICE =
+  "Context compacted: the agent now works from a summary of the earlier turns. This chat still shows all of them.";
+
 export const NO_REPLY_NOTICE =
   "The model ended the turn without a reply. Send the message again, or choose another model.";
 
@@ -1923,6 +1927,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               yield* setSummary({ context });
             }),
+          Compacted: (value) => {
+            compacted = true;
+
+            // `/compact` says so in its own reply; a compaction the agent chose needs a line.
+            return value.auto
+              ? append(Entry.cases.Notice.make({ id: "", at: 0, text: AUTO_COMPACT_NOTICE }))
+              : Effect.void;
+          },
           TurnEnded: (value) =>
             value.error === null
               ? Effect.void

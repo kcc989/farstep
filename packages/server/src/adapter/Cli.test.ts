@@ -87,3 +87,23 @@ describe("the cost of a turn from a running total", () => {
     expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s1", 0.125)).toBe(0.125);
   });
 });
+
+/** A Claude Code `compact_boundary` line. */
+const boundary = (trigger: string) =>
+  JSON.stringify({
+    type: "system",
+    subtype: "compact_boundary",
+    compact_metadata: { trigger, pre_tokens: 380_000, post_tokens: 24_000 },
+  });
+
+describe("Claude Code's compact boundary", () => {
+  it("says whether the CLI compacted by itself, and the new context size", () => {
+    expect(eventsOfLine(boundary("auto"))).toEqual([
+      AgentEvent.cases.Compacted.make({ auto: true }),
+      AgentEvent.cases.Context.make({ usedTokens: 24_000, windowTokens: null }),
+    ]);
+    expect(eventsOfLine(boundary("manual"))[0]).toEqual(
+      AgentEvent.cases.Compacted.make({ auto: false }),
+    );
+  });
+});
