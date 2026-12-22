@@ -21,6 +21,7 @@ mod integrations;
 mod keys;
 mod layer;
 mod memory;
+mod projects;
 mod reveal;
 mod rpc;
 mod slash;
@@ -56,6 +57,8 @@ type Scene = (&'static str, fn(&mut State));
 const SCENES: &[Scene] = &[
     ("home", |s| open(s, Route::Home)),
     ("chat", |s| open(s, Route::Project("proj_farstep".into()))),
+    ("projects", |s| open(s, Route::Projects)),
+    ("new-project", |s| open(s, Route::NewProject)),
     ("notifications", |s| open(s, Route::Notifications("proj_farstep".into()))),
     ("memory", |s| open(s, Route::Memory)),
     ("device", |s| open(s, Route::Device)),

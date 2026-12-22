@@ -235,7 +235,10 @@ fn home_mode(app: &State, s: &State, p: &Palette, projects: &[(String, String)])
     let nav = vec![
         link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
         search_row(p),
-        nav_row(p, &icons::OVERVIEW, "Projects", false, None),
+        link(
+            nav_row(p, &icons::OVERVIEW, "Projects", matches!(s.route, Route::Projects | Route::NewProject), None),
+            Route::Projects,
+        ),
         link(nav_row(p, &icons::SLIDERS, "Settings", false, None), Route::Settings),
     ];
     let rows = projects

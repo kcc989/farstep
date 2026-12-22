@@ -59,6 +59,7 @@ fn found_row(p: &Palette, found: Found, index: usize, selected: bool) -> El {
         Mark::Overview => icon(&icons::OVERVIEW, 16.0, p.ink3.c()),
         Mark::Bell => icon(&icons::BELL, 16.0, p.ink3.c()),
         Mark::Sliders => icon(&icons::SLIDERS, 16.0, p.ink3.c()),
+        Mark::Plus => icon(&icons::PLUS, 16.0, p.ink3.c()),
         Mark::Key => icon(&icons::KEY, 16.0, p.ink3.c()),
     };
     let mut line = row().w_full().h(40.0).px(10.0).gap(10.0).items_center().radius(tokens::RADIUS_BUTTON);
