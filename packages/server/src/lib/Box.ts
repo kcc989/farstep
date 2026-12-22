@@ -52,11 +52,13 @@ export const armEgress = (box: ContainerClient, egress: Cloudflare.Fetcher) =>
 export const INSTANCE: WorkspaceSize = "standard-1";
 
 /**
- * How long a workspace stays up after its Durable Object went quiet. With no timeout the
- * platform stops the container a few seconds after each answer, and the next message
- * pays for a full start, the clones and the setup again.
+ * How long a workspace stays up with nothing to do. The platform counts it from when the
+ * Durable Object went quiet; with no timeout it stops the container a few seconds after each
+ * answer, and the next message pays for a full start, the clones and the setup again. An open
+ * chat or a timer keeps the object awake, so the Thread counts the same time itself
+ * (Thread.ts, `stopUnused`).
  */
-const IDLE_MS = 15 * 60 * 1000;
+export const IDLE_MS = 15 * 60 * 1000;
 
 const SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 const TRUSTED_COPY = "/usr/local/share/ca-certificates/cloudflare-containers-ca.crt";
@@ -182,6 +184,38 @@ export interface Snapshot {
   readonly at: number;
 }
 
+/** Its time is when the last good save began: a file that is newer is not in that save. */
+const SAVED_FILE = "/var/farstep/saved";
+
+/** The same for a save that has not ended yet. A restored disk has it, from its own save. */
+const SAVING_FILE = "/var/farstep/saving";
+
+/** Shell: the save that made SAVING_FILE is stored. The file keeps its time. */
+export const MARK_SAVED = `{ mv -f ${SAVING_FILE} ${SAVED_FILE} 2>/dev/null || true; }`;
+
+/** Above this load, a command that the agent left running (a build, a test run) is at work. */
+const BUSY_LOAD = 0.1;
+
+/** What an unused workspace still has to do, as one line for `readUse`. */
+const USE = [
+  "cut -d' ' -f2 /proc/loadavg",
+  `{ [ -f ${SAVED_FILE} ] && [ -z "$(find /workspace /var/farstep/turn-* -newer ${SAVED_FILE} -print -quit 2>/dev/null)" ]; } && echo saved || echo changed`,
+].join("; ");
+
+/** Read the output of `USE`. What cannot be read counts as changed files, and as no work. */
+export const readUse = (output: string) => {
+  const [load = "", files = ""] = output.trim().split("\n");
+
+  return { busy: Number(load) >= BUSY_LOAD, saved: files === "saved" };
+};
+
+/**
+ * Whether a workspace that no turn uses is still at work (its load over five minutes), and
+ * whether its last save has all its files.
+ */
+export const use = (box: ContainerClient) =>
+  Effect.map(run(box, ["sh", "-c", USE]), (out) => readUse(out.stdout));
+
 /**
  * Save the running container's whole filesystem: the repositories with their
  * uncommitted work, what setup installed, and the vendor CLI's conversation files.
@@ -193,7 +227,7 @@ export const snapshot = (box: ContainerClient, name: string) =>
     const image = yield* box.image;
 
     // Written data must be on the disk that is saved.
-    yield* run(box, ["sync"]).pipe(Effect.ignore);
+    yield* run(box, ["sh", "-c", `touch ${SAVING_FILE}; sync`]).pipe(Effect.ignore);
 
     const saved = yield* box.snapshotContainer({ name: name.slice(0, 60) });
     const made: Snapshot = { id: saved.id, image, bytes: saved.size, at: Date.now() };
