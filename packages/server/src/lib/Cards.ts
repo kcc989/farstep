@@ -320,7 +320,11 @@ const gamesOf = (board: Scoreboard): ReadonlyArray<Played> =>
 
     const state = stateOf(event.status.type.state);
     const play = state === "live" ? event.competitions[0]?.situation : undefined;
-    const holder = [home, away].find((item) => item.team.id === play?.possession)?.team;
+
+    const holder =
+      play?.possession === undefined
+        ? undefined
+        : [home, away].find((item) => item.team.id === play.possession)?.team;
 
     const situation = [
       holder === undefined ? "" : `${holder.abbreviation ?? holder.displayName ?? ""} ball`,

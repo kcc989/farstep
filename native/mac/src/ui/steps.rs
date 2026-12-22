@@ -146,7 +146,8 @@ fn code(p: &Palette, text: &str) -> El {
         .radius(10.0)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
-        .child(label(shown, mono(tokens::TYPE_CODE, 20.0, 400.0), p.ink2.c()).wrap().w_full())
+        // A long word, as one line of JSON is, breaks inside the box.
+        .child(label(shown, mono(tokens::TYPE_CODE, 20.0, 400.0), p.ink2.c()).wrap_anywhere().w_full())
 }
 
 /// `.diff`: an edit's output, with added and removed lines tinted.

@@ -211,3 +211,14 @@ pub const READING_WIDTH: f32 = 680.0;
 pub const COMPOSER_WIDTH: f32 = 720.0;
 pub const RAIL_WIDTH: f32 = 320.0;
 pub const INSET: f32 = 8.0;
+
+/// The skies of a weather card, top then bottom, the same in light and dark.
+pub const SKY_CLEAR: [Rgba; 2] = [Rgba::hex(0x3F7FDB, 1.0), Rgba::hex(0x2A5CB4, 1.0)];
+pub const SKY_PARTLY: [Rgba; 2] = [Rgba::hex(0x4A78C6, 1.0), Rgba::hex(0x30589C, 1.0)];
+pub const SKY_CLOUDY: [Rgba; 2] = [Rgba::hex(0x63748D, 1.0), Rgba::hex(0x46566D, 1.0)];
+pub const SKY_FOG: [Rgba; 2] = [Rgba::hex(0x7B8595, 1.0), Rgba::hex(0x5A6370, 1.0)];
+pub const SKY_RAIN: [Rgba; 2] = [Rgba::hex(0x4B6585, 1.0), Rgba::hex(0x31455E, 1.0)];
+pub const SKY_SNOW: [Rgba; 2] = [Rgba::hex(0x7289A8, 1.0), Rgba::hex(0x506682, 1.0)];
+pub const SKY_STORM: [Rgba; 2] = [Rgba::hex(0x414A66, 1.0), Rgba::hex(0x282F44, 1.0)];
+pub const SKY_NIGHT: [Rgba; 2] = [Rgba::hex(0x222F54, 1.0), Rgba::hex(0x151D36, 1.0)];
+pub const ON_SKY: Rgba = Rgba::hex(0xFFFFFF, 1.0);

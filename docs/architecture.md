@@ -283,8 +283,9 @@ read better as a picture. An artifact is for all other things to look at.
 - **A new card.** Add a case to `Card` in the contract, a tool in
   `lib/Cards.ts`, and a view in `web/src/ui/Cards.ts`. Colors come from the
   design tokens (`sky` holds the weather skies).
-- **Not done.** The Mac app shows the tool step, not the card. The map does
-  not pan or zoom. Leagues outside the list in `LEAGUES` need a web search.
+- **Mac app.** `native/mac/src/card.rs` reads the same `Card:` line and
+  `ui/cards.rs` draws the three cards. Logos and map tiles load like site icons.
+- **Not done.** The map does not pan or zoom. Leagues outside the list in `LEAGUES` need a web search.
 
 ## Voice input
 

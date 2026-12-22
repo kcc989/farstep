@@ -8,6 +8,7 @@ mod app;
 mod audio;
 mod beside;
 mod browser;
+mod card;
 mod code;
 mod config;
 mod connect;
@@ -131,6 +132,10 @@ const SCENES: &[Scene] = &[
         s.open_steps.extend(["cs2", "step-cs2"].map(String::from));
         app::ask_favicons(s, true);
     }),
+    // A chat whose answer carries a card: a forecast, a scoreboard, a map.
+    ("card-weather", |s| open(s, Route::Project("chat_weather".into()))),
+    ("card-scores", |s| open(s, Route::Project("chat_scores".into()))),
+    ("card-map", |s| open(s, Route::Project("chat_map".into()))),
     // The thread with its steps block open, and one row of each kind open in it.
     ("steps", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));

@@ -609,6 +609,13 @@ const tokensRs = [
     ([token, value]) => `pub const ${snake(token).toUpperCase()}: f32 = ${px(value)};`,
   ),
   "",
+  docLine("The skies of a weather card, top then bottom, the same in light and dark."),
+  ...Object.entries(Tokens.sky).map(
+    ([name, [top, bottom]]) =>
+      `pub const SKY_${name.toUpperCase()}: [Rgba; 2] = [${rgba(top) ?? ""}, ${rgba(bottom) ?? ""}];`,
+  ),
+  `pub const ON_SKY: Rgba = ${rgba(Tokens.onSky) ?? ""};`,
+  "",
 ].join("\n");
 
 /* ---------- Icons ---------- */
