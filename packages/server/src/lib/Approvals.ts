@@ -11,10 +11,12 @@ import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type { RuntimeContext } from "alchemy";
 import type * as Kv from "./Kv.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { READ_TOOLS } from "./FilesMcp.ts";
+import { CODE_KEY } from "./CodeMode.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
 /**
@@ -54,6 +56,9 @@ const refuse = (message: string): Verdict => ({ ok: false, message });
 /** The thread's own MCP servers: always on, never asked about. */
 const INTERNAL = new Set([MEMORY_SERVER, CARDS_SERVER, "farstep"]);
 
+/** Claude Code's name of the tool that runs a program (code mode). */
+const RUN_PROGRAM = "mcp__farstep__run_program";
+
 /** A controls key, and whether the tool changes nothing. */
 export interface ToolKey {
   readonly key: string;
@@ -78,6 +83,9 @@ export const claudeKey = (name: string): ToolKey => {
 
   if (name === "WebFetch") return { key: "web_fetch", readOnly: false };
 
+  // A program changes nothing itself; each call that it makes comes through the gate.
+  if (name === RUN_PROGRAM) return { key: CODE_KEY, readOnly: true };
+
   if (name.startsWith("mcp__")) return { key: name, readOnly: false };
 
   // Planning and bookkeeping tools (TodoWrite, Task, Skill, ExitPlanMode, …) change no files.
@@ -91,6 +99,7 @@ const CLAUDE_TOOLS = new Map<string, ReadonlyArray<string>>([
   ["read", ["Read", "Grep", "Glob"]],
   ["web_search", ["WebSearch"]],
   ["web_fetch", ["WebFetch"]],
+  [CODE_KEY, [RUN_PROGRAM]],
 ]);
 
 /**
@@ -173,6 +182,12 @@ export interface Deps {
 const key = (approvalId: string) => `appr:${approvalId}`;
 
 export const make = (deps: Deps) => {
+  // One at a time: two calls of one program must not both use a single approval.
+  const lock = Semaphore.makeUnsafe(1);
+
+  /** Programs (code mode) with a question to the owner. One loop must not ask fifty times. */
+  const waiting = new Set<string>();
+
   /** File the question for the owner, and tell the agent to wait for the answer. */
   const ask = (tool: string, input: string, limit: number) =>
     Effect.gen(function* () {
@@ -189,8 +204,11 @@ export const make = (deps: Deps) => {
       );
     });
 
-  /** Whether one call may run now. An "ask" files an Approval and refuses this call. */
-  const gate = (tool: string, input: string, readOnly: boolean) =>
+  /**
+   * Whether one call may run now. An "ask" files an Approval and refuses this call. `program`
+   * names the program that makes the call, if one does: each asks the owner once.
+   */
+  const gate = (tool: string, input: string, readOnly: boolean, program?: string) =>
     Effect.gen(function* () {
       const server = /^mcp__(.+?)__/.exec(tool)?.[1];
 
@@ -227,8 +245,14 @@ export const make = (deps: Deps) => {
         return ALLOW;
       }
 
+      if (program !== undefined) {
+        if (waiting.has(program)) return refuse(ONE_QUESTION);
+
+        waiting.add(program);
+      }
+
       return yield* ask(tool, input, INPUT_LIMIT);
-    }).pipe(Effect.orDie);
+    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   const answer = (approvalId: string, decision: Decision, reason = "") =>
     Effect.gen(function* () {
@@ -280,6 +304,9 @@ export const make = (deps: Deps) => {
 
   return { gate, answer, open };
 };
+
+const ONE_QUESTION =
+  "This call needs the owner's approval too, but they already have a question about another call of this program. End your turn and wait for that answer, then run a program for the calls that are left.";
 
 /** What the agent hears about its plan. */
 const planAnswer = (decision: Decision, reason: string) => {

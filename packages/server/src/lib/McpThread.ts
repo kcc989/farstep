@@ -218,14 +218,24 @@ export interface Host<R> {
   readonly toolsChanged: Effect.Effect<void, never, R>;
 }
 
-const resultText = (name: string, tool: ToolInfo, result: Modern.JsonObject) => {
+/** Characters of a result the model reads, and that a program (code mode) can work through. */
+const RESULT_LIMIT = 60_000;
+
+const PROGRAM_RESULT_LIMIT = 400_000;
+
+const resultText = (name: string, tool: ToolInfo, result: Modern.JsonObject, program: boolean) => {
   const { isError, text } = Modern.textOfResult(result);
 
-  return `${isError ? "error: " : ""}${text.slice(0, 60_000)}${Modern.appResourceOf(tool["_meta"]) === null ? "" : `\n(The ${name} app for this result is shown to the owner.)`}`;
+  if (program) return `${isError ? "error: " : ""}${text.slice(0, PROGRAM_RESULT_LIMIT)}`;
+
+  return `${isError ? "error: " : ""}${text.slice(0, RESULT_LIMIT)}${Modern.appResourceOf(tool["_meta"]) === null ? "" : `\n(The ${name} app for this result is shown to the owner.)`}`;
 };
 
 const waitingText = (name: string, tool: ToolInfo) =>
   `The ${name} server needs input from the owner before ${tool.name} can finish. The owner has been asked in the thread. The result will arrive as a later message: do not call this tool again for the same request.`;
+
+/** A note in place of a result that comes later. A program has no data to go on with: an error there. */
+const later = (note: string, program: boolean) => (program ? `error: ${note}` : note);
 
 /** A stored tool in the shape the Effect client wants back. */
 const asLegacyTool = (tool: ToolInfo) =>
@@ -488,12 +498,13 @@ export const make = <R>(host: Host<R>) => {
     args: Modern.JsonObject,
     outcome: Modern.CallOutcome,
     rounds: number,
+    program: boolean,
   ): Effect.Effect<string, McpThreadError, R | RuntimeContext> =>
     Effect.gen(function* () {
       if (outcome.kind === "complete") {
-        yield* showApp(name, tool, args, outcome.result);
+        if (!program) yield* showApp(name, tool, args, outcome.result);
 
-        return resultText(name, tool, outcome.result);
+        return resultText(name, tool, outcome.result, program);
       }
 
       if (outcome.kind === "input_required") {
@@ -506,7 +517,7 @@ export const make = <R>(host: Host<R>) => {
             requestState: outcome.requestState,
           }).pipe(Effect.mapError((cause) => fail(cause.message)));
 
-          return yield* settle(name, tool, args, retried, rounds + 1);
+          return yield* settle(name, tool, args, retried, rounds + 1, program);
         }
 
         const asked = yield* askOwner(
@@ -524,7 +535,7 @@ export const make = <R>(host: Host<R>) => {
           outcome.inputRequests,
         );
 
-        if (asked.asked) return waitingText(name, tool);
+        if (asked.asked) return later(waitingText(name, tool), program);
 
         if (Object.keys(asked.presets).length === 0)
           return `error: ${name} asked for a kind of input this client does not support.`;
@@ -536,7 +547,7 @@ export const make = <R>(host: Host<R>) => {
           requestState: outcome.requestState,
         }).pipe(Effect.mapError((cause) => fail(cause.message)));
 
-        return yield* settle(name, tool, args, answered, rounds + 1);
+        return yield* settle(name, tool, args, answered, rounds + 1, program);
       }
 
       // A task: poll briefly in place, then hand it to the background poller.
@@ -554,9 +565,9 @@ export const make = <R>(host: Host<R>) => {
       if (task.status === "completed") {
         const result = task.result ?? {};
 
-        yield* showApp(name, tool, args, result);
+        if (!program) yield* showApp(name, tool, args, result);
 
-        return resultText(name, tool, result);
+        return resultText(name, tool, result, program);
       }
 
       if (task.status === "failed") return `error: ${task.error?.message ?? "the task failed"}`;
@@ -581,7 +592,7 @@ export const make = <R>(host: Host<R>) => {
           task.inputRequests ?? {},
         );
 
-        if (asked.asked) return waitingText(name, tool);
+        if (asked.asked) return later(waitingText(name, tool), program);
 
         yield* Modern.updateTask(server, task.taskId, asked.presets).pipe(Effect.ignore);
         yield* kv.put(TrackedTask, `mcptask:${task.taskId}`, {
@@ -594,18 +605,24 @@ export const make = <R>(host: Host<R>) => {
         });
       }
 
-      return `${name} is running ${tool.name} as a long task (${task.taskId}${task.statusMessage === undefined ? "" : `: ${task.statusMessage}`}). Its result will arrive as a later message. Go on with other work, or end your turn.`;
+      return later(
+        `${name} is running ${tool.name} as a long task (${task.taskId}${task.statusMessage === undefined ? "" : `: ${task.statusMessage}`}). Its result will arrive as a later message. Go on with other work, or end your turn.`,
+        program,
+      );
     });
 
-  /** One tool call from the model. Always text: errors are text too. */
-  const call = (name: string, tool: ToolInfo, args: Modern.JsonObject) =>
+  /**
+   * One tool call from the model, or from a program it wrote. Always text: errors are text too.
+   * A program gets the whole result, and its calls show no app pages: it may make many.
+   */
+  const call = (name: string, tool: ToolInfo, args: Modern.JsonObject, program: boolean) =>
     Effect.gen(function* () {
       if (yield* isModern(name)) {
         const outcome = yield* Modern.callTool(yield* serverOf(name), tool, args).pipe(
           Effect.mapError((cause) => fail(cause.message)),
         );
 
-        return yield* settle(name, tool, args, outcome, 0);
+        return yield* settle(name, tool, args, outcome, 0, program);
       }
 
       const fetcher = yield* host.fetcher.pipe(Effect.mapError((cause) => fail(cause.message)));
@@ -615,9 +632,9 @@ export const make = <R>(host: Host<R>) => {
         Effect.mapError((cause) => fail(cause.message)),
       );
 
-      yield* showApp(name, tool, args, result);
+      if (!program) yield* showApp(name, tool, args, result);
 
-      return resultText(name, tool, result);
+      return resultText(name, tool, result, program);
     }).pipe(Effect.catch((error) => Effect.succeed(`error: ${error.message}`)));
 
   /** Send a late result to the agent as a new turn. */
@@ -916,6 +933,7 @@ export const make = <R>(host: Host<R>) => {
               pending.args,
               outcome.success,
               pending.rounds + 1,
+              false,
             );
 
       // A new question or a background task: the agent hears about it when that settles.
@@ -961,7 +979,7 @@ export const make = <R>(host: Host<R>) => {
 
         const text =
           task.status === "completed"
-            ? resultText(tracked.server, tracked.tool, task.result ?? {})
+            ? resultText(tracked.server, tracked.tool, task.result ?? {}, false)
             : `error: ${task.error?.message ?? `the task was ${task.status}`}`;
 
         if (task.status === "completed")
@@ -1101,8 +1119,8 @@ export const make = <R>(host: Host<R>) => {
 
   return {
     listTools,
-    call: (name: string, tool: ToolInfo, args: Modern.JsonObject) =>
-      call(name, tool, args).pipe(Effect.tap(() => flush)),
+    call: (name: string, tool: ToolInfo, args: Modern.JsonObject, program = false) =>
+      call(name, tool, args, program).pipe(Effect.tap(() => flush)),
     answer: (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
       answer(inputId, answers).pipe(Effect.ensuring(flush)),
     pollTasks: pollTasks.pipe(Effect.ensuring(flush)),

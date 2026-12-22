@@ -687,12 +687,13 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
 const PLAN_KEY: &str = "plan";
 
 /// `TOOL_KEYS`, for the approval card's question.
-const TOOL_LABELS: [(&str, &str); 9] = [
+const TOOL_LABELS: [(&str, &str); 10] = [
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
     ("read", "Read files"),
     ("web_search", "Search the web"),
     ("web_fetch", "Fetch web pages"),
+    ("code_mode", "Run small programs that call the connected tools"),
     ("github", "Read GitHub (issues, pull requests, code)"),
     ("github_write", "Change GitHub (push, pull requests, comments, reviews)"),
     ("linear", "Read Linear (issues, projects, comments)"),

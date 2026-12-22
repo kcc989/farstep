@@ -16,6 +16,7 @@ flowchart LR
     T["Thread DO<br/>reads: short-lived model access token (Mode A), MCP token on call (Mode A)"]
     K["Credential DO<br/>reads: credential + refresh token, data key"]
     E["Egress entrypoint<br/>reads: network secrets for listed hosts, on request"]
+    Q["Programs Worker (agent-written code)<br/>reads: nothing"]
     M["McpGateway entrypoint<br/>reads: MCP token, on request"]
   end
 
@@ -33,6 +34,7 @@ flowchart LR
   A --> P & T & K
   T -- "start, exec" --> X
   T -- "get access token" --> K
+  T -- "program and tool results" --> Q
   X -- "all HTTP/HTTPS" --> E
   T -- "PR checks (GitHub API)" --> E
   X -- "mcp.farstep.internal" --> M
@@ -57,6 +59,9 @@ flowchart LR
 5. The owner token is a bearer token. `Api` stores only its SHA-256 hash.
 6. Containers start with `enableInternet: false`, so DNS and non-HTTP traffic cannot carry
    data out.
+7. A program that the agent writes (code mode) runs in the `Programs` Worker, which has no
+   secret, no network API for the program and no public URL. The `Thread` DO makes the
+   program's tool calls, after the same gate as any other call.
 
 ## Canary
 

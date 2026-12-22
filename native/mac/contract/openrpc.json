@@ -9668,6 +9668,16 @@
                 "type": "string"
               }
             },
+            "programTry": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "agyTry": {
               "anyOf": [
                 {

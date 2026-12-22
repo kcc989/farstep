@@ -84,6 +84,7 @@ import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
+import * as CodeMode from "./lib/CodeMode.ts";
 import * as ToolSearch from "./lib/ToolSearch.ts";
 import * as Mcp from "./lib/Mcp.ts";
 import * as Linear from "./lib/Linear.ts";
@@ -562,6 +563,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
   Effect.gen(function* () {
     const box = yield* Workspace;
     const credentials = yield* Credential;
+    const sandboxOf = yield* CodeMode.makeSandbox;
     const ai = yield* SystemOne.AiBinding;
     const owners = yield* Owner;
     const bucket = yield* Cloudflare.R2.ReadWriteBucket(ProjectFiles);
@@ -1002,7 +1004,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 type: "http",
                 url: `http://${Box.MCP_HOST}/${encodeURIComponent(name)}`,
                 // Claude Code searches for MCP tools on demand; Farstep's own need no search.
-                alwaysLoad: ToolSearch.alwaysLoaded(name),
+                // Left out, not false, for the others: false would also hide a tool that asks for it.
+                alwaysLoad: ToolSearch.alwaysLoaded(name) ? true : undefined,
               },
             ]),
           );
@@ -1146,11 +1149,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           storage: state.raw.storage,
           grant: grantOf(credentialId),
           sh: (script) => ensureContainer(provider).pipe(Effect.andThen(shIn(script))),
-          gate: (tool, input, readOnly) => approvals.gate(tool, input, readOnly),
+          gate: (tool, input, readOnly, program) => approvals.gate(tool, input, readOnly, program),
           mcp: {
             servers: mcpServers,
             list: (server) => mcp.listTools(server),
-            call: (server, tool, args) => mcp.call(server, tool, args),
+            call: (server, tool, args, program) => mcp.call(server, tool, args, program),
             resources: mcp.describeResources(mcpServers),
             read: (server, uri) =>
               mcpServers.includes(server)
@@ -1162,6 +1165,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ),
             expand: (text) => mcp.expand(text, mcpServers),
           },
+          sandbox: sandboxOf(current.summary.id),
           web: {
             search: (query) =>
               grantOf(credentialId).pipe(
@@ -2933,6 +2937,51 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return approvals.gate(key, input, readOnly);
         },
 
+        /** The connected servers that Claude Code's programs can call; none when code mode is off. */
+        programServers: () =>
+          meta.pipe(
+            Effect.map((current) => {
+              const servers = serversOf(current);
+
+              return CodeMode.usefulWith(servers) &&
+                decide(controlsOf(current), CodeMode.CODE_KEY, true) !== "deny"
+                ? servers
+                : [];
+            }),
+          ),
+
+        /** Run one program of Claude Code (code mode). */
+        runProgram: (code: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const controls = controlsOf(current);
+
+            if (decide(controls, CodeMode.CODE_KEY, true) === "deny")
+              return { text: "Programs are turned off for this chat.", isError: true };
+
+            const program = crypto.randomUUID();
+
+            const groups = yield* Effect.forEach(
+              serversOf(current).filter((server) => server !== CARDS_SERVER),
+              (server) =>
+                mcp.listTools(server).pipe(
+                  Effect.map((tools) => ({ server, tools })),
+                  Effect.orElseSucceed((): ToolSearch.ServerTools => ({ server, tools: [] })),
+                ),
+              { concurrency: 4 },
+            );
+
+            return yield* CodeMode.run(
+              {
+                sandbox: (options) => sandboxOf(current.summary.id, options),
+                groups,
+                gate: (tool, input) => approvals.gate(tool, input, false, program),
+                call: (server, tool, args) => mcp.call(server, tool, args, true),
+              },
+              code,
+            );
+          }),
+
         mcpAppRequest: (
           appId: string,
           method: "tools/call" | "resources/read",
@@ -3332,6 +3381,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* Box.sh(box, "/opt/farstep/bin/chat-turn --end || true").pipe(Effect.ignore);
 
+            // Code mode on the real sandbox: the program's call must come back to this object.
+            const programTry = yield* CodeMode.run(
+              {
+                sandbox: (options) => sandboxOf("probe", options),
+                groups: [{ server: "probe", tools: [{ name: "numbers" }] }],
+                gate: () => Effect.succeed({ ok: true }),
+                call: () => Effect.succeed("[1, 2, 3]"),
+              },
+              "const all = await tools.probe__numbers({}); return `${all.length} ${typeof fetch}`;",
+            ).pipe(Effect.map(({ text }) => text));
+
             // A turn's command as the Antigravity adapter builds it, with no sign-in: a flag
             // that a newer CLI refuses shows here, not first in a person's chat.
             const agyTry = yield* Box.sh(
@@ -3409,6 +3469,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               coldStartMs,
               restartMs,
               agyTry,
+              programTry,
               canaryFound: search.stdout
                 .split("\n")
                 .map((line) => line.trim())
