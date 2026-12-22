@@ -12,6 +12,7 @@ on:
       - packages/server/**
       - packages/contract/**
       - scripts/acceptance.ts
+      - scripts/vault-tokens.ts
       - scripts/cloud-build.ts
       - scripts/cloud-build/**
       - alchemy.run.ts
@@ -103,6 +104,10 @@ jobs:
       - name: Pipeline on a stored repository
         if: always()
         run: bun scripts/acceptance.ts pipeline
+      # The Cloudflare tokens: they stay in the Vault Worker, and a deploy step cannot touch Farstep.
+      - name: Tokens in the Vault Worker
+        if: always()
+        run: bun scripts/acceptance.ts vault diag
       # The copies of a stored repository: clone, push, checks and merge from real workspaces.
       - name: Threads on their own copies
         if: always()
