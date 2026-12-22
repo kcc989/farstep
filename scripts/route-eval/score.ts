@@ -15,7 +15,7 @@ export interface Outcome {
   readonly titles: ReadonlyArray<string>;
   /** Every text handed to another thread: worker tasks and messages. */
   readonly handoffs: ReadonlyArray<string>;
-  /** The project chat said nothing or wrote a route block, or a worker wrote no report block. */
+  /** The project chat said nothing or wrote a route block, or a worker said nothing. */
   readonly badForm: boolean;
 }
 
@@ -27,7 +27,7 @@ export const outcomeOf = (testCase: Case, { text, handoffs }: Reply): Outcome =>
       routes: messages.map((message) => message.to),
       titles: [],
       handoffs: messages.map((message) => message.text),
-      badForm: !/```farstep-report/.test(text),
+      badForm: text.trim() === "",
     };
   }
 

@@ -34,6 +34,16 @@ use the caller's own change. The same tools work on both hosts.
 - No tool shows the value of a variable or a secret. `secret_request` asks the owner to add
   one in Settings.
 
+## Reports
+
+A worker ends each turn with `work_report` (`lib/Report.ts`). The thread keeps the report with
+the running turn, and the last call counts. A message that joins the turn drops an earlier
+report. The tool is never asked about.
+
+A turn with no report never counts as done: the thread waits for the owner, opens no pull
+request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).
+An agent whose prompt is from before the tool may still write a `farstep-report` block.
+
 ## Reactions
 
 `Thread.react` (a person, from the `React` RPC) and `Thread.agentReact` (the `react` tool) keep
