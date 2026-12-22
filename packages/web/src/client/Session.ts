@@ -51,6 +51,19 @@ export const loadServedUrl = Effect.gen(function* () {
 }).pipe(Effect.ignore);
 
 /**
+ * Let the app's frames open only the MCP Apps sandbox. An artifact's page is
+ * in the frame itself (srcdoc), so this stops a page from going to another
+ * address with what it read through the bridge: its own policy cannot.
+ */
+export const lockFrames = () => {
+  const policy = document.createElement("meta");
+
+  policy.httpEquiv = "Content-Security-Policy";
+  policy.content = `frame-src ${new URL(sandboxUrl(), globalThis.location.href).origin}`;
+  document.head.appendChild(policy);
+};
+
+/**
  * Cloudflare Access service token headers. Apps outside the browser (desktop,
  * mobile) send them so Access lets them reach the Api; empty when unset.
  */

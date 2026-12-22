@@ -62,6 +62,9 @@ flowchart LR
 7. A program that the agent writes (code mode) runs in the `Programs` Worker, which has no
    secret, no network API for the program and no public URL. The `Thread` DO makes the
    program's tool calls, after the same gate as any other call.
+8. An artifact's page is untrusted code. It holds no token and has no network API. The
+   `Project` DO makes its MCP calls: only tools the page declares, that the controls do not
+   deny, and that the owner allowed for that page.
 
 ## Canary
 

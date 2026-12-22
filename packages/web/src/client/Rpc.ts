@@ -445,6 +445,11 @@ export class DeleteArtifact extends UiRpc.CommandService<DeleteArtifact>()(
   { group: Api, client: ApiClient, tag: "DeleteArtifact", invalidates: () => [ArtifactsTag] },
 ) {}
 
+export class ForgetArtifactTool extends UiRpc.CommandService<ForgetArtifactTool>()(
+  "farstep/ForgetArtifactTool",
+  { group: Api, client: ApiClient, tag: "ForgetArtifactTool", invalidates: () => [ArtifactsTag] },
+) {}
+
 export class AddMcpConnection extends UiRpc.CommandService<AddMcpConnection>()(
   "farstep/AddMcpConnection",
   { group: Api, client: ApiClient, tag: "AddMcpConnection", invalidates: () => [ProjectsTag] },

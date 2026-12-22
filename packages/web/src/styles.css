@@ -5222,6 +5222,50 @@ input.search-input:focus {
   background: transparent;
 }
 
+.artifact-tools-button {
+  gap: 5px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+.artifact-tools {
+  overflow: auto;
+  max-height: 40%;
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.artifact-tools-note {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.artifact-tool {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+}
+
+.artifact-tool-name {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: var(--text-ui);
+}
+
+.artifact-question {
+  flex: none;
+  margin: 10px;
+}
+
+.artifact-question .approval-input {
+  max-height: 200px;
+}
+
 .artifact-code {
   overflow: auto;
   max-height: none;
