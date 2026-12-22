@@ -349,22 +349,28 @@ pub fn watch(slot: Slot, waker: Waker) {
             waker();
         };
         let mut newest = current;
-        if home.away {
-            match bring_home(&running, current, &home.bundle) {
-                Ok(ready) => {
-                    newest = ready.build;
-                    if let Ok(mut updates) = slot.lock() {
-                        updates.ready = Some(ready);
-                    }
-                }
-                Err(why) => return step(Step::Failed(why)),
-            }
-        } else {
+        if !home.away {
             sweep(&home.bundle);
         }
         loop {
             let mut tried = false;
             step(Step::Checking);
+            // Again after a failure, or after an install that did not work.
+            if home.away && slot.lock().is_ok_and(|updates| updates.ready.is_none()) {
+                match bring_home(&running, current, &home.bundle) {
+                    Ok(ready) => {
+                        newest = ready.build;
+                        if let Ok(mut updates) = slot.lock() {
+                            updates.ready = Some(ready);
+                        }
+                    }
+                    Err(why) => {
+                        step(Step::Failed(why));
+                        rest(&slot, &waker, &asked, CHECK_EVERY);
+                        continue;
+                    }
+                }
+            }
             let found = fetch(newest, &running, &home.bundle, |build| {
                 tried = true;
                 step(Step::Downloading(build));
@@ -442,10 +448,13 @@ fn swap(bundle: &Path, app: &Path) -> bool {
     true
 }
 
-/// As the app quits: puts in the build that is ready. An app away from home waits for a press.
+/// As the app quits: puts in the build that is ready. An app away from home goes there only on a
+/// press, so its unused copy goes.
 pub fn on_quit(s: &State) {
     if !away(s) {
         install(s);
+    } else if let Some(ready) = s.update.lock().ok().and_then(|mut updates| updates.ready.take()) {
+        ready.discard();
     }
 }
 
