@@ -3,7 +3,7 @@ title: Deployment settings
 description: Every setting you can give a deployment, and where to put it.
 ---
 
-From your machine, settings are in `.env`, which `bun run setup` writes. In a fork, they are repository secrets and variables. A change needs a new deploy.
+From your machine, settings are in `~/.farstep/copies/<name>/.env`, which `npx farstep` writes. Edit the file, then run `npx farstep update`. In a fork, they are repository secrets and variables. A change needs a new deploy.
 
 | Setting                 | Kind     | What it does                                                                                                                          |
 | ----------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- |

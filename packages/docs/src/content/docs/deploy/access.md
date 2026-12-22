@@ -9,7 +9,7 @@ Farstep has its own sign-in. Cloudflare Access adds a second one in front of it,
 
 1. In the Cloudflare dashboard, turn on **Zero Trust**. The free plan is enough.
 2. If you deploy with an API token, add the permission **Access: Apps and Policies / Edit**.
-3. Set `FARSTEP_ACCESS=on` and deploy. In `bun run setup`, answer yes to the Access question. In a fork, add it as a repository variable.
+3. Set `FARSTEP_ACCESS=on` and deploy. In `npx farstep`, answer yes to the Access question. In a fork, add it as a repository variable.
 
 Members of your Cloudflare account can sign in. To let other people in, list their email addresses in `FARSTEP_ACCESS_EMAIL`, with commas between them, and deploy again.
 

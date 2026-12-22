@@ -223,7 +223,10 @@ const update = async () => {
     fail(`Could not update the code in ${folderOf(name)}. See the error above.`);
 
   // Every answer is in the copy's .env, so there is nothing to ask.
-  setup(name, `npx farstep update --name ${name}`, options.check ? ["--check"] : ["--yes"]);
+  setup(name, `npx farstep update --name ${name}`, [
+    "--yes",
+    ...(options.check ? ["--check"] : []),
+  ]);
 };
 
 const remove = async () => {

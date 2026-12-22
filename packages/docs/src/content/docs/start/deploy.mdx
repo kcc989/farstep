@@ -13,21 +13,19 @@ You run your own copy of Farstep on your own Cloudflare account. The first deplo
 - **R2 turned on.** Open R2 in the Cloudflare dashboard and press **Get started**. R2 has a free tier, but Cloudflare asks for a payment method.
 - **A model for your agents**: a Claude, ChatGPT or Google Antigravity plan, or an OpenRouter or Anthropic API key. You connect it after the deploy.
 
-Use one deployment for each Cloudflare account. A second copy in the same account shares its storage names with the first.
+One account can hold more than one copy. Give each a different name, and they share nothing.
 
 ## Deploy
 
 <Tabs syncKey="deploy">
 <TabItem label="From your machine">
 
-You need [Bun](https://bun.sh) 1.4.4 or later, and Docker running.
+You need macOS or Linux, git, and Docker running.
 
-1. Get the code and run the setup:
+1. Run the installer, and give your copy a name:
 
    ```sh
-   git clone https://github.com/kcc989/farstep && cd farstep
-   bun install
-   bun run setup
+   npx farstep
    ```
 
 2. Choose the browser sign-in. Select **OAuth**, then **All Scopes**, and approve it on Cloudflare. If you prefer a token, paste an [API token](#api-token-permissions) instead.
@@ -40,7 +38,9 @@ You need [Bun](https://bun.sh) 1.4.4 or later, and Docker running.
    https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
    ```
 
-The setup saves your answers in `.env`, which git ignores. `bun run setup --check` runs every check and does not deploy.
+The code and your answers are in `~/.farstep/copies/<name>`. Keep that folder, because you need it to [update or remove](/deploy/update/) the copy. `npx farstep --check` runs every check and does not deploy.
+
+To work in a checkout of your own, clone the repository and run `bun install && bun run setup` there.
 
 </TabItem>
 <TabItem label="From a GitHub fork">
