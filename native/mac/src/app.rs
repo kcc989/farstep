@@ -274,6 +274,10 @@ pub struct State {
     pub cards: HashMap<String, (crate::card::Card, f64)>,
     pub cards_busy: HashSet<String>,
     pub cards_failed: HashSet<String>,
+    /// What the person did so far on MCP servers' requests for input, by input id.
+    pub inputs: HashMap<String, crate::mcp_input::Answering>,
+    /// The MCP Apps of the transcript on show, by app id.
+    pub apps: HashMap<String, crate::mcp_app::Frame>,
     /// The steps blocks, groups and single steps that are open, by key (`ui/steps.rs`).
     pub open_steps: HashSet<String>,
     /// The Threads panel's search box and filter.
@@ -617,6 +621,8 @@ impl Default for State {
             cards: HashMap::new(),
             cards_busy: HashSet::new(),
             cards_failed: HashSet::new(),
+            inputs: HashMap::new(),
+            apps: HashMap::new(),
             open_steps: HashSet::new(),
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
@@ -770,6 +776,8 @@ pub enum Update {
     ModelsSaved(Option<String>),
     /// An approval answer did not send: the card asks again.
     ApprovalFailed(String),
+    /// An answer to an MCP server did not send: its form opens again.
+    InputFailed(String),
     /// The thread's share link as the Api has it now (`None`: no link), or the call failed.
     Shared(Result<Option<ThreadShare>, ()>),
     /// A change to the controls saved (the layers as they are now), or failed.
@@ -820,6 +828,11 @@ pub struct Live {
 }
 
 impl Live {
+    /// Wakes the window; none when headless.
+    pub fn waker(&self) -> Option<Waker> {
+        self.waker.clone()
+    }
+
     /// Wakes the same window as `other`.
     pub fn follow(&mut self, other: &Live) {
         self.waker.clone_from(&other.waker);
@@ -1331,6 +1344,15 @@ fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>
     SendMessagePayload { thread_id, text, request_id, attachments }
 }
 
+/// Sends a message that an MCP App wrote for the person to its thread.
+pub fn say(thread_id: String, text: String) {
+    std::thread::spawn(move || {
+        if client().call::<SendMessage>(&message(thread_id, text, None)).is_err() {
+            eprintln!("Farstep: a message of an MCP App was not sent");
+        }
+    });
+}
+
 /// Adds files to the composer, within the attachment limits.
 pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
     let (kept, error) = crate::files::stage(paths, s.staged.len(), now_ms());
@@ -1585,6 +1607,14 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::issues::take(s, &id, news);
             continue;
         }
+        // The form can be in a chat that is not on show now.
+        if let Update::InputFailed(id) = update {
+            let answering = s.inputs.entry(id).or_default();
+            answering.sent = false;
+            answering.error = Some("Could not send the answer.".into());
+            changed = true;
+            continue;
+        }
         // A card can be in a chat that is not on show now.
         if let Update::Card(id, read) = update {
             s.cards_busy.remove(&id);
@@ -1691,6 +1721,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Small(..)
             | Update::Favicon(..)
             | Update::Card(..)
+            | Update::InputFailed(..)
             | Update::Context(..)
             | Update::Issues(..) => {}
             Update::GitHubStarted(started) => {
@@ -1850,6 +1881,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     // Asked first: a sooner wake below takes its place, and each poll asks again.
     track_cards(s, tx);
+    changed |= crate::mcp_app::track(s, tx);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let ticks = working && thread_on_show(s).is_some();

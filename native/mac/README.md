@@ -116,6 +116,18 @@ Connect link: `farstep://connect?api=<url>&token=<owner token>&accessId=<id>&acc
 (values URL-encoded; all but `api` optional; `api` must be https, or http on localhost). The app
 opens This device and asks before it saves anything.
 
+## MCP Apps
+
+An MCP App is a page from someone else's server (`src/mcp_app.rs`). Each one runs in a WKWebView
+(wry) inside a Rune native view, behind the same sandbox proxy page as on the web:
+`native-gen` copies it from `packages/contract/src/McpSandbox.ts`. The web view also refuses new
+windows, downloads, the camera and microphone, and every address the server did not declare for
+frames, and it keeps nothing on disk. A link opens only after a click in the App.
+
+Linux has no such web view, so headless runs draw the card with an empty page. On a Mac,
+`cargo run -- --try-app` opens a page that looks for ways out and fails if it finds one. The macOS
+job runs it on each build.
+
 ## Run it
 
 Needs Rust (the toolchain is pinned in `rust-toolchain.toml`; rustup installs it).

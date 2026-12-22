@@ -17,6 +17,10 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 ureq = "3.6.0"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The web view that shows an MCP App. Its pages come from other people's servers.
+wry = { version = "0.58.2", default-features = false }
+
 [lints.rust]
 unsafe_code = "forbid"
 

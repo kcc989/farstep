@@ -15,6 +15,7 @@ mod issues;
 mod layer;
 mod look;
 mod mcp;
+mod mcp_input;
 mod memory;
 mod models;
 pub mod parts;
@@ -36,7 +37,7 @@ mod window;
 
 use rune::{Cx, El, col, row};
 
-pub use thread::{cards_on_show, favicon_hosts};
+pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
 
 use self::parts::icon_button;
 use crate::app::{Route, State};
