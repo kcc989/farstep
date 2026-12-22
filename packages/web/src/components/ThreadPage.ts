@@ -73,6 +73,7 @@ import {
   StageFiles,
   UnstageFile,
 } from "../client/Attachments.ts";
+import { ForgetMessages } from "../client/Transcripts.ts";
 import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
@@ -3685,6 +3686,7 @@ export const ThreadPageNoDeps = Html.component({
       ),
     Deleted: ($) =>
       $.run(
+        ForgetMessages.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
         Navigation.Project.push({ params: { projectId: $.props.projectId } }).pipe(
           Command.map(() => ThreadPageMessage.FinishedAction()),
         ),

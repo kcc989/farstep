@@ -11,7 +11,8 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The reads that are kept: lists and usage. Transcripts, memory and files are not.
+/// The reads that are kept: lists and usage. Messages are in `transcripts.rs`.
+/// Memory and files are not kept.
 const KEPT: [&str; 9] = [
     "GetMe",
     "GetModelSettings",
@@ -49,7 +50,7 @@ pub fn owner_of(url: &str, token: Option<&str>) -> String {
 }
 
 /// Who is signed in on this Mac now.
-fn owner_now() -> String {
+pub fn owner_now() -> String {
     owner_of(&crate::config::api_url(), crate::config::token().as_deref())
 }
 
@@ -64,16 +65,17 @@ impl Cache {
         (self.owner == owner).then(|| self.answers.get(project_of(payload))?.get(tag).cloned()).flatten()
     }
 
-    fn put(&mut self, owner: &str, tag: &str, payload: &Value, answer: &Value) {
+    /// Returns whether the answer is news.
+    fn put(&mut self, owner: &str, tag: &str, payload: &Value, answer: &Value) -> bool {
         if !KEPT.contains(&tag) {
-            return;
+            return false;
         }
         if self.owner != owner {
             *self = Self { owner: owner.to_owned(), ..Self::default() };
         }
         let kept = self.answers.entry(project_of(payload).to_owned()).or_default();
         if kept.get(tag) == Some(answer) {
-            return;
+            return false;
         }
         kept.insert(tag.to_owned(), answer.clone());
         self.changed = true;
@@ -84,6 +86,7 @@ impl Cache {
             let ids: BTreeSet<&str> = projects.iter().filter_map(|project| project.get("id")?.as_str()).collect();
             self.answers.retain(|id, _| id.is_empty() || ids.contains(id.as_str()));
         }
+        true
     }
 }
 
@@ -103,7 +106,14 @@ pub fn get(owner: &str, tag: &str, payload: &Value) -> Option<Value> {
 /// Keeps an answer, unless the person signed out or changed servers since the request.
 pub fn put(owner: &str, tag: &str, payload: &Value, answer: &Value) {
     if KEPT.contains(&tag) && owner == owner_now() {
-        with(|cache| cache.put(owner, tag, payload, answer));
+        let changed = with(|cache| cache.put(owner, tag, payload, answer));
+        if tag == "ListProjects"
+            && changed
+            && let Some(projects) = answer.as_array()
+        {
+            let there = |id: &str| projects.iter().any(|project| project.get("id").and_then(Value::as_str) == Some(id));
+            crate::transcripts::forget(|project, _| !there(project));
+        }
     }
 }
 
