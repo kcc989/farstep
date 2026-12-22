@@ -206,7 +206,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
 }
 
 /// `.composer-almost-full`: the one time the context asks for attention by itself.
-fn almost_full(s: &State, p: &Palette) -> Option<El> {
+pub fn almost_full(s: &State, p: &Palette) -> Option<El> {
     context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN)?;
     let style = sans(13.0, 19.5, 400.0);
     Some(

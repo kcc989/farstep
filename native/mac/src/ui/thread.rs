@@ -4,7 +4,7 @@
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::cards;
-use super::composer::composer;
+use super::composer::{almost_full, composer};
 use super::look::project_icon;
 use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button, tool_button,
@@ -577,7 +577,11 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .items_center()
         .pt(36.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(190.0)
+        .pb(if s.data.thread.as_ref().is_some_and(|t| t.pr_url.is_some()) && almost_full(s, p).is_some() {
+            220.0
+        } else {
+            190.0
+        })
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);

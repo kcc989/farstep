@@ -735,6 +735,11 @@ button.side-row {
   padding: 36px 40px 190px;
 }
 
+/* With both lines over the message box, the status line still ends above the fade. */
+.thread-main:has(.composer-almost-full):has(.dock-status > *) .thread-scroll {
+  padding-bottom: 220px;
+}
+
 .transcript {
   position: relative;
   display: flex;
