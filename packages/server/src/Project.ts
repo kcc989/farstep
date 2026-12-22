@@ -363,6 +363,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         userId === undefined ? Effect.succeed(spaceName) : spaceOfPerson(userId);
 
       const handing = yield* Semaphore.make(1);
+      /** One pass at a time: a second would take a turn that began after the first. */
+      const settling = yield* Semaphore.make(1);
 
       /**
        * A project from before connections belonged to a person hands them over with their
@@ -1114,7 +1116,7 @@ This project is shared, so it has no general memory: use only the project scope,
           { concurrency: 4, discard: true },
         );
         yield* kv.remove("moving");
-      });
+      }).pipe(settling.withPermits(1));
 
       const contextFor = (kind: "orchestrator" | "worker") =>
         Effect.andThen(settleMove, contextNow(kind));
@@ -1368,7 +1370,10 @@ This project is shared, so it has no general memory: use only the project scope,
                 );
 
           const outcome = yield* Effect.exit(start);
-          const latest = (yield* taskOf(task.id)) ?? task;
+          const latest = yield* taskOf(task.id);
+
+          // Deleted while the run started: it stays deleted.
+          if (latest === null) return task;
 
           return yield* saveTask(
             Exit.match(outcome, {
@@ -1663,9 +1668,14 @@ This project is shared, so it has no general memory: use only the project scope,
             author,
           );
 
+          // The start took calls: the owner may have edited, closed or deleted the issue.
+          const latest = yield* issueOf(issue.id);
+
+          if (latest === null) return { summary, issue };
+
           const saved = yield* saveIssue({
-            ...issue,
-            state: "open",
+            ...latest,
+            state: latest.state === issue.state ? "open" : latest.state,
             threadId: summary.id,
             updatedAt: Date.now(),
           });
