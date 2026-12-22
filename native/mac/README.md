@@ -64,9 +64,10 @@ client.stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| { … })
 
 ## Install on a Mac
 
-Actions > Native Mac app > Run workflow on `main`, with "Also build the macOS app" on
-(macOS minutes bill at 10x, so it never runs on its own). The run's `farstep-mac`
-artifact holds `mac.zip`; unzip it and move `Farstep.app` to Applications.
+A merge to `main` that changes the app builds it (`native-mac.yml`). To start a build by hand:
+Actions > Native Mac app > Run workflow on `main`. Builds on `main` run one at a time, and the
+newest waiting one goes next. In a private copy of the repository, where macOS minutes cost
+money, builds start only by hand. The run's `farstep-mac` artifact holds `mac.zip`; unzip it and move `Farstep.app` to Applications.
 On first launch, Settings > Account (Connection details) takes the server URL, the owner token and, behind
 Cloudflare Access, the service token's client ID and secret. They live in
 `~/Library/Application Support/farstep/config.json`, so the app reads no Keychain item
