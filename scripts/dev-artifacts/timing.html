@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta name="viewport" content="width=device-width" />
+    <link rel="stylesheet" href="farstep.css" />
+    <title>Export timing</title>
+    <style>
+      :root {
+        --accent: var(--blue);
+      }
+      .chart {
+        display: grid;
+        gap: 14px;
+      }
+      .chart > div {
+        display: grid;
+        grid-template-columns: 72px 1fr 48px;
+        align-items: center;
+        gap: 14px;
+      }
+      .chart i {
+        height: 26px;
+        border-radius: 5px;
+        background: var(--track);
+      }
+      .chart .slow i {
+        background: var(--accent);
+      }
+      .chart b {
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        text-align: end;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="finding"></h1>
+      <div class="chart" id="chart"></div>
+      <p class="muted">Seconds from click to download, middle of 20 runs per browser.</p>
+      <script type="module">
+        const data = __DATA__;
+        const names = ["Chrome", "Firefox", "Safari", "Edge"];
+        const most = Math.max(...data),
+          slowest = names[data.indexOf(most)];
+        document.getElementById("finding").textContent =
+          most > 2
+            ? slowest + " takes " + most + " seconds to export. The others take about one."
+            : "Every browser now exports in about a second";
+        document.getElementById("chart").append(
+          ...data.map((value, at) => {
+            const row = document.createElement("div"),
+              name = document.createElement("span"),
+              bar = document.createElement("i"),
+              figure = document.createElement("b");
+            name.textContent = names[at];
+            figure.textContent = value.toFixed(1) + " s";
+            bar.style.width = (value / Math.max(most, 2)) * 100 + "%";
+            row.className = value === most && most > 2 ? "slow" : "";
+            row.append(name, bar, figure);
+            return row;
+          }),
+        );
+      </script>
+    </main>
+  </body>
+</html>

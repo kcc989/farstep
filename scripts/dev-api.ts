@@ -7,6 +7,8 @@
  *   FARSTEP_DEV_FRESH=1 bun scripts/dev-api.ts   # no model and no chat: the welcome flow
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
+import { readFileSync } from "node:fs";
+import type * as Schema from "effect/Schema";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
@@ -21,7 +23,12 @@ import { Api } from "@farstep/contract/Api";
 import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
-import { ArtifactId, type ArtifactSummary, type ArtifactVersion } from "@farstep/contract/Artifact";
+import {
+  ArtifactId,
+  type ArtifactSummary,
+  type ArtifactTool,
+  type ArtifactVersion,
+} from "@farstep/contract/Artifact";
 import {
   AuthStep,
   type Credential,
@@ -435,51 +442,25 @@ recordMemory(
   "Pin exact dependency versions",
 );
 
-/* A sample artifact with two versions: a small vanilla JS page. */
-const samplePage = (heading: string, bars: ReadonlyArray<number>) => `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>${heading}</title>
-<style>
-  :root { color-scheme: light dark; --ink: #171716; --muted: #73736E; --bar: #2350E6; --line: #ECECE8; }
-  @media (prefers-color-scheme: dark) { :root { --ink: #EDEDEA; --muted: #86867F; --bar: #7C9BFF; --line: #2A2A28; } }
-  body { font: 15px/1.5 system-ui, sans-serif; color: var(--ink); margin: 32px; }
-  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
-  p { color: var(--muted); margin: 0 0 24px; }
-  .chart { display: flex; align-items: flex-end; gap: 12px; height: 180px; border-bottom: 1px solid var(--line); }
-  .bar { flex: 1; background: var(--bar); border-radius: 6px 6px 0 0; transition: height 150ms ease-out; }
-  button { margin-top: 20px; font: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer; }
-</style>
-</head>
-<body>
-<h1>${heading}</h1>
-<p>Seconds from click to download, per browser.</p>
-<div class="chart" id="chart"></div>
-<button id="shuffle">Shuffle</button>
-<script>
-  const data = ${JSON.stringify(bars)};
-  const chart = document.getElementById("chart");
-  const draw = (values) => {
-    chart.replaceChildren(...values.map((value) => {
-      const bar = document.createElement("div");
-      bar.className = "bar";
-      bar.style.height = (value / Math.max(...values)) * 100 + "%";
-      bar.title = value + " s";
-      return bar;
-    }));
-  };
-  draw(data);
-  document.getElementById("shuffle").addEventListener("click", () => draw(data.toSorted(() => Math.random() - 0.5)));
-</script>
-</body>
-</html>`;
+/* The sample artifacts, written as the agents' guide says (scripts/dev-artifacts). */
+const sampleArtifact = (name: string) =>
+  readFileSync(new URL(`./dev-artifacts/${name}.html`, import.meta.url), "utf8");
+
+const timingPage = (seconds: ReadonlyArray<number>) =>
+  sampleArtifact("timing").replace("__DATA__", JSON.stringify(seconds));
 
 const artifactVersions = new Map<string, Array<ArtifactVersion>>();
 
 const artifactSummaries = new Map<string, ArtifactSummary>();
 
-const saveArtifact = (key: string, title: string, html: string, threadId: string, at: number) => {
+const saveArtifact = (
+  key: string,
+  title: string,
+  html: string,
+  threadId: string,
+  at: number,
+  tools: ReadonlyArray<ArtifactTool> = [],
+) => {
   const list = artifactVersions.get(key) ?? [];
   const version = list.length + 1;
   const artifactId = ArtifactId.make(key);
@@ -492,6 +473,7 @@ const saveArtifact = (key: string, title: string, html: string, threadId: string
     id: artifactId,
     projectId,
     title,
+    tools,
     version,
     threadId: ThreadId.make(threadId),
     createdAt: artifactSummaries.get(key)?.createdAt ?? at,
@@ -502,7 +484,7 @@ const saveArtifact = (key: string, title: string, html: string, threadId: string
 saveArtifact(
   "export-timing",
   "Export timing",
-  samplePage("Export timing", [1.2, 0.8, 4.1, 0.9]),
+  timingPage([1.2, 0.8, 4.1, 0.9]),
   "thr_safari",
   now - 5 * MINUTE,
 );
@@ -510,10 +492,55 @@ saveArtifact(
 saveArtifact(
   "export-timing",
   "Export timing after the fix",
-  samplePage("Export timing after the fix", [1.1, 0.8, 0.9, 0.9]),
+  timingPage([1.1, 0.8, 0.9, 0.9]),
   "thr_safari",
   now - 3 * MINUTE,
 );
+
+/* A page that keeps data, and one that also calls an MCP tool. The tool only pretends. */
+saveArtifact("books", "Books", sampleArtifact("books"), "thr_safari", now - 2 * MINUTE);
+
+saveArtifact(
+  "release-tracker",
+  "Release tracker",
+  sampleArtifact("release"),
+  "thr_safari",
+  now - 2 * MINUTE,
+  [{ server: "sentry", tool: "list_issues" }],
+);
+
+const sampleData = (values: ReadonlyArray<Schema.Json>, prefix: string) =>
+  new Map(values.map((value, at) => [`${prefix}/${at}`, { json: JSON.stringify(value), at: now }]));
+
+/** Saved data by artifact, and the tools the owner always allows. */
+const artifactData = new Map<string, Map<string, { readonly json: string; readonly at: number }>>([
+  [
+    "books",
+    sampleData(
+      [
+        { title: "Piranesi", author: "Susanna Clarke", rating: 5 },
+        { title: "The Overstory", author: "Richard Powers", rating: 4 },
+        { title: "Dune", author: "Frank Herbert", rating: 5 },
+        { title: "Klara and the Sun", author: "Kazuo Ishiguro", rating: 3 },
+      ],
+      "book",
+    ),
+  ],
+  [
+    "release-tracker",
+    sampleData(
+      [
+        { name: "Freeze the branch", done: true },
+        { name: "Write the release notes", done: true },
+        { name: "Test sign-in on Safari", done: false },
+        { name: "Cut the build", done: false },
+      ],
+      "task",
+    ),
+  ],
+]);
+
+const artifactGrants = new Set<string>();
 
 /** Project files: index and bytes, in memory. */
 const files = new Map<string, Map<string, { file: ProjectFile; bytes: Uint8Array }>>([
@@ -1666,11 +1693,14 @@ addThread(
       repository: "field-notes",
       branch: "farstep/add-csv-import",
       base: "main",
+      // The dev pipeline whose test step failed.
+      head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
       commits: 2,
       files: 2,
       insertions: 12,
       deletions: 2,
       state: "open",
+      baseState: "conflict",
     },
   }),
   [
@@ -2334,15 +2364,26 @@ const handlers = Api.toLayer({
         Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
       );
     }),
-  CreateCodeRepo: ({ projectId: key, name }) =>
-    Effect.flatMap(projectOf(key), (project) =>
-      patchProject(key, {
+  CreateCodeRepo: ({ projectId: key, name, fresh }) =>
+    Effect.gen(function* () {
+      const project = yield* projectOf(key);
+
+      const taken = projects.some(
+        (item) => item.id !== key && item.repositories.some((repo) => repo.slug === name),
+      );
+
+      if (fresh === true && taken)
+        return yield* new Invalid({
+          message: `Farstep already stores code named ${name}. Choose another name for this code.`,
+        });
+
+      return yield* patchProject(key, {
         repositories: [
           ...project.repositories.filter((repo) => repo.slug !== name),
           { slug: name, defaultBranch: "main", host: "farstep" },
         ],
-      }),
-    ),
+      });
+    }),
   GetCodeRepoAccess: ({ name, write }) =>
     Effect.succeed({
       remote: `https://0123456789abcdef.artifacts.cloudflare.net/git/farstep-code/${name}.git`,
@@ -2461,6 +2502,15 @@ const handlers = Api.toLayer({
       unlistedStatus: 403,
       unlistedDeniedByProxy: true,
       streamLagMs: [0, 1000, 2000, 3000, 4000],
+    }),
+  ProbeWork: () =>
+    Effect.succeed({
+      threadId: ThreadId.make("thr_probe"),
+      change: null,
+      files: [],
+      defaultBranchOpen: false,
+      readyMs: 0,
+      followMs: 0,
     }),
   ListPullRequestChecks: ({ threadId }) =>
     Effect.map(threadOf(threadId), (thread) =>
@@ -2627,7 +2677,68 @@ const handlers = Api.toLayer({
       if (head === undefined || current === undefined)
         return yield* new NotFound({ what: "artifact", id: artifactId });
 
-      return { summary: head, current, versions: list.map((item) => item.version) };
+      return {
+        summary: head,
+        current,
+        versions: list.map((item) => item.version),
+        tools: head.tools.map(({ server, tool }) => ({
+          server,
+          tool,
+          state: "ready" as const,
+          allowed: artifactGrants.has(`${artifactId}:${server}/${tool}`),
+        })),
+      };
+    }),
+  ArtifactData: ({ artifactId, request }) =>
+    Effect.sync(() => {
+      const data = artifactData.get(artifactId) ?? new Map();
+
+      artifactData.set(artifactId, data);
+
+      if (request.op === "set") data.set(request.key, { json: request.json, at: Date.now() });
+
+      if (request.op === "delete") data.delete(request.key);
+
+      if (request.op === "get")
+        return { ok: true as const, json: data.get(request.key)?.json ?? "null" };
+
+      if (request.op !== "list") return { ok: true as const, json: "null" };
+
+      const items = [...data]
+        .filter(([key]) => key.startsWith(request.prefix) && key > request.after)
+        .toSorted(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, { json, at }]) => ({ key, value: JSON.parse(json), at }));
+
+      return { ok: true as const, json: JSON.stringify({ items, next: null }) };
+    }),
+  CallArtifactTool: ({ artifactId, server, tool, grant }) =>
+    Effect.sync(() => {
+      const name = `${artifactId}:${server}/${tool}`;
+
+      if (grant === "always") artifactGrants.add(name);
+
+      return grant === "none" && !artifactGrants.has(name)
+        ? { status: "ask" as const, resultJson: "", message: "The owner has not allowed this." }
+        : {
+            status: "done" as const,
+            resultJson: JSON.stringify({
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify([
+                    { id: "FAR-41", title: "Fix login on Firefox", state: "Urgent" },
+                    { id: "FAR-38", title: "Export drops the last row", state: "In review" },
+                    { id: "FAR-22", title: "Rename Idle to Paused", state: "Backlog" },
+                  ]),
+                },
+              ],
+            }),
+            message: "",
+          };
+    }),
+  ForgetArtifactTool: ({ artifactId, server, tool }) =>
+    Effect.sync(() => {
+      artifactGrants.delete(`${artifactId}:${server}/${tool}`);
     }),
   DeleteArtifact: ({ artifactId }) =>
     Effect.sync(() => {

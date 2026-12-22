@@ -1,0 +1,8 @@
+[
+  { "t": 0.3, "key": "input-in_demo-details-note", "wait_s": 5 },
+  { "t": 0.4, "type": "tap", "key": "input-in_demo-details-note" },
+  { "t": 0.5, "type": "type", "text": "Safari only" },
+  { "t": 1.5, "type": "tap", "key": "input-in_demo-details-notify" },
+  { "t": 1.7, "type": "tap", "key": "input-in_demo-yes" },
+  { "t": 2.5, "type": "mark", "name": "end" }
+]

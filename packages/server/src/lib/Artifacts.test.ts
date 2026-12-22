@@ -17,17 +17,45 @@ describe("artifacts", () => {
     ].join("\n");
 
     expect(parseArtifactBlocks(text)).toEqual([
-      { id: "sales", title: "Sales by month", html: page },
+      { id: "sales", title: "Sales by month", html: page, tools: [] },
     ]);
     expect(withoutArtifactBlocks(text)).toBe("Here is the chart.");
   });
 
+  it("reads the tools a page declares", () => {
+    const [block] = parseArtifactBlocks(
+      '```farstep-artifact id="a" title="A" tools="linear-2/list_issues, bad sentry/get sentry/get"\n<p>x</p>\n```',
+    );
+
+    expect(block?.tools).toEqual([
+      { server: "linear-2", tool: "list_issues" },
+      { server: "sentry", tool: "get" },
+    ]);
+  });
+
+  it("gives the bridge only to a page that loads from no other host", () => {
+    const bridged = sandboxDocument("<script>farstep.data.get('a')</script>");
+
+    expect(bridged).toContain('"farstep", { value');
+    expect(bridged).toContain("img-src data: blob:;");
+    expect(sandboxDocument(page)).not.toContain("farstep");
+  });
+
+  it("puts the shared stylesheet in a page that asks for it, with no bridge", () => {
+    const styled = sandboxDocument('<link rel="stylesheet" href="farstep.css"><p>Hi</p>', "dark");
+
+    expect(styled).toContain("@layer farstep{");
+    expect(styled).toContain("color-scheme:dark");
+    expect(styled).not.toContain("farstep.css");
+    expect(styled).not.toContain('"farstep", { value');
+  });
+
   it("refuses bad ids and empty pages", () => {
-    expect(refusal([], { id: "Bad Id", title: "x", html: "<p>x</p>" })).toContain(
+    expect(refusal([], { id: "Bad Id", title: "x", html: "<p>x</p>", tools: [] })).toContain(
       "not an artifact id",
     );
-    expect(refusal([], { id: "ok", title: "x", html: " " })).toContain("no HTML");
-    expect(refusal([], { id: "ok", title: "x", html: "<p>x</p>" })).toBeNull();
+    expect(refusal([], { id: "ok", title: "x", html: " ", tools: [] })).toContain("no HTML");
+    expect(refusal([], { id: "ok", title: "x", html: "<p>x</p>", tools: [] })).toBeNull();
   });
 
   it("puts the content policy before the page", () => {

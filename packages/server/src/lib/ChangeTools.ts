@@ -1,6 +1,6 @@
 import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Checks";
 import { type ChangeDiff, type ChangeRequest, type ThreadSummary } from "@farstep/contract/Thread";
-import { openChanges } from "@farstep/contract/Issue";
+import { hasOpenChange } from "@farstep/contract/Issue";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -61,6 +61,8 @@ export interface Deps {
     repository: string,
     branch: string,
     sha: string,
+    /** The thread of the change: its copy of the repository holds the commit. */
+    owner: string,
   ) => Effect.Effect<Pipeline, never, RuntimeContext>;
   /** Wake the caller when the checks of a change end. A string is why not. */
   readonly watch: (change: string) => Effect.Effect<string | null, never, RuntimeContext>;
@@ -420,7 +422,7 @@ export const describeCi = (target: Target, ci: Ci) =>
 
 const list = (deps: Deps) =>
   Effect.gen(function* () {
-    const threads = openChanges(yield* deps.threads);
+    const threads = (yield* deps.threads).filter(hasOpenChange);
 
     const pulls = yield* Effect.forEach(
       deps.githubRepos,
@@ -694,7 +696,13 @@ const start = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
     if (target.host === "farstep") {
       const { branch, repository } = target.change;
-      const pipeline = yield* deps.startPipeline(repository, branch, target.change.head ?? "");
+
+      const pipeline = yield* deps.startPipeline(
+        repository,
+        branch,
+        target.change.head ?? "",
+        target.thread.id,
+      );
 
       return ok(`Pipeline ${pipeline.id} is ${pipeline.state}. Use ci_wait to hear the result.`);
     }

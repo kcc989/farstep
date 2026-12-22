@@ -1,19 +1,10 @@
 # Issues and changes
 
 The **Issues** tab of a project chat (beside Threads and Context, web and Mac)
-is the one place for the project's open work.
-
-## Changes to review
-
-Every thread with a change that waits for you: a change request on a repository
-stored in Farstep, or a pull request on GitHub. A press opens the thread, where
-you review the diff and merge. Merged and resolved threads leave the list.
-
-## Issues
-
-An issue is a note of work to do: a title and a description. The project keeps
-it; no code host is needed, and GitHub issues are not copied here. Agents can read and
-write both kinds with their tools (docs/agent-tools.md).
+lists the project's issues. An issue is a note of work to do: a title and a
+description. The project keeps it; no code host is needed, and GitHub issues are
+not copied here. Agents can read and write both kinds with their tools
+(docs/agent-tools.md).
 
 - **New issue** writes one. Numbers count from 1 in each project and are not
   used again.
@@ -24,12 +15,21 @@ write both kinds with their tools (docs/agent-tools.md).
 - An issue whose thread was resolved without a merge is open again and offers
   **Start again**.
 
+## Changes
+
+A change belongs to its thread, so it shows in the **Threads** tab, on the line
+under the thread's title: the pull request's number, or the size of a change
+request on a repository stored in Farstep. The line also says when the change is
+ready to merge. For a change request, checks that run or failed show in place of
+that; a failed check does not stop a merge. Threads that are ready to merge are
+listed first, after those that need you.
+
 ## Limits
 
 - A pull request merged on GitHub does not close the issue; close it yourself.
 - No labels, comments or people on issues.
-- Check status from CI does not show on a change row yet. A change request
-  keeps the sha of its branch tip (`head`) for that.
+- The Threads tab does not show the checks of a pull request on GitHub. The
+  thread itself shows them.
 
 Code: `packages/contract/src/Issue.ts`, the issue methods in
 `packages/server/src/Project.ts`, `packages/web/src/components/Issues.ts`,

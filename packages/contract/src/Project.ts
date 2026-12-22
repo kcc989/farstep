@@ -43,8 +43,28 @@ const CODE_REPO_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 export const isCodeRepoName = (name: string) =>
   CODE_REPO_NAME.test(name) && !name.includes("..") && !name.endsWith(".git");
 
+/** A repository name made from a project's name; "" when nothing in it can be used. */
+export const codeRepoNameOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 64)
+    .replace(/^-|-$/g, "");
+
 /** The remote a workspace uses for a Farstep-stored repository. */
 export const codeRemote = (name: string) => `http://${CODE_HOST}/${name}.git`;
+
+/**
+ * The remote of a thread's own copy (an Artifacts fork) of a Farstep-stored
+ * repository. A worker thread commits and pushes there; the project's repository
+ * changes only when the owner merges the thread's change.
+ */
+export const codeForkRemote = (name: string, threadId: string) =>
+  `http://${CODE_HOST}/fork/${threadId}/${name}.git`;
+
+/** The name a thread's copy is stored under, from the stored name of the repository. */
+export const codeForkStore = (store: string, threadId: string) =>
+  `${store}--${threadId.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}`;
 
 /** Short-lived access to a Farstep-stored repository from the owner's own machine. */
 export const CodeRepoAccess = Schema.Struct({

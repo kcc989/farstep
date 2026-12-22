@@ -23,11 +23,14 @@ mod integrations;
 mod issues;
 mod keys;
 mod layer;
+mod mcp_app;
+mod mcp_input;
 mod memory;
 mod projects;
 mod repos;
 mod reveal;
 mod rpc;
+mod sizes;
 mod slash;
 mod tasks;
 mod theme;
@@ -77,6 +80,15 @@ const SCENES: &[Scene] = &[
     ("new-project", |s| {
         open(s, Route::Projects);
         projects::fresh(s);
+    }),
+    // The same dialog with new code in Farstep.
+    ("new-project-code", |s| {
+        open(s, Route::Projects);
+        projects::fresh(s);
+        if let Some(form) = projects::form(s) {
+            form.name = rune::TextEdit::new("Harbor site");
+            form.toggle_code();
+        }
     }),
     // The dialog behind "Icon and color" in a project's menu.
     ("look", |s| {
@@ -149,6 +161,11 @@ const SCENES: &[Scene] = &[
     ("card-weather", |s| open(s, Route::Project("chat_weather".into()))),
     ("card-scores", |s| open(s, Route::Project("chat_scores".into()))),
     ("card-map", |s| open(s, Route::Project("chat_map".into()))),
+    // A thread with an MCP App. No web view runs headless, so the place of its page is empty.
+    ("mcp-app", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_mcp".into()));
+        mcp_app::load_now(s);
+    }),
     // The thread with its steps block open, and one row of each kind open in it.
     ("steps", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
@@ -183,6 +200,11 @@ fn main() -> std::process::ExitCode {
     }
     if args.get(1).is_some_and(|flag| flag == "--try-install") {
         return if update::try_install() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
+    }
+    #[cfg(target_os = "macos")]
+    if args.get(1).is_some_and(|flag| flag == "--try-app") {
+        mcp_app::try_app();
+        return std::process::ExitCode::FAILURE;
     }
     if let [_, flag, zip, build] = args.as_slice()
         && flag == "--try-update"

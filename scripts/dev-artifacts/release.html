@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta name="viewport" content="width=device-width" />
+    <link rel="stylesheet" href="farstep.css" />
+    <title>Release tracker</title>
+    <style>
+      #add {
+        display: flex;
+        gap: 8px;
+      }
+      .columns {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+        gap: 36px 48px;
+      }
+      .columns section {
+        margin-top: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wide">
+      <header class="bar">
+        <h1>Release 2.4</h1>
+        <button id="load">Load open issues</button>
+      </header>
+      <div class="stats">
+        <div class="stat"><b id="left">0</b>Tasks left</div>
+        <div class="stat"><b id="finished">0</b>Done</div>
+        <div class="stat"><b id="count">–</b>Open issues</div>
+      </div>
+      <progress id="progress" value="0" max="1" aria-label="Tasks done"></progress>
+      <div class="columns">
+        <section>
+          <h2>Checklist</h2>
+          <form id="add">
+            <input
+              id="name"
+              placeholder="Add a task"
+              aria-label="Task"
+              autocomplete="off"
+              required
+            /><button class="primary">Add</button>
+          </form>
+          <div class="list" id="list"></div>
+        </section>
+        <section>
+          <h2>Open issues</h2>
+          <p class="error" id="status" role="status" hidden></p>
+          <ul class="list" id="issues" hidden></ul>
+          <div class="empty" id="none">Load the issues to see what blocks the release.</div>
+        </section>
+      </div>
+      <script type="module">
+        const $ = (id) => document.getElementById(id);
+        const el = (tag, name, text) =>
+          Object.assign(document.createElement(tag), { className: name, textContent: text ?? "" });
+        const show = async () => {
+          const { items } = await farstep.data.list({ prefix: "task/" });
+          const done = items.filter(({ value }) => value.done).length;
+          $("left").textContent = items.length - done;
+          $("finished").textContent = done;
+          $("progress").max = items.length || 1;
+          $("progress").value = done;
+          $("list").replaceChildren(
+            ...items.map(({ key, value }) => {
+              const row = el("label", ""),
+                box = el("input", "");
+              box.type = "checkbox";
+              box.checked = value.done;
+              box.onchange = async () => {
+                await farstep.data.set(key, { ...value, done: box.checked });
+                await show();
+              };
+              row.append(box, el("span", value.done ? "grow done" : "grow", value.name));
+              return row;
+            }),
+          );
+        };
+        $("add").onsubmit = async (event) => {
+          event.preventDefault();
+          await farstep.data.set("task/" + Date.now(), { name: $("name").value, done: false });
+          $("name").value = "";
+          await show();
+        };
+        const colors = { Urgent: "--red", "In review": "--blue" };
+        $("load").onclick = async () => {
+          $("status").hidden = true;
+          try {
+            const result = await farstep.tools.call("sentry", "list_issues", {
+              state: "open",
+              limit: 5,
+            });
+            const issues = JSON.parse(result.content[0].text);
+            $("count").textContent = issues.length;
+            $("none").hidden = true;
+            $("issues").hidden = false;
+            $("issues").replaceChildren(
+              ...issues.map(({ id, title, state }) => {
+                const row = el("li", ""),
+                  badge = el("span", "badge", state);
+                if (colors[state]) badge.style.setProperty("--c", `var(${colors[state]})`);
+                row.append(el("span", "mono muted", id), el("span", "grow", title), badge);
+                return row;
+              }),
+            );
+          } catch (error) {
+            $("status").hidden = false;
+            $("status").textContent = error.message;
+          }
+        };
+        show();
+      </script>
+    </main>
+  </body>
+</html>

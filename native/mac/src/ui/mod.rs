@@ -15,6 +15,7 @@ mod issues;
 mod layer;
 mod look;
 mod mcp;
+mod mcp_input;
 mod memory;
 mod models;
 pub mod parts;
@@ -36,13 +37,14 @@ mod window;
 
 use rune::{Cx, El, col, row};
 
-pub use thread::{cards_on_show, favicon_hosts};
+pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
 
 use self::parts::icon_button;
 use crate::app::{Route, State};
 use crate::beside::point;
 use crate::generated::icons;
 use crate::generated::tokens::Palette;
+use crate::sizes::{self, Part};
 use crate::theme;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
@@ -70,6 +72,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     // title past both. In full screen the window has no buttons.
     let lead = cx.titlebar_inset() + 10.0;
     let hidden = s.sidebar_hidden;
+    // What the page and a thread beside it have together.
+    let space = window - sizes::sidebar(s);
     let show = hidden.then(|| {
         sidebar::toggle(&p, "Show sidebar").pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None)
     });
@@ -98,9 +102,22 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .w_full()
                         .h_full()
                         .child(side(page, &p, split, window, title_at))
-                        .children(second.map(|second| beside(second, &p))),
+                        .children(second.map(|second| beside(second, &p, sizes::beside(s, space))))
+                        .children(second.map(|_| {
+                            let width = sizes::beside(s, space);
+                            sizes::handle(&p, Part::Beside, width, space).pin(
+                                None,
+                                Some(0.0),
+                                Some(width - 4.0),
+                                Some(0.0),
+                            )
+                        })),
                 ),
         )
+        .children((!hidden).then(|| {
+            let width = sizes::sidebar(s);
+            sizes::handle(&p, Part::Sidebar, width, 0.0).pin(Some(width - 4.0), Some(0.0), None, Some(0.0))
+        }))
         .children(show)
         .children(popover)
         .children(usage)
@@ -151,7 +168,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
 }
 
 /// `.beside`: the second thread, with a button back to the list of threads.
-fn beside(s: &State, p: &Palette) -> El {
+fn beside(s: &State, p: &Palette, width: f32) -> El {
     let close = icon_button(p, &icons::BACK)
         .help("Back to the list")
         .key("beside-close")
@@ -160,5 +177,8 @@ fn beside(s: &State, p: &Palette) -> El {
     side(s, p, true, crate::beside::ROOM, 54.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
+        .grow(0.0)
+        .flex_basis(width)
+        .w(width)
         .child(close)
 }

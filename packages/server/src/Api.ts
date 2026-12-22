@@ -37,6 +37,8 @@ import {
 } from "@farstep/contract/Ids";
 import {
   CODE_HOST,
+  codeForkStore,
+  type Repository,
   fallbackChatTitle,
   isCodeRepoName,
   PINNED_TEXT_LIMIT,
@@ -85,6 +87,7 @@ import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
@@ -516,10 +519,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /* ---------- repositories stored in Farstep ---------- */
 
+    /** Remove a thread's copy of a repository. Its live pipelines end first: they read the copy. */
+    const dropCopy = (source: string, threadId: string) =>
+      Effect.gen(function* () {
+        const copy = codeForkStore(source, threadId);
+
+        yield* pipelines
+          .getByName(source)
+          .cancelFork(threadId)
+          .pipe(
+            Effect.catchCause((cause) => Effect.logWarning("code: pipelines not ended", cause)),
+          );
+
+        codeAccess.forget(copy);
+        yield* CodeRepo.dropFork(codeRepos, copy);
+      });
+
+    /** Remove a thread's copies of all stored repositories that its project lists. */
+    const dropCopies = (space: string, repos: ReadonlyArray<Repository>, threadId: string) =>
+      Effect.forEach(
+        repos.filter((repo) => repositoryHost(repo) === "farstep"),
+        (repo) => dropCopy(codeName(space, repo.slug), threadId),
+        { discard: true },
+      );
+
     /**
      * git for a workspace at CODE_HOST: clone, fetch and push of the project's own
-     * Farstep-stored repositories. The token is put on here. An agent's push may
-     * not move the default branch; the thread's own steps (with its key) may.
+     * Farstep-stored repositories. The token is put on here.
+     *
+     * `/fork/<thread>/<name>.git` is a thread's own copy (an Artifacts fork, made
+     * on its first request). Only that thread pushes to it; the project's threads
+     * and pipelines may read it. `/<name>.git` is the repository itself: every
+     * thread reads it, the thread's own steps (with its key) merge into it, and an
+     * agent's push may not move its default branch.
      */
     const codeHost = (
       props: Extract<InterceptProps, { _tag: "Egress" }>,
@@ -534,27 +566,66 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (props.ci !== undefined && target.write) return denied("a pipeline cannot push");
 
+        const own = target.fork !== null && target.fork === props.threadId;
+
+        if (target.fork !== null && target.write && !own)
+          return denied("only the thread itself changes its copy of a repository");
+
         const project = yield* projects.getByName(props.projectId).get();
 
-        const listed = project.repositories.some(
+        const listed = project.repositories.find(
           (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
         );
 
-        if (!listed) return denied(`the repository ${target.name} is not in this project`);
+        if (listed === undefined)
+          return denied(`the repository ${target.name} is not in this project`);
 
-        const stored = codeName(yield* spaceOfProject(props.projectId), target.name);
+        const source = codeName(yield* spaceOfProject(props.projectId), target.name);
+        const stored = target.fork === null ? source : codeForkStore(source, target.fork);
         const key = props.systemKey ?? null;
         const system = key !== null && request.headers.get(GITHUB_SYSTEM_HEADER) === key;
 
-        const result = yield* Effect.gen(function* () {
-          const access = yield* codeAccess(stored, target.write);
+        // The thread's own step removes its copy once the change is merged.
+        if (target.path === "") {
+          if (request.method !== "DELETE" || !system || !own || props.threadId === null)
+            return denied("not a git request");
+
+          yield* dropCopy(source, props.threadId);
+
+          return HttpServerResponse.empty({ status: 204 });
+        }
+
+        const send = Effect.gen(function* () {
+          if (own && !(yield* CodeRepo.ensureFork(codeRepos, source, stored)))
+            return { refused: `no repository ${target.name}` };
+
+          const access = yield* codeAccess.get(stored, target.write);
 
           if (access === null) return { refused: `no repository ${target.name}` };
 
-          return yield* CodeRepo.proxy(access, request, url, target, system);
-        }).pipe(
+          // In its own copy a thread may push any branch: the copy is nobody else's.
+          return yield* CodeRepo.proxy(access, request, url, target, system || own);
+        });
+
+        const sent = yield* send.pipe(
           Effect.catchTag("CodeRepoError", (error) => Effect.succeed({ refused: error.message })),
         );
+
+        // A copy that was removed (after a merge) leaves a token that no longer works: start again.
+        const stale =
+          request.method === "GET" &&
+          sent.refused === undefined &&
+          [401, 403, 404].includes(sent.response.status);
+
+        if (stale) codeAccess.forget(stored);
+
+        const result = stale
+          ? yield* send.pipe(
+              Effect.catchTag("CodeRepoError", (error) =>
+                Effect.succeed({ refused: error.message }),
+              ),
+            )
+          : sent;
 
         if (result.refused !== undefined) {
           yield* Effect.logInfo(`code: refused for ${props.threadId}: ${result.refused}`);
@@ -563,22 +634,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
         }
 
         // Every branch a push moved gets its checks. A failure here must not fail the push.
-        const defaultBranch =
-          project.repositories.find(
-            (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
-          )?.defaultBranch ?? CodeRepo.DEFAULT_BRANCH;
-
         for (const moved of CodeRepo.pushedBranches(result.pushed)) {
+          // In a copy the default branch is only the base: it never deploys, so it gets no pipeline.
+          if (target.fork !== null && moved.branch === listed.defaultBranch) continue;
+
           yield* pipelines
-            .getByName(stored)
+            .getByName(source)
             .start({
               projectId: props.projectId,
-              store: stored,
+              store: source,
               repository: target.name,
-              defaultBranch,
+              defaultBranch: listed.defaultBranch,
               branch: moved.branch,
               sha: moved.sha,
               trigger: "push",
+              fork: target.fork,
             })
             .pipe(
               Effect.catchCause((cause) => Effect.logWarning("code: no pipeline started", cause)),
@@ -1302,6 +1372,30 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
+    /** The saved data of the project's artifacts, for its threads. */
+    const artifactsServer = (projectId: string, request: Request) =>
+      Effect.gen(function* () {
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+        const reply = yield* ArtifactsMcp.handle(
+          { run: (id, data) => projects.getByName(projectId).artifactData(id, data) },
+          body.value,
+        );
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
     /**
      * The log of a GitHub Actions job, for a chat that may read GitHub. GitHub answers with
      * a short-lived link to its log storage, which takes no token.
@@ -1394,20 +1488,27 @@ export default class Api extends Cloudflare.Worker<Api>()(
             pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.get(id))),
           pipelineLog: (repository, id, step) =>
             pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.log(id, step))),
-          startPipeline: (repository, branch, sha) =>
-            pipelinesOf(repository).pipe(
-              Effect.flatMap((found) =>
-                found.stub.start({
-                  projectId: info.id,
-                  store: found.store,
-                  repository,
-                  defaultBranch: found.repo.defaultBranch,
-                  branch,
-                  sha,
-                  trigger: "manual",
-                }),
-              ),
-            ),
+          startPipeline: (repository, branch, sha, holder) =>
+            Effect.gen(function* () {
+              const found = yield* pipelinesOf(repository);
+
+              // A thread from before the copies has its branch in the repository itself.
+              const copied = yield* codeRepos.get(codeForkStore(found.store, holder)).pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              );
+
+              return yield* found.stub.start({
+                projectId: info.id,
+                store: found.store,
+                repository,
+                defaultBranch: found.repo.defaultBranch,
+                branch,
+                sha,
+                trigger: "manual",
+                fork: copied ? holder : null,
+              });
+            }),
           watch: (name) => stub.watchCi(name),
         };
 
@@ -1530,6 +1631,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (name === FilesMcp.FILES_SERVER) return yield* filesServer(props.projectId, request);
 
         if (name === ProjectMcp.PROJECT_SERVER) return yield* projectServer(props, request);
+
+        if (name === Artifacts.ARTIFACTS_SERVER)
+          return yield* artifactsServer(props.projectId, request);
 
         if (name === LINEAR_SERVER) return yield* linearServer(props, request, rest, url.search);
 
@@ -2622,12 +2726,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // Off the list first: a failure later leaves nothing the owner can open half-deleted.
               yield* owner().removeProject(payload.projectId);
 
+              const space = yield* Spaces.space;
+              const { repositories } = yield* stub.get();
+
               yield* Effect.forEach(
                 yield* stub.threads(),
                 (thread) =>
                   Effect.gen(function* () {
                     yield* threads.getByName(thread.id).erase();
                     yield* owner().removeShare(thread.id);
+                    yield* dropCopies(space, repositories, thread.id);
                   }).pipe(
                     Effect.catchCause((cause) => Effect.logWarning("thread not erased", cause)),
                   ),
@@ -2804,6 +2912,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A project chat cannot be deleted." });
 
               yield* stub.erase();
+
+              // The thread's copies of stored repositories go with it.
+              const space = yield* Spaces.space;
+              const project = yield* (yield* projectOf(summary.projectId)).get();
+
+              yield* dropCopies(space, project.repositories, summary.id);
+
               yield* owner().removeShare(summary.id);
               yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
             }),
@@ -2832,17 +2947,36 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (importUrl !== "" && !/^https:\/\/[^\s@]+$/.test(importUrl))
                 return yield* new Invalid({ message: "Import needs a public https git URL." });
 
+              const project = yield* stub.get();
+              const stored = codeName(yield* Spaces.space, name);
+
+              const listed = project.repositories.some(
+                (repo) => repositoryHost(repo) === "farstep" && repo.slug === name,
+              );
+
+              // A second try finds its own repository in the project already.
+              if (payload.fresh === true && !listed) {
+                const taken = yield* CodeRepo.find(codeRepos, stored).pipe(
+                  Effect.mapError((error) => new Invalid({ message: error.message })),
+                );
+
+                if (taken !== null)
+                  return yield* new Invalid({
+                    message: `Farstep already stores code named ${name}. Choose another name for this code.`,
+                  });
+              }
+
               const info = yield* CodeRepo.create(
                 codeRepos,
-                codeName(yield* Spaces.space, name),
+                stored,
                 importUrl === "" ? null : importUrl,
               ).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
 
-              const project = yield* stub.get();
+              const { repositories } = yield* stub.get();
 
               return yield* stub.update({
                 repositories: [
-                  ...project.repositories.filter(
+                  ...repositories.filter(
                     (repo) => !(repositoryHost(repo) === "farstep" && repo.slug === name),
                   ),
                   { slug: name, defaultBranch: info.defaultBranch, host: "farstep" },
@@ -2990,6 +3124,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
                 ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
               }),
+            ),
+
+          ProbeWork: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) =>
+                project.probeWork(payload.threadId, payload.title, payload.files),
+              ),
+              Effect.catchTag("AdapterError", (error) =>
+                Effect.fail(new Invalid({ message: error.message })),
+              ),
+              Effect.flatMap((result) =>
+                result === null
+                  ? notFound("thread", payload.threadId ?? "")
+                  : Effect.succeed(result),
+              ),
             ),
 
           GetBrowser: (payload) =>
@@ -3276,6 +3425,52 @@ export default class Api extends Cloudflare.Worker<Api>()(
           DeleteArtifact: (payload) =>
             projectOf(payload.projectId).pipe(
               Effect.flatMap((project) => project.deleteArtifact(payload.artifactId)),
+            ),
+
+          ArtifactData: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+
+              const { known, reply } = yield* project.artifactData(
+                payload.artifactId,
+                payload.request,
+              );
+
+              if (!known) return yield* notFound("artifact", payload.artifactId);
+
+              return reply;
+            }),
+
+          CallArtifactTool: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+
+              const args = yield* Schema.decodeUnknownEffect(
+                Schema.fromJsonString(Schema.JsonObject),
+              )(payload.argsJson).pipe(
+                Effect.mapError(() => new Invalid({ message: "Arguments are not a JSON object." })),
+              );
+
+              const reply = yield* project.callArtifactTool(
+                payload.artifactId,
+                { server: payload.server, tool: payload.tool },
+                args,
+                payload.grant,
+              );
+
+              if (reply === null) return yield* notFound("artifact", payload.artifactId);
+
+              return reply;
+            }),
+
+          ForgetArtifactTool: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) =>
+                project.forgetArtifactTool(payload.artifactId, {
+                  server: payload.server,
+                  tool: payload.tool,
+                }),
+              ),
             ),
 
           DeleteMemory: (payload) =>
@@ -3790,6 +3985,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.name === ProjectMcp.PROJECT_SERVER) {
                 return yield* new Invalid({
                   message: `"${ProjectMcp.PROJECT_SERVER}" is the built-in project server. Pick another name.`,
+                });
+              }
+
+              if (payload.name === Artifacts.ARTIFACTS_SERVER) {
+                return yield* new Invalid({
+                  message: `"${Artifacts.ARTIFACTS_SERVER}" is the built-in artifacts server. Pick another name.`,
                 });
               }
 

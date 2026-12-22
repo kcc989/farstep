@@ -95,6 +95,10 @@ jobs:
           # The app compares this with latest.json to find updates.
           FARSTEP_BUILD: ${{ env.BUILD }}
           FARSTEP_LEGACY_NAME: ${{ vars.FARSTEP_LEGACY_NAME }}
+      # The pages of MCP Apps come from other people's servers: check that the web view keeps one in.
+      - name: Try an MCP App
+        run: target/release/farstep-mac --try-app
+        timeout-minutes: 3
       # The window and menu bar say Farstep whatever the bundle is called.
       - name: Bundle the app
         run: |

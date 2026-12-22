@@ -15,22 +15,19 @@ use rune::Waker;
 use crate::beside::on_side;
 use crate::files::Staged;
 
-use crate::generated::contract::{
-    AnswerApproval, AnswerApprovalPayload, AnswerMcpInput, AnswerMcpInputPayload, EntryApprovalDoneDecision,
-    EntryMcpInputDoneAction, McpInputAnswer, McpInputAnswerContent,
-};
+use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
 use crate::generated::contract::{Attachment, ResolveThread, ResolveThreadPayload, ThreadState};
+use crate::generated::contract::{
+    CheckSummary, CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload,
+    ListCredentials, ListMemory, ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks,
+    ListPullRequestChecksPayload, ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project,
+    ProjectKind, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage,
+    SendMessagePayload, ThreadEvent, ThreadSummary, WatchThread, WatchThreadPayload,
+};
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
     ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, PermissionMode, RewindThread,
     RewindThreadPayload, SaveScheduledTask, SaveScheduledTaskPayload, SetThreadModel, SetThreadModelPayload, ToolRule,
-};
-use crate::generated::contract::{
-    CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory,
-    ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload,
-    ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider,
-    PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent,
-    ThreadSummary, WatchThread, WatchThreadPayload,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{
@@ -51,7 +48,7 @@ use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage,
 use crate::generated::contract::{RemoveWaiting, RemoveWaitingPayload, SendNow, SendNowPayload};
 use crate::generated::num::Num;
 use crate::rpc::Client;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// The screens, after the web app's routes.
 #[derive(Debug, Clone, PartialEq)]
@@ -165,6 +162,8 @@ pub struct Data {
     /// The owner's name, for the greeting of a project with no threads yet.
     pub person: Option<String>,
     pub threads: Vec<ThreadSummary>,
+    /// The checks of the project's open change requests.
+    pub change_checks: Vec<CheckSummary>,
     /// The transcript of the thread on show (the project chat on a project screen).
     pub entries: Vec<Entry>,
     pub thread: Option<ThreadSummary>,
@@ -275,6 +274,10 @@ pub struct State {
     pub cards: HashMap<String, (crate::card::Card, f64)>,
     pub cards_busy: HashSet<String>,
     pub cards_failed: HashSet<String>,
+    /// What the person did so far on MCP servers' requests for input, by input id.
+    pub inputs: HashMap<String, crate::mcp_input::Answering>,
+    /// The MCP Apps of the transcript on show, by app id.
+    pub apps: HashMap<String, crate::mcp_app::Frame>,
     /// The steps blocks, groups and single steps that are open, by key (`ui/steps.rs`).
     pub open_steps: HashSet<String>,
     /// The Threads panel's search box and filter.
@@ -329,8 +332,6 @@ pub struct State {
     pub renaming: Option<rune::TextEdit>,
     /// Approval answers sent and not yet in the transcript, by approval id.
     pub approvals_sent: BTreeMap<String, EntryApprovalDoneDecision>,
-    /// Questions whose answer is sent and not yet in the transcript, by input id.
-    pub questions_sent: BTreeSet<String>,
     /// The approval whose answer did not send, and why.
     pub approval_error: Option<(String, String)>,
     /// The provider whose Add model field is open on Settings > Models, and its text.
@@ -390,6 +391,12 @@ pub struct State {
     pub all_steps: bool,
     /// The person hid the sidebar.
     pub sidebar_hidden: bool,
+    /// The side panel of a project chat is closed.
+    pub panel_hidden: bool,
+    /// The side panel has the whole page, in place of the chat.
+    pub panel_full: bool,
+    /// The widths of the sidebar, the side panel and a thread beside the page.
+    pub widths: crate::sizes::Widths,
     /// Takes the keys of a field whose layer closed in the same frame.
     pub unused_edit: rune::TextEdit,
     /// The task list over the message box is open.
@@ -614,6 +621,8 @@ impl Default for State {
             cards: HashMap::new(),
             cards_busy: HashSet::new(),
             cards_failed: HashSet::new(),
+            inputs: HashMap::new(),
+            apps: HashMap::new(),
             open_steps: HashSet::new(),
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
@@ -655,6 +664,9 @@ impl Default for State {
             suggestion: None,
             suggests: crate::config::read().no_suggestions != Some(true),
             sidebar_hidden: false,
+            panel_hidden: false,
+            panel_full: false,
+            widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
             tasks_open: false,
@@ -686,7 +698,6 @@ impl Default for State {
             connect_link: None,
             update: crate::update::Slot::default(),
             approvals_sent: BTreeMap::new(),
-            questions_sent: BTreeSet::new(),
             approval_error: None,
             controls_expanded: None,
             controls_error: None,
@@ -714,7 +725,7 @@ pub enum Update {
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
     /// The sidebar's projects, and the threads of the project on show, read again.
-    Rows(Vec<Project>, Option<Vec<ThreadSummary>>),
+    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>)>),
     /// A new chat was created: open it.
     Open(Route),
     /// What the person said into the microphone, or why it could not be written out.
@@ -765,6 +776,8 @@ pub enum Update {
     ModelsSaved(Option<String>),
     /// An approval answer did not send: the card asks again.
     ApprovalFailed(String),
+    /// An answer to an MCP server did not send: its form opens again.
+    InputFailed(String),
     /// The thread's share link as the Api has it now (`None`: no link), or the call failed.
     Shared(Result<Option<ThreadShare>, ()>),
     /// A change to the controls saved (the layers as they are now), or failed.
@@ -815,6 +828,11 @@ pub struct Live {
 }
 
 impl Live {
+    /// Wakes the window; none when headless.
+    pub fn waker(&self) -> Option<Waker> {
+        self.waker.clone()
+    }
+
     /// Wakes the same window as `other`.
     pub fn follow(&mut self, other: &Live) {
         self.waker.clone_from(&other.waker);
@@ -948,7 +966,10 @@ fn follow_rows(project_id: Option<String>, send: impl Fn(Update) -> bool + Send 
             // An Api that can't be reached leaves the rows as they are.
             let Ok(projects) = client.call::<ListProjects>(&()) else { continue };
             let threads = project_id.as_ref().and_then(|project_id| {
-                client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()
+                let threads =
+                    client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()?;
+                let checks = crate::issues::change_checks(&client, project_id, &threads);
+                Some((threads, checks))
             });
             if !send(Update::Rows(projects, threads)) {
                 return;
@@ -1323,6 +1344,15 @@ fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>
     SendMessagePayload { thread_id, text, request_id, attachments }
 }
 
+/// Sends a message that an MCP App wrote for the person to its thread.
+pub fn say(thread_id: String, text: String) {
+    std::thread::spawn(move || {
+        if client().call::<SendMessage>(&message(thread_id, text, None)).is_err() {
+            eprintln!("Farstep: a message of an MCP App was not sent");
+        }
+    });
+}
+
 /// Adds files to the composer, within the attachment limits.
 pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
     let (kept, error) = crate::files::stage(paths, s.staged.len(), now_ms());
@@ -1577,6 +1607,14 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::issues::take(s, &id, news);
             continue;
         }
+        // The form can be in a chat that is not on show now.
+        if let Update::InputFailed(id) = update {
+            let answering = s.inputs.entry(id).or_default();
+            answering.sent = false;
+            answering.error = Some("Could not send the answer.".into());
+            changed = true;
+            continue;
+        }
         // A card can be in a chat that is not on show now.
         if let Update::Card(id, read) = update {
             s.cards_busy.remove(&id);
@@ -1662,8 +1700,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Rows(projects, threads) => {
                 s.data.projects = projects;
-                if let Some(threads) = threads {
+                if let Some((threads, checks)) = threads {
                     s.data.threads = threads;
+                    s.data.change_checks = checks;
                 }
             }
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
@@ -1682,6 +1721,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Small(..)
             | Update::Favicon(..)
             | Update::Card(..)
+            | Update::InputFailed(..)
             | Update::Context(..)
             | Update::Issues(..) => {}
             Update::GitHubStarted(started) => {
@@ -1788,7 +1828,6 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::ApprovalFailed(id) => {
                 s.approvals_sent.remove(&id);
-                s.questions_sent.remove(&id);
                 s.approval_error = Some((id, "Could not send the answer.".into()));
             }
             Update::Shared(result) => {
@@ -1842,6 +1881,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     // Asked first: a sooner wake below takes its place, and each poll asks again.
     track_cards(s, tx);
+    changed |= crate::mcp_app::track(s, tx);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let ticks = working && thread_on_show(s).is_some();
@@ -2001,6 +2041,9 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
         data_out.threads =
             client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).unwrap_or_default();
+        if let Route::Project(_) = route {
+            data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
+        }
         data_out.project_memory =
             client.call::<ListMemory>(&ListMemoryPayload { project_id: Some(project_id.clone()) }).unwrap_or_default();
         data_out.memory_files = data_out.project_memory.len();
@@ -2901,30 +2944,6 @@ fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDeci
     std::thread::spawn(move || {
         if client().call::<AnswerApproval>(&payload).is_err()
             && sender.send((generation, Update::ApprovalFailed(payload.approval_id))).is_ok()
-            && let Some(wake) = &waker
-        {
-            wake();
-        }
-    });
-}
-
-/// Answers the agent's own question; the card closes at once and opens again if the call fails.
-pub fn answer_question(s: &mut State, input_id: &str, answer: &str) {
-    let Some(thread_id) = thread_on_show(s) else { return };
-    s.questions_sent.insert(input_id.to_owned());
-    s.approval_error = None;
-    let said = BTreeMap::from([("answer".to_owned(), McpInputAnswerContent::V0(answer.to_owned()))]);
-    let given = McpInputAnswer { action: EntryMcpInputDoneAction::Accept, content: Some(said) };
-    let payload = AnswerMcpInputPayload {
-        thread_id,
-        input_id: input_id.to_owned(),
-        answers: BTreeMap::from([("answer".to_owned(), given)]),
-    };
-    let generation = s.live.generation.load(Ordering::SeqCst);
-    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
-        if client().call::<AnswerMcpInput>(&payload).is_err()
-            && sender.send((generation, Update::ApprovalFailed(payload.input_id))).is_ok()
             && let Some(wake) = &waker
         {
             wake();

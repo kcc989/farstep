@@ -1,6 +1,11 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { WorkspaceSize } from "@farstep/contract/Api";
-import { Controls, type ControlsPatch, patchControls } from "@farstep/contract/Controls";
+import {
+  Controls,
+  type ControlsPatch,
+  patchControls,
+  resolveControls,
+} from "@farstep/contract/Controls";
 import type { ModelChoice } from "@farstep/contract/Credential";
 import {
   IssueId,
@@ -22,7 +27,12 @@ import {
   Repository,
   repositoryHost,
 } from "@farstep/contract/Project";
-import type { ArtifactId } from "@farstep/contract/Artifact";
+import type {
+  ArtifactDataRequest,
+  ArtifactId,
+  ArtifactTool,
+  ArtifactToolGrant,
+} from "@farstep/contract/Artifact";
 import {
   Customization,
   ClaudeSettings,
@@ -46,7 +56,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as ArtifactData from "./lib/ArtifactData.ts";
 import * as ArtifactStore from "./lib/ArtifactStore.ts";
+import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
@@ -270,6 +282,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         .pipe(Effect.map((rows) => rows.map(([, summary]) => summary)));
 
       const artifacts = ArtifactStore.make(kv);
+      const artifactData = ArtifactData.make(kv);
 
       /** How to make artifacts, then the ones this project already has. */
       const artifactPrompt = artifacts.list.pipe(
@@ -317,6 +330,15 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             effort: kind === "orchestrator" ? project.orchestratorEffort : project.threadEffort,
           });
         });
+
+      const artifactTools = ArtifactTools.make({
+        kv,
+        connections: info.pipe(Effect.map((project) => project.mcp)),
+        signed: (id) => mcp.signed(id),
+        controls: Effect.all([owner.controls(), controls]).pipe(
+          Effect.map((layers) => resolveControls(...layers)),
+        ),
+      });
 
       /** Settings then project: the layers every thread of this kind starts from. */
       const controlLayers = (kind: ThreadSummary["kind"]) =>
@@ -602,16 +624,19 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           // Linear's own MCP server comes with the Linear integration, for every project.
           const linear = linearToken === null ? [] : [LINEAR_SERVER];
 
-          const servers = [
-            ...project.mcp
-              .filter(
-                // Its name was free before the built-in server took it.
-                (connection) =>
-                  connection.status === "active" && connection.name !== PROJECT_SERVER,
-              )
-              .map((connection) => connection.name),
-            ...linear,
-          ];
+          const connected = project.mcp
+            .filter(
+              // Its name was free before the built-in server took it.
+              (connection) => connection.status === "active" && connection.name !== PROJECT_SERVER,
+            )
+            .map((connection) => connection.name);
+
+          const servers = [...connected, ...linear];
+
+          const pageTools: Prompt.Section = {
+            key: "artifact-tools",
+            text: Artifacts.artifactToolsGuide(connected),
+          };
 
           const mcpPrompt =
             servers.length === 0
@@ -637,12 +662,19 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                 ...art.guide,
                 ...mem,
                 { key: "mcp", text: mcpPrompt },
+                pageTools,
                 ...art.list,
               ],
               model,
               repositories: [],
               setupScript: environment?.setupScript ?? "",
-              mcp: [Memory.MEMORY_SERVER, CARDS_SERVER, PROJECT_SERVER, ...servers],
+              mcp: [
+                Memory.MEMORY_SERVER,
+                CARDS_SERVER,
+                Artifacts.ARTIFACTS_SERVER,
+                PROJECT_SERVER,
+                ...servers,
+              ],
               ...environmentContext,
               claude,
               controls: layers,
@@ -671,6 +703,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             ...art.guide,
             ...mem,
             { key: "mcp", text: mcpPrompt },
+            pageTools,
             ...fileContext,
             ...art.list,
             {
@@ -685,7 +718,14 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             model,
             repositories: project.repositories,
             setupScript: environment?.setupScript ?? "",
-            mcp: [Memory.MEMORY_SERVER, CARDS_SERVER, FILES_SERVER, PROJECT_SERVER, ...servers],
+            mcp: [
+              Memory.MEMORY_SERVER,
+              CARDS_SERVER,
+              FILES_SERVER,
+              Artifacts.ARTIFACTS_SERVER,
+              PROJECT_SERVER,
+              ...servers,
+            ],
             ...environmentContext,
             claude,
             controls: layers,
@@ -892,6 +932,33 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           if (issue !== undefined)
             yield* saveIssue({ ...issue, state: "closed", updatedAt: Date.now() });
+        });
+
+      /** A merged change moves its repository on: the other open changes are now behind. */
+      const tellBehind = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          const repository = next.change?.repository;
+
+          if (repository === undefined || next.change?.state !== "merged") return;
+
+          if (previous?.change?.state === "merged") return;
+
+          const open = (yield* summaries).filter(
+            (item) =>
+              item.id !== next.id &&
+              item.change?.state === "open" &&
+              item.change.repository === repository,
+          );
+
+          yield* Effect.forEach(
+            open,
+            (item) =>
+              threads
+                .getByName(item.id)
+                .baseMoved(repository)
+                .pipe(Effect.catchCause((cause) => Effect.logWarning("thread not told", cause))),
+            { concurrency: 4, discard: true },
+          );
         });
 
       /**
@@ -1168,6 +1235,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             yield* kv.put(ThreadSummary, `thread:${next.id}`, next);
             yield* closeIssueOf(previous, next);
+            yield* tellBehind(previous, next);
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
@@ -1549,10 +1617,35 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               title: `${from.title} (fork)`,
             });
 
-            yield* thread.importFork(entries, from.branch);
+            yield* thread.importFork(entries, from.branch, from.id);
             yield* kv.put(ThreadSummary, `thread:${id}`, summary);
 
             return summary;
+          }),
+
+        /** See ProbeWork in the contract. Null when the thread is not a worker of this project. */
+        probeWork: (
+          threadId: ThreadId | null,
+          title: string,
+          written: Readonly<Record<string, string>>,
+        ) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const id = threadId ?? ThreadId.make(newId("thr"));
+            const thread = threads.getByName(id);
+
+            if (threadId === null) {
+              const summary = yield* thread.init({
+                id,
+                projectId: project.id,
+                kind: "worker",
+                title,
+              });
+
+              yield* kv.put(ThreadSummary, `thread:${id}`, summary);
+            } else if (Option.isNone(yield* kv.get(ThreadSummary, `thread:${id}`))) return null;
+
+            return yield* thread.probeWork(yield* contextFor("worker"), written);
           }),
 
         /** A probe thread for the container fault test. It ends Resolved. */
@@ -1892,9 +1985,46 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
         artifacts: () => artifacts.list,
 
-        artifact: (id: ArtifactId, version: number | null) => artifacts.view(id, version),
+        artifact: (id: ArtifactId, version: number | null) =>
+          Effect.gen(function* () {
+            const view = yield* artifacts.view(id, version);
 
-        deleteArtifact: (id: ArtifactId) => artifacts.remove(id),
+            return view === null
+              ? null
+              : { ...view, tools: yield* artifactTools.states(id, view.summary.tools) };
+          }),
+
+        deleteArtifact: (id: ArtifactId) =>
+          Effect.gen(function* () {
+            yield* artifacts.remove(id);
+            yield* artifactData.clear(id);
+            yield* artifactTools.clear(id);
+          }),
+
+        /** Read or change an artifact's saved data, for its page or an agent. */
+        artifactData: (id: string, request: ArtifactDataRequest) =>
+          Effect.gen(function* () {
+            const known = (yield* artifacts.summary(id)) !== null;
+
+            return { known, reply: yield* artifactData.run(id, request, known) };
+          }),
+
+        /** An MCP tool call from an artifact's page (see lib/ArtifactTools.ts). Null: no such artifact. */
+        callArtifactTool: (
+          id: string,
+          tool: ArtifactTool,
+          args: Schema.JsonObject,
+          grant: ArtifactToolGrant,
+        ) =>
+          Effect.gen(function* () {
+            const head = yield* artifacts.summary(id);
+
+            return head === null
+              ? null
+              : yield* artifactTools.call(id, head.tools, tool, args, grant);
+          }),
+
+        forgetArtifactTool: (id: string, tool: ArtifactTool) => artifactTools.forget(id, tool),
 
         /**
          * A thread's message held artifact blocks. The thread must belong to this project;
@@ -1921,6 +2051,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               const saved = yield* artifacts.save(block, (yield* info).id, ThreadId.make(threadId));
 
               if (!saved.changed) continue;
+
+              yield* artifactTools.prune(saved.summary.id, saved.summary.tools);
 
               yield* thread.note(
                 Entry.cases.Artifact.make({

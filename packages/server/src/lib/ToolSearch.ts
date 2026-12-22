@@ -1,4 +1,5 @@
 import { CARDS_SERVER } from "@farstep/contract/Card";
+import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import { FILES_SERVER } from "./FilesMcp.ts";
 import { PROJECT_SERVER } from "./ProjectMcp.ts";
 import type { McpTool } from "./McpThread.ts";
@@ -15,6 +16,7 @@ const CORE: ReadonlySet<string> = new Set([
   CARDS_SERVER,
   FILES_SERVER,
   PROJECT_SERVER,
+  ARTIFACTS_SERVER,
 ]);
 
 export const alwaysLoaded = (server: string) => CORE.has(server);

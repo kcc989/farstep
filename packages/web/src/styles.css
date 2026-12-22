@@ -683,14 +683,6 @@ button.side-row {
   white-space: nowrap;
 }
 
-.thread-sub {
-  overflow: hidden;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .pill {
   display: inline-flex;
   height: 24px;
@@ -1920,6 +1912,15 @@ button.model-picker {
   white-space: nowrap;
 }
 
+.change-base {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.change-base-conflict {
+  color: var(--ink);
+}
+
 .change-stats {
   display: flex;
   flex-wrap: wrap;
@@ -2164,10 +2165,10 @@ button.model-picker {
 
 .rail-thread {
   display: flex;
-  height: 36px;
+  min-height: 36px;
   flex: none;
   align-items: center;
-  padding: 0 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-control);
   color: inherit;
   font-size: 13.5px;
@@ -2186,10 +2187,28 @@ button.model-picker {
   place-items: center;
 }
 
-.rail-thread-title {
-  overflow: hidden;
+.rail-thread-text {
+  display: flex;
   min-width: 0;
   flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.rail-thread-change {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rail-thread-change .signal {
+  color: var(--signal);
+}
+
+.rail-thread-title {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -4161,17 +4180,193 @@ input.search-input:focus {
 
 /* ---------- Project context: the Context tab of the project rail, and its page ---------- */
 
+.shell {
+  --side: var(--sidebar-width);
+}
+
+.shell.collapsed {
+  --side: 0px;
+}
+
+/* The person's own width (client/Sizes.ts), or a third of the page. 360px stay for the chat. */
+.thread {
+  --panel-width: max(
+    360px,
+    min(var(--panel-size, clamp(360px, 34vw, 480px)), 100vw - var(--side, 0px) - 360px)
+  );
+
+  position: relative;
+}
+
+/* The line between two parts of the page: drag it to resize. */
+.resizer {
+  position: absolute;
+  z-index: 12;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  outline: none;
+  touch-action: none;
+}
+
+.resizer::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: var(--ink-3);
+  content: "";
+  opacity: 0;
+  transition: opacity var(--duration) var(--easing);
+}
+
+.resizer:hover::after,
+.resizer:focus-visible::after,
+[data-resizing] .resizer:active::after {
+  opacity: 0.6;
+}
+
+.resizer-sidebar,
+.resizer-beside {
+  left: -4px;
+}
+
+.resizer-panel {
+  right: calc(var(--panel-width) - 5px);
+}
+
+[data-resizing],
+[data-resizing] * {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.sheet-split .resizer-panel {
+  display: none;
+}
+
+@media (width <= 1180px) {
+  .resizer-panel {
+    display: none;
+  }
+}
+
+@media (width <= 900px) {
+  .resizer-sidebar {
+    display: none;
+  }
+}
+
+/* Full screen: the panel in place of the chat. */
+.panel-full {
+  --panel-width: 100%;
+}
+
+.panel-full .thread-main,
+.panel-full .thread-head > :not(.panel-head) {
+  display: none;
+}
+
+.panel-full .panel-head,
+.panel-full .rail {
+  border-left: 0;
+}
+
+.panel-full .thread-head {
+  padding: 0;
+}
+
+.panel-full .panel-head {
+  margin: 0;
+}
+
+.panel-full .rail.rail-picked {
+  max-width: none;
+}
+
+.shell.collapsed .panel-full .panel-head {
+  padding-left: 56px;
+}
+
+/* The side panel's own bar: the line at its left goes on down the panel. */
+.panel-head {
+  display: flex;
+  box-sizing: border-box;
+  width: var(--panel-width);
+  height: 100%;
+  flex: none;
+  align-items: center;
+  padding: 0 10px 0 12px;
+  border-left: 1px solid var(--line);
+  margin-right: -16px;
+}
+
+/* The button that opens the panel shows only while there is no panel. */
+.panel-head ~ .panel-toggle-open {
+  display: none;
+}
+
+.panel-toggle {
+  position: relative;
+}
+
+.panel-toggle-dot {
+  position: absolute;
+  top: 7px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--pill);
+  background: var(--signal);
+}
+
+@media (width <= 1180px) {
+  .panel-head:not(.rail-picked) {
+    display: none;
+  }
+
+  .panel-head:not(.rail-picked) ~ .panel-toggle-open {
+    display: grid;
+  }
+}
+
+/* On a phone the panel's bar covers the chat's, as the panel covers the chat. */
+@media (width <= 760px) {
+  .thread-head {
+    position: relative;
+  }
+
+  .thread-head .panel-head .spacer {
+    display: block;
+  }
+
+  .panel-full-toggle {
+    display: none;
+  }
+
+  .panel-head {
+    position: absolute;
+    z-index: 11;
+    top: 0;
+    right: 0;
+    width: min(var(--panel-width), calc(100% - 24px));
+    margin: 0;
+    background: var(--sheet);
+  }
+}
+
 .rail-tabs {
   display: flex;
-  margin: -6px 0 -6px;
-  gap: 4px;
+  gap: 2px;
 }
 
 .rail-tab {
   display: inline-flex;
   height: 32px;
   align-items: center;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -4191,12 +4386,16 @@ input.search-input:focus {
   color: var(--ink);
 }
 
+.rail-context,
+.rail-threads {
+  width: var(--panel-width);
+}
+
 .rail-context {
-  width: clamp(var(--rail-width), 34vw, 480px);
   gap: 16px;
 }
 
-/* The Issues panel: open changes, then the project's issues. */
+/* The Issues panel. */
 .issues {
   display: flex;
   flex-direction: column;
@@ -4266,14 +4465,6 @@ input.search-input:focus {
 
 .issue-row-title {
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.issue-row-sub {
-  overflow: hidden;
-  color: var(--ink-3);
-  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5222,6 +5413,51 @@ input.search-input:focus {
   background: transparent;
 }
 
+.artifact-tools-button {
+  gap: 5px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+.artifact-tools {
+  overflow: auto;
+  max-height: 40%;
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.artifact-tools-note {
+  margin: 0 0 4px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.artifact-tool {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 10px;
+}
+
+.artifact-tool-name {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-size: var(--text-ui);
+}
+
+.artifact-question.approval {
+  max-width: none;
+  flex: none;
+  margin: 10px;
+}
+
+.artifact-question .approval-input {
+  max-height: 200px;
+}
+
 .artifact-code {
   overflow: auto;
   max-height: none;
@@ -5624,8 +5860,7 @@ input.search-input:focus {
   }
 
   .crumb,
-  .crumb-sep,
-  .thread-sub {
+  .crumb-sep {
     display: none;
   }
 
@@ -5744,10 +5979,6 @@ input.search-input:focus {
 }
 
 /* ---------- Project chat: prose replies, bubbles, thread rows and hover actions ---------- */
-
-.thread-head .rail-tabs {
-  margin: 0 0 0 6px;
-}
 
 .transcript-chat {
   --curve: color-mix(in srgb, var(--ink-3) 45%, transparent);
@@ -7291,6 +7522,11 @@ button.attach-chip:hover {
 .thread-menu {
   z-index: 30;
   min-width: 200px;
+}
+
+.project-menu {
+  right: auto;
+  left: 0;
 }
 
 .thread-menu-warn {
@@ -9234,10 +9470,14 @@ a.game:hover .game-logo-image img {
   flex: none;
 }
 
+.sheet-split > .beside {
+  flex: 0 0 max(360px, min(var(--beside-size, 50%), 100% - 360px));
+}
+
 /* The open thread stands where the panel was; its state shows in the thread itself. */
 .sheet-split .rail,
-.sheet-split .rail-tabs,
-.sheet-split .thread-sub,
+.sheet-split .panel-head,
+.sheet-split .panel-toggle,
 .beside .thread-title-block .pill,
 .beside .thread-back,
 .beside .crumb,
@@ -9300,6 +9540,71 @@ a.game:hover .game-logo-image img {
   flex-direction: column;
   padding: 14px 24px 20px;
   gap: 20px;
+}
+
+.np-code {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.np-choices {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.np-choice {
+  display: flex;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+  font: inherit;
+  gap: 10px;
+  text-align: left;
+}
+
+.np-choice:hover {
+  background: var(--sunken);
+}
+
+.np-choice.selected {
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+.np-choice > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.np-choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.np-choice-title {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.np-choice-sub {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.np-item input.np-code-name {
+  min-width: 0;
+  min-height: 30px;
+  flex: 1;
+  padding: 2px 8px;
+  font-size: 14px;
 }
 
 .np-context {

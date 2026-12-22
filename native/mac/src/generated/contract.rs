@@ -295,6 +295,16 @@ pub enum ChangeRequestState {
     Merged,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChangeRequestBaseState {
+    #[serde(rename = "current")]
+    Current,
+    #[serde(rename = "behind")]
+    Behind,
+    #[serde(rename = "conflict")]
+    Conflict,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChangeRequest {
     pub repository: String,
@@ -307,6 +317,8 @@ pub struct ChangeRequest {
     pub insertions: Num,
     pub deletions: Num,
     pub state: ChangeRequestState,
+    #[serde(rename = "baseState", default, skip_serializing_if = "Option::is_none")]
+    pub base_state: Option<ChangeRequestBaseState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -672,6 +684,8 @@ pub struct CreateCodeRepoPayload {
     pub name: String,
     #[serde(rename = "importUrl", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub import_url: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub fresh: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1090,6 +1104,31 @@ pub struct ProbeResult {
     pub stream_lag_ms: Option<Option<Vec<Num>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub speed: Option<Option<ProbeResultSpeed>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProbeWorkPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    pub title: String,
+    pub files: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProbeWorkResult {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default)]
+    pub change: Option<ChangeRequest>,
+    pub files: Vec<String>,
+    #[serde(rename = "defaultBranchOpen")]
+    pub default_branch_open: bool,
+    #[serde(rename = "readyMs")]
+    pub ready_ms: Num,
+    #[serde(rename = "followMs")]
+    pub follow_ms: Num,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1692,11 +1731,19 @@ pub struct ResolvePendingMemoryPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactTool {
+    pub server: String,
+    pub tool: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactSummary {
     pub id: String,
     #[serde(rename = "projectId")]
     pub project_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<ArtifactTool>>,
     pub version: Num,
     #[serde(rename = "threadId")]
     pub thread_id: String,
@@ -1728,11 +1775,30 @@ pub struct ArtifactVersion {
     pub at: Num,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactToolStateState {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "missing")]
+    Missing,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactToolState {
+    pub server: String,
+    pub tool: String,
+    pub state: ArtifactToolStateState,
+    pub allowed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactView {
     pub summary: ArtifactSummary,
     pub current: ArtifactVersion,
     pub versions: Vec<Num>,
+    pub tools: Vec<ArtifactToolState>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1741,6 +1807,145 @@ pub struct DeleteArtifactPayload {
     pub project_id: String,
     #[serde(rename = "artifactId")]
     pub artifact_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactDataRequestV0Op {
+    #[serde(rename = "get")]
+    Get,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDataRequestV0 {
+    pub op: ArtifactDataRequestV0Op,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactDataRequestV1Op {
+    #[serde(rename = "set")]
+    Set,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDataRequestV1 {
+    pub op: ArtifactDataRequestV1Op,
+    pub key: String,
+    pub json: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactDataRequestV2Op {
+    #[serde(rename = "delete")]
+    Delete,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDataRequestV2 {
+    pub op: ArtifactDataRequestV2Op,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactDataRequestV3Op {
+    #[serde(rename = "list")]
+    List,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDataRequestV3 {
+    pub op: ArtifactDataRequestV3Op,
+    pub prefix: String,
+    pub after: String,
+    pub limit: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ArtifactDataRequest {
+    V0(ArtifactDataRequestV0),
+    V1(ArtifactDataRequestV1),
+    V2(ArtifactDataRequestV2),
+    V3(ArtifactDataRequestV3),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDataPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub request: ArtifactDataRequest,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDataReplyV0 {
+    pub ok: bool,
+    pub json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDataReplyV1 {
+    pub ok: bool,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ArtifactDataReply {
+    V0(ArtifactDataReplyV0),
+    V1(ArtifactDataReplyV1),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactToolGrant {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "once")]
+    Once,
+    #[serde(rename = "always")]
+    Always,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallArtifactToolPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub server: String,
+    pub tool: String,
+    #[serde(rename = "argsJson")]
+    pub args_json: String,
+    pub grant: ArtifactToolGrant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactToolReplyStatus {
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "ask")]
+    Ask,
+    #[serde(rename = "refused")]
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactToolReply {
+    pub status: ArtifactToolReplyStatus,
+    #[serde(rename = "resultJson")]
+    pub result_json: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForgetArtifactToolPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub server: String,
+    pub tool: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3047,6 +3252,15 @@ impl Rpc for ProbeContainer {
     type Success = ProbeResult;
 }
 
+/// The `ProbeWork` RPC.
+pub struct ProbeWork;
+
+impl Rpc for ProbeWork {
+    const TAG: &'static str = "ProbeWork";
+    type Payload = ProbeWorkPayload;
+    type Success = ProbeWorkResult;
+}
+
 pub type ListPullRequestChecksPayload = WatchThreadPayload;
 
 /// The `ListPullRequestChecks` RPC.
@@ -3403,6 +3617,33 @@ pub struct DeleteArtifact;
 impl Rpc for DeleteArtifact {
     const TAG: &'static str = "DeleteArtifact";
     type Payload = DeleteArtifactPayload;
+    type Success = ();
+}
+
+/// The `ArtifactData` RPC.
+pub struct ArtifactData;
+
+impl Rpc for ArtifactData {
+    const TAG: &'static str = "ArtifactData";
+    type Payload = ArtifactDataPayload;
+    type Success = ArtifactDataReply;
+}
+
+/// The `CallArtifactTool` RPC.
+pub struct CallArtifactTool;
+
+impl Rpc for CallArtifactTool {
+    const TAG: &'static str = "CallArtifactTool";
+    type Payload = CallArtifactToolPayload;
+    type Success = ArtifactToolReply;
+}
+
+/// The `ForgetArtifactTool` RPC.
+pub struct ForgetArtifactTool;
+
+impl Rpc for ForgetArtifactTool {
+    const TAG: &'static str = "ForgetArtifactTool";
+    type Payload = ForgetArtifactToolPayload;
     type Success = ();
 }
 

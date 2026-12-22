@@ -16,8 +16,9 @@ import * as Semaphore from "effect/Semaphore";
 import type { RuntimeContext } from "alchemy";
 import type * as Kv from "./Kv.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
-import { READ_TOOLS as FILE_READ_TOOLS } from "./FilesMcp.ts";
-import { READ_TOOLS as PROJECT_READ_TOOLS } from "./ProjectMcp.ts";
+import * as ArtifactsMcp from "./ArtifactsMcp.ts";
+import * as FilesMcp from "./FilesMcp.ts";
+import * as ProjectMcp from "./ProjectMcp.ts";
 import { CODE_KEY } from "./CodeMode.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
@@ -54,15 +55,19 @@ const PLAN_LIMIT = 40_000;
 /** Questions of one chat that may wait for the owner before `approve` adds no more. */
 const OPEN_LIMIT = 5;
 
-/** Farstep's own tools that change nothing. */
-const READ_TOOLS: ReadonlyArray<string> = [...FILE_READ_TOOLS, ...PROJECT_READ_TOOLS];
-
 const ALLOW: Verdict = { ok: true };
 
 const refuse = (message: string): Verdict => ({ ok: false, message });
 
 /** The thread's own MCP servers: always on, never asked about. */
 const INTERNAL = new Set([MEMORY_SERVER, CARDS_SERVER, "farstep"]);
+
+/** Farstep's own tools that change nothing. */
+const READ_TOOLS: ReadonlyArray<string> = [
+  ...FilesMcp.READ_TOOLS,
+  ...ArtifactsMcp.READ_TOOLS,
+  ...ProjectMcp.READ_TOOLS,
+];
 
 /** Claude Code's name of the tool that runs a program (code mode). */
 const RUN_PROGRAM = "mcp__farstep__run_program";
