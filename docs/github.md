@@ -24,7 +24,25 @@ move to a new domain (`FARSTEP_API_DOMAIN`), Settings shows a notice; press
 making and installing the App; change them in the App's settings on GitHub
 if you install it again.
 
+## Choose repositories
+
+New project, a project's Context panel and Project settings share one picker. It
+lists every repository the App may use, the last pushed first, and reads the default
+branch and the other branches from GitHub. Type `owner/name` or paste a GitHub
+address to find one that is not in the list, such as a public repository.
+
+- With no App yet, the picker shows **Connect GitHub** to an admin: the same steps as
+  above, and the list fills in when they are done.
+- **Change access** opens the installation on GitHub, where you choose which
+  repositories the App may use.
+- The App is private to the account that made it, so GitHub installs it on that account
+  only. To use an organization's repositories, make the App in the organization.
+
 ## How it works
+
+- The list comes from `GET /installation/repositories` for each installation (at most
+  1000 repositories for each account; archived ones are left out). A lookup by name asks
+  GitHub for that repository, and whether the App is installed on it.
 
 - The App's private key, webhook secret and client secret are sealed in the Owner
   Durable Object. The Api mints installation tokens (1 hour) and caches them per isolate.

@@ -156,10 +156,20 @@ const program = Effect.gen(function* () {
     case "new-project": {
       const [name = "", repo] = args;
 
+      const found = repo === undefined ? null : yield* client.FindGitHubRepo({ slug: repo });
+
+      if (repo !== undefined && found === null)
+        return yield* line(
+          `Farstep cannot see ${repo} on GitHub. Check the name, or the GitHub App's access.`,
+        );
+
       const project = yield* client.CreateProject({
         name,
         instructions: "",
-        repositories: repo === undefined ? [] : [{ slug: repo, defaultBranch: "main" }],
+        repositories:
+          found === null
+            ? []
+            : [{ slug: found.repository.slug, defaultBranch: found.repository.defaultBranch }],
       });
 
       return yield* line(`${project.id}  orchestrator ${project.orchestratorId}`);

@@ -709,6 +709,37 @@ export class RefreshGitHub extends UiRpc.CommandService<RefreshGitHub>()("farste
   invalidates: () => [GitHubTag],
 }) {}
 
+/** The repositories agents may use. Back from GitHub in this tab, a stale list loads again. */
+export class ListGitHubRepos extends UiRpc.QueryService<ListGitHubRepos>()(
+  "farstep/ListGitHubRepos",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListGitHubRepos",
+    tags: [GitHubTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class FindGitHubRepo extends UiRpc.QueryService<FindGitHubRepo>()("farstep/FindGitHubRepo", {
+  group: Api,
+  client: ApiClient,
+  tag: "FindGitHubRepo",
+  tags: [GitHubTag],
+  staleTime: "10 seconds",
+}) {}
+
+export class ListGitHubBranches extends UiRpc.QueryService<ListGitHubBranches>()(
+  "farstep/ListGitHubBranches",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListGitHubBranches",
+    tags: [GitHubTag],
+    staleTime: "1 minute",
+  },
+) {}
+
 export class ForgetGitHubApp extends UiRpc.CommandService<ForgetGitHubApp>()(
   "farstep/ForgetGitHubApp",
   { group: Api, client: ApiClient, tag: "ForgetGitHubApp", invalidates: () => [GitHubTag] },

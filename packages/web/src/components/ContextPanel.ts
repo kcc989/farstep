@@ -24,7 +24,7 @@ import {
 import { icon } from "../ui/Icons.ts";
 import { type Entry, entriesIn, formatBytes } from "../ui/Files.ts";
 import { ago } from "../ui/View.ts";
-import { parseRepo } from "./ProjectSettings.ts";
+import { RepoPicker } from "./Repositories.ts";
 
 /** Drag type for a file row dragged onto the Pinned zone. */
 const PATH_TYPE = "application/x-farstep-path";
@@ -39,7 +39,9 @@ const Message = UiSchema.TaggedEnum({
   ChangedRepoDraft: { value: Schema.String },
   PickedRepoHost: { host: RepositoryHost },
   ChangedRepoImport: { value: Schema.String },
-  SubmittedRepo: { repos: Schema.Array(Repository) },
+  /** Make a repository stored in Farstep. */
+  SubmittedRepo: {},
+  PickedRepo: { repos: Schema.Array(Repository), repository: Repository },
   ClickedRemoveRepo: { repos: Schema.Array(Repository), slug: Schema.String },
   ClickedNewNote: {},
   ChangedNoteName: { value: Schema.String },
@@ -195,72 +197,72 @@ const reposCard = (
           ),
         ),
     editing
-      ? h.form
-          .class("ctx-inline-form")
-          .on("submit", Message.SubmittedRepo({ repos }), { preventDefault: true })
-          .children(
-            h.div
-              .class("segmented")
-              .attr("role", "radiogroup")
-              .attr("aria-label", "Where the code lives")
-              .children(
-                (["github", "farstep"] as const).map((item) =>
-                  h.button
-                    .key(item)
-                    .class("segment", host === item && "selected")
-                    .attr("type", "button")
-                    .attr("role", "radio")
-                    .attr("aria-checked", host === item ? "true" : "false")
-                    .on("click", Message.PickedRepoHost({ host: item }))
-                    .children(HOST_LABEL[item]),
-                ),
+      ? h.div.class("ctx-inline-form").children(
+          h.div
+            .class("segmented")
+            .attr("role", "radiogroup")
+            .attr("aria-label", "Where the code lives")
+            .children(
+              (["github", "farstep"] as const).map((item) =>
+                h.button
+                  .key(item)
+                  .class("segment", host === item && "selected")
+                  .attr("type", "button")
+                  .attr("role", "radio")
+                  .attr("aria-checked", host === item ? "true" : "false")
+                  .on("click", Message.PickedRepoHost({ host: item }))
+                  .children(HOST_LABEL[item]),
               ),
-            h.input
-              .attr("aria-label", host === "farstep" ? "Repository name" : "Repository")
-              .attr(
-                "placeholder",
-                host === "farstep"
-                  ? "name, such as field-notes"
-                  : "owner/name or owner/name@branch",
-              )
-              .attr("autofocus", "autofocus")
-              .value(draft)
-              .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
-            host === "farstep"
-              ? h.input
-                  .attr("aria-label", "Import from a public git URL (optional)")
-                  .attr("placeholder", "Import from a public https git URL (optional)")
-                  .value(importUrl)
-                  .on("input", ({ value }) => Message.ChangedRepoImport({ value }))
-              : null,
-            host === "farstep"
-              ? h.p
-                  .class("ctx-hint")
-                  .children(
-                    "The code is kept in this Farstep. Threads work on branches; you read and merge each change in its thread.",
-                  )
-              : null,
-            h.div.class("ctx-actions").children(
-              h.button
-                .class("button button-quiet")
-                .attr("type", "button")
-                .on("click", Message.ClickedCancel())
-                .children("Cancel"),
-              h.button
-                .class("button button-primary")
-                .attr("type", "submit")
-                .disabled(h.isRunning(UpdateProject) || h.isRunning(CreateCodeRepo))
-                .children(
-                  h.isRunning(CreateCodeRepo)
-                    ? importUrl.trim() === ""
-                      ? "Creating"
-                      : "Importing"
-                    : host === "farstep"
-                      ? "Create"
-                      : "Add",
-                ),
             ),
-          )
+          host === "github"
+            ? RepoPicker(h, {
+                key: "picker",
+                props: { taken: repos.map((repo) => repo.slug) },
+                onEmit: {
+                  Picked: ({ repository }) => Message.PickedRepo({ repos, repository }),
+                  Closed: () => Message.ClickedCancel(),
+                },
+              })
+            : h.form
+                .class("ctx-inline-form")
+                .on("submit", Message.SubmittedRepo(), { preventDefault: true })
+                .children(
+                  h.input
+                    .attr("aria-label", "Repository name")
+                    .attr("placeholder", "name, such as field-notes")
+                    .attr("autofocus", "autofocus")
+                    .value(draft)
+                    .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
+                  h.input
+                    .attr("aria-label", "Import from a public git URL (optional)")
+                    .attr("placeholder", "Import from a public https git URL (optional)")
+                    .value(importUrl)
+                    .on("input", ({ value }) => Message.ChangedRepoImport({ value })),
+                  h.p
+                    .class("ctx-hint")
+                    .children(
+                      "The code is kept in this Farstep. Threads work on branches; you read and merge each change in its thread.",
+                    ),
+                  h.div.class("ctx-actions").children(
+                    h.button
+                      .class("button button-quiet")
+                      .attr("type", "button")
+                      .on("click", Message.ClickedCancel())
+                      .children("Cancel"),
+                    h.button
+                      .class("button button-primary")
+                      .attr("type", "submit")
+                      .disabled(h.isRunning(CreateCodeRepo))
+                      .children(
+                        h.isRunning(CreateCodeRepo)
+                          ? importUrl.trim() === ""
+                            ? "Creating"
+                            : "Importing"
+                          : "Create",
+                      ),
+                  ),
+                ),
+        )
       : null,
   );
 
@@ -433,47 +435,41 @@ const ContextPanelNoDeps = Html.component({
     ChangedRepoDraft: ($, { value }) => $.evolve({ repoDraft: value }),
     PickedRepoHost: ($, { host }) => $.evolve({ repoHost: host, notice: null }),
     ChangedRepoImport: ($, { value }) => $.evolve({ repoImport: value }),
-    SubmittedRepo: ($, { repos }) => {
-      if ($.model.repoHost === "farstep") {
-        const name = $.model.repoDraft.trim().toLowerCase();
+    SubmittedRepo: ($) => {
+      const name = $.model.repoDraft.trim().toLowerCase();
 
-        if (!isCodeRepoName(name))
-          return $.evolve({
-            notice: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
-          });
+      if (!isCodeRepoName(name))
+        return $.evolve({
+          notice: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
+        });
 
-        const importUrl = $.model.repoImport.trim();
+      const importUrl = $.model.repoImport.trim();
 
-        // The form stays open while the repository is made: an import can take a while.
-        return $.evolve({ notice: null }).run(
-          CreateCodeRepo.make(
-            importUrl === ""
-              ? { projectId: ProjectId.make($.props.projectId), name }
-              : { projectId: ProjectId.make($.props.projectId), name, importUrl },
-          ).pipe(
-            Command.match({
-              onSuccess: () => Message.Finished({ ok: true, error: null }),
-              onFailure: (error) =>
-                Message.Finished({
-                  ok: false,
-                  error: error instanceof Invalid ? error.message : "The repository was not made.",
-                }),
-            }),
-          ),
-        );
-      }
-
-      const repo = parseRepo($.model.repoDraft);
-
-      if (repo === null) return $.evolve({ notice: "Use owner/name, or owner/name@branch." });
-
-      return $.evolve({ editor: "none", repoDraft: "", notice: null }).run(
-        UpdateProject.make({
-          projectId: ProjectId.make($.props.projectId),
-          repositories: [...repos.filter((item) => item.slug !== repo.slug), repo],
-        }).pipe(finish),
+      // The form stays open while the repository is made: an import can take a while.
+      return $.evolve({ notice: null }).run(
+        CreateCodeRepo.make(
+          importUrl === ""
+            ? { projectId: ProjectId.make($.props.projectId), name }
+            : { projectId: ProjectId.make($.props.projectId), name, importUrl },
+        ).pipe(
+          Command.match({
+            onSuccess: () => Message.Finished({ ok: true, error: null }),
+            onFailure: (error) =>
+              Message.Finished({
+                ok: false,
+                error: error instanceof Invalid ? error.message : "The repository was not made.",
+              }),
+          }),
+        ),
       );
     },
+    PickedRepo: ($, { repos, repository }) =>
+      $.evolve({ editor: "none", notice: null }).run(
+        UpdateProject.make({
+          projectId: ProjectId.make($.props.projectId),
+          repositories: [...repos.filter((item) => item.slug !== repository.slug), repository],
+        }).pipe(finish),
+      ),
     ClickedRemoveRepo: ($, { repos, slug }) =>
       $.run(
         UpdateProject.make({

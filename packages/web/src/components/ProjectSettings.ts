@@ -28,6 +28,7 @@ import {
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { MemoryBrowser } from "./Memory.ts";
+import { BranchSelect, RepoPicker } from "./Repositories.ts";
 import { modelName, providerName } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
@@ -43,7 +44,10 @@ const Message = UiSchema.TaggedEnum({
   GotClone: { name: Schema.String, command: Schema.String },
   ClickedCopyClone: {},
   ClosedClone: {},
+  /** Make a repository stored in Farstep. */
   SubmittedRepo: {},
+  PickedRepo: { repository: Repository },
+  PickedBranch: { slug: Schema.String, branch: Schema.String },
   ClosedRepo: {},
   ClickedRemoveRepo: { slug: Schema.String },
   PickedCredential: { id: Schema.String },
@@ -74,20 +78,6 @@ const Draft = Schema.Struct({
 });
 
 type Draft = typeof Draft.Type;
-
-/** `owner/name`, `owner/name@branch` or a GitHub URL. */
-export const parseRepo = (text: string) => {
-  const line = text
-    .trim()
-    .replace(/^https:\/\/github\.com\//, "")
-    .replace(/\.git$/, "");
-
-  if (!/^[\w.-]+\/[\w.-]+(@[\w./-]+)?$/.test(line)) return null;
-
-  const [slug = line, branch = "main"] = line.split("@");
-
-  return { slug, defaultBranch: branch };
-};
 
 const draftOf = (project: Project): Draft => ({
   name: project.name,
@@ -181,45 +171,42 @@ const ProjectEditor = Html.component({
             ),
       ClosedClone: ($) => $.evolve({ clone: null, cloneCopied: false }),
       SubmittedRepo: ($) => {
-        if ($.model.repoHost === "farstep") {
-          const name = $.model.repoDraft.trim().toLowerCase();
+        const name = $.model.repoDraft.trim().toLowerCase();
 
-          if (!isCodeRepoName(name))
-            return $.evolve({
-              notice: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
-            });
+        if (!isCodeRepoName(name))
+          return $.evolve({
+            notice: "Use lower-case letters, digits, '.', '_' or '-' for the name.",
+          });
 
-          const importUrl = $.model.repoImport.trim();
+        const importUrl = $.model.repoImport.trim();
 
-          return $.evolve({ notice: null }).run(
-            CreateCodeRepo.make(
-              importUrl === ""
-                ? { projectId: $.props.project.id, name }
-                : { projectId: $.props.project.id, name, importUrl },
-            ).pipe(
-              Command.match({
-                onSuccess: (project) => Message.CreatedRepo({ repos: project.repositories }),
-                onFailure: (error) =>
-                  Message.FailedRepo({
-                    error:
-                      error instanceof Invalid ? error.message : "The repository was not made.",
-                  }),
-              }),
-            ),
-          );
-        }
-
-        const repo = parseRepo($.model.repoDraft);
-
-        if (repo === null) return $.evolve({ notice: "Use owner/name, or owner/name@branch." });
-
-        return $.evolve({
-          repos: (repos) => [...repos.filter((item) => item.slug !== repo.slug), repo],
-          repoOpen: false,
-          repoDraft: "",
-          notice: null,
-        });
+        return $.evolve({ notice: null }).run(
+          CreateCodeRepo.make(
+            importUrl === ""
+              ? { projectId: $.props.project.id, name }
+              : { projectId: $.props.project.id, name, importUrl },
+          ).pipe(
+            Command.match({
+              onSuccess: (project) => Message.CreatedRepo({ repos: project.repositories }),
+              onFailure: (error) =>
+                Message.FailedRepo({
+                  error: error instanceof Invalid ? error.message : "The repository was not made.",
+                }),
+            }),
+          ),
+        );
       },
+      PickedRepo: ($, { repository }) =>
+        $.evolve({
+          repos: (repos) => [...repos.filter((item) => item.slug !== repository.slug), repository],
+          repoOpen: false,
+          notice: null,
+        }),
+      PickedBranch: ($, { slug, branch }) =>
+        $.evolve({
+          repos: (repos) =>
+            repos.map((item) => (item.slug === slug ? { ...item, defaultBranch: branch } : item)),
+        }),
       ClosedRepo: ($) => $.evolve({ repoOpen: false, repoDraft: "" }),
       ClickedRemoveRepo: ($, { slug }) =>
         $.evolve({ repos: (repos) => repos.filter((item) => item.slug !== slug) }),
@@ -333,76 +320,73 @@ const ProjectEditor = Html.component({
             },
           ),
           model.repoOpen
-            ? h.form
-                .class("repo-form")
-                .on("submit", Message.SubmittedRepo(), { preventDefault: true })
-                .children(
-                  h.div
-                    .class("segmented")
-                    .attr("role", "radiogroup")
-                    .attr("aria-label", "Where the code lives")
-                    .children(
-                      (["github", "farstep"] as const).map((item) =>
-                        h.button
-                          .key(item)
-                          .class("segment", model.repoHost === item && "selected")
-                          .attr("type", "button")
-                          .attr("role", "radio")
-                          .attr("aria-checked", model.repoHost === item ? "true" : "false")
-                          .on("click", Message.PickedRepoHost({ host: item }))
-                          .children(item === "github" ? "GitHub" : "Store in Farstep"),
-                      ),
+            ? h.div.class("repo-form").children(
+                h.div
+                  .class("segmented")
+                  .attr("role", "radiogroup")
+                  .attr("aria-label", "Where the code lives")
+                  .children(
+                    (["github", "farstep"] as const).map((item) =>
+                      h.button
+                        .key(item)
+                        .class("segment", model.repoHost === item && "selected")
+                        .attr("type", "button")
+                        .attr("role", "radio")
+                        .attr("aria-checked", model.repoHost === item ? "true" : "false")
+                        .on("click", Message.PickedRepoHost({ host: item }))
+                        .children(item === "github" ? "GitHub" : "Store in Farstep"),
                     ),
-                  h.div.class("cred-key-row").children(
-                    h.input
-                      .class("mono")
-                      .attr(
-                        "aria-label",
-                        model.repoHost === "farstep" ? "Repository name" : "Repository",
-                      )
-                      .attr(
-                        "placeholder",
-                        model.repoHost === "farstep"
-                          ? "name, such as field-notes"
-                          : "owner/name or owner/name@branch",
-                      )
-                      .value(model.repoDraft)
-                      .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
-                    h.button
-                      .class("button button-quiet")
-                      .attr("type", "button")
-                      .on("click", Message.ClosedRepo())
-                      .children("Cancel"),
-                    h.button
-                      .class("button button-primary")
-                      .attr("type", "submit")
-                      .disabled(creating)
-                      .children(
-                        creating
-                          ? model.repoImport.trim() === ""
-                            ? "Creating"
-                            : "Importing"
-                          : model.repoHost === "farstep"
-                            ? "Create"
-                            : "Add",
-                      ),
                   ),
-                  model.repoHost === "farstep"
-                    ? h.input
-                        .class("mono")
-                        .attr("aria-label", "Import from a public git URL (optional)")
-                        .attr("placeholder", "Import from a public https git URL (optional)")
-                        .value(model.repoImport)
-                        .on("input", ({ value }) => Message.ChangedRepoImport({ value }))
-                    : null,
-                  model.repoHost === "farstep"
-                    ? h.p
-                        .class("setting-sub")
-                        .children(
-                          "The code is kept in this Farstep, in Cloudflare Artifacts. Threads work on branches; you read and merge each change in its thread. It is created at once, without Save.",
-                        )
-                    : null,
-                )
+                model.repoHost === "github"
+                  ? RepoPicker(h, {
+                      key: "picker",
+                      props: { taken: model.repos.map((repo) => repo.slug) },
+                      onEmit: {
+                        Picked: ({ repository }) => Message.PickedRepo({ repository }),
+                        Closed: () => Message.ClosedRepo(),
+                      },
+                    })
+                  : h.form
+                      .class("repo-form")
+                      .on("submit", Message.SubmittedRepo(), { preventDefault: true })
+                      .children(
+                        h.div.class("cred-key-row").children(
+                          h.input
+                            .class("mono")
+                            .attr("aria-label", "Repository name")
+                            .attr("placeholder", "name, such as field-notes")
+                            .value(model.repoDraft)
+                            .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
+                          h.button
+                            .class("button button-quiet")
+                            .attr("type", "button")
+                            .on("click", Message.ClosedRepo())
+                            .children("Cancel"),
+                          h.button
+                            .class("button button-primary")
+                            .attr("type", "submit")
+                            .disabled(creating)
+                            .children(
+                              creating
+                                ? model.repoImport.trim() === ""
+                                  ? "Creating"
+                                  : "Importing"
+                                : "Create",
+                            ),
+                        ),
+                        h.input
+                          .class("mono")
+                          .attr("aria-label", "Import from a public git URL (optional)")
+                          .attr("placeholder", "Import from a public https git URL (optional)")
+                          .value(model.repoImport)
+                          .on("input", ({ value }) => Message.ChangedRepoImport({ value })),
+                        h.p
+                          .class("setting-sub")
+                          .children(
+                            "The code is kept in this Farstep, in Cloudflare Artifacts. Threads work on branches; you read and merge each change in its thread. It is created at once, without Save.",
+                          ),
+                      ),
+              )
             : null,
           model.repos.length === 0
             ? h.p.class("setting-sub").children("No repositories yet.")
@@ -417,7 +401,16 @@ const ProjectEditor = Html.component({
                       repositoryHost(repo) === "farstep"
                         ? h.span.class("repo-host").children("Farstep")
                         : null,
-                      h.span.class("set-row-meta mono").children(repo.defaultBranch),
+                      repositoryHost(repo) === "farstep"
+                        ? h.span.class("set-row-meta mono").children(repo.defaultBranch)
+                        : BranchSelect(h, {
+                            key: `branch-${repo.slug}`,
+                            props: { slug: repo.slug, branch: repo.defaultBranch },
+                            onEmit: {
+                              Picked: ({ branch }) =>
+                                Message.PickedBranch({ slug: repo.slug, branch }),
+                            },
+                          }),
                       repositoryHost(repo) === "farstep" &&
                         h.props.project.repositories.some((saved) => saved.slug === repo.slug)
                         ? h.button

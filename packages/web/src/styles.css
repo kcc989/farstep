@@ -8777,3 +8777,300 @@ a.game:hover .game-logo-image img {
     padding-right: 10px;
   }
 }
+
+/* ---------- New project ---------- */
+
+.np-sheet {
+  width: min(560px, calc(100% - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  gap: 0;
+}
+
+.np-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 16px 4px 24px;
+}
+
+.np-body {
+  display: flex;
+  overflow: auto;
+  flex-direction: column;
+  padding: 14px 24px 20px;
+  gap: 20px;
+}
+
+.np-context {
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  gap: 10px;
+}
+
+.field-optional {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+
+.np-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.np-add .ctx-upload {
+  cursor: pointer;
+}
+
+.np-items {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  gap: 2px;
+  list-style: none;
+}
+
+.np-item {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  color: var(--ink-3);
+  gap: 10px;
+}
+
+.np-item-name {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  color: var(--ink);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-item-meta {
+  font-size: var(--text-meta);
+}
+
+.np-error {
+  margin: 0;
+}
+
+.np-foot {
+  display: flex;
+  align-items: center;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--line);
+  gap: 8px;
+}
+
+select.branch-select {
+  width: auto;
+  max-width: 150px;
+  min-height: 28px;
+  padding: 2px 26px 2px 10px;
+  border-radius: 8px;
+  background-position: right 7px center;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+/* ---------- Repository picker ---------- */
+
+.repo-picker {
+  display: flex;
+  overflow: hidden;
+  flex-direction: column;
+  border-radius: 12px;
+  background: var(--sheet);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.repo-search {
+  display: flex;
+  align-items: center;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-3);
+  gap: 8px;
+}
+
+.repo-search input,
+.repo-search input:focus {
+  min-width: 0;
+  min-height: 40px;
+  flex: 1;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+}
+
+.repo-list {
+  overflow: auto;
+  max-height: 262px;
+  padding: 5px;
+}
+
+.repo-row {
+  display: flex;
+  width: 100%;
+  min-height: 38px;
+  align-items: center;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  gap: 10px;
+  text-align: left;
+}
+
+.repo-row:hover:not(:disabled),
+.repo-row.selected {
+  background: var(--sunken);
+}
+
+.repo-row:disabled {
+  opacity: 0.55;
+}
+
+.repo-row-glyph {
+  display: grid;
+  color: var(--ink-3);
+  place-items: center;
+}
+
+.repo-row-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.repo-row-name,
+.repo-row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-row-owner,
+.repo-row-sub,
+.repo-row-meta {
+  color: var(--ink-3);
+}
+
+.repo-row-sub,
+.repo-row-meta {
+  font-size: 12px;
+}
+
+.repo-connect {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 14px;
+  gap: 12px;
+}
+
+.repo-connect p,
+.repo-note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.repo-connect-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.repo-note {
+  padding: 10px 14px;
+}
+
+.repo-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  gap: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.repo-link:hover {
+  color: var(--ink);
+}
+
+.repo-note .repo-link {
+  margin-left: 6px;
+}
+
+.repo-foot {
+  display: flex;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  border-top: 1px solid var(--line);
+  color: var(--ink-3);
+  font-size: 13px;
+  gap: 4px 10px;
+}
+
+/* ---------- The first screen of a project's chat ---------- */
+
+.project-start {
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+  gap: 14px;
+}
+
+.project-start p {
+  margin: 0;
+}
+
+.project-start-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .np-layer {
+    place-items: end center;
+  }
+
+  .np-sheet {
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 20px 20px 0 0;
+  }
+
+  .np-head,
+  .np-body,
+  .np-foot {
+    padding-right: 16px;
+    padding-left: 16px;
+  }
+
+  .np-foot {
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+}

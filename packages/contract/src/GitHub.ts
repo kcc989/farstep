@@ -55,6 +55,55 @@ export const GitHubStatus = Schema.Struct({
 
 export type GitHubStatus = typeof GitHubStatus.Type;
 
+/** A repository on GitHub, as GitHub describes it. */
+export const GitHubRepository = Schema.Struct({
+  /** owner/name, in GitHub's own spelling. */
+  slug: Schema.String,
+  defaultBranch: Schema.String,
+  private: Schema.Boolean,
+  description: Schema.NullOr(Schema.String),
+  /** When someone last pushed, in Unix ms. */
+  pushedAt: Schema.NullOr(Schema.Number),
+});
+
+export type GitHubRepository = typeof GitHubRepository.Type;
+
+/** The repositories the App may use, the last pushed first. */
+export const GitHubRepositories = Schema.Struct({
+  repositories: Schema.Array(GitHubRepository),
+  /** Accounts with more repositories than were read: look the others up by name. */
+  truncated: Schema.Array(Schema.String),
+  /** Accounts GitHub did not answer for. */
+  failed: Schema.Array(Schema.String),
+});
+
+export type GitHubRepositories = typeof GitHubRepositories.Type;
+
+/** One repository found by name. */
+export const GitHubLookup = Schema.Struct({
+  repository: GitHubRepository,
+  /** The App may push to it. False: a public repository agents can only read. */
+  connected: Schema.Boolean,
+});
+
+export type GitHubLookup = typeof GitHubLookup.Type;
+
+/** The owner/name in what a person typed or pasted (a GitHub URL also works), or null. */
+export const slugIn = (text: string): string | null => {
+  const path = text
+    .trim()
+    .replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, "")
+    .replace(/^git@github\.com:/i, "")
+    .replace(/[?#].*$/, "");
+
+  const [owner = "", name = ""] = path.split("/");
+  const slug = `${owner}/${name.replace(/\.git$/, "")}`;
+
+  return loginProblem(owner) === null && /^[\w.-]*[\w-][\w.-]*$/.test(slug.slice(owner.length + 1))
+    ? slug
+    : null;
+};
+
 /** A default App name that is free on GitHub: names there are global, so add a short suffix. */
 export const defaultAppName = (random: () => number = Math.random) =>
   `Farstep ${Math.floor(random() * 0x10000)

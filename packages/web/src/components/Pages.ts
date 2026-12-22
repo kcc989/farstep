@@ -43,7 +43,6 @@ import {
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
-import { field } from "../ui/View.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { ThreadPage } from "./ThreadPage.ts";
@@ -77,7 +76,7 @@ const SaveNewChatModel = Command.make(
     }),
 );
 
-const choiceOf = (value: string): ModelChoice | null => {
+export const choiceOf = (value: string): ModelChoice | null => {
   const [credentialId = "", model = ""] = value.split("|");
 
   return credentialId === "" || model === ""
@@ -646,131 +645,6 @@ export const ProjectsPage = Html.component({
       ),
   })
   .pipe(Component.provide(ListProjects.layer));
-
-/* ---------- New project ---------- */
-
-const NewProjectMessage = UiSchema.TaggedEnum({
-  ChangedName: { value: Schema.String },
-  ChangedRepo: { value: Schema.String },
-  ChangedBranch: { value: Schema.String },
-  ChangedInstructions: { value: Schema.String },
-  SubmittedForm: {},
-  CreatedProject: { projectId: Schema.String },
-  FailedCreate: { reason: Schema.String },
-  Navigated: {},
-});
-
-export const NewProjectPage = Html.component({
-  name: "NewProjectPage",
-  model: Schema.Struct({
-    name: Schema.String,
-    repo: Schema.String,
-    branch: Schema.String,
-    instructions: Schema.String,
-    error: Schema.NullOr(Schema.String),
-  }),
-  message: NewProjectMessage,
-})
-  .make({
-    init: () => ({ name: "", repo: "", branch: "main", instructions: "", error: null }),
-    update: {
-      ChangedName: ($, { value }) => $.evolve({ name: value }),
-      ChangedRepo: ($, { value }) => $.evolve({ repo: value }),
-      ChangedBranch: ($, { value }) => $.evolve({ branch: value }),
-      ChangedInstructions: ($, { value }) => $.evolve({ instructions: value }),
-      SubmittedForm: ($) => {
-        const name = $.model.name.trim();
-
-        const repo = $.model.repo
-          .trim()
-          .replace(/^https:\/\/github\.com\//, "")
-          .replace(/\.git$/, "");
-
-        if (name === "") return $.evolve({ error: "Give the project a name." });
-
-        if (repo !== "" && !/^[\w.-]+\/[\w.-]+$/.test(repo))
-          return $.evolve({ error: "Use owner/name for the repository." });
-
-        return $.evolve({ error: null }).run(
-          CreateProject.make({
-            name,
-            instructions: $.model.instructions,
-            repositories:
-              repo === "" ? [] : [{ slug: repo, defaultBranch: $.model.branch.trim() || "main" }],
-          }).pipe(
-            Command.match({
-              onSuccess: (project) => NewProjectMessage.CreatedProject({ projectId: project.id }),
-              onFailure: () =>
-                NewProjectMessage.FailedCreate({ reason: "The project could not be created." }),
-            }),
-          ),
-        );
-      },
-      CreatedProject: ($, { projectId }) =>
-        $.run(
-          Navigation.Project.push({ params: { projectId } }).pipe(
-            Command.map(() => NewProjectMessage.Navigated()),
-          ),
-        ),
-      FailedCreate: ($, { reason }) => $.evolve({ error: reason }),
-      Navigated: ($) => $.model,
-    },
-    view: (h, model) =>
-      h.section.class("page narrow").children(
-        h.h1.class("page-title").children("New project"),
-        h.form
-          .class("form")
-          .on("submit", NewProjectMessage.SubmittedForm(), { preventDefault: true })
-          .children(
-            field(
-              h,
-              "Name",
-              h.input
-                .attr("autofocus", "")
-                .value(model.name)
-                .on("input", ({ value }) => NewProjectMessage.ChangedName({ value })),
-            ),
-            field(
-              h,
-              "Repository",
-              h.input
-                .attr("placeholder", "owner/name")
-                .value(model.repo)
-                .on("input", ({ value }) => NewProjectMessage.ChangedRepo({ value })),
-              "A GitHub repository. Workers clone it, branch, and open pull requests.",
-            ),
-            field(
-              h,
-              "Default branch",
-              h.input
-                .value(model.branch)
-                .on("input", ({ value }) => NewProjectMessage.ChangedBranch({ value })),
-            ),
-            field(
-              h,
-              "Instructions",
-              h.textarea
-                .attr("rows", "6")
-                .value(model.instructions)
-                .on("input", ({ value }) => NewProjectMessage.ChangedInstructions({ value })),
-              "Standing instructions every thread in this project reads.",
-            ),
-            model.error === null
-              ? null
-              : h.p.class("bad").attr("role", "alert").children(model.error),
-            h.div
-              .class("form-actions")
-              .children(
-                h.button
-                  .class("button button-primary")
-                  .attr("type", "submit")
-                  .disabled(h.isRunning(CreateProject))
-                  .children("Create project"),
-              ),
-          ),
-      ),
-  })
-  .pipe(Component.provide(CreateProject.layer));
 
 /* ---------- Project: its orchestrator thread ---------- */
 

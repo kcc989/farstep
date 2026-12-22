@@ -18,7 +18,7 @@ import { PlanUsage, UsageRow } from "./Usage.ts";
 import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
-import { GitHubStatus } from "./GitHub.ts";
+import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -891,6 +891,27 @@ const RefreshGitHub = Rpc.make("RefreshGitHub", {
   error: ApiError,
 });
 
+/** The repositories the App may use, read from GitHub now. */
+const ListGitHubRepos = Rpc.make("ListGitHubRepos", {
+  payload: {},
+  success: GitHubRepositories,
+  error: ApiError,
+});
+
+/** Find one repository by owner/name; null when there is none that Farstep can see. */
+const FindGitHubRepo = Rpc.make("FindGitHubRepo", {
+  payload: { slug: Schema.String },
+  success: Schema.NullOr(GitHubLookup),
+  error: ApiError,
+});
+
+/** The names of a repository's branches (at most 300). */
+const ListGitHubBranches = Rpc.make("ListGitHubBranches", {
+  payload: { slug: Schema.String },
+  success: Schema.Array(Schema.String),
+  error: ApiError,
+});
+
 /** Forget the App and its key. The App itself stays on GitHub until the owner deletes it. */
 const ForgetGitHubApp = Rpc.make("ForgetGitHubApp", {
   payload: {},
@@ -1247,6 +1268,9 @@ export class Api extends RpcGroup.make(
   GetGitHub,
   StartGitHubApp,
   RefreshGitHub,
+  ListGitHubRepos,
+  FindGitHubRepo,
+  ListGitHubBranches,
   ForgetGitHubApp,
   GetLinear,
   SaveLinearApp,
