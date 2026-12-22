@@ -2,8 +2,7 @@
   {
     "t": 0.2,
     "type": "tap",
-    "x": 125,
-    "y": 511
+    "key": "row-proj_farstep"
   },
   {
     "t": 0.3,

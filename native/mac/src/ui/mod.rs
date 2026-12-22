@@ -14,8 +14,6 @@ mod layer;
 mod mcp;
 mod memory;
 mod models;
-mod notifications;
-mod overview;
 pub mod parts;
 mod preferences;
 mod projects;
@@ -66,7 +64,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .w_full()
         .h_full()
         .fill(p.canvas.c())
-        .child(sidebar::view(s, page, &p, room).on_hover_change(|s: &mut State, inside, _| {
+        .child(sidebar::view(s, page, &p).on_hover_change(|s: &mut State, inside, _| {
             if inside {
                 point(s, false);
             }
@@ -83,7 +81,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     row()
                         .w_full()
                         .h_full()
-                        .child(side(page, &p, split))
+                        .child(side(page, &p, split, room))
                         .children(second.map(|second| beside(second, &p))),
                 ),
         )
@@ -94,15 +92,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// One side: its screen, and the pointer over it puts it in use.
-fn side(s: &State, p: &Palette, split: bool) -> El {
+fn side(s: &State, p: &Palette, split: bool, room: bool) -> El {
     let right = s.right;
     let sheet = match &s.route {
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
-        Route::Project(_) => chat::view(s, p, split),
+        Route::Project(_) => chat::view(s, p, split, room),
         Route::Thread(..) => thread::view(s, p, split),
-        Route::Overview(_) => overview::view(s, p),
-        Route::Context(_) => context::view(s, p),
+        Route::Context(_) => chat::context_tab(s, p),
         Route::Memory => memory::view(s, p),
         Route::Device => device::view(s, p),
         Route::ProjectSettings(_) => general::view(s, p),
@@ -111,7 +108,6 @@ fn side(s: &State, p: &Palette, split: bool) -> El {
         Route::Skills(_) => skills::view(s, p, false),
         Route::GeneralSkills => skills::view(s, p, true),
         Route::Schedules(id) => schedules::view(s, p, id),
-        Route::Notifications(id) => notifications::view(s, p, id),
         Route::Settings => settings::view(s, p),
         Route::Controls | Route::ProjectControls(_) => controls::view(s, p),
         Route::Models => models::view(s, p),
@@ -134,13 +130,12 @@ fn side(s: &State, p: &Palette, split: bool) -> El {
         .child(sheet)
 }
 
-/// `.beside`: the second thread, with a button to close it.
+/// `.beside`: the second thread, with a button back to the list of threads.
 fn beside(s: &State, p: &Palette) -> El {
-    let close = icon_button(p, &icons::CLOSE).help("Close").key("beside-close").on_press(crate::beside::close).pin(
-        Some(14.0),
-        Some(10.0),
-        None,
-        None,
-    );
-    side(s, p, true).border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(close)
+    let close = icon_button(p, &icons::BACK)
+        .help("Back to the list")
+        .key("beside-close")
+        .on_press(crate::beside::close)
+        .pin(Some(14.0), Some(10.0), None, None);
+    side(s, p, true, true).border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(close)
 }

@@ -1,24 +1,22 @@
-//! The sidebar (`Sidebar.ts`): brand, navigation, threads or settings, account.
+//! The sidebar (`Sidebar.ts`): brand, navigation, pinned and recent projects and chats or settings, account.
 
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::{glyph_box, icon, label, link, state_glyph};
-use crate::app::{Route, State, ago};
-use crate::generated::contract::{Project, ProjectKind, ThreadKind, ThreadState, ThreadSummary};
+use crate::app::{Route, State};
+use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::layer::{chat_menu, open_search, rename_chat};
+use crate::layer::{is_chat, is_pinned, open_search, rename_chat, row_menu};
 use crate::theme::{UI, sans};
 
 const ROW_H: f32 = 34.0;
-const RECENT_LIMIT: usize = 8;
-const CHAT_LIMIT: usize = 30;
+const RECENT_LIMIT: usize = 30;
+const RENEW_WITHIN_MS: f64 = 30.0 * 86_400_000.0;
 
 /// `app` is the side in use, which holds the drafts, the open rename field and the update; `s` is
-/// the page. With `room`, a thread can open beside it.
-pub fn view(app: &State, s: &State, p: &Palette, room: bool) -> El {
-    let projects: Vec<_> =
-        s.data.projects.iter().filter(|project| project.kind != Some(Some(ProjectKind::Conversation))).collect();
+/// the page.
+pub fn view(app: &State, s: &State, p: &Palette) -> El {
     let in_settings = matches!(
         s.route,
         Route::Settings
@@ -37,20 +35,8 @@ pub fn view(app: &State, s: &State, p: &Palette, room: bool) -> El {
             | Route::Integrations
             | Route::Preferences
     );
-    let current = s.data.project.as_ref().filter(|_| s.route.project_id().is_some() || in_settings);
-
-    let (nav, scroll) = if in_settings {
-        settings(s, p, current.is_some())
-    } else if let Some(project) = current.filter(|_| crate::app::conversation_on_show(s).is_none()) {
-        project_mode(app, s, p, room, &project.id, &project.name)
-    } else {
-        home_mode(
-            app,
-            s,
-            p,
-            &projects.iter().map(|project| (project.id.clone(), project.name.clone())).collect::<Vec<_>>(),
-        )
-    };
+    let (nav, scroll) =
+        if in_settings { settings(s, p, s.data.project.is_some()) } else { (navigation(s, p), lists(app, s, p)) };
 
     col()
         .w(tokens::SIDEBAR_WIDTH)
@@ -73,7 +59,7 @@ pub fn view(app: &State, s: &State, p: &Palette, room: bool) -> El {
         .child(account(p))
 }
 
-/// `.side-brand`: the project switcher and the collapse button.
+/// `.side-brand`: the mark, which goes Home, and the collapse button.
 fn brand(p: &Palette) -> El {
     let tile = el().size(24.0, 24.0).radius(7.0).fill(p.ink.c()).center().child(icon(&icons::MARK, 24.0, p.canvas.c()));
     let button = row()
@@ -85,8 +71,8 @@ fn brand(p: &Palette) -> El {
         .items_center()
         .radius(tokens::RADIUS_BUTTON)
         .child(tile)
-        .child(label("Farstep", sans(17.0, 17.0, 600.0).tracking(-0.17), p.ink.c()).grow(1.0))
-        .child(icon(&icons::UPDOWN_W2, 14.0, p.side_ink3.c()));
+        .hover_fill(p.side_hover.c())
+        .child(label("Farstep", sans(17.0, 17.0, 600.0).tracking(-0.17), p.ink.c()).grow(1.0));
     let collapse =
         el().size(36.0, 36.0).radius(tokens::RADIUS_CONTROL).center().child(icon(&icons::PANEL, 17.0, p.side_ink3.c()));
     row().pt(14.0).px(12.0).pb(10.0).gap(6.0).items_center().child(link(button, Route::Home)).child(collapse)
@@ -129,65 +115,45 @@ fn group(p: &Palette, title: &str, rows: Vec<El>) -> Option<El> {
     )
 }
 
-fn thread_row(app: &State, s: &State, p: &Palette, thread: &ThreadSummary, selected: bool) -> El {
-    let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
-    let open = Route::Thread(thread.project_id.clone(), thread.id.clone());
-    let trailing = if crate::drafts::waits(app, &open) {
-        meta("Draft", p.side_ink3.c())
-    } else if sign_in {
-        meta("Sign in", p.signal.c())
-    } else {
-        meta(&ago(thread.updated_at.0, s.now), p.side_ink3.c())
-    };
-    side_row(p, Some(state_glyph(thread.state, sign_in, p, p.side_ink2.c())), &thread.title, selected, Some(trailing))
-}
-
 fn search_row(p: &Palette) -> El {
     nav_row(p, &icons::SEARCH, "Search", false, Some("⌘K")).key("side-search").on_press(open_search)
 }
 
-fn is_chat(project: &Project) -> bool {
-    project.kind == Some(Some(ProjectKind::Conversation))
+fn newest_first(projects: &mut [&Project], at: impl Fn(&Project) -> f64) {
+    projects.sort_by(|a, b| at(b).total_cmp(&at(a)));
 }
 
-/// The newest chats.
-fn chats(s: &State) -> Vec<&Project> {
-    let mut chats: Vec<_> = s.data.projects.iter().filter(|project| is_chat(project)).collect();
-    chats.sort_by(|a, b| b.created_at.0.total_cmp(&a.created_at.0));
-    chats.truncate(CHAT_LIMIT);
-    chats
+fn pinned(s: &State) -> Vec<&Project> {
+    let mut pinned: Vec<_> = s.data.projects.iter().filter(|project| is_pinned(project)).collect();
+    newest_first(&mut pinned, |project| project.created_at.0);
+    pinned
 }
 
-fn workers(s: &State) -> impl Iterator<Item = &ThreadSummary> {
-    s.data.threads.iter().filter(|thread| thread.kind == ThreadKind::Worker)
+/// The newest work first. The page on show keeps its row, however old it is.
+fn recents(s: &State) -> Vec<&Project> {
+    let mut recents: Vec<_> = s.data.projects.iter().filter(|project| !is_pinned(project)).collect();
+    newest_first(&mut recents, |project| project.active_at.flatten().unwrap_or(project.created_at).0);
+    let here = s.route.project_id();
+    let shown = recents.into_iter().enumerate();
+    shown
+        .filter(|(index, project)| *index < RECENT_LIMIT || Some(project.id.as_str()) == here)
+        .map(|(_, project)| project)
+        .collect()
 }
 
-fn needs_you(s: &State) -> Vec<&ThreadSummary> {
-    workers(s).filter(|thread| thread.state == ThreadState::WaitingOnYou).collect()
-}
-
-fn recent(s: &State) -> Vec<&ThreadSummary> {
-    let mut recent: Vec<_> = workers(s)
-        .filter(|thread| !matches!(thread.state, ThreadState::WaitingOnYou | ThreadState::Resolved))
-        .collect();
-    recent.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
-    recent.truncate(RECENT_LIMIT);
-    recent
-}
-
-/// Where the chat and thread rows go, in the order they stand.
+/// Where the rows go, in the order they stand.
 pub fn rows(s: &State) -> Vec<Route> {
-    match s.data.project.as_ref().filter(|project| s.route.project_id().is_some() && !is_chat(project)) {
-        Some(project) => {
-            let threads = needs_you(s).into_iter().chain(recent(s));
-            let threads = threads.map(|thread| Route::Thread(project.id.clone(), thread.id.clone()));
-            std::iter::once(Route::Project(project.id.clone())).chain(threads).collect()
-        }
-        None => {
-            let projects = s.data.projects.iter().filter(|project| !is_chat(project));
-            projects.chain(chats(s)).map(|project| Route::Project(project.id.clone())).collect()
-        }
-    }
+    pinned(s).into_iter().chain(recents(s)).map(|project| Route::Project(project.id.clone())).collect()
+}
+
+/// A credential that stopped, or that the owner must renew within 30 days.
+fn needs_renewal(credential: &Credential, now: f64) -> bool {
+    matches!(credential.status, CredentialStatus::Failed | CredentialStatus::Expiring)
+        || credential.expires_at.is_some_and(|at| at.0 - now < RENEW_WITHIN_MS)
+}
+
+fn renewals(s: &State) -> usize {
+    s.data.credentials.iter().filter(|credential| needs_renewal(credential, s.now)).count()
 }
 
 /// `.side-more`: a small button at the end of a row, shown while the row is hovered.
@@ -202,12 +168,25 @@ fn row_button(p: &Palette, glyph: &'static Icon, selected: bool, help: &str) -> 
         .pin(Some(4.0), Some(4.0), None, None)
 }
 
-/// One chat: its name, and on hover a menu to rename or delete it.
-fn chat_row(app: &State, s: &State, p: &Palette, chat: &Project) -> El {
-    if let Some((_, name)) = app.chat_name.as_ref().filter(|(id, _)| *id == chat.id) {
+/// What a project or chat does now: it needs the owner, works, or has work to review.
+fn row_mark(p: &Palette, project: &Project) -> Option<El> {
+    match project.state.flatten()? {
+        ThreadState::WaitingOnYou => Some(el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())),
+        ThreadState::Working | ThreadState::Landing => {
+            Some(state_glyph(ThreadState::Working, false, p, p.side_ink3.c()))
+        }
+        ThreadState::ReadyForReview => Some(state_glyph(ThreadState::ReadyForReview, false, p, p.side_ink3.c())),
+        ThreadState::Idle | ThreadState::Resolved => None,
+    }
+}
+
+/// One project or chat: its name, what it does now, and on hover a menu. A project's row stays
+/// selected on every page of that project.
+fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
+    if let Some((_, name)) = app.chat_name.as_ref().filter(|(id, _)| *id == project.id) {
         return text_input(name, UI)
             .key("chat-name")
-            .label("Chat name")
+            .label(if is_chat(project) { "Chat name" } else { "Project name" })
             .w_full()
             .h(ROW_H)
             .py(6.0)
@@ -219,112 +198,49 @@ fn chat_row(app: &State, s: &State, p: &Palette, chat: &Project) -> El {
             .on_edit(State::chat_name_text)
             .on_submit(|s: &mut State, _| rename_chat(s));
     }
-    let open = Route::Project(chat.id.clone());
+    let open = Route::Project(project.id.clone());
+    let selected = s.route.project_id() == Some(project.id.as_str());
     let draft = crate::drafts::waits(app, &open).then(|| meta("Draft", p.side_ink3.c()));
-    let anchor = format!("chat-menu-{}", chat.id);
-    let (id, name) = (chat.id.clone(), chat.name.clone());
-    let selected = s.route == open;
-    let more = row_button(p, &icons::MORE, selected, "Rename or delete")
+    let mark = row_mark(p, project);
+    let trailing =
+        (draft.is_some() || mark.is_some()).then(|| row().gap(8.0).items_center().children(draft).children(mark));
+    let glyph = if is_chat(project) { &icons::CHAT } else { &icons::FOLDER };
+    let anchor = format!("row-menu-{}", project.id);
+    let of = project.clone();
+    let more = row_button(p, &icons::MORE, selected, "More")
         .key(anchor.clone())
-        .on_press(move |_: &mut State, tx: &mut Tx| chat_menu(tx, &anchor, id.clone(), name.clone()));
-    let line = link(side_row(p, None, &chat.name, selected, draft), open);
-    col().w_full().key(format!("chat-{}", chat.id)).hover_group().child(line).child(more)
+        .on_press(move |_: &mut State, tx: &mut Tx| row_menu(tx, &anchor, &of));
+    let line = side_row(p, Some(icon(glyph, 17.0, p.side_ink2.c())), &project.name, selected, trailing);
+    col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 
-fn home_mode(app: &State, s: &State, p: &Palette, projects: &[(String, String)]) -> (Vec<El>, Vec<El>) {
-    let nav = vec![
-        link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
-        search_row(p),
-        link(nav_row(p, &icons::OVERVIEW, "Projects", s.route == Route::Projects, None), Route::Projects),
-        link(nav_row(p, &icons::SLIDERS, "Settings", false, None), Route::Settings),
-    ];
-    let rows = projects
-        .iter()
-        .map(|(id, name)| link(nav_row(p, &icons::CHAT, name, false, None), Route::Project(id.clone())))
-        .collect();
-    let recents = chats(s).into_iter().map(|chat| chat_row(app, s, p, chat)).collect();
-    let scroll = [group(p, "Projects", rows), group(p, "Recents", recents)].into_iter().flatten().collect();
-    (nav, scroll)
-}
-
-fn project_mode(app: &State, s: &State, p: &Palette, room: bool, id: &str, name: &str) -> (Vec<El>, Vec<El>) {
-    let project = || Route::Project(id.to_owned());
-    let (needs_you, recent) = (needs_you(s), recent(s));
-    let unread = s
-        .data
-        .threads
-        .iter()
-        .filter(|thread| matches!(thread.state, ThreadState::WaitingOnYou | ThreadState::ReadyForReview))
-        .count();
-    let selected_thread = match &s.route {
-        Route::Thread(_, id) => Some(id.as_str()),
-        _ => None,
-    };
-
-    let count = (unread > 0).then(|| {
+fn navigation(s: &State, p: &Palette) -> Vec<El> {
+    let renewals = renewals(s);
+    let count = (renewals > 0).then(|| {
         row()
             .gap(6.0)
             .items_center()
             .child(el().size(6.0, 6.0).radius(999.0).fill(p.signal.c()))
-            .child(meta(&unread.to_string(), p.side_ink2.c()))
+            .child(meta(&renewals.to_string(), p.side_ink2.c()))
     });
-    let notifications = link(
-        side_row(
-            p,
-            Some(icon(&icons::BELL, 17.0, p.side_ink2.c())),
-            "Notifications",
-            matches!(s.route, Route::Notifications(_)),
-            count,
-        ),
-        Route::Notifications(id.to_owned()),
-    );
-    let nav = vec![
-        link(nav_row(p, &icons::PEN, "New thread", false, Some("⌘N")), project()),
+    let project = s.data.project.as_ref().filter(|project| s.route.project_id().is_some() && !is_chat(project));
+    let to_settings = project.map_or(Route::Settings, |project| Route::ProjectSettings(project.id.clone()));
+    vec![
+        link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
         search_row(p),
-        link(
-            nav_row(p, &icons::OVERVIEW, "Overview", matches!(s.route, Route::Overview(_)), None),
-            Route::Overview(id.to_owned()),
-        ),
-        notifications,
-        link(
-            nav_row(p, &icons::BOOK, "Context", matches!(s.route, Route::Context(_)), None),
-            Route::Context(id.to_owned()),
-        ),
-        link(nav_row(p, &icons::SLIDERS, "Settings", false, None), Route::Settings),
-    ];
+        link(nav_row(p, &icons::OVERVIEW, "Projects", s.route == Route::Projects, None), Route::Projects),
+        link(side_row(p, Some(icon(&icons::SLIDERS, 17.0, p.side_ink2.c())), "Settings", false, count), to_settings),
+    ]
+}
 
-    let rows = |threads: &[&ThreadSummary]| -> Vec<El> {
-        threads
-            .iter()
-            .map(|thread| {
-                let selected = selected_thread == Some(thread.id.as_str());
-                let row = thread_row(app, s, p, thread, selected);
-                let line = link(row, Route::Thread(id.to_owned(), thread.id.clone()));
-                let (project_id, thread_id) = (id.to_owned(), thread.id.clone());
-                let open = move |s: &mut State| crate::beside::open(s, project_id.clone(), thread_id.clone());
-                let key = format!("beside-{}", thread.id);
-                // The page cannot stand beside itself, and only a chat has room for a thread.
-                let fits = room && !selected && matches!(s.route, Route::Thread(..) | Route::Project(_));
-                let button = fits.then(|| row_button(p, &icons::COLUMNS, false, "Open beside").key(key).on_press(open));
-                col().w_full().key(format!("thread-{}", thread.id)).hover_group().child(line).children(button)
-            })
-            .collect()
-    };
-    let mut scroll = vec![link(nav_row(p, &icons::CHAT, name, matches!(s.route, Route::Project(_)), None), project())];
-    scroll.extend(group(p, "Needs you", rows(&needs_you)));
-    scroll.extend(group(p, "Recent", rows(&recent)));
-    let all =
-        row().h(ROW_H).mt(10.0).px(10.0).items_center().radius(tokens::RADIUS_BUTTON).hover_fill(p.side_hover.c());
-    scroll.push(link(
-        all.child(label("All threads in Overview", sans(13.0, 19.5, 400.0), p.side_ink3.c())),
-        Route::Overview(id.to_owned()),
-    ));
-    (nav, scroll)
+fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {
+    let rows = |projects: Vec<&Project>| projects.into_iter().map(|project| project_row(app, s, p, project)).collect();
+    [group(p, "Pinned", rows(pinned(s))), group(p, "Recents", rows(recents(s)))].into_iter().flatten().collect()
 }
 
 fn settings(s: &State, p: &Palette, has_project: bool) -> (Vec<El>, Vec<El>) {
     let back = s.data.project.as_ref().map(|project| Route::Project(project.id.clone())).unwrap_or(Route::Home);
-    let nav = vec![link(nav_row(p, &icons::BACK, "Back to threads", false, None), back)];
+    let nav = vec![link(nav_row(p, &icons::BACK, "Back to app", false, None), back)];
     let plain = |text: &str, selected: bool, trailing: Option<El>| side_row(p, None, text, selected, trailing);
     let mut scroll = Vec::new();
     if has_project && let Some(project) = &s.data.project {
@@ -353,11 +269,13 @@ fn settings(s: &State, p: &Palette, has_project: bool) -> (Vec<El>, Vec<El>) {
     }
     let pending =
         (s.data.pending_memory > 0).then(|| meta(&format!("{} to review", s.data.pending_memory), p.signal.c()));
+    let renewals = renewals(s);
+    let renew = (renewals > 0).then(|| meta(&format!("{renewals} to renew"), p.signal.c()));
     scroll.extend(group(
         p,
         "Account",
         vec![
-            link(plain("Credentials", s.route == Route::Settings, None), Route::Settings),
+            link(plain("Credentials", s.route == Route::Settings, renew), Route::Settings),
             link(plain("Models", s.route == Route::Models, None), Route::Models),
             link(plain("Preferences", s.route == Route::Preferences, None), Route::Preferences),
             link(plain("Memory", s.route == Route::Memory, pending), Route::Memory),
