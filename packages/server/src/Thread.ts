@@ -311,7 +311,10 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
  * The earlier conversation as text for a new provider session, after a rewind or a fork.
  * Keeps the newest part when it is too long.
  */
-export const carryOf = (entries: ReadonlyArray<Entry>, why: "rewound" | "forked" | "switched") => {
+export const carryOf = (
+  entries: ReadonlyArray<Entry>,
+  why: "rewound" | "forked" | "switched" | "restarted",
+) => {
   const lines = conversationLines(entries);
 
   if (lines.length === 0) return "";
@@ -330,6 +333,8 @@ const CARRY_HEADS = {
     "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. Files and branches were not changed.",
   forked:
     "The owner forked this thread from another one. Here is the conversation so far; continue from it.",
+  restarted:
+    "The workspace of this thread started again from a clean disk, and your earlier session is gone. Here is the conversation so far; continue from it. Files that were not pushed may be gone too: check the workspace before you rely on them.",
   switched:
     "This thread now runs on another model or credential, which has not seen the conversation. Here it is so far; continue from it.",
 };
@@ -339,6 +344,17 @@ const inThread = (provider: Provider | undefined) =>
   provider === "openrouter-key" ||
   provider === "codex-subscription" ||
   provider === "anthropic-key";
+
+const SNAP_KEY = "box:snap";
+
+/** After a turn, the workspace is saved this much later: a quick next message comes first. */
+const SNAP_AFTER_MS = 20_000;
+
+/** At most one save in this time; each one is a new stored filesystem. */
+const SNAP_EVERY_MS = 5 * 60 * 1000;
+
+/** Marks a workspace whose clones and setup are done. A restored one has it. */
+const READY_FILE = "/var/farstep/ready";
 
 /** The key of a thread's provider session: a new key is a new session with no earlier turns. */
 const sessionKeyOf = (choice: ModelChoice, generation: number) =>
@@ -644,8 +660,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The size the speed probe asked for; a thread's own workspace has the default size. */
       let probeSize: WorkspaceSize | undefined;
 
+      /** Set by the speed probe for its start from a snapshot. */
+      let probeRestore = false;
+
       /** The parts of the last workspace start, for the speed probe. */
       let lastStart: (Box.StartTimes & { readonly prepareMs: number }) | null = null;
+
+      /**
+       * The workspace's saved filesystem (storage key `box:snap`). A workspace that
+       * stopped starts from it: no clone, no setup, and the CLI finds its conversation.
+       */
+      const savedSnapshot = state.storage.get<Box.Snapshot>(SNAP_KEY).pipe(
+        Effect.map((value) => value ?? null),
+        Effect.orDie,
+      );
 
       // One setup at a time: a second caller (tool calls of one turn run together) waits
       // for the clones of the first, and then finds the work done.
@@ -830,6 +858,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return out;
         });
 
+      /** The conversation before the message `text` of the turn that starts, as text for a new session. */
+      const saidBefore = (text: string, why: "restarted") =>
+        Effect.gen(function* () {
+          const said = yield* entriesUpTo((yield* meta).seq);
+
+          const own = said.findLastIndex(
+            (entry) => Entry.guards.User(entry) && entry.text === text,
+          );
+
+          return carryOf(own < 0 ? said : said.slice(0, own), why);
+        });
+
       /** Whether the agent wrote text after entry `seq` (an earlier delivery of the turn counts). */
       const repliedAfter = (seq: number) =>
         Effect.gen(function* () {
@@ -961,6 +1001,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   "mkdir -p /workspace/scratch /var/farstep",
                   "echo /workspace/scratch > /var/farstep/cwd",
                   clones,
+                  `touch ${READY_FILE}`,
                 ].join("\n"),
                 env,
               ),
@@ -986,6 +1027,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 script: current.context?.setupScript ?? "",
                 inputs: current.context?.cacheInputs ?? "",
               }),
+              `touch ${READY_FILE}`,
             ].join("\n"),
             env,
           ),
@@ -1063,7 +1105,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           prepared = null;
 
-          const { started, times } = yield* Box.startTimed(
+          // The speed probe measures starts from the image, unless it asks for a restore.
+          const saved = probeSize === undefined || probeRestore ? yield* savedSnapshot : null;
+          const image = saved === null ? "" : yield* box.image;
+
+          const { started, restored, times } = yield* Box.startTimed(
             box,
             {
               egress: yield* egress(current.summary.projectId, current.summary.id, provider),
@@ -1078,13 +1124,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ),
             },
             probeSize,
+            saved !== null && saved.image === image ? saved.id : undefined,
           );
 
           const preparing = Date.now();
 
+          // A snapshot that did not restore will not restore later either.
+          if (started && saved !== null && !restored)
+            yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
+
+          // A restored workspace has its repositories as the agent left them: a second
+          // checkout would move its branch. Only what a stopped process left is cleared.
+          const kept =
+            restored &&
+            (yield* Box.sh(
+              box,
+              `test -f ${READY_FILE} && rm -rf /var/farstep/chat /var/farstep/turn-*.pid`,
+            )).exitCode === 0;
+
           yield* writeConfig;
 
-          if (started) {
+          if (started && !kept) {
             // Only the setup step may save the setup cache; the agent never can.
             yield* Box.armEgress(
               box,
@@ -1115,7 +1175,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           prepared = { armed, config };
 
           yield* Effect.logInfo(
-            `thread ${current.summary.id}: workspace ${started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
+            `thread ${current.summary.id}: workspace ${kept ? "restored" : started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
           );
 
           return started;
@@ -1212,6 +1272,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.orDie,
             ),
           saveOffset: (turnId, line) => state.storage.put(`off:${turnId}`, line).pipe(Effect.orDie),
+          earlier: (text) => saidBefore(text, "restarted").pipe(Effect.orDie),
           costSeen: state.storage.get<CostSeen>("cli:cost").pipe(Effect.orDie),
           saveCostSeen: (seen) => state.storage.put("cli:cost", seen).pipe(Effect.orDie),
         };
@@ -2029,6 +2090,45 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           else yield* finishOrchestratorTurn(session, done);
         });
 
+      /**
+       * Save the workspace while the thread is quiet. The platform gives a stopped
+       * workspace a fresh disk; the next start restores this in place of a clone and a
+       * setup, and the vendor CLI still has its conversation.
+       */
+      const snap = yield* Alchemy.makeCallback(
+        "snap",
+        Effect.fn(function* () {
+          const current = yield* meta;
+
+          // A turn writes files; its end schedules the next save.
+          if (current.turn !== null || current.queue.length > 0) return;
+
+          if (!(yield* box.running)) return;
+
+          const from = Date.now();
+          const made = yield* Box.snapshot(box, current.summary.id);
+
+          yield* state.storage.put(SNAP_KEY, made).pipe(Effect.orDie);
+          yield* Effect.logInfo(
+            `thread ${current.summary.id}: workspace saved ${JSON.stringify({ bytes: made.bytes, ms: Date.now() - from })}`,
+          );
+        }, Effect.ignore),
+      );
+
+      const kickSnap = Effect.suspend(() =>
+        // No workspace was set up by this object: nothing new to save.
+        prepared === null
+          ? Effect.void
+          : savedSnapshot.pipe(
+              Effect.flatMap((last) =>
+                snap.schedule("idle", {
+                  after: Math.max(SNAP_AFTER_MS, (last?.at ?? 0) + SNAP_EVERY_MS - Date.now()),
+                  payload: null,
+                }),
+              ),
+            ),
+      ).pipe(Effect.ignore);
+
       const driveOnce = Effect.gen(function* () {
         const current = yield* meta;
 
@@ -2197,6 +2297,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             .delete([`off:${turn.requestId}`, `pi:cur:${turn.requestId}`])
             .pipe(Effect.ignore);
           yield* closeRun(false);
+          yield* kickSnap;
 
           const open = yield* McpThread.openInputs(kv);
           const asks = yield* approvals.open;
@@ -3055,6 +3156,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** End the running turn. What waits in the queue goes on after it. */
         stop: () => endTurn((current) => current.queue, true),
 
+        /**
+         * Start the workspace ahead of a message. A thread that never ran a turn has no
+         * context, and a workspace made without one would lack the repositories: it
+         * answers true, and the caller comes back with the context of a first message.
+         */
+        warm: (context: TurnContext | null) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.context === null && context === null) return true;
+
+            if (current.context === null && current.turn === null && current.queue.length === 0)
+              yield* saveMeta({ ...current, context });
+
+            yield* kickWarm;
+
+            return false;
+          }),
+
         /** End the running turn and run this waiting message next. */
         sendNow: (requestId: string) =>
           Effect.gen(function* () {
@@ -3463,7 +3583,43 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const restartMs = Date.now() - restartedAt;
 
+            // Save the workspace, stop it, and start it from the save: how long each
+            // takes, and whether a file written before the save is there after.
+            yield* Box.sh(box, "echo kept > /workspace/scratch/probe-kept");
+
+            const savingAt = Date.now();
+            const made = yield* Box.snapshot(box, "probe").pipe(Effect.option);
+            const snapshotMs = Date.now() - savingAt;
+
             yield* dropBox;
+
+            const restore = yield* Option.match(made, {
+              onNone: () => Effect.succeed({}),
+              onSome: (saved) =>
+                Effect.gen(function* () {
+                  yield* state.storage.put(SNAP_KEY, saved).pipe(Effect.orDie);
+                  probeRestore = true;
+
+                  const restoringAt = Date.now();
+
+                  yield* ensureContainer("openrouter-key");
+
+                  const restoreMs = Date.now() - restoringAt;
+                  const file = yield* Box.sh(box, "cat /workspace/scratch/probe-kept");
+
+                  probeRestore = false;
+                  yield* dropBox;
+
+                  return {
+                    snapshotMs,
+                    snapshotBytes: saved.bytes,
+                    restoreMs,
+                    restoreBootMs: lastStart?.bootMs ?? 0,
+                    restorePrepareMs: lastStart?.prepareMs ?? 0,
+                    restoreKept: file.stdout.trim() === "kept",
+                  };
+                }),
+            });
 
             return {
               coldStartMs,
@@ -3487,6 +3643,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 cliExitMs,
                 chatFirstMs,
                 chatNextMs,
+                ...restore,
               },
             };
           }).pipe(Effect.ensuring(dropBox)),
