@@ -731,7 +731,7 @@ fn input_preview(input: &str) -> String {
     }
 }
 
-/// The plan of a question that asks to leave plan mode.
+/// The plan of a question from before plan mode was removed.
 fn plan_of(input: &str) -> String {
     let plan = serde_json::from_str::<serde_json::Value>(input).ok();
     let text = plan.and_then(|value| value.get("plan")?.as_str().map(str::to_owned));
@@ -784,7 +784,7 @@ fn approval_card(
             .children(plan.then(|| prose(&plan_of(input), p)));
     }
     let [once, always, deny, hint] = if plan {
-        ["Approve", "Approve and accept edits", "Change the plan", "What to change"]
+        ["Approve", "", "Change the plan", "What to change"]
     } else {
         ["Allow once", "Allow in this chat", "Deny", "What to do instead (optional)"]
     };
@@ -849,7 +849,7 @@ fn approval_card(
                 .child(label("3", sans(12.0, 16.0, 400.0), p.ink3.c()).opacity(0.7))
                 .key(format!("deny-{approval_id}"))
                 .on_press(move |s: &mut State, tx: &mut Tx| start_deny(s, tx, &id));
-            let for_chat = (!ALWAYS_ASKED.contains(&tool))
+            let for_chat = has_always(tool)
                 .then(|| choice(p, always, "2", false).key(format!("always-{approval_id}")).on_press(answer(Always)));
             buttons
                 .child(el().grow(1.0))
@@ -949,11 +949,16 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
     s.editing.is_some()
 }
 
-/// The tool name of a question that asks to leave plan mode (`PLAN_KEY`).
+/// The tool name of a plan in chats from before plan mode was removed (`PLAN_KEY`).
 const PLAN_KEY: &str = "plan";
 
 /// `ALWAYS_ASKED`: tools the owner is asked about each time.
-pub const ALWAYS_ASKED: [&str; 2] = ["mcp__project__change_merge", "mcp__project__settings_update"];
+const ALWAYS_ASKED: [&str; 2] = ["mcp__project__change_merge", "mcp__project__settings_update"];
+
+/// Whether a question about `tool` offers "Allow in this chat".
+pub fn has_always(tool: &str) -> bool {
+    tool != PLAN_KEY && !ALWAYS_ASKED.contains(&tool)
+}
 
 /// `TOOL_KEYS`, for the approval card's question.
 const TOOL_LABELS: [(&str, &str); 12] = [

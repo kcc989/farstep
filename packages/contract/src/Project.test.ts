@@ -1,5 +1,6 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import { decide, patchControls, resolveControls } from "./Controls.ts";
+import { Controls, decide, patchControls, resolveControls } from "./Controls.ts";
 import { kindOf, parseCustomization, parseSettings } from "./Customization.ts";
 import { CredentialId } from "./Ids.ts";
 import { isTextFile, modelOf, normalizeFilePath } from "./Project.ts";
@@ -60,22 +61,27 @@ describe(".claude customization", () => {
 
 describe("agent controls", () => {
   it("lets the chat layer win and a null patch hand the value back", () => {
-    const chat = patchControls({ mode: "plan", servers: { linear: false } }, { mode: null });
-    const controls = resolveControls({ mode: "ask" }, { servers: { linear: true } }, chat);
+    const chat = patchControls({ effort: "low", servers: { linear: false } }, { effort: null });
+    const controls = resolveControls({ effort: "high" }, { servers: { linear: true } }, chat);
 
-    expect(controls.mode).toBe("ask");
+    expect(controls.effort).toBe("high");
     expect(controls.servers["linear"]).toBe(false);
   });
 
-  it("denies first, keeps plan read-only, and asks per mode", () => {
-    const ask = resolveControls({ mode: "ask", rules: { mcp__github: "deny" } });
+  it("runs every tool, except where a rule says ask or deny", () => {
+    const controls = resolveControls({ rules: { mcp__github: "deny", bash: "ask" } });
 
-    expect(decide(ask, "mcp__github__create_issue", false)).toBe("deny");
-    expect(decide(ask, "bash", false)).toBe("ask");
-    expect(decide(ask, "read", true)).toBe("allow");
-    expect(decide(resolveControls({ mode: "plan" }), "edit", false)).toBe("deny");
-    expect(decide(resolveControls({ webSearch: false }), "web_search", false)).toBe("deny");
-    expect(decide(resolveControls({ mode: "acceptEdits" }), "edit", false)).toBe("allow");
+    expect(decide(controls, "edit")).toBe("allow");
+    expect(decide(controls, "bash")).toBe("ask");
+    expect(decide(controls, "mcp__github__create_issue")).toBe("deny");
+    expect(decide(resolveControls({ webSearch: false }), "web_search")).toBe("deny");
+  });
+
+  it("ignores a permission mode that was saved before modes were removed", () => {
+    const saved = Schema.decodeUnknownSync(Controls)({ mode: "plan", webSearch: false });
+
+    expect(saved).toEqual({ webSearch: false });
+    expect(decide(resolveControls(saved), "edit")).toBe("allow");
   });
 });
 

@@ -288,7 +288,6 @@ export const fits = (patterns: ReadonlyArray<string>, files: ReadonlyArray<strin
 
 /** The last layer of a reviewer's controls: it reads, and nothing else. */
 export const REVIEW_CONTROLS: Controls = {
-  mode: "auto",
   webSearch: false,
   skills: false,
   rules: {

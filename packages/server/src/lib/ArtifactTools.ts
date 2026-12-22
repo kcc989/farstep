@@ -26,9 +26,9 @@ import * as Modern from "./McpModern.ts";
  * 1. A page can call only the tools its latest version declares.
  * 2. The project's controls apply as they do to an agent: a tool or server
  *    that is denied or off is refused.
- * 3. The owner allows each tool for each page, once or from then on. No
- *    permission mode skips this, and a read-only tool is asked about too:
- *    what it reads becomes visible to code the owner has not read.
+ * 3. The owner allows each tool for each page, once or from then on. A
+ *    read-only tool is asked about too: what it reads becomes visible to code
+ *    the owner has not read.
  * 4. A new version is new code: it keeps "always" for read-only tools only.
  *
  * The page never holds a token: the call runs here, in the Project object,
@@ -69,7 +69,6 @@ export const verdictOf = (input: {
   readonly call: ArtifactTool;
   readonly connected: boolean;
   readonly controls: EffectiveControls;
-  readonly readOnly: boolean;
   readonly allowed: boolean;
   readonly grant: ArtifactToolGrant;
 }): Verdict => {
@@ -85,7 +84,7 @@ export const verdictOf = (input: {
 
   if (
     !serverOn(controls, call.server) ||
-    decide(controls, mcpToolKey(call.server, call.tool), input.readOnly) === "deny"
+    decide(controls, mcpToolKey(call.server, call.tool)) === "deny"
   )
     return refused(`${nameOf(call)} is turned off by the owner's controls.`);
 
@@ -170,22 +169,17 @@ export const make = <R>(host: Host<R>) => {
       const controls = yield* host.controls;
       const held = yield* grants(artifactId);
 
-      const gate = (readOnly: boolean) =>
-        verdictOf({
-          declared,
-          call: wanted,
-          connected: connection !== null,
-          controls,
-          readOnly,
-          allowed: held.some((item) => item.name === nameOf(wanted)),
-          grant,
-        });
+      const verdict = verdictOf({
+        declared,
+        call: wanted,
+        connected: connection !== null,
+        controls,
+        allowed: held.some((item) => item.name === nameOf(wanted)),
+        grant,
+      });
 
-      // Refusals that need no request to the server come first.
-      const early = gate(true);
-
-      if (early.kind === "refused" || connection === null) {
-        return reply("refused", early.kind === "refused" ? early.message : "Not connected.");
+      if (verdict.kind === "refused" || connection === null) {
+        return reply("refused", verdict.kind === "refused" ? verdict.message : "Not connected.");
       }
 
       const { server } = yield* host.signed(connection.id);
@@ -195,12 +189,9 @@ export const make = <R>(host: Host<R>) => {
       if (tool === undefined)
         return reply("refused", `${wanted.server} has no tool named ${wanted.tool}.`);
 
-      const readOnly = Option.isSome(Schema.decodeUnknownOption(ReadOnly)(tool));
-      const verdict = gate(readOnly);
-
-      if (verdict.kind === "refused") return reply("refused", verdict.message);
-
       if (verdict.kind === "ask") return reply("ask", "The owner has not allowed this tool yet.");
+
+      const readOnly = Option.isSome(Schema.decodeUnknownOption(ReadOnly)(tool));
 
       if (verdict.save)
         yield* kv.put(Grants, grantsKey(artifactId), [...held, { name: nameOf(wanted), readOnly }]);

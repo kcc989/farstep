@@ -490,14 +490,6 @@ const quote = Box.quote;
 const baseOf = (saved: string) =>
   `git ls-remote --exit-code --heads origin ${quote(saved)} >/dev/null && echo ${quote(saved)} || git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\\(.*\\)\tHEAD$|\\1|p'`;
 
-const MODE_TEXT = {
-  auto: "",
-  acceptEdits:
-    "File edits run at once; shell commands and other tools that change things need the owner's approval first.",
-  ask: "Every tool call that changes something needs the owner's approval first.",
-  plan: "Plan mode: read-only. Read and explore, but change no files and run nothing that writes. End with a plan for the owner.",
-} as const;
-
 /** The skills section without the skills this chat turned off (one `- name: …` line each). */
 const skillsFor = (prompt: string, controls: EffectiveControls) =>
   prompt
@@ -512,7 +504,6 @@ const skillsFor = (prompt: string, controls: EffectiveControls) =>
 /** What the agent should know about this chat's controls. Empty when nothing is limited. */
 const controlsPrompt = (controls: EffectiveControls) => {
   const lines = [
-    MODE_TEXT[controls.mode],
     controls.webSearch ? "" : "Web search and web fetch are turned off for this chat.",
     controls.skills ? "" : "Skills are turned off for this chat.",
   ].filter((line) => line !== "");
@@ -1423,7 +1414,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           storage: state.raw.storage,
           grant: grantOf(credentialId),
           sh: (script) => ensureContainer(provider).pipe(Effect.andThen(shIn(script))),
-          gate: (tool, input, readOnly, program) => approvals.gate(tool, input, readOnly, program),
+          gate: (tool, input, program) => approvals.gate(tool, input, program),
           mcp: {
             servers: mcpServers,
             list: (server) => mcp.listTools(server),
@@ -1534,8 +1525,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           {
             key: "browser",
             // The browser lives in the workspace, and the agent drives it with a shell command.
-            text:
-              kind === "worker" && decide(controls, "bash", false) !== "deny" ? BROWSER_PROMPT : "",
+            text: kind === "worker" && decide(controls, "bash") !== "deny" ? BROWSER_PROMPT : "",
           },
           { key: "github", workspace: true, text: githubPrompt(controls) },
           {
@@ -2752,12 +2742,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         grants: meta.pipe(Effect.map((current) => current.grants ?? { always: [], once: [] })),
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
-        setMode: (mode) =>
-          meta.pipe(
-            Effect.flatMap((current) =>
-              saveMeta({ ...current, controls: patchControls(current.controls ?? {}, { mode }) }),
-            ),
-          ),
         append: (entry) => append(entry),
         enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
       });
@@ -3672,11 +3656,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           approvals.answer(approvalId, decision, reason),
 
         /** Claude Code's permission prompt tool: may this call run? */
-        permit: (toolName: string, input: string) => {
-          const { key, readOnly } = Approvals.claudeKey(toolName);
-
-          return approvals.gate(key, input, readOnly);
-        },
+        permit: (toolName: string, input: string) =>
+          approvals.gate(Approvals.claudeKey(toolName), input),
 
         /** The connected servers that Claude Code's programs can call; none when code mode is off. */
         programServers: () =>
@@ -3685,7 +3666,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const servers = serversOf(current);
 
               return CodeMode.usefulWith(servers) &&
-                decide(controlsOf(current), CodeMode.CODE_KEY, true) !== "deny"
+                decide(controlsOf(current), CodeMode.CODE_KEY) !== "deny"
                 ? servers
                 : [];
             }),
@@ -3697,7 +3678,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const controls = controlsOf(current);
 
-            if (decide(controls, CodeMode.CODE_KEY, true) === "deny")
+            if (decide(controls, CodeMode.CODE_KEY) === "deny")
               return { text: "Programs are turned off for this chat.", isError: true };
 
             const program = crypto.randomUUID();
@@ -3716,7 +3697,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               {
                 sandbox: (options) => sandboxOf(current.summary.id, options),
                 groups,
-                gate: (tool, input) => approvals.gate(tool, input, false, program),
+                gate: (tool, input) => approvals.gate(tool, input, program),
                 call: (server, tool, args) => mcp.call(server, tool, args, true),
               },
               code,
@@ -3767,12 +3748,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     Effect.map((tools) =>
                       gated
                         ? tools.filter(
-                            (tool) =>
-                              decide(
-                                controls,
-                                mcpToolKey(server, tool.name),
-                                McpThread.isReadOnly(tool),
-                              ) !== "deny",
+                            (tool) => decide(controls, mcpToolKey(server, tool.name)) !== "deny",
                           )
                         : tools,
                     ),
@@ -3783,7 +3759,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       const verdict = yield* approvals.gate(
                         mcpToolKey(server, tool.name),
                         JSON.stringify(args),
-                        McpThread.isReadOnly(tool),
                       );
 
                       if (!verdict.ok) return { text: `error: ${verdict.message}`, result: null };
@@ -4227,10 +4202,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         approveCall: (tool: string, input: string) => approvals.approve(tool, input),
 
         /** Why this chat's controls turn a tool off, or null. */
-        refusalOf: (tool: string, readOnly: boolean) =>
-          meta.pipe(
-            Effect.map((current) => Approvals.refusal(controlsOf(current), tool, readOnly)),
-          ),
+        refusalOf: (tool: string) =>
+          meta.pipe(Effect.map((current) => Approvals.refusal(controlsOf(current), tool))),
 
         remind: (minutes: number, note: string) => selfWake.remind(minutes, note),
 

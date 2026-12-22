@@ -1203,7 +1203,7 @@ addThread(
 
 /** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
 const controlLayers = new Map<string, Controls>([
-  ["general", { mode: "auto", webSearch: true }],
+  ["general", { webSearch: true }],
   [projectId, { servers: { sentry: false } }],
 ]);
 

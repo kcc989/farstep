@@ -5,22 +5,17 @@ description: Decide which tools agents may use, and when they must ask you first
 
 Agent controls answer two questions: what may an agent use, and when must it ask?
 
-## Permission modes
+## Agents work without asking
 
-| Mode             | What agents do                                                     |
-| ---------------- | ------------------------------------------------------------------ |
-| **Auto**         | Use every tool that is on. This is the default.                    |
-| **Accept edits** | Edit files without asking. Commands and other tools ask you first. |
-| **Ask**          | Ask you before any tool that changes something.                    |
-| **Plan**         | Read and plan only. Nothing changes until you approve the plan.    |
+An agent uses every tool that is on, and does not ask you first. A thread can work for hours without you. The agent works in a container with [limited network access](/agents/environments/#network-access), on a branch of its own, and you review the change before it merges.
 
-In Auto, a thread can work for hours without you. The agent works in a container with [limited network access](/agents/environments/#network-access), on a branch of its own, and you review the change before it merges. Use **Plan** when you want to agree on the approach first.
+This also applies to tools that change things outside the thread, such as GitHub, Linear and your MCP connections. To make an agent ask first, or to turn a tool off, [set a rule](#rules-for-each-tool).
 
-To change the mode of one chat, use the control below the message box, or press ⇧⌘ and the period key.
+To agree on an approach first, ask for a plan in your message and tell the agent to wait for your answer.
 
 ## What agents always ask
 
-In every mode, an agent's tools for these two actions ask you each time:
+An agent's tools for these two actions ask you each time:
 
 - **Merge this change.** Your approval covers one commit. If a new commit arrives, the agent asks again.
 - **Change the project's settings.** This covers instructions and environments.
@@ -31,7 +26,7 @@ Agents can also use Farstep itself. They can start and message other threads, wo
 
 ## Rules for each tool
 
-A rule for one tool wins over the mode. Set a tool to **Allow**, **Ask** or **Off**. **Default** follows the mode.
+Set a tool to **Allow**, **Ask** or **Off**. **Default** uses the rule from the project or from Settings. If there is none, the tool runs without asking.
 
 | Tool                 | Covers                                                                 |
 | -------------------- | ---------------------------------------------------------------------- |
@@ -49,13 +44,13 @@ A rule for one tool wins over the mode. Set a tool to **Allow**, **Ask** or **Of
 You can also turn off web search, all skills, one skill, or one MCP connection. Each tool of an MCP connection can have its own rule.
 
 :::note
-**Change GitHub** and **Change Linear** cannot wait for an answer in the middle of a request. In the Ask and Accept edits modes, those changes are refused. To permit them there, set the rule to **Allow**.
+**Change GitHub** and **Change Linear** cannot wait for an answer in the middle of a request. If you set one of them to **Ask**, those changes are refused.
 
 A thread's own steps still work: it clones, pushes its branch, opens its pull request and merges it when you say so.
 :::
 
 :::caution
-On **Antigravity**, Farstep cannot enforce the mode or the rules for shell commands, files and the web. It tells the model to follow them. The network, GitHub, Linear and MCP rules are enforced for every provider.
+On **Antigravity**, Farstep cannot enforce the rules for shell commands, files and the web. It tells the model to follow them. The network, GitHub, Linear and MCP rules are enforced for every provider.
 :::
 
 ## Where to set them

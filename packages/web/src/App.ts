@@ -300,8 +300,6 @@ export const App = Html.component({
             { key: "k", mod: true, whileTyping: true, message: AppMessage.OpenedSearch() },
             { key: "/", mod: true, whileTyping: true, message: AppMessage.ToggledKeys() },
             pressed("model", { key: ".", mod: true, shift: false }),
-            pressed("mode", { key: ".", mod: true, shift: true }),
-            pressed("mode", { key: ">", mod: true }),
             pressed("review", { key: "\\", mod: true }),
             pressed("new", { key: "o", mod: true, shift: true }),
             pressed("new", { key: "O", mod: true, shift: true }),

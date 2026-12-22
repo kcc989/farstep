@@ -1,11 +1,11 @@
 //! What stands over the message box while the agent works or waits: its task list, the pull
-//! request, a plan that waits for a yes, and the button to the latest message (`Tasks.ts`, `planRow`).
+//! request, and the button to the latest message (`Tasks.ts`).
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
-use super::parts::{button, elevate, icon, label, spinner};
-use crate::app::{State, approve_plan, plan_waits};
-use crate::generated::contract::{ChangeRequestState, PermissionMode, ThreadState};
+use super::parts::{elevate, icon, label, spinner};
+use crate::app::State;
+use crate::generated::contract::{ChangeRequestState, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::tasks::{Progress, tasks_of};
@@ -65,28 +65,6 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
             .child(col().w_full().pt(2.0).px(14.0).pb(12.0).children(rows))
     });
     Some(card(p).child(head).children(list))
-}
-
-/// In plan mode, when the agent has answered: start the work, or write what to change.
-fn plan_row(p: &Palette) -> El {
-    let text = label("Start this plan? Or write what to change.", sans(13.5, 20.25, 400.0), p.ink2.c());
-    let start = |mode: PermissionMode| move |s: &mut State| approve_plan(s, mode);
-    card(p).mb(8.0).child(
-        row()
-            .w_full()
-            .py(8.0)
-            .pr(8.0)
-            .pl(14.0)
-            .gap(8.0)
-            .items_center()
-            .child(text.grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
-            .child(
-                button(p, "Approve and accept edits", false, 32.0)
-                    .key("plan-edits")
-                    .on_press(start(PermissionMode::AcceptEdits)),
-            )
-            .child(button(p, "Approve", true, 32.0).key("plan-ask").on_press(start(PermissionMode::Ask))),
-    )
 }
 
 /// `.jump-latest`: shown when the newest message is far below. Blue when more came since.
@@ -162,6 +140,5 @@ fn status(s: &State, p: &Palette) -> Option<El> {
 
 pub fn over_composer(s: &State, p: &Palette) -> Vec<El> {
     let jump = s.far_up.then(|| jump(s, p));
-    let plan = plan_waits(s).then(|| plan_row(p));
-    [jump, status(s, p), plan].into_iter().flatten().collect()
+    [jump, status(s, p)].into_iter().flatten().collect()
 }

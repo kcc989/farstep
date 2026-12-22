@@ -45,8 +45,8 @@ Linear has no API to change them for you.
   requests without a token. **Change Linear** (`linear_write`) not allowed refuses
   MCP tools that are not `get_`/`list_`/`search_` (as a tool error) and GraphQL
   mutations (403), except `agentActivityCreate`/`agentSessionUpdate`, which only
-  report on the agent's own session. Without a rule, plan mode reads only and ask
-  modes refuse writes, as for GitHub.
+  report on the agent's own session. Without a rule, both are allowed;
+  an "ask" rule refuses writes, as for GitHub.
 - Webhooks (`Linear-Signature`, HMAC-SHA256 hex of the body; deliveries older than
   a minute are refused):
   - Agent session `created`: Farstep posts a thought within seconds, starts a

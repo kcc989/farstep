@@ -15689,15 +15689,6 @@
             "general": {
               "type": "object",
               "properties": {
-                "mode": {
-                  "type": "string",
-                  "enum": [
-                    "auto",
-                    "acceptEdits",
-                    "ask",
-                    "plan"
-                  ]
-                },
                 "effort": {
                   "type": "string",
                   "enum": [
@@ -15746,15 +15737,6 @@
                 {
                   "type": "object",
                   "properties": {
-                    "mode": {
-                      "type": "string",
-                      "enum": [
-                        "auto",
-                        "acceptEdits",
-                        "ask",
-                        "plan"
-                      ]
-                    },
                     "effort": {
                       "type": "string",
                       "enum": [
@@ -15808,15 +15790,6 @@
                 {
                   "type": "object",
                   "properties": {
-                    "mode": {
-                      "type": "string",
-                      "enum": [
-                        "auto",
-                        "acceptEdits",
-                        "ask",
-                        "plan"
-                      ]
-                    },
                     "effort": {
                       "type": "string",
                       "enum": [
@@ -15954,22 +15927,6 @@
           "schema": {
             "type": "object",
             "properties": {
-              "mode": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "auto",
-                      "acceptEdits",
-                      "ask",
-                      "plan"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
               "effort": {
                 "anyOf": [
                   {
@@ -16066,15 +16023,6 @@
             "general": {
               "type": "object",
               "properties": {
-                "mode": {
-                  "type": "string",
-                  "enum": [
-                    "auto",
-                    "acceptEdits",
-                    "ask",
-                    "plan"
-                  ]
-                },
                 "effort": {
                   "type": "string",
                   "enum": [
@@ -16123,15 +16071,6 @@
                 {
                   "type": "object",
                   "properties": {
-                    "mode": {
-                      "type": "string",
-                      "enum": [
-                        "auto",
-                        "acceptEdits",
-                        "ask",
-                        "plan"
-                      ]
-                    },
                     "effort": {
                       "type": "string",
                       "enum": [
@@ -16185,15 +16124,6 @@
                 {
                   "type": "object",
                   "properties": {
-                    "mode": {
-                      "type": "string",
-                      "enum": [
-                        "auto",
-                        "acceptEdits",
-                        "ask",
-                        "plan"
-                      ]
-                    },
                     "effort": {
                       "type": "string",
                       "enum": [
@@ -16285,22 +16215,6 @@
           "patch": {
             "type": "object",
             "properties": {
-              "mode": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "enum": [
-                      "auto",
-                      "acceptEdits",
-                      "ask",
-                      "plan"
-                    ]
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
               "effort": {
                 "anyOf": [
                   {

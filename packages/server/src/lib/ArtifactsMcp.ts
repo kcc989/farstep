@@ -19,7 +19,7 @@ import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
  * value, in a chat with or without a workspace.
  */
 
-/** Tools that change nothing: never asked about, and fine in plan mode. */
+/** Tools that change nothing: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [
   `mcp__${ARTIFACTS_SERVER}__data_list`,
   `mcp__${ARTIFACTS_SERVER}__data_get`,

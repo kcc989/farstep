@@ -363,7 +363,7 @@ export const Entry = Schema.TaggedUnion({
     inputId: Schema.String,
     action: Schema.Literals(["accept", "decline", "cancel"]),
   },
-  /** A tool call waits for the owner's approval (permission mode or an "ask" rule). */
+  /** A tool call waits for the owner's approval (an "ask" rule, or a tool that always asks). */
   Approval: {
     id: Schema.String,
     at: Schema.Number,

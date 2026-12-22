@@ -22,9 +22,9 @@ use the caller's own change. The same tools work on both hosts.
 ## Permissions
 
 - The tools pass the same gate as every tool (`lib/Approvals.ts`). The server also applies the
-  chat's "off" and plan-mode rules itself, for a CLI that asks no one.
+  chat's "off" rules itself, for a CLI that asks no one.
 - `change_merge` and `settings_update` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
-  each time, in every mode. One yes is good for one call with the same input, and there is no
+  each time. One yes is good for one call with the same input, and there is no
   "allow in this chat". For a merge the input holds the commit: a push after the approval asks
   again, and the merge itself takes only that commit.
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the

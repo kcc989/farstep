@@ -8,11 +8,9 @@ use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, page_head, settings_page, window_head, window_page};
 use crate::app::{Route, State, controls_target, effort_label, resolve_controls, save_controls};
-use crate::beside::on_side;
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
-    Controls, ControlsPatch, ControlsScope, ControlsView, CustomizationKind, Effort, McpConnectionStatus,
-    PermissionMode, ToolRule,
+    Controls, ControlsPatch, ControlsScope, ControlsView, CustomizationKind, Effort, McpConnectionStatus, ToolRule,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -21,13 +19,6 @@ use crate::theme::{mono, sans};
 /// `.switch-knob`'s `0 1px 2px rgb(0 0 0 / 0.2)`.
 const KNOB: &[Shadow] =
     &[Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, color: Rgba::hex(0x000000, 0.2), inset: false }];
-
-const MODES: [(PermissionMode, &str); 4] = [
-    (PermissionMode::Auto, "Auto"),
-    (PermissionMode::AcceptEdits, "Accept edits"),
-    (PermissionMode::Ask, "Ask"),
-    (PermissionMode::Plan, "Plan"),
-];
 
 pub const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
 
@@ -46,15 +37,6 @@ const TOOL_KEYS: [(&str, &str); 10] = [
 ];
 
 const EFFORT_HINT: &str = "How long the model thinks before it answers. More effort is slower and uses more tokens.";
-
-fn mode_hint(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Auto => "Agents use every tool that is on, without asking.",
-        PermissionMode::AcceptEdits => "File edits run at once. Commands and other tools ask you first.",
-        PermissionMode::Ask => "Agents ask you before any tool that changes something.",
-        PermissionMode::Plan => "Read-only. Agents read and plan, and change nothing.",
-    }
-}
 
 fn rule_label(rule: ToolRule) -> &'static str {
     match rule {
@@ -119,7 +101,7 @@ fn layer_of(view: &ControlsView, scope: ControlsScope) -> Option<&Controls> {
 }
 
 fn empty_patch() -> ControlsPatch {
-    ControlsPatch { mode: None, effort: None, web_search: None, skills: None, skill: None, servers: None, rules: None }
+    ControlsPatch { effort: None, web_search: None, skills: None, skill: None, servers: None, rules: None }
 }
 
 fn one(key: &str, value: Option<bool>) -> Option<BTreeMap<String, Option<bool>>> {
@@ -268,23 +250,6 @@ pub fn pick_chat_effort(s: &mut State, picked: &str) -> bool {
     true
 }
 
-/// The permission mode below the message box, each with what it does.
-pub fn pick_chat_mode(s: &mut State, tx: &mut Tx) {
-    let Some(view) = s.data.controls.as_ref() else { return };
-    let current = resolve_controls(view).mode;
-    let menu = MODES.iter().fold(PopupMenu::new(), |menu, (mode, name)| {
-        menu.item(PopupItem::new(*name, *name).checked(*mode == current))
-            .item(PopupItem::new(format!("{name}-hint"), mode_hint(*mode)).enabled(false))
-    });
-    let right = s.right;
-    tx.popup_menu(menu, s.at("foot-mode"), move |s: &mut State, picked, _| {
-        let Some((mode, _)) = MODES.iter().find(|(_, name)| Some(*name) == picked) else { return };
-        let mut patch = empty_patch();
-        patch.mode = Some(Some(*mode));
-        on_side(s, right, |s| save_controls(s, patch));
-    });
-}
-
 fn default_effort_text(view: &ControlsView, scope: ControlsScope) -> String {
     let own = layer_of(view, scope).and_then(|layer| layer.effort);
     match resolve_controls(view).effort {
@@ -295,53 +260,15 @@ fn default_effort_text(view: &ControlsView, scope: ControlsScope) -> String {
     }
 }
 
-/// `.segmented` for the permission mode; in the pop-over its segments share the width.
-fn modes(p: &Palette, selected: PermissionMode, stretch: bool) -> El {
-    let segments = MODES.iter().map(|&(mode, text)| {
-        let on = mode == selected;
-        let base = row().h(30.0).px(if stretch { 6.0 } else { 12.0 }).center().radius(8.0);
-        let base = if stretch { base.grow(1.0).flex_basis(0.0) } else { base };
-        let base = if on { elevate(base.fill(p.raised.c()), p.control) } else { base };
-        base.child(label(text, sans(13.0, 16.0, 500.0), if on { p.ink.c() } else { p.ink2.c() }))
-            .key(format!("mode-{text}"))
-            .on_press(move |s: &mut State| {
-                let mut patch = empty_patch();
-                patch.mode = Some(Some(mode));
-                save_controls(s, patch);
-            })
-    });
-    let group = row().padding(3.0).gap(2.0).radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c());
-    if stretch { group.w_full() } else { group.self_start() }.children(segments)
-}
-
 /// Every control for the layer on show: `ControlsEditor`.
 pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
     let (Some(view), Some((scope, ..))) = (s.data.controls.as_ref(), controls_target(s)) else {
         return label("Loading controls", sans(14.0, 21.0, 400.0), p.ink3.c());
     };
-    let empty =
-        Controls { mode: None, effort: None, web_search: None, skills: None, skill: None, servers: None, rules: None };
+    let empty = Controls { effort: None, web_search: None, skills: None, skill: None, servers: None, rules: None };
     let own = layer_of(view, scope).unwrap_or(&empty);
     let effective = resolve_controls(view);
     let general = scope == ControlsScope::General;
-
-    // Permissions.
-    let mut hint =
-        row().w_full().child(label(mode_hint(effective.mode), sans(12.0, 18.0, 400.0), p.ink3.c()).wrap().shrink());
-    if own.mode.is_some() && !general {
-        hint =
-            hint.child(label(" Use the default", sans(12.0, 18.0, 400.0), p.signal.c()).on_press(|s: &mut State| {
-                let mut patch = empty_patch();
-                patch.mode = Some(None);
-                save_controls(s, patch);
-            }));
-    }
-    let permissions = col()
-        .w_full()
-        .gap(8.0)
-        .child(section_head(p, "Permissions", from_note(p, scope, source_of(view, |l| l.mode.is_some()))))
-        .child(modes(p, effective.mode, compact))
-        .child(hint.my(12.0));
 
     // Effort.
     let effort_text = match own.effort {
@@ -375,7 +302,7 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
         }));
     let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(web).child(skills);
 
-    let mut sections = vec![permissions];
+    let mut sections = Vec::new();
     // A project sets effort beside each model, in General.
     if scope != ControlsScope::Project {
         sections.push(effort);
@@ -503,7 +430,6 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
             label("Reset to defaults", sans(14.0, 21.0, 400.0), p.signal.c()).key("controls-reset").on_press(
                 move |s: &mut State| {
                     let patch = ControlsPatch {
-                        mode: Some(None),
                         effort: (scope != ControlsScope::Project).then_some(None),
                         web_search: Some(None),
                         skills: Some(None),
@@ -531,8 +457,7 @@ fn keys<V>(map: &Option<BTreeMap<String, V>>) -> Vec<String> {
 
 /// A project's effort is not set here, so it does not count.
 fn layer_empty(layer: &Controls, scope: ControlsScope) -> bool {
-    layer.mode.is_none()
-        && (layer.effort.is_none() || scope == ControlsScope::Project)
+    (layer.effort.is_none() || scope == ControlsScope::Project)
         && layer.web_search.is_none()
         && layer.skills.is_none()
         && layer.skill.is_none()

@@ -10,16 +10,14 @@ const verdict = (input: Partial<Parameters<typeof verdictOf>[0]>, controls: Cont
     call,
     connected: true,
     controls: resolveControls(controls),
-    readOnly: false,
     allowed: false,
     grant: "none",
     ...input,
   }).kind;
 
 describe("tool calls from an artifact page", () => {
-  it("asks the owner first, in every mode and for read-only tools", () => {
+  it("asks the owner first", () => {
     expect(verdict({})).toBe("ask");
-    expect(verdict({ readOnly: true })).toBe("ask");
     expect(verdict({ grant: "once" })).toBe("run");
     expect(verdict({ allowed: true })).toBe("run");
   });
@@ -32,6 +30,5 @@ describe("tool calls from an artifact page", () => {
     expect(verdict(sure, { servers: { crm: false } })).toBe("refused");
     expect(verdict(sure, { rules: { mcp__crm__delete_lead: "deny" } })).toBe("refused");
     expect(verdict(sure, { rules: { mcp__crm: "deny" } })).toBe("refused");
-    expect(verdict(sure, { mode: "plan" })).toBe("refused");
   });
 });

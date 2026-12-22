@@ -1,7 +1,8 @@
 import * as Schema from "effect/Schema";
 
 /**
- * What an agent may use, and when it must ask first. Three layers set it: Settings
+ * What an agent may use, and when it must ask first. An agent runs every tool without
+ * asking, unless a rule for that tool says otherwise. Three layers set the rules: Settings
  * (every chat), the project, and the chat itself. A later layer wins key by key.
  */
 
@@ -9,16 +10,6 @@ import * as Schema from "effect/Schema";
 export const ToolRule = Schema.Literals(["allow", "ask", "deny"]);
 
 export type ToolRule = typeof ToolRule.Type;
-
-/**
- * auto: run tools without asking (the default, for unattended work).
- * acceptEdits: file edits run; shell commands and other tools ask.
- * ask: every tool that changes something asks first.
- * plan: read-only; nothing that changes files or runs commands.
- */
-export const PermissionMode = Schema.Literals(["auto", "acceptEdits", "ask", "plan"]);
-
-export type PermissionMode = typeof PermissionMode.Type;
 
 /**
  * How hard the model thinks before it answers, as in Claude Code's `/effort`.
@@ -42,7 +33,6 @@ export const COMMON_EFFORTS: ReadonlyArray<Effort> = ["low", "medium", "high"];
 
 /** One layer. A missing key leaves the value of the layer below. */
 export const Controls = Schema.Struct({
-  mode: Schema.optionalKey(PermissionMode),
   effort: Schema.optionalKey(Effort),
   webSearch: Schema.optionalKey(Schema.Boolean),
   /** All skills on or off. */
@@ -71,7 +61,6 @@ export const ControlsView = Schema.Struct({
 export type ControlsView = typeof ControlsView.Type;
 
 export interface EffectiveControls {
-  readonly mode: PermissionMode;
   /** Null: the model's default effort. */
   readonly effort: Effort | null;
   readonly webSearch: boolean;
@@ -118,7 +107,6 @@ export const ALWAYS_ASKED: ReadonlyArray<string> = [...ALWAYS_ASKED_LABELS.keys(
 export type BuiltinTool = keyof typeof TOOL_KEYS;
 
 export const DEFAULT_CONTROLS: EffectiveControls = {
-  mode: "auto",
   effort: null,
   webSearch: true,
   skills: true,
@@ -136,7 +124,6 @@ export const resolveControls = (
       layer === null || layer === undefined
         ? acc
         : {
-            mode: layer.mode ?? acc.mode,
             effort: layer.effort ?? acc.effort,
             webSearch: layer.webSearch ?? acc.webSearch,
             skills: layer.skills ?? acc.skills,
@@ -171,7 +158,6 @@ const patchValue = <V>(base: V | undefined, change: V | null | undefined) => {
 
 /** Merge a patch into a layer. A null value removes that key, so the layer below shows. */
 export const patchControls = (layer: Controls, patch: ControlsPatch): Controls => {
-  const mode = patchValue(layer.mode, patch.mode);
   const effort = patchValue(layer.effort, patch.effort);
   const webSearch = patchValue(layer.webSearch, patch.webSearch);
   const skills = patchValue(layer.skills, patch.skills);
@@ -180,8 +166,6 @@ export const patchControls = (layer: Controls, patch: ControlsPatch): Controls =
   const rules = patchRecord(layer.rules, patch.rules);
 
   const out: { -readonly [K in keyof Controls]: Controls[K] } = {};
-
-  if (mode !== undefined) out.mode = mode;
 
   if (effort !== undefined) out.effort = effort;
 
@@ -200,7 +184,6 @@ export const patchControls = (layer: Controls, patch: ControlsPatch): Controls =
 
 /** The schema of a patch, for the RPC. */
 export const ControlsPatch = Schema.Struct({
-  mode: Schema.optionalKey(Schema.NullOr(PermissionMode)),
   effort: Schema.optionalKey(Schema.NullOr(Effort)),
   webSearch: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   skills: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
@@ -232,36 +215,14 @@ export const ruleFor = (controls: EffectiveControls, key: string): ToolRule | nu
   return server === undefined ? null : (controls.rules[server] ?? null);
 };
 
-/** The controls key of a finished plan, which the owner approves before work starts. */
+/** The tool name of a plan in chats from before plan mode was removed. */
 export const PLAN_KEY = "plan";
 
-/**
- * Whether one call may run. `readOnly` is true for tools that change nothing
- * (file reads, MCP tools marked readOnlyHint). A rule wins over the mode;
- * deny always wins.
- */
-export const decide = (controls: EffectiveControls, key: string, readOnly: boolean): ToolRule => {
+/** Whether one call may run: as its rule says, and without a rule it runs. */
+export const decide = (controls: EffectiveControls, key: string): ToolRule => {
   if ((key === "web_search" || key === "web_fetch") && !controls.webSearch) return "deny";
 
-  const rule = ruleFor(controls, key);
-
-  if (rule === "deny") return "deny";
-
-  if (controls.mode === "plan" && !readOnly) return "deny";
-
-  if (rule !== null) return rule;
-
-  if (readOnly) return "allow";
-
-  switch (controls.mode) {
-    case "auto":
-    case "plan":
-      return "allow";
-    case "acceptEdits":
-      return key === "edit" ? "allow" : "ask";
-    case "ask":
-      return "ask";
-  }
+  return ruleFor(controls, key) ?? "allow";
 };
 
 /** What an agent may do on GitHub. The egress proxy enforces it. */
@@ -272,33 +233,22 @@ export interface GitHubAccess {
   readonly write: ToolRule;
 }
 
-const GITHUB_WRITE_BY_MODE = {
-  auto: "allow",
-  acceptEdits: "ask",
-  ask: "ask",
-  plan: "deny",
-} as const satisfies Record<PermissionMode, ToolRule>;
+/** Access by a read key and a write key. Without a rule, both are allowed. */
+const accessOf = (
+  controls: EffectiveControls,
+  readKey: BuiltinTool,
+  writeKey: BuiltinTool,
+): GitHubAccess => {
+  const read = ruleFor(controls, readKey) !== "deny";
 
-export const githubAccess = (controls: EffectiveControls): GitHubAccess => {
-  const read = ruleFor(controls, "github") !== "deny";
-
-  /** Without a rule, the mode decides: plan reads only, auto writes, the rest would ask. */
-  const fromMode = GITHUB_WRITE_BY_MODE[controls.mode];
-
-  return { read, write: read ? (ruleFor(controls, "github_write") ?? fromMode) : "deny" };
+  return { read, write: read ? (ruleFor(controls, writeKey) ?? "allow") : "deny" };
 };
+
+export const githubAccess = (controls: EffectiveControls): GitHubAccess =>
+  accessOf(controls, "github", "github_write");
 
 /** What an agent may do in Linear. The MCP gateway and egress proxy enforce it. */
 export type LinearAccess = GitHubAccess;
 
-/** Same rules as GitHub: without a rule, plan reads only, auto writes, the rest would ask. */
-export const linearAccess = (controls: EffectiveControls): LinearAccess => {
-  const read = ruleFor(controls, "linear") !== "deny";
-
-  return {
-    read,
-    write: read
-      ? (ruleFor(controls, "linear_write") ?? GITHUB_WRITE_BY_MODE[controls.mode])
-      : "deny",
-  };
-};
+export const linearAccess = (controls: EffectiveControls): LinearAccess =>
+  accessOf(controls, "linear", "linear_write");

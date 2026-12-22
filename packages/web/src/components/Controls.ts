@@ -8,7 +8,6 @@ import {
   Effort,
   EFFORT_LABELS,
   mcpToolKey,
-  PermissionMode,
   resolveControls,
   PLAN_KEY,
   TOOL_KEYS,
@@ -34,20 +33,6 @@ import { icon } from "../ui/Icons.ts";
 import { FocusField } from "./Focus.ts";
 
 /* ---------- Words ---------- */
-
-export const modeLabel: Record<PermissionMode, string> = {
-  auto: "Auto",
-  acceptEdits: "Accept edits",
-  ask: "Ask",
-  plan: "Plan",
-};
-
-export const modeHint: Record<PermissionMode, string> = {
-  auto: "Agents use every tool that is on, without asking.",
-  acceptEdits: "File edits run at once. Commands and other tools ask you first.",
-  ask: "Agents ask you before any tool that changes something.",
-  plan: "Read-only. Agents read and plan, and change nothing.",
-};
 
 const effortHint =
   "How long the model thinks before it answers. More effort is slower and uses more tokens.";
@@ -84,7 +69,6 @@ const scopeHint: Record<ControlsScope, string> = {
 /* ---------- Editor ---------- */
 
 const EditorMessage = UiSchema.TaggedEnum({
-  PickedMode: { mode: Schema.NullOr(PermissionMode) },
   PickedEffort: { effort: Schema.String },
   ToggledWebSearch: { on: Schema.Boolean },
   ToggledSkills: { on: Schema.Boolean },
@@ -212,7 +196,6 @@ export const ControlsEditor = Html.component({
   .make({
     init: () => ({ open: null, error: null }),
     update: {
-      PickedMode: ($, { mode }) => $.run(save($.props, { mode })),
       PickedEffort: ($, { effort }) =>
         $.run(
           save($.props, { effort: Option.getOrNull(Schema.decodeUnknownOption(Effort)(effort)) }),
@@ -229,7 +212,6 @@ export const ControlsEditor = Html.component({
       ExpandedServer: ($, { name }) => $.evolve({ open: (open) => (open === name ? null : name) }),
       ClearedLayer: ($, { servers, rules, skill }) => {
         const patch: ControlsPatch = {
-          mode: null,
           webSearch: null,
           skills: null,
           skill: Object.fromEntries(skill.map((name) => [name, null])),
@@ -253,53 +235,13 @@ export const ControlsEditor = Html.component({
           const scope = props.scope;
           const own = layerOf(view, scope) ?? {};
           const effective = resolveControls(view.general, view.project, view.chat);
-          const modeSource = sourceOf(view, (layer) => layer.mode !== undefined);
           const effortSource = sourceOf(view, (layer) => layer.effort !== undefined);
           const searchSource = sourceOf(view, (layer) => layer.webSearch !== undefined);
           const skillsSource = sourceOf(view, (layer) => layer.skills !== undefined);
           const active = props.servers.filter((server) => server.status !== "pending");
 
           return h.div.class("controls", props.compact && "compact").children(
-            // A chat has these two below its message box.
-            props.compact
-              ? null
-              : h.div.class("controls-section").children(
-                  h.div
-                    .class("controls-section-head")
-                    .children(
-                      h.span.class("controls-section-title").children("Permissions"),
-                      fromNote(h, scope, modeSource),
-                    ),
-                  h.div
-                    .class("segmented")
-                    .attr("role", "radiogroup")
-                    .attr("aria-label", "Permission mode")
-                    .children(
-                      PermissionMode.literals.map((mode) =>
-                        h.button
-                          .key(mode)
-                          .attr("type", "button")
-                          .class("segment", effective.mode === mode && "selected")
-                          .attr("role", "radio")
-                          .attr("aria-checked", effective.mode === mode ? "true" : "false")
-                          .attr("title", modeHint[mode])
-                          .on("click", EditorMessage.PickedMode({ mode }))
-                          .children(modeLabel[mode]),
-                      ),
-                    ),
-                  h.p.class("controls-row-hint").children(
-                    modeHint[effective.mode],
-                    own.mode === undefined || scope === "general"
-                      ? null
-                      : h.button
-                          .class("link-button")
-                          .attr("type", "button")
-                          .on("click", EditorMessage.PickedMode({ mode: null }))
-                          .children(" Use the default"),
-                  ),
-                ),
-
-            // A project sets effort beside each model, in General.
+            // A chat has effort below its message box; a project sets it beside each model, in General.
             props.compact || scope === "project"
               ? null
               : h.div.class("controls-section").children(
@@ -623,7 +565,7 @@ const ApprovalMessage = UiSchema.TaggedEnum({
   Sent: { ok: Schema.Boolean },
 });
 
-/** The plan in the call that ends plan mode. The agent may have kept it in a file. */
+/** The plan in a question from before plan mode was removed. It may be in a file instead. */
 const PlanInput = Schema.fromJsonString(Schema.Struct({ plan: Schema.String }));
 
 const planOf = (input: string) =>
@@ -664,7 +606,7 @@ const CALL_WORDS = {
 
 const PLAN_WORDS = {
   once: "Approve",
-  always: "Approve and accept edits",
+  always: null,
   deny: "Change the plan",
   reason: "What to change",
 };
@@ -763,6 +705,7 @@ export const ApprovalCard = Html.component({
       const done = props.done ?? model.sent;
       const plan = props.tool === PLAN_KEY;
       const words = plan ? PLAN_WORDS : CALL_WORDS;
+      const always = ALWAYS_ASKED.includes(props.tool) ? null : words.always;
 
       const label =
         ALWAYS_ASKED_LABELS.get(props.tool) ??
@@ -780,9 +723,8 @@ export const ApprovalCard = Html.component({
               .on(
                 "keydown",
                 ({ key }) => {
-                  // A tool that is always asked about has no "allow in this chat" for 2 to press.
-                  if (model.reason !== null || (key === "2" && ALWAYS_ASKED.includes(props.tool)))
-                    return undefined;
+                  // Without an "allow in this chat", 2 has nothing to press.
+                  if (model.reason !== null || (key === "2" && always === null)) return undefined;
 
                   return answerOf(key);
                 },
@@ -813,11 +755,11 @@ export const ApprovalCard = Html.component({
               ...(model.reason === null
                 ? [
                     choice(h, words.deny, 3, "button-quiet", ApprovalMessage.ClickedDeny()),
-                    ALWAYS_ASKED.includes(props.tool)
+                    always === null
                       ? null
                       : choice(
                           h,
-                          words.always,
+                          always,
                           2,
                           null,
                           ApprovalMessage.Answered({ decision: "always" }),

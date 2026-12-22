@@ -6,7 +6,6 @@ import {
   mcpToolKey,
   ruleFor,
   type EffectiveControls,
-  type PermissionMode,
 } from "@farstep/contract/Controls";
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
@@ -72,37 +71,22 @@ const READ_TOOLS: ReadonlyArray<string> = [
 /** Claude Code's name of the tool that runs a program (code mode). */
 const RUN_PROGRAM = "mcp__farstep__run_program";
 
-/** A controls key, and whether the tool changes nothing. */
-export interface ToolKey {
-  readonly key: string;
-  readonly readOnly: boolean;
-}
-
 /** Claude Code's tool name as a controls key. */
-export const claudeKey = (name: string): ToolKey => {
-  if (name === "Bash" || name === "BashOutput" || name === "KillShell")
-    return { key: "bash", readOnly: false };
+export const claudeKey = (name: string): string => {
+  if (name === "Bash" || name === "BashOutput" || name === "KillShell") return "bash";
 
   if (name === "Edit" || name === "Write" || name === "MultiEdit" || name === "NotebookEdit")
-    return { key: "edit", readOnly: false };
+    return "edit";
 
-  if (name === "Read" || name === "Grep" || name === "Glob" || name === "LS")
-    return { key: "read", readOnly: true };
+  if (name === "Read" || name === "Grep" || name === "Glob" || name === "LS") return "read";
 
-  // Leaving plan mode means starting to change things: in plan mode the owner decides that.
-  if (name === "ExitPlanMode") return { key: PLAN_KEY, readOnly: false };
+  if (name === "WebSearch") return "web_search";
 
-  if (name === "WebSearch") return { key: "web_search", readOnly: false };
+  if (name === "WebFetch") return "web_fetch";
 
-  if (name === "WebFetch") return { key: "web_fetch", readOnly: false };
+  if (name === RUN_PROGRAM) return CODE_KEY;
 
-  // A program changes nothing itself; each call that it makes comes through the gate.
-  if (name === RUN_PROGRAM) return { key: CODE_KEY, readOnly: true };
-
-  if (name.startsWith("mcp__")) return { key: name, readOnly: false };
-
-  // Planning and bookkeeping tools (TodoWrite, Task, Skill, ExitPlanMode, …) change no files.
-  return { key: name, readOnly: true };
+  return name;
 };
 
 /** Claude Code's tools for each built-in controls key. */
@@ -150,28 +134,19 @@ export const claudeArgs = (
 
   const anyAsk = rules.some(([, rule]) => rule === "ask");
 
-  // Unattended and nothing to ask about: the CLI runs as before, minus the denied tools.
-  const mode =
-    controls.mode === "plan"
-      ? "plan"
-      : controls.mode === "auto" && !anyAsk
-        ? "bypassPermissions"
-        : controls.mode === "acceptEdits"
-          ? "acceptEdits"
-          : "default";
-
+  // With nothing to ask about, the CLI asks no one and runs every tool that is not denied.
   return [
     "--permission-mode",
-    mode,
-    ...(mode === "bypassPermissions"
-      ? []
-      : [
+    anyAsk ? "default" : "bypassPermissions",
+    ...(anyAsk
+      ? [
           "--permission-prompt-tool",
           "mcp__farstep__permit",
           "--allowedTools",
           "mcp__memory__*",
           ...READ_TOOLS,
-        ]),
+        ]
+      : []),
     ...(denied.size === 0 ? [] : ["--disallowedTools", ...denied]),
   ];
 };
@@ -181,8 +156,6 @@ export interface Deps {
   readonly controls: Effect.Effect<EffectiveControls, never, RuntimeContext>;
   readonly grants: Effect.Effect<Grants, never, RuntimeContext>;
   readonly saveGrants: (grants: Grants) => Effect.Effect<void, never, RuntimeContext>;
-  /** Set the chat's permission mode: an approved plan leaves plan mode. */
-  readonly setMode: (mode: PermissionMode) => Effect.Effect<unknown, never, RuntimeContext>;
   readonly append: (entry: Entry) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Queue a message for the agent, shown as `shown`. */
   readonly enqueue: (
@@ -221,7 +194,7 @@ export const make = (deps: Deps) => {
    * Whether one call may run now. An "ask" files an Approval and refuses this call. `program`
    * names the program that makes the call, if one does: each asks the owner once.
    */
-  const gate = (tool: string, input: string, readOnly: boolean, program?: string) =>
+  const gate = (tool: string, input: string, program?: string) =>
     Effect.gen(function* () {
       const server = /^mcp__(.+?)__/.exec(tool)?.[1];
 
@@ -234,25 +207,16 @@ export const make = (deps: Deps) => {
 
       // The tool itself asks the owner (`approve`), with what it found out about the call.
       if (ALWAYS_ASKED.includes(tool)) {
-        const off = refusal(controls, tool, readOnly);
+        const off = refusal(controls, tool);
 
         return off === null ? ALLOW : refuse(off);
       }
 
-      // Outside plan mode there is nothing to approve: the agent goes on.
-      if (tool === PLAN_KEY)
-        return controls.mode === "plan" ? yield* ask(tool, input, PLAN_LIMIT) : ALLOW;
+      const verdict = decide(controls, tool);
 
-      if (grants.always.includes(tool) && ruleFor(controls, tool) !== "deny") {
-        return controls.mode === "plan" && !readOnly ? refuse(denyText(tool, "plan")) : ALLOW;
-      }
+      if (verdict === "deny") return refuse(denyText(tool));
 
-      const verdict = decide(controls, tool, readOnly);
-
-      if (verdict === "allow") return ALLOW;
-
-      if (verdict === "deny")
-        return refuse(denyText(tool, controls.mode === "plan" ? "plan" : "off"));
+      if (verdict === "allow" || grants.always.includes(tool)) return ALLOW;
 
       const single = `${tool}|${input}`;
 
@@ -275,12 +239,12 @@ export const make = (deps: Deps) => {
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /**
-   * Ask the owner about a tool in ALWAYS_ASKED, in every mode and for every provider. One
+   * Ask the owner about a tool in ALWAYS_ASKED, for every provider. One
    * yes is good for one call with exactly this input.
    */
   const approve = (tool: string, input: string) =>
     Effect.gen(function* () {
-      const off = refusal(yield* deps.controls, tool, false);
+      const off = refusal(yield* deps.controls, tool);
 
       if (off !== null) return refuse(off);
 
@@ -323,15 +287,13 @@ export const make = (deps: Deps) => {
 
       yield* deps.kv.remove(key(approvalId));
 
-      if (pending.tool === PLAN_KEY) {
-        if (decision !== "deny") yield* deps.setMode(decision === "always" ? "acceptEdits" : "ask");
-
+      // A plan that already waited when plan mode was removed.
+      if (pending.tool === PLAN_KEY)
         return yield* deps.enqueue(
           `appr-${approvalId}`,
           planAnswer(decision, reason),
           Entry.cases.ApprovalDone.make({ id: "", at: 0, approvalId, decision }),
         );
-      }
 
       const grants = yield* deps.grants;
 
@@ -370,7 +332,7 @@ const ONE_QUESTION =
 /** What the agent hears about its plan. */
 const planAnswer = (decision: Decision, reason: string) => {
   if (decision !== "deny")
-    return "The owner approved your plan, and plan mode is off. Start the work now and follow the plan.";
+    return "The owner approved your plan. Start the work now and follow the plan.";
 
   return reason.trim() === ""
     ? "The owner wants a different plan. Ask what to change, or read more and present a new plan."
@@ -378,12 +340,8 @@ const planAnswer = (decision: Decision, reason: string) => {
 };
 
 /** Why the controls turn a tool off, or null. Asking is not turning off. */
-export const refusal = (controls: EffectiveControls, tool: string, readOnly: boolean) =>
-  decide(controls, tool, readOnly) === "deny"
-    ? denyText(tool, controls.mode === "plan" ? "plan" : "off")
-    : null;
+export const refusal = (controls: EffectiveControls, tool: string) =>
+  decide(controls, tool) === "deny" ? denyText(tool) : null;
 
-const denyText = (tool: string, why: "plan" | "off") =>
-  why === "plan"
-    ? `${tool} is not available: this chat is in plan mode (read-only). Read and plan, then end your turn with the plan for the owner.`
-    : `${tool} is turned off for this chat by the owner's controls. Do not try to get around it; go on without it, or ask the owner.`;
+const denyText = (tool: string) =>
+  `${tool} is turned off for this chat by the owner's controls. Do not try to get around it; go on without it, or ask the owner.`;

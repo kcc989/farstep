@@ -33,7 +33,6 @@ const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
             ("/", "Skills and commands"),
             ("@", "Files, threads and connections"),
             ("⌘.", "Model"),
-            ("⇧⌘.", "Permission mode"),
             ("⌘;", "Side question, which adds nothing to the chat"),
             ("⌘'", "More or less detail of the agent's work"),
             ("Tab", "Use the suggested message, in an empty box"),
