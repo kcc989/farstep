@@ -51,6 +51,10 @@ const WATCH_MS = 2 * 60 * 1000;
 
 const live = (state: PipelineState) => state === "queued" || state === "running";
 
+/** Two threads can have a branch of the same name, each in its own copy. */
+const sameLine = (item: Stored, input: StartInput) =>
+  item.pipeline.branch === input.branch && (item.fork ?? null) === (input.fork ?? null);
+
 const randomKey = () =>
   [...crypto.getRandomValues(new Uint8Array(32))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
@@ -248,7 +252,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                 live(item.pipeline.state) &&
                 input.sha !== "" &&
                 item.pipeline.sha === input.sha &&
-                item.pipeline.branch === input.branch,
+                sameLine(item, input),
             );
 
             if (same !== undefined) return same.pipeline;
@@ -271,7 +275,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
             const older = (yield* all).filter(
               (item) =>
-                item.pipeline.branch === input.branch &&
+                sameLine(item, input) &&
                 (item.pipeline.state === "queued" ||
                   (item.pipeline.state === "running" && input.branch !== input.defaultBranch)),
             );
@@ -370,6 +374,15 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             yield* state.storage.setAlarm(Date.now());
 
             return true;
+          }),
+
+        /** A thread's copy goes away: end its live pipelines, which could not read it any more. */
+        cancelFork: (fork: string) =>
+          Effect.gen(function* () {
+            for (const item of yield* all) {
+              if (item.fork === fork && live(item.pipeline.state))
+                yield* stop(item, "cancelled", "The thread was merged or deleted.");
+            }
           }),
 
         /** Start what waits, and close a pipeline whose Workflow is gone or takes too long. */

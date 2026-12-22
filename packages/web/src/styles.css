@@ -1920,6 +1920,15 @@ button.model-picker {
   white-space: nowrap;
 }
 
+.change-base {
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.change-base-conflict {
+  color: var(--ink);
+}
+
 .change-stats {
   display: flex;
   flex-wrap: wrap;

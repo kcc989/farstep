@@ -562,7 +562,7 @@ const codePrompt = (repos: ReadonlyArray<Repository>) => {
   return [
     "# Repositories stored in Farstep",
     `These repositories are not on GitHub: ${stored.map((repo) => `${repo.slug} (default branch ${repo.defaultBranch})`).join(", ")}. Their git remote goes through the network proxy, which signs in for you. Never use \`gh\` for them: they have no pull requests, issues or CI.`,
-    "Your checkout of the repository you work in is your thread's own copy: the remote `origin` is that copy, and the remote `base` is the project's repository, which you can read but not change. Commit on your branch. Your work is pushed to your copy for you at the end of each turn, and the owner reads and merges the change in the app. To take in newer work, run `git fetch base` and merge or rebase on the default branch of `base`.",
+    "Your checkout of the repository you work in is your thread's own copy: the remote `origin` is that copy, and the remote `base` is the project's repository, which you can read but not change. Commit on your branch. Your work is pushed to your copy for you at the end of each turn, and the owner reads and merges the change in the app. When a turn starts and when it ends, newer work on the default branch of `base` is merged into your branch for you if it merges cleanly, so files can change between turns. When it does not merge cleanly, run `git fetch base`, merge the default branch of `base`, fix the conflicts and commit.",
   ].join("\n");
 };
 
@@ -658,6 +658,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * question to the container (is it running) in place of five commands.
        */
       let prepared: { readonly armed: string; readonly config: string } | null = null;
+
+      /** The turn whose branch already took in the newer work of its repository. */
+      let followed: string | null = null;
 
       /** The size the speed probe asked for; a thread's own workspace has the default size. */
       let probeSize: WorkspaceSize | undefined;
@@ -1065,6 +1068,65 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         );
       };
 
+      /**
+       * Take newer work of the project's repository into the thread's branch, when the
+       * branch is checked out, has nothing uncommitted and merges cleanly. All else stays
+       * as it is: the change then says that it is behind or has conflicts (readChange).
+       */
+      const followBase = (current: Meta) =>
+        Effect.gen(function* () {
+          const primary = storedPrimary(current);
+          const { branch, kind } = current.summary;
+
+          if (primary === null || branch === null || kind !== "worker") return;
+
+          const base = `base/${quote(primary.defaultBranch)}`;
+
+          const out = yield* shIn(
+            [
+              "git remote get-url base >/dev/null 2>&1 || exit 0",
+              `git fetch -q base ${quote(primary.defaultBranch)} || exit 0`,
+              `N=$(git rev-list --count HEAD..${base})`,
+              '[ "$N" -gt 0 ] || exit 0',
+              `[ "$(git branch --show-current)" = ${quote(branch)} ] || exit 0`,
+              '[ -z "$(git status --porcelain)" ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0',
+              `if git merge -q --no-edit --no-verify ${base} >/dev/null 2>&1; then echo "followed:$N"; else git merge --abort; fi`,
+            ].join("\n"),
+            yield* systemEnv,
+          );
+
+          const taken = Number(/followed:(\d+)/.exec(out.output)?.[1] ?? "0");
+
+          if (taken > 0)
+            yield* append(
+              Entry.cases.Notice.make({
+                id: "",
+                at: 0,
+                text: `Took in ${taken} new ${taken === 1 ? "commit" : "commits"} from ${primary.defaultBranch}.`,
+              }),
+            );
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("thread: base not taken in", cause)),
+        );
+
+      /** Once for each turn, before the agent's first look at the files. */
+      const followForTurn = Effect.gen(function* () {
+        const current = yield* meta;
+        const turn = current.turn?.requestId ?? null;
+
+        if (turn === null || turn === followed || storedPrimary(current) === null) return;
+
+        // Kept in storage too: a turn that resumes must not find its files moved.
+        const saved = yield* state.storage.get<string>("followed").pipe(Effect.orDie);
+
+        if (saved !== turn) {
+          yield* state.storage.put("followed", turn).pipe(Effect.orDie);
+          yield* followBase(current);
+        }
+
+        followed = turn;
+      });
+
       const ensureContainer = (provider: Provider) =>
         Effect.gen(function* () {
           const current = yield* meta;
@@ -1130,6 +1192,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* writeConfig;
               prepared = { armed, config };
             }
+
+            yield* followForTurn;
 
             return false;
           }
@@ -1204,6 +1268,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           lastStart = { ...times, prepareMs: Date.now() - preparing };
           prepared = { armed, config };
+          yield* followForTurn;
 
           yield* Effect.logInfo(
             `thread ${current.summary.id}: workspace ${kept ? "restored" : started ? "started" : "joined"} ${JSON.stringify(lastStart)}`,
@@ -1683,10 +1748,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const stored = storedPrimary(current) !== null;
 
+          const commit = [
+            "git add -A",
+            `git diff --cached --quiet && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || git commit -q -m ${quote(`WIP: ${current.summary.title}`)}`,
+          ].join("\n");
+
+          // The owner reads, and the checks test, the work on top of the newest base.
+          if (stored) {
+            yield* shIn(commit, yield* systemEnv);
+            yield* followBase(current);
+          }
+
           const out = yield* shIn(
             [
-              "git add -A",
-              `git diff --cached --quiet || git commit -q -m ${quote(`WIP: ${current.summary.title}`)}`,
+              commit,
               `git push -q origin HEAD:refs/heads/${quote(branch)} 2>&1 || echo "push failed"`,
               stored
                 ? "true"
@@ -1722,6 +1797,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `git fetch -q "$B" ${quote(primary.defaultBranch)}`,
               `git rev-list --count ${base}..HEAD`,
               `git rev-parse HEAD`,
+              `if git merge-base --is-ancestor ${base} HEAD; then echo base:current; elif git merge-tree --write-tree HEAD ${base} >/dev/null 2>&1; then echo base:behind; else echo base:conflict; fi`,
               `git diff --shortstat ${base}...HEAD`,
               `echo ${DIFF_MARK}`,
               `git diff ${base}...HEAD | head -c ${CHANGE_DIFF_LIMIT + 1}`,
@@ -1740,6 +1816,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             truncated: patch.length > CHANGE_DIFF_LIMIT,
           });
 
+          const against = /^base:(current|behind|conflict)$/m.exec(head)?.[1];
+
           const change: ChangeRequest = {
             repository: primary.slug,
             branch,
@@ -1747,6 +1825,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             commits,
             ...CodeRepo.shortStat(head),
             state: "open",
+            baseState:
+              against === "conflict" || against === "behind" ? against : ("current" as const),
           };
 
           return /^[0-9a-f]{40,64}$/.test(sha) ? { ...change, head: sha } : change;
@@ -2425,6 +2505,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }, Effect.ignore),
       );
 
+      /**
+       * Make the thread's copy of its stored repository as soon as the thread has its first
+       * message, while the workspace still boots. A request for the copy makes it (codeHost).
+       */
+      const copying = yield* Alchemy.makeCallback(
+        "copy",
+        Effect.fn(function* () {
+          const current = yield* meta;
+          const primary = storedPrimary(current);
+
+          if (primary === null) return;
+
+          const from = Date.now();
+
+          const proxy = yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            }),
+          );
+
+          const answer = yield* proxy.fetch(
+            HttpClientRequest.get(
+              `${codeForkRemote(primary.slug, current.summary.id)}/info/refs?service=git-upload-pack`,
+            ),
+          );
+
+          yield* Effect.logInfo(
+            `thread ${current.summary.id}: copy of ${primary.slug} ${answer.status} in ${Date.now() - from} ms`,
+          );
+        }, Effect.ignore),
+      );
+
+      const kickCopy = copying.schedule("make", { after: 0, payload: null }).pipe(Effect.ignore);
+
       const kickWarm = warm.schedule("open", { after: 0, payload: null }).pipe(Effect.ignore);
 
       /** Queue a turn from inside the thread (an MCP result that arrived later). */
@@ -2579,10 +2695,33 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const detail = `${out.stdout}${out.stderr}`.trim().slice(0, 400);
 
+          if (out.exitCode === 4) {
+            yield* setSummary({ change: { ...change, baseState: "conflict" } });
+
+            // Once for each state of the branch: a second try with the same commits is the owner's.
+            const requestId = `conflict:${change.head ?? change.branch}`;
+            const asked = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
+
+            if (asked !== true) {
+              yield* setState("Idle");
+              yield* enqueue(
+                requestId,
+                `The owner tried to merge your change, but it conflicts with newer work on ${change.base}. Run \`git fetch base\`, merge \`base/${change.base}\` into your branch (in a checkout with no remote \`base\`, use \`origin\`), fix the conflicts so that both changes keep their purpose, run the checks and commit. The owner then looks at the result and merges again.`,
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: `The change conflicts with newer work on ${change.base}. The agent fixes the conflicts now. Look at the result, then merge again.`,
+                }),
+              );
+
+              return;
+            }
+          }
+
           yield* setState(
             "WaitingOnYou",
             out.exitCode === 4
-              ? `The change does not merge cleanly into ${change.base}. Ask the thread to bring its branch up to date with ${change.base}, then merge again.`
+              ? `The change still does not merge cleanly into ${change.base}. Tell the thread how to fix the conflicts, then merge again.`
               : `The merge did not finish: ${detail || `exit ${out.exitCode}`}`,
           );
         });
@@ -2975,6 +3114,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ],
             });
             yield* setSummary({ model });
+
+            if (before.context === null && current.summary.kind === "worker") yield* kickCopy;
+
             yield* kick;
             yield* Effect.logInfo(`thread ${current.summary.id}: turn scheduled for ${requestId}`);
           }),
@@ -3375,6 +3517,67 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               baseBranch,
               baseThread,
             });
+          }),
+
+        /** Another change went into the repository: this one is behind until its next turn or its merge. */
+        baseMoved: (repository: string) =>
+          Effect.gen(function* () {
+            const change = (yield* meta).summary.change;
+
+            if (change?.repository !== repository || change.state !== "open") return;
+
+            if (change.baseState === "behind" || change.baseState === "conflict") return;
+
+            yield* setSummary({ change: { ...change, baseState: "behind" } });
+          }),
+
+        /**
+         * See ProbeWork in the contract: one worker turn with the agent left out. The copy,
+         * the workspace, the push and the change are the real ones.
+         */
+        probeWork: (context: TurnContext, files: Readonly<Record<string, string>>) =>
+          Effect.gen(function* () {
+            const before = yield* meta;
+            const startedAt = Date.now();
+
+            yield* saveMeta({ ...before, context });
+
+            if (before.context === null) yield* kickCopy;
+
+            yield* ensureContainer("openrouter-key");
+
+            const readyMs = Date.now() - startedAt;
+            const current = yield* meta;
+
+            const followMs = yield* timed(followBase(current));
+            const seen = yield* shIn("git ls-files");
+
+            for (const [path, content] of Object.entries(files))
+              yield* shIn(
+                `mkdir -p "$(dirname ${quote(path)})" && printf %s ${quote(content)} > ${quote(path)}`,
+              );
+
+            // As an agent would try it, without the thread's key: must be refused.
+            const direct = yield* shIn(
+              `git push -q base HEAD:${quote(storedPrimary(current)?.defaultBranch ?? "main")} 2>&1 && echo pushed-default || true`,
+            );
+
+            yield* pushWork(current);
+
+            const change = yield* readChange(current);
+
+            if (change !== null) yield* setSummary({ change });
+
+            yield* setState("ReadyForReview");
+
+            return {
+              threadId: current.summary.id,
+              change,
+              files: seen.output.split("\n").filter((line) => line !== ""),
+              defaultBranchOpen: direct.output.includes("pushed-default"),
+              readyMs,
+              followMs,
+            };
           }),
 
         /** Merge the thread's pull request (the owner's Land action). */

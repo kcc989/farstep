@@ -866,6 +866,33 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             yield* saveIssue({ ...issue, state: "closed", updatedAt: Date.now() });
         });
 
+      /** A merged change moves its repository on: the other open changes are now behind. */
+      const tellBehind = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          const repository = next.change?.repository;
+
+          if (repository === undefined || next.change?.state !== "merged") return;
+
+          if (previous?.change?.state === "merged") return;
+
+          const open = (yield* summaries).filter(
+            (item) =>
+              item.id !== next.id &&
+              item.change?.state === "open" &&
+              item.change.repository === repository,
+          );
+
+          yield* Effect.forEach(
+            open,
+            (item) =>
+              threads
+                .getByName(item.id)
+                .baseMoved(repository)
+                .pipe(Effect.catchCause((cause) => Effect.logWarning("thread not told", cause))),
+            { concurrency: 4, discard: true },
+          );
+        });
+
       /**
        * Agent Memory learns from a finished turn here, off the thread's turn: an ingest can take
        * a minute, and the thread must not show Working for that time.
@@ -1073,6 +1100,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             yield* kv.put(ThreadSummary, `thread:${next.id}`, next);
             yield* closeIssueOf(previous, next);
+            yield* tellBehind(previous, next);
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
@@ -1337,6 +1365,31 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             yield* kv.put(ThreadSummary, `thread:${id}`, summary);
 
             return summary;
+          }),
+
+        /** See ProbeWork in the contract. Null when the thread is not a worker of this project. */
+        probeWork: (
+          threadId: ThreadId | null,
+          title: string,
+          written: Readonly<Record<string, string>>,
+        ) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const id = threadId ?? ThreadId.make(newId("thr"));
+            const thread = threads.getByName(id);
+
+            if (threadId === null) {
+              const summary = yield* thread.init({
+                id,
+                projectId: project.id,
+                kind: "worker",
+                title,
+              });
+
+              yield* kv.put(ThreadSummary, `thread:${id}`, summary);
+            } else if (Option.isNone(yield* kv.get(ThreadSummary, `thread:${id}`))) return null;
+
+            return yield* thread.probeWork(yield* contextFor("worker"), written);
           }),
 
         /** A probe thread for the container fault test. It ends Resolved. */

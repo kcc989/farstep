@@ -1625,6 +1625,7 @@ addThread(
       insertions: 12,
       deletions: 2,
       state: "open",
+      baseState: "conflict",
     },
   }),
   [
@@ -2415,6 +2416,15 @@ const handlers = Api.toLayer({
       unlistedStatus: 403,
       unlistedDeniedByProxy: true,
       streamLagMs: [0, 1000, 2000, 3000, 4000],
+    }),
+  ProbeWork: () =>
+    Effect.succeed({
+      threadId: ThreadId.make("thr_probe"),
+      change: null,
+      files: [],
+      defaultBranchOpen: false,
+      readyMs: 0,
+      followMs: 0,
     }),
   ListPullRequestChecks: ({ threadId }) =>
     Effect.map(threadOf(threadId), (thread) =>

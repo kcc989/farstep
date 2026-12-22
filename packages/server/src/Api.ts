@@ -38,6 +38,7 @@ import {
 import {
   CODE_HOST,
   codeForkStore,
+  type Repository,
   fallbackChatTitle,
   isCodeRepoName,
   PINNED_TEXT_LIMIT,
@@ -513,6 +514,30 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /* ---------- repositories stored in Farstep ---------- */
 
+    /** Remove a thread's copy of a repository. Its live pipelines end first: they read the copy. */
+    const dropCopy = (source: string, threadId: string) =>
+      Effect.gen(function* () {
+        const copy = codeForkStore(source, threadId);
+
+        yield* pipelines
+          .getByName(source)
+          .cancelFork(threadId)
+          .pipe(
+            Effect.catchCause((cause) => Effect.logWarning("code: pipelines not ended", cause)),
+          );
+
+        codeAccess.forget(copy);
+        yield* CodeRepo.dropFork(codeRepos, copy);
+      });
+
+    /** Remove a thread's copies of all stored repositories that its project lists. */
+    const dropCopies = (space: string, repos: ReadonlyArray<Repository>, threadId: string) =>
+      Effect.forEach(
+        repos.filter((repo) => repositoryHost(repo) === "farstep"),
+        (repo) => dropCopy(codeName(space, repo.slug), threadId),
+        { discard: true },
+      );
+
     /**
      * git for a workspace at CODE_HOST: clone, fetch and push of the project's own
      * Farstep-stored repositories. The token is put on here.
@@ -557,10 +582,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // The thread's own step removes its copy once the change is merged.
         if (target.path === "") {
-          if (request.method !== "DELETE" || !system) return denied("not a git request");
+          if (request.method !== "DELETE" || !system || !own || props.threadId === null)
+            return denied("not a git request");
 
-          codeAccess.forget(stored);
-          yield* CodeRepo.dropFork(codeRepos, stored);
+          yield* dropCopy(source, props.threadId);
 
           return HttpServerResponse.empty({ status: 204 });
         }
@@ -2482,12 +2507,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // Off the list first: a failure later leaves nothing the owner can open half-deleted.
               yield* owner().removeProject(payload.projectId);
 
+              const space = yield* Spaces.space;
+              const { repositories } = yield* stub.get();
+
               yield* Effect.forEach(
                 yield* stub.threads(),
                 (thread) =>
                   Effect.gen(function* () {
                     yield* threads.getByName(thread.id).erase();
                     yield* owner().removeShare(thread.id);
+                    yield* dropCopies(space, repositories, thread.id);
                   }).pipe(
                     Effect.catchCause((cause) => Effect.logWarning("thread not erased", cause)),
                   ),
@@ -2669,14 +2698,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const space = yield* Spaces.space;
               const project = yield* (yield* projectOf(summary.projectId)).get();
 
-              for (const repo of project.repositories) {
-                if (repositoryHost(repo) !== "farstep") continue;
-
-                const copy = codeForkStore(codeName(space, repo.slug), summary.id);
-
-                codeAccess.forget(copy);
-                yield* CodeRepo.dropFork(codeRepos, copy);
-              }
+              yield* dropCopies(space, project.repositories, summary.id);
 
               yield* owner().removeShare(summary.id);
               yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
@@ -2864,6 +2886,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
                 ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
               }),
+            ),
+
+          ProbeWork: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) =>
+                project.probeWork(payload.threadId, payload.title, payload.files),
+              ),
+              Effect.catchTag("AdapterError", (error) =>
+                Effect.fail(new Invalid({ message: error.message })),
+              ),
+              Effect.flatMap((result) =>
+                result === null
+                  ? notFound("thread", payload.threadId ?? "")
+                  : Effect.succeed(result),
+              ),
             ),
 
           GetBrowser: (payload) =>

@@ -21,8 +21,8 @@ fork. This is Cloudflare's practice for Artifacts (one repository for each unit
 of agent work, forked from a baseline; branches only for people who share one
 lifecycle). The project's repository changes only when you merge.
 
-- The copy is made on the thread's first git request and is stored as
-  `<name>--<thread id>`. It takes a few seconds.
+- The copy is stored as `<name>--<thread id>`. It takes a few seconds, so the
+  thread asks for it at its first message, while the workspace boots.
 - In the workspace, `origin` is the copy
   (`http://code.farstep.internal/fork/<thread>/<name>.git`) and `base` is the
   project's repository (`http://code.farstep.internal/<name>.git`). The egress
@@ -32,21 +32,32 @@ lifecycle). The project's repository changes only when you merge.
 - Only the thread itself can push to its copy. Other threads and pipelines of
   the project can read it. Nothing an agent does reaches the project's
   repository: only the thread's own merge step (with its system key) writes it.
-- A copy does not follow the repository. The workspace fetches `base` when it
-  starts, and the agent merges or rebases on it when it needs newer work.
+- Artifacts does not keep a copy up to date, so the thread does. When a turn
+  starts and when it ends, newer work on the default branch of `base` is merged
+  into the thread's branch, if nothing is uncommitted and it merges cleanly. The
+  thread shows "Took in 2 new commits from main."
+- The change says how it stands (`baseState`): `current`, `behind` (another
+  change was merged since; the merge puts the two together) or `conflict`. A
+  push from your machine is seen at the next turn or at the merge.
 - At the end of a worker turn the thread pushes its branch to its copy and
   records a **change request**: commits, files, lines and the diff against the
   default branch of the repository. It takes the place of a pull request.
 - The thread shows a change card. **View changes** opens the diff. **Merge**
   (or `/land`) makes a fresh clone of the repository, fetches the branch from
   the copy, squashes it into the default branch, pushes, removes the copy and
-  resolves the thread. A change that does not merge cleanly goes back to you
-  with the reason.
+  resolves the thread. A change that does not merge cleanly goes back to the
+  agent, once, to fix the conflicts; you look at the result and merge again.
+  Nothing reaches the repository before that.
 - A push to a copy starts a pipeline that reads the commit from the copy. It
-  never deploys; only the default branch of the repository deploys.
+  never deploys; only the default branch of the repository deploys. A merge or a
+  delete ends the live pipelines of the copy (Cancelled, not Failed) before the
+  copy goes.
 - A thread forked from another thread starts from that thread's branch, read
   from that thread's copy.
-- Deleting a thread removes its copies.
+- Deleting a thread or a project removes the copies.
+
+`bun scripts/acceptance.ts copies` tests all of this on a real deployment, with
+no model (the Diag workflow runs it).
 
 Threads made before the copies pushed branches to the repository itself. They
 keep working: a checkout that exists goes on as it was (an agent's push to the
