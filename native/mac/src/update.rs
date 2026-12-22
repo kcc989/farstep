@@ -3,7 +3,7 @@
 //! newer build, it downloads the zip, checks its SHA-256, unpacks it beside the running app, and
 //! checks that the same Apple team signed it. The build then goes in by itself: when the app
 //! quits, or when nobody has used the Mac for a while (the app opens again behind the other
-//! windows, on the same chat). Restart in the sidebar does it at once.
+//! windows, on the same chat). Update in the sidebar does it at once.
 //! The app downloads the zip itself, so macOS adds no quarantine flag and shows no prompt.
 
 use std::path::{Path, PathBuf};
@@ -78,8 +78,6 @@ pub struct Updates {
     pub ready: Option<Ready>,
     /// What the last look came to, or how far this one is.
     pub step: Step,
-    /// The build the person put off with Later: the prompt does not come back for it.
-    later: Option<u64>,
     /// Asks the check's thread to look now.
     ask: Option<Sender<()>>,
     /// When the Mac was last seen idle, with a build ready.
@@ -492,10 +490,9 @@ fn restart(s: &mut State, tx: &mut Tx, behind: bool) {
     }
 }
 
-/// The build to prompt for: one that is ready and that the person has not put off.
-pub fn prompt(s: &State) -> Option<u64> {
-    let updates = s.update.lock().ok()?;
-    updates.ready.as_ref().map(|ready| ready.build).filter(|build| updates.later != Some(*build))
+/// The build that is ready to install.
+pub fn ready(s: &State) -> Option<u64> {
+    s.update.lock().ok()?.ready.as_ref().map(|ready| ready.build)
 }
 
 /// A build that is ready, for the headless scene.
@@ -505,14 +502,7 @@ pub fn pretend(s: &mut State) {
     }
 }
 
-/// Later in the prompt: the sidebar keeps the offer.
-pub fn put_off(s: &mut State) {
-    if let Ok(mut updates) = s.update.lock() {
-        updates.later = updates.ready.as_ref().map(|ready| ready.build);
-    }
-}
-
-/// Restart in the prompt, the sidebar and This device.
+/// Update in the sidebar, and Restart to update on This device.
 pub fn restart_now(s: &mut State, tx: &mut Tx) {
     restart(s, tx, false);
 }

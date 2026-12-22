@@ -96,7 +96,7 @@ const SCENES: &[Scene] = &[
         let levels = (0..60).map(|bar| 0.12 + 0.5 * ((bar as f32 * 0.7).sin().abs() * (bar as f32 * 0.13).cos().abs()));
         s.voice = app::Voice::Recording(audio::Recording::silent(), levels.collect(), f64::MAX);
     }),
-    // The prompt that a new build is ready.
+    // The sidebar while a new build is ready.
     ("update", |s| {
         open(s, Route::Project("proj_farstep".into()));
         update::pretend(s);
