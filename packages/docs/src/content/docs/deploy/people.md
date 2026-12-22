@@ -1,0 +1,49 @@
+---
+title: People and sign-in
+description: Invite people to your deployment, choose how they sign in, and know what they share.
+---
+
+Several people can use one deployment. Each person has a private space with their own projects, chats, memory, model sign-ins and settings. Nobody can open another person's space, admins included.
+
+## Roles
+
+| Role       | Can do                                                                                       |
+| ---------- | -------------------------------------------------------------------------------------------- |
+| **Admin**  | Use their own space, invite and remove people, set up sign-in, and connect GitHub and Linear |
+| **Member** | Use their own space                                                                          |
+
+The person who claims the deployment is the first admin.
+
+## Invite someone
+
+1. Open **Settings > People** and press **Invite someone**.
+2. Enter their email address and choose a role.
+3. Send them the link. It works once, for 7 days.
+
+The link signs them in and asks them to add a passkey. If someone loses their devices, press **Sign-in link** beside their name to make a new link.
+
+If you use [Cloudflare Access](/deploy/access/), also add their email there.
+
+## Ways to sign in
+
+| Method               | To turn it on                                                                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Passkey**          | Always on. Each person adds one in **Settings > Profile and sign-in**.                                                                         |
+| **Email link**       | Set [`FARSTEP_EMAIL_FROM`](/reference/settings/) and deploy.                                                                                   |
+| **GitHub or Google** | Make an OAuth app with that provider. Paste its client ID and secret in **People > Sign-in methods**, which shows the callback address to use. |
+| **Device token**     | Make one in **Profile and sign-in > Devices**, for an app or the command line.                                                                 |
+
+Nobody can sign up by themselves. A person must have an invite, and GitHub and Google sign in only the people whose email address matches.
+
+A passkey belongs to one web address. If you move to a new domain, each person needs to add a new one.
+
+## What people share
+
+- The GitHub App, and the repositories it is installed on
+- The Linear connection
+
+Everything else is private to each person.
+
+## Remove someone
+
+Press **Remove** beside their name. This signs them out on every device at once. Their data stays in storage, but a new invite to the same address starts with an empty space.

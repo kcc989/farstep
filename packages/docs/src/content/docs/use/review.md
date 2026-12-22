@@ -1,0 +1,44 @@
+---
+title: Review and merge
+description: Read an agent's diff, comment on lines, let it fix CI, and merge.
+---
+
+A thread that changes code ends with a pull request on GitHub, or a change request if the code is [stored in Farstep](#code-stored-in-farstep).
+
+## Read the diff
+
+Press **Review changes** in the thread, or ⌘\\. The diff opens beside the conversation.
+
+Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
+
+## Let it fix the pull request
+
+Turn on **Auto-fix** on the pull request card. The thread then looks at its pull request every 2 minutes. It starts a turn when CI fails on the newest commit, or when someone leaves a review comment.
+
+After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is off by default, and works only for pull requests on GitHub.
+
+## Merge
+
+Press **Merge**, or type `/land`.
+
+- **On GitHub**, Farstep merges the pull request when GitHub allows it. If GitHub refuses or it takes longer than two hours, the thread tells you.
+- **In Farstep**, the change goes into the default branch as one commit. If it conflicts with newer work, the agent fixes the conflicts first and you merge again.
+
+## Code stored in Farstep
+
+A project's code can live in your deployment, with no GitHub account. Farstep keeps it as a git repository in Cloudflare Artifacts.
+
+**To make one**, choose **In Farstep** in the New project window. For a project that exists, open the **Context** tab, press **+** beside Repositories and choose **Store in Farstep**. You can import a public `https` git address.
+
+**Each thread works in its own copy.** Nothing an agent does reaches the project's repository until you merge. The thread brings in newer work from the default branch by itself when it can.
+
+**To use it on your machine**, open **Project settings > General**, find the repository and press **Clone**. The command holds a token that reads and pushes for one hour, so do not share it.
+
+| Limit                | Value                    |
+| -------------------- | ------------------------ |
+| Size of a repository | 1 GB                     |
+| Size of a file       | 32 MiB                   |
+| Size of a push       | 64 MiB                   |
+| Import               | Public `https` addresses |
+
+Farstep can also run [checks and deploys](/agents/checks/) for this code. There is no file browser for stored repositories in the app yet.

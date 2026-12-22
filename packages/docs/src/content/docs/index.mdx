@@ -1,0 +1,46 @@
+---
+title: Farstep
+description: Farstep runs coding agents in the cloud, on your own Cloudflare account. Start here.
+---
+
+import { CardGrid, LinkCard } from "@astrojs/starlight/components";
+import Flow from "../../components/Flow.astro";
+
+Farstep runs coding agents in the cloud. You write what you want in a project's chat. Farstep starts a thread for each piece of work, and each thread works on its own branch until its change is ready for you to review.
+
+<Flow />
+
+You deploy your own copy to your own Cloudflare account. Your code, chats, memory and keys stay in that account. Agents run on the AI plan you already pay for (Claude, ChatGPT or Google Antigravity) or on an API key.
+
+## Start here
+
+<CardGrid>
+  <LinkCard
+    title="Deploy Farstep"
+    description="Put your own copy on Cloudflare with one command, or from a fork on GitHub."
+    href="/start/deploy/"
+  />
+  <LinkCard
+    title="Start your first project"
+    description="Connect a model, add a repository and get your first pull request."
+    href="/start/first-project/"
+  />
+  <LinkCard
+    title="How Farstep works"
+    description="Projects, threads, workspaces and environments, in one page."
+    href="/start/how-it-works/"
+  />
+  <LinkCard
+    title="Choose your models"
+    description="Which plans and keys work, and what each one can do."
+    href="/agents/models/"
+  />
+</CardGrid>
+
+## What you can do
+
+- **Run many tasks at the same time.** [Threads](/use/threads/) work in parallel. Each one has its own workspace, so they do not touch each other's files.
+- **Close your laptop.** Threads run in the cloud. You get a notification when one needs you or is ready for review.
+- **Review the work in the app.** Read the diff, [comment on lines](/use/review/), and merge.
+- **Keep context between tasks.** [Memory](/use/memory/), instructions and files go with every thread of a project.
+- **Decide what agents may do.** [Agent controls](/agents/controls/) set what runs, what asks first and what is off.

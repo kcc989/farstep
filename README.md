@@ -2,7 +2,7 @@
 
 A cloud-agent platform on Cloudflare: one orchestrator thread per project, worker
 threads that each own a workspace, a branch and a PR, and four run modes for model
-credentials. See `docs/` for the design.
+credentials. The user docs are in `packages/docs`; see `docs/` for the design.
 
 ## Deploy your own
 
@@ -35,6 +35,7 @@ Stack: TypeScript strict, Effect 4, Effect RPC, Effect UI, Alchemy v2, oxlint, o
 - `packages/shell`: Tauri shell for desktop and mobile, loading the web build
 - `native/mac`: the native Mac app in Rust with Rune (Casey's one exception to TypeScript and Effect UI; contract and tokens are generated from the TypeScript sources)
 - `packages/cli`: a second client on the same contract
+- `packages/docs`: the user docs site (Astro Starlight), deployed on its own with `bun run --cwd packages/docs deploy`
 - `packages/design`: design tokens, the only place colors and type live
 
 ## First use

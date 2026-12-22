@@ -1,0 +1,47 @@
+---
+title: Projects and threads
+description: Give a project work, follow its threads, and step in when a thread needs you.
+---
+
+You give a project work in its chat. The project chat starts threads, sends your follow-ups to the right one and tells you what they report.
+
+## Start work
+
+Write what you want in the project chat. To start several tasks, put them in one message:
+
+> Update our dependencies, fix the flaky login test, and tell me why the build got slower last week.
+
+Small questions get an answer in the chat, with no thread.
+
+## Follow threads
+
+The **Threads** tab beside the project chat lists every open thread. Threads that need you come first, then threads that are ready to merge. Search by title, or filter by **Open**, **Needs you** and **Resolved**.
+
+Press a thread to open it beside the chat. In a narrow window it opens as a page. You can change the width of the panel, close it, or make it full screen.
+
+Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
+
+## Step in
+
+Write to a thread at any time. You do not need to stop it first. When a thread shows **Needs you**, it has one of these:
+
+- **A question.** Answer it in the thread.
+- **A tool to approve.** Press 1 to allow it once, 2 to allow it in this chat, or 3 to deny it and say what to do instead. See [Agent controls](/agents/controls/).
+- **A plan.** Approve it, or write what to change.
+- **A sign-in to renew.** Sign in again, or choose another credential.
+
+Threads can also message each other when one depends on another's work. You see these messages in both threads.
+
+## Choose a model for a thread
+
+A project has two model settings, in **Project settings > General**: the **orchestrator model** answers you in the project chat, and the **thread model** does the work. Each has its own effort. You can choose another model for one thread below its message box.
+
+## Finish
+
+Press **Resolve** when you are done with a thread. A merge resolves its thread for you. You can reopen a resolved thread and write to it again.
+
+**Delete** removes a thread and its transcript for good.
+
+## Get notified
+
+Open **Settings > This device** and turn on push notifications. You hear about threads that wait on you or are ready for review.
