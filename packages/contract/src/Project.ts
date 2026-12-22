@@ -43,6 +43,14 @@ const CODE_REPO_NAME = /^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?$/;
 export const isCodeRepoName = (name: string) =>
   CODE_REPO_NAME.test(name) && !name.includes("..") && !name.endsWith(".git");
 
+/** A repository name made from a project's name; "" when nothing in it can be used. */
+export const codeRepoNameOf = (name: string) =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .slice(0, 64)
+    .replace(/^-|-$/g, "");
+
 /** The remote a workspace uses for a Farstep-stored repository. */
 export const codeRemote = (name: string) => `http://${CODE_HOST}/${name}.git`;
 

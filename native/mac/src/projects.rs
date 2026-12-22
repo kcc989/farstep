@@ -9,8 +9,9 @@ use rune::{FileDialogOptions, TextEdit, Tx};
 use crate::app::{Route, State, Update, navigate, new_chat_options, run_jobs};
 use crate::files::{Staged, on_disk, put, safe_file_name};
 use crate::generated::contract::{
-    CreateProject, CreateProjectPayload, EmptyPayload, GetModelSettings, ListCredentials, ModelChoice, Project,
-    Repository, SendMessage, SendMessagePayload, UpdateProject, UpdateProjectPayload,
+    CreateCodeRepo, CreateCodeRepoPayload, CreateProject, CreateProjectPayload, EmptyPayload, GetModelSettings,
+    ListCredentials, ModelChoice, Project, Repository, RepositoryHost, SendMessage, SendMessagePayload, UpdateProject,
+    UpdateProjectPayload,
 };
 use crate::integrations::error_text;
 use crate::layer::Layer;
@@ -19,6 +20,40 @@ use crate::rpc::Client;
 
 const NOT_CREATED: &str = "The project could not be created. Try again.";
 
+/// New code that Farstep stores for the project.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Code {
+    pub name: TextEdit,
+    /// The person typed this name: it does not follow the project's name.
+    pub typed: bool,
+}
+
+/// A repository name made from a project's name; empty when nothing in it can be used
+/// (`codeRepoNameOf`).
+fn code_name_of(name: &str) -> String {
+    let mut made = String::new();
+    for c in name.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            made.push(c);
+        } else if !made.ends_with('-') {
+            made.push('-');
+        }
+    }
+    made.truncate(64);
+    made.trim_matches('-').to_owned()
+}
+
+/// `isCodeRepoName`.
+fn is_code_name(name: &str) -> bool {
+    let ends = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    name.len() <= 64
+        && name.starts_with(ends)
+        && name.ends_with(ends)
+        && name.chars().all(|c| ends(c) || matches!(c, '.' | '_' | '-'))
+        && !name.contains("..")
+        && !name.ends_with(".git")
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Form {
     /// Made here, so that a second try goes on with the same project.
@@ -26,6 +61,8 @@ pub struct Form {
     pub name: TextEdit,
     /// What to work on: the first message of the project's chat.
     pub goal: TextEdit,
+    pub code: Option<Code>,
+    /// Repositories on GitHub.
     pub repos: Vec<Repository>,
     pub files: Vec<Staged>,
     pub picker: Option<Picker>,
@@ -50,6 +87,7 @@ impl Form {
             id: new_id(),
             name: TextEdit::default(),
             goal: TextEdit::default(),
+            code: None,
             repos: Vec::new(),
             files: Vec::new(),
             picker: None,
@@ -66,6 +104,23 @@ impl Form {
         }
         self.error = None;
         self.repos.push(repo);
+        self.follow();
+    }
+
+    /// Gives the code the project's name, until the person types another.
+    pub fn follow(&mut self) {
+        if let Some(code) = self.code.as_mut().filter(|code| !code.typed) {
+            code.name = TextEdit::new(code_name_of(&self.name.text));
+        }
+    }
+
+    pub fn toggle_code(&mut self) {
+        self.error = None;
+        self.code = match self.code {
+            Some(_) => None,
+            None => Some(Code { name: TextEdit::default(), typed: false }),
+        };
+        self.follow();
     }
 }
 
@@ -138,6 +193,10 @@ pub fn create(s: &mut State) {
         form.error = Some("Give the project a name.".into());
         return;
     }
+    if form.code.as_ref().is_some_and(|code| !is_code_name(code.name.text.trim())) {
+        form.error = Some("Name the code with lower-case letters, digits, '.', '_' or '-'.".into());
+        return;
+    }
     form.error = None;
     form.creating = true;
     let made = form.clone();
@@ -170,13 +229,28 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
         })
         .map_err(|e| error_text(e, NOT_CREATED))?;
     let has_model = model.is_some();
+    let mut repositories = Vec::new();
+    if let Some(code) = &form.code {
+        let name = code.name.text.trim();
+        let payload = CreateCodeRepoPayload {
+            project_id: form.id.clone(),
+            name: name.to_owned(),
+            import_url: None,
+            fresh: Some(Some(true)),
+        };
+        let made = client.call::<CreateCodeRepo>(&payload).map_err(|e| error_text(e, NOT_CREATED))?;
+        let stored = |repo: &Repository| repo.host == Some(RepositoryHost::Farstep) && repo.slug == name;
+        repositories.extend(made.repositories.into_iter().filter(stored));
+    }
+    // Threads work in the first repository.
+    repositories.extend(form.repos.iter().cloned());
     // This also brings a project from an earlier try up to date with the form.
     client
         .call::<UpdateProject>(&UpdateProjectPayload {
             project_id: form.id.clone(),
             name: Some(Some(name)),
             instructions: None,
-            repositories: Some(Some(form.repos.clone())),
+            repositories: Some(Some(repositories)),
             environment_id: None,
             model: Some(model),
             orchestrator_model: None,
@@ -247,5 +321,17 @@ mod tests {
         form.add(repo("acme/app"));
         form.add(repo("acme/web"));
         assert_eq!((form.name.text.as_str(), form.repos.len()), ("app", 2));
+    }
+
+    #[test]
+    fn code_takes_the_projects_name_until_one_is_typed() {
+        let mut form = Form::new(None);
+        form.name = TextEdit::new("Harbor  Site: 2!");
+        form.toggle_code();
+        assert_eq!(form.code.as_ref().map(|code| code.name.text.as_str()), Some("harbor-site-2"));
+        form.code = Some(Code { name: TextEdit::new("mine"), typed: true });
+        form.follow();
+        assert_eq!(form.code.as_ref().map(|code| code.name.text.as_str()), Some("mine"));
+        assert!(is_code_name("a.b_c-1") && !is_code_name("") && !is_code_name("-a") && !is_code_name("a.git"));
     }
 }
