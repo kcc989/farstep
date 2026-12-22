@@ -4,7 +4,7 @@
 use rune::{El, PopupMenu, Tx, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
-use super::parts::{button, elevate, icon, label, list_box, page_head, quiet_button, settings_page};
+use super::parts::{button, elevate, icon, label, list_box, quiet_button, window_head, window_page};
 use crate::app::{State, TaskForm, ago, run_then_reload, save_task};
 use crate::cron::{self, REPEATS, Repeat};
 use crate::generated::contract::{
@@ -19,7 +19,8 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
     let new_task = s.task_form.is_none().then(|| {
         button(p, "New task", true, 36.0).key("new-task").on_press(|s: &mut State| s.task_form = Some(TaskForm::new()))
     });
-    let head = page_head(p, "Scheduled tasks", "Prompts that start a thread in this project on a schedule.", new_task);
+    let head =
+        window_head(p, "Scheduled tasks", "Prompts that start a thread in this project on a schedule.", new_task);
     let mut children = vec![head];
     if let Some(form) = &s.task_form {
         children.push(task_form(p, form, s.now));
@@ -48,7 +49,7 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
     } else {
         children.push(list_box(p, s.data.schedules.iter().map(|task| task_row(p, project_id, task, s.now))));
     }
-    settings_page(children)
+    window_page(children)
 }
 
 /// The form's text fields, each reached through the open form.

@@ -6,8 +6,8 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 use super::composer::composer;
 use super::look::project_icon;
 use super::parts::{
-    activity_line, copy_button, elevate, icon, icon_button, label, state_glyph, tool_button, underlined, user_message,
-    waiting_messages, working_dots,
+    activity_line, copy_button, elevate, icon, icon_button, label, link, state_glyph, tool_button, underlined,
+    user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::tasks::over_composer;
@@ -117,10 +117,11 @@ fn project_name(s: &State) -> &str {
 }
 
 /// `.thread-head`: title, subtitle and the panel's tabs, over a hairline. With a thread in the
-/// panel's place, only the title and Share.
+/// panel's place, only the title, Share and Project settings.
 fn header(s: &State, p: &Palette, split: bool) -> El {
     let context = s.context.open;
     let waiting = s.data.threads.iter().filter(|thread| is_waiting(thread)).count();
+    let settings = Route::ProjectSettings(s.route.project_id().unwrap_or_default().to_owned());
     let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
         let mut t = row()
             .h(32.0)
@@ -168,6 +169,7 @@ fn header(s: &State, p: &Palette, split: bool) -> El {
         .children((!split).then(|| sub.shrink().min_w(0.0).truncate()))
         .child(el().grow(1.0))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(crate::app::open_share))
+        .child(link(icon_button(p, &icons::GEAR).help("Project settings"), settings).key("project-settings"))
         .children(tabs)
 }
 

@@ -156,6 +156,8 @@ reads `/tmp/site`, `/tmp/notes.md` and `/tmp/shot.png`, so create those first.
 
 `parity/flows/reply.json` is a scripted check of that path against the dev Api: it
 opens a thread from the sidebar, types a reply and sends it.
+`parity/flows/settings.json` types half a message, opens Project settings, changes the section
+and closes the window; the message must still be in the box.
 
 ```sh
 cargo run -- --scene chat --script parity/flows/reply.json --at 3 --snap out.png

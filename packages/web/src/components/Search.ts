@@ -96,7 +96,7 @@ const resultsOf = (
   if (current !== undefined) {
     const pages: ReadonlyArray<readonly [string, IconName, Target]> = [
       [`${current.name} chat`, "chat", Target.cases.Chat.make({ projectId: current.id })],
-      ["Project settings", "sliders", Target.cases.ProjectSettings.make({ projectId: current.id })],
+      ["Project settings", "gear", Target.cases.ProjectSettings.make({ projectId: current.id })],
     ];
 
     for (const [label, glyph, target] of pages)

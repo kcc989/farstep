@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label, page_head, settings_page};
+use super::parts::{elevate, icon, label, page_head, settings_page, window_head, window_page};
 use crate::app::{Route, State, controls_target, effort_label, resolve_controls, save_controls};
 use crate::beside::on_side;
 use crate::generated::color::{Rgba, Shadow};
@@ -542,11 +542,12 @@ fn mcp_tool_key(server: &str, tool: &str) -> String {
 
 /// Settings > Agent controls, and a project's Agent controls.
 pub fn view(s: &State, p: &Palette) -> El {
-    let sub = if s.route == Route::Controls {
-        "What agents may use, and when they ask you first. Each project, and each chat from its Tools button, can change these."
-    } else {
-        "Defaults for this project's threads, on top of Settings. Each chat can change them from its Tools button."
-    };
+    if s.route != Route::Controls {
+        let sub =
+            "Defaults for this project's threads, on top of Settings. Each chat can change them from its Tools button.";
+        return window_page([window_head(p, "Agent controls", sub, None), editor(s, p, false)]);
+    }
+    let sub = "What agents may use, and when they ask you first. Each project, and each chat from its Tools button, can change these.";
     col()
         .key("controls-page")
         .w_full()

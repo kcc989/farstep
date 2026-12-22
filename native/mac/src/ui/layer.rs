@@ -19,6 +19,7 @@ const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
             ("⌘K", "Search"),
             ("⌘N", "New chat"),
             ("⌥↑  ⌥↓", "Previous or next chat or project"),
+            ("⌘,", "Settings"),
             ("⌘/", "This list"),
             ("Esc", "Close what is on top, or stop the agent"),
         ],
@@ -55,7 +56,7 @@ fn found_row(p: &Palette, found: Found, index: usize, selected: bool) -> El {
     let glyph = match found.mark {
         Mark::Thread(state, sign_in) => state_glyph(state, sign_in, p, p.ink3.c()),
         Mark::Chat => icon(&icons::CHAT, 16.0, p.ink3.c()),
-        Mark::Sliders => icon(&icons::SLIDERS, 16.0, p.ink3.c()),
+        Mark::Gear => icon(&icons::GEAR, 16.0, p.ink3.c()),
         Mark::Plus => icon(&icons::PLUS, 16.0, p.ink3.c()),
         Mark::Key => icon(&icons::KEY, 16.0, p.ink3.c()),
     };

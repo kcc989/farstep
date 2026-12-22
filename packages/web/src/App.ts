@@ -17,29 +17,26 @@ import { PeoplePage } from "./components/People.ts";
 import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
 import { NewProjectDialog } from "./components/NewProject.ts";
 import { ArtifactPage } from "./components/Artifact.ts";
-import { ControlsPage, ProjectControlsPage } from "./components/Controls.ts";
+import { ControlsPage } from "./components/Controls.ts";
 import { MemoryPage } from "./components/Memory.ts";
 import { IntegrationsPage } from "./components/Integrations.ts";
 import { ModelsPage } from "./components/Models.ts";
-import { ProjectSettingsPage } from "./components/ProjectSettings.ts";
 import { CredentialsPage } from "./components/Credentials.ts";
 import { DevicePage } from "./components/Device.ts";
-import { EnvironmentPage } from "./components/Environment.ts";
-import { McpPage } from "./components/Mcp.ts";
 import { SkillsPage } from "./components/Skills.ts";
 import { PreferencesPage } from "./components/Preferences.ts";
 import { RunsPage } from "./components/Runs.ts";
 import { UsagePage } from "./components/Usage.ts";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
-import { SchedulesPage } from "./components/Schedules.ts";
 import { SearchPalette } from "./components/Search.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
 import { KeysSheet } from "./components/Keys.ts";
+import { ProjectSettingsWindow } from "./components/SettingsWindow.ts";
 import { Sidebar } from "./components/Sidebar.ts";
 import { SharedPage } from "./components/Shared.ts";
 import { ThreadPage } from "./components/ThreadPage.ts";
 import { WelcomePage } from "./components/Welcome.ts";
-import { AppRoute, focusOf } from "./routes.ts";
+import { AppRoute, focusOf, isAccountSettings, projectSettingsOf } from "./routes.ts";
 import { icon } from "./ui/Icons.ts";
 
 const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
@@ -59,8 +56,8 @@ const AppMessage = UiSchema.TaggedEnum({
   ClosedDrawer: {},
   ToggledCollapsed: {},
   OpenedSearch: {},
-  ClosedNewProject: {},
-  LeftNewProject: {},
+  ClosedWindow: {},
+  LeftWindow: {},
   ClosedSearch: {},
   ToggledKeys: {},
   OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
@@ -94,8 +91,19 @@ const pressed = (
   key: Omit<HtmlKeyboard.Shortcut<never>, "message" | "whileTyping">,
 ) => ({ ...key, whileTyping: true, message: AppMessage.PressedKey({ what }) });
 
-/** The New project dialog has an address of its own and stands over the page before it. */
 const isNewProject = (route: AppRoute) => AppRoute.guards.NewProject(route);
+
+/** New project and Project settings are windows: they stand over the page before them. */
+const isWindow = (route: AppRoute) => isNewProject(route) || projectSettingsOf(route) !== null;
+
+/** The page under a window opened by its address. */
+const pageUnder = (route: AppRoute): AppRoute => {
+  const settings = projectSettingsOf(route);
+
+  if (settings !== null) return AppRoute.Project({ params: { projectId: settings.projectId } });
+
+  return isNewProject(route) ? AppRoute.Projects({}) : route;
+};
 
 /** A shared link is for visitors: it never checks, claims or asks for the owner token. */
 const isShared = (route: AppRoute) => AppRoute.guards.Shared(route);
@@ -106,8 +114,10 @@ export const App = Html.component({
   props: Schema.Struct({ route: AppRoute }),
   model: Schema.Struct({
     route: AppRoute,
-    /** The page shown: the route, or the page under the New project dialog. */
+    /** The page shown: the route, or the page under a window. */
     shown: AppRoute,
+    /** The page that the account's settings go back to. */
+    before: AppRoute,
     session: Session,
     drawer: Schema.Boolean,
     collapsed: Schema.Boolean,
@@ -139,7 +149,8 @@ export const App = Html.component({
     init: ($) => {
       const next = $.set({
         route: $.props.route,
-        shown: isNewProject($.props.route) ? AppRoute.Projects({}) : $.props.route,
+        shown: pageUnder($.props.route),
+        before: AppRoute.Home({}),
         session: "checking",
         drawer: false,
         collapsed: false,
@@ -161,7 +172,7 @@ export const App = Html.component({
       ChangedRoute: ($, { route }) => {
         const { beside } = $.model;
 
-        if (isNewProject(route)) return $.evolve({ route, drawer: false, search: false });
+        if (isWindow(route)) return $.evolve({ route, drawer: false, search: false });
 
         // The page now shows the thread that was beside it, or is no place for one.
         const keeps =
@@ -172,6 +183,9 @@ export const App = Html.component({
         const next = $.evolve({
           route,
           shown: route,
+          before: isAccountSettings(focusOf($.model.shown).section)
+            ? $.model.before
+            : $.model.shown,
           drawer: false,
           search: false,
           beside: keeps ? beside : null,
@@ -191,14 +205,12 @@ export const App = Html.component({
       ClosedBeside: ($) => $.evolve({ beside: null }),
       ToggledKeys: ($) => $.evolve({ keys: (open) => !open, search: false }),
       PressedKey: ($, { what }) => $.run(Press.make({ what }).pipe(Command.asNoop)),
-      // Back to the page under the dialog. Opened by its address, there is none in the history.
-      ClosedNewProject: ($) =>
+      // Back to the page under the window. Opened by its address, there is none in the history.
+      ClosedWindow: ($) =>
         $.run(
-          Router.replace(AppRoute, $.model.shown).pipe(
-            Command.map(() => AppMessage.LeftNewProject()),
-          ),
+          Router.replace(AppRoute, $.model.shown).pipe(Command.map(() => AppMessage.LeftWindow())),
         ),
-      LeftNewProject: ($) => $.model,
+      LeftWindow: ($) => $.model,
       ClosedSearch: ($) => $.evolve({ search: false }),
       ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
       CheckedSession: ($, { session, notice }) => {
@@ -463,13 +475,22 @@ export const App = Html.component({
       }
 
       const focus = focusOf(model.shown);
+      const settings = projectSettingsOf(model.route);
 
       const page = AppRoute.match(model.shown, {
         Home: () => NewChatPage(h, { key: "home" }),
         Projects: () => ProjectsPage(h, { key: "projects" }),
         Chat: ({ params }) =>
           ChatPage(h, { key: `chat-${params.projectId}`, props: { projectId: params.projectId } }),
+        // Windows, which stand over the page below.
         NewProject: () => null,
+        ProjectSettings: () => null,
+        ProjectMemory: () => null,
+        ProjectControls: () => null,
+        Environment: () => null,
+        Mcp: () => null,
+        Skills: () => null,
+        Schedules: () => null,
         Welcome: () => WelcomePage(h, { key: "welcome" }),
         Settings: () => CredentialsPage(h, { key: "credentials" }),
         Device: () => DevicePage(h, { key: "device" }),
@@ -477,11 +498,6 @@ export const App = Html.component({
         People: () => PeoplePage(h, { key: "people" }),
         Memory: () => MemoryPage(h, { key: "memory" }),
         Controls: () => ControlsPage(h, { key: "controls" }),
-        ProjectControls: ({ params }) =>
-          ProjectControlsPage(h, {
-            key: `pc-${params.projectId}`,
-            props: { projectId: params.projectId },
-          }),
         Preferences: () => PreferencesPage(h, { key: "preferences" }),
         Models: () => ModelsPage(h, { key: "models" }),
         Usage: () => UsagePage(h, { key: "usage" }),
@@ -494,23 +510,6 @@ export const App = Html.component({
         Integrations: () => IntegrationsPage(h, { key: "integrations" }),
         GeneralSkills: () =>
           SkillsPage(h, { key: "skills-general", props: { projectId: GENERAL_SCOPE } }),
-        Environment: ({ params }) =>
-          EnvironmentPage(h, {
-            key: `env-${params.projectId}`,
-            props: { projectId: params.projectId },
-          }),
-        Mcp: ({ params }) =>
-          McpPage(h, { key: `mcp-${params.projectId}`, props: { projectId: params.projectId } }),
-        Skills: ({ params }) =>
-          SkillsPage(h, {
-            key: `skills-${params.projectId}`,
-            props: { projectId: params.projectId },
-          }),
-        Schedules: ({ params }) =>
-          SchedulesPage(h, {
-            key: `schedules-${params.projectId}`,
-            props: { projectId: params.projectId },
-          }),
         Project: ({ params }) =>
           ProjectPage(h, {
             key: `p-${params.projectId}`,
@@ -518,11 +517,6 @@ export const App = Html.component({
             onEmit: {
               Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
             },
-          }),
-        ProjectSettings: ({ params }) =>
-          ProjectSettingsPage(h, {
-            key: `ps-${params.projectId}`,
-            props: { projectId: params.projectId },
           }),
         Thread: ({ params }) =>
           ThreadPage(h, {
@@ -570,11 +564,12 @@ export const App = Html.component({
           h.aside.class("sidebar").children(
             Sidebar(h, {
               key: "sidebar",
-              props: focus,
+              props: { ...focus, back: AppRoute.print(model.before) },
               onEmit: {
                 Navigated: () => AppMessage.ClosedDrawer(),
                 Collapsed: () => AppMessage.ToggledCollapsed(),
                 Searched: () => AppMessage.OpenedSearch(),
+                AskedKeys: () => AppMessage.ToggledKeys(),
               },
             }),
           ),
@@ -614,9 +609,16 @@ export const App = Html.component({
           isNewProject(model.route)
             ? NewProjectDialog(h, {
                 key: "new-project",
-                onEmit: { Closed: () => AppMessage.ClosedNewProject() },
+                onEmit: { Closed: () => AppMessage.ClosedWindow() },
               })
             : null,
+          settings === null
+            ? null
+            : ProjectSettingsWindow(h, {
+                key: `settings-${settings.projectId}`,
+                props: settings,
+                onEmit: { Closed: () => AppMessage.ClosedWindow() },
+              }),
           model.search
             ? SearchPalette(h, {
                 key: "search",

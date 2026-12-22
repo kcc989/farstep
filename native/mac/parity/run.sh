@@ -25,6 +25,7 @@ SCREENS=(
   "device /settings/device"
   "schedules /p/proj_farstep/schedules"
   "general /p/proj_farstep/settings"
+  "project-memory /p/proj_farstep/memory"
   "environment /p/proj_farstep/environment"
   "mcp /p/proj_farstep/mcp"
   "skills /p/proj_farstep/skills"

@@ -26,6 +26,8 @@ const SHIFT = isMac ? "⇧" : "Shift ";
 
 export const NEW_KEYS = `${SHIFT}${MOD}O`;
 
+export const KEYS_KEYS = `${MOD}/`;
+
 /** The keys, as the list in the app shows them. */
 export const KEY_GROUPS: ReadonlyArray<{
   readonly title: string;
@@ -37,7 +39,7 @@ export const KEY_GROUPS: ReadonlyArray<{
       { keys: `${MOD}K`, does: "Search" },
       { keys: NEW_KEYS, does: "New chat" },
       { keys: `${ALT}↑  ${ALT}↓`, does: "Previous or next chat or project" },
-      { keys: `${MOD}/`, does: "This list" },
+      { keys: KEYS_KEYS, does: "This list" },
       { keys: "Esc", does: "Close what is on top, or stop the agent" },
     ],
   },

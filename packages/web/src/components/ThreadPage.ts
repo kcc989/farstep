@@ -1055,7 +1055,14 @@ const header = (
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
     threadTools(h, worker),
-    worker ? threadMenu(h, summary, edit) : null,
+    worker
+      ? threadMenu(h, summary, edit)
+      : h.a
+          .class("icon-button")
+          .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
+          .attr("aria-label", "Project settings")
+          .attr("title", "Project settings")
+          .children(icon(h, "gear", 17)),
     beside
       ? h.a
           .class("icon-button")
@@ -2034,12 +2041,13 @@ const railTabs = (h: H, tab: "threads" | "context" | null, waiting: number) =>
         h.button
           .key(item)
           .class("rail-tab", tab === item && "rail-tab-on")
+          .attr("aria-label", item === "threads" ? "Threads" : "Context")
           .attr("role", "tab")
           .attr("aria-selected", tab === item ? "true" : "false")
           .on("click", ThreadPageMessage.PickedRailTab({ tab: item }))
           .children(
             icon(h, item === "threads" ? "orchestrator" : "book", 15),
-            item === "threads" ? "Threads" : "Context",
+            h.span.class("rail-tab-name").children(item === "threads" ? "Threads" : "Context"),
             item === "threads" && waiting > 0
               ? h.span
                   .class("rail-tab-count")

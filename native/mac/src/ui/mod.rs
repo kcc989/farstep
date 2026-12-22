@@ -30,6 +30,7 @@ mod steps;
 mod tasks;
 pub(crate) mod thread;
 mod usage;
+mod window;
 
 use rune::{Cx, El, col, row};
 
@@ -50,8 +51,9 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let p = theme::palette(dark);
     // The page is the left side, whichever side is in use.
-    let other = s.beside.as_deref();
-    let (page, second) = if s.right { (other.unwrap_or(s), Some(s)) } else { (s, other) };
+    let shown = s.under.as_deref().unwrap_or(s);
+    let other = shown.beside.as_deref();
+    let (page, second) = if shown.right { (other.unwrap_or(shown), Some(shown)) } else { (shown, other) };
     let room = cx.window_width() >= crate::beside::ROOM;
     let second = second.filter(|_| room);
     let split = second.is_some();
@@ -89,6 +91,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(popover)
         .children(usage)
         .children(share)
+        .children(window::view(s, &p, cx.window_width(), cx.window_height()))
         .children(layer::view(s, &p, cx.window_height()))
 }
 
@@ -102,18 +105,21 @@ fn side(s: &State, p: &Palette, split: bool, room: bool) -> El {
         Route::Thread(..) => thread::view(s, p, split),
         Route::Memory => memory::view(s, p),
         Route::Device => device::view(s, p),
-        Route::ProjectSettings(_) => general::view(s, p),
-        Route::Environment(_) => environment::view(s, p),
-        Route::Mcp(id) => mcp::view(s, p, id),
-        Route::Skills(_) => skills::view(s, p, false),
         Route::GeneralSkills => skills::view(s, p, true),
-        Route::Schedules(id) => schedules::view(s, p, id),
         Route::Settings => settings::view(s, p),
-        Route::Controls | Route::ProjectControls(_) => controls::view(s, p),
+        Route::Controls => controls::view(s, p),
         Route::Models => models::view(s, p),
         Route::Usage => usage::view(s, p),
         Route::Preferences => preferences::view(s, p),
         Route::Integrations => integrations::view(s, p),
+        // These stand over the page (`window.rs`).
+        Route::ProjectSettings(_)
+        | Route::ProjectMemory(_)
+        | Route::Environment(_)
+        | Route::Mcp(_)
+        | Route::Skills(_)
+        | Route::ProjectControls(_)
+        | Route::Schedules(_) => col(),
     };
 
     col()

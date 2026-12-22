@@ -84,6 +84,20 @@ pub fn project_icon(p: &Palette, project: &Project, size: f32) -> El {
     icon(glyph(icon_of(project)), size, color(p, hue_of(project)).c())
 }
 
+/// The icon beside the name in Project settings, which opens the picker (`.look-button`).
+pub fn look_button(p: &Palette, project: &Project) -> El {
+    let hue = color(p, hue_of(project));
+    el().size(38.0, 38.0)
+        .center()
+        .radius(10.0)
+        .fill(theme::mix(hue, p.sheet, 0.15))
+        .hover_fill(theme::mix(hue, p.sheet, 0.25))
+        .child(project_icon(p, project, 18.0))
+        .key("project-look")
+        .label("Icon and color")
+        .help("Icon and color")
+}
+
 /// The fill of the owner's messages: a project's color, or gray in a chat (`.project-tint`).
 pub fn bubble(s: &State, p: &Palette) -> rune::Color {
     match s.data.project.as_ref().filter(|project| !is_chat(project)) {

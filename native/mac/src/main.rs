@@ -32,6 +32,7 @@ mod theme;
 mod ui;
 mod update;
 mod web;
+mod window;
 
 use app::{Route, State};
 use generated::tokens;
@@ -49,6 +50,13 @@ const FONTS: &[&[u8]] = &[
 /// Opens `route` with its data, fetched from the Api before the first frame.
 fn open(s: &mut State, route: Route) {
     app::open_now(s, route);
+}
+
+/// Opens a section of the project's settings over the project chat.
+fn open_window(s: &mut State, route: Route) {
+    open(s, Route::Project("proj_farstep".into()));
+    window::make_way(s, &route);
+    open(s, route);
 }
 
 /// A named state the headless renderer can open (`--scene`).
@@ -71,18 +79,19 @@ const SCENES: &[Scene] = &[
     }),
     ("memory", |s| open(s, Route::Memory)),
     ("device", |s| open(s, Route::Device)),
-    ("schedules", |s| open(s, Route::Schedules("proj_farstep".into()))),
-    ("general", |s| open(s, Route::ProjectSettings("proj_farstep".into()))),
-    ("environment", |s| open(s, Route::Environment("proj_farstep".into()))),
-    ("mcp", |s| open(s, Route::Mcp("proj_farstep".into()))),
-    ("skills", |s| open(s, Route::Skills("proj_farstep".into()))),
+    ("schedules", |s| open_window(s, Route::Schedules("proj_farstep".into()))),
+    ("general", |s| open_window(s, Route::ProjectSettings("proj_farstep".into()))),
+    ("project-memory", |s| open_window(s, Route::ProjectMemory("proj_farstep".into()))),
+    ("environment", |s| open_window(s, Route::Environment("proj_farstep".into()))),
+    ("mcp", |s| open_window(s, Route::Mcp("proj_farstep".into()))),
+    ("skills", |s| open_window(s, Route::Skills("proj_farstep".into()))),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("models", |s| open(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),
     ("preferences", |s| open(s, Route::Preferences)),
     ("integrations", |s| open(s, Route::Integrations)),
-    ("controls", |s| open(s, Route::ProjectControls("proj_farstep".into()))),
+    ("controls", |s| open_window(s, Route::ProjectControls("proj_farstep".into()))),
     ("general-controls", |s| open(s, Route::Controls)),
     // The project chat with its Context tab, and with a file open in it.
     ("context", |s| {

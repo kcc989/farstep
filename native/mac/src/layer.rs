@@ -44,7 +44,7 @@ pub enum Answer {
 pub enum Mark {
     Thread(ThreadState, bool),
     Chat,
-    Sliders,
+    Gear,
     Key,
     Plus,
 }
@@ -81,7 +81,7 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
         };
         [
             page(format!("{} chat", project.name), Mark::Chat, Route::Project),
-            page("Project settings".into(), Mark::Sliders, Route::ProjectSettings),
+            page("Project settings".into(), Mark::Gear, Route::ProjectSettings),
         ]
     });
     let here = current.map(|project| project.id.as_str());
@@ -239,6 +239,37 @@ pub fn row_menu(tx: &mut Tx, anchor: &str, project: &Project) {
     });
 }
 
+/// The menu of the person who uses the app, at the foot of the sidebar: everything that belongs to
+/// them and not to one project.
+pub fn user_menu(tx: &mut Tx, anchor: &str) {
+    let keyed = |id: &str, title: &str, keys: &str| {
+        let item = PopupItem::new(id, title);
+        match keys.parse() {
+            Ok(keys) => item.key_equivalent(keys),
+            Err(_) => item,
+        }
+    };
+    let menu = PopupMenu::new()
+        .item(keyed("settings", "Settings", "mod+,"))
+        .item(PopupItem::new("usage", "Usage"))
+        .item(PopupItem::new("device", "This device"))
+        .item(keyed("keys", "Keyboard shortcuts", "mod+/"))
+        .separator()
+        .item(PopupItem::new("sign-out", "Sign out"));
+    tx.popup_menu(menu, anchor, |s: &mut State, picked, _| match picked {
+        Some("settings") => go(s, Route::Settings),
+        Some("usage") => go(s, Route::Usage),
+        Some("device") => go(s, Route::Device),
+        Some("keys") => s.layer = Some(Layer::Keys),
+        Some("sign-out") => {
+            // This device says that it is signed out, and how to sign in again.
+            go(s, Route::Device);
+            crate::app::sign_out(s);
+        }
+        _ => {}
+    });
+}
+
 pub fn is_chat(project: &Project) -> bool {
     project.kind == Some(Some(ProjectKind::Conversation))
 }
@@ -285,6 +316,7 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
         project.icon = icon.or(project.icon);
         project.hue = hue.or(project.hue);
     }
+    crate::window::tell_page(s);
     let payload = UpdateProjectPayload {
         project_id: id.to_owned(),
         name: None,

@@ -3,7 +3,7 @@
 
 use rune::{El, col, el, row, text_input};
 
-use super::parts::{button, elevate, icon, label, quiet_button, segmented, setting_head};
+use super::parts::{button, elevate, icon, label, quiet_button, segmented, setting_head, window_head, window_page};
 use super::prose::prose_sized;
 use crate::app::{State, ago, resolve_pending};
 use crate::generated::contract::{MemoryFile, PendingMemory};
@@ -374,9 +374,8 @@ fn empty_state(p: &Palette, scoped: bool) -> El {
         .child(add_button(p))
 }
 
-/// `MemoryBrowser`: the memory of the scope on show. `head` is a title and sub line above
-/// it, on pages that hold other settings too.
-pub fn browser(s: &State, p: &Palette, head: Option<(&str, &str)>) -> El {
+/// `MemoryBrowser`: the memory of the scope on show.
+fn browser(s: &State, p: &Palette) -> El {
     let files = memory::files(s);
     let scoped = memory::scope(s).is_some();
     let activity: Vec<Change> = s.data.memory_activity.iter().map(change_of).collect();
@@ -404,11 +403,7 @@ pub fn browser(s: &State, p: &Palette, head: Option<(&str, &str)>) -> El {
     let empty = !files.iter().any(|file| file.path != INDEX);
     let composing = s.memory.mode == Mode::New;
 
-    let mut out = col().w_full().gap(14.0);
-    if let Some((title, sub)) = head {
-        out = out.child(row().w_full().child(setting_head(p, title, sub)));
-    }
-    out = out.child(toolbar(s, p));
+    let mut out = col().w_full().gap(14.0).child(toolbar(s, p));
 
     if let Some(deleted) = &s.memory.deleted {
         out = out.child(
@@ -624,6 +619,13 @@ fn review_card(s: &State, p: &Palette, change: &PendingMemory) -> El {
         .child(row().w_full().pt(4.0).gap(8.0).justify_end().items_center().child(discard).child(approve))
 }
 
+/// Project settings, Memory: what the project's threads know.
+pub fn project_view(s: &State, p: &Palette) -> El {
+    let sub = "What threads of this project know. They look it up when a task needs it and save what they learn. \
+               Facts about you go in your own memory, in Settings.";
+    window_page([window_head(p, "Memory", sub, None), browser(s, p)])
+}
+
 /// Settings, Account, Memory: the owner's general memory (`.page-wide`).
 pub fn view(s: &State, p: &Palette) -> El {
     let head =
@@ -642,7 +644,7 @@ pub fn view(s: &State, p: &Palette) -> El {
     if !s.data.pending.is_empty() {
         page = page.child(review(s, p));
     }
-    page = page.child(browser(s, p, None));
+    page = page.child(browser(s, p));
     col()
         .key("memory-page")
         .w_full()

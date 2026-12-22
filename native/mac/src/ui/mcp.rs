@@ -3,7 +3,7 @@
 
 use rune::{El, col, el, row};
 
-use super::parts::{button, icon, label, list_box, page_head, quiet_button, settings_page};
+use super::parts::{button, icon, label, list_box, quiet_button, window_head, window_page};
 use crate::app::{State, ago, run_then_reload};
 use crate::generated::contract::{
     CheckMcpConnection, McpConnection, McpConnectionAuth, McpConnectionStatus, McpEventSubscription,
@@ -32,7 +32,7 @@ fn status_text(connection: &McpConnection) -> String {
 }
 
 pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
-    let head = page_head(
+    let head = window_head(
         p,
         "MCP connections",
         "Tools every thread in this project can use.",
@@ -91,7 +91,7 @@ pub fn view(s: &State, p: &Palette, project_id: &str) -> El {
             p.ink3.c(),
         )));
     }
-    settings_page(items)
+    window_page(items)
 }
 
 fn connection_row(s: &State, p: &Palette, project_id: &str, connection: &McpConnection) -> El {

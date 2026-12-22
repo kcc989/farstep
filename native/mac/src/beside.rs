@@ -12,14 +12,8 @@ use crate::app::{Route, State, navigate};
 /// The narrowest window with room for two.
 pub const ROOM: f32 = 1100.0;
 
-/// Puts the side `right` in use. With one chat on show this does nothing.
-fn turn(s: &mut State, right: bool) {
-    if s.right == right {
-        return;
-    }
-    let Some(mut other) = s.beside.take() else { return };
-    std::mem::swap(s, &mut *other);
-    // These belong to the app and not to a side.
+/// After two states changed places: gives back to `s` what belongs to the app and not to a page.
+pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.drafts, &mut other.drafts);
     std::mem::swap(&mut s.new_chat_model, &mut other.new_chat_model);
     std::mem::swap(&mut s.connect, &mut other.connect);
@@ -28,6 +22,16 @@ fn turn(s: &mut State, right: bool) {
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);
     (s.appearance, s.pointer) = (other.appearance, other.pointer);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
+}
+
+/// Puts the side `right` in use. With one chat on show this does nothing.
+fn turn(s: &mut State, right: bool) {
+    if s.right == right {
+        return;
+    }
+    let Some(mut other) = s.beside.take() else { return };
+    std::mem::swap(s, &mut *other);
+    trade(s, &mut other);
     s.beside = Some(other);
 }
 

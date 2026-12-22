@@ -473,7 +473,9 @@ fn restart(s: &mut State, tx: &mut Tx, behind: bool) {
     if !install(s) {
         return;
     }
-    let route = if s.right { s.beside.as_ref().map_or(&s.route, |page| &page.route) } else { &s.route };
+    let page = s.under.as_deref().or(s.beside.as_deref().filter(|_| s.right)).unwrap_or(s);
+    let page = page.beside.as_deref().filter(|_| page.right).unwrap_or(page);
+    let route = &page.route;
     let reopen = Reopen::of(route, PLACE.lock().ok().and_then(|held| *held));
     let mut open = Command::new("/bin/sh");
     open.args(["-c", OPEN_AFTER, "farstep-update", &std::process::id().to_string(), "-n"]);
