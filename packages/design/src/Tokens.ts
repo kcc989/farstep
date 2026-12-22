@@ -3,8 +3,8 @@
  * for every client. The web app, the desktop shell and the mobile shell all
  * render the web build, which reads these as CSS custom properties.
  *
- * Design language v2 (accepted by Casey, 2026-12-20): a light canvas holds the
- * sidebar; the white sheet sits flush beside it, split by a hairline (Casey,
+ * Design language v2 (accepted by Casey, 2026-12-20): a warm `side` surface holds the
+ * sidebar, lighter than the chat in dark (Casey, 2026-12-22); the sheet sits flush beside it, split by a hairline (Casey,
  * 21:13 UTC: less depth, closer to Claude). Everything is set in Geist (Casey: no serif
  * anywhere), code in Geist Mono. Change a value here; no other file holds a color.
  *
@@ -45,8 +45,9 @@ export const color = {
     diffAdd: "rgba(23,23,22,.045)",
     diffDel: "rgba(201,58,39,.07)",
     diffDelInk: "#9E2F20",
-    sideHover: "#ECECE8",
-    sideSelected: "#E6E6E1",
+    side: "#F7F5F0",
+    sideHover: "#EFECE5",
+    sideSelected: "#E9E6DF",
     sideInk2: "#4F4F4A",
     sideInk3: "#6E6E69",
     sideTrack: "#DADAD5",
@@ -91,12 +92,13 @@ export const color = {
     diffAdd: "rgba(255,255,255,.05)",
     diffDel: "rgba(240,112,94,.10)",
     diffDelInk: "#F0907F",
-    sideHover: "#1D1D1C",
-    sideSelected: "#252524",
-    sideInk2: "#B4B4AE",
-    sideInk3: "#8A8A84",
+    side: "#282624",
+    sideHover: "#32312E",
+    sideSelected: "#3F3D3A",
+    sideInk2: "#C4C2BB",
+    sideInk3: "#A09D96",
     sideTrack: "#33332F",
-    avatar: "#2A2A28",
+    avatar: "#45433F",
     scrim: "rgba(0,0,0,.55)",
     e1: "inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px -12px rgba(0,0,0,.6)",
     e2: "inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 1px rgba(255,255,255,.08), 0 18px 48px -12px rgba(0,0,0,.75)",
@@ -207,6 +209,7 @@ const vars = (palette: Palette) =>
     `--diff-add: ${palette.diffAdd};`,
     `--diff-del: ${palette.diffDel};`,
     `--diff-del-ink: ${palette.diffDelInk};`,
+    `--side: ${palette.side};`,
     `--side-hover: ${palette.sideHover};`,
     `--side-selected: ${palette.sideSelected};`,
     `--side-ink-2: ${palette.sideInk2};`,

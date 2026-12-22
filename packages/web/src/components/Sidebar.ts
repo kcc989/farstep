@@ -101,7 +101,7 @@ const navRow = (
     .attr("data-new", options.fresh === true ? "" : undefined)
     .on("click", SidebarMessage.ClickedLink())
     .children(
-      h.span.class("side-icon").children(icon(h, options.glyph)),
+      h.span.class("side-icon").children(icon(h, options.glyph, 18)),
       h.span.class("side-label").children(options.label),
       options.fresh === true ? h.span.class("side-hint").children(NEW_KEYS) : null,
     );
@@ -237,9 +237,12 @@ const projectRow = (
         .attr("aria-current", selected ? here : undefined)
         .on("click", SidebarMessage.ClickedLink())
         .children(
-          h.span
-            .class("side-icon", !chat && `project-icon hue-${hueOf(project)}`)
-            .children(icon(h, chat ? "chat" : iconOf(project))),
+          // A chat is its name alone: the same mark on every row says nothing.
+          chat
+            ? null
+            : h.span
+                .class("side-icon", `project-icon hue-${hueOf(project)}`)
+                .children(icon(h, iconOf(project), 18)),
           h.span.class("side-label").children(project.name),
           draft ? h.span.class("side-meta").children("Draft") : null,
           rowMark(h, project),
@@ -522,8 +525,12 @@ export const SidebarNoDeps = Html.component({
         .on("click", SidebarMessage.ToggledUserMenu())
         .children(
           h.span.class("avatar").children((myName.trim()[0] ?? "·").toUpperCase()),
-          h.span.class("side-account-name").children(myName),
-          h.span.class("side-account-meta").children(admin ? "Admin" : "Member"),
+          h.span
+            .class("side-account-name")
+            .children(
+              myName,
+              h.span.class("side-account-meta").children(` · ${admin ? "Admin" : "Member"}`),
+            ),
           renewals === 0 ? icon(h, "updown", 14) : h.span.class("dot-signal"),
         ),
       model.userMenu
@@ -613,14 +620,14 @@ export const SidebarNoDeps = Html.component({
           .class("side-row")
           .on("click", SidebarMessage.ClickedSearch())
           .children(
-            h.span.class("side-icon").children(icon(h, "search")),
+            h.span.class("side-icon").children(icon(h, "search", 18)),
             h.span.class("side-label").children("Search"),
             h.span.class("side-hint").children(`${MOD}K`),
           ),
         navRow(h, {
           href: AppRoute.Projects.href(),
           label: "Projects",
-          glyph: "overview",
+          glyph: "projects",
           active: section === "projects" || section === "newProject",
         }),
       ),

@@ -20,6 +20,8 @@ export const iconPaths = {
   reload: ["M20 12a8 8 0 1 1-2.3-5.7", "M20 4v5h-5"],
   search: [ring(11, 11, 7), "m20 20-3.5-3.5"],
   overview: [tile(3, 3, 7, 1.5), tile(14, 3, 7, 1.5), tile(3, 14, 7, 1.5), tile(14, 14, 7, 1.5)],
+  /** A triangle, a square and a circle: the Projects page. */
+  projects: ["M12 3.2 16.6 10.500H7.4z", tile(3.5, 14, 7, 2), ring(17, 17.5, 3.6)],
   orchestrator: [
     ring(12, 12, 3),
     ring(5, 5, 2),

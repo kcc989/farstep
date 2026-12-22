@@ -212,6 +212,8 @@ fn main() -> std::process::ExitCode {
     })
     // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
     .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
+    // The weight the web app draws: macOS smoothing makes light text on dark look bold.
+    .font_smoothing(rune::FontSmoothing::Off)
     .on_key_capture(keys::first)
     .on_open_url(app::open_url)
     .on_placement(update::moved)

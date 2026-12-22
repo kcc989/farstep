@@ -164,11 +164,6 @@ pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) 
     }
 }
 
-/// A 17px box that centers a glyph, as `.side-icon` does.
-pub fn glyph_box(glyph: El) -> El {
-    el().size(17.0, 17.0).center().child(glyph)
-}
-
 /// One model a picker menu offers (`ModelOption`): value is "credentialId|model".
 struct ModelOption {
     value: String,
