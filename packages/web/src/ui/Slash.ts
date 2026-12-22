@@ -99,6 +99,8 @@ export type Mentions = {
   readonly files: ReadonlyArray<string>;
   readonly storage: ReadonlyArray<string>;
   readonly threads: ReadonlyArray<{ readonly id: string; readonly title: string }>;
+  /** In a shared project, `@Farstep` asks for an answer. */
+  readonly farstep: boolean;
 };
 
 /** Rows of each group while all of them show, and the most a search shows. */
@@ -136,6 +138,17 @@ const mentionRows = (query: string, mentions: Mentions): ReadonlyArray<MenuRow> 
     });
 
   return [
+    ...(mentions.farstep && "farstep".startsWith(query.toLowerCase())
+      ? [
+          {
+            key: "farstep",
+            label: "Farstep",
+            detail: "Ask for an answer",
+            group: "People",
+            item: SlashItem.cases.Insert.make({ text: "@Farstep " }),
+          },
+        ]
+      : []),
     ...pathsFor(query, mentions.files).map(pathRow("Files")),
     ...mentions.threads
       .filter((thread) => matches(query, thread.title))
@@ -152,7 +165,7 @@ const mentionRows = (query: string, mentions: Mentions): ReadonlyArray<MenuRow> 
   ];
 };
 
-export const NO_MENTIONS: Mentions = { files: [], storage: [], threads: [] };
+export const NO_MENTIONS: Mentions = { files: [], storage: [], threads: [], farstep: false };
 
 export const rowsOf = (
   draft: string,

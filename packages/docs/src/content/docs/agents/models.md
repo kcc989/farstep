@@ -3,7 +3,7 @@ title: Models and sign-ins
 description: Connect Claude, ChatGPT, Antigravity, OpenRouter or an Anthropic key, and choose which model does what.
 ---
 
-Agents run on your own plan or API key. Open **Settings > Credentials** and press **Connect**. You connect each one once, and every project can use it.
+Agents run on your own plan or API key. Open **Settings > Credentials** and press **Connect**. You connect each one once, and every project of yours can use it. [Shared projects](/use/sharing/) run on your organization's keys instead.
 
 | Provider               | You need                           | How it runs                                       |
 | ---------------------- | ---------------------------------- | ------------------------------------------------- |

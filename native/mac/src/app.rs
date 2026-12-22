@@ -1143,6 +1143,7 @@ pub fn save_environment(s: &mut State) {
     let existing = s.data.environment.clone();
     let payload = SaveEnvironmentPayload {
         id: existing.as_ref().map(|env| env.id.clone()),
+        project_id: Some(Some(project_id.clone())),
         name: s.env_name.text.trim().to_owned(),
         image: existing.as_ref().map(|env| env.image.clone()).unwrap_or_else(|| "farstep/workspace".into()),
         setup_script: s.env_setup.text.clone(),

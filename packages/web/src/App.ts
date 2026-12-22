@@ -13,6 +13,7 @@ import {
 } from "./client/SignIn.ts";
 import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
 import { AccountPage } from "./components/Account.ts";
+import { OrganizationPage } from "./components/Organization.ts";
 import { PeoplePage } from "./components/People.ts";
 import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
 import { NewProjectDialog } from "./components/NewProject.ts";
@@ -487,6 +488,7 @@ export const App = Html.component({
         // Windows, which stand over the page below.
         NewProject: () => null,
         ProjectSettings: () => null,
+        ProjectPeople: () => null,
         ProjectMemory: () => null,
         ProjectControls: () => null,
         Environment: () => null,
@@ -498,6 +500,7 @@ export const App = Html.component({
         Device: () => DevicePage(h, { key: "device" }),
         Account: () => AccountPage(h, { key: "account" }),
         People: () => PeoplePage(h, { key: "people" }),
+        Organization: () => OrganizationPage(h, { key: "organization" }),
         Memory: () => MemoryPage(h, { key: "memory" }),
         Controls: () => ControlsPage(h, { key: "controls" }),
         Preferences: () => PreferencesPage(h, { key: "preferences" }),

@@ -28,6 +28,7 @@ import {
   type ChangeRequest,
   type ThreadSummary,
   type WorkerReport,
+  type Author,
   WaitingMessage,
 } from "@farstep/contract/Thread";
 import {
@@ -124,6 +125,7 @@ import {
   AskAside,
   SuggestNext,
   ListCredentials,
+  ListTeamCredentials,
   GetMe,
   ListChecks,
   ListPullRequestChecks,
@@ -1020,6 +1022,21 @@ const artifactCard = (
 
 /* ---------- Header and rails ---------- */
 
+/** On a shared project or chat: that others read along, and a way to see who. */
+const sharedMark = (h: H, project: Project | null) =>
+  project === null || project.sharing === undefined
+    ? null
+    : h.a
+        .class("shared-mark")
+        .attr("href", AppRoute.ProjectPeople.href({ params: { projectId: project.id } }))
+        .attr("title", "See who is in it")
+        .children(
+          icon(h, "people", 14),
+          project.sharing.access === "everyone"
+            ? "Everyone"
+            : `${project.sharing.members.length} ${project.sharing.members.length === 1 ? "person" : "people"}`,
+        );
+
 const header = (
   h: H,
   summary: ThreadSummary,
@@ -1046,6 +1063,7 @@ const header = (
           h.h1.class("thread-title").children(projectName),
           h.span.class("thread-mobile-sub").children("Chat"),
         ),
+      sharedMark(h, project),
       h.span.class("spacer"),
       threadTools(h, true),
     );
@@ -1100,6 +1118,7 @@ const header = (
         .class("thread-mobile-sub")
         .children(worker ? stateLabel[summary.state] : "Project chat"),
     ),
+    sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
     worker
@@ -1274,27 +1293,66 @@ const copyTool = (h: H, ui: TurnUi, id: string, text: string) =>
     ? turnTool(h, "check", "Copied", ThreadPageMessage.CopiedPassed({ id }))
     : turnTool(h, "copy", "Copy", ThreadPageMessage.ClickedCopy({ id, text }));
 
+/** The message that the newest answer is for. */
+const answered = (entries: ReadonlyArray<Entry>) =>
+  entries
+    .filter((entry) => Entry.guards.User(entry))
+    .findLast((entry) => entry.unanswered !== true);
+
 /** What the tools under a message show: the "Copied" mark, and the message being edited. */
 type TurnUi = {
   readonly detail: Detail;
   readonly copied: string | null;
   readonly editing: { readonly entryId: string; readonly text: string } | null;
+  /** The id of the person signed in: in a shared project, others' messages are not theirs to edit. */
+  readonly me: string | null;
 };
 
-/** Below a message: copy it, edit it (the owner's), try again (the last reply) or fork. */
-const turnTools = (h: H, block: Block, ui: TurnUi, last: boolean): Content | null => {
+/** Whether a message may be edited here: sent again, it has the name of the person who edits it. */
+const isOwn = (author: Author | null | undefined, me: string | null) =>
+  author === null || author === undefined || author.userId === me;
+
+/** The name over a message of another person in a shared project. */
+const authorLine = (h: H, author: Author | null | undefined, me: string | null) =>
+  author === null || author === undefined || author.userId === me
+    ? null
+    : h.span.class("msg-author").children(
+        h.span
+          .class("avatar msg-author-mark")
+          .attr("aria-hidden", "true")
+          .children((author.name.trim()[0] ?? "·").toUpperCase()),
+        author.name,
+      );
+
+/** Under the newest message, when the agent read it and did not answer. */
+const unansweredLine = (h: H) =>
+  h.span
+    .class("msg-unanswered")
+    .children("Farstep read this and did not reply. Write @Farstep for an answer.");
+
+/** Below a message: copy it, edit it (the person's own), try again (the last reply) or fork. */
+const turnTools = (
+  h: H,
+  block: Block,
+  ui: TurnUi,
+  /** The newest reply; `again` when the message it answers is the person's own. */
+  last: boolean,
+  again: boolean,
+): Content | null => {
   if (block.kind === "user")
     return h.div
       .class("turn-tools")
       .children(
         h.span.class("turn-time").children(clockTime(block.entry.at)),
         copyTool(h, ui, block.entry.id, block.entry.text),
-        turnTool(
-          h,
-          "pen",
-          "Edit",
-          ThreadPageMessage.StartedEdit({ entryId: block.entry.id, text: block.entry.text }),
-        ),
+        isOwn(block.entry.author, ui.me)
+          ? turnTool(
+              h,
+              "pen",
+              "Edit",
+              ThreadPageMessage.StartedEdit({ entryId: block.entry.id, text: block.entry.text }),
+            )
+          : null,
       );
 
   if (block.kind === "agent")
@@ -1302,7 +1360,7 @@ const turnTools = (h: H, block: Block, ui: TurnUi, last: boolean): Content | nul
       .class("turn-tools", last && "turn-tools-shown")
       .children(
         copyTool(h, ui, block.entry.id, block.entry.text),
-        last ? turnTool(h, "reload", "Retry", ThreadPageMessage.ClickedRetry()) : null,
+        last && again ? turnTool(h, "reload", "Retry", ThreadPageMessage.ClickedRetry()) : null,
         turnTool(
           h,
           "fork",
@@ -1542,7 +1600,13 @@ const shareSheet = (
       ),
   );
 
-const waitingBanner = (h: H, summary: ThreadSummary, inPlace: boolean) =>
+const waitingBanner = (
+  h: H,
+  summary: ThreadSummary,
+  inPlace: boolean,
+  /** In a shared project the keys are the organization's: only an admin can renew one. */
+  team: { readonly admin: boolean } | null,
+) =>
   summary.state !== "WaitingOnYou" || summary.waitingReason === null
     ? null
     : h.div
@@ -1553,15 +1617,22 @@ const waitingBanner = (h: H, summary: ThreadSummary, inPlace: boolean) =>
           h.span.class("banner-text").children(summary.waitingReason),
           summary.reauthUrl === null
             ? null
-            : inPlace
-              ? h.button
-                  .class("button button-small")
-                  .on("click", ThreadPageMessage.ClickedSignIn())
-                  .children("Sign in again")
-              : h.a
-                  .class("button button-small")
-                  .attr("href", summary.reauthUrl)
-                  .children("Sign in again"),
+            : team !== null
+              ? team.admin
+                ? h.a
+                    .class("button button-small")
+                    .attr("href", AppRoute.Organization.href())
+                    .children("Organization keys")
+                : h.span.class("muted").children("An admin can fix the key.")
+              : inPlace
+                ? h.button
+                    .class("button button-small")
+                    .on("click", ThreadPageMessage.ClickedSignIn())
+                    .children("Sign in again")
+                : h.a
+                    .class("button button-small")
+                    .attr("href", summary.reauthUrl)
+                    .children("Sign in again"),
         );
 
 const runsHref = (summary: ThreadSummary) =>
@@ -2533,6 +2604,8 @@ const transcript = (
   // The newest reply keeps its tools in view, once the agent is done.
   const lastReply = working ? undefined : blocks.findLast((block) => block.kind === "agent");
 
+  const again = isOwn(answered(view.entries)?.author, ui.me);
+
   const titleOf = (threadId: string) => threads.find((thread) => thread.id === threadId)?.title;
 
   // The line under the transcript says that the agent thinks: a block with no step yet adds nothing.
@@ -2568,10 +2641,14 @@ const transcript = (
           return h.div
             .class("msg-user-body")
             .children(
+              authorLine(h, block.entry.author, ui.me),
               messageAttachments(h, projectId, block.entry.attachments),
               block.entry.text.trim() === ""
                 ? null
                 : h.div.class("bubble").children(block.entry.text),
+              block.entry.unanswered === true && index === shown.length - 1
+                ? unansweredLine(h)
+                : null,
             );
         case "agent":
           return view.live?.entryId === block.entry.id
@@ -2675,7 +2752,7 @@ const transcript = (
         body,
         view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
           ? null
-          : turnTools(h, block, ui, block === lastReply),
+          : turnTools(h, block, ui, block === lastReply, again),
       );
   });
 };
@@ -2791,7 +2868,7 @@ const joinDrafts = (back: string, draft: string) =>
   draft.trim() === "" ? back : back.trim() === "" ? draft : `${back.trimEnd()}\n\n${draft}`;
 
 /** Messages the agent has not taken yet, after the last block of the transcript. */
-const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>) =>
+const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>, me: string | null) =>
   waiting.map((message) => {
     const act = (text: string, onClick: Msg) =>
       h.button.class("waiting-action").attr("type", "button").on("click", onClick).children(text);
@@ -2803,6 +2880,7 @@ const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>) =>
         h.div
           .class("msg-user-body")
           .children(
+            authorLine(h, message.author, me),
             stagedFiles(h, stagedAgain(message.attachments)),
             message.text.trim() === "" ? null : h.div.class("bubble").children(message.text),
           ),
@@ -2811,7 +2889,9 @@ const waitingMessages = (h: H, waiting: ReadonlyArray<WaitingMessage>) =>
           .children(
             h.span.children("Waiting"),
             act("Send now", ThreadPageMessage.ClickedSendNow({ requestId: message.requestId })),
-            act("Edit", ThreadPageMessage.ClickedTakeBack({ message, edit: true })),
+            isOwn(message.author, me)
+              ? act("Edit", ThreadPageMessage.ClickedTakeBack({ message, edit: true }))
+              : null,
             act("Remove", ThreadPageMessage.ClickedTakeBack({ message, edit: false })),
           ),
       );
@@ -2836,6 +2916,8 @@ type ChatUi = {
   readonly menu: string | null;
   readonly copied: string | null;
   readonly reactions: Readonly<Record<string, ReadonlyArray<string>>>;
+  /** The id of the person signed in. */
+  readonly me: string | null;
 };
 
 /** Time, react, reply, copy and more: shown over a message on hover or focus. */
@@ -2987,7 +3069,9 @@ const chatTranscript = (
   const threadHref = (threadId: string) =>
     AppRoute.Thread.href({ params: { projectId, threadId } });
 
-  return chatItemsOf(entries).map((item) => {
+  const items = chatItemsOf(entries);
+
+  return items.map((item, index) => {
     switch (item.kind) {
       case "user":
         return h.div
@@ -2995,9 +3079,11 @@ const chatTranscript = (
           .attr("id", `m-${item.id}`)
           .class("msg msg-user")
           .children(
-            messageActions(h, ui, item, true, null, now),
+            messageActions(h, ui, item, isOwn(item.author, ui.me), null, now),
+            authorLine(h, item.author, ui.me),
             messageAttachments(h, projectId, item.attachments),
             item.text.trim() === "" ? null : h.div.class("bubble").children(item.text),
+            item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
             reactionChips(h, item.id, ui.reactions[item.id]),
           );
       case "agent":
@@ -3227,6 +3313,11 @@ export const ThreadPageNoDeps = Html.component({
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
     credentials: { query: ListCredentials, args: () => ({}) },
+    teamCredentials: {
+      query: ListTeamCredentials,
+      args: ({ queries }) =>
+        AsyncResult.getOrElse(queries.project, () => null)?.sharing === undefined ? undefined : {},
+    },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
     checks: {
       query: ListPullRequestChecks,
@@ -3250,7 +3341,7 @@ export const ThreadPageNoDeps = Html.component({
           : undefined;
       },
     },
-    // Only read for the greeting of a project chat.
+    // For the greeting of a project chat, and to tell the person's own messages from others'.
     me: { query: GetMe, args: () => ({}) },
     changeDiff: {
       query: GetChangeDiff,
@@ -3578,11 +3669,14 @@ export const ThreadPageNoDeps = Html.component({
     },
     RecalledLast: ($) => {
       const view = viewOf($.queries.feed);
-      const waiting = view?.summary?.waiting?.at(-1);
+      const me = AsyncResult.getOrElse($.queries.me, () => null)?.member.id ?? null;
+      const waiting = view?.summary?.waiting?.findLast((message) => isOwn(message.author, me));
 
       if (waiting !== undefined) return $.run(takeBack($.props.threadId, waiting, true));
 
-      const last = view?.entries.findLast((entry) => Entry.guards.User(entry));
+      const last = view?.entries
+        .filter((entry) => Entry.guards.User(entry))
+        .findLast((entry) => isOwn(entry.author, me));
 
       return last === undefined
         ? $.model
@@ -3862,7 +3956,7 @@ export const ThreadPageNoDeps = Html.component({
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
     ClickedRetry: ($) => {
-      const last = viewOf($.queries.feed)?.entries.findLast((entry) => Entry.guards.User(entry));
+      const last = answered(viewOf($.queries.feed)?.entries ?? []);
 
       return last === undefined
         ? $.model
@@ -3926,8 +4020,11 @@ export const ThreadPageNoDeps = Html.component({
       (): ReadonlyArray<ThreadSummary> => [],
     );
 
+    const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
+
+    // A shared project runs on the organization's keys only.
     const credentials = AsyncResult.getOrElse(
-      h.queries.credentials,
+      project?.sharing === undefined ? h.queries.credentials : h.queries.teamCredentials,
       (): ReadonlyArray<Credential> => [],
     );
 
@@ -3992,6 +4089,7 @@ export const ThreadPageNoDeps = Html.component({
                 threads: threads.filter(
                   (thread) => thread.kind === "worker" && thread.id !== h.props.threadId,
                 ),
+                farstep: project?.sharing !== undefined,
               },
             );
 
@@ -4080,18 +4178,21 @@ export const ThreadPageNoDeps = Html.component({
                           : null,
                         summary === null
                           ? null
-                          : waitingBanner(h, summary, credential !== undefined),
+                          : waitingBanner(
+                              h,
+                              summary,
+                              credential !== undefined,
+                              project?.sharing === undefined
+                                ? null
+                                : { admin: me?.role === "admin" },
+                            ),
                         pending === null ? null : pendingBlock(h, pending),
                         pending === null || summary?.state === "Working"
                           ? null
                           : activityLine(h, "Thinking"),
                         value.entries.length === 0 && pending === null
                           ? orchestrator && project !== null
-                            ? projectStart(
-                                h,
-                                project,
-                                AsyncResult.getOrElse(h.queries.me, () => null)?.member.name ?? "",
-                              )
+                            ? projectStart(h, project, me?.name ?? "")
                             : h.div
                                 .class("thread-empty")
                                 .children(
@@ -4111,7 +4212,7 @@ export const ThreadPageNoDeps = Html.component({
                               value.entries,
                               value.live?.entryId ?? null,
                               threads,
-                              model,
+                              { ...model, me: me?.id ?? null },
                               model.artifact,
                             )
                           : transcript(
@@ -4122,12 +4223,12 @@ export const ThreadPageNoDeps = Html.component({
                               threads,
                               credentials,
                               model.artifact,
-                              model,
+                              { ...model, me: me?.id ?? null },
                             )),
                         summary?.state === "Working"
                           ? activityLine(h, activityOf(value), turnStart(value.entries))
                           : null,
-                        ...waitingMessages(h, summary?.waiting ?? []),
+                        ...waitingMessages(h, summary?.waiting ?? [], me?.id ?? null),
                         summary === null || orchestrator || conversation
                           ? null
                           : prCard(
@@ -4203,7 +4304,9 @@ export const ThreadPageNoDeps = Html.component({
                                 "placeholder",
                                 suggestion ??
                                   (orchestrator
-                                    ? `Message ${projectName}`
+                                    ? project?.sharing?.replies === "mention"
+                                      ? `Message ${projectName}, or @Farstep for an answer`
+                                      : `Message ${projectName}`
                                     : conversation
                                       ? "Reply"
                                       : "Reply to this thread"),
@@ -4456,6 +4559,7 @@ export const ThreadPageNoDeps = Html.component({
                           label: credential.label,
                           renew: credential.id,
                           method: "browser",
+                          team: false,
                           attempt: model.signIn,
                         },
                         onEmit: {
@@ -4501,6 +4605,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     GetProject.layer,
     ListThreads.layer,
     ListCredentials.layer,
+    ListTeamCredentials.layer,
     GetModelSettings.layer,
     GetMe.layer,
     ListPullRequestChecks.layer,

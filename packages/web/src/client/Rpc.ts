@@ -61,6 +61,18 @@ export class ListCredentials extends UiRpc.QueryService<ListCredentials>()(
   },
 ) {}
 
+/** The organization's keys, which shared projects run on. */
+export class ListTeamCredentials extends UiRpc.QueryService<ListTeamCredentials>()(
+  "farstep/ListTeamCredentials",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListTeamCredentials",
+    tags: [CredentialsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
 /** Starts the sign-in workspace when Credentials opens; the answer is the id to sign in on. */
 export class WarmSignIn extends UiRpc.QueryService<WarmSignIn>()("farstep/WarmSignIn", {
   group: Api,
@@ -164,6 +176,23 @@ export class DeleteProject extends UiRpc.CommandService<DeleteProject>()("farste
   tag: "DeleteProject",
   invalidates: () => [ProjectsTag],
 }) {}
+
+export class ShareProject extends UiRpc.CommandService<ShareProject>()("farstep/ShareProject", {
+  group: Api,
+  client: ApiClient,
+  tag: "ShareProject",
+  invalidates: () => [ProjectsTag, ThreadsTag, EnvironmentsTag, ControlsTag],
+}) {}
+
+export class SetProjectSharing extends UiRpc.CommandService<SetProjectSharing>()(
+  "farstep/SetProjectSharing",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SetProjectSharing",
+    invalidates: () => [ProjectsTag],
+  },
+) {}
 
 /** Make a repository stored in Farstep and add it to the project. */
 export class CreateCodeRepo extends UiRpc.CommandService<CreateCodeRepo>()(
@@ -947,6 +976,7 @@ export class SendReview extends UiRpc.CommandService<SendReview>()("farstep/Send
 
 export const MeTag = Query.Tag("me");
 export const MembersTag = Query.Tag("members");
+export const TeamSpendTag = Query.Tag("team-spend");
 export const DevicesTag = Query.Tag("devices");
 export const PasskeysTag = Query.Tag("passkeys");
 export const AuthSettingsTag = Query.Tag("auth-settings");
@@ -1007,6 +1037,31 @@ export class ListMembers extends UiRpc.QueryService<ListMembers>()("farstep/List
   tag: "ListMembers",
   tags: [MembersTag],
   staleTime: "15 seconds",
+}) {}
+
+/** Everyone on this Farstep, to pick who a shared project is for. */
+export class ListPeople extends UiRpc.QueryService<ListPeople>()("farstep/ListPeople", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListPeople",
+  tags: [MembersTag],
+  staleTime: "30 seconds",
+}) {}
+
+/** What the shared projects cost the organization this month. */
+export class GetTeamSpend extends UiRpc.QueryService<GetTeamSpend>()("farstep/GetTeamSpend", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetTeamSpend",
+  tags: [TeamSpendTag],
+  staleTime: "15 seconds",
+}) {}
+
+export class SetTeamLimit extends UiRpc.CommandService<SetTeamLimit>()("farstep/SetTeamLimit", {
+  group: Api,
+  client: ApiClient,
+  tag: "SetTeamLimit",
+  invalidates: () => [TeamSpendTag],
 }) {}
 
 export class InviteMember extends UiRpc.CommandService<InviteMember>()("farstep/InviteMember", {

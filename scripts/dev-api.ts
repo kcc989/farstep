@@ -5,6 +5,7 @@
  *
  *   bun scripts/dev-api.ts            # listens on :8787
  *   FARSTEP_DEV_FRESH=1 bun scripts/dev-api.ts   # no model and no chat: the welcome flow
+ *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
 import { readFileSync } from "node:fs";
@@ -52,6 +53,7 @@ import {
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
 import { Card, formatCard } from "@farstep/contract/Card";
+import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
 import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
@@ -61,6 +63,8 @@ import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox
 import {
   STORAGE_QUOTA_BYTES,
   activityOf,
+  mayOpen,
+  modelOf,
   normalizeFilePath,
   type McpEventSubscription,
   type MemoryFile,
@@ -183,6 +187,11 @@ const credentials: Array<Credential> = [
     createdAt: now - 3 * 24 * 60 * MINUTE,
   },
 ];
+
+/** The organization's keys, which shared projects run on. */
+const teamCredentials: Array<Credential> = [];
+
+let teamLimit: number | null = 200;
 
 const environments: Array<Environment> = [
   {
@@ -1885,6 +1894,15 @@ const setWaiting = (threadId: string, waiting: NonNullable<ThreadSummary["waitin
 /** Take a message: show it, answer it, then take the first one that waits. */
 const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
   Effect.gen(function* () {
+    const summaryNow = threads.get(threadId)?.summary;
+    const sharing = projects.find((item) => item.id === summaryNow?.projectId)?.sharing;
+
+    // The real Api asks a small model about the unclear ones: here they get an answer.
+    const answers =
+      sharing === undefined ||
+      summaryNow?.kind === "worker" ||
+      answerTo(sharing.replies, message.text, true) !== "no";
+
     yield* append(
       threadId,
       Entry.cases.User.make({
@@ -1892,8 +1910,12 @@ const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
         at: Date.now(),
         text: message.text,
         attachments: [...message.attachments],
+        ...(message.author && { author: message.author }),
+        ...(!answers && { unanswered: true }),
       }),
     );
+
+    if (!answers) return yield* takeNext(threadId);
 
     const fiber = yield* Effect.forkDetach(
       Effect.gen(function* () {
@@ -2069,13 +2091,32 @@ let members: Array<Member> = [
   },
 ];
 
-const me = (): Member => {
-  const found = members.find((item) => item.id === "u1") ?? members[0];
+/** Who calls: "<owner token>" is the first person, "<owner token>:u2" the second. */
+const callerId = (headers: Readonly<Record<string, string | undefined>>) =>
+  /:(\w+)$/.exec(headers["authorization"] ?? "")?.[1] ?? "u1";
+
+/** Whether a person has this project in their lists. The unshared ones are the first person's. */
+const seenBy = (project: Project, userId: string) =>
+  project.sharing === undefined ? userId === "u1" : mayOpen(project.sharing, userId);
+
+const me = (userId = "u1"): Member => {
+  const found = members.find((item) => item.id === userId) ?? members[0];
 
   if (found === undefined) throw new Error("no members");
 
   return found;
 };
+
+const teamSpend = () => ({
+  month: monthOf(Date.now()),
+  totalUsd: 48.31,
+  limitUsd: teamLimit,
+  people: [
+    { userId: "u2", name: "Ana", costUsd: 29.4 },
+    { userId: "u1", name: "Casey", costUsd: 16.02 },
+    { userId: null, name: "Scheduled tasks and other automatic work", costUsd: 2.89 },
+  ],
+});
 
 let devices: Array<Device> = [
   {
@@ -2228,16 +2269,22 @@ const devChecks = (repository: string, sha: string) => {
 };
 
 const handlers = Api.toLayer({
-  ListProjects: () =>
+  ListProjects: (_, { headers }) =>
     Effect.sync(() =>
-      projects.map((project) => ({
-        ...project,
-        ...activityOf(
-          [...threads.values()].flatMap((thread) =>
-            thread.summary.projectId === project.id ? [thread.summary] : [],
-          ),
-        ),
-      })),
+      projects.flatMap((project) =>
+        seenBy(project, callerId(headers))
+          ? [
+              {
+                ...project,
+                ...activityOf(
+                  [...threads.values()].flatMap((thread) =>
+                    thread.summary.projectId === project.id ? [thread.summary] : [],
+                  ),
+                ),
+              },
+            ]
+          : [],
+      ),
     ),
   CreateProject: ({ id: chosen, name, instructions, repositories, kind }) =>
     Effect.sync(() => {
@@ -2276,7 +2323,45 @@ const handlers = Api.toLayer({
 
       return project;
     }),
-  GetProject: ({ projectId: key }) => projectOf(key),
+  GetProject: ({ projectId: key }, { headers }) =>
+    Effect.flatMap(projectOf(key), (project) =>
+      seenBy(project, callerId(headers)) ? Effect.succeed(project) : missing("project", key),
+    ),
+  ShareProject: ({ projectId: key, access, members: added, keepConnections }, { headers }) =>
+    Effect.gen(function* () {
+      const project = yield* projectOf(key);
+      const by = callerId(headers);
+      const model = teamModel(project.model, teamCredentials);
+
+      if (model === null)
+        return yield* new Invalid({
+          message:
+            "A shared project runs on the organization's keys, and there is none yet. An admin adds one in Settings > Organization.",
+        });
+
+      return yield* patchProject(key, {
+        model,
+        orchestratorModel: teamModel(modelOf(project, "orchestrator"), teamCredentials),
+        mcp: keepConnections ? project.mcp : [],
+        sharing: { access, members: [...new Set([by, ...added])], sharedBy: by, replies: "auto" },
+      });
+    }),
+  SetProjectSharing: ({ projectId: key, access, members: listed, replies }) =>
+    Effect.gen(function* () {
+      const { sharing } = yield* projectOf(key);
+
+      if (sharing === undefined)
+        return yield* new Invalid({ message: "This project is not shared." });
+
+      return yield* patchProject(key, {
+        sharing: {
+          ...sharing,
+          access: access ?? sharing.access,
+          members: [...new Set([sharing.sharedBy, ...(listed ?? sharing.members)])],
+          replies: replies ?? sharing.replies,
+        },
+      });
+    }),
   DeleteProject: ({ projectId: key }) =>
     Effect.sync(() => {
       const at = projects.findIndex((project) => project.id === key);
@@ -2318,10 +2403,15 @@ const handlers = Api.toLayer({
     Effect.sleep("600 millis").pipe(
       Effect.as({ text: "Find out why the lamp log stops on the ninth of March." }),
     ),
-  SendMessage: ({ threadId, text, requestId, attachments }) =>
+  SendMessage: ({ threadId, text, requestId, attachments }, { headers }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
-      const message = { requestId, text, attachments: attachments ?? [] };
+      const { sharing } = yield* projectOf(thread.summary.projectId);
+      const by = me(callerId(headers));
+      const base = { requestId, text, attachments: attachments ?? [] };
+
+      const message: WaitingMessage =
+        sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
 
       if (answering.has(threadId) || thread.summary.state === "Working")
         yield* setWaiting(threadId, [...waitingOf(threadId), message]);
@@ -3059,8 +3149,11 @@ const handlers = Api.toLayer({
 
       return replaceIssue({ ...issue, threadId: started.id, updatedAt: Date.now() });
     }),
-  ListCredentials: () => Effect.succeed(credentials),
-  StartAuth: ({ provider, label, method, credentialId }) => {
+  ListCredentials: (_, { headers }) =>
+    Effect.succeed(callerId(headers) === "u1" ? credentials : []),
+  ListTeamCredentials: () => Effect.succeed(teamCredentials),
+  StartAuth: ({ provider, label, method, credentialId, team }) => {
+    const saved = team === true ? teamCredentials : credentials;
     // A sign-in on a credential the owner has keeps its id. As on the real server, the id
     // also names the sign-in, so a sign-in cut off can start again on it.
     const key = credentialId ?? CredentialId.make(id("cred"));
@@ -3105,24 +3198,25 @@ const handlers = Api.toLayer({
         Effect.sync(() => {
           if (!AuthStep.guards.Done(step)) return;
 
-          const index = credentials.findIndex((item) => item.id === step.credential.id);
+          const index = saved.findIndex((item) => item.id === step.credential.id);
 
-          if (index >= 0) credentials.splice(index, 1, step.credential);
-          else credentials.push(step.credential);
+          if (index >= 0) saved.splice(index, 1, step.credential);
+          else saved.push(step.credential);
         }),
       ),
     );
   },
   WarmSignIn: ({ credentialId }) => Effect.succeed(credentialId ?? CredentialId.make(id("cred"))),
   AuthInput: ({ text }) => Effect.asVoid(Queue.offer(authInputs, text)),
-  DeleteCredential: ({ credentialId }) =>
+  DeleteCredential: ({ credentialId, team }) =>
     Effect.sync(() => {
-      const index = credentials.findIndex((item) => item.id === credentialId);
+      const saved = team === true ? teamCredentials : credentials;
+      const index = saved.findIndex((item) => item.id === credentialId);
 
-      if (index >= 0) credentials.splice(index, 1);
+      if (index >= 0) saved.splice(index, 1);
     }),
   ListEnvironments: () => Effect.succeed(environments),
-  SaveEnvironment: ({ id: key, secretValues: _values, ...rest }) =>
+  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, ...rest }) =>
     Effect.sync(() => {
       const environment: Environment = { id: key ?? EnvironmentId.make(id("env")), ...rest };
       const index = environments.findIndex((item) => item.id === environment.id);
@@ -3396,7 +3490,8 @@ const handlers = Api.toLayer({
       );
     }),
 
-  GetMe: () => Effect.sync(() => ({ member: me(), deviceId: "dev1" })),
+  GetMe: (_, { headers }) =>
+    Effect.sync(() => ({ member: me(callerId(headers)), deviceId: "dev1" })),
 
   UpdateMe: ({ name, email }) =>
     Effect.sync(() => {
@@ -3436,6 +3531,18 @@ const handlers = Api.toLayer({
     }),
 
   ListMembers: () => Effect.sync(() => members),
+
+  ListPeople: () =>
+    Effect.sync(() => members.map((item) => ({ id: item.id, name: item.name, email: item.email }))),
+
+  GetTeamSpend: () => Effect.sync(() => teamSpend()),
+
+  SetTeamLimit: ({ limitUsd }) =>
+    Effect.sync(() => {
+      teamLimit = limitUsd;
+
+      return teamSpend();
+    }),
 
   InviteMember: ({ email, name, role }) =>
     Effect.gen(function* () {
@@ -3502,7 +3609,7 @@ const claimCode = process.env["FARSTEP_CLAIM_CODE"] ?? "";
 const authorized = (request: Request) => {
   const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? null;
 
-  return token !== null && token === owner;
+  return token !== null && token.replace(/:\w+$/, "") === owner;
 };
 
 const rpcRoutes = RpcServer.layerHttp({ group: Api, path: "/rpc", protocol: "http" }).pipe(
@@ -3587,7 +3694,7 @@ Bun.serve({
       });
 
     if (url.pathname === "/claim" && request.method === "POST") {
-      const token = request.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
+      const token = request.headers.get("authorization")?.replace(/^Bearer |:\w+$/g, "") ?? "";
 
       if (owner === null && claimCode !== "" && request.headers.get("x-claim-code") !== claimCode)
         return withCors(new Response("claim code needed\n", { status: 403 }));

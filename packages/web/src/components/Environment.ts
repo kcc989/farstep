@@ -441,6 +441,7 @@ const EnvironmentEditor = Html.component({
         return $.evolve({ notice: null }).run(
           SaveEnvironment.make({
             id: environment === null ? null : environment.id,
+            projectId: $.props.project.id,
             name: $.model.name.trim() || "Default",
             image: environment?.image ?? IMAGE,
             setupScript: $.model.setup,
