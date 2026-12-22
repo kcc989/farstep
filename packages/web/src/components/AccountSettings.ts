@@ -38,7 +38,7 @@ const sections: Record<SettingsSection, { readonly label: string; readonly glyph
   general: { label: "General", glyph: "tuning" },
   preferences: { label: "Preferences", glyph: "threads" },
   models: { label: "Models", glyph: "layers" },
-  tools: { label: "Tools", glyph: "wrench" },
+  tools: { label: "Tools", glyph: "blocks" },
   account: { label: "Account", glyph: "person" },
   team: { label: "Team", glyph: "people" },
 };
