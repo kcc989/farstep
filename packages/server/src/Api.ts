@@ -152,7 +152,7 @@ import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import { MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
-import Thread, { MACHINE_REQUEST } from "./Thread.ts";
+import Thread from "./Thread.ts";
 import Users from "./Users.ts";
 import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 import {
@@ -163,6 +163,7 @@ import {
   WEB_ORIGIN_HEADER,
 } from "@farstep/contract/User";
 import * as Auth from "./lib/Auth.ts";
+import { isReserved } from "./lib/Source.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
 import * as Guard from "./lib/Guard.ts";
@@ -2328,7 +2329,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
             yield* projects
               .getByName(link.projectId)
-              .send(ThreadId.make(link.threadId), prompt.text, `linear:${newId("p")}`);
+              .send(
+                ThreadId.make(link.threadId),
+                prompt.text,
+                `linear:${newId("p")}`,
+                [],
+                undefined,
+                "linear",
+              );
           }),
 
         Stop: (stop) =>
@@ -3586,7 +3594,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
               else {
                 // These ids are for messages that Farstep makes, which carry no name.
-                if (MACHINE_REQUEST.test(payload.requestId))
+                if (isReserved(payload.requestId))
                   return yield* new Invalid({ message: "This request id is reserved." });
 
                 const who = yield* currentCaller;

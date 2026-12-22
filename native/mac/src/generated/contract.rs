@@ -1941,6 +1941,42 @@ pub enum RunTrigger {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MessageSource {
+    #[serde(rename = "person")]
+    Person,
+    #[serde(rename = "linear")]
+    Linear,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "thread")]
+    Thread,
+    #[serde(rename = "schedule")]
+    Schedule,
+    #[serde(rename = "event")]
+    Event,
+    #[serde(rename = "issue")]
+    Issue,
+    #[serde(rename = "auto-fix")]
+    AutoFix,
+    #[serde(rename = "conflict")]
+    Conflict,
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "checks")]
+    Checks,
+    #[serde(rename = "reminder")]
+    Reminder,
+    #[serde(rename = "approval")]
+    Approval,
+    #[serde(rename = "answer")]
+    Answer,
+    #[serde(rename = "reaction")]
+    Reaction,
+    #[serde(rename = "tool-result")]
+    ToolResult,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum RunOutcome {
     #[serde(rename = "completed")]
     Completed,
@@ -1970,6 +2006,8 @@ pub struct Run {
     #[serde(rename = "threadKind")]
     pub thread_kind: ThreadKind,
     pub trigger: RunTrigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<MessageSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<Author>,
     pub prompt: String,

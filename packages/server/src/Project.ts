@@ -50,7 +50,7 @@ import {
 } from "@farstep/contract/Customization";
 import { parseEnv } from "@farstep/contract/Environment";
 import { preferencesPrompt } from "@farstep/contract/Preferences";
-import { MAX_RUNS, Run } from "@farstep/contract/Run";
+import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
 import { describeCron, ScheduledTask } from "@farstep/contract/Schedule";
@@ -364,6 +364,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         userId === undefined ? Effect.succeed(spaceName) : spaceOfPerson(userId);
 
       const handing = yield* Semaphore.make(1);
+      /** One pass at a time: a second would take a turn that began after the first. */
+      const settling = yield* Semaphore.make(1);
 
       /**
        * A project from before connections belonged to a person hands them over with their
@@ -1118,7 +1120,7 @@ This project is shared, so it has no general memory: use only the project scope,
           { concurrency: 4, discard: true },
         );
         yield* kv.remove("moving");
-      });
+      }).pipe(settling.withPermits(1));
 
       const contextFor = (kind: "orchestrator" | "worker") =>
         Effect.andThen(settleMove, contextNow(kind));
@@ -1228,6 +1230,7 @@ This project is shared, so it has no general memory: use only the project scope,
         title: string,
         task: string,
         requestId: string,
+        source: MessageSource,
         attachments: ReadonlyArray<Attachment> = [],
         author?: Author,
         forwarded?: Forwarded,
@@ -1253,6 +1256,7 @@ This project is shared, so it has no general memory: use only the project scope,
             undefined,
             attachments,
             author,
+            source,
             forwarded,
           );
 
@@ -1317,7 +1321,11 @@ This project is shared, so it has no general memory: use only the project scope,
           ),
         send: (reviewer, agent, target, text, requestId) =>
           reviewContext(agent, target).pipe(
-            Effect.flatMap((context) => threads.getByName(reviewer).send(text, requestId, context)),
+            Effect.flatMap((context) =>
+              threads
+                .getByName(reviewer)
+                .send(text, requestId, context, undefined, [], undefined, "review"),
+            ),
           ),
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
@@ -1376,16 +1384,27 @@ This project is shared, so it has no general memory: use only the project scope,
               ? Effect.gen(function* () {
                   yield* threads
                     .getByName(project.orchestratorId)
-                    .send(text, requestId, yield* contextFor("orchestrator"));
+                    .send(
+                      text,
+                      requestId,
+                      yield* contextFor("orchestrator"),
+                      undefined,
+                      [],
+                      undefined,
+                      "schedule",
+                    );
 
                   return project.orchestratorId;
                 })
-              : startWorker(`${task.title} · ${day}`, text, requestId).pipe(
+              : startWorker(`${task.title} · ${day}`, text, requestId, "schedule").pipe(
                   Effect.map((summary) => summary.id),
                 );
 
           const outcome = yield* Effect.exit(start);
-          const latest = (yield* taskOf(task.id)) ?? task;
+          const latest = yield* taskOf(task.id);
+
+          // Deleted while the run started: it stays deleted.
+          if (latest === null) return task;
 
           return yield* saveTask(
             Exit.match(outcome, {
@@ -1539,12 +1558,20 @@ This project is shared, so it has no general memory: use only the project scope,
             if (project.kind === "conversation") {
               yield* threads
                 .getByName(project.orchestratorId)
-                .send(task, requestId, yield* contextFor("orchestrator"));
+                .send(
+                  task,
+                  requestId,
+                  yield* contextFor("orchestrator"),
+                  undefined,
+                  [],
+                  undefined,
+                  "event",
+                );
 
               return;
             }
 
-            yield* startWorker(title, task, requestId);
+            yield* startWorker(title, task, requestId, "event");
           }).pipe(Effect.ignore),
       });
 
@@ -1620,6 +1647,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 undefined,
                 asked.attachments,
                 asked.author,
+                "route",
                 forwarded,
               );
           }
@@ -1630,6 +1658,7 @@ This project is shared, so it has no general memory: use only the project scope,
               decision.title ?? titleOf(task),
               task,
               requestId,
+              "route",
               asked.attachments,
               asked.author,
               forwarded,
@@ -1688,13 +1717,19 @@ This project is shared, so it has no general memory: use only the project scope,
             `#${issue.number} ${issue.title}`.slice(0, 200),
             issueTask(issue),
             `issue:${issue.id}:${issue.threadId ?? "first"}`,
+            "issue",
             [],
             author,
           );
 
+          // The start took calls: the owner may have edited, closed or deleted the issue.
+          const latest = yield* issueOf(issue.id);
+
+          if (latest === null) return { summary, issue };
+
           const saved = yield* saveIssue({
-            ...issue,
-            state: "open",
+            ...latest,
+            state: latest.state === issue.state ? "open" : latest.state,
             threadId: summary.id,
             updatedAt: Date.now(),
           });
@@ -2003,9 +2038,17 @@ This project is shared, so it has no general memory: use only the project scope,
               project.kind === "conversation"
                 ? yield* threads
                     .getByName(project.orchestratorId)
-                    .send(task, requestId, yield* contextFor("orchestrator"))
+                    .send(
+                      task,
+                      requestId,
+                      yield* contextFor("orchestrator"),
+                      undefined,
+                      [],
+                      undefined,
+                      "linear",
+                    )
                     .pipe(Effect.as(project.orchestratorId))
-                : (yield* startWorker(title, task, requestId)).id;
+                : (yield* startWorker(title, task, requestId, "linear")).id;
 
             yield* kv.put(Schema.String, `linear:thread:${threadId}`, sessionId);
 
@@ -2020,6 +2063,7 @@ This project is shared, so it has no general memory: use only the project scope,
           attachments: ReadonlyArray<Attachment> = [],
           /** In a shared project: who writes, and the space their notifications go to. */
           sender?: { readonly author: Author; readonly space: string },
+          source: MessageSource = "person",
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -2042,6 +2086,7 @@ This project is shared, so it has no general memory: use only the project scope,
                   undefined,
                   attachments,
                   sender?.author,
+                  source,
                 );
 
             const kind = threadId === project.orchestratorId ? "orchestrator" : "worker";
@@ -2055,6 +2100,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 undefined,
                 attachments,
                 sender?.author,
+                source,
               );
           }),
 
@@ -2204,6 +2250,7 @@ This project is shared, so it has no general memory: use only the project scope,
               }),
               [],
               yield* authorOf(sender.id),
+              "thread",
             );
 
             return null;
@@ -2238,6 +2285,7 @@ This project is shared, so it has no general memory: use only the project scope,
               title,
               `Task from the thread "${sender.title}" (id ${sender.id}):\n\n${task}`,
               requestId,
+              "thread",
               [],
               yield* authorOf(sender.id),
             );
@@ -2277,7 +2325,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (full !== null) return { ok: false as const, reason: full };
 
-            const summary = yield* startWorker(title, task, `${kept}:${last ?? "first"}`);
+            const summary = yield* startWorker(title, task, `${kept}:${last ?? "first"}`, "issue");
 
             yield* kv.put(ThreadId, kept, summary.id);
 

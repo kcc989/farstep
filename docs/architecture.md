@@ -106,9 +106,12 @@ The project keeps the newest 2000 records under `run:<end time>:<request id>` an
 changes one after that. `ListRuns` reads them, newest first, for one thread, one project
 or all projects.
 
-What started a run comes from the turn's request id (`sched:`, `autofix:`, `route:`,
-`relay:`, `linear:`, `evt:`, `appr-`, `mcp:`); an id with no known prefix is an owner
-message. See `triggerOf` in `packages/contract/src/Run.ts`.
+Whoever sends a message to a thread names its source (`MessageSource` in
+`packages/contract/src/Run.ts`). The thread keeps it with the message, the turn and the
+run. Only the source "person" is a person's own words. The request id only keeps one
+delivery from running twice; it is read for a source only on messages stored before that
+field (`packages/server/src/lib/Source.ts`). A run's `trigger` is the nearest word that
+older clients know.
 
 A thread's summary also carries `spend`: cost, tokens and runs since the thread started.
 It changes with each usage report, so clients see it live. Cost is what the provider or

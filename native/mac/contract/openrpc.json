@@ -19825,6 +19825,27 @@
                   "tool-result"
                 ]
               },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "person",
+                  "linear",
+                  "route",
+                  "thread",
+                  "schedule",
+                  "event",
+                  "issue",
+                  "auto-fix",
+                  "conflict",
+                  "review",
+                  "checks",
+                  "reminder",
+                  "approval",
+                  "answer",
+                  "reaction",
+                  "tool-result"
+                ]
+              },
               "author": {
                 "type": "object",
                 "properties": {

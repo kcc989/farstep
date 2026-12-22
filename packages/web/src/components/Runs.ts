@@ -1,7 +1,13 @@
 import type { Credential } from "@farstep/contract/Credential";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Project } from "@farstep/contract/Project";
-import { type Run, RUNS_LIMIT, RUNS_PAGE, type RunTrigger } from "@farstep/contract/Run";
+import {
+  type MessageSource,
+  type Run,
+  RUNS_LIMIT,
+  RUNS_PAGE,
+  type RunTrigger,
+} from "@farstep/contract/Run";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Component, UiSchema } from "effect/ui";
@@ -15,6 +21,26 @@ const Message = UiSchema.TaggedEnum({ ClickedMore: {} });
 
 type H = Html.H<typeof Message.Type>;
 
+const SOURCE: Record<MessageSource, string> = {
+  person: "Your message",
+  linear: "Linear",
+  route: "Project chat",
+  thread: "Another thread",
+  schedule: "Scheduled task",
+  event: "MCP event",
+  issue: "Issue",
+  "auto-fix": "Auto-fix",
+  conflict: "Merge conflict",
+  review: "Review agent",
+  checks: "Checks",
+  reminder: "Reminder",
+  approval: "Tool approval",
+  answer: "Answer to a question",
+  reaction: "Reaction",
+  "tool-result": "Late tool result",
+};
+
+/** For runs from before the source was kept. */
 const TRIGGER: Record<RunTrigger, string> = {
   message: "Your message",
   route: "Project chat",
@@ -33,6 +59,9 @@ const OUTCOME: Record<Run["outcome"], string> = {
   interrupted: "Interrupted",
   failed: "Failed",
 };
+
+const startedBy = (run: Run) =>
+  run.source === undefined ? TRIGGER[run.trigger] : SOURCE[run.source];
 
 const dayOf = (at: number) =>
   new Date(at).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
@@ -112,7 +141,7 @@ const runRow = (h: H, run: Run, lookup: Lookup) => {
               .children(
                 [
                   timeOf(run.startedAt),
-                  run.author === undefined ? TRIGGER[run.trigger] : run.author.name,
+                  run.author === undefined ? startedBy(run) : run.author.name,
                   modelName(run.model),
                   duration(run.endedAt - run.startedAt),
                   count(calls, "tool call", "tool calls"),
@@ -134,9 +163,7 @@ const runRow = (h: H, run: Run, lookup: Lookup) => {
             fact(
               h,
               "Started by",
-              run.author === undefined
-                ? TRIGGER[run.trigger]
-                : `${run.author.name} (${TRIGGER[run.trigger]})`,
+              run.author === undefined ? startedBy(run) : `${run.author.name} (${startedBy(run)})`,
             ),
             fact(h, "Started", exactTime(run.startedAt)),
             fact(h, "Ended", exactTime(run.endedAt)),
