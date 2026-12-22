@@ -30,6 +30,7 @@ import {
   type ThreadShare,
   type ChangeRequest,
   type ThreadSummary,
+  outcomeLabel,
   type WorkerReport,
   type Author,
   QUICK_REACTIONS,
@@ -922,12 +923,6 @@ const stepsView = (
       );
 };
 
-const outcomeLabel: Record<WorkerReport["outcome"], string> = {
-  done: "Done",
-  blocked: "Blocked",
-  failed: "Failed",
-};
-
 const testsLabel = (report: WorkerReport) => {
   if (report.testsPassed === null && report.testsFailed === null) return "Not run";
 
@@ -963,7 +958,7 @@ const reportCard = (
           h.span.class("fact-key").children("Outcome"),
           h.span
             .class("fact-value", report.outcome !== "done" && "danger")
-            .children(outcomeLabel[report.outcome]),
+            .children(outcomeLabel(report)),
         ),
       h.div.class("fact").children(
         h.span.class("fact-key").children("Pull request"),
@@ -3226,7 +3221,7 @@ const reportMeta = (h: H, report: WorkerReport) => {
   const parts: Array<Content> = [];
 
   if (report.outcome !== "done")
-    parts.push(h.span.key("outcome").class("danger").children(outcomeLabel[report.outcome]));
+    parts.push(h.span.key("outcome").class("danger").children(outcomeLabel(report)));
 
   if (report.prUrl !== null)
     parts.push(

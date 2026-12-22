@@ -1,6 +1,6 @@
 import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
-import { compactCommand, type WorkerReport } from "@farstep/contract/Thread";
+import { compactCommand } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -870,15 +870,7 @@ const cliAdapter =
                   `if [ -x /opt/farstep/bin/stop-turn ]; then /opt/farstep/bin/stop-turn ${quote(turnId)}; else pkill -f /opt/farstep/bin/turn || true; fi`,
                 ),
           ).pipe(Effect.ignore),
-          report: Effect.sync((): WorkerReport => ({
-            outcome: "done",
-            summary: lastText,
-            prUrl: null,
-            branch: null,
-            testsPassed: null,
-            testsFailed: null,
-            failureCause: null,
-          })),
+          answer: Effect.sync(() => lastText),
         };
 
         return session;

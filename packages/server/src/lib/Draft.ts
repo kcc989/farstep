@@ -1,4 +1,5 @@
 import * as Artifacts from "./Artifacts.ts";
+import * as Report from "./Report.ts";
 import * as SystemOne from "./SystemOne.ts";
 
 /** How every block that the chat does not show starts. */
@@ -6,9 +7,7 @@ const OPENER = "```farstep-";
 
 /** The same text the finished entry shows: the control blocks are for Farstep, not the reader. */
 export const shown = (text: string) =>
-  Artifacts.withoutArtifactBlocks(
-    SystemOne.withoutMessageBlocks(SystemOne.withoutReportBlock(text)),
-  );
+  Artifacts.withoutArtifactBlocks(SystemOne.withoutMessageBlocks(Report.withoutReportBlock(text)));
 
 /** The length of the longest end of `text` that could be the start of a control block. */
 const heldBack = (text: string) => {

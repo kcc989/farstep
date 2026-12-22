@@ -83,7 +83,7 @@ const entryLine = (entry: Entry) =>
     ToolResult: ({ isError, output }) => (isError ? `  error: ${output.slice(0, 200)}` : ""),
     Routed: ({ action, title, threadId }) => `-> ${action} ${title} (${threadId})`,
     Report: ({ report }) =>
-      `[report ${report.outcome}] ${report.summary}${report.prUrl === null ? "" : ` ${report.prUrl}`}`,
+      `[report ${report.missing === true ? "missing" : report.outcome}] ${report.summary}${report.prUrl === null ? "" : ` ${report.prUrl}`}`,
     StateChanged: ({ state }) => `[${state}]`,
     Artifact: ({ title, artifactId, version }) => `[artifact] ${title} (${artifactId} v${version})`,
     Notice: ({ text }) => `! ${text}`,
