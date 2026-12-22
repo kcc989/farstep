@@ -241,6 +241,7 @@ export type ProjectPatch = {
       | "pinned"
       | "icon"
       | "hue"
+      | "deploy"
   ]?: ProjectInfo[K];
 };
 

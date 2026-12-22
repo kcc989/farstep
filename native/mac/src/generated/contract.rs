@@ -166,6 +166,16 @@ pub enum ProjectHue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DeployMode {
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "manual")]
+    Manual,
+    #[serde(rename = "merge")]
+    Merge,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProjectSharingAccess {
     #[serde(rename = "everyone")]
     Everyone,
@@ -246,6 +256,8 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub hue: Option<Option<ProjectHue>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub deploy: Option<Option<DeployMode>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub sharing: Option<Option<ProjectSharing>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub state: Option<Option<ThreadState>>,
@@ -306,6 +318,8 @@ pub struct UpdateProjectPayload {
     pub icon: Option<Option<ProjectIcon>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub hue: Option<Option<ProjectHue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub deploy: Option<Option<DeployMode>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -932,6 +946,8 @@ pub struct Pipeline {
     pub steps: Vec<PipelineStep>,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addresses: Option<Vec<String>>,
     #[serde(rename = "createdAt")]
     pub created_at: Num,
     #[serde(rename = "startedAt", default)]
@@ -972,6 +988,8 @@ pub struct StartPipelinePayload {
     pub repository: String,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub branch: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub deploy: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2678,6 +2696,36 @@ pub struct SaveLinearAppPayload {
     pub client_secret: String,
     #[serde(rename = "webhookSecret")]
     pub webhook_secret: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareAccount {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareStatus {
+    #[serde(default)]
+    pub account: Option<CloudflareAccount>,
+    #[serde(rename = "connectedAt", default)]
+    pub connected_at: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectCloudflarePayload {
+    pub token: String,
+    #[serde(rename = "accountId", default)]
+    pub account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+pub enum CloudflareConnected {
+    #[serde(rename = "Connected")]
+    Connected { status: CloudflareStatus },
+    #[serde(rename = "PickAccount")]
+    PickAccount { accounts: Vec<CloudflareAccount> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4394,6 +4442,37 @@ impl Rpc for ForgetLinear {
     const TAG: &'static str = "ForgetLinear";
     type Payload = ForgetLinearPayload;
     type Success = ();
+}
+
+pub type GetCloudflarePayload = EmptyPayload;
+
+/// The `GetCloudflare` RPC.
+pub struct GetCloudflare;
+
+impl Rpc for GetCloudflare {
+    const TAG: &'static str = "GetCloudflare";
+    type Payload = GetCloudflarePayload;
+    type Success = CloudflareStatus;
+}
+
+/// The `ConnectCloudflare` RPC.
+pub struct ConnectCloudflare;
+
+impl Rpc for ConnectCloudflare {
+    const TAG: &'static str = "ConnectCloudflare";
+    type Payload = ConnectCloudflarePayload;
+    type Success = CloudflareConnected;
+}
+
+pub type DisconnectCloudflarePayload = EmptyPayload;
+
+/// The `DisconnectCloudflare` RPC.
+pub struct DisconnectCloudflare;
+
+impl Rpc for DisconnectCloudflare {
+    const TAG: &'static str = "DisconnectCloudflare";
+    type Payload = DisconnectCloudflarePayload;
+    type Success = CloudflareStatus;
 }
 
 /// The `AnswerMcpInput` RPC.

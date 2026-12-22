@@ -7,6 +7,7 @@ import {
   PIPELINES_KEPT,
   type PipelineTrigger,
 } from "@farstep/contract/Checks";
+import { RepositoryHost } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -24,6 +25,9 @@ const Stored = Schema.Struct({
   store: Schema.String,
   /** The thread whose copy of the repository holds the commit; missing: the repository itself. */
   fork: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Where the code is; missing: stored in Farstep. */
+  host: Schema.optionalKey(RepositoryHost),
+  deploy: Schema.optionalKey(Checks.DeployPlan),
   /** The Workflow that runs it. */
   instance: Schema.String,
   /** The secret the Ci Worker shows on each call for this pipeline. */
@@ -44,6 +48,8 @@ export interface StartInput {
   readonly trigger: PipelineTrigger;
   /** The thread whose copy of the repository holds the commit. */
   readonly fork?: string | null;
+  readonly host?: RepositoryHost;
+  readonly deploy?: Checks.DeployPlan;
 }
 
 /** How often a live pipeline's Workflow is looked at, in case it ended without a word. */
@@ -165,6 +171,8 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               defaultBranch: stored.defaultBranch,
               sha: pipeline.sha,
               fork: stored.fork ?? null,
+              host: stored.host ?? "farstep",
+              deploy: stored.deploy ?? Checks.NO_DEPLOY,
             })
             .pipe(
               Effect.catchCause((cause) =>
@@ -276,6 +284,8 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             const older = (yield* all).filter(
               (item) =>
                 sameLine(item, input) &&
+                // A person who pressed Deploy still gets it: it takes the newest commit.
+                !(item.deploy?.accountId != null && input.deploy?.skipDeploy === true) &&
                 (item.pipeline.state === "queued" ||
                   (item.pipeline.state === "running" && input.branch !== input.defaultBranch)),
             );
@@ -286,6 +296,8 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               defaultBranch: input.defaultBranch,
               store: input.store,
               fork: input.fork ?? null,
+              host: input.host ?? "farstep",
+              deploy: input.deploy ?? Checks.NO_DEPLOY,
               instance: crypto.randomUUID(),
               key: randomKey(),
             });
@@ -331,10 +343,16 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
                   yield* kv.put(PipelineLog, `log:${id}:${index}`, Checks.keepLog(log));
 
+                  const addresses =
+                    success && pipeline.steps[index]?.kind === "deploy"
+                      ? [...new Set([...(pipeline.addresses ?? []), ...Checks.deployedTo(log)])]
+                      : (pipeline.addresses ?? []);
+
                   yield* save({
                     ...stored,
                     pipeline: {
                       ...pipeline,
+                      ...(addresses.length === 0 ? undefined : { addresses }),
                       steps: Checks.endStep(pipeline.steps, { name, success, exitCode }, now),
                     },
                   });

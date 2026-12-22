@@ -1,8 +1,10 @@
 import type { Pipeline } from "@farstep/contract/Checks";
 import { describe, expect, it } from "vitest";
 import { compile } from "../ci/CiFile.ts";
+import { deployPlan, wantsToken } from "./CloudflareAccount.ts";
 import {
   defaultSteps,
+  deployedTo,
   endState,
   endStep,
   readLabel,
@@ -21,8 +23,8 @@ describe("steps", () => {
   it("falls back to package.json scripts and the lockfile's package manager", () => {
     const steps = defaultSteps('{"scripts":{"lint":"oxlint","dev":"vite"}}', "bun.lock");
 
-    expect(steps?.install.command).toBe("bun install --frozen-lockfile");
-    expect(steps?.install.cache?.inputs).toContain("bun.lock");
+    expect(steps?.install?.command).toBe("bun install --frozen-lockfile");
+    expect(steps?.install?.cache?.inputs).toContain("bun.lock");
     expect(steps?.checks).toEqual([{ name: "lint", command: "bun run lint" }]);
     expect(defaultSteps('{"scripts":{"dev":"vite"}}', null)).toBeNull();
     expect(defaultSteps("not json", null)).toBeNull();
@@ -113,5 +115,68 @@ describe("pushedBranches", () => {
         { old: SHA, new: SHA, ref: "refs/tags/v1" },
       ]),
     ).toEqual([{ branch: "farstep/x", sha: SHA }]);
+  });
+});
+
+const deployOf = (packageJson: string | null, wrangler: boolean) =>
+  defaultSteps(packageJson, null, { wrangler })?.deploy?.command;
+
+describe("a deploy", () => {
+  const repository = { slug: "shop", defaultBranch: "main" };
+
+  const plan = (over: Partial<Parameters<typeof deployPlan>[0]>) =>
+    deployPlan({
+      mode: "merge",
+      accountId: "acc",
+      repository,
+      branch: "main",
+      fork: null,
+      asked: false,
+      ...over,
+    });
+
+  it("happens on the default branch only, when the project is set to it or a person asks", () => {
+    const yes = { accountId: "acc", skipDeploy: false };
+    const no = { accountId: null, skipDeploy: true };
+
+    expect(plan({})).toEqual(yes);
+    expect(plan({ mode: "manual" })).toEqual(no);
+    expect(plan({ mode: "manual", asked: true })).toEqual(yes);
+    expect(plan({ asked: true, branch: "fix" })).toEqual(no);
+    expect(plan({ asked: true, fork: "thr_1" })).toEqual(no);
+    // A project that never chose keeps its CI file's own deploy steps.
+    expect(plan({ mode: undefined })).toEqual({ accountId: null, skipDeploy: false });
+  });
+
+  it("without a CI file, uses the deploy script, else Wrangler, else nothing", () => {
+    expect(deployOf('{"scripts":{"deploy":"alchemy deploy"}}', true)).toBe("npm run deploy");
+    expect(deployOf("{}", true)).toBe("npx --yes wrangler deploy");
+    expect(deployOf("{}", false)).toBeUndefined();
+    // Plain files with a Wrangler file: nothing to install.
+    expect(defaultSteps(null, null, { wrangler: true })?.install).toBeNull();
+    expect(defaultSteps('{"scripts":{"deploy":"x","test":"y"}}', null)?.deploy).toBeNull();
+  });
+
+  it("reads where it is live from Wrangler's output", () => {
+    const log = [
+      "Deployed shop triggers (0.48 sec)",
+      "  https://shop.acme.workers.dev",
+      "  shop.example.com (custom domain)",
+      "  www.example.com/* (zone name: example.com)",
+      "See https://developers.cloudflare.com/workers for help",
+    ].join("\n");
+
+    expect(deployedTo(log)).toEqual([
+      "https://shop.example.com",
+      "https://www.example.com",
+      "https://shop.acme.workers.dev",
+    ]);
+    expect(deployedTo("https://shop.workers.dev.evil.com/")).toEqual([]);
+  });
+
+  it("puts the token only on a request with the placeholder", () => {
+    expect(wantsToken("Bearer farstep-egress")).toBe(true);
+    expect(wantsToken("Bearer an-upload-token")).toBe(false);
+    expect(wantsToken(null)).toBe(false);
   });
 });

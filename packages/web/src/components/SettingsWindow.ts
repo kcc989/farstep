@@ -6,6 +6,7 @@ import { Html } from "effect/ui/html";
 import { GetProject } from "../client/Rpc.ts";
 import { AppRoute, ProjectSection } from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
+import { DeploysPage } from "./Cloudflare.ts";
 import { ProjectControlsPage } from "./Controls.ts";
 import { EnvironmentPage } from "./Environment.ts";
 import { McpPage } from "./Mcp.ts";
@@ -35,6 +36,7 @@ const sections: Record<ProjectSection, { readonly label: string; readonly glyph:
   skills: { label: "Skills and plugins", glyph: "star" },
   projectControls: { label: "Agent controls", glyph: "sliders" },
   reviewAgents: { label: "Review agents", glyph: "search" },
+  deploys: { label: "Deploys", glyph: "rocket" },
   schedules: { label: "Scheduled tasks", glyph: "clock" },
 };
 
@@ -59,6 +61,8 @@ const show = (section: ProjectSection, projectId: string) => {
       return Navigation.ProjectControls.replace(to);
     case "reviewAgents":
       return Navigation.ReviewAgents.replace(to);
+    case "deploys":
+      return Navigation.Deploys.replace(to);
     case "schedules":
       return Navigation.Schedules.replace(to);
   }
@@ -106,6 +110,7 @@ export const ProjectSettingsWindow = Html.component({
         skills: () => SkillsPage(h, options),
         projectControls: () => ProjectControlsPage(h, options),
         reviewAgents: () => ReviewAgentsPage(h, options),
+        deploys: () => DeploysPage(h, options),
         schedules: () => SchedulesPage(h, options),
       };
 

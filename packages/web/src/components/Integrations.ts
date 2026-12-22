@@ -12,6 +12,7 @@ import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ForgetGitHubApp, GetGitHub, RefreshGitHub, StartGitHubApp } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
+import { CloudflareSection } from "./Cloudflare.ts";
 import { LinearSection } from "./Linear.ts";
 import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
@@ -75,6 +76,8 @@ const installRow = (h: H, item: GitHubInstallation) =>
 /** Settings > Account > Integrations: the GitHub App agents use. */
 export const IntegrationsPage = Html.component({
   name: "IntegrationsPage",
+  /** In the welcome flow, Cloudflare has a step of its own. */
+  props: Schema.Struct({ welcome: Schema.Boolean }),
   model: Schema.Struct({
     name: Schema.String,
     owner: Owner,
@@ -327,7 +330,9 @@ export const IntegrationsPage = Html.component({
                 .class("page-head-text")
                 .children(
                   h.h1.class("page-title").children("Integrations"),
-                  h.p.class("page-sub").children("Services your agents work in."),
+                  h.p
+                    .class("page-sub")
+                    .children("Services your agents work in, and where projects deploy."),
                 ),
             ),
           h.div
@@ -360,6 +365,7 @@ export const IntegrationsPage = Html.component({
                 ),
             ),
           LinearSection(h, { key: "linear" }),
+          h.props.welcome ? null : CloudflareSection(h, { key: "cloudflare" }),
         );
     },
   })

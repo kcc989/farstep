@@ -28,6 +28,7 @@ import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem, slugIn } from "@farstep/contract/GitHub";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import type { CheckSummary } from "@farstep/contract/Checks";
+import { type CloudflareStatus, CloudflareConnected } from "@farstep/contract/Cloudflare";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
@@ -40,6 +41,7 @@ import {
 import {
   CODE_HOST,
   codeForkStore,
+  type Project as ProjectInfo,
   type Repository,
   fallbackChatTitle,
   isCodeRepoName,
@@ -115,6 +117,7 @@ import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
+import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
@@ -669,6 +672,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               sha: moved.sha,
               trigger: "push",
               fork: target.fork,
+              deploy: yield* deployPlanOf(project, listed, moved.branch, target.fork, false),
             })
             .pipe(
               Effect.catchCause((cause) => Effect.logWarning("code: no pipeline started", cause)),
@@ -676,6 +680,73 @@ export default class Api extends Cloudflare.Worker<Api>()(
         }
 
         return HttpServerResponse.fromWeb(result.response);
+      });
+
+    /* ---------- Cloudflare: where projects deploy ---------- */
+
+    const cloudflareStatus = Effect.gen(function* () {
+      const record = yield* owner().cloudflare();
+
+      const status: CloudflareStatus = {
+        account: record?.account ?? null,
+        connectedAt: record?.connectedAt ?? null,
+      };
+
+      return status;
+    });
+
+    /** What a pipeline of a project's repository may deploy. */
+    const deployPlanOf = (
+      project: Pick<ProjectInfo, "deploy">,
+      repository: Repository,
+      branch: string,
+      fork: string | null,
+      asked: boolean,
+    ) =>
+      Effect.map(owner().cloudflare(), (record) =>
+        CloudflareAccounts.deployPlan({
+          mode: project.deploy,
+          accountId: record?.account.id ?? null,
+          repository,
+          branch,
+          fork,
+          asked,
+        }),
+      );
+
+    /** A merge on GitHub deploys the repository in each project that asked for it. */
+    const deployMerged = (merge: GitHubApp.Merge) =>
+      Effect.gen(function* () {
+        for (const projectId of yield* owner().githubDeploys(merge.slug)) {
+          yield* Effect.gen(function* () {
+            const project = yield* projects.getByName(projectId).get();
+
+            const repository = project.repositories.find(
+              (repo) =>
+                repositoryHost(repo) === "github" &&
+                repo.slug.toLowerCase() === merge.slug.toLowerCase(),
+            );
+
+            if (project.deploy !== "merge" || repository?.defaultBranch !== merge.branch) return;
+
+            const store = CloudflareAccounts.githubStore(projectId, repository.slug);
+
+            yield* pipelines.getByName(store).start({
+              projectId,
+              store,
+              repository: repository.slug,
+              defaultBranch: repository.defaultBranch,
+              branch: merge.branch,
+              // The tip: two merges at once then never deploy the older one last.
+              sha: "",
+              trigger: "push",
+              host: "github",
+              deploy: yield* deployPlanOf(project, repository, merge.branch, null, false),
+            });
+          }).pipe(
+            Effect.catchCause((cause) => Effect.logWarning("GitHub merge: no deploy", cause)),
+          );
+        }
       });
 
     /* ---------- GitHub App ---------- */
@@ -1082,6 +1153,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return {
           environment,
+          deploys: (project.deploy ?? "off") !== "off",
           repoOwner:
             project.repositories
               .find((repo) => repositoryHost(repo) === "github")
@@ -1202,6 +1274,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           url.hostname === Linear.API_HOST &&
           (yield* owner().linearAuth()) !== null;
 
+        // A deploy step of a project that deploys to the connected account. The token stays here.
+        const cloudflare =
+          props.ci === "deploy" && place?.deploys === true && url.hostname === Checks.DEPLOY_HOST
+            ? yield* owner().cloudflare()
+            : null;
+
         const policy = environment ?? DEFAULT_POLICY;
 
         // Limited still lets a chat read (never send to) the pages its searches and its owner name.
@@ -1217,6 +1295,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (
           !linearHost &&
+          cloudflare === null &&
           !readsKnownPage &&
           !hostAllowed(policy, url.hostname, props.extraHosts)
         ) {
@@ -1245,9 +1324,29 @@ export default class Api extends Cloudflare.Worker<Api>()(
             // Any branch can hold any check, so only a deploy step gets the deploy token.
             if (props.ci === "check" && url.hostname === Checks.DEPLOY_HOST) continue;
 
+            // The connected account goes first.
+            if (cloudflare !== null) continue;
+
+            const own = headers.get("authorization");
+
+            // Wrangler uploads assets with a token that Cloudflare gave it for them.
+            if (
+              props.ci === "deploy" &&
+              url.hostname === Checks.DEPLOY_HOST &&
+              own !== null &&
+              !CloudflareAccounts.wantsToken(own)
+            )
+              continue;
+
             const plain = yield* unseal(value);
 
             if (plain !== null) headers.set(secret.header, renderTemplate(secret.template, plain));
+          }
+
+          if (cloudflare !== null && CloudflareAccounts.wantsToken(headers.get("authorization"))) {
+            const token = yield* unseal(cloudflare.token);
+
+            if (token !== null) headers.set("authorization", `Bearer ${token}`);
           }
 
           if (GitHubApp.isTokenHost(url.hostname)) {
@@ -1543,6 +1642,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 sha,
                 trigger: "manual",
                 fork: copied ? holder : null,
+                deploy: yield* deployPlanOf(
+                  info,
+                  found.repo,
+                  branch,
+                  copied ? holder : null,
+                  false,
+                ),
               });
             }),
           watch: (name) => stub.watchCi(name),
@@ -1938,6 +2044,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
         yield* owner().noteGithubEvent();
 
         if (GitHubApp.INSTALL_EVENTS.includes(event)) yield* refreshGithub("").pipe(Effect.ignore);
+
+        const merge = GitHubApp.mergeOf(event, body);
+
+        if (merge !== null) yield* deployMerged(merge);
 
         return HttpServerResponse.empty({ status: 204 });
       });
@@ -2402,20 +2512,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return projects.getByName(projectId);
       });
 
-    /** The pipelines of a repository stored in Farstep that the project lists. */
+    /** The pipelines of a repository that the project lists. */
     const pipelineOf = (projectId: ProjectId, name: string) =>
       Effect.gen(function* () {
         const project = yield* (yield* projectOf(projectId)).get();
 
-        const repo = project.repositories.find(
-          (item) => repositoryHost(item) === "farstep" && item.slug === name,
-        );
+        const repo = project.repositories.find((item) => item.slug === name);
 
         if (repo === undefined) return yield* notFound("repository", name);
 
-        const store = yield* projects.getByName(projectId).codeStore(name);
+        const store =
+          repositoryHost(repo) === "github"
+            ? CloudflareAccounts.githubStore(projectId, repo.slug)
+            : yield* projects.getByName(projectId).codeStore(name);
 
-        return { repo, store, stub: pipelines.getByName(store) };
+        return { project, repo, store, stub: pipelines.getByName(store) };
       });
 
     /** One memory repository: general for null, else the project's. Older memory seeds it. */
@@ -2670,6 +2781,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "SetLinearProject",
       "MovedLinearApp",
       "ForgetLinear",
+      "ConnectCloudflare",
+      "DisconnectCloudflare",
       "ListShadow",
       "LabelShadow",
       "ListMembers",
@@ -3017,7 +3130,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // Off the list first: a failure later leaves nothing the owner can open half-deleted.
               yield* owner().removeProject(payload.projectId);
 
-              const { repositories } = yield* stub.get();
+              const project = yield* stub.get();
+              const { repositories } = project;
+
+              yield* owner().noteGithubDeploys(
+                project.id,
+                CloudflareAccounts.githubDeploysOf(project),
+                [],
+              );
 
               yield* stub.dropReviews(null);
 
@@ -3072,12 +3192,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.hue !== undefined) patch.hue = payload.hue;
 
+              if (payload.deploy !== undefined) patch.deploy = payload.deploy;
+
               yield* onlyTeamThings(
                 [payload.model, payload.orchestratorModel],
                 payload.environmentId,
               );
 
+              const before = yield* stub.get();
               const project = yield* stub.update(patch);
+
+              if (payload.deploy !== undefined || payload.repositories !== undefined)
+                yield* owner().noteGithubDeploys(
+                  project.id,
+                  CloudflareAccounts.githubDeploysOf(before),
+                  CloudflareAccounts.githubDeploysOf(project),
+                );
 
               if (payload.name !== undefined)
                 yield* owner().renameProject(project.id, project.name);
@@ -3513,12 +3643,25 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           StartPipeline: (payload) =>
             Effect.gen(function* () {
-              const { stub, store, repo } = yield* pipelineOf(
+              const { project, stub, store, repo } = yield* pipelineOf(
                 payload.projectId,
                 payload.repository,
               );
 
-              const branch = payload.branch?.trim() || repo.defaultBranch;
+              const deploy = payload.deploy === true;
+              const branch = (deploy ? "" : payload.branch?.trim()) || repo.defaultBranch;
+              const plan = yield* deployPlanOf(project, repo, branch, null, deploy);
+
+              if (deploy && (project.deploy ?? "off") === "off")
+                return yield* new Invalid({
+                  message: "Deploys are off for this project (Project settings > Deploys).",
+                });
+
+              if (deploy && plan.accountId === null)
+                return yield* new Invalid({
+                  message:
+                    "No Cloudflare account is connected. An admin connects one in Settings > Integrations.",
+                });
 
               if (!Checks.isBranch(branch))
                 return yield* new Invalid({ message: `"${branch}" is not a branch name.` });
@@ -3531,6 +3674,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 branch,
                 sha: "",
                 trigger: "manual",
+                host: repositoryHost(repo),
+                deploy: plan,
               });
             }).pipe(asApiError),
 
@@ -4840,6 +4985,48 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               return yield* linearStatus(headers);
             }),
+
+          GetCloudflare: () => cloudflareStatus,
+
+          ConnectCloudflare: (payload) =>
+            Effect.gen(function* () {
+              const token = payload.token.trim();
+
+              if (!/^[\w-]{20,200}$/.test(token))
+                return yield* new Invalid({ message: "That is not a Cloudflare API token." });
+
+              const accounts = yield* CloudflareAccounts.accountsOf(token);
+
+              const account =
+                payload.accountId === null
+                  ? accounts.length === 1
+                    ? accounts[0]
+                    : undefined
+                  : accounts.find((item) => item.id === payload.accountId);
+
+              if (account === undefined)
+                return CloudflareConnected.cases.PickAccount.make({ accounts });
+
+              yield* CloudflareAccounts.checkWorkers(token, account);
+
+              yield* owner().saveCloudflare({
+                account,
+                token: yield* seal(token),
+                connectedAt: Date.now(),
+              });
+
+              return CloudflareConnected.cases.Connected.make({
+                status: yield* cloudflareStatus,
+              });
+            }).pipe(
+              Effect.catchTag("CloudflareError", (error) =>
+                Effect.fail(new Invalid({ message: error.message })),
+              ),
+              asApiError,
+            ),
+
+          DisconnectCloudflare: () =>
+            owner().forgetCloudflare().pipe(Effect.andThen(cloudflareStatus)),
 
           ForgetLinear: () =>
             Effect.gen(function* () {

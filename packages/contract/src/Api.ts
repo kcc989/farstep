@@ -29,6 +29,7 @@ import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environ
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
+import { CloudflareConnected, CloudflareStatus, DeployMode } from "./Cloudflare.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -132,6 +133,7 @@ const UpdateProject = Rpc.make("UpdateProject", {
     pinned: Schema.optional(Schema.Boolean),
     icon: Schema.optional(ProjectIcon),
     hue: Schema.optional(ProjectHue),
+    deploy: Schema.optional(DeployMode),
   },
   success: Project,
   error: ApiError,
@@ -350,12 +352,16 @@ const GetPipelineLog = Rpc.make("GetPipelineLog", {
   error: ApiError,
 });
 
-/** Run the checks on the tip of a branch now (the default branch when none is given). */
+/**
+ * Run the checks on the tip of a branch now (the default branch when none is given).
+ * `deploy`: then deploy the default branch to the connected Cloudflare account.
+ */
 const StartPipeline = Rpc.make("StartPipeline", {
   payload: {
     projectId: ProjectId,
     repository: Schema.String,
     branch: Schema.optional(Schema.String),
+    deploy: Schema.optional(Schema.Boolean),
   },
   success: Pipeline,
   error: ApiError,
@@ -1312,6 +1318,27 @@ const ForgetLinear = Rpc.make("ForgetLinear", {
   error: ApiError,
 });
 
+/** The Cloudflare account projects deploy to. */
+const GetCloudflare = Rpc.make("GetCloudflare", {
+  payload: {},
+  success: CloudflareStatus,
+  error: ApiError,
+});
+
+/** Check a Cloudflare API token and keep it, sealed. `accountId` picks one when it reaches several. */
+const ConnectCloudflare = Rpc.make("ConnectCloudflare", {
+  payload: { token: Schema.String, accountId: Schema.NullOr(Schema.String) },
+  success: CloudflareConnected,
+  error: ApiError,
+});
+
+/** Forget the token. It stays valid at Cloudflare until a person deletes it there. */
+const DisconnectCloudflare = Rpc.make("DisconnectCloudflare", {
+  payload: {},
+  success: CloudflareStatus,
+  error: ApiError,
+});
+
 /** Answer an MCP server's request for input, by the McpInput entry's inputId. */
 const AnswerMcpInput = Rpc.make("AnswerMcpInput", {
   payload: {
@@ -1661,6 +1688,9 @@ export class Api extends RpcGroup.make(
   SetLinearProject,
   MovedLinearApp,
   ForgetLinear,
+  GetCloudflare,
+  ConnectCloudflare,
+  DisconnectCloudflare,
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,

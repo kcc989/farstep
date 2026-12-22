@@ -342,6 +342,21 @@
                   }
                 ]
               },
+              "deploy": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "manual",
+                      "merge"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "sharing": {
                 "anyOf": [
                   {
@@ -842,6 +857,21 @@
                     "orange",
                     "pink",
                     "gray"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
                   ]
                 },
                 {
@@ -1353,6 +1383,21 @@
                 }
               ]
             },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "sharing": {
               "anyOf": [
                 {
@@ -1730,6 +1775,25 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "deploy",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "manual",
+                  "merge"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -2063,6 +2127,21 @@
                 }
               ]
             },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "sharing": {
               "anyOf": [
                 {
@@ -2372,6 +2451,21 @@
                   "orange",
                   "pink",
                   "gray"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deploy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "manual",
+                  "merge"
                 ]
               },
               {
@@ -2781,6 +2875,21 @@
                     "orange",
                     "pink",
                     "gray"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
                   ]
                 },
                 {
@@ -3302,6 +3411,21 @@
                     "orange",
                     "pink",
                     "gray"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
                   ]
                 },
                 {
@@ -9822,6 +9946,21 @@
                 }
               ]
             },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "sharing": {
               "anyOf": [
                 {
@@ -10567,6 +10706,12 @@
                   }
                 ]
               },
+              "addresses": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "createdAt": {
                 "anyOf": [
                   {
@@ -10819,6 +10964,12 @@
                 }
               ]
             },
+            "addresses": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "createdAt": {
               "anyOf": [
                 {
@@ -11040,6 +11191,20 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "deploy",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -11182,6 +11347,12 @@
                 }
               ]
             },
+            "addresses": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "createdAt": {
               "anyOf": [
                 {
@@ -11263,6 +11434,16 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deploy": {
+            "anyOf": [
+              {
+                "type": "boolean"
               },
               {
                 "type": "null"
@@ -23858,6 +24039,21 @@
                 }
               ]
             },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "sharing": {
               "anyOf": [
                 {
@@ -24357,6 +24553,21 @@
                 }
               ]
             },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "sharing": {
               "anyOf": [
                 {
@@ -24810,6 +25021,21 @@
                     "orange",
                     "pink",
                     "gray"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "deploy": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "off",
+                    "manual",
+                    "merge"
                   ]
                 },
                 {
@@ -26309,6 +26535,293 @@
         "name": "result",
         "schema": {
           "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "not": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "name": "GetCloudflare",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "connectedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "account",
+            "connectedAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "not": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "name": "ConnectCloudflare",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "token",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "accountId",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "Connected"
+                  ]
+                },
+                "status": {
+                  "type": "object",
+                  "properties": {
+                    "account": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "connectedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "account",
+                    "connectedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "_tag",
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "PickAccount"
+                  ]
+                },
+                "accounts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "_tag",
+                "accounts"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          },
+          "accountId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "token",
+          "accountId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "DisconnectCloudflare",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "connectedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "account",
+            "connectedAt"
+          ],
+          "additionalProperties": false
         }
       },
       "x-effect-params-schema": {

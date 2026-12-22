@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { DeployMode } from "./Cloudflare.ts";
 import { Effort } from "./Controls.ts";
 import { ModelChoice } from "./Credential.ts";
 import { EnvironmentId, McpConnectionId, ProjectId, ThreadId } from "./Ids.ts";
@@ -215,6 +216,8 @@ export const Project = Schema.Struct({
   /** The owner's icon and color. Missing until they choose: see `iconOf` and `hueOf`. */
   icon: Schema.optional(ProjectIcon),
   hue: Schema.optional(ProjectHue),
+  /** When its repositories deploy to the connected Cloudflare account. Missing: never. */
+  deploy: Schema.optional(DeployMode),
   /** Missing on a project of one person. */
   sharing: Schema.optional(ProjectSharing),
   /** What its agents do now, a thread that needs the owner first. Read with the project, never stored. */

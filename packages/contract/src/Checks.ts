@@ -96,6 +96,8 @@ export const Pipeline = Schema.Struct({
   steps: Schema.Array(PipelineStep),
   /** Why the pipeline has no steps or did not finish; null when there is nothing to say. */
   note: Schema.NullOr(Schema.String),
+  /** Where its deploy is live, as https addresses. Missing when it did not deploy. */
+  addresses: Schema.optionalKey(Schema.Array(Schema.String)),
   createdAt: Schema.Number,
   startedAt: Schema.NullOr(Schema.Number),
   endedAt: Schema.NullOr(Schema.Number),

@@ -10700,3 +10700,52 @@ a.game:hover .game-logo-image img {
   justify-content: space-between;
   gap: 16px;
 }
+
+/* Deploys: a project's repositories and where they are live */
+.deploy-row {
+  display: flex;
+  min-height: 60px;
+  align-items: center;
+  padding: 10px 12px 10px 16px;
+  gap: 8px;
+}
+
+.set-list > * + * > .deploy-row,
+.deploy-row + .deploy-row {
+  border-top: 1px solid var(--line);
+}
+
+.deploy-main {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.deploy-main > .set-row-name {
+  max-width: 100%;
+  flex: none;
+}
+
+.deploy-state {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.deploy-address {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  font-size: var(--text-meta);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.deploy-live {
+  display: flex;
+  flex-wrap: wrap;
+  font-size: var(--text-meta);
+  gap: 4px 8px;
+}

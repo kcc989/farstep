@@ -947,6 +947,36 @@ export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/
   invalidates: () => [LinearTag],
 }) {}
 
+export const CloudflareTag = Query.Tag("cloudflare");
+
+export class GetCloudflare extends UiRpc.QueryService<GetCloudflare>()("farstep/GetCloudflare", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetCloudflare",
+  tags: [CloudflareTag],
+  staleTime: "10 seconds",
+}) {}
+
+export class ConnectCloudflare extends UiRpc.CommandService<ConnectCloudflare>()(
+  "farstep/ConnectCloudflare",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ConnectCloudflare",
+    invalidates: () => [CloudflareTag],
+  },
+) {}
+
+export class DisconnectCloudflare extends UiRpc.CommandService<DisconnectCloudflare>()(
+  "farstep/DisconnectCloudflare",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DisconnectCloudflare",
+    invalidates: () => [CloudflareTag],
+  },
+) {}
+
 /** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
 export const DiffTag = Query.Tag("diff");
 

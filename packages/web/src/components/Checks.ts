@@ -6,17 +6,25 @@ import {
   type PipelineStep,
 } from "@farstep/contract/Checks";
 import { ProjectId } from "@farstep/contract/Ids";
+import { repositoryHost } from "@farstep/contract/Project";
+import { Invalid } from "@farstep/contract/Errors";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CancelPipeline, GetPipelineLog, ListPipelines, StartPipeline } from "../client/Rpc.ts";
+import {
+  CancelPipeline,
+  GetPipelineLog,
+  GetProject,
+  ListPipelines,
+  StartPipeline,
+} from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { duration } from "../ui/View.ts";
 
 /**
- * Checks and deploys of a repository stored in Farstep. `checksBlock` draws the
+ * Checks and deploys of a repository. `checksBlock` draws the
  * checks of one commit (for a change request); `ChecksPage` lists a
  * repository's pipelines with their steps and logs.
  */
@@ -200,7 +208,7 @@ const StepLog = Html.component({
 const Message = UiSchema.TaggedEnum({
   ClickedPipeline: { id: Schema.String },
   ClickedStep: { id: Schema.String, step: Schema.Number },
-  ClickedRun: {},
+  ClickedRun: { deploy: Schema.Boolean },
   ClickedCancel: { id: Schema.String },
   Started: { id: Schema.String },
   Cancelled: {},
@@ -293,6 +301,20 @@ const pipelineRow = (
             pipeline.note === null
               ? null
               : h.p.class(bad ? "run-error" : "plan-note").children(pipeline.note),
+            pipeline.addresses === undefined
+              ? null
+              : h.p.class("deploy-live").children(
+                  "Live at ",
+                  pipeline.addresses.map((address) =>
+                    h.a
+                      .key(address)
+                      .class("deploy-address")
+                      .attr("href", address)
+                      .attr("target", "_blank")
+                      .attr("rel", "noreferrer")
+                      .children(address.replace("https://", ""), icon(h, "external", 12)),
+                  ),
+                ),
             pipeline.steps.length === 0
               ? null
               : h.ul
@@ -328,7 +350,7 @@ const pipelineRow = (
     );
 };
 
-/** The pipelines of one stored repository, newest first, with steps and logs. */
+/** The pipelines of one repository, newest first, with steps and logs. */
 export const ChecksPage = Html.component({
   name: "ChecksPage",
   props: Schema.Struct({ projectId: Schema.String, repository: Schema.String }),
@@ -341,6 +363,10 @@ export const ChecksPage = Html.component({
   }),
   message: Message,
   queries: {
+    project: {
+      query: GetProject,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
     pipelines: {
       query: ListPipelines,
       args: ({ props }) => ({
@@ -356,15 +382,20 @@ export const ChecksPage = Html.component({
       ClickedPipeline: ($, { id }) =>
         $.evolve({ open: (open) => (open === id ? "" : id), step: null }),
       ClickedStep: ($, { id, step }) => $.evolve({ open: id, step }),
-      ClickedRun: ($) =>
+      ClickedRun: ($, { deploy }) =>
         $.evolve({ notice: null }).run(
           StartPipeline.make({
             projectId: ProjectId.make($.props.projectId),
             repository: $.props.repository,
+            deploy,
           }).pipe(
             Command.match({
               onSuccess: (pipeline) => Message.Started({ id: pipeline.id }),
-              onFailure: () => Message.Failed({ error: "The checks could not be started." }),
+              onFailure: (error) =>
+                Message.Failed({
+                  error:
+                    error instanceof Invalid ? error.message : "The checks could not be started.",
+                }),
             }),
           ),
         ),
@@ -393,6 +424,10 @@ export const ChecksPage = Html.component({
 
       const loading = AsyncResult.isInitial(h.queries.pipelines);
       const open = model.open ?? pipelines[0]?.id ?? "";
+      const project = AsyncResult.getOrElse(h.queries.project, () => null);
+      const repo = project?.repositories.find((item) => item.slug === h.props.repository);
+      const onGithub = repo !== undefined && repositoryHost(repo) === "github";
+      const deploys = (project?.deploy ?? "off") !== "off";
 
       return h.section.class("page settings-page").children(
         h.div.class("page-head").children(
@@ -405,20 +440,29 @@ export const ChecksPage = Html.component({
             h.p
               .class("page-sub")
               .children(
-                `Every push that goes through Farstep runs this repository's checks: a thread's branch, and each merge. The steps come from ${CI_FILE}, or from the lint, typecheck, test and build scripts in package.json. A deploy step runs after a merge when every check passed.`,
+                onGithub
+                  ? "The deploys of this repository. Its checks on pull requests stay on GitHub."
+                  : `Every push that goes through Farstep runs this repository's checks: a thread's branch, and each merge. The steps come from ${CI_FILE}, or from the lint, typecheck, test and build scripts in package.json. A deploy step runs after a merge when every check passed.`,
               ),
           ),
-          h.div
-            .class("page-head-actions")
-            .children(
-              h.button
-                .class("button")
-                .attr("type", "button")
-                .attr("title", "Run the checks on the tip of the default branch")
-                .disabled(h.isRunning(StartPipeline))
-                .on("click", Message.ClickedRun())
-                .children("Run checks"),
-            ),
+          h.div.class("page-head-actions").children(
+            h.button
+              .class("button")
+              .attr("type", "button")
+              .attr("title", "Run the checks on the tip of the default branch")
+              .disabled(h.isRunning(StartPipeline))
+              .on("click", Message.ClickedRun({ deploy: false }))
+              .children("Run checks"),
+            deploys
+              ? h.button
+                  .class("button button-primary")
+                  .attr("type", "button")
+                  .attr("title", "Run the checks, then deploy the tip of the default branch")
+                  .disabled(h.isRunning(StartPipeline))
+                  .on("click", Message.ClickedRun({ deploy: true }))
+                  .children("Deploy")
+              : null,
+          ),
         ),
         model.notice === null ? null : h.p.class("run-error").children(model.notice),
         loading
@@ -429,7 +473,9 @@ export const ChecksPage = Html.component({
                 .children(
                   h.h2.children("No pipelines yet"),
                   h.p.children(
-                    "A pipeline starts when a thread pushes its branch or a change is merged. A push from your own machine does not start one yet: use Run checks.",
+                    onGithub
+                      ? "A pipeline starts when you press Deploy, or after each merge when the project is set to that."
+                      : "A pipeline starts when a thread pushes its branch or a change is merged. A push from your own machine does not start one yet: use Run checks.",
                   ),
                 )
             : h.div
@@ -448,4 +494,11 @@ export const ChecksPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ListPipelines.layer, StartPipeline.layer, CancelPipeline.layer]));
+  .pipe(
+    Component.provide([
+      GetProject.layer,
+      ListPipelines.layer,
+      StartPipeline.layer,
+      CancelPipeline.layer,
+    ]),
+  );

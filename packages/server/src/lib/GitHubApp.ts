@@ -2,6 +2,7 @@ import type { GitHubAppInfo, GitHubInstallation, GitHubRepository } from "@farst
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Hex from "effect/encoding/Hex";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -483,3 +484,33 @@ export const classify = (
 
   return { owner, write: method !== "GET" && method !== "HEAD" };
 };
+
+/* ---------- merges ---------- */
+
+/** A pull request that was merged. */
+export interface Merge {
+  readonly slug: string;
+  /** The branch it was merged into. */
+  readonly branch: string;
+}
+
+const MergeEvent = Schema.Struct({
+  action: Schema.Literal("closed"),
+  pull_request: Schema.Struct({
+    merged: Schema.Literal(true),
+    base: Schema.Struct({ ref: Schema.String }),
+  }),
+  repository: Schema.Struct({ full_name: Schema.String }),
+});
+
+/** The merge a webhook delivery tells of, or null. */
+export const mergeOf = (event: string, body: string): Merge | null =>
+  event === "pull_request"
+    ? Schema.decodeUnknownOption(Schema.fromJsonString(MergeEvent))(body).pipe(
+        Option.map((value) => ({
+          slug: value.repository.full_name,
+          branch: value.pull_request.base.ref,
+        })),
+        Option.getOrNull,
+      )
+    : null;

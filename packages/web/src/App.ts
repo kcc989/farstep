@@ -495,6 +495,7 @@ export const App = Html.component({
         Mcp: () => null,
         Skills: () => null,
         ReviewAgents: () => null,
+        Deploys: () => null,
         Schedules: () => null,
         Welcome: () => WelcomePage(h, { key: "welcome" }),
         Settings: () => CredentialsPage(h, { key: "credentials" }),
@@ -518,7 +519,7 @@ export const App = Html.component({
             key: `checks-${params.projectId}-${params.repository}`,
             props: { projectId: params.projectId, repository: params.repository },
           }),
-        Integrations: () => IntegrationsPage(h, { key: "integrations" }),
+        Integrations: () => IntegrationsPage(h, { key: "integrations", props: { welcome: false } }),
         GeneralSkills: () =>
           SkillsPage(h, { key: "skills-general", props: { projectId: GENERAL_SCOPE } }),
         Project: ({ params }) =>
