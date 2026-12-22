@@ -2676,17 +2676,36 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (importUrl !== "" && !/^https:\/\/[^\s@]+$/.test(importUrl))
                 return yield* new Invalid({ message: "Import needs a public https git URL." });
 
+              const project = yield* stub.get();
+              const stored = codeName(yield* Spaces.space, name);
+
+              const listed = project.repositories.some(
+                (repo) => repositoryHost(repo) === "farstep" && repo.slug === name,
+              );
+
+              // A second try finds its own repository in the project already.
+              if (payload.fresh === true && !listed) {
+                const taken = yield* CodeRepo.find(codeRepos, stored).pipe(
+                  Effect.mapError((error) => new Invalid({ message: error.message })),
+                );
+
+                if (taken !== null)
+                  return yield* new Invalid({
+                    message: `Farstep already stores code named ${name}. Choose another name for this code.`,
+                  });
+              }
+
               const info = yield* CodeRepo.create(
                 codeRepos,
-                codeName(yield* Spaces.space, name),
+                stored,
                 importUrl === "" ? null : importUrl,
               ).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
 
-              const project = yield* stub.get();
+              const { repositories } = yield* stub.get();
 
               return yield* stub.update({
                 repositories: [
-                  ...project.repositories.filter(
+                  ...repositories.filter(
                     (repo) => !(repositoryHost(repo) === "farstep" && repo.slug === name),
                   ),
                   { slug: name, defaultBranch: info.defaultBranch, host: "farstep" },

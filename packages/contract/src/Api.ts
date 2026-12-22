@@ -238,13 +238,15 @@ const DeleteThread = Rpc.make("DeleteThread", {
 /**
  * Make a repository stored in Farstep and add it to the project. With `importUrl`
  * it starts as a copy of that public git remote; without, with one first commit.
- * A name that exists already is added as it is.
+ * A name that exists already is added as it is, or refused with `fresh` when the
+ * project does not have it yet.
  */
 const CreateCodeRepo = Rpc.make("CreateCodeRepo", {
   payload: {
     projectId: ProjectId,
     name: Schema.String,
     importUrl: Schema.optional(Schema.String),
+    fresh: Schema.optional(Schema.Boolean),
   },
   success: Project,
   error: ApiError,
