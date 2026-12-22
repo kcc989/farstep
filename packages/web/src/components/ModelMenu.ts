@@ -1,7 +1,8 @@
 import { ModelEntry, Provider } from "@farstep/contract/Credential";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { UiSchema } from "effect/ui";
+import { Command, Renderer, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { icon } from "../ui/Icons.ts";
 import { modelName, providerName, providerShort } from "../ui/View.ts";
@@ -17,9 +18,20 @@ export const ModelOption = Schema.Struct({
 
 export type ModelOption = typeof ModelOption.Type;
 
+/** The button's box, and the box that a menu on it must stay in, in window pixels. */
+const Space = Schema.Struct({
+  top: Schema.Number,
+  bottom: Schema.Number,
+  right: Schema.Number,
+  minX: Schema.Number,
+  maxX: Schema.Number,
+  minY: Schema.Number,
+  maxY: Schema.Number,
+});
+
 const Message = UiSchema.TaggedEnum({
   Toggled: {},
-  Measured: { above: Schema.Number, below: Schema.Number, height: Schema.Number },
+  Measured: { space: Space },
   Closed: {},
   ToggledMore: {},
   Picked: { value: Schema.String },
@@ -33,28 +45,87 @@ const Panel = Html.ref("ModelMenuPanel", "div");
 
 const Trigger = Html.ref("ModelMenuTrigger", "button");
 
-/** Space between the button, the menu and the window's edge. */
+const More = Html.ref("ModelMenuMore", "div");
+
+/** Space between the button, the menu and the edge it must stay in. */
 const GAP = 8;
+
+/** The menu's and the side menu's width, and the space between them, as in styles.css. */
+const WIDTH = 264;
+
+const SIDE_GAP = 6;
+
+/**
+ * Measures the button and the part of the window its menu can show in: the
+ * window, less what each ancestor that clips its content (a pane, a sheet)
+ * cuts off. A fixed ancestor, such as a dialog, is not clipped by those above it.
+ */
+const MeasureSpace = Command.make("farstep/MeasureMenuSpace", {}, () =>
+  Effect.map(
+    Renderer.Refs.use((refs) => refs.lookup(Trigger)),
+    Option.map((trigger) => {
+      const { top, bottom, right } = trigger.getBoundingClientRect();
+      const space = {
+        top,
+        bottom,
+        right,
+        minX: 0,
+        maxX: globalThis.innerWidth,
+        minY: 0,
+        maxY: globalThis.innerHeight,
+      };
+
+      for (let node = trigger.parentElement; node !== null; node = node.parentElement) {
+        const style = globalThis.getComputedStyle(node);
+
+        if (style.overflowX !== "visible" || style.overflowY !== "visible") {
+          const box = node.getBoundingClientRect();
+
+          space.minX = Math.max(space.minX, box.left);
+          space.maxX = Math.min(space.maxX, box.right);
+          space.minY = Math.max(space.minY, box.top);
+          space.maxY = Math.min(space.maxY, box.bottom);
+        }
+
+        if (style.position === "fixed") break;
+      }
+
+      return space;
+    }),
+  ),
+);
 
 /**
  * Where the menu opens: on the side of the button with more room, and never
  * taller than that room. The side menu ends level with the menu's foot, so it
  * can also use the height beside the button when the menu opens below.
+ *
+ * The menu ends level with the button's right edge, moved by `shift` to stay in
+ * view. The side menu goes left, else right, else opens inside the menu.
  */
 const Place = Schema.Struct({
   side: Schema.Literals(["above", "below"]),
   room: Schema.Number,
   sideRoom: Schema.Number,
+  shift: Schema.Number,
+  more: Schema.Literals(["left", "right", "inside"]),
 });
 
-const placeOf = (space: { above: number; below: number; height: number }): typeof Place.Type =>
-  space.below > space.above
-    ? {
-        side: "below",
-        room: space.below - 2 * GAP,
-        sideRoom: space.above + space.height,
-      }
-    : { side: "above", room: space.above - 2 * GAP, sideRoom: space.above - 2 * GAP };
+const placeOf = (space: typeof Space.Type): typeof Place.Type => {
+  const above = space.top - space.minY;
+  const below = space.maxY - space.bottom;
+  const left = Math.max(space.minX + GAP, Math.min(space.right, space.maxX - GAP) - WIDTH);
+  const right = left + WIDTH;
+  const beside = SIDE_GAP + WIDTH + GAP;
+
+  return {
+    ...(below > above
+      ? { side: "below", room: below - 2 * GAP, sideRoom: space.bottom - space.minY }
+      : { side: "above", room: above - 2 * GAP, sideRoom: above - 2 * GAP }),
+    shift: right - space.right,
+    more: left - beside >= space.minX ? "left" : right + beside <= space.maxX ? "right" : "inside",
+  };
+};
 
 /** Whose model a favorite is: the credential's label when it has its own, or the provider. */
 const sourceOf = (option: ModelOption) =>
@@ -142,22 +213,27 @@ export const ModelMenu = Html.component({
       $.model.open
         ? $.evolve({ open: false, more: false })
         : $.run(
-            HtmlCommand.measure(Trigger, (rect) => {
-              const { top, bottom } = Option.getOrElse(rect, () => ({ top: 0, bottom: 0 }));
-
-              return Message.Measured({
-                above: top,
-                below: globalThis.innerHeight - bottom,
-                height: bottom - top,
-              });
-            }),
+            MeasureSpace.make({}).pipe(
+              Command.map(
+                Option.match({
+                  onNone: () => Message.Closed(),
+                  onSome: (space) => Message.Measured({ space }),
+                }),
+              ),
+            ),
           ),
-    Measured: ($, space) =>
+    Measured: ($, { space }) =>
       $.evolve({ open: true, more: false, place: placeOf(space) }).run(
         HtmlCommand.focus(Panel, () => Message.Focused(), { preventScroll: true }),
       ),
     Closed: ($) => $.evolve({ open: false, more: false }),
-    ToggledMore: ($) => $.evolve({ more: (more) => !more }),
+    // Inside the menu the list can open below the fold, so bring it into view.
+    ToggledMore: ($) =>
+      $.model.more
+        ? $.evolve({ more: false })
+        : $.evolve({ more: true }).run(
+            HtmlCommand.scrollIntoView(More, () => Message.Focused(), { block: "nearest" }),
+          ),
     Picked: ($, { value }) => $.evolve({ open: false, more: false }).emit(Events.Picked({ value })),
     PressedKey: ($, { key }) => {
       if (key === "Escape") return $.evolve({ open: false, more: false });
@@ -284,12 +360,16 @@ export const ModelMenu = Html.component({
       model.open
         ? h.div
             .ref(Panel)
-            .class("model-menu-panel", model.place?.side === "below" && "below")
+            .class(
+              "model-menu-panel",
+              model.place?.side === "below" && "below",
+              model.place !== null && `more-${model.place.more}`,
+            )
             .attr(
               "style",
               model.place === null
                 ? ""
-                : `--menu-room: ${model.place.room}px; --submenu-room: ${model.place.sideRoom}px`,
+                : `--menu-room: ${model.place.room}px; --submenu-room: ${model.place.sideRoom}px; --menu-shift: ${model.place.shift}px`,
             )
             .attr("role", "menu")
             .attr("aria-label", props.ariaLabel)
@@ -321,34 +401,39 @@ export const ModelMenu = Html.component({
                 : h.div.class("model-menu-divider").attr("role", "separator"),
               groups.length === 0
                 ? null
-                : h.div.class("model-menu-more", model.more && "open").children(
-                    h.button
-                      .class("model-menu-row")
-                      .attr("type", "button")
-                      .attr("aria-haspopup", "menu")
-                      .attr("aria-expanded", model.more ? "true" : "false")
-                      .on("click", Message.ToggledMore())
-                      .children(
-                        h.span.class("model-menu-name").children("More models"),
-                        h.span.class("model-menu-chevron").children(icon(h, "chevronRight", 14, 2)),
-                      ),
-                    h.div
-                      .class("model-submenu")
-                      .attr("role", "menu")
-                      .attr("aria-label", "More models")
-                      .children(
-                        groups.map((group, index) =>
-                          h.div
-                            .key(group.key)
-                            .class("model-menu-group")
-                            .children(
-                              index === 0 ? null : h.div.class("model-menu-divider"),
-                              h.div.class("model-menu-title").children(group.title),
-                              ...group.options.map(subRow),
-                            ),
+                : h.div
+                    .ref(More)
+                    .class("model-menu-more", model.more && "open")
+                    .children(
+                      h.button
+                        .class("model-menu-row")
+                        .attr("type", "button")
+                        .attr("aria-haspopup", "menu")
+                        .attr("aria-expanded", model.more ? "true" : "false")
+                        .on("click", Message.ToggledMore())
+                        .children(
+                          h.span.class("model-menu-name").children("More models"),
+                          h.span
+                            .class("model-menu-chevron")
+                            .children(icon(h, "chevronRight", 14, 2)),
                         ),
-                      ),
-                  ),
+                      h.div
+                        .class("model-submenu")
+                        .attr("role", "menu")
+                        .attr("aria-label", "More models")
+                        .children(
+                          groups.map((group, index) =>
+                            h.div
+                              .key(group.key)
+                              .class("model-menu-group")
+                              .children(
+                                index === 0 ? null : h.div.class("model-menu-divider"),
+                                h.div.class("model-menu-title").children(group.title),
+                                ...group.options.map(subRow),
+                              ),
+                          ),
+                        ),
+                    ),
               props.note === ""
                 ? null
                 : h.div.class("model-menu-divider").attr("role", "separator"),
