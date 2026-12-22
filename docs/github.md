@@ -57,5 +57,6 @@ address to find one that is not in the list, such as a public repository.
   GraphQL mutations with a 403. Without a rule, plan mode reads only and ask modes
   refuse writes (the proxy cannot wait for an answer). The thread's own steps
   (clone, WIP push, open and merge its PR) carry a per-thread system key and pass.
-- Webhooks: installation events refresh the installation list. Other events are
-  accepted and counted for now (issue and PR mentions to threads come later).
+- Webhooks: installation events refresh the installation list. A merged pull
+  request starts a deploy when its project deploys after each merge (see
+  [checks.md](checks.md)). Other events are accepted and counted for now (issue and PR mentions to threads come later).

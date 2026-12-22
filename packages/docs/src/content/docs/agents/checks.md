@@ -1,9 +1,9 @@
 ---
 title: Checks and deploys
-description: Run tests and deploy code that is stored in Farstep.
+description: Run tests on code stored in Farstep, and choose what a deploy runs.
 ---
 
-Code that is [stored in Farstep](/use/review/#code-stored-in-farstep) can run its checks and deploys there too. Code on GitHub uses GitHub Actions or the service you have.
+Code that is [stored in Farstep](/use/review/#code-stored-in-farstep) can run its checks and deploys there too. Code on GitHub keeps its checks on GitHub, but Farstep can deploy it.
 
 With no setup, Farstep reads `package.json`. It installs with your package manager, then runs the `lint`, `typecheck`, `test` and `build` scripts that exist.
 
@@ -60,10 +60,9 @@ A failed check does not stop a merge. Look at the thread's card before you merge
 
 ## Deploy to Cloudflare
 
-A deploy step does not hold your token. The proxy adds it, only for deploy steps:
+First [connect a Cloudflare account](/connect/cloudflare/), one time for all projects. A deploy step then gets the token from the proxy, and never holds it.
 
-1. Open **Project settings > Environment** and add a network secret. Use the host `api.cloudflare.com`, the header `authorization`, the template `Bearer {secret}`, and a Cloudflare API token that can edit Workers.
-2. If the token reaches more than one account, set `CLOUDFLARE_ACCOUNT_ID` in the step's `env`.
+A project that must deploy to a different account can use its own token. Leave its deploys **Off**, open **Project settings > Environment** and add a network secret with the host `api.cloudflare.com`, the header `authorization` and the template `Bearer {secret}`.
 
 ## Limits
 

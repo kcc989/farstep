@@ -364,8 +364,8 @@ export const IntegrationsPage = Html.component({
                   ),
                 ),
             ),
-          LinearSection(h, { key: "linear" }),
           h.props.welcome ? null : CloudflareSection(h, { key: "cloudflare" }),
+          LinearSection(h, { key: "linear" }),
         );
     },
   })

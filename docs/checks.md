@@ -1,4 +1,4 @@
-# Checks and deploys for stored repositories
+# Checks and deploys
 
 A repository stored in Farstep (see `code-repos.md`) gets its checks and its
 deploy from Farstep too. One pass over one commit is a **pipeline**. Pipelines
@@ -60,6 +60,8 @@ checks.
 
 - A thread pushes its branch (the end of a worker turn).
 - A change is merged: the push to the default branch.
+- A pull request on GitHub is merged, in a project that deploys after each merge.
+- **Deploy** in Project settings > Deploys, or on the Checks page.
 - **Run checks** on the Checks page (Project settings > Repositories > Checks):
   the tip of the default branch.
 
@@ -72,19 +74,49 @@ newer one.
 
 ## Deploy to Cloudflare
 
-A step with `deploy: true` has no token in its sandbox. To let it reach your
-Cloudflare account, open the project's environment and:
+The account is a setting of the deployment, not of a project. An admin connects
+it once: in the welcome flow, step **Choose where projects deploy**, or later in
+Settings > Integrations > Cloudflare. **Create a token on Cloudflare** opens
+Cloudflare's form for an account token with the permissions filled in
+(`CLOUDFLARE_TOKEN_URL`). Farstep checks that the token works for Workers in the
+account, and keeps it sealed in the first space's `Owner` Durable Object.
 
-1. Add a network secret: host `api.cloudflare.com`, header `authorization`,
-   template `Bearer {secret}`, value: a Cloudflare API token that can edit
-   Workers (and what else the project deploys).
-2. Make sure `api.cloudflare.com` is in the allowed hosts.
-3. If the token reaches more than one account, set `CLOUDFLARE_ACCOUNT_ID` in
-   the step's `env`.
+Then each project says when it deploys, in Project settings > Deploys:
 
-The step gets a placeholder as `CLOUDFLARE_API_TOKEN`, so the deploy command does
-not ask for a login. The egress proxy puts the real token on the request after it
-left the sandbox, and only for a deploy step. A check cannot use the token.
+| Mode                | What deploys                                                   |
+| ------------------- | -------------------------------------------------------------- |
+| Off (the default)   | Nothing uses the account                                       |
+| When I press Deploy | The tip of the default branch, when a person presses Deploy    |
+| After each merge    | Also each merge to the default branch, after its checks passed |
+
+It works for repositories stored in Farstep and for repositories on GitHub. For
+GitHub, the App's `pull_request` webhook tells Farstep about a merge, and the
+sandbox clones through the egress proxy. Farstep runs no checks on GitHub pull
+requests: GitHub Actions does that. Other branches and a thread's copy never deploy.
+
+What a deploy runs:
+
+1. With `.farstep/ci.ts`: its steps with `deploy: true`, and nothing else.
+2. Without that file: The `deploy` script of `package.json`, after the install and the checks.
+3. Without that file and script: `npx wrangler deploy`, when the root has `wrangler.jsonc`, `wrangler.json` or
+   `wrangler.toml`.
+
+With no way to deploy, a pressed Deploy fails and says what to add.
+
+The page shows how the last deploy went and where the project is live: the
+workers.dev, pages.dev and custom addresses are read from what the deploy command
+printed.
+
+A sandbox never holds the token. A deploy step gets a placeholder as
+`CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`. The egress proxy puts the real
+token on a request only when all of these are true: the request comes from a deploy
+step, it goes to `api.cloudflare.com`, the project has deploys on, and it carries the
+placeholder. Wrangler's own upload tokens for static assets pass as they are.
+
+The older way still works while a project's mode is Off: a network secret in the
+environment for host `api.cloudflare.com` (header `authorization`, template
+`Bearer {secret}`). Use it when one project must deploy to a different account; set
+`CLOUDFLARE_ACCOUNT_ID` in the step's `env` if its token reaches several.
 
 ## How it runs
 
@@ -124,7 +156,7 @@ give the pipelines and logs. The web component `checksBlock` draws a summary.
 - `.git` is not in the workspace, so a step cannot run git commands on the history.
 - No pipeline for a push that does not go through Farstep (see above).
 - A failed check does not block Merge and does not start a fix by the thread.
-- The Mac app has no Checks page.
+- The Mac app has no Checks or Deploys page.
 
 ## Change the SDK's version
 
@@ -134,6 +166,8 @@ in `packages/server/src/ci/sdk.d.ts` are a copy: check them too.
 
 Code: `packages/contract/src/Checks.ts`, `packages/server/src/lib/Checks.ts`
 (steps, state, what the two Workers tell each other),
+`packages/server/src/lib/CloudflareAccount.ts` (the account, who may use the token),
 `packages/server/src/Pipeline.ts` (the record), `packages/server/src/Ci.ts` and
 `packages/server/src/ci/` (the Ci Worker), `ciCall` and `codeHost` in
-`packages/server/src/Api.ts`, `packages/web/src/components/Checks.ts`.
+`packages/server/src/Api.ts`, `packages/web/src/components/Checks.ts` and
+`packages/web/src/components/Cloudflare.ts`.
