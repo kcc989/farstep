@@ -1,0 +1,78 @@
+import { Entry } from "@farstep/contract/Thread";
+import * as Team from "./Team.ts";
+
+/**
+ * A thread's conversation as text for a model that has not seen it: the whole of it for a new
+ * session (Thread.carryOf), or its recent part for a turn in a new context (`recentOf`).
+ */
+
+/** The conversation as text, one item for each entry that says something. */
+export const conversationLines = (entries: ReadonlyArray<Entry>) =>
+  entries.flatMap((entry): ReadonlyArray<string> =>
+    Entry.match(entry, {
+      User: (value) => [
+        value.author === undefined
+          ? `Owner: ${value.text}`
+          : Team.withAuthor(value.text, value.author),
+      ],
+      Assistant: (value) => [
+        `You: ${value.text}`,
+        ...(value.reactions ?? []).map(
+          (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
+        ),
+      ],
+      Thinking: () => [],
+      ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
+      ToolResult: (value) => [
+        `${value.isError ? "Tool error" : "Tool result"}: ${value.output.slice(0, 500)}`,
+      ],
+      Routed: (value) => [`You ${value.action} thread "${value.title}".`],
+      Report: (value) => [`Report from a thread: ${value.report.summary.slice(0, 500)}`],
+      Message: (value) => [
+        `${value.direction === "in" ? "Message from" : "Message to"} thread "${value.title}": ${value.text}`,
+      ],
+      StateChanged: () => [],
+      Artifact: (value) => [`You saved artifact "${value.title}" (${value.artifactId}).`],
+      Notice: (value) => [`Notice: ${value.text}`],
+      McpInput: () => [],
+      McpInputDone: () => [],
+      McpApp: () => [],
+      Approval: () => [],
+      ApprovalDone: () => [],
+    }),
+  );
+
+/** How much of the recent conversation a fresh turn carries, in characters (about 10K tokens). */
+export const RECENT_LIMIT = 40_000;
+
+const RECENT_HEAD =
+  "This is the recent part of the project chat, oldest first. Older turns are not shown: what lasts is in project memory, the thread list and the threads' reports. Save to memory what a later turn will need.";
+
+/**
+ * The recent conversation for a turn that starts in a new context (`TurnContext.freshTurns`):
+ * whole entries from the newest back, up to `RECENT_LIMIT` characters, without tool steps.
+ */
+export const recentOf = (entries: ReadonlyArray<Entry>, limit = RECENT_LIMIT) => {
+  const lines = conversationLines(
+    entries.filter((entry) => !Entry.guards.ToolCall(entry) && !Entry.guards.ToolResult(entry)),
+  );
+
+  const kept: Array<string> = [];
+  let size = 0;
+
+  for (const line of lines.toReversed()) {
+    // The newest line always goes, cut to the limit if it must be.
+    const text = kept.length === 0 && line.length > limit ? line.slice(-limit) : line;
+
+    if (kept.length > 0 && size + text.length > limit) break;
+
+    kept.push(text);
+    size += text.length + 2;
+  }
+
+  if (kept.length === 0) return "";
+
+  const left = kept.length < lines.length ? "(Older turns left out.)\n\n" : "";
+
+  return `<recent-conversation>\n${RECENT_HEAD}\n\n${left}${kept.toReversed().join("\n\n")}\n</recent-conversation>\n\n`;
+};

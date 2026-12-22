@@ -65,6 +65,11 @@ export interface TurnInput {
   readonly requestId: string;
   /** Files sent with the message, in project storage. */
   readonly attachments: ReadonlyArray<Attachment>;
+  /**
+   * Start this turn in a new provider context: the model sees only the system prompt and this
+   * input, which then carries the recent conversation itself. The earlier context is not resumed.
+   */
+  readonly newContext?: boolean;
 }
 
 /** Where Mode B puts a turn's attachments in the container. Outside the repository, on purpose. */

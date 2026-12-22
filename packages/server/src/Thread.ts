@@ -120,6 +120,7 @@ import * as Routing from "./lib/Routing.ts";
 import * as Draft from "./lib/Draft.ts";
 import * as Runs from "./lib/Runs.ts";
 import * as Team from "./lib/Team.ts";
+import { conversationLines, recentOf } from "./lib/Recent.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
 import { isFetchTool, isKnownWebHost, isSearchTool, linkedHosts } from "@farstep/contract/Web";
@@ -213,6 +214,11 @@ export const TurnContext = Schema.Struct({
   ),
   /** Settings and project layers of agent controls; the chat's own layer goes on top. */
   controls: Schema.optionalKey(Schema.Array(Controls)),
+  /**
+   * Each turn starts in a new model context that holds only the prompt and the recent
+   * conversation (`recentOf`), so the chat never fills its window. The project chat.
+   */
+  freshTurns: Schema.optionalKey(Schema.Boolean),
   /** Only for a reviewer: the commit that its workspace shows. */
   review: Schema.optionalKey(ReviewAgents.Target),
 });
@@ -359,42 +365,6 @@ const forkable = (entry: Entry) =>
   !Entry.guards.ApprovalDone(entry);
 
 const CARRY_LIMIT = 60_000;
-
-/** The conversation as text, one item for each entry that says something. */
-const conversationLines = (entries: ReadonlyArray<Entry>) =>
-  entries.flatMap((entry): ReadonlyArray<string> =>
-    Entry.match(entry, {
-      User: (value) => [
-        value.author === undefined
-          ? `Owner: ${value.text}`
-          : Team.withAuthor(value.text, value.author),
-      ],
-      Assistant: (value) => [
-        `You: ${value.text}`,
-        ...(value.reactions ?? []).map(
-          (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
-        ),
-      ],
-      Thinking: () => [],
-      ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
-      ToolResult: (value) => [
-        `${value.isError ? "Tool error" : "Tool result"}: ${value.output.slice(0, 500)}`,
-      ],
-      Routed: (value) => [`You ${value.action} thread "${value.title}".`],
-      Report: (value) => [`Report from a thread: ${value.report.summary.slice(0, 500)}`],
-      Message: (value) => [
-        `${value.direction === "in" ? "Message from" : "Message to"} thread "${value.title}": ${value.text}`,
-      ],
-      StateChanged: () => [],
-      Artifact: (value) => [`You saved artifact "${value.title}" (${value.artifactId}).`],
-      Notice: (value) => [`Notice: ${value.text}`],
-      McpInput: () => [],
-      McpInputDone: () => [],
-      McpApp: () => [],
-      Approval: () => [],
-      ApprovalDone: () => [],
-    }),
-  );
 
 /**
  * The earlier conversation as text for a new provider session, after a rewind or a fork.
@@ -2345,16 +2315,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A command must open the message, so its turn leaves the news for the next one.
           const tells = keepsPrompt(provider) && !turn.text.startsWith("/");
           const promptOfTurn = promptNow(current, provider, choiceOf(current)?.model ?? "unknown");
+          // A turn in a new context, which hears only the prompt the session started with.
+          const fresh = current.context?.freshTurns === true && !turn.text.startsWith("/");
+          const toldBefore = tells ? yield* toldAt(promptKey) : null;
+          const heard = fresh ? toldBefore?.first : toldBefore?.now;
 
-          const update =
-            turn.update ??
-            (tells ? Prompt.changes((yield* toldAt(promptKey))?.now ?? [], promptOfTurn) : "");
+          const update = turn.update ?? (tells ? Prompt.changes(heard ?? [], promptOfTurn) : "");
 
           const input = {
             // A command goes alone: the CLI only reads it at the start of the prompt.
             text: compacting ? turn.text : `${update}${turn.prefix ?? ""}${spoken(turn)}`,
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
+            newContext: fresh,
           };
 
           // Check the credential before any work, so a failure lands in WaitingOnYou.
@@ -2622,7 +2595,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           } else {
             if (current.carry !== undefined && current.carry !== "")
               turn = { ...turn, prefix: current.carry };
-            else {
+            else if (current.context?.freshTurns === true) {
+              // A new context each turn: the recent conversation before this message comes with it.
+              const said = yield* entriesUpTo(current.seq);
+
+              const own =
+                next.waiting === true
+                  ? -1
+                  : said.findLastIndex(
+                      (entry) => Entry.guards.User(entry) && entry.text === next.text,
+                    );
+
+              turn = { ...turn, prefix: recentOf(own < 0 ? said : said.slice(0, own)) };
+            } else {
               // Another model or credential (the owner's pick, or the routing between the
               // Anthropic key and the Claude subscription) opens a session that knows nothing.
               const choice = choiceOf(current);

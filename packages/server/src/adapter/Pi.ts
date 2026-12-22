@@ -1468,6 +1468,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
             const expanded = await host.runPromise(host.mcp.expand(prompt));
 
+            // A new context for this turn. Only on the first delivery: a resubmit after eviction
+            // has the same request id, and the reset it would add could hide its own message.
+            if (fresh && input.newContext === true) await conversation.reset(undefined, ctx);
+
             const submission = await conversation.submit(
               {
                 type: "input",

@@ -661,8 +661,13 @@ const cliAdapter =
 
             if (lost) sessionId = null;
 
+            // A new conversation for this turn: the prompt carries what the model needs.
+            const restart = input.newContext === true;
+
+            if (restart) sessionId = null;
+
             const before =
-              lost && !input.text.startsWith("/") && !input.text.startsWith(CARRY_OPEN)
+              lost && !restart && !input.text.startsWith("/") && !input.text.startsWith(CARRY_OPEN)
                 ? yield* host.earlier(input.text)
                 : "";
 
@@ -688,10 +693,11 @@ const cliAdapter =
 
             // A command (`/compact`, a skill) runs in a process of its own: the open process
             // ends first, so two processes never write one conversation.
+            // A new conversation ends the open process too: it would go on with the old one.
             const run =
               spec.chat === null
                 ? once
-                : prompt.startsWith("/")
+                : prompt.startsWith("/") || restart
                   ? `{ [ ! -x ${CHAT_TURN} ] || ${CHAT_TURN} --end; } && ${once}`
                   : `if [ -x ${CHAT_TURN} ]; then ${CHAT_TURN} ${quote(turnId)} ${quote(prompt)} ${quote(sessionId ?? "")} ${spec
                       .chat(settings)

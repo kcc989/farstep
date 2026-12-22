@@ -85,9 +85,10 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
-Context: Mode A threads compact at a budget from the model's window and the thread kind
-(`lib/ContextBudget.ts`); Claude Code compacts by itself; Antigravity cannot. See
-`docs/context-management.md`.
+Context: the project chat starts each turn in a new model context with its prompt and the recent
+conversation (`lib/Recent.ts`), like the Claude Code Projects coordinator, so it never fills its
+window. Other threads keep their history and compact: Mode A at a budget from the model's window
+(`lib/ContextBudget.ts`), Claude Code by itself; Antigravity cannot compact.
 
 ## Durability
 
