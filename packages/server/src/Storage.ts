@@ -37,6 +37,8 @@ export const Snapshots = Cloudflare.R2.Bucket("Snapshots", {
  * removes the bytes a day later.
  */
 export const PipelineWorkspaces = Cloudflare.R2.Bucket("PipelineWorkspaces", {
+  // Only a cache, so a deployment that is destroyed takes it along.
+  forceDestroy: true,
   lifecycleRules: [
     {
       id: "expire-pipeline-workspaces",
