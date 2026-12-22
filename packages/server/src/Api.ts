@@ -2340,6 +2340,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.model !== undefined) patch.model = payload.model;
 
+              if (payload.pinned !== undefined) patch.pinned = payload.pinned;
+
               const project = yield* stub.update(patch);
 
               if (payload.name !== undefined)

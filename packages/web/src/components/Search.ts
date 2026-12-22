@@ -19,8 +19,6 @@ const Target = Schema.TaggedUnion({
   Thread: { projectId: Schema.String, threadId: Schema.String },
   Chat: { projectId: Schema.String },
   Conversation: { projectId: Schema.String },
-  Overview: { projectId: Schema.String },
-  Notifications: { projectId: Schema.String },
   ProjectSettings: { projectId: Schema.String },
   Credentials: {},
   NewProject: {},
@@ -59,8 +57,6 @@ const go = (target: Target) =>
       Navigation.Thread.push({ params: { projectId, threadId } }),
     Chat: ({ projectId }) => Navigation.Project.push({ params: { projectId } }),
     Conversation: ({ projectId }) => Navigation.Chat.push({ params: { projectId } }),
-    Overview: ({ projectId }) => Navigation.Overview.push({ params: { projectId } }),
-    Notifications: ({ projectId }) => Navigation.Notifications.push({ params: { projectId } }),
     ProjectSettings: ({ projectId }) => Navigation.ProjectSettings.push({ params: { projectId } }),
     Credentials: () => Navigation.Settings.push({}),
     NewProject: () => Navigation.NewProject.push({}),
@@ -100,8 +96,6 @@ const resultsOf = (
   if (current !== undefined) {
     const pages: ReadonlyArray<readonly [string, IconName, Target]> = [
       [`${current.name} chat`, "chat", Target.cases.Chat.make({ projectId: current.id })],
-      ["Overview", "overview", Target.cases.Overview.make({ projectId: current.id })],
-      ["Notifications", "bell", Target.cases.Notifications.make({ projectId: current.id })],
       ["Project settings", "sliders", Target.cases.ProjectSettings.make({ projectId: current.id })],
     ];
 

@@ -9,7 +9,7 @@ export const ThreadKind = Schema.Literals(["orchestrator", "worker"]);
 
 export type ThreadKind = typeof ThreadKind.Type;
 
-/** Typed fields pulled from a worker's output for the overview. */
+/** Typed fields pulled from a worker's output for its report. */
 export const WorkerReport = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),
   summary: Schema.String,

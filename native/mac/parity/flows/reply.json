@@ -1,5 +1,5 @@
 [
-  { "t": 0.2, "type": "tap", "x": 125, "y": 511 },
+  { "t": 0.2, "type": "tap", "key": "row-proj_farstep" },
   { "t": 0.3, "key": "transcript", "wait_s": 5 },
   { "t": 0.4, "type": "tap", "key": "composer" },
   { "t": 0.5, "type": "type", "text": "Hello from the Mac app" },

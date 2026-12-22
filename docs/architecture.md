@@ -42,7 +42,7 @@ file is silent, the Claude Code Projects design applies.
   the receiver's next turn. One thread can send 6 messages an hour, so two threads cannot
   keep each other busy without end. The UI calls the orchestrator thread the project chat.
 - **States**: `Working`, `WaitingOnYou`, `ReadyForReview`, `Landing`, `Idle`, `Resolved`.
-  The overview lists threads by state.
+  The project chat's Threads panel lists threads by state.
 
 ## Run modes
 

@@ -170,9 +170,6 @@ Last run (share of pixels whose channels differ by more than 16):
 | Home                  | 0.4%  | 0.4% |
 | Project chat          | 3.2%  | 2.7% |
 | Thread                | 2.8%  | 2.7% |
-| Overview              | 1.9%  | 1.8% |
-| Context               | 1.0%  | 1.0% |
-| Notifications         | 1.0%  | 0.9% |
 | Memory                | 1.4%  | 1.3% |
 | Settings, credentials | 1.0%  | 1.0% |
 | Scheduled tasks       | 0.9%  | 0.9% |

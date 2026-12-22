@@ -63,7 +63,6 @@ const SCENES: &[Scene] = &[
         open(s, Route::Projects);
         projects::fresh(s);
     }),
-    ("notifications", |s| open(s, Route::Notifications("proj_farstep".into()))),
     ("memory", |s| open(s, Route::Memory)),
     ("device", |s| open(s, Route::Device)),
     ("schedules", |s| open(s, Route::Schedules("proj_farstep".into()))),
@@ -80,7 +79,6 @@ const SCENES: &[Scene] = &[
     ("controls", |s| open(s, Route::ProjectControls("proj_farstep".into()))),
     ("general-controls", |s| open(s, Route::Controls)),
     ("context", |s| open(s, Route::Context("proj_farstep".into()))),
-    ("overview", |s| open(s, Route::Overview("proj_farstep".into()))),
     ("settings", |s| open(s, Route::Settings)),
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A standalone chat that searched the web, closed and with its steps open.
