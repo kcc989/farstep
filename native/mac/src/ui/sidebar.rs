@@ -42,7 +42,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
 
 /// `.side-brand`: the mark, which goes Home, and the collapse button.
 fn brand(p: &Palette) -> El {
-    let mark = icon(&icons::MARK, 26.0, p.ink.c());
+    let mark = icon(&icons::MARK, 26.0, p.primary.c());
     let button = row()
         .key("brand")
         .h(40.0)

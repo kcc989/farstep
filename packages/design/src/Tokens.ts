@@ -9,7 +9,7 @@
  * anywhere), code in Geist Mono. Change a value here; no other file holds a color.
  *
  * Color has three jobs (Casey, 2026-12-22), and all else stays gray:
- * `primary` is the send button and the mark on Home; `signal` and `notice` are
+ * `primary` is the send button and the logo; `signal` and `notice` are
  * notifications and links; a `hue` is a project's icon and the owner's messages in it.
  */
 
