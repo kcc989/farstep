@@ -93,6 +93,7 @@ import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
+import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
@@ -1298,6 +1299,82 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
+    /** Farstep's own actions for agents: threads and issues of the caller's project. */
+    const projectServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
+      Effect.gen(function* () {
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const project = projects.getByName(props.projectId);
+        const threadId = props.threadId ?? "";
+        const all = yield* project.threads();
+        const self = all.find((thread) => thread.id === threadId);
+
+        if (self === undefined) return denied("the project server needs a thread of this project");
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+        const info = yield* project.get();
+
+        const idOf = (number: number) =>
+          project
+            .issues()
+            .pipe(Effect.map((issues) => issues.find((issue) => issue.number === number)?.id));
+
+        const reply = yield* ProjectMcp.handle(
+          {
+            threads: project.threads(),
+            start: (title, task) => project.agentStart(threadId, title, task),
+            message: (to, message) =>
+              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
+            issues: project.issues(),
+            createIssue: (draft) =>
+              project
+                .saveIssue(null, draft)
+                .pipe(
+                  Effect.flatMap((issue) =>
+                    issue === null
+                      ? Effect.die("a new issue was not saved")
+                      : Effect.succeed(issue),
+                  ),
+                ),
+            countIssue: project.countAgentIssue(threadId),
+            saveIssue: (number, draft) =>
+              idOf(number).pipe(
+                Effect.flatMap((id) =>
+                  id === undefined ? Effect.succeed(null) : project.saveIssue(id, draft),
+                ),
+              ),
+            setIssueState: (number, state) =>
+              idOf(number).pipe(
+                Effect.flatMap((id) =>
+                  id === undefined ? Effect.succeed(null) : project.setIssueState(id, state),
+                ),
+              ),
+            startIssue: (number) => project.agentStartIssue(threadId, number),
+            githubRepos: info.repositories
+              .filter((repo) => repositoryHost(repo) === "github")
+              .map((repo) => repo.slug),
+            github: (method, path, content) =>
+              threads.getByName(threadId).githubRequest(method, path, content),
+            startGithubIssue: (key, title, task) =>
+              project.agentStartGithubIssue(threadId, key, title, task),
+          },
+          { threadId, kind: self.kind === "orchestrator" ? "orchestrator" : "worker" },
+          body.value,
+        );
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
     /** Claude Code's permission prompt tool, answered by the calling thread. */
     const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
@@ -1346,6 +1423,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (name === CARDS_SERVER) return yield* cardsServer(request);
 
         if (name === FilesMcp.FILES_SERVER) return yield* filesServer(props.projectId, request);
+
+        if (name === ProjectMcp.PROJECT_SERVER) return yield* projectServer(props, request);
 
         if (name === LINEAR_SERVER) return yield* linearServer(props, request, rest, url.search);
 
@@ -3600,6 +3679,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.name === FilesMcp.FILES_SERVER) {
                 return yield* new Invalid({
                   message: `"${FilesMcp.FILES_SERVER}" is the built-in project files server. Pick another name.`,
+                });
+              }
+
+              if (payload.name === ProjectMcp.PROJECT_SERVER) {
+                return yield* new Invalid({
+                  message: `"${ProjectMcp.PROJECT_SERVER}" is the built-in project server. Pick another name.`,
                 });
               }
 

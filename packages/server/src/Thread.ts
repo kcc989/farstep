@@ -2443,7 +2443,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const current = yield* meta;
 
           return yield* loopback(
-            InterceptProps.cases.Mcp.make({ projectId: current.summary.projectId }),
+            InterceptProps.cases.Mcp.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+            }),
           );
         }).pipe(Effect.mapError((cause) => new Mcp.McpError({ message: String(cause) }))),
         append: (entry) => append(entry),
@@ -3017,6 +3020,43 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         linearAccess: () => meta.pipe(Effect.map((current) => linearAccess(controlsOf(current)))),
 
         /** What this chat's agent may do on GitHub, for the egress proxy. */
+        /**
+         * One GitHub API request for the agent, through this chat's Egress: its controls,
+         * network access and token apply. The answer comes back whatever its status.
+         */
+        githubRequest: (
+          method: "GET" | "POST" | "PATCH" | "PUT",
+          path: string,
+          body: Schema.JsonObject | null,
+        ) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            const proxy = yield* loopback(
+              InterceptProps.cases.Egress.make({
+                projectId: current.summary.projectId,
+                threadId: current.summary.id,
+                extraHosts: [],
+              }),
+            );
+
+            const request = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
+              headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
+            });
+
+            const response = yield* proxy.fetch(
+              body === null
+                ? request
+                : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
+            );
+
+            return { status: response.status, text: yield* response.text };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
+            ),
+          ),
+
         githubAccess: () => meta.pipe(Effect.map((current) => githubAccess(controlsOf(current)))),
 
         setControls: (patch: ControlsPatch) =>

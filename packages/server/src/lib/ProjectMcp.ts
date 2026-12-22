@@ -1,0 +1,545 @@
+import { type Issue, issueProblem, issueStatus } from "@farstep/contract/Issue";
+import type { ThreadSummary } from "@farstep/contract/Thread";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as GitHubWork from "./GitHubWork.ts";
+import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import { threadLine } from "./Routing.ts";
+
+/**
+ * The built-in `project` MCP server: Farstep's own actions for the agent of any thread of
+ * a project, whichever provider runs it. It starts and messages threads and keeps issues.
+ * Issues are the project's own, or those of a GitHub repository of the project.
+ * The project applies the limits, so an agent that calls these in a loop is stopped there.
+ */
+
+export const PROJECT_SERVER = "project";
+
+const READ = ["thread_list", "thread_read", "issue_list", "issue_read"] as const;
+
+/** Tools that change nothing: never asked about, and fine in plan mode. */
+export const READ_TOOLS: ReadonlyArray<string> = READ.map(
+  (name) => `mcp__${PROJECT_SERVER}__${name}`,
+);
+
+/**
+ * The project chat routes work with its reply's blocks (lib/Routing.ts), which the routing
+ * eval measures. It does not get these tools: two ways to start a thread would start two.
+ */
+const WORKER_ONLY: ReadonlyArray<string> = ["thread_start", "thread_message"];
+
+/** Who calls: the thread, and whether it is the project chat. */
+export interface Caller {
+  readonly threadId: string;
+  readonly kind: "orchestrator" | "worker";
+}
+
+/** A thread that was started, or why none was. */
+export type Started =
+  | { readonly ok: true; readonly id: string; readonly title: string }
+  | { readonly ok: false; readonly reason: string };
+
+export interface Deps {
+  readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
+  readonly start: (title: string, task: string) => Effect.Effect<Started, never, RuntimeContext>;
+  /** Send `text` to another thread. A string is why it was not sent. */
+  readonly message: (
+    to: string,
+    text: string,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  readonly issues: Effect.Effect<ReadonlyArray<Issue>, never, RuntimeContext>;
+  readonly createIssue: (
+    draft: Pick<Issue, "title" | "body">,
+  ) => Effect.Effect<Issue, never, RuntimeContext>;
+  /** Count one new issue, of the project or of GitHub. A string is why it may not be made now. */
+  readonly countIssue: Effect.Effect<string | null, never, RuntimeContext>;
+  /** Null when no issue has the number. */
+  readonly saveIssue: (
+    number: number,
+    draft: Pick<Issue, "title" | "body">,
+  ) => Effect.Effect<Issue | null, never, RuntimeContext>;
+  readonly setIssueState: (
+    number: number,
+    state: Issue["state"],
+  ) => Effect.Effect<Issue | null, never, RuntimeContext>;
+  /** A thread for the issue: a new one, or the one that works on it already. */
+  readonly startIssue: (number: number) => Effect.Effect<Started, never, RuntimeContext>;
+  /** The project's repositories on GitHub, as owner/name. */
+  readonly githubRepos: ReadonlyArray<string>;
+  readonly github: GitHubWork.Call;
+  /** A thread for a GitHub issue; `key` names the issue, so one issue has one live thread. */
+  readonly startGithubIssue: (
+    key: string,
+    title: string,
+    task: string,
+  ) => Effect.Effect<Started, never, RuntimeContext>;
+}
+
+const number = { type: "number", description: "The issue's number, such as 12 for #12." };
+
+const repository = {
+  type: "string",
+  description:
+    "owner/name of a GitHub repository of this project, for its GitHub issues. Omit for the project's own issues (the Issues tab).",
+};
+
+export const TOOLS = [
+  {
+    name: "thread_list",
+    description:
+      "List the threads of this project: id, title, state, pull request and the start of the last report.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "thread_read",
+    description:
+      "Read one thread's state and its whole last report. A thread's transcript is not shared.",
+    inputSchema: {
+      type: "object",
+      properties: { threadId: { type: "string" } },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "thread_start",
+    description:
+      "Start a new worker thread of this project, with its own workspace, branch and pull request. Use it for work that is independent of yours and would be a separate pull request, not for a step of your own task. The new thread has not seen your chat: give a complete, self-contained task. The result says whether the thread started. Starts are limited per hour.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Sentence case, 3 to 6 words." },
+        task: { type: "string" },
+      },
+      required: ["title", "task"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "thread_message",
+    description:
+      'Send a message to another thread of this project; it arrives as that thread\'s next task. "project" names the project chat. This does the same as a farstep-message block: for one message use the tool or the block, never both. The result says whether it was sent.',
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { type: "string", description: 'A thread id, or "project".' },
+        text: { type: "string", description: "Self-contained: the reader has not seen your chat." },
+      },
+      required: ["to", "text"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "issue_list",
+    description:
+      "List issues: number, status and title. Without a repository: the project's own issues, and the open issues of its GitHub repositories.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repository,
+        state: { type: "string", enum: ["open", "closed", "all"], description: "Default open." },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "issue_read",
+    description:
+      "Read one issue: title, status, description, the thread that works on it, and on GitHub its comments.",
+    inputSchema: {
+      type: "object",
+      properties: { number, repository },
+      required: ["number"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "issue_create",
+    description:
+      "Create an issue: a bug, idea or task that someone should do later. Without a repository it goes to the project's Issues tab; name a repository only when the owner wants it on GitHub, where others can read it. Do not create one for the work you are doing now.",
+    inputSchema: {
+      type: "object",
+      properties: { title: { type: "string" }, body: { type: "string" }, repository },
+      required: ["title"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "issue_update",
+    description:
+      "Change an issue's title or description, or close or reopen it. Give only what changes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        number,
+        repository,
+        title: { type: "string" },
+        body: { type: "string", description: "Replaces the whole description." },
+        state: { type: "string", enum: ["open", "closed"] },
+      },
+      required: ["number"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: "issue_start",
+    description:
+      "Start a worker thread that works on an issue. An issue that a thread works on already keeps that thread. The issue closes when the thread's change merges. This call starts the thread itself: do not also write a farstep-route block for it.",
+    inputSchema: {
+      type: "object",
+      properties: { number, repository },
+      required: ["number"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+];
+
+/** The tools one caller sees and may call. */
+export const toolsFor = (caller: Caller) =>
+  caller.kind === "worker" ? TOOLS : TOOLS.filter((tool) => !WORKER_ONLY.includes(tool.name));
+
+const Args = Schema.Struct({
+  threadId: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  task: Schema.optional(Schema.String),
+  to: Schema.optional(Schema.String),
+  text: Schema.optional(Schema.String),
+  number: Schema.optional(Schema.Int),
+  repository: Schema.optional(Schema.String),
+  body: Schema.optional(Schema.String),
+  state: Schema.optional(Schema.Literals(["open", "closed", "all"])),
+});
+
+type Args = typeof Args.Type;
+
+const ok = (text: string) => ({ text, isError: false });
+const fail = (text: string) => ({ text, isError: true });
+
+const TITLE_LIMIT = 200;
+const TASK_LIMIT = 20_000;
+
+/** One issue as the agent reads it in a list. */
+const issueLine = (issue: Issue, threads: ReadonlyArray<ThreadSummary>) => {
+  const thread = threads.find((item) => item.id === issue.threadId);
+
+  return `- #${issue.number} [${issueStatus(issue, thread)}] ${issue.title}${thread === undefined ? "" : ` (thread ${thread.id})`}`;
+};
+
+const readThread = (deps: Deps, caller: Caller, threadId: string) =>
+  Effect.gen(function* () {
+    const thread = (yield* deps.threads).find((item) => item.id === threadId);
+
+    if (thread === undefined) return fail(`This project has no thread with the id ${threadId}.`);
+
+    return ok(
+      [
+        `${thread.id} "${thread.title}"${thread.id === caller.threadId ? " (this thread)" : ""}`,
+        `Kind: ${thread.kind === "orchestrator" ? "project chat" : "worker"}`,
+        `State: ${thread.state}${thread.waitingReason === null ? "" : ` (${thread.waitingReason})`}`,
+        ...(thread.branch === null ? [] : [`Branch: ${thread.branch}`]),
+        ...(thread.prUrl === null ? [] : [`Pull request: ${thread.prUrl}`]),
+        ...(thread.change === undefined ? [] : [`Change request: ${thread.change.state}`]),
+        thread.report === null
+          ? "No report yet."
+          : `Last report (${thread.report.outcome}):\n${thread.report.summary}`,
+      ].join("\n"),
+    );
+  });
+
+const startThread = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const title = (args.title ?? "").trim().slice(0, TITLE_LIMIT);
+    const task = (args.task ?? "").trim();
+
+    if (title === "" || task === "") return fail("Give a title and a task.");
+
+    if (task.length > TASK_LIMIT) return fail(`Keep the task under ${TASK_LIMIT} characters.`);
+
+    const started = yield* deps.start(title, task);
+
+    return started.ok
+      ? ok(
+          `Started the thread "${started.title}" (id ${started.id}). It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn.`,
+        )
+      : fail(`No thread was started: ${started.reason}`);
+  });
+
+const listProjectIssues = (deps: Deps, state: "open" | "closed" | "all") =>
+  Effect.gen(function* () {
+    const found = (yield* deps.issues).filter((issue) => state === "all" || issue.state === state);
+
+    if (found.length === 0) return ok(state === "all" ? "No issues." : `No ${state} issues.`);
+
+    const threads = yield* deps.threads;
+
+    return ok(found.map((issue) => issueLine(issue, threads)).join("\n"));
+  });
+
+/** One GitHub issue in a list. */
+const githubLine = (slug: string, issue: GitHubWork.Issue) =>
+  `- ${slug}#${issue.number} [${issue.state}] ${issue.title}`;
+
+const listGithubIssues = (deps: Deps, slug: string, state: "open" | "closed" | "all") =>
+  GitHubWork.listIssues(deps.github, slug, state).pipe(
+    Effect.map(({ issues, more }) =>
+      issues.length === 0
+        ? `${slug}: no ${state === "all" ? "" : `${state} `}issues.`
+        : [
+            ...issues.map((issue) => githubLine(slug, issue)),
+            ...(more ? [`${slug} has more issues than these.`] : []),
+          ].join("\n"),
+    ),
+  );
+
+/** The project's issues first, then each GitHub repository's. One that fails does not hide the rest. */
+const listIssues = (deps: Deps, state: "open" | "closed" | "all") =>
+  Effect.gen(function* () {
+    const own = yield* listProjectIssues(deps, state);
+
+    const others = yield* Effect.forEach(
+      deps.githubRepos,
+      (slug) =>
+        listGithubIssues(deps, slug, state).pipe(
+          Effect.catch((error) => Effect.succeed(`${slug}: ${error.message}`)),
+        ),
+      { concurrency: 4 },
+    );
+
+    return ok(
+      others.length === 0
+        ? own.text
+        : [`The project's own issues:\n${own.text}`, ...others].join("\n\n"),
+    );
+  });
+
+const COMMENT_LIMIT = 2000;
+
+/** An issue tool on a GitHub repository. */
+const githubIssue = (deps: Deps, slug: string, call: string, args: Args) =>
+  Effect.gen(function* () {
+    if (call === "issue_list") return ok(yield* listGithubIssues(deps, slug, args.state ?? "open"));
+
+    if (call === "issue_create") {
+      const draft = { title: (args.title ?? "").trim(), body: args.body ?? "" };
+      const problem = issueProblem(draft.title, draft.body) ?? (yield* deps.countIssue);
+
+      if (problem !== null) return fail(`The issue was not created: ${problem}`);
+
+      const issue = yield* GitHubWork.createIssue(deps.github, slug, draft.title, draft.body);
+
+      return ok(`Created ${slug}#${issue.number}: ${issue.html_url}`);
+    }
+
+    if (args.number === undefined) return fail("Give the issue's number.");
+
+    const issue = yield* GitHubWork.readIssue(deps.github, slug, args.number);
+
+    if (call === "issue_read") {
+      const comments =
+        issue.comments === 0 ? [] : yield* GitHubWork.readComments(deps.github, slug, args.number);
+
+      return ok(
+        [
+          `${githubLine(slug, issue).slice(2)}\n${issue.html_url}\nBy ${issue.user?.login ?? "someone"}`,
+          (issue.body ?? "").trim() === "" ? "(no description)" : (issue.body ?? ""),
+          ...comments.map(
+            (comment) =>
+              `${comment.user?.login ?? "someone"}, ${comment.created_at}:\n${comment.body.slice(0, COMMENT_LIMIT)}`,
+          ),
+        ].join("\n\n"),
+      );
+    }
+
+    if (call === "issue_update") {
+      const title = (args.title ?? issue.title).trim();
+      const problem = issueProblem(title, args.body ?? "");
+
+      if (problem !== null) return fail(problem);
+
+      // Only what the call gives: someone may have edited the rest on GitHub meanwhile.
+      yield* GitHubWork.updateIssue(deps.github, slug, args.number, {
+        ...(args.title === undefined ? {} : { title }),
+        ...(args.body === undefined ? {} : { body: args.body }),
+        ...(args.state === "open" || args.state === "closed" ? { state: args.state } : {}),
+      });
+
+      return ok(`Saved ${slug}#${args.number}.`);
+    }
+
+    const started = yield* deps.startGithubIssue(
+      `${slug.toLowerCase()}#${issue.number}`,
+      `#${issue.number} ${issue.title}`.slice(0, TITLE_LIMIT),
+      GitHubWork.issueTask(slug, issue),
+    );
+
+    return started.ok
+      ? ok(`The thread "${started.title}" (id ${started.id}) works on ${slug}#${issue.number}.`)
+      : fail(`No thread was started: ${started.reason}`);
+  }).pipe(Effect.catch((error) => Effect.succeed(fail(error.message))));
+
+const readIssue = (deps: Deps, wanted: number) =>
+  Effect.gen(function* () {
+    const issue = (yield* deps.issues).find((item) => item.number === wanted);
+
+    if (issue === undefined) return fail(`No issue has the number ${wanted}.`);
+
+    return ok(
+      `${issueLine(issue, yield* deps.threads).slice(2)}\n\n${issue.body.trim() === "" ? "(no description)" : issue.body}`,
+    );
+  });
+
+const updateIssue = (deps: Deps, wanted: number, args: Args) =>
+  Effect.gen(function* () {
+    const issue = (yield* deps.issues).find((item) => item.number === wanted);
+
+    if (issue === undefined) return fail(`No issue has the number ${wanted}.`);
+
+    const draft = { title: (args.title ?? issue.title).trim(), body: args.body ?? issue.body };
+    const problem = issueProblem(draft.title, draft.body);
+
+    if (problem !== null) return fail(problem);
+
+    if (draft.title !== issue.title || draft.body !== issue.body)
+      yield* deps.saveIssue(wanted, draft);
+
+    if (args.state === "open" || args.state === "closed")
+      yield* deps.setIssueState(wanted, args.state);
+
+    return ok(
+      `Saved issue #${wanted}${args.state === undefined || args.state === "all" ? "" : `; it is ${args.state}`}.`,
+    );
+  });
+
+/** Run one tool for `caller`. Errors become tool results, so the agent can read and recover. */
+export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
+  Effect.gen(function* () {
+    if (!toolsFor(caller).some((tool) => tool.name === call.name))
+      return fail(`No tool named ${call.name}.`);
+
+    const decoded = Schema.decodeUnknownOption(Args)(call.arguments ?? {});
+
+    if (Option.isNone(decoded)) return fail("The arguments do not match the tool's schema.");
+
+    const args = decoded.value;
+
+    if (call.name === "thread_list") {
+      const lines = (yield* deps.threads).map(
+        (thread) =>
+          `${threadLine(thread)}${thread.id === caller.threadId ? " (this thread)" : thread.kind === "orchestrator" ? ' (the project chat, also "project")' : ""}`,
+      );
+
+      return ok(lines.join("\n"));
+    }
+
+    if (call.name === "thread_read") return yield* readThread(deps, caller, args.threadId ?? "");
+
+    if (call.name === "thread_start") return yield* startThread(deps, args);
+
+    if (call.name === "thread_message") {
+      const text = (args.text ?? "").trim();
+
+      if (text === "" || (args.to ?? "") === "") return fail("Give to and text.");
+
+      const refused = yield* deps.message(args.to ?? "", text);
+
+      return refused === null ? ok("Sent.") : fail(`Not sent: ${refused}`);
+    }
+
+    const wanted = (args.repository ?? "").trim();
+
+    if (wanted !== "") {
+      const slug = deps.githubRepos.find((item) => item.toLowerCase() === wanted.toLowerCase());
+
+      return slug === undefined
+        ? fail(
+            `${wanted} is not a GitHub repository of this project. ${deps.githubRepos.length === 0 ? "The project has none: omit repository." : `Use one of: ${deps.githubRepos.join(", ")}.`}`,
+          )
+        : yield* githubIssue(deps, slug, call.name, args);
+    }
+
+    if (call.name === "issue_list") return yield* listIssues(deps, args.state ?? "open");
+
+    if (call.name === "issue_create") {
+      const draft = { title: (args.title ?? "").trim(), body: args.body ?? "" };
+      const problem = issueProblem(draft.title, draft.body) ?? (yield* deps.countIssue);
+
+      if (problem !== null) return fail(`The issue was not created: ${problem}`);
+
+      return ok(`Created issue #${(yield* deps.createIssue(draft)).number}.`);
+    }
+
+    if (args.number === undefined) return fail("Give the issue's number.");
+
+    if (call.name === "issue_read") return yield* readIssue(deps, args.number);
+
+    if (call.name === "issue_update") return yield* updateIssue(deps, args.number, args);
+
+    // The only tool left: issue_start.
+    const started = yield* deps.startIssue(args.number);
+
+    return started.ok
+      ? ok(`The thread "${started.title}" (id ${started.id}) works on issue #${args.number}.`)
+      : fail(`No thread was started: ${started.reason}`);
+  });
+
+const answer = (deps: Deps, caller: Caller, request: Request) =>
+  Effect.gen(function* () {
+    if (request.id === undefined) return null;
+
+    const reply = { jsonrpc: "2.0" as const, id: request.id };
+
+    if (request.method === "initialize")
+      return {
+        ...reply,
+        result: {
+          protocolVersion: request.params?.protocolVersion ?? "2025-06-18",
+          capabilities: { tools: { listChanged: false } },
+          serverInfo: { name: "farstep-project", version: "1.0.0" },
+        },
+      };
+
+    if (request.method === "ping") return { ...reply, result: {} };
+
+    if (request.method === "tools/list") return { ...reply, result: { tools: toolsFor(caller) } };
+
+    if (request.method === "tools/call") {
+      const result = yield* callTool(deps, caller, {
+        name: request.params?.name ?? "",
+        arguments: request.params?.arguments,
+      });
+
+      return {
+        ...reply,
+        result: { content: [{ type: "text", text: result.text }], isError: result.isError },
+      };
+    }
+
+    return {
+      ...reply,
+      error: { code: -32601, message: `Method not found: ${request.method}` },
+    };
+  });
+
+const isBatch = (body: Body): body is ReadonlyArray<Request> => Array.isArray(body);
+
+/** Answer a parsed body. Null when nothing needs an answer. */
+export const handle = (deps: Deps, caller: Caller, body: Body) =>
+  Effect.gen(function* () {
+    if (!isBatch(body)) return yield* answer(deps, caller, body);
+
+    const answers = yield* Effect.forEach(body, (message) => answer(deps, caller, message));
+    const out = answers.filter((item) => item !== null);
+
+    return out.length === 0 ? null : out;
+  });

@@ -15,7 +15,8 @@ import * as Semaphore from "effect/Semaphore";
 import type { RuntimeContext } from "alchemy";
 import type * as Kv from "./Kv.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
-import { READ_TOOLS } from "./FilesMcp.ts";
+import { READ_TOOLS as FILE_READ_TOOLS } from "./FilesMcp.ts";
+import { READ_TOOLS as PROJECT_READ_TOOLS } from "./ProjectMcp.ts";
 import { CODE_KEY } from "./CodeMode.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
@@ -48,6 +49,9 @@ export type Decision = "once" | "always" | "deny";
 const INPUT_LIMIT = 4000;
 
 const PLAN_LIMIT = 40_000;
+
+/** Farstep's own tools that change nothing. */
+const READ_TOOLS: ReadonlyArray<string> = [...FILE_READ_TOOLS, ...PROJECT_READ_TOOLS];
 
 const ALLOW: Verdict = { ok: true };
 

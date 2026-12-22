@@ -1,5 +1,6 @@
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { FILES_SERVER } from "./FilesMcp.ts";
+import { PROJECT_SERVER } from "./ProjectMcp.ts";
 import type { McpTool } from "./McpThread.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
@@ -9,7 +10,12 @@ import { MEMORY_SERVER } from "./Memory.ts";
  */
 
 /** Farstep's own servers. Their tools are always loaded, so a quick question needs no search. */
-const CORE: ReadonlySet<string> = new Set([MEMORY_SERVER, CARDS_SERVER, FILES_SERVER]);
+const CORE: ReadonlySet<string> = new Set([
+  MEMORY_SERVER,
+  CARDS_SERVER,
+  FILES_SERVER,
+  PROJECT_SERVER,
+]);
 
 export const alwaysLoaded = (server: string) => CORE.has(server);
 
