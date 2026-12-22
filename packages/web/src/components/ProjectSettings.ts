@@ -1,6 +1,9 @@
+import { COMMON_EFFORTS, Effort, EFFORT_LABELS } from "@farstep/contract/Controls";
 import {
   Credential,
   EMPTY_MODEL_SETTINGS,
+  ModelChoice,
+  ModelEfforts,
   ModelSettings,
   pickerModels,
 } from "@farstep/contract/Credential";
@@ -10,6 +13,7 @@ import {
   hueOf,
   iconOf,
   isCodeRepoName,
+  modelOf,
   Project,
   ProjectHue,
   ProjectIcon,
@@ -18,6 +22,7 @@ import {
   repositoryHost,
 } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -25,15 +30,22 @@ import { Html } from "effect/ui/html";
 import {
   CreateCodeRepo,
   GetCodeRepoAccess,
+  GetControls,
   GetModelSettings,
   GetProject,
   ListCredentials,
+  ListModelEfforts,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { modelName, providerName } from "../ui/View.ts";
+
+/** Who a model is for: the orchestrator (the project chat), or the threads it starts. */
+const Role = Schema.Literals(["orchestrator", "thread"]);
+
+type Role = typeof Role.Type;
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
@@ -59,8 +71,9 @@ const Message = UiSchema.TaggedEnum({
   PickedRepo: { repository: Repository },
   ClosedRepo: {},
   ClickedRemoveRepo: { slug: Schema.String },
-  PickedCredential: { id: Schema.String },
-  PickedModel: { value: Schema.String },
+  /** `value` is "credentialId|model". */
+  PickedModel: { role: Role, value: Schema.String },
+  PickedEffort: { role: Role, value: Schema.String },
   ClickedDiscard: {},
   ClickedSave: {},
   Saved: { ok: Schema.Boolean },
@@ -69,6 +82,14 @@ const Message = UiSchema.TaggedEnum({
 type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
+
+/** One role's model and effort. A null effort is the default. */
+const Runs = Schema.Struct({
+  model: Schema.NullOr(ModelChoice),
+  effort: Schema.NullOr(Effort),
+});
+
+type Runs = typeof Runs.Type;
 
 const Draft = Schema.Struct({
   name: Schema.String,
@@ -82,8 +103,8 @@ const Draft = Schema.Struct({
   /** The clone command the owner asked for, for one stored repository. */
   clone: Schema.NullOr(Schema.Struct({ name: Schema.String, command: Schema.String })),
   cloneCopied: Schema.Boolean,
-  credentialId: Schema.String,
-  model: Schema.String,
+  orchestrator: Runs,
+  thread: Runs,
   notice: Schema.NullOr(Schema.String),
 });
 
@@ -100,8 +121,11 @@ const draftOf = (project: Project): Draft => ({
   repoImport: "",
   clone: null,
   cloneCopied: false,
-  credentialId: project.model?.credentialId ?? "",
-  model: project.model?.model ?? "",
+  orchestrator: {
+    model: modelOf(project, "orchestrator"),
+    effort: project.orchestratorEffort ?? null,
+  },
+  thread: { model: project.model, effort: project.threadEffort ?? null },
   notice: null,
 });
 
@@ -148,6 +172,145 @@ const settingHead = (
         : h.button.class("button").on("click", action.message).children(action.label),
     );
 
+const ROLES: Record<Role, { readonly title: string; readonly sub: string }> = {
+  orchestrator: {
+    title: "Orchestrator model",
+    sub: "Answers you in the project chat and starts threads.",
+  },
+  thread: {
+    title: "Thread model",
+    sub: "Does the work. You can pick another model in any thread.",
+  },
+};
+
+const choiceValue = (choice: ModelChoice) => `${choice.credentialId}|${choice.model}`;
+
+const choiceOf = (value: string): ModelChoice | null => {
+  const at = value.indexOf("|");
+
+  return at < 1
+    ? null
+    : { credentialId: CredentialId.make(value.slice(0, at)), model: value.slice(at + 1) };
+};
+
+/** The effort levels a model takes. Empty: it has none to set. */
+const effortsOf = (
+  choice: ModelChoice | null,
+  credentials: ReadonlyArray<Credential>,
+  known: ReadonlyArray<ModelEfforts>,
+): ReadonlyArray<Effort> => {
+  const provider = credentials.find((item) => item.id === choice?.credentialId)?.provider;
+
+  if (choice === null || provider === undefined) return [];
+
+  return (
+    known.find((item) => item.provider === provider && item.model === choice.model)?.efforts ??
+    COMMON_EFFORTS
+  );
+};
+
+/** One role's model and its effort, side by side. */
+const roleSetting = (
+  h: H,
+  role: Role,
+  { model, effort }: Runs,
+  {
+    credentials,
+    modelSettings,
+    modelEfforts,
+    defaultEffort,
+  }: {
+    readonly credentials: ReadonlyArray<Credential>;
+    readonly modelSettings: ModelSettings;
+    readonly modelEfforts: ReadonlyArray<ModelEfforts>;
+    readonly defaultEffort: Effort | null;
+  },
+) => {
+  const { title, sub } = ROLES[role];
+  const credential = credentials.find((item) => item.id === model?.credentialId);
+  const efforts = effortsOf(model, credentials, modelEfforts);
+
+  return h.div
+    .key(role)
+    .class("setting")
+    .children(
+      settingHead(h, title, sub),
+      h.div.class("field-pair").children(
+        h.label.class("field").children(
+          h.span.class("field-hint").children("Model"),
+          h.select
+            .attr("aria-label", title)
+            .disabled(credentials.length === 0)
+            .on("change", ({ value }) => Message.PickedModel({ role, value }))
+            .children(
+              credential === undefined
+                ? h.option.attr("value", "").selected(true).children("Choose a model")
+                : null,
+              credentials.map((item) => {
+                const offered = pickerModels(modelSettings, item.provider);
+
+                const models =
+                  model === null || item.id !== model.credentialId || offered.includes(model.model)
+                    ? offered
+                    : [model.model, ...offered];
+
+                return h.optgroup
+                  .key(item.id)
+                  .attr("label", item.label || providerName[item.provider])
+                  .children(
+                    models.map((name) =>
+                      h.option
+                        .key(name)
+                        .attr("value", choiceValue({ credentialId: item.id, model: name }))
+                        .selected(item.id === model?.credentialId && name === model.model)
+                        .children(modelName(name)),
+                    ),
+                  );
+              }),
+            ),
+          credentials.length === 0
+            ? h.span.class("field-hint").children("Add a credential in Settings first.")
+            : credential?.status === "failed"
+              ? h.span.class("field-hint").children("This credential needs a new sign-in.")
+              : null,
+        ),
+        h.label.class("field").children(
+          h.span.class("field-hint").children("Effort"),
+          h.select
+            .attr("aria-label", `${title} effort`)
+            .disabled(efforts.length === 0)
+            .on("change", ({ value }) => Message.PickedEffort({ role, value }))
+            .children(
+              h.option
+                .attr("value", "")
+                .selected(effort === null || efforts.length === 0)
+                .children(
+                  credential === undefined
+                    ? "Choose a model first"
+                    : efforts.length === 0
+                      ? "Not available for this model"
+                      : defaultEffort === null
+                        ? "Model default"
+                        : `Default (${EFFORT_LABELS[defaultEffort]})`,
+                ),
+              // A saved level that this model lacks still shows, so the menu tells what is saved.
+              Effort.literals
+                .filter(
+                  (level) => efforts.includes(level) || (efforts.length > 0 && level === effort),
+                )
+                .map((level) =>
+                  h.option
+                    .key(level)
+                    .attr("value", level)
+                    .selected(level === effort)
+                    .children(EFFORT_LABELS[level]),
+                ),
+            ),
+        ),
+      ),
+    );
+};
+
 /** The editor, keyed by project: it starts from the loaded project. */
 const ProjectEditor = Html.component({
   name: "ProjectEditor",
@@ -155,6 +318,9 @@ const ProjectEditor = Html.component({
     project: Project,
     credentials: Schema.Array(Credential),
     modelSettings: ModelSettings,
+    modelEfforts: Schema.Array(ModelEfforts),
+    /** The effort from Settings, for a role with none of its own. */
+    defaultEffort: Schema.NullOr(Effort),
   }),
   model: Draft,
   message: Message,
@@ -229,18 +395,31 @@ const ProjectEditor = Html.component({
       ClosedRepo: ($) => $.evolve({ repoOpen: false, repoDraft: "" }),
       ClickedRemoveRepo: ($, { slug }) =>
         $.evolve({ repos: (repos) => repos.filter((item) => item.slug !== slug) }),
-      PickedCredential: ($, { id }) => {
-        const credential = $.props.credentials.find((item) => item.id === id);
+      PickedModel: ($, { role, value }) => {
+        const choice = choiceOf(value);
+        const { effort } = $.model[role];
+        const efforts = effortsOf(choice, $.props.credentials, $.props.modelEfforts);
 
-        const models =
-          credential === undefined ? [] : pickerModels($.props.modelSettings, credential.provider);
+        // The effort stays when the new model has it too.
+        const next: Runs = {
+          model: choice,
+          effort: effort !== null && efforts.includes(effort) ? effort : null,
+        };
 
-        return $.evolve({
-          credentialId: id,
-          model: models.includes($.model.model) ? $.model.model : (models[0] ?? ""),
-        });
+        return role === "orchestrator"
+          ? $.evolve({ orchestrator: next })
+          : $.evolve({ thread: next });
       },
-      PickedModel: ($, { value }) => $.evolve({ model: value }),
+      PickedEffort: ($, { role, value }) => {
+        const next: Runs = {
+          ...$.model[role],
+          effort: Option.getOrNull(Schema.decodeUnknownOption(Effort)(value)),
+        };
+
+        return role === "orchestrator"
+          ? $.evolve({ orchestrator: next })
+          : $.evolve({ thread: next });
+      },
       ClickedDiscard: ($) => $.set(draftOf($.props.project)),
       ClickedSave: ($) =>
         $.evolve({ notice: null }).run(
@@ -249,13 +428,10 @@ const ProjectEditor = Html.component({
             name: $.model.name.trim() || "Untitled",
             instructions: $.model.instructions,
             repositories: $.model.repos,
-            model:
-              $.model.credentialId === "" || $.model.model.trim() === ""
-                ? null
-                : {
-                    credentialId: CredentialId.make($.model.credentialId),
-                    model: $.model.model.trim(),
-                  },
+            model: $.model.thread.model,
+            threadEffort: $.model.thread.effort,
+            orchestratorModel: $.model.orchestrator.model,
+            orchestratorEffort: $.model.orchestrator.effort,
           }).pipe(
             Command.match({
               onSuccess: () => Message.Saved({ ok: true }),
@@ -266,17 +442,6 @@ const ProjectEditor = Html.component({
       Saved: ($, { ok }) => $.evolve({ notice: done(ok) }),
     },
     view: (h, model) => {
-      const { credentials, modelSettings } = h.props;
-      const credential = credentials.find((item) => item.id === model.credentialId);
-
-      const suggestions =
-        credential === undefined ? [] : pickerModels(modelSettings, credential.provider);
-
-      const models =
-        model.model === "" || suggestions.includes(model.model)
-          ? suggestions
-          : [model.model, ...suggestions];
-
       const saving = h.isRunning(UpdateProject);
       const creating = h.isRunning(CreateCodeRepo);
 
@@ -490,55 +655,7 @@ const ProjectEditor = Html.component({
               h.pre.class("clone-command").children(model.clone.command),
             ),
 
-        h.div.class("field-pair").children(
-          h.label.class("field").children(
-            h.span.class("setting-title").children("Default model"),
-            h.select
-              .attr("aria-label", "Default model")
-              .disabled(models.length === 0)
-              .on("change", ({ value }) => Message.PickedModel({ value }))
-              .children(
-                models.length === 0
-                  ? h.option.attr("value", "").children("Pick a credential first")
-                  : models.map((name) =>
-                      h.option
-                        .key(name)
-                        .attr("value", name)
-                        .selected(name === model.model)
-                        .children(modelName(name)),
-                    ),
-              ),
-            h.span.class("field-hint").children("Threads can override this."),
-          ),
-          h.label.class("field").children(
-            h.span.class("setting-title").children("Default credential"),
-            h.select
-              .attr("aria-label", "Default credential")
-              .on("change", ({ value }) => Message.PickedCredential({ id: value }))
-              .children(
-                h.option
-                  .attr("value", "")
-                  .selected(model.credentialId === "")
-                  .children("Choose a credential"),
-                credentials.map((item) =>
-                  h.option
-                    .key(item.id)
-                    .attr("value", item.id)
-                    .selected(item.id === model.credentialId)
-                    .children(item.label || providerName[item.provider]),
-                ),
-              ),
-            h.span
-              .class("field-hint")
-              .children(
-                credentials.length === 0
-                  ? "Add one under Credentials first."
-                  : credential?.status === "failed"
-                    ? "This credential needs a new sign-in."
-                    : "Used when a thread names no other.",
-              ),
-          ),
-        ),
+        Role.literals.map((role) => roleSetting(h, role, model[role], h.props)),
       );
     },
   })
@@ -558,6 +675,8 @@ export const ProjectSettingsPage = Html.component({
     },
     credentials: { query: ListCredentials, args: () => ({}) },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    modelEfforts: { query: ListModelEfforts, args: () => ({}) },
+    controls: { query: GetControls, args: () => ({ projectId: null, threadId: null }) },
   },
 })
   .make({
@@ -586,6 +705,15 @@ export const ProjectSettingsPage = Html.component({
                 h.queries.modelSettings,
                 () => EMPTY_MODEL_SETTINGS,
               ),
+              modelEfforts: AsyncResult.getOrElse(
+                h.queries.modelEfforts,
+                (): ReadonlyArray<ModelEfforts> => [],
+              ),
+              defaultEffort: AsyncResult.match(h.queries.controls, {
+                onInitial: () => null,
+                onFailure: () => null,
+                onSuccess: ({ value: view }) => view.general.effort ?? null,
+              }),
             },
           }),
       }),
@@ -595,6 +723,8 @@ export const ProjectSettingsPage = Html.component({
       GetProject.layer,
       ListCredentials.layer,
       GetModelSettings.layer,
+      ListModelEfforts.layer,
+      GetControls.layer,
       CreateCodeRepo.layer,
       GetCodeRepoAccess.layer,
     ]),

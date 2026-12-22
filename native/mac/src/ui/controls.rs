@@ -29,7 +29,7 @@ const MODES: [(PermissionMode, &str); 4] = [
     (PermissionMode::Plan, "Plan"),
 ];
 
-const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
+pub const EFFORTS: [Effort; 6] = [Effort::Off, Effort::Low, Effort::Medium, Effort::High, Effort::Xhigh, Effort::Max];
 
 /// `TOOL_KEYS`.
 const TOOL_KEYS: [(&str, &str); 9] = [
@@ -71,7 +71,7 @@ fn rule_id(rule: ToolRule) -> &'static str {
     }
 }
 
-fn effort_id(effort: Effort) -> &'static str {
+pub fn effort_id(effort: Effort) -> &'static str {
     match effort {
         Effort::Off => "off",
         Effort::Low => "low",
@@ -355,7 +355,12 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
         }));
     let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(web).child(skills);
 
-    let mut sections = vec![permissions, effort, capabilities];
+    let mut sections = vec![permissions];
+    // A project sets effort beside each model, in General.
+    if scope != ControlsScope::Project {
+        sections.push(effort);
+    }
+    sections.push(capabilities);
 
     // One switch per project skill, under Skills.
     let skill_names = project_skills(s, scope);
@@ -472,14 +477,14 @@ pub fn editor(s: &State, p: &Palette, compact: bool) -> El {
         None => label(scope_hint(scope), sans(12.0, 18.0, 400.0), p.ink3.c()),
     };
     let mut foot = row().w_full().gap(12.0).items_center().child(notice.shrink().wrap()).child(el().grow(1.0));
-    if !general && !layer_empty(own) {
+    if !general && !layer_empty(own, scope) {
         let (servers, rules, skill) = (keys(&own.servers), keys(&own.rules), keys(&own.skill));
         foot = foot.child(
             label("Reset to defaults", sans(14.0, 21.0, 400.0), p.signal.c()).key("controls-reset").on_press(
                 move |s: &mut State| {
                     let patch = ControlsPatch {
                         mode: Some(None),
-                        effort: Some(None),
+                        effort: (scope != ControlsScope::Project).then_some(None),
                         web_search: Some(None),
                         skills: Some(None),
                         skill: Some(skill.iter().map(|k| (k.clone(), None)).collect()),
@@ -504,9 +509,10 @@ fn keys<V>(map: &Option<BTreeMap<String, V>>) -> Vec<String> {
     map.as_ref().map(|map| map.keys().cloned().collect()).unwrap_or_default()
 }
 
-fn layer_empty(layer: &Controls) -> bool {
+/// A project's effort is not set here, so it does not count.
+fn layer_empty(layer: &Controls, scope: ControlsScope) -> bool {
     layer.mode.is_none()
-        && layer.effort.is_none()
+        && (layer.effort.is_none() || scope == ControlsScope::Project)
         && layer.web_search.is_none()
         && layer.skills.is_none()
         && layer.skill.is_none()

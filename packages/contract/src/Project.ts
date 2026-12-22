@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { Effort } from "./Controls.ts";
 import { ModelChoice } from "./Credential.ts";
 import { EnvironmentId, McpConnectionId, ProjectId, ThreadId } from "./Ids.ts";
 
@@ -150,7 +151,13 @@ export const Project = Schema.Struct({
   instructions: Schema.String,
   repositories: Schema.Array(Repository),
   environmentId: Schema.NullOr(EnvironmentId),
+  /** The model threads start on, and the orchestrator's too until it has its own. */
   model: Schema.NullOr(ModelChoice),
+  /** The orchestrator's own model. Missing until the owner chooses: see `modelOf`. */
+  orchestratorModel: Schema.optional(Schema.NullOr(ModelChoice)),
+  /** The effort of each. Null: the default from Settings, or the model's own. */
+  orchestratorEffort: Schema.optional(Schema.NullOr(Effort)),
+  threadEffort: Schema.optional(Schema.NullOr(Effort)),
   orchestratorId: ThreadId,
   mcp: Schema.Array(McpConnection),
   createdAt: Schema.Number,
@@ -168,6 +175,13 @@ export const Project = Schema.Struct({
 });
 
 export type Project = typeof Project.Type;
+
+/** The model a project gives its orchestrator, or its other threads. */
+export const modelOf = (
+  project: Pick<Project, "model" | "orchestratorModel">,
+  kind: "orchestrator" | "worker",
+): ModelChoice | null =>
+  kind === "orchestrator" ? (project.orchestratorModel ?? project.model) : project.model;
 
 /** Projects start pinned and chats do not; the owner's choice goes first. */
 export const isPinned = (project: Project) => project.pinned ?? project.kind !== "conversation";

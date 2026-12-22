@@ -1,6 +1,11 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Api as ApiGroup } from "@farstep/contract/Api";
-import { authStepKind, MODEL_SETTINGS_LIMIT } from "@farstep/contract/Credential";
+import {
+  authStepKind,
+  knownModels,
+  MODEL_SETTINGS_LIMIT,
+  Provider,
+} from "@farstep/contract/Credential";
 import { PREFERENCES_LIMIT } from "@farstep/contract/Preferences";
 import { RUNS_LIMIT, RUNS_PAGE, SPEND_THREADS } from "@farstep/contract/Run";
 import { USAGE_DAYS } from "@farstep/contract/Usage";
@@ -77,6 +82,7 @@ import * as Artifacts from "./lib/Artifacts.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
+import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
@@ -1988,15 +1994,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (projectId === null) return { general, project: null, chat: null };
 
-        const project = yield* (yield* projectOf(projectId)).controls();
+        const source = yield* projectOf(projectId);
 
-        if (threadId === null) return { general, project, chat: null };
+        if (threadId === null)
+          return { general, project: yield* source.controls(null), chat: null };
 
         const { stub, summary } = yield* threadOf(threadId);
 
         if (summary.projectId !== projectId) return yield* notFound("thread", threadId);
 
-        return { general, project, chat: yield* stub.controls() };
+        return {
+          general,
+          project: yield* source.controls(summary.kind),
+          chat: yield* stub.controls(),
+        };
       });
 
     /**
@@ -2395,6 +2406,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.environmentId !== undefined) patch.environmentId = payload.environmentId;
 
               if (payload.model !== undefined) patch.model = payload.model;
+
+              if (payload.orchestratorModel !== undefined)
+                patch.orchestratorModel = payload.orchestratorModel;
+
+              if (payload.orchestratorEffort !== undefined)
+                patch.orchestratorEffort = payload.orchestratorEffort;
+
+              if (payload.threadEffort !== undefined) patch.threadEffort = payload.threadEffort;
 
               if (payload.pinned !== undefined) patch.pinned = payload.pinned;
 
@@ -2938,6 +2957,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           GetModelSettings: () => owner().modelSettings(),
+
+          ListModelEfforts: () =>
+            owner()
+              .modelSettings()
+              .pipe(
+                Effect.map((settings) =>
+                  Provider.literals.flatMap((provider) =>
+                    knownModels(settings, provider).map((model) => ({
+                      provider,
+                      model,
+                      efforts: ModelEfforts.effortsOf(provider, model),
+                    })),
+                  ),
+                ),
+              ),
 
           ListProviderModels: ({ provider, refresh }) =>
             Effect.gen(function* () {

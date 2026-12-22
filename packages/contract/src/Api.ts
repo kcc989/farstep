@@ -6,12 +6,13 @@ import {
   AuthStep,
   Credential,
   ModelChoice,
+  ModelEfforts,
   ModelSettings,
   Provider,
   ProviderModels,
 } from "./Credential.ts";
 import { ProjectCustomization } from "./Customization.ts";
-import { ControlsPatch, ControlsScope, ControlsView } from "./Controls.ts";
+import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.ts";
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
 import { PlanUsage, UsageRow } from "./Usage.ts";
@@ -101,6 +102,9 @@ const UpdateProject = Rpc.make("UpdateProject", {
     repositories: Schema.optional(Schema.Array(Repository)),
     environmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
     model: Schema.optional(Schema.NullOr(ModelChoice)),
+    orchestratorModel: Schema.optional(Schema.NullOr(ModelChoice)),
+    orchestratorEffort: Schema.optional(Schema.NullOr(Effort)),
+    threadEffort: Schema.optional(Schema.NullOr(Effort)),
     pinned: Schema.optional(Schema.Boolean),
     icon: Schema.optional(ProjectIcon),
     hue: Schema.optional(ProjectHue),
@@ -582,6 +586,13 @@ const SavePreferences = Rpc.make("SavePreferences", {
 const GetModelSettings = Rpc.make("GetModelSettings", {
   payload: {},
   success: ModelSettings,
+  error: ApiError,
+});
+
+/** The effort levels of every model the pickers know. */
+const ListModelEfforts = Rpc.make("ListModelEfforts", {
+  payload: {},
+  success: Schema.Array(ModelEfforts),
   error: ApiError,
 });
 
@@ -1231,6 +1242,7 @@ export class Api extends RpcGroup.make(
   SavePreferences,
   GetModelSettings,
   SaveModelSettings,
+  ListModelEfforts,
   ListProviderModels,
   ListUsage,
   ListRuns,

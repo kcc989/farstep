@@ -159,7 +159,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         },
     };
     let share = context.and_then(share_of).unwrap_or(0.0);
-    let model = thread.model.as_ref().or_else(|| s.data.project.as_ref()?.model.as_ref());
+    let model = thread.model.as_ref().or_else(|| crate::app::inherited_model(s));
     let plan = (s.data.plan_usage.as_ref())
         .zip(model)
         .and_then(|(plans, choice)| plans.iter().find(|plan| plan.credential_id == choice.credential_id));

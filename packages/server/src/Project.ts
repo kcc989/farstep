@@ -7,6 +7,7 @@ import {
   CONTEXT_HOST,
   activityOf,
   MemoryFile,
+  modelOf,
   ProjectFile,
   ProjectKind,
   Project as ProjectInfo,
@@ -74,6 +75,9 @@ const RelayLog = Schema.Struct({ at: Schema.Array(Schema.Number) });
 const RELAY_LIMIT = 6;
 const RELAY_WINDOW_MS = 3_600_000;
 const RELAY_TEXT_LIMIT = 8000;
+
+const sameChoice = (a: ModelChoice | null, b: ModelChoice | null) =>
+  a?.credentialId === b?.credentialId && a?.model === b?.model;
 
 const itemKey = (item: { readonly kind: string; readonly name: string }) =>
   `${item.kind}:${item.name}`;
@@ -168,6 +172,9 @@ export type ProjectPatch = {
       | "repositories"
       | "environmentId"
       | "model"
+      | "orchestratorModel"
+      | "orchestratorEffort"
+      | "threadEffort"
       | "pinned"
       | "icon"
       | "hue"
@@ -254,8 +261,35 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         .get(Controls, "controls")
         .pipe(Effect.map(Option.getOrElse((): Controls => ({}))));
 
-      /** Settings then project: the layers every thread of this project starts from. */
-      const controlLayers = Effect.all([owner.controls(), controls]);
+      /**
+       * The project with both efforts filled in. A project saved before each had its own has
+       * one effort for both, in its controls.
+       */
+      const settled = Effect.gen(function* () {
+        const project = yield* info;
+        const shared = (yield* controls).effort ?? null;
+
+        return {
+          ...project,
+          orchestratorEffort:
+            project.orchestratorEffort === undefined ? shared : project.orchestratorEffort,
+          threadEffort: project.threadEffort === undefined ? shared : project.threadEffort,
+        };
+      });
+
+      /** The project's layer for one kind of thread, with that kind's effort. */
+      const controlsFor = (kind: ThreadSummary["kind"]) =>
+        Effect.gen(function* () {
+          const project = yield* settled;
+
+          return patchControls(yield* controls, {
+            effort: kind === "orchestrator" ? project.orchestratorEffort : project.threadEffort,
+          });
+        });
+
+      /** Settings then project: the layers every thread of this kind starts from. */
+      const controlLayers = (kind: ThreadSummary["kind"]) =>
+        Effect.all([owner.controls(), controlsFor(kind)]);
 
       const memory = kv
         .list(MemoryFile, "mem:")
@@ -473,6 +507,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const contextFor = (kind: "orchestrator" | "worker") =>
         Effect.gen(function* () {
           const project = yield* info;
+          const chosen = modelOf(project, kind);
 
           // Every part is its own read (the owner, memory, files, Linear), so they run
           // together: a message waits for the slowest one, not for their sum.
@@ -499,8 +534,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               reportsPrompt,
               filesPrompt,
               effectiveCustomization,
-              controlLayers,
-              project.model === null ? Effect.succeed([]) : workingCredentials,
+              controlLayers(kind),
+              chosen === null ? Effect.succeed([]) : workingCredentials,
             ],
             { concurrency: "unbounded" },
           );
@@ -509,7 +544,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           // A chat (no project) and a project's orchestrator answer the owner; workers work on code.
           const model = ModelRoute.route(
-            project.model,
+            chosen,
             working,
             project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
           );
@@ -937,7 +972,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
         get: () =>
           Effect.gen(function* () {
-            const project = yield* info;
+            const project = yield* settled;
 
             return { ...project, ...activityOf(yield* summaries) };
           }),
@@ -953,9 +988,26 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
         update: (patch: ProjectPatch) =>
           Effect.gen(function* () {
-            const project = yield* info;
+            const before = yield* settled;
 
-            return yield* saveInfo({ ...project, ...patch });
+            yield* saveInfo({ ...(yield* info), ...patch });
+
+            const project = yield* settled;
+            const model = modelOf(project, "orchestrator");
+
+            const newModel =
+              patch.orchestratorModel !== undefined &&
+              !sameChoice(model, modelOf(before, "orchestrator"));
+
+            const newEffort = project.orchestratorEffort !== before.orchestratorEffort;
+
+            // A change here goes before what was picked in the project chat itself.
+            if (newModel || newEffort)
+              yield* threads
+                .getByName(project.orchestratorId)
+                .followProject(newModel ? model : undefined, newEffort);
+
+            return project;
           }),
 
         threads: () =>
@@ -1616,11 +1668,30 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           body: string,
         ) => events.webhook(subscriptionId, headers, body),
 
-        controls: () => controls,
+        /** This project's layer: for one kind of thread, or (null) what both kinds share. */
+        controls: (kind: ThreadSummary["kind"] | null) =>
+          Effect.gen(function* () {
+            if (kind !== null) return yield* controlsFor(kind);
 
-        setControls: (patch: ControlsPatch) =>
+            const project = yield* settled;
+
+            return patchControls(yield* controls, {
+              effort:
+                project.orchestratorEffort === project.threadEffort ? project.threadEffort : null,
+            });
+          }),
+
+        setControls: ({ effort, ...patch }: ControlsPatch) =>
           Effect.gen(function* () {
             const next = patchControls(yield* controls, patch);
+
+            // Clients made before each had its own effort set one for both.
+            if (effort !== undefined)
+              yield* saveInfo({
+                ...(yield* info),
+                orchestratorEffort: effort,
+                threadEffort: effort,
+              });
 
             yield* kv.put(Controls, "controls", next);
 

@@ -4,7 +4,7 @@ use rune::tok::TextStyle;
 use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text};
 
 use crate::app::{Route, State, model_name, navigate, picker_models, provider_name, set_thread_model};
-use crate::app::{new_chat_current, new_chat_options, pick_new_chat_model};
+use crate::app::{inherited_model, new_chat_current, new_chat_options, pick_new_chat_model};
 use crate::beside::{go, on_side};
 use crate::files;
 use crate::generated::color::Shadow;
@@ -319,13 +319,24 @@ fn clash(options: &[ModelOption], current: &str) -> Option<&'static str> {
 
 /// The thread's options: each credential's picker models, with the thread's own model kept.
 fn thread_options(s: &State) -> Vec<ModelOption> {
-    let own = s.data.thread.as_ref().and_then(|thread| thread.model.clone());
+    options_with(s, s.data.thread.as_ref().and_then(|thread| thread.model.as_ref()))
+}
+
+/// The menu of a model in Project settings, General.
+pub fn settings_model_menu(s: &State, own: Option<&ModelChoice>) -> PopupMenu {
+    let current = own.map(|choice| format!("{}|{}", choice.credential_id, choice.model)).unwrap_or_default();
+    let note = "Change the list in Settings > Models.";
+    model_menu(&options_with(s, own), favorites(s), &current, None, note)
+}
+
+/// Each credential's picker models, with `own` kept when the pickers do not offer it.
+fn options_with(s: &State, own: Option<&ModelChoice>) -> Vec<ModelOption> {
     s.data
         .credentials
         .iter()
         .flat_map(|credential| {
             let mut models = picker_models(s.data.model_settings.as_ref(), credential.provider);
-            if let Some(choice) = own.as_ref().filter(|choice| choice.credential_id == credential.id)
+            if let Some(choice) = own.filter(|choice| choice.credential_id == credential.id)
                 && !models.contains(&choice.model)
             {
                 models.insert(0, choice.model.clone());
@@ -354,10 +365,10 @@ fn thread_current(s: &State) -> String {
 pub fn model_picker(s: &State, p: &Palette) -> El {
     let options = thread_options(s);
     let current = thread_current(s);
-    let project_model = s.data.project.as_ref().and_then(|project| project.model.clone());
+    let inherited = inherited_model(s);
     let shown = match options.iter().find(|option| option.value == current) {
         Some(option) => model_name(&option.model),
-        None => project_model.map_or_else(|| "Choose a model".to_owned(), |choice| model_name(&choice.model)),
+        None => inherited.map_or_else(|| "Choose a model".to_owned(), |choice| model_name(&choice.model)),
     };
     let picker = picker_button(s, p, shown, clash(&options, &current));
     picker.on_press(pick_thread_model)
@@ -432,7 +443,7 @@ fn home_options(s: &State) -> Vec<ModelOption> {
 
 /// The composer's model menu: the project default, then the current provider's models.
 pub fn pick_thread_model(s: &mut State, tx: &mut Tx) {
-    let default = match s.data.project.as_ref().and_then(|project| project.model.as_ref()) {
+    let default = match inherited_model(s) {
         Some(choice) => format!("Default ({})", model_name(&choice.model)),
         None => "Default".to_owned(),
     };

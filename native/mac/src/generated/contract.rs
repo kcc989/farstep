@@ -50,6 +50,22 @@ pub struct ModelChoice {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Effort {
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "low")]
+    Low,
+    #[serde(rename = "medium")]
+    Medium,
+    #[serde(rename = "high")]
+    High,
+    #[serde(rename = "xhigh")]
+    Xhigh,
+    #[serde(rename = "max")]
+    Max,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum McpConnectionStatus {
     #[serde(rename = "active")]
     Active,
@@ -173,6 +189,22 @@ pub struct Project {
     pub environment_id: Option<String>,
     #[serde(default)]
     pub model: Option<ModelChoice>,
+    #[serde(
+        rename = "orchestratorModel",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub orchestrator_model: Option<Option<ModelChoice>>,
+    #[serde(
+        rename = "orchestratorEffort",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub orchestrator_effort: Option<Option<Effort>>,
+    #[serde(rename = "threadEffort", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub thread_effort: Option<Option<Effort>>,
     #[serde(rename = "orchestratorId")]
     pub orchestrator_id: String,
     pub mcp: Vec<McpConnection>,
@@ -223,6 +255,22 @@ pub struct UpdateProjectPayload {
     pub environment_id: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub model: Option<Option<ModelChoice>>,
+    #[serde(
+        rename = "orchestratorModel",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub orchestrator_model: Option<Option<ModelChoice>>,
+    #[serde(
+        rename = "orchestratorEffort",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub orchestrator_effort: Option<Option<Effort>>,
+    #[serde(rename = "threadEffort", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub thread_effort: Option<Option<Effort>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub pinned: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -1023,22 +1071,6 @@ pub enum PermissionMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Effort {
-    #[serde(rename = "off")]
-    Off,
-    #[serde(rename = "low")]
-    Low,
-    #[serde(rename = "medium")]
-    Medium,
-    #[serde(rename = "high")]
-    High,
-    #[serde(rename = "xhigh")]
-    Xhigh,
-    #[serde(rename = "max")]
-    Max,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ToolRule {
     #[serde(rename = "allow")]
     Allow,
@@ -1248,6 +1280,13 @@ pub struct ModelSettings {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SaveModelSettingsPayload {
     pub settings: ModelSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelEfforts {
+    pub provider: Provider,
+    pub model: String,
+    pub efforts: Vec<Effort>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2922,6 +2961,17 @@ impl Rpc for SaveModelSettings {
     const TAG: &'static str = "SaveModelSettings";
     type Payload = SaveModelSettingsPayload;
     type Success = ();
+}
+
+pub type ListModelEffortsPayload = EmptyPayload;
+
+/// The `ListModelEfforts` RPC.
+pub struct ListModelEfforts;
+
+impl Rpc for ListModelEfforts {
+    const TAG: &'static str = "ListModelEfforts";
+    type Payload = ListModelEffortsPayload;
+    type Success = Vec<ModelEfforts>;
 }
 
 /// The `ListProviderModels` RPC.
