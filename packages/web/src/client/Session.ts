@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Hash from "effect/Hash";
 import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
@@ -142,6 +143,16 @@ export const token = () => globalThis.localStorage.getItem(TOKEN_KEY);
 export const setToken = (value: string) => globalThis.localStorage.setItem(TOKEN_KEY, value.trim());
 
 export const clearToken = () => globalThis.localStorage.removeItem(TOKEN_KEY);
+
+/** Names this server and token without holding the token; null when signed out. */
+export const owner = () => {
+  const current = token();
+
+  return current === null ? null : String(Hash.string(`${apiUrl()} ${current}`));
+};
+
+/** The database of the kept messages (Transcripts.ts). */
+export const TRANSCRIPTS = "farstep.transcripts";
 
 /** What the keys of the kept answers have in them (Kept.ts). */
 export const KEPT = "farstep.kept.";
@@ -289,6 +300,8 @@ export const SignOut = Command.make("farstep/SignOut", {}, () =>
 
     for (const key of keptKeys()) globalThis.localStorage.removeItem(key);
 
+    // It waits for the page's open connections; the next start clears what is left.
+    globalThis.indexedDB.deleteDatabase(TRANSCRIPTS);
     globalThis.location.assign("/");
   }),
 );
