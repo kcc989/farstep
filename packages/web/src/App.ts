@@ -16,6 +16,7 @@ import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/P
 import { NewProjectDialog } from "./components/NewProject.ts";
 import { ArtifactPage } from "./components/Artifact.ts";
 import { ChecksPage } from "./components/Checks.ts";
+import { PluginsPage } from "./components/Plugins.ts";
 import { RunsPage } from "./components/Runs.ts";
 import { UsagePage } from "./components/Usage.ts";
 import { SearchPalette } from "./components/Search.ts";
@@ -27,7 +28,7 @@ import { Sidebar } from "./components/Sidebar.ts";
 import { SharedPage } from "./components/Shared.ts";
 import { ThreadPage } from "./components/ThreadPage.ts";
 import { WelcomePage } from "./components/Welcome.ts";
-import { accountSettingsOf, AppRoute, focusOf, projectSettingsOf } from "./routes.ts";
+import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
 import { resizer } from "./ui/Resizer.ts";
 import { icon, mark } from "./ui/Icons.ts";
 
@@ -463,6 +464,11 @@ export const App = Html.component({
       const settings = projectSettingsOf(model.route);
       const accountSettings = accountSettingsOf(model.route);
 
+      const place = pluginsOf(model.shown);
+
+      const plugins = () =>
+        place === null ? null : PluginsPage(h, { key: "plugins", props: place });
+
       const page = AppRoute.match(model.shown, {
         Home: () => NewChatPage(h, { key: "home" }),
         Projects: () => ProjectsPage(h, { key: "projects" }),
@@ -475,8 +481,12 @@ export const App = Html.component({
         ProjectMemory: () => null,
         ProjectControls: () => null,
         Environment: () => null,
-        Mcp: () => null,
-        Skills: () => null,
+        Mcp: plugins,
+        Skills: plugins,
+        Plugins: plugins,
+        PluginsTab: plugins,
+        ProjectPlugins: plugins,
+        ProjectPluginsTab: plugins,
         ReviewAgents: () => null,
         Deploys: () => null,
         Schedules: () => null,
@@ -506,7 +516,7 @@ export const App = Html.component({
             props: { projectId: params.projectId, repository: params.repository },
           }),
         Integrations: () => null,
-        GeneralSkills: () => null,
+        GeneralSkills: plugins,
         Project: ({ params }) =>
           ProjectPage(h, {
             key: `p-${params.projectId}`,

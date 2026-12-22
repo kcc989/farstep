@@ -232,7 +232,7 @@ const setup = () => {
     McpThread.make<never>({
       kv,
       fetcher: Effect.succeed({ fetch: (request) => client.execute(request) }),
-      allowed: (server) => Effect.succeed(server === "narrow" ? ["other"] : null),
+      allowed: (name) => Effect.succeed(name === "narrow" ? ["other"] : null),
       append: (entry) =>
         Effect.sync(() => {
           if (Entry.guards.McpInput(entry)) forms.push(entry);

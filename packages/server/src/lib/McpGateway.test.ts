@@ -21,7 +21,7 @@ const connection = (id: string, name: string): McpConnection => ({
 const entry = (id: string, tools: ReadonlyArray<string> | null, userId?: string) => ({
   connectionId: McpConnectionId.make(id),
   tools,
-  ...(userId === undefined ? {} : { userId }),
+  userId,
 });
 
 const sharing: ProjectSharing = {
@@ -91,17 +91,19 @@ const store = () => {
       ),
     list: () => Effect.succeed([]),
     remove: (key) => Effect.sync(() => void rows.delete(key)),
+    // SAFETY: the connections use only these two calls of the raw storage.
     state: {
       storage: {
         get: (key: string) => Effect.sync(() => rows.get(key)),
         put: (key: string, raw: string) => Effect.sync(() => void rows.set(key, raw)),
       },
-      // SAFETY: the connections use only these two calls of the raw storage.
     } as never,
   };
 
   return { rows, kv };
 };
+
+const dataKey = () => Redacted.make("ab".repeat(32));
 
 const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   // SAFETY: the runtime context is only for the Durable Object's own calls.
@@ -109,7 +111,6 @@ const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
 
 describe("a project that hands its connections over", () => {
   it("moves the sign-in, keeps both of two with one name, and may repeat", async () => {
-    const dataKey = () => Redacted.make("ab".repeat(32));
     const project = store();
     const person = store();
     const owner = await run(McpConnections.make({ kv: person.kv, dataKey }));

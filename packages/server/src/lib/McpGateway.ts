@@ -5,6 +5,7 @@ import {
   mayOpen,
   type ProjectSharing,
 } from "@farstep/contract/Project";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
@@ -81,9 +82,9 @@ export const withOwn = (
 ): McpGateway => ({
   servers: [
     ...current.servers.filter((entry) => entry.userId !== userId),
-    ...next
-      .filter((entry) => entry.userId === undefined || entry.userId === userId)
-      .map((entry) => ({ ...entry, userId })),
+    ...next.flatMap((entry) =>
+      entry.userId === undefined || entry.userId === userId ? [{ ...entry, userId }] : [],
+    ),
   ],
 });
 
@@ -100,17 +101,13 @@ const decodeCall = Schema.decodeUnknownOption(Call);
 export const refusedTool = (tools: ReadonlyArray<string> | null, body: string) => {
   if (tools === null) return null;
 
-  const parsed = decodeBody(body);
-
-  if (parsed._tag === "None") return null;
-
-  const messages = Array.isArray(parsed.value) ? parsed.value : [parsed.value];
+  const parsed = Option.getOrNull(decodeBody(body));
+  const messages = Array.isArray(parsed) ? parsed : [parsed];
 
   for (const message of messages) {
-    const call = decodeCall(message);
+    const name = Option.getOrNull(decodeCall(message))?.params.name;
 
-    if (call._tag === "Some" && !tools.includes(call.value.params.name))
-      return call.value.params.name;
+    if (name !== undefined && !tools.includes(name)) return name;
   }
 
   return null;

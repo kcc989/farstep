@@ -1,4 +1,4 @@
-import { ProjectId, McpConnectionId } from "@farstep/contract/Ids";
+import { McpConnectionId } from "@farstep/contract/Ids";
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import type { McpConnection } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
@@ -8,13 +8,12 @@ import { Html } from "effect/ui/html";
 import {
   AddMcpConnection,
   CheckMcpConnection,
-  GetProject,
+  ListMcpConnections,
   RemoveMcpConnection,
   StartMcpSignIn,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import * as Session from "../client/Session.ts";
-import { McpEvents } from "./McpEvents.ts";
 
 /** auto: open servers, and sign-in in the browser. client and app: an OAuth client the owner made. */
 const Access = Schema.Literals(["auto", "token", "client", "app"]);
@@ -92,13 +91,13 @@ const emptyForm: typeof Form.Type = {
 };
 
 /** Mono caps monogram from the connection name: never a logo. */
-const monogram = (name: string) =>
+export const monogram = (name: string) =>
   name
     .replace(/[^a-z0-9]/gi, "")
     .slice(0, 2)
     .toUpperCase() || "MC";
 
-const shortUrl = (url: string) => url.replace(/^https?:\/\//, "");
+export const shortUrl = (url: string) => url.replace(/^https?:\/\//, "");
 
 const SignIn = Schema.Struct({ id: Schema.String, url: Schema.String });
 
@@ -108,7 +107,7 @@ const messageOf = (error: ApiError | UiRpc.UiRpcError, fallback: string) =>
 
 const TOOLS_SHOWN = 8;
 
-const statusText = (connection: McpConnection) => {
+export const statusText = (connection: McpConnection) => {
   if (connection.status === "pending") return "Needs sign-in";
 
   if (connection.status === "expired") return "Paused";
@@ -118,12 +117,7 @@ const statusText = (connection: McpConnection) => {
   return count === 0 ? "Connected" : `${count} ${count === 1 ? "tool" : "tools"}`;
 };
 
-const row = (
-  h: H,
-  projectId: string,
-  connection: McpConnection,
-  signIn: typeof SignIn.Type | null,
-) => {
+const row = (h: H, connection: McpConnection, signIn: typeof SignIn.Type | null) => {
   const needsYou = connection.status !== "active";
   const app = connection.app === true;
   const oauth = connection.auth === "oauth" && !app;
@@ -231,12 +225,6 @@ const row = (
                 ? h.span.class("mcp-tool more").children(`+${tools.length - TOOLS_SHOWN}`)
                 : null,
             ),
-      needsYou
-        ? null
-        : McpEvents(h, {
-            key: `events-${connection.id}`,
-            props: { projectId, connectionId: connection.id },
-          }),
     );
 };
 
@@ -338,7 +326,6 @@ const form = (h: H, draft: typeof Form.Type, notice: string | null) =>
 
 export const McpPage = Html.component({
   name: "McpPage",
-  props: Schema.Struct({ projectId: Schema.String }),
   model: Schema.Struct({
     open: Schema.Boolean,
     form: Form,
@@ -348,10 +335,7 @@ export const McpPage = Html.component({
   }),
   message: Message,
   queries: {
-    project: {
-      query: GetProject,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
-    },
+    connections: { query: ListMcpConnections, args: () => ({}) },
   },
 })
   .make({
@@ -396,7 +380,6 @@ export const McpPage = Html.component({
 
         return $.evolve({ notice: null }).run(
           AddMcpConnection.make({
-            projectId: ProjectId.make($.props.projectId),
             name,
             url,
             token: access === "token" ? token : "",
@@ -415,7 +398,6 @@ export const McpPage = Html.component({
       ClickedRemove: ($, { id }) =>
         $.run(
           RemoveMcpConnection.make({
-            projectId: ProjectId.make($.props.projectId),
             connectionId: McpConnectionId.make(id),
           }).pipe(
             Command.match({
@@ -427,7 +409,6 @@ export const McpPage = Html.component({
       ClickedCheck: ($, { id }) =>
         $.evolve({ signIn: null, error: null }).run(
           CheckMcpConnection.make({
-            projectId: ProjectId.make($.props.projectId),
             connectionId: McpConnectionId.make(id),
           }).pipe(
             Command.match({
@@ -439,7 +420,6 @@ export const McpPage = Html.component({
       ClickedSignIn: ($, { id }) =>
         $.evolve({ error: null }).run(
           StartMcpSignIn.make({
-            projectId: ProjectId.make($.props.projectId),
             connectionId: McpConnectionId.make(id),
           }).pipe(
             Command.match({
@@ -459,33 +439,20 @@ export const McpPage = Html.component({
         $.model.open ? $.evolve({ notice: message }) : $.evolve({ error: message }),
     },
     view: (h, model) => {
-      const connections = AsyncResult.match(h.queries.project, {
-        onInitial: (): ReadonlyArray<McpConnection> => [],
-        onFailure: (): ReadonlyArray<McpConnection> => [],
-        onSuccess: ({ value }) => value.mcp,
-      });
+      const connections = AsyncResult.getOrElse(
+        h.queries.connections,
+        (): ReadonlyArray<McpConnection> => [],
+      );
 
-      const expired = connections.filter((connection) => connection.status !== "active");
-      const shared = AsyncResult.getOrElse(h.queries.project, () => null)?.sharing !== undefined;
+      const loading = AsyncResult.isInitial(h.queries.connections);
 
-      return h.section
-        .class("page settings-page")
+      return h.div
+        .class("plug-part")
         .children(
           h.div
-            .class("page-head")
+            .class("setting-head")
             .children(
-              h.div
-                .class("page-head-text")
-                .children(
-                  h.h1.class("page-title").children("MCP connections"),
-                  h.p
-                    .class("page-sub")
-                    .children(
-                      shared
-                        ? "Tools every thread in this project can use. Everyone in the project uses the sign-ins here."
-                        : "Tools every thread in this project can use.",
-                    ),
-                ),
+              h.h2.class("setting-title").children("MCP connections"),
               model.open
                 ? null
                 : h.button
@@ -493,28 +460,29 @@ export const McpPage = Html.component({
                     .on("click", Message.ClickedAdd())
                     .children("Add connection"),
             ),
+          h.p
+            .class("setting-sub")
+            .children(
+              "Yours, with your sign-ins. Each project uses all of them, or only what you choose for it.",
+            ),
           model.open ? form(h, model.form, model.notice) : null,
           model.error === null
             ? null
             : h.p.class("mcp-error bad").attr("role", "alert").children(model.error),
           connections.length === 0
-            ? model.open
+            ? model.open || loading
               ? null
               : h.div
                   .class("empty")
                   .children(
                     h.h2.children("No connections yet"),
                     h.p.children(
-                      "Add an MCP server, such as Linear or Sentry, and every thread in this project can call its tools. Servers with OAuth sign in from here.",
+                      "Add an MCP server, such as Sentry or Notion, and agents can use its tools. If it needs a sign-in, you do it once, here.",
                     ),
                   )
             : h.div
                 .class("mcp-list")
-                .children(
-                  connections.map((connection) =>
-                    row(h, h.props.projectId, connection, model.signIn),
-                  ),
-                ),
+                .children(connections.map((connection) => row(h, connection, model.signIn))),
           h.div
             .class("lock-note")
             .children(
@@ -523,30 +491,12 @@ export const McpPage = Html.component({
                 "Tokens stay outside the workspace. Threads reach each server through a gateway address with no token in it.",
               ),
             ),
-          expired.length === 0
-            ? null
-            : h.div
-                .class("setting")
-                .children(
-                  h.h2
-                    .class("setting-title")
-                    .children(
-                      expired.length === 1
-                        ? `${expired[0]?.name ?? ""} is paused`
-                        : `${expired.length} connections are paused`,
-                    ),
-                  h.p
-                    .class("setting-sub")
-                    .children(
-                      "Threads skip these tools until you sign in or replace the token. They keep working without them.",
-                    ),
-                ),
         );
     },
   })
   .pipe(
     Component.provide([
-      GetProject.layer,
+      ListMcpConnections.layer,
       AddMcpConnection.layer,
       RemoveMcpConnection.layer,
       CheckMcpConnection.layer,

@@ -21,7 +21,7 @@ file is silent, the Claude Code Projects design applies.
 | `Credential`            | Durable Object, one per credential | Holds one credential, encrypted. The only component that refreshes a rotating credential. Warns before expiry.                                                          |
 | `Workspace`             | Container, one per worker thread   | The workspace image: git, language toolchains, `claude`, `agy`, and a small runner that execs commands and streams output. No secrets except the Mode B exception.      |
 | `Egress`                | WorkerEntrypoint                   | Outbound intercept for every container. Allows listed hosts, adds network secrets, denies the rest.                                                                     |
-| `McpGateway`            | WorkerEntrypoint                   | Intercepts `mcp.farstep.internal` from containers. Adds the project's MCP token and forwards.                                                                           |
+| `McpGateway`            | WorkerEntrypoint                   | Intercepts `mcp.farstep.internal` from containers. Checks the project's gateway, adds the person's token and forwards.                                                  |
 | R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                        |
 | R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                  |
 | Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                     |
@@ -143,6 +143,14 @@ Comments are not posted to the pull request on GitHub.
 
 Connections belong to the project. Tokens live in the `Project` DO, encrypted.
 
+- **Who owns what.** A connection and its sign-in belong to a person: `Owner` DO,
+  `lib/McpConnections.ts`. A project has `gateway`: null uses all connections of its owner,
+  else a list of connections and of tools for each (`lib/McpGateway.ts`). The Api asks the
+  project for every request to a server, and refuses a `tools/call` that the list leaves out.
+  A shared project has only what its people turned on, each with their own sign-in.
+- **Projects from before that** have connections of their own and no `gateway`. The first
+  read hands them to the person with their sealed sign-ins, and gives the project a gateway
+  with only those, under the names it knows.
 - Mode A: the `Thread` DO calls the MCP server directly.
 - Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
   `McpGateway` adds the token.

@@ -388,7 +388,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               connectionId: id,
               name,
               tools: null,
-              ...(userId === undefined ? {} : { userId }),
+              userId,
             })),
           };
 
@@ -555,7 +555,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       });
 
       /** The project as clients see it, with the connections it may use. */
-      const shown = Effect.gen(function* () {
+      const toClient = Effect.gen(function* () {
         const connections = (yield* reach).map((item) => item.connection);
 
         return { ...(yield* settled), mcp: connections };
@@ -1619,7 +1619,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
         get: () =>
           Effect.gen(function* () {
-            const project = yield* shown;
+            const project = yield* toClient;
 
             return { ...project, ...activityOf(yield* summaries) };
           }),
@@ -1759,7 +1759,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 .getByName(project.orchestratorId)
                 .followProject(newModel ? model : undefined, newEffort);
 
-            return yield* shown;
+            return yield* toClient;
           }),
 
         /** Start a new thread's workspace before its first message, with what that message would get. */
@@ -2677,7 +2677,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* saveTab(id, tab);
 
-            return { refused: null, project: yield* shown };
+            return { refused: null, project: yield* toClient };
           }),
 
         /** An agent changes a tab; its thread shows the change with Undo. */
@@ -2852,7 +2852,7 @@ This project is shared, so it has no general memory: use only the project scope,
               });
             } else yield* saveInfo({ ...(yield* info), gateway: next });
 
-            return yield* shown;
+            return yield* toClient;
           }),
 
         /** For the Api's gate: where a server is, its token, and the tools that this project may call. */

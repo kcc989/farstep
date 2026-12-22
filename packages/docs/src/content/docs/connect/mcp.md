@@ -1,13 +1,13 @@
 ---
 title: MCP connections
-description: Give a project's agents tools from any MCP server, such as Sentry or your own.
+description: Give your agents tools from any MCP server, such as Sentry or your own.
 ---
 
-An MCP connection gives agents the tools of another service. It belongs to one project, and every thread in the project can use it.
+An MCP connection gives agents the tools of another service. You own it: you connect a service and sign in once, and each of your projects can use it.
 
 ## Add a connection
 
-1. Open **Project settings > MCP connections** and press **Add connection**.
+1. Open **Plugins** from your name at the bottom of the sidebar, and press **Add connection**.
 2. Give it a short lowercase name, and paste the server's `https` address.
 3. Under **Access**, choose how to sign in:
    - **Sign in with the browser, or none**: for most servers.
@@ -22,9 +22,20 @@ If a sign-in ends, threads skip those tools and continue without them. The conne
 
 The names `memory`, `files`, `cards`, `artifacts`, `project`, `farstep` and `linear` belong to Farstep's own servers.
 
-## Choose what agents may call
+## Choose what a project uses
 
-In [Agent controls](/agents/controls/), turn a connection off, or set one tool to **Allow**, **Ask** or **Off**.
+On **Plugins**, choose the project at the top right.
+
+- **All of mine**: agents in the project use every connection you have, also ones you add later. New projects start this way.
+- **Only what I choose**: the project gets a gateway. Turn on the connections it may use, and choose the tools of each one. Agents do not see the other tools, and Farstep refuses calls to them. A connection you add later starts off.
+
+A **shared project** never gets all of your connections. Turn on single ones for it. Everyone in the project then acts with your sign-in. Only you can change your part, and it ends when you leave the project.
+
+To make an agent ask before it uses a tool, set the tool to **Ask** in [Agent controls](/agents/controls/).
+
+:::note
+In older versions a connection belonged to one project. Those connections moved to you with their sign-ins, and each of those projects still uses only its own.
+:::
 
 ## Use it in a chat
 
@@ -42,4 +53,4 @@ An agent can also write a small program that calls tools many times, for example
 
 ## Start a thread on an event
 
-Some servers can send events. Under **Events** on the same page, choose an event and say what the thread should do. Farstep starts a thread each time it happens.
+Some servers can send events. On **Plugins**, choose the project. Under **Events** of a connection, choose an event and say what the thread should do. Farstep starts a thread each time it happens.
