@@ -46,3 +46,7 @@ device (Settings shows it, for your other devices). Then sign in
 to each credential under Settings and create a project.
 
 See `docs/acceptance.md` for the acceptance checks.
+
+## License
+
+[Apache 2.0](LICENSE). [NOTICE](NOTICE) lists the work by others in this repository.

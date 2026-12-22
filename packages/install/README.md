@@ -24,3 +24,5 @@ and the settings of a copy are in `~/.farstep/copies/<name>`. Keep that folder:
 | `--yes`          | Ask nothing. `remove` always asks                          |
 
 Full guide: https://docs.farstep.dev/start/deploy/
+
+License: Apache 2.0
