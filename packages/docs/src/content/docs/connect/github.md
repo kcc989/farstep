@@ -32,6 +32,8 @@ Agents use git and the `gh` command as usual. Farstep adds a token that lasts on
 Every person on your deployment can use the repositories that the App is installed on. Install it only on repositories that everyone may use.
 :::
 
+To run failed GitHub Actions jobs again, the App needs the **Actions: write** permission. New Apps have it. If your App is older, open the App's settings on GitHub, change the permission, and accept it for each installation.
+
 ## Use a personal token instead
 
 Without the App, add a [network secret](/agents/environments/#network-secrets) with the name `GITHUB_TOKEN` to a project's environment. The **Add a GitHub token** button on that page fills in the rest.

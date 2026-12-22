@@ -11,4 +11,4 @@ The **Issues** tab beside the project chat holds work you want to do later. An i
 
 If you resolve the thread without a merge, the issue is open again and shows **Start again**.
 
-Agents cannot open or read issues by themselves yet. Issues have no labels, comments or assignees.
+Agents can list, read, create and change issues, and start work on one. Agents on Antigravity cannot do this yet. Issues have no labels, comments or assignees.
