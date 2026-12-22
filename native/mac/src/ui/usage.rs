@@ -206,6 +206,7 @@ fn plans_section(s: &State, p: &Palette) -> El {
     }
     let note = |text: &str| label(text, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap();
     let body = match plans {
+        None if s.data.loaded => note("Your plans could not be read."),
         None => note("Checking your plans…"),
         Some([]) => note("Sign in to a plan in Settings > Credentials to see how much is left."),
         Some(plans) => col().w_full().gap(12.0).mt(12.0).children(plans.chunks(2).map(|pair| {
@@ -239,7 +240,7 @@ fn tiles(p: &Palette, all: &Total) -> El {
 
 fn cost_per_day(s: &State, p: &Palette) -> El {
     let days = days_back(s.now);
-    let by_day = totals_by(&s.data.usage, |item| item.day.clone());
+    let by_day = totals_by(s.data.usage.as_deref().unwrap_or_default(), |item| item.day.clone());
     let cost_of = |day: &str| by_day.iter().find(|total| total.key == day).map_or(0.0, |total| total.cost);
     let peak = days.iter().map(|day| cost_of(day)).fold(0.01, f64::max);
     let height = 119.0;
@@ -330,13 +331,16 @@ fn empty(p: &Palette) -> El {
 }
 
 pub fn view(s: &State, p: &Palette) -> El {
-    let rows = &s.data.usage;
+    let rows = s.data.usage.as_deref().unwrap_or_default();
     let all = totals_by(rows, |_| "all".to_owned()).into_iter().next().unwrap_or_default();
     let sub = format!(
         "How much is left on each plan, then tokens and cost over the last {USAGE_DAYS} days. For a subscription the cost is what the same calls would cost on the API."
     );
     let mut children = vec![page_head(p, "Usage", &sub, None), plans_section(s, p), tiles(p, &all), cost_per_day(s, p)];
-    if rows.is_empty() {
+    if s.data.usage.is_none() {
+        let text = if s.data.loaded { "Usage could not be read." } else { "Loading" };
+        children.push(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
+    } else if rows.is_empty() {
         children.push(empty(p));
     } else {
         let name_of = |id: &str| {

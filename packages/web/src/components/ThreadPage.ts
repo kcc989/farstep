@@ -2254,13 +2254,16 @@ const threadsPanel = (
   search: { readonly query: string; readonly filter: ThreadFilter; readonly menuOpen: boolean },
   picked: boolean,
   now: number,
+  loading: boolean,
 ) => {
   const workers = threads.filter((thread) => thread.kind === "worker");
   const rows = listed(workers, search.query, search.filter);
 
   const empty =
     workers.length === 0
-      ? "No threads yet. Ask for some work and it shows up here."
+      ? loading
+        ? "Loading"
+        : "No threads yet. Ask for some work and it shows up here."
       : search.query.trim() !== ""
         ? "No thread has that in its title."
         : search.filter === "waiting"
@@ -4517,6 +4520,7 @@ export const ThreadPageNoDeps = Html.component({
                                     },
                                     model.railPicked,
                                     now,
+                                    AsyncResult.isInitial(h.queries.threads),
                                   )
                           : workerRail(
                               h,

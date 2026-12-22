@@ -1,6 +1,7 @@
 import { type PlanUsage, USAGE_DAYS, type UsageRow } from "@farstep/contract/Usage";
 import type { Project } from "@farstep/contract/Project";
 import { NO_SPEND, type ThreadSummary } from "@farstep/contract/Thread";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -120,6 +121,8 @@ export const UsagePage = Html.component({
       const now = Date.now();
       const plans = AsyncResult.getOrElse(h.queries.plans, (): ReadonlyArray<PlanUsage> => []);
       const plansLoading = AsyncResult.isInitial(h.queries.plans);
+      const plansUnread = Option.isNone(AsyncResult.value(h.queries.plans));
+      const usageRead = Option.isSome(AsyncResult.value(h.queries.usage));
 
       const planCard = (plan: PlanUsage) =>
         h.div
@@ -208,11 +211,13 @@ export const UsagePage = Html.component({
         ),
         plansLoading
           ? h.p.class("plan-note").children("Checking your plans…")
-          : plans.length === 0
-            ? h.p
-                .class("plan-note")
-                .children("Sign in to a plan in Settings > Credentials to see how much is left.")
-            : h.div.class("plan-grid").children(plans.map(planCard)),
+          : plansUnread
+            ? h.p.class("plan-note").children("Your plans could not be read.")
+            : plans.length === 0
+              ? h.p
+                  .class("plan-note")
+                  .children("Sign in to a plan in Settings > Credentials to see how much is left.")
+              : h.div.class("plan-grid").children(plans.map(planCard)),
       );
 
       const rows = AsyncResult.getOrElse(h.queries.usage, (): ReadonlyArray<UsageRow> => []);
@@ -385,7 +390,14 @@ export const UsagePage = Html.component({
             .class("usage-axis")
             .children(h.span.children(days[0] ?? ""), h.span.children("Today")),
         ),
-        rows.length === 0
+        usageRead
+          ? null
+          : h.p
+              .class("plan-note")
+              .children(
+                AsyncResult.isInitial(h.queries.usage) ? "Loading" : "Usage could not be read.",
+              ),
+        usageRead && rows.length === 0
           ? h.div
               .class("empty")
               .children(

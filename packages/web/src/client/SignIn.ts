@@ -82,7 +82,7 @@ const postForToken = (path: string, body: string, init: RequestInit = {}) =>
 
 /** Trade the finished sign-in (better-auth's cookie) for this browser's device token. */
 const exchange = postForToken("/auth-exchange", "{}", { credentials: "include" }).pipe(
-  Effect.tap((token) => Effect.sync(() => Session.setToken(token))),
+  Effect.tap(Session.adoptToken),
   Effect.asVoid,
 );
 

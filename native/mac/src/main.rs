@@ -8,6 +8,7 @@ mod app;
 mod audio;
 mod beside;
 mod browser;
+mod cache;
 mod card;
 mod code;
 mod config;
@@ -249,6 +250,7 @@ fn main() -> std::process::ExitCode {
     }))
     .on_quit(|s: &mut State, _| {
         drafts::save(s);
+        cache::save();
         update::on_quit(s);
     });
     match update::first_place() {

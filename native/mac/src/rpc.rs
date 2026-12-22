@@ -29,6 +29,8 @@ pub enum RpcError {
     Api(ApiFailure),
     /// The handler died or was interrupted; the text is the defect.
     Defect(String),
+    /// The server does not know this token, or the token may not do this.
+    Denied(String),
     /// The request did not reach the server, or the answer was not the protocol.
     Transport(String),
 }
@@ -38,7 +40,7 @@ impl std::fmt::Display for RpcError {
         match self {
             RpcError::Api(failure) => write!(f, "{failure:?}"),
             RpcError::Defect(text) => write!(f, "server defect: {text}"),
-            RpcError::Transport(text) => write!(f, "{text}"),
+            RpcError::Denied(text) | RpcError::Transport(text) => write!(f, "{text}"),
         }
     }
 }
@@ -49,6 +51,19 @@ pub struct Client {
     url: String,
     token: Option<String>,
     agent: ureq::Agent,
+    /// What the kept answers of this server and token go by (`cache.rs`).
+    owner: String,
+    reads: Reads,
+}
+
+/// Where the answers of a `Client` come from.
+#[derive(Clone, Copy, PartialEq)]
+enum Reads {
+    Server,
+    /// The server; the last answer when it can't be reached.
+    ServerOrKept,
+    /// Only the last answers: nothing goes out.
+    Kept,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -90,13 +105,39 @@ enum Cause {
 impl Client {
     pub fn new(url: impl Into<String>, token: Option<String>) -> Self {
         let agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
-        Self { url: url.into().trim_end_matches('/').to_owned(), token, agent }
+        let url = url.into().trim_end_matches('/').to_owned();
+        let owner = crate::cache::owner_of(&url, token.as_deref());
+        Self { url, token, agent, owner, reads: Reads::Server }
+    }
+
+    /// The same client, which gives the last answer when the server can't be reached.
+    pub fn or_kept(self) -> Self {
+        Self { reads: Reads::ServerOrKept, ..self }
+    }
+
+    /// The same client, which gives only the last answers and never waits for the server.
+    pub fn kept(self) -> Self {
+        Self { reads: Reads::Kept, ..self }
     }
 
     /// Calls a unary RPC and decodes its success value.
     pub fn call<R: Rpc>(&self, payload: &R::Payload) -> Result<R::Success, RpcError> {
-        let value = self.run(R::TAG, payload, |_| true)?;
-        serde_json::from_value(value).map_err(|error| RpcError::Transport(format!("{}: {error}", R::TAG)))
+        let asked = serde_json::to_value(payload).map_err(|e| RpcError::Transport(e.to_string()))?;
+        let kept =
+            || crate::cache::get(&self.owner, R::TAG, &asked).and_then(|value| serde_json::from_value(value).ok());
+        if self.reads == Reads::Kept {
+            return kept().ok_or_else(|| RpcError::Transport(format!("{}: no answer is kept", R::TAG)));
+        }
+        match self.run(R::TAG, payload, |_| true) {
+            Ok(value) => {
+                crate::cache::put(&self.owner, R::TAG, &asked, &value);
+                serde_json::from_value(value).map_err(|error| RpcError::Transport(format!("{}: {error}", R::TAG)))
+            }
+            Err(error @ (RpcError::Transport(_) | RpcError::Defect(_))) if self.reads == Reads::ServerOrKept => {
+                kept().ok_or(error)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Reads a streaming RPC for at most `wait`, then stops: the items it has sent by then.
@@ -149,6 +190,9 @@ impl Client {
         let response = builder.send(line).map_err(|e| RpcError::Transport(e.to_string()))?;
         let status = response.status();
         let reader = BufReader::new(response.into_body().into_reader());
+        if matches!(status.as_u16(), 401 | 403) {
+            return Err(RpcError::Denied(format!("{tag}: HTTP {status}")));
+        }
         if !status.is_success() {
             return Err(RpcError::Transport(format!("{tag}: HTTP {status}")));
         }

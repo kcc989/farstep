@@ -5,6 +5,7 @@ import { Router } from "effect/ui";
 import { BrowserHost, BrowserRouter } from "effect/ui/html";
 import { App } from "./App.ts";
 import { ApiClient } from "./client/ApiClient.ts";
+import * as Kept from "./client/Kept.ts";
 import { migrateStorage } from "./client/LegacyStorage.ts";
 import { watchInputKind } from "./client/InputKind.ts";
 import { loadServedUrl, lockFrames } from "./client/Session.ts";
@@ -39,7 +40,7 @@ const root = document.getElementById("root");
 
 if (root !== null) {
   const app = BrowserHost.mount(App, Router.props(AppRoute), root).pipe(
-    Layer.provide([BrowserRouter.layer({ routes: AppRoute }), ApiClient.layer]),
+    Layer.provide([BrowserRouter.layer({ routes: AppRoute }), ApiClient.layer, Kept.layer]),
     Layer.launch,
   );
 
