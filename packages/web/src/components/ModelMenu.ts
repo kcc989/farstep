@@ -65,6 +65,7 @@ const MeasureSpace = Command.make("farstep/MeasureMenuSpace", {}, () =>
     Renderer.Refs.use((refs) => refs.lookup(Trigger)),
     Option.map((trigger) => {
       const { top, bottom, right } = trigger.getBoundingClientRect();
+
       const space = {
         top,
         bottom,
