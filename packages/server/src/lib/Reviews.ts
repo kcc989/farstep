@@ -168,6 +168,13 @@ export const make = (deps: Deps) => {
       const begin = Effect.gen(function* () {
         const summary = yield* deps.open(reviewerId, `${agent.name}: ${author.title}`);
 
+        // The thread can be deleted meanwhile, and its reviews with it: then nothing starts.
+        const gone = storedAt(reviewKey(stored.threadId, stored.agentId)).pipe(
+          Effect.map((now) => now === null),
+        );
+
+        if (yield* gone) return yield* deps.erase(reviewerId);
+
         yield* kv.put(ThreadSummary, reviewerKey(reviewerId), summary);
 
         const text = ReviewAgents.request(stored, {
@@ -177,6 +184,8 @@ export const make = (deps: Deps) => {
           answer: author.report?.summary ?? null,
           previous,
         });
+
+        if (yield* gone) return;
 
         yield* deps.send(
           reviewerId,
@@ -197,13 +206,16 @@ export const make = (deps: Deps) => {
       yield* begin.pipe(
         Effect.catchCause((cause) =>
           Effect.logError("review not started", cause).pipe(
-            Effect.andThen(
-              save({
-                ...stored,
-                state: "failed",
-                problem: "The reviewer could not start.",
-                endedAt: Date.now(),
-              }),
+            Effect.andThen(storedAt(reviewKey(stored.threadId, stored.agentId))),
+            Effect.flatMap((now) =>
+              now === null
+                ? Effect.void
+                : save({
+                    ...stored,
+                    state: "failed",
+                    problem: "The reviewer could not start.",
+                    endedAt: Date.now(),
+                  }),
             ),
           ),
         ),
@@ -253,16 +265,19 @@ export const make = (deps: Deps) => {
         : null;
 
       // The files took a call to the thread: read again what may have changed meanwhile.
-      const author = (yield* deps.thread(threadId)) ?? first;
-      const change = ReviewAgents.changeOf(author);
+      const author = yield* deps.thread(threadId);
+      const change = author === null ? null : ReviewAgents.changeOf(author);
 
-      if (change === null) return;
+      if (author === null || change === null) return;
 
       const repository = yield* repositoryOf(change);
 
       if (repository === null) return;
 
       for (const agent of list) {
+        // The start of the reviewer before this one took calls: the thread can be gone.
+        if ((yield* deps.thread(threadId)) === null) return;
+
         const stored = yield* storedAt(reviewKey(threadId, agent.id));
         const step = ReviewAgents.next(agent, stored, change, author.state, Date.now());
 
@@ -275,6 +290,8 @@ export const make = (deps: Deps) => {
           else yield* skip(agent, author, change);
         }
       }
+
+      if ((yield* deps.thread(threadId)) === null) return;
 
       // The thread gets the findings of all agents at once, so it waits for the slowest one.
       const now = Date.now();

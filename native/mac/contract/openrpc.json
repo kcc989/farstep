@@ -19613,6 +19613,27 @@
                   "tool-result"
                 ]
               },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "person",
+                  "linear",
+                  "route",
+                  "thread",
+                  "schedule",
+                  "event",
+                  "issue",
+                  "auto-fix",
+                  "conflict",
+                  "review",
+                  "checks",
+                  "reminder",
+                  "approval",
+                  "answer",
+                  "reaction",
+                  "tool-result"
+                ]
+              },
               "author": {
                 "type": "object",
                 "properties": {
@@ -31016,6 +31037,48 @@
             "additionalProperties": false
           }
         }
+      }
+    },
+    {
+      "name": "GetShadow",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "boolean"
+        }
+      }
+    },
+    {
+      "name": "SetShadow",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "on",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "additionalProperties": false
       }
     },
     {
