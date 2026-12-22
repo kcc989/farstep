@@ -75,6 +75,12 @@ Farstep does not see a push from your own machine, so run the action yourself af
 
 A failed check does not stop a merge. Look at the thread's card before you merge.
 
+## What agents do with the results
+
+- **Checks fail on a change:** the thread gets the output and fixes the cause. After three tries it stops and asks you. To turn this off, use **Auto-fix** on the thread's card.
+- **Checks or a deploy fail after a merge:** the project chat tells you, and can start a thread to fix it.
+- **A deploy works:** the project chat shows the live address.
+
 ## Deploy to Cloudflare
 
 First [connect a Cloudflare account](/connect/cloudflare/), one time for all projects. A deploy step then gets the token from the proxy, and never holds it.

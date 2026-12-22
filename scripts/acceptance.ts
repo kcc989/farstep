@@ -1362,7 +1362,47 @@ git push -q origin HEAD:endless`,
         return (await new Response(child.stdout).text()).trim().split("\n");
       });
 
+      // What the agents hear: failed checks of a change, a failed merge, and a deploy.
+      const actions = `export default {
+  checks: { on: "push", run: async (ci) => { await ci.runner({ name: "test", command: "test -f fixed.txt" }); } },
+  deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "echo https://acceptance.example.workers.dev", deploy: true }); } },
+};
+`;
+
+      const heard = (threadId: ThreadId, text: string) =>
+        until(
+          transcript(threadId).pipe(
+            Effect.map((entries) =>
+              entries.some((entry) => Entry.guards.Notice(entry) && entry.text.includes(text)),
+            ),
+          ),
+          (found) => found,
+        );
+
+      const e = yield* work("Add actions", { ".farstep/ci.ts": actions });
+      const threadHeard = yield* heard(e.threadId, "Checks failed (checks / test)");
+
+      yield* until(summaryOf(e.threadId), (thread) => thread?.state !== "Working");
+
+      const landedE = yield* land(e.threadId);
+
+      const mergeHeard = yield* heard(
+        project.orchestratorId,
+        "failed after a merge (checks / test)",
+      );
+
+      const f = yield* work("Fix it", { "fixed.txt": "fixed" });
+      const landedF = yield* land(f.threadId);
+
+      const deployHeard = yield* heard(
+        project.orchestratorId,
+        "Live at https://acceptance.example.workers.dev",
+      );
+
       const checks = {
+        failedChecksReachThread: threadHeard,
+        failedMergeReachesChat: landedE && mergeHeard,
+        deployReachesChat: landedF && deployHeard,
         pushedToCopy: a.change?.commits === 1 && b.change?.commits === 1,
         defaultBranchClosed: ![a, b, again, c, d].some((item) => item.defaultBranchOpen),
         checkedOnCopy: checked?.state === "success" && checked.steps.length === 1,

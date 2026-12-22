@@ -15,6 +15,8 @@ import * as Schema from "effect/Schema";
 import * as Checks from "./lib/Checks.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as Kv from "./lib/Kv.ts";
+import { OUTPUT_LIMIT } from "./lib/Lifecycle.ts";
+import Project from "./Project.ts";
 
 /** A pipeline and what clients do not see. */
 const Stored = Schema.Struct({
@@ -30,6 +32,8 @@ const Stored = Schema.Struct({
   host: Schema.optionalKey(RepositoryHost),
   /** The connected Cloudflare account its deploy steps use. */
   accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** It ended, and the project does not know yet. */
+  untold: Schema.optionalKey(Schema.Boolean),
   /** The Workflow that runs it. */
   instance: Schema.String,
   /** The secret the Ci Worker shows on each call for this pipeline. */
@@ -88,6 +92,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
   "Pipeline",
   Effect.gen(function* () {
     const ci = yield* CiClient.make;
+    const projects = yield* Project;
 
     return Effect.gen(function* () {
       const kv = yield* Kv.make;
@@ -97,7 +102,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
       const save = (stored: Stored) => kv.put(Stored, `p:${stored.pipeline.id}`, stored);
 
-      const watch = state.storage.setAlarm(Date.now() + WATCH_MS);
+      const watch = Effect.suspend(() => state.storage.setAlarm(Date.now() + WATCH_MS));
 
       /** Newest first. */
       const all = kv
@@ -138,6 +143,8 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
           yield* save({
             ...stored,
+            // Nobody waits for the end of a pipeline that somebody cancelled.
+            untold: to !== "cancelled",
             pipeline: {
               ...stored.pipeline,
               state: to,
@@ -148,7 +155,30 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
           });
 
           yield* prune;
+          // By alarm, so that a project that cannot be reached now is told later.
+          yield* state.storage.setAlarm(now);
         });
+
+      /** Tell the project of a pipeline that ended, for its agents. */
+      const tell = (stored: Stored) =>
+        Effect.gen(function* () {
+          const { pipeline } = stored;
+          const failed = pipeline.steps.findIndex((step) => step.state === "failure");
+
+          const log =
+            failed === -1
+              ? Option.none()
+              : yield* kv.get(PipelineLog, `log:${pipeline.id}:${failed}`);
+
+          yield* projects.getByName(stored.projectId).pipelineEnded({
+            pipeline,
+            defaultBranch: stored.defaultBranch,
+            fork: stored.fork ?? null,
+            output: Option.isSome(log) ? log.value.text.slice(-OUTPUT_LIMIT) : "",
+          });
+
+          yield* save({ ...stored, untold: false });
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning("ci: project not told", cause)));
 
       /** End a pipeline from this side: close the record, then stop its Workflow. */
       const stop = (stored: Stored, to: PipelineState, note: string) =>
@@ -452,7 +482,10 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
             yield* next;
 
-            if ((yield* all).some((item) => live(item.pipeline.state))) yield* watch;
+            for (const item of yield* all) if (item.untold === true) yield* tell(item);
+
+            if ((yield* all).some((item) => live(item.pipeline.state) || item.untold === true))
+              yield* watch;
           }),
       };
     });

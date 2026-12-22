@@ -32,6 +32,7 @@ import {
   QUICK_REACTIONS,
   type Reaction,
   WaitingMessage,
+  autoFixes,
 } from "@farstep/contract/Thread";
 import {
   type ExportDetail,
@@ -1737,14 +1738,19 @@ const checkList = (h: H, checks: ReadonlyArray<PullRequestCheck>) =>
 
 /** Auto-fix switch: the thread fixes failing CI and answers review comments by itself. */
 const autoFixRow = (h: H, summary: ThreadSummary) => {
-  const on = summary.autoFix === true;
+  const on = autoFixes(summary);
+  const stored = summary.prUrl === null;
 
   return h.div.class("pr-autofix").children(
     h.div
       .class("pr-autofix-text")
       .children(
         h.span.class("pr-autofix-label").children("Auto-fix"),
-        h.span.class("pr-autofix-hint").children(on ? "Fixes CI and review comments" : "Off"),
+        h.span
+          .class("pr-autofix-hint")
+          .children(
+            on ? (stored ? "Fixes failing checks" : "Fixes CI and review comments") : "Off",
+          ),
       ),
     h.button
       .class("switch", on && "on")
@@ -1752,7 +1758,12 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
       .attr("role", "switch")
       .attr("aria-checked", on ? "true" : "false")
       .attr("aria-label", "Auto-fix")
-      .attr("title", "Fix failing CI and answer review comments on this pull request")
+      .attr(
+        "title",
+        stored
+          ? "Your agent fixes the checks of this change when they fail"
+          : "Fix failing CI and answer review comments on this pull request",
+      )
       .on("click", ThreadPageMessage.ToggledAutoFix({ on: !on }))
       .children(h.span.class("switch-knob")),
   );
@@ -1799,6 +1810,7 @@ const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline:
           .class("change-base", change.baseState === "conflict" && "change-base-conflict")
           .children(baseNote(change))
       : null,
+    change.state === "open" ? autoFixRow(h, summary) : null,
     ReviewFindings(h, {
       key: `findings-${summary.id}-${inline ? "inline" : "rail"}`,
       props: { projectId: summary.projectId, threadId: summary.id, open: change.state === "open" },
