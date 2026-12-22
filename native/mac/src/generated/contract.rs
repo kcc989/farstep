@@ -2824,6 +2824,42 @@ pub enum CloudflareConnected {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareCostLine {
+    pub id: String,
+    pub product: String,
+    pub label: String,
+    pub unit: String,
+    pub used: Num,
+    #[serde(rename = "accountUsed")]
+    pub account_used: Num,
+    pub included: Num,
+    #[serde(rename = "costUsd")]
+    pub cost_usd: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareCostReport {
+    pub from: String,
+    #[serde(rename = "checkedAt")]
+    pub checked_at: Num,
+    pub lines: Vec<CloudflareCostLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareCost {
+    pub connected: bool,
+    #[serde(default)]
+    pub report: Option<CloudflareCostReport>,
+    #[serde(default)]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectCloudflareCostPayload {
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum McpInputAnswerContent {
     V0(String),
@@ -4597,6 +4633,37 @@ impl Rpc for DisconnectCloudflare {
     const TAG: &'static str = "DisconnectCloudflare";
     type Payload = DisconnectCloudflarePayload;
     type Success = CloudflareStatus;
+}
+
+pub type GetCloudflareCostPayload = ListPlanUsagePayload;
+
+/// The `GetCloudflareCost` RPC.
+pub struct GetCloudflareCost;
+
+impl Rpc for GetCloudflareCost {
+    const TAG: &'static str = "GetCloudflareCost";
+    type Payload = GetCloudflareCostPayload;
+    type Success = CloudflareCost;
+}
+
+/// The `ConnectCloudflareCost` RPC.
+pub struct ConnectCloudflareCost;
+
+impl Rpc for ConnectCloudflareCost {
+    const TAG: &'static str = "ConnectCloudflareCost";
+    type Payload = ConnectCloudflareCostPayload;
+    type Success = CloudflareCost;
+}
+
+pub type DisconnectCloudflareCostPayload = EmptyPayload;
+
+/// The `DisconnectCloudflareCost` RPC.
+pub struct DisconnectCloudflareCost;
+
+impl Rpc for DisconnectCloudflareCost {
+    const TAG: &'static str = "DisconnectCloudflareCost";
+    type Payload = DisconnectCloudflareCostPayload;
+    type Success = CloudflareCost;
 }
 
 /// The `AnswerMcpInput` RPC.

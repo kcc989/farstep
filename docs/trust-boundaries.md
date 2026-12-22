@@ -72,6 +72,9 @@ flowchart LR
     that has deploys on. An agent's container and a check never get it. A deploy step runs
     the code of the default branch, so who can merge can use what the token allows. Each person
     on the deployment can turn deploys on in their own projects.
+11. The Cloudflare token for the cost on the Usage page is a second one, sealed in the same
+    `Owner` DO. It has one permission, Account Analytics: Read. Only the Api uses it, to ask
+    `api.cloudflare.com/client/v4/graphql`, and only admins see the answer or change the token.
 
 ## Canary
 
