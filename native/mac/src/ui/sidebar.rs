@@ -373,7 +373,7 @@ fn settings(s: &State, p: &Palette, has_project: bool) -> (Vec<El>, Vec<El>) {
 
 /// A newer build is unpacked: say so, with Restart (Mac only, builds from CI).
 fn update_row(s: &State, p: &Palette) -> Option<El> {
-    let ready = s.update.lock().ok()?.clone()?;
+    let ready = s.update.lock().ok()?.ready.clone()?;
     Some(
         row()
             .key("update-ready")
@@ -397,7 +397,7 @@ fn update_row(s: &State, p: &Palette) -> Option<El> {
                     .fill(p.ink.c())
                     .child(label("Restart", sans(12.5, 16.0, 500.0), p.on_ink.c()))
                     .key("update-restart")
-                    .on_press(move |_: &mut State| crate::update::restart(&ready)),
+                    .on_press(crate::update::restart_now),
             ),
     )
 }

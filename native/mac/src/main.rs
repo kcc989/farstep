@@ -126,7 +126,16 @@ fn main() -> std::process::ExitCode {
         let url = args.get(index + 1).map(String::as_str).unwrap_or("http://localhost:8787");
         return probe(url, args.get(index + 2).cloned());
     }
-    rune::App::new(AppSpec {
+    if let [_, flag, zip, build] = args.as_slice()
+        && flag == "--try-update"
+    {
+        return if update::try_update(zip, build) {
+            std::process::ExitCode::SUCCESS
+        } else {
+            std::process::ExitCode::FAILURE
+        };
+    }
+    let app = rune::App::new(AppSpec {
         scenes: SCENES,
         fonts: FONTS,
         families: (tokens::FONT_SANS, tokens::FONT_MONO),
@@ -137,7 +146,15 @@ fn main() -> std::process::ExitCode {
     })
     .on_key_capture(keys::first)
     .on_open_url(app::open_url)
-    .on_quit(|s: &mut State, _| drafts::save(s))
+    .on_placement(update::moved)
+    .on_quit(|s: &mut State, _| {
+        drafts::save(s);
+        update::install(s);
+    });
+    match update::first_place() {
+        Some(place) => app.window_placement(place),
+        None => app,
+    }
     .run();
     std::process::ExitCode::SUCCESS
 }

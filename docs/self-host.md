@@ -210,7 +210,10 @@ device > Mac app:
    server and owner token (and the Access service token, if this browser has
    one saved). The app asks before it saves them.
 
-The app updates itself from the same public feed.
+The app updates itself from the same public feed. While it is open, it looks for a
+new build every half hour. The build goes in when you quit the app, or when the
+Mac has not been used for 15 minutes (the app opens again on the same chat).
+**Restart** in the sidebar installs it at once.
 
 ## Remove it
 

@@ -179,6 +179,22 @@ jobs:
             fi
           fi
           ditto -c -k --keepParent "$app" target/release/mac.zip
+      # Installed apps take this build with no one watching, so a copy of the app first updates
+      # itself to it here: a build that its own updater refuses is not published.
+      - name: Try the update
+        if: env.NOTARIZED == '1'
+        run: |
+          mkdir "$RUNNER_TEMP/try"
+          copy="$RUNNER_TEMP/try/Farstep.app"
+          ditto "target/release/$APP.app" "$copy"
+          touch "$copy/Contents/before-the-update"
+          "$copy/Contents/MacOS/$PREFIX" --try-update "$PWD/target/release/mac.zip" "$BUILD"
+          test ! -e "$copy/Contents/before-the-update"
+          codesign --verify --deep --strict "$copy"
+          test "$(ls -A "$RUNNER_TEMP/try")" = "Farstep.app"
+          # A build with the wrong number is refused, and the app stays.
+          if "$copy/Contents/MacOS/$PREFIX" --try-update "$PWD/target/release/mac.zip" 1; then exit 1; fi
+          codesign --verify --deep --strict "$copy"
       # The installer people download: a disk image with the drag-to-Applications window. A new
       # install is named Farstep.app; updates swap the bundle in place, whatever its name.
       - name: Disk image
