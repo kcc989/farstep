@@ -8,10 +8,10 @@ description: Move your deployment to the newest version, or delete it.
 **From your machine:**
 
 ```sh
-git pull && bun install && bun run setup
+npx farstep update
 ```
 
-The setup reads your answers from `.env` and asks nothing again.
+It uses the answers from the install. In a checkout of your own, run `git pull && bun install && bun run setup`.
 
 **From a fork:** press **Sync fork** on GitHub. The push to `main` deploys the new version.
 
@@ -28,7 +28,9 @@ This deletes your deployment and all its data: chats, projects, files, memory an
 :::
 
 ```sh
-bun alchemy destroy --stage prod --yes
+npx farstep remove
 ```
+
+It shows what it will delete and asks you to type the name of the copy. In a checkout of your own, run `bun alchemy destroy --stage prod`.
 
 Things you made by hand stay until you delete them: the API token, service tokens, Zero Trust settings, and the GitHub and Linear apps.

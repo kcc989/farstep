@@ -1,8 +1,8 @@
 /**
  * Deploy your own copy to your own Cloudflare account, in one command:
  *
- *   bun install
- *   bun run setup
+ *   npx farstep          gets the code and Bun, then runs this file (packages/install)
+ *   bun run setup        the same, in a checkout you made yourself
  *
  * It signs you in to Cloudflare in the browser (or takes an API token), picks
  * the account, checks what the
@@ -18,7 +18,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { toHostname } from "../packages/server/src/lib/DeployConfig.ts";
+import {
+  RESOURCE_PREFIX,
+  STACK_NAME,
+  toHostname,
+} from "../packages/server/src/lib/DeployConfig.ts";
 
 const CF = "https://api.cloudflare.com/client/v4";
 
@@ -41,6 +45,9 @@ const option = (name: string) => {
 
   return index === -1 ? undefined : args[index + 1];
 };
+
+/** What the person ran, for "run it again" messages: `npx farstep` sets its own. */
+const COMMAND = process.env["FARSTEP_SETUP_COMMAND"] || "bun run setup";
 
 const yes = flag("yes") || !process.stdin.isTTY;
 const stage = option("stage") ?? "prod";
@@ -99,6 +106,13 @@ const confirm = (question: string, fallback: boolean) => {
   return answer.startsWith("y");
 };
 
+/** Waits for the person to fix something, then looks again. False when nobody can answer. */
+const pause = (question: string) => {
+  if (yes) return false;
+
+  return prompt(`  ${question} Press Enter to check again, or type q to stop:`)?.trim() !== "q";
+};
+
 interface CfResponse<T> {
   readonly success: boolean;
   readonly errors: ReadonlyArray<{ readonly code: number; readonly message: string }>;
@@ -118,16 +132,36 @@ const cf = async <T>(token: string, path: string, init: RequestInit = {}) => {
 const errorsOf = (response: CfResponse<unknown>) =>
   response.errors.map((error) => `${error.message} (${error.code})`).join("; ");
 
-// 1. Bun and Docker.
+// 1. The name, Bun and Docker.
+const wantedName = known("FARSTEP_NAME");
+
+// DeployConfig falls back to the default name; here that would deploy to another copy.
+if (wantedName !== "" && wantedName !== STACK_NAME)
+  fail(`FARSTEP_NAME="${wantedName}" is not a usable name. Use letters, numbers and "-".`);
+
 step("Checking local tools");
 
-const docker = Bun.spawnSync(["docker", "info"], { stdout: "ignore", stderr: "ignore" });
+const dockerRuns = () =>
+  Bun.spawnSync(["docker", "info"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
 
-if (docker.exitCode !== 0)
+if (Bun.which("docker") === null)
   fail(
-    "Docker is not running. Alchemy builds the workspace image with Docker during the deploy.\n" +
-      "  Start Docker Desktop (or `dockerd`), then run `bun run setup` again.",
+    "Docker is not installed. The deploy builds the image that agents work in with it.\n" +
+      `  Install Docker Desktop (https://docs.docker.com/get-started/get-docker/), then run \`${COMMAND}\` again.\n` +
+      "  Without Docker, deploy from a GitHub fork: docs/self-host.md, Path B.",
   );
+
+if (!dockerRuns() && !yes && process.platform === "darwin") {
+  say("  Starting Docker. This can take a minute.");
+  Bun.spawnSync(["open", "-a", "Docker"], { stdout: "ignore", stderr: "ignore" });
+
+  for (let tries = 0; tries < 45 && !dockerRuns(); tries++) await Bun.sleep(2000);
+}
+
+while (!dockerRuns()) {
+  if (!pause("Docker is not running. Start it."))
+    fail(`Docker is not running. Start it, then run \`${COMMAND}\` again.`);
+}
 
 say(`  Bun ${Bun.version}, Docker running.`);
 
@@ -135,8 +169,11 @@ say(`  Bun ${Bun.version}, Docker running.`);
 // or with an API token (needed for CI, and for anyone who prefers one).
 step("Cloudflare sign-in");
 
-/** The Alchemy profile a browser sign-in is kept in, apart from any other Alchemy use. */
-const PROFILE = "farstep";
+/**
+ * The Alchemy profile a browser sign-in is kept in, apart from any other Alchemy
+ * use. Each copy has its own, so two copies can live in two accounts.
+ */
+const PROFILE = RESOURCE_PREFIX;
 
 /** The OAuth session Alchemy saved for the profile: its access token and account. */
 const readProfile = () => {
@@ -166,7 +203,13 @@ if (token === "" && !browser) {
 }
 
 if (browser) {
-  if (readProfile() === undefined) {
+  if (readProfile() !== undefined) {
+    // The saved access token is short-lived, and the checks below use it directly.
+    Bun.spawnSync(["bun", "alchemy", "profile", "refresh", "--profile", PROFILE], {
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+  } else {
     say("\n  Alchemy opens the Cloudflare sign-in. Choose:");
     say(
       `    ${bold("OAuth")}, then ${bold("All Scopes")} (or Basic Scopes if you skip Access and your own domain),`,
@@ -178,7 +221,7 @@ if (browser) {
     });
 
     if (alchemy("profile", "edit", "--profile", PROFILE, "--add", "Cloudflare").exitCode !== 0)
-      fail("The Cloudflare sign-in did not finish. Run `bun run setup` again.");
+      fail(`The Cloudflare sign-in did not finish. Run \`${COMMAND}\` again.`);
   }
 
   const session = readProfile();
@@ -226,20 +269,29 @@ if (accountId === "") {
 
 if (!/^[a-f0-9]{32}$/.test(accountId)) fail(`"${accountId}" is not a Cloudflare account ID.`);
 
+const savedAccount = saved.get("CLOUDFLARE_ACCOUNT_ID") ?? "";
+
+// Going on would deploy a second, empty copy and leave this one behind.
+if (savedAccount !== "" && savedAccount !== accountId)
+  fail(
+    `This copy is in account ${savedAccount}, but you are signed in to ${accountId}.\n` +
+      "  Sign in to the first account, or install a new copy under another name.",
+  );
+
 /** False when a browser sign-in's token could not be read: the account checks are skipped. */
 const canCheck = token !== "";
 
 if (canCheck) {
-  const account = await cf<{ id: string }>(token, `/accounts/${accountId}`);
+  const account = await cf<{ id: string; name: string }>(token, `/accounts/${accountId}`);
 
   if (!account.success)
     fail(
       browser
-        ? `Could not read the account with the browser sign-in: ${errorsOf(account)}.\n  Run \`bun alchemy profile edit --profile ${PROFILE} --reconfigure Cloudflare\`, then \`bun run setup\`.`
+        ? `Could not read the account with the browser sign-in: ${errorsOf(account)}.\n  Run \`bun alchemy profile edit --profile ${PROFILE} --reconfigure Cloudflare\`, then \`${COMMAND}\`.`
         : `The token was not accepted: ${errorsOf(account)}`,
     );
 
-  say(`  Account ${accountId}.`);
+  say(`  ${account.result.name} ${dim(accountId)}`);
 } else {
   say(
     "  Could not read the sign-in here, so the account checks are skipped. The deploy still runs.",
@@ -282,20 +334,70 @@ if (canCheck) {
   say(`  ${workersDev}.workers.dev`);
 }
 
-// 5. R2 must be turned on once in the dashboard (free tier, needs a payment method).
+// 5. A copy with this name that this folder did not make. A deploy would
+// change that copy, because Alchemy keeps its state in the account, by name.
+step(`Name "${STACK_NAME}"`);
+
+interface Script {
+  readonly id: string;
+  readonly modified_on: string;
+}
+
+/** The Workers of this copy and stage, newest first. */
+const workersOf = async (part: "api" | "web") => {
+  const scripts = await cf<ReadonlyArray<Script>>(token, `/accounts/${accountId}/workers/scripts`);
+
+  if (!scripts.success) return fail(`Could not list the Workers: ${errorsOf(scripts)}`);
+
+  const pattern = new RegExp(`^${RESOURCE_PREFIX}-${part}-${stage.toLowerCase()}-[a-z0-9]+$`);
+
+  return scripts.result
+    .filter((script) => pattern.test(script.id))
+    .toSorted((a, b) => b.modified_on.localeCompare(a.modified_on));
+};
+
+// The claim code is saved only after this check, so it marks a folder that owns its copy.
+const ours =
+  savedAccount === accountId &&
+  (saved.get("FARSTEP_NAME") || "Farstep") === STACK_NAME &&
+  (saved.get("FARSTEP_CLAIM_CODE") ?? "") !== "";
+
+if (!ours) {
+  if (canCheck) {
+    const existing = (await workersOf("api"))[0];
+
+    if (existing !== undefined)
+      fail(
+        `This account already has a Farstep named "${RESOURCE_PREFIX}" (${existing.id}).\n` +
+          "  Nothing was changed. Choose another name to install a second copy beside it, or run\n" +
+          "  this from the folder that deployed it, which has its .env file.",
+      );
+  } else if (!confirm(`  Is "${RESOURCE_PREFIX}" a new name in this account?`, false)) {
+    fail("Stopped, because a deploy could change the copy that has this name.");
+  }
+}
+
+say(ours ? "  Installed from this folder. This run updates it." : "  Free in this account.");
+
+// 6. R2 must be turned on once in the dashboard (free tier, needs a payment method).
 step("R2");
 
-if (canCheck) {
+const r2IsOn = async () => {
   const buckets = await cf<unknown>(token, `/accounts/${accountId}/r2/buckets?per_page=1`);
 
-  if (!buckets.success) {
-    if (buckets.errors.some((error) => error.code === 10042))
-      fail(
-        "R2 is not turned on for this account. Open https://dash.cloudflare.com/?to=/:account/r2,\n" +
-          "  turn it on (free tier), then run `bun run setup` again.",
-      );
-
+  if (!buckets.success && !buckets.errors.some((error) => error.code === 10042))
     fail(`Could not read R2: ${errorsOf(buckets)}. Does the token have Workers R2 Storage Edit?`);
+
+  return buckets.success;
+};
+
+if (canCheck) {
+  while (!(await r2IsOn())) {
+    say("  R2 is not turned on. Open https://dash.cloudflare.com/?to=/:account/r2 and press");
+    say("  Get started (it has a free tier, but asks for a payment method).");
+
+    if (!pause("Turn R2 on."))
+      fail(`R2 is not turned on. Turn it on, then run \`${COMMAND}\` again.`);
   }
 
   say("  On.");
@@ -305,7 +407,7 @@ say(
   `\n  ${dim("Containers and Artifacts need the Workers Paid plan ($5/month). On the free plan the deploy stops with Cloudflare's message.")}`,
 );
 
-// 6. Optional Cloudflare Access in front of both Workers.
+// 7. Optional Cloudflare Access in front of both Workers.
 step("Cloudflare Access (optional)");
 
 let access = known("FARSTEP_ACCESS");
@@ -319,7 +421,7 @@ if (access === "") {
   if (access === "on") accessEmail = ask("  Email allowed in (blank: account members only):");
 }
 
-// 7. Optional own domain, on a zone already in this account.
+// 8. Optional own domain, on a zone already in this account.
 step("Your own domain (optional)");
 
 const zoneOf = async (host: string) => {
@@ -378,7 +480,17 @@ const apiDomain =
 
 if (domain === "") say("  workers.dev only.");
 
-// 8. The claim code: only someone who has it can claim the new deployment.
+// 9. The last look before anything is made or changed.
+if (!flag("check")) {
+  step(ours ? "Ready to update" : "Ready to deploy");
+  say(`  Account    ${accountId}`);
+  say(`  Name       ${STACK_NAME}: every resource starts with "${RESOURCE_PREFIX}-"`);
+  say(`  Address    ${domain === "" ? `${workersDev || "your"}.workers.dev` : domain}`);
+
+  if (!yes && !confirm("  Deploy?", true)) fail("Stopped. Nothing was deployed.");
+}
+
+// 10. The claim code: only someone who has it can claim the new deployment.
 const claimCode = known("FARSTEP_CLAIM_CODE") || randomBytes(12).toString("hex");
 
 writeEnvFile({
@@ -386,6 +498,7 @@ writeEnvFile({
   CLOUDFLARE_API_TOKEN: browser ? "" : token,
   ALCHEMY_PROFILE: browser ? PROFILE : "",
   CLOUDFLARE_ACCOUNT_ID: accountId,
+  FARSTEP_NAME: STACK_NAME,
   FARSTEP_CLAIM_CODE: claimCode,
   FARSTEP_ACCESS: access,
   FARSTEP_ACCESS_EMAIL: accessEmail,
@@ -396,11 +509,11 @@ writeEnvFile({
 say(`\n  Saved to ${ENV_FILE} (git ignores it).`);
 
 if (flag("check")) {
-  say(`\n${bold("✓ Checks passed.")} Run \`bun run setup\` without --check to deploy.`);
+  say(`\n${bold("✓ Checks passed.")} Run \`${COMMAND}\` without --check to deploy.`);
   process.exit(0);
 }
 
-// 9. Deploy.
+// 11. Deploy.
 step(
   `Deploying stage "${stage}" (the first deploy builds the workspace image: about 5-10 minutes)`,
 );
@@ -413,6 +526,7 @@ const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--y
     CLOUDFLARE_API_TOKEN: browser ? "" : token,
     ALCHEMY_PROFILE: browser ? PROFILE : (process.env["ALCHEMY_PROFILE"] ?? ""),
     CLOUDFLARE_ACCOUNT_ID: accountId,
+    FARSTEP_NAME: STACK_NAME,
     FARSTEP_CLAIM_CODE: claimCode,
     FARSTEP_ACCESS: access,
     FARSTEP_ACCESS_EMAIL: accessEmail,
@@ -422,17 +536,10 @@ const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--y
 });
 
 if (deploy.exitCode !== 0)
-  fail("The deploy failed. Fix the error above, then run `bun run setup` again.");
+  fail(`The deploy failed. Fix the error above, then run \`${COMMAND}\` again.`);
 
-// 10. Find the web Worker and print the claim link.
-const scripts = await cf<ReadonlyArray<{ id: string; modified_on: string }>>(
-  token,
-  `/accounts/${accountId}/workers/scripts`,
-);
-
-const web = (scripts.result ?? [])
-  .filter((script) => new RegExp(`-web-${stage}-[a-z0-9]+$`).test(script.id))
-  .toSorted((a, b) => b.modified_on.localeCompare(a.modified_on))[0];
+// 12. Find the web Worker and print the claim link.
+const web = canCheck ? (await workersOf("web"))[0] : undefined;
 
 const workersDevUrl =
   web === undefined ? "<the Web URL above>" : `https://${web.id}.${workersDev}.workers.dev`;

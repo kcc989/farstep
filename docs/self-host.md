@@ -7,10 +7,10 @@ this repository is tied to one owner.
 
 There are two ways to deploy. Both end with the same claim link.
 
-|     | Path                               | You need                           |
-| --- | ---------------------------------- | ---------------------------------- |
-| A   | `bun run setup` on your machine    | Bun 1.4.4 or later, Docker running |
-| B   | Fork on GitHub, let Actions deploy | Only a browser                     |
+|     | Path                               | You need                |
+| --- | ---------------------------------- | ----------------------- |
+| A   | `npx farstep` on your machine      | git, and Docker running |
+| B   | Fork on GitHub, let Actions deploy | Only a browser          |
 
 ## Before you start
 
@@ -42,10 +42,32 @@ There are two ways to deploy. Both end with the same claim link.
 
    Keep the token private. It can change everything listed above.
 
-4. **One deployment per account.** The Artifacts namespace has a fixed name,
-   so a second copy in the same account would share it.
+4. **A name, if the account already has a Farstep.** Every resource name starts
+   with the copy's name, so two copies with different names share nothing. See
+   [Resource names](#resource-names).
 
 ## Path A: one command
+
+```sh
+npx farstep
+```
+
+It needs macOS or Linux, git and Docker, and gets Bun itself if yours is missing
+or old. It asks for a name (default `farstep`), gets the code into
+`~/.farstep/copies/<name>`, and runs `setup` there. Keep that folder: it holds
+the copy's `.env`, and `update` and `remove` need it.
+
+| Command              | What it does                                                        |
+| -------------------- | ------------------------------------------------------------------- |
+| `npx farstep`        | Installs a copy, or goes on with an install that stopped            |
+| `npx farstep list`   | Lists the copies on this machine, with their accounts               |
+| `npx farstep update` | Gets the newest version and deploys it. Asks nothing                |
+| `npx farstep remove` | Shows what the copy has, asks you to type its name, then deletes it |
+
+Options: `--name <name>`, `--ref <branch or tag>` (install), `--check` (run
+every check, but do not deploy) and `--yes` (ask nothing; `remove` always asks).
+
+To work in a checkout of your own instead (you need Bun 1.4.4 or later):
 
 ```sh
 git clone https://github.com/kcc989/farstep && cd farstep
@@ -53,12 +75,15 @@ bun install
 bun run setup
 ```
 
+Both ways run the same setup. It stops, and changes nothing, when the account
+already has a Farstep with that name that this folder did not deploy.
+
 `setup` first asks how to sign in. The default opens the Cloudflare sign-in
 in your browser (Alchemy's OAuth login, the same device-code flow as
 Cloudflare's own CLI): choose **OAuth**, then **All Scopes** (Basic Scopes is
 enough without Access and your own domain), approve in the browser and pick
-the account. The sign-in stays in the Alchemy profile `farstep` on your
-machine, not in `.env`. Or paste an API token instead. Then `setup` creates a workers.dev subdomain if the account has none,
+the account. The sign-in stays on your machine in an Alchemy profile
+with the name of the copy, not in `.env`. Or paste an API token instead. Then `setup` creates a workers.dev subdomain if the account has none,
 checks that R2 is on, asks whether to turn on Cloudflare Access and whether to
 use your own domain, makes a claim
 code, saves all of it in `.env` (git ignores it) and deploys. The first deploy
@@ -77,8 +102,8 @@ Flags: `--stage <name>` (default `prod`), `--yes` (ask nothing, use `.env`
 and the environment), `--check` (run every check and save `.env`, but do not
 deploy).
 
-To update later: `git pull && bun install && bun run setup`. It reuses `.env`
-and asks nothing.
+To update later: `npx farstep update`, or in your own checkout
+`git pull && bun install && bun run setup`. Both reuse `.env`.
 
 ## Path B: fork and let GitHub Actions deploy
 
@@ -182,9 +207,10 @@ the dashboard (Workers > the Worker > Settings > Domains & Routes).
 ### Resource names
 
 Every Cloudflare resource starts with the stack name, `Farstep` by default
-(`farstep-api-prod-…`, `farstep-memory`). `FARSTEP_NAME` changes it. Set it
-before the first deploy only: a new name is a new deployment, with none of the
-old one's data.
+(`farstep-api-prod-…`, `farstep-memory`). `FARSTEP_NAME` changes it, and
+`npx farstep` asks for it. Use another name to run a second copy in the same
+account, for example to test a fresh install. Set it before the first deploy
+only: a new name is a new deployment, with none of the old one's data.
 
 ### Cloudflare Access
 
@@ -227,8 +253,11 @@ Mac has not been used for 15 minutes (the app opens again on the same chat).
 ## Remove it
 
 ```sh
-bun alchemy destroy --stage prod --yes
+npx farstep remove
 ```
+
+In a checkout of your own, use `bun alchemy destroy --stage prod`. It lists what
+it deletes and asks first.
 
 This deletes what the deploy created, with all its data: the Workers,
 Durable Objects, the container application, the buckets, the Artifacts
@@ -247,7 +276,7 @@ click.
 
 | Message                                              | Fix                                                                                                             |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Docker is not running                                | Start Docker Desktop, then run `setup` again, or use Path B.                                                    |
+| Docker is not running                                | Start Docker Desktop, then run the command again, or use Path B.                                                |
 | R2 is not turned on                                  | Dashboard > R2 > Get started, then run `setup` again.                                                           |
 | A Containers or Artifacts error that names your plan | Move the account to Workers Paid.                                                                               |
 | Authentication error (10000) during the deploy       | The token lacks a permission from the table above.                                                              |
