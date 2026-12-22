@@ -43,11 +43,13 @@ use app::{Route, State};
 use generated::tokens;
 use rune::{AppSpec, MenuItem};
 
-/// Geist and Geist Mono, as the web app loads them (sans serif only).
+/// Figtree and Geist Mono, as the web app loads them (sans serif only).
 const FONTS: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
-    include_bytes!("../assets/fonts/Geist-Medium.ttf"),
-    include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
+    include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Italic.ttf"),
+    include_bytes!("../assets/fonts/Figtree-SemiBoldItalic.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
 ];

@@ -5,7 +5,7 @@
  *
  * Design language v2 (accepted by Casey, 2026-12-20): a `side` surface holds the
  * sidebar, lighter than the chat in dark (Casey, 2026-12-22); the sheet sits flush beside it, split by a hairline (Casey,
- * 21:13 UTC: less depth, closer to Claude). Everything is set in Geist (Casey: no serif
+ * 21:13 UTC: less depth, closer to Claude). Everything is set in Figtree (Casey: no serif
  * anywhere), code in Geist Mono. Change a value here; no other file holds a color.
  *
  * The grays hold a hint of the Forest green (hue 155, OKLCH chroma .0035; Casey, 2026-12-22).
@@ -111,10 +111,10 @@ export const color = {
 } as const;
 
 export const font = {
-  sans: 'Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
+  sans: 'Figtree, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif',
   mono: '"Geist Mono", ui-monospace, "SF Mono", Menlo, monospace',
   /** Stylesheet that serves both families. */
-  href: "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap",
+  href: "https://fonts.googleapis.com/css2?family=Figtree:ital,wght@0,400;0,500;0,600;1,400;1,600&family=Geist+Mono:wght@400;500&display=swap",
 } as const;
 
 /**

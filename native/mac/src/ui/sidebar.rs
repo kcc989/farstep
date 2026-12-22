@@ -1,6 +1,5 @@
 //! The sidebar (`Sidebar.ts`): top row, navigation, pinned and recent projects and chats or settings, account.
 
-use rune::tok::TextStyle;
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::look::project_icon;
@@ -63,9 +62,6 @@ pub fn toggle(p: &Palette, help: &'static str) -> El {
         .on_press(|s: &mut State| s.sidebar_hidden = !s.sidebar_hidden)
 }
 
-/// The sidebar's text: regular weight, set a little open.
-const ROW: TextStyle = UI.tracking(0.14);
-
 /// `.side-row`: 34px, an optional 18px icon, a label, and trailing text.
 fn side_row(p: &Palette, glyph: Option<El>, text: &str, selected: bool, trailing: Option<El>) -> El {
     let mut r = row().h(ROW_H).px(10.0).gap(11.0).items_center().radius(tokens::RADIUS_BUTTON);
@@ -73,7 +69,7 @@ fn side_row(p: &Palette, glyph: Option<El>, text: &str, selected: bool, trailing
     if let Some(glyph) = glyph {
         r = r.child(el().size(18.0, 18.0).center().child(glyph));
     }
-    r = r.child(label(text, ROW, p.ink.c()).grow(1.0).shrink().truncate());
+    r = r.child(label(text, UI, p.ink.c()).grow(1.0).shrink().truncate());
     if let Some(trailing) = trailing {
         r = r.child(trailing);
     }
@@ -288,7 +284,7 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
         .radius(tokens::RADIUS_BUTTON)
         .hover_fill(p.side_hover.c())
         .child(avatar)
-        .child(label(name, ROW, p.ink.c()).grow(1.0).shrink().truncate())
+        .child(label(name, UI, p.ink.c()).grow(1.0).shrink().truncate())
         .child(mark)
         .on_press(|_: &mut State, tx: &mut Tx| user_menu(tx, "user-menu"));
     row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu).children(update)

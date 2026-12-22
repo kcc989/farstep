@@ -278,7 +278,6 @@ button {
   border-radius: var(--radius-button);
   color: var(--ink);
   gap: 11px;
-  letter-spacing: 0.01em;
   text-decoration: none;
   transition: background-color var(--duration) var(--easing);
 }
@@ -365,7 +364,6 @@ button.side-row {
   padding: 0 10px 6px;
   color: var(--side-ink-3);
   font-size: var(--text-meta);
-  letter-spacing: 0.01em;
 }
 
 .side-account {
@@ -435,7 +433,6 @@ button.side-row {
   overflow: hidden;
   min-width: 0;
   flex: 1;
-  letter-spacing: 0.01em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

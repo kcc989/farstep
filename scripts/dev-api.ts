@@ -387,7 +387,7 @@ const generalSeed: ReadonlyArray<MemoryFile> = [
   {
     path: "design-taste.md",
     content:
-      "# Design taste\n\n- Sans-serif only. Geist for everything; never a serif face.\n- Close to Claude: flat, little depth, one accent color for things that need attention.\n- Real provider logos instead of monograms.\n- Do not run design iterations without being asked.\n",
+      "# Design taste\n\n- Sans-serif only. Figtree for everything; never a serif face.\n- Close to Claude: flat, little depth, one accent color for things that need attention.\n- Real provider logos instead of monograms.\n- Do not run design iterations without being asked.\n",
   },
   {
     path: "git-workflow.md",

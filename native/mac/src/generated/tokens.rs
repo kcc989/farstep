@@ -187,7 +187,7 @@ pub const DARK: Palette = Palette {
     ],
 };
 
-pub const FONT_SANS: &str = "Geist";
+pub const FONT_SANS: &str = "Figtree";
 pub const FONT_MONO: &str = "Geist Mono";
 
 pub const TYPE_TITLE: f32 = 26.0;
