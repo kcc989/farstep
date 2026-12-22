@@ -2290,15 +2290,26 @@ const handlers = Api.toLayer({
         Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
       );
     }),
-  CreateCodeRepo: ({ projectId: key, name }) =>
-    Effect.flatMap(projectOf(key), (project) =>
-      patchProject(key, {
+  CreateCodeRepo: ({ projectId: key, name, fresh }) =>
+    Effect.gen(function* () {
+      const project = yield* projectOf(key);
+
+      const taken = projects.some(
+        (item) => item.id !== key && item.repositories.some((repo) => repo.slug === name),
+      );
+
+      if (fresh === true && taken)
+        return yield* new Invalid({
+          message: `Farstep already stores code named ${name}. Choose another name for this code.`,
+        });
+
+      return yield* patchProject(key, {
         repositories: [
           ...project.repositories.filter((repo) => repo.slug !== name),
           { slug: name, defaultBranch: "main", host: "farstep" },
         ],
-      }),
-    ),
+      });
+    }),
   GetCodeRepoAccess: ({ name, write }) =>
     Effect.succeed({
       remote: `https://0123456789abcdef.artifacts.cloudflare.net/git/farstep-code/${name}.git`,

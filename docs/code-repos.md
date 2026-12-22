@@ -6,7 +6,11 @@ repository is a git repository in Cloudflare Artifacts, in the namespace
 
 ## Add one
 
-Context > Repositories > +, or Project settings > Repositories > Add repository.
+New project > **In Farstep** makes new code with the project. Its name follows the
+project's name until you change it. A name that Farstep already stores is refused
+there, so two projects do not share code by accident.
+
+For a project that exists: Context > Repositories > +, or Project settings > Repositories > Add repository.
 Pick **Store in Farstep** and give a name (lower-case letters, digits, `.`, `_`,
 `-`). Optional: a public https git URL to import. Without an import the
 repository starts with one commit (a README) on `main`.
