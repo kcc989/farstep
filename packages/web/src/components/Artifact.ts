@@ -19,6 +19,7 @@ import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
 import { ArtifactBridge, ArtifactHost, BridgeEvent, ToolQuestion } from "./ArtifactBridge.ts";
+import { DocumentBody } from "./Document.ts";
 
 /**
  * One artifact: an HTML page an agent made. It renders in a sandboxed frame
@@ -59,7 +60,22 @@ const CopyLink = Command.make("farstep/CopyLink", { args: { text: Schema.String 
 const linkOf = (projectId: string, artifactId: string) =>
   `${globalThis.location.origin}${AppRoute.Artifact.href({ params: { projectId, artifactId } })}`;
 
-const fileName = (view: ArtifactView) => `${view.summary.id}-v${view.current.version}.html`;
+const whenOf = (at: number) => {
+  const since = ago(at, Date.now());
+
+  return since === "now" ? "just now" : `${since} ago`;
+};
+
+const isDocument = (view: ArtifactView) => view.current.format === "markdown";
+
+const fileName = (view: ArtifactView) =>
+  `${view.summary.id}-v${view.current.version}.${isDocument(view) ? "md" : "html"}`;
+
+/** The download: a page with the shared styles in place, or a document's Markdown. */
+const downloadHref = (view: ArtifactView) =>
+  isDocument(view)
+    ? `data:text/markdown;charset=utf-8,${encodeURIComponent(view.current.html)}`
+    : `data:text/html;charset=utf-8,${encodeURIComponent(withArtifactStyle(view.current.html))}`;
 
 const versionStepper = (h: H, view: ArtifactView) => {
   const index = view.versions.indexOf(view.current.version);
@@ -386,7 +402,7 @@ export const ArtifactPanel = Html.component({
                         )
                         .attr("aria-label", "Back to the project")
                         .children(icon(h, "back", 18))
-                    : icon(h, "artifact", 16),
+                    : icon(h, isDocument(view) ? "book" : "artifact", 16),
                 h.div
                   .class("artifact-title-block")
                   .children(
@@ -395,7 +411,9 @@ export const ArtifactPanel = Html.component({
                       : h.h2.class("artifact-title").children(view.current.title),
                     h.span
                       .class("artifact-sub")
-                      .children(`Updated ${ago(view.current.at, Date.now())} ago`),
+                      .children(
+                        `${view.current.author === "owner" ? "Edited by you" : "Updated"} ${whenOf(view.current.at)}`,
+                      ),
                   ),
                 h.span.class("spacer"),
                 view.tools.length === 0
@@ -410,7 +428,7 @@ export const ArtifactPanel = Html.component({
                         view.tools.length === 1 ? "1 tool" : `${view.tools.length} tools`,
                       ),
                 view.versions.length > 1 && h.props.tab !== true ? versionStepper(h, view) : null,
-                h.props.tab === true ? null : modeSwitch(h, model.mode),
+                h.props.tab === true || isDocument(view) ? null : modeSwitch(h, model.mode),
                 tabButton(
                   h,
                   AsyncResult.getOrElse(h.queries.project, () => null),
@@ -425,10 +443,7 @@ export const ArtifactPanel = Html.component({
                   .children(icon(h, model.copied ? "check" : "link", 16)),
                 h.a
                   .class("icon-button")
-                  .attr(
-                    "href",
-                    `data:text/html;charset=utf-8,${encodeURIComponent(withArtifactStyle(view.current.html))}`,
-                  )
+                  .attr("href", downloadHref(view))
                   .attr("download", fileName(view))
                   .attr("aria-label", "Download")
                   .attr("title", "Download")
@@ -456,9 +471,14 @@ export const ArtifactPanel = Html.component({
                       .children(icon(h, "close", 16)),
               ),
               model.tools && view.tools.length > 0 ? toolList(h, view, model.allowed) : null,
-              model.mode === "preview"
-                ? frame(h, view, model.answer)
-                : h.pre.class("code artifact-code").children(view.current.html),
+              isDocument(view)
+                ? DocumentBody(h, {
+                    key: `document-${view.summary.id}-${view.current.version}`,
+                    props: { view },
+                  })
+                : model.mode === "preview"
+                  ? frame(h, view, model.answer)
+                  : h.pre.class("code artifact-code").children(view.current.html),
               model.question === null ? null : questionCard(h, model.question),
             ],
           }),

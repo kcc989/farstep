@@ -107,8 +107,17 @@ import * as Keys from "./lib/Keys.ts";
 import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
-import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
+import {
+  ArtifactId,
+  commentsMessage,
+  DOCUMENT_COMMENT_PREFIX,
+  documentPage,
+  isArtifactId,
+  type PageChecks,
+} from "@farstep/contract/Artifact";
+import * as ArtifactData from "./lib/ArtifactData.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as Document from "./lib/Document.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as PageProjects from "./lib/PageProject.ts";
@@ -550,7 +559,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           const list = yield* project.artifacts();
 
           return HttpServerResponse.text(
-            list.map((item) => `${item.id}\t${item.version}\t${item.title}`).join("\n") + "\n",
+            list
+              .map((item) => `${item.id}\t${item.version}\t${item.format}\t${item.title}`)
+              .join("\n") + "\n",
           );
         }
 
@@ -560,7 +571,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return view === null
           ? HttpServerResponse.text(`no artifact ${id}\n`, { status: 404 })
           : HttpServerResponse.text(view.current.html, {
-              headers: { "content-type": "text/html; charset=utf-8" },
+              headers: {
+                "content-type": `${view.current.format === "markdown" ? "text/markdown" : "text/html"}; charset=utf-8`,
+              },
             });
       });
 
@@ -1624,6 +1637,30 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const reply = yield* ArtifactsMcp.handle(
           {
             run: (id, data) => projects.getByName(projectId).artifactData(id, data),
+            read: (id) =>
+              Effect.gen(function* () {
+                const project = projects.getByName(projectId);
+
+                const view = isArtifactId(id)
+                  ? yield* project.artifact(ArtifactId.make(id), null)
+                  : null;
+
+                if (view === null) return null;
+
+                if (view.current.format !== "markdown") return view.current.html;
+
+                const listed = yield* project.artifactData(id, {
+                  op: "list",
+                  prefix: DOCUMENT_COMMENT_PREFIX,
+                  after: "",
+                  limit: ArtifactData.LIST_LIMIT,
+                });
+
+                return Document.readText(
+                  view.current.html,
+                  listed.reply.ok ? Document.commentsOf(listed.reply.json) : [],
+                );
+              }),
             tab: (id, tab) =>
               threadId === undefined
                 ? Effect.succeed({ ok: false, text: "Only a thread can change a tab." })
@@ -4270,7 +4307,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (view === null) return yield* notFound("artifact", payload.artifactId);
 
-              return view;
+              return payload.asPage === true && view.current.format === "markdown"
+                ? { ...view, page: documentPage(view.current.title, view.current.html) }
+                : view;
             }),
 
           DeleteArtifact: (payload) =>
@@ -4325,6 +4364,67 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               return saved === null ? yield* new Invalid({ message: refused }) : saved;
             }),
+
+          SaveDocument: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+
+              const done = yield* project.editDocument(
+                payload.artifactId,
+                payload.text,
+                payload.base,
+              );
+
+              if (done.summary === null) return yield* notFound("document", payload.artifactId);
+
+              if (done.stale)
+                return yield* new Invalid({
+                  message:
+                    "An agent saved a newer version while you edited. Copy your text, open the newest version and edit that.",
+                });
+
+              return done.summary;
+            }).pipe(asApiError),
+
+          SendDocumentComments: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+              const view = yield* project.artifact(payload.artifactId, null);
+
+              if (view === null || view.summary.format !== "markdown")
+                return yield* notFound("document", payload.artifactId);
+
+              const listed = yield* project.artifactData(payload.artifactId, {
+                op: "list",
+                prefix: DOCUMENT_COMMENT_PREFIX,
+                after: "",
+                limit: ArtifactData.LIST_LIMIT,
+              });
+
+              const waiting = listed.reply.ok ? Document.waitingComments(listed.reply.json) : [];
+
+              if (waiting.length === 0)
+                return yield* new Invalid({ message: "There are no comments to send." });
+
+              yield* projects.getByName(payload.projectId).send(
+                view.summary.threadId,
+                commentsMessage(
+                  { id: view.summary.id, title: view.summary.title, version: view.summary.version },
+                  waiting.map((item) => item.comment),
+                ),
+                payload.requestId,
+                [],
+              );
+
+              const now = Date.now();
+
+              for (const item of waiting)
+                yield* project.artifactData(payload.artifactId, {
+                  op: "set",
+                  key: item.key,
+                  json: JSON.stringify({ ...item.comment, sentAt: now }),
+                });
+            }).pipe(asApiError),
 
           CallArtifactTool: (payload) =>
             Effect.gen(function* () {

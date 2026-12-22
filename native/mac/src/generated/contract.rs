@@ -2042,6 +2042,14 @@ pub struct ResolvePendingMemoryPayload {
     pub approve: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactFormat {
+    #[serde(rename = "html")]
+    Html,
+    #[serde(rename = "markdown")]
+    Markdown,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactTool {
     pub server: String,
@@ -2054,6 +2062,8 @@ pub struct ArtifactSummary {
     #[serde(rename = "projectId")]
     pub project_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<ArtifactFormat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<Vec<ArtifactTool>>,
     pub version: Num,
@@ -2073,6 +2083,16 @@ pub struct GetArtifactPayload {
     pub artifact_id: String,
     #[serde(default)]
     pub version: Option<Num>,
+    #[serde(rename = "asPage", default, skip_serializing_if = "Option::is_none")]
+    pub as_page: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactVersionAuthor {
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "owner")]
+    Owner,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2082,8 +2102,12 @@ pub struct ArtifactVersion {
     pub version: Num,
     pub title: String,
     pub html: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<ArtifactFormat>,
     #[serde(rename = "threadId")]
     pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<ArtifactVersionAuthor>,
     pub at: Num,
 }
 
@@ -2111,6 +2135,8 @@ pub struct ArtifactView {
     pub current: ArtifactVersion,
     pub versions: Vec<Num>,
     pub tools: Vec<ArtifactToolState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2135,6 +2161,26 @@ pub struct SetArtifactTabPayload {
     pub artifact_id: String,
     #[serde(default)]
     pub tab: Option<SetArtifactTabPayloadTab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveDocumentPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub text: String,
+    pub base: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendDocumentCommentsPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4198,6 +4244,24 @@ impl Rpc for SetArtifactTab {
     const TAG: &'static str = "SetArtifactTab";
     type Payload = SetArtifactTabPayload;
     type Success = Project;
+}
+
+/// The `SaveDocument` RPC.
+pub struct SaveDocument;
+
+impl Rpc for SaveDocument {
+    const TAG: &'static str = "SaveDocument";
+    type Payload = SaveDocumentPayload;
+    type Success = ArtifactSummary;
+}
+
+/// The `SendDocumentComments` RPC.
+pub struct SendDocumentComments;
+
+impl Rpc for SendDocumentComments {
+    const TAG: &'static str = "SendDocumentComments";
+    type Payload = SendDocumentCommentsPayload;
+    type Success = ();
 }
 
 /// The `ArtifactData` RPC.

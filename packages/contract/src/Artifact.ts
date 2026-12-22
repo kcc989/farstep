@@ -6,6 +6,8 @@ import { ThreadState } from "./Project.ts";
 
 export * from "./ArtifactPage.ts";
 
+export * from "./Document.ts";
+
 /**
  * Artifacts: self-contained HTML pages that agents make and update. Each one
  * belongs to a project, keeps every version, opens in a sandboxed panel beside
@@ -71,10 +73,24 @@ export const parseArtifactTools = (text: string) => {
   return out;
 };
 
+/**
+ * What an artifact holds: an HTML page, or a document in Markdown that the app
+ * renders itself and the owner can edit and comment on. Older artifacts are pages.
+ */
+export const ArtifactFormat = Schema.Literals(["html", "markdown"]);
+
+export type ArtifactFormat = typeof ArtifactFormat.Type;
+
+const formatField = ArtifactFormat.pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed("html" as const)),
+);
+
 export const ArtifactSummary = Schema.Struct({
   id: ArtifactId,
   projectId: ProjectId,
   title: Schema.String,
+  /** The format of the latest version. */
+  format: formatField,
   /** The MCP tools the latest version says it calls. A page can call no other tool. */
   tools: Schema.Array(ArtifactTool).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   /** The latest version number, from 1. */
@@ -91,8 +107,15 @@ export const ArtifactVersion = Schema.Struct({
   artifactId: ArtifactId,
   version: Schema.Number,
   title: Schema.String,
+  /** The body: the whole page, or a document's Markdown. */
   html: Schema.String,
+  format: formatField,
+  /** The thread that wrote it, or for "owner" the thread that wrote the version before. */
   threadId: ThreadId,
+  /** Who wrote this version: an agent, or the owner in the app's editor. */
+  author: Schema.Literals(["agent", "owner"]).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed("agent" as const)),
+  ),
   at: Schema.Number,
 });
 
@@ -121,6 +144,8 @@ export const ArtifactView = Schema.Struct({
   versions: Schema.Array(Schema.Number),
   /** The tools the page may call, and what the owner allowed. */
   tools: Schema.Array(ArtifactToolState),
+  /** A document as a whole page (documentPage), when the caller asked for it. */
+  page: Schema.optionalKey(Schema.String),
 });
 
 export type ArtifactView = typeof ArtifactView.Type;

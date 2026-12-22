@@ -279,7 +279,12 @@ fn run(client: &Client, project_id: String, artifact_id: String, job: &Job) -> O
             }
         }
         Job::Tools { .. } => {
-            match client.call::<GetArtifact>(&GetArtifactPayload { project_id, artifact_id, version: None }) {
+            match client.call::<GetArtifact>(&GetArtifactPayload {
+                project_id,
+                artifact_id,
+                version: None,
+                as_page: None,
+            }) {
                 Ok(view) => Outcome::Value(
                     view.tools
                         .iter()
@@ -319,8 +324,12 @@ fn tell(sender: &Sender<News>, waker: Option<&Waker>, news: News) {
 }
 
 fn read_page(client: &Client, project_id: &str, artifact_id: &str) -> Option<Box<ArtifactView>> {
-    let payload =
-        GetArtifactPayload { project_id: project_id.to_owned(), artifact_id: artifact_id.to_owned(), version: None };
+    let payload = GetArtifactPayload {
+        project_id: project_id.to_owned(),
+        artifact_id: artifact_id.to_owned(),
+        version: None,
+        as_page: Some(true),
+    };
     client.call::<GetArtifact>(&payload).ok().map(Box::new)
 }
 
@@ -437,7 +446,11 @@ impl Frame {
             let site = crate::web_view::Site {
                 host: HOST_HTML.into(),
                 files: vec![
-                    ("/page", "application/json", json!({ "html": view.current.html, "theme": theme }).to_string()),
+                    (
+                        "/page",
+                        "application/json",
+                        json!({ "html": view.page.as_ref().unwrap_or(&view.current.html), "theme": theme }).to_string(),
+                    ),
                     ("/host.js", "text/javascript", crate::generated::artifact::ARTIFACT_HOST_JS.into()),
                 ],
                 proxy: None,
@@ -620,6 +633,7 @@ pub fn try_page() {
                 id: artifact_id.clone(),
                 project_id: "project".into(),
                 title: title.clone(),
+                format: None,
                 tools: None,
                 version: Num(1.0),
                 thread_id: thread_id.clone(),
@@ -631,11 +645,14 @@ pub fn try_page() {
                 version: Num(1.0),
                 title,
                 html: include_str!("../assets/try-page.html").into(),
+                format: None,
                 thread_id,
+                author: None,
                 at: Num(0.0),
             },
             versions: vec![Num(1.0)],
             tools: Vec::new(),
+            page: None,
         }
     }
 

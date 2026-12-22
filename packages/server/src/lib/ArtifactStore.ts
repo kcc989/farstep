@@ -24,7 +24,7 @@ const versionPrefix = (id: string) => `artv:${id}:`;
 const versionKey = (id: string, version: number) =>
   `${versionPrefix(id)}${String(version).padStart(6, "0")}`;
 
-export const make = (kv: Store) => {
+export const make = (kv: Pick<Store, "get" | "put" | "list" | "remove">) => {
   const list = kv
     .list(ArtifactSummary, "art:")
     .pipe(Effect.map((rows) => rows.map(([, summary]) => summary)));
@@ -74,6 +74,7 @@ export const make = (kv: Store) => {
           Option.isSome(latest) &&
           latest.value.html === block.html &&
           latest.value.title === block.title &&
+          latest.value.format === block.format &&
           JSON.stringify(head.tools) === JSON.stringify(block.tools)
         )
           return { summary: head, created: false, changed: false };
@@ -85,6 +86,7 @@ export const make = (kv: Store) => {
         id: ArtifactId.make(block.id),
         projectId,
         title: block.title,
+        format: block.format,
         tools: block.tools,
         version,
         threadId,
@@ -97,7 +99,9 @@ export const make = (kv: Store) => {
         version,
         title: block.title,
         html: block.html,
+        format: block.format,
         threadId,
+        author: "agent",
         at: now,
       });
 
@@ -110,6 +114,49 @@ export const make = (kv: Store) => {
       return { summary: next, created: head === null, changed: true };
     });
 
+  /**
+   * The owner's edit of a document: a new version with their text. `base` is the
+   * version they edited; when an agent saved one since, nothing is saved and
+   * `stale` is true, so their edit never hides the agent's. The summary keeps
+   * the thread that wrote the document, which gets the comments.
+   */
+  const edit = (id: string, text: string, base: number) =>
+    Effect.gen(function* () {
+      const head = yield* summary(id);
+
+      if (head === null || head.format !== "markdown") return { summary: null, stale: false };
+
+      if (head.version !== base) return { summary: head, stale: true };
+
+      const latest = yield* kv.get(ArtifactVersion, versionKey(id, head.version));
+
+      if (Option.isSome(latest) && latest.value.html === text)
+        return { summary: head, stale: false };
+
+      const now = Date.now();
+      const version = head.version + 1;
+      const next: ArtifactSummary = { ...head, version, updatedAt: now };
+
+      yield* kv.put(ArtifactVersion, versionKey(id, version), {
+        artifactId: head.id,
+        version,
+        title: head.title,
+        html: text,
+        format: "markdown",
+        threadId: head.threadId,
+        author: "owner",
+        at: now,
+      });
+
+      yield* kv.put(ArtifactSummary, summaryKey(id), next);
+
+      const stale = version - ARTIFACT_VERSION_LIMIT;
+
+      if (stale >= 1) yield* kv.remove(versionKey(id, stale));
+
+      return { summary: next, stale: false };
+    });
+
   const remove = (id: string) =>
     Effect.gen(function* () {
       for (const item of yield* versions(id)) yield* kv.remove(versionKey(id, item.version));
@@ -117,7 +164,7 @@ export const make = (kv: Store) => {
       yield* kv.remove(summaryKey(id));
     });
 
-  return { list, summary, view, save, remove };
+  return { list, summary, view, save, edit, remove };
 };
 
 export type ArtifactStore = ReturnType<typeof make>;

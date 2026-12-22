@@ -528,6 +528,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         Effect.map(([list, project]) => {
           const guide: ReadonlyArray<Prompt.Section> = [
             { key: "artifacts", text: Artifacts.ARTIFACT_GUIDE },
+            { key: "documents", text: Artifacts.ARTIFACT_DOCUMENT_GUIDE },
             // A plain chat has no side panel.
             ...(project.kind === "conversation"
               ? []
@@ -2764,6 +2765,9 @@ This project is shared, so it has no general memory: use only the project scope,
                     : `The tab of ${id} is now "${tab.name}".`,
             };
           }),
+
+        /** The owner's edit of a document (see ArtifactStore.edit). */
+        editDocument: (id: string, text: string, base: number) => artifacts.edit(id, text, base),
 
         /** Read or change an artifact's saved data, for its page or an agent. */
         artifactData: (id: string, request: ArtifactDataRequest) =>

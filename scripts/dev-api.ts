@@ -39,6 +39,7 @@ import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
 import {
+  type ArtifactFormat,
   ArtifactId,
   type ArtifactSummary,
   type ArtifactTool,
@@ -502,6 +503,8 @@ const saveArtifact = (
   threadId: string,
   at: number,
   tools: ReadonlyArray<ArtifactTool> = [],
+  format: ArtifactFormat = "html",
+  author: "agent" | "owner" = "agent",
 ) => {
   const list = artifactVersions.get(key) ?? [];
   const version = list.length + 1;
@@ -509,12 +512,13 @@ const saveArtifact = (
 
   artifactVersions.set(key, [
     ...list,
-    { artifactId, version, title, html, threadId: ThreadId.make(threadId), at },
+    { artifactId, version, title, html, format, threadId: ThreadId.make(threadId), author, at },
   ]);
   artifactSummaries.set(key, {
     id: artifactId,
     projectId,
     title,
+    format,
     tools,
     version,
     threadId: ThreadId.make(threadId),
@@ -553,6 +557,17 @@ saveArtifact(
 
 /* A page an agent put in the side panel. It reads the project's threads, issues and checks. */
 saveArtifact("release", "Release board", sampleArtifact("board"), "thr_orch", now - 1 * MINUTE);
+
+/* A document: Markdown the app renders, edits and takes comments on. */
+saveArtifact(
+  "sync-research",
+  "Offline sync research",
+  readFileSync(new URL("./dev-artifacts/sync-research.md", import.meta.url), "utf8"),
+  "thr_safari",
+  now - 4 * MINUTE,
+  [],
+  "markdown",
+);
 
 const sampleData = (values: ReadonlyArray<Schema.Json>, prefix: string) =>
   new Map(values.map((value, at) => [`${prefix}/${at}`, { json: JSON.stringify(value), at: now }]));
@@ -3246,6 +3261,46 @@ const handlers = Api.toLayer({
             }),
             message: "",
           };
+    }),
+  SaveDocument: ({ artifactId, text, base }) =>
+    Effect.gen(function* () {
+      const head = artifactSummaries.get(artifactId);
+
+      if (head === undefined || head.format !== "markdown")
+        return yield* new NotFound({ what: "document", id: artifactId });
+
+      if (head.version !== base)
+        return yield* new Invalid({ message: "An agent saved a newer version while you edited." });
+
+      saveArtifact(
+        artifactId,
+        head.title,
+        text,
+        head.threadId,
+        Date.now(),
+        [],
+        "markdown",
+        "owner",
+      );
+
+      return artifactSummaries.get(artifactId) ?? head;
+    }),
+  SendDocumentComments: ({ artifactId }) =>
+    Effect.gen(function* () {
+      const data = artifactData.get(artifactId) ?? new Map();
+
+      const waiting = [...data].filter(
+        ([key, { json }]) => key.startsWith("comment/") && JSON.parse(json).sentAt === null,
+      );
+
+      if (waiting.length === 0)
+        return yield* new Invalid({ message: "There are no comments to send." });
+
+      for (const [key, { json }] of waiting)
+        data.set(key, {
+          json: JSON.stringify({ ...JSON.parse(json), sentAt: Date.now() }),
+          at: Date.now(),
+        });
     }),
   ForgetArtifactTool: ({ artifactId, server, tool }) =>
     Effect.sync(() => {

@@ -26,7 +26,8 @@ const heldBack = (text: string) => {
 export const visible = (raw: string) => {
   const text = shown(raw);
   const open = text.indexOf(OPENER);
-  const cut = open === -1 ? text : text.slice(0, open);
+  // A document's block opens with four backticks: the first is part of the block too.
+  const cut = open === -1 ? text : text.slice(0, open).replace(/`+$/, "");
 
   return cut.slice(0, cut.length - heldBack(cut)).trimEnd();
 };

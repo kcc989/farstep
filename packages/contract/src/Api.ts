@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { Rpc, RpcGroup } from "effect/rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import {
+  ARTIFACT_HTML_LIMIT,
   ArtifactDataReply,
   ArtifactDataRequest,
   ArtifactId,
@@ -1053,7 +1054,13 @@ const ListArtifacts = Rpc.make("ListArtifacts", {
 });
 
 const GetArtifact = Rpc.make("GetArtifact", {
-  payload: { projectId: ProjectId, artifactId: ArtifactId, version: Schema.NullOr(Schema.Number) },
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    version: Schema.NullOr(Schema.Number),
+    /** Also give a document as a whole HTML page, for a view that frames pages (the Mac app). */
+    asPage: Schema.optionalKey(Schema.Boolean),
+  },
   success: ArtifactView,
   error: ApiError,
 });
@@ -1075,6 +1082,33 @@ const SetArtifactTab = Rpc.make("SetArtifactTab", {
     tab: Schema.NullOr(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
   },
   success: Project,
+  error: ApiError,
+});
+
+/**
+ * The owner's edit of a document: a new version with this text. `base` is the
+ * version they edited; when an agent saved a newer one, the edit is refused so
+ * neither is lost.
+ */
+const SaveDocument = Rpc.make("SaveDocument", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    text: Schema.String.check(Schema.isMaxLength(ARTIFACT_HTML_LIMIT)),
+    base: Schema.Number,
+  },
+  success: ArtifactSummary,
+  error: ApiError,
+});
+
+/**
+ * Send a document's waiting comments to the thread that wrote it, as one
+ * message, and mark them sent. They stay in the saved data until the agent
+ * or the owner deletes them.
+ */
+const SendDocumentComments = Rpc.make("SendDocumentComments", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, requestId: Schema.String },
+  success: Schema.Void,
   error: ApiError,
 });
 
@@ -1721,6 +1755,8 @@ export class Api extends RpcGroup.make(
   GetArtifact,
   DeleteArtifact,
   SetArtifactTab,
+  SaveDocument,
+  SendDocumentComments,
   ArtifactData,
   CallArtifactTool,
   ForgetArtifactTool,

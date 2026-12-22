@@ -22,6 +22,7 @@ import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 
 /** Tools that change nothing: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [
+  `mcp__${ARTIFACTS_SERVER}__artifact_read`,
   `mcp__${ARTIFACTS_SERVER}__data_list`,
   `mcp__${ARTIFACTS_SERVER}__data_get`,
 ];
@@ -42,6 +43,8 @@ export interface Deps {
     never,
     RuntimeContext
   >;
+  /** The latest version of an artifact as an agent reads it, or null when there is none. */
+  readonly read: (artifactId: string) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Give a page a tab in the side panel, or take it away. The text says what happened. */
   readonly tab: (
     artifactId: string,
@@ -54,6 +57,18 @@ const artifact = { type: "string", description: "The artifact's id, such as sale
 const key = { type: "string", description: 'The key, such as "task/42".' };
 
 export const TOOLS = [
+  {
+    name: "artifact_read",
+    description:
+      "Read the latest version of an artifact: a document's Markdown with the owner's comments on it, or a page's HTML. The owner may have edited a document since you saved it.",
+    inputSchema: {
+      type: "object",
+      properties: { artifact },
+      required: ["artifact"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
   {
     name: "data_list",
     description: `List an artifact's saved data in key order: each key, its value and when it was saved, at most ${LIST_LIMIT} at a time.`,
@@ -173,6 +188,18 @@ export const callTool = (deps: Deps, call: ToolCall) =>
     const id = args.artifact ?? "";
 
     if (!isArtifactId(id)) return fail("Give the artifact's id.");
+
+    if (call.name === "artifact_read") {
+      const text = yield* deps.read(id);
+
+      if (text === null) return fail(`The project has no artifact ${id}.`);
+
+      return ok(
+        text.length > RESULT_LIMIT
+          ? `${text.slice(0, RESULT_LIMIT)}\n[Cut at ${RESULT_LIMIT} characters.]`
+          : text,
+      );
+    }
 
     if (call.name === "tab_set") {
       const name = tabNameOf(args.name ?? "");

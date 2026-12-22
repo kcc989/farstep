@@ -359,6 +359,28 @@ versions, opens in a panel beside the chat, and has its own link
   Farstep's own (`scripts/native/artifact-host.ts`), which holds the artifact in the same
   sandboxed frame as the web app. `farstep-mac --try-page` checks that sandbox on a real Mac.
 - **Shared links** show an artifact's title only: no page, no data, no tools.
+- **Documents.** `format="markdown"` on the block makes a document: Markdown for research,
+  plans and specs, so agents never open a pull request for a write-up. A document opens with
+  four backticks, so its own code blocks do not close it. It keeps the same id, versions,
+  limits and tabs as a page, but runs no code and calls no tools: the web app renders it
+  itself (`components/Document.ts`), with no frame, through the same Markdown parser as chat
+  messages, which has no raw HTML. `format` and `author` are on each version (old ones
+  decode as `html` and `agent`).
+  - _Edits._ The `SaveDocument` RPC saves the owner's text as a new version with `author:
+    "owner"`. It names the version it edited, and is refused when an agent saved one since
+    (`ArtifactStore.edit`). The summary keeps the agent's thread.
+  - _Comments_ are the artifact's saved data under `comment/` (`DocumentComment` in
+    `contract/Document.ts`): the block's text as a quote, the comment, the version, and
+    `sentAt`. The web app sets and deletes them through `ArtifactData`. `SendDocumentComments`
+    sends the waiting ones to the document's thread as one message and marks them sent.
+    A comment sits under the first block whose text still equals its quote; the others list
+    at the end.
+  - _Agents_ read a document with `curl` (Markdown) or the `artifact_read` tool of the
+    `artifacts` server, which adds the comments, and remove a comment with `data_delete`.
+    The prompt's `documents` section (`ARTIFACT_DOCUMENT_GUIDE`) and both roles say that a
+    write-up is a document and a pull request is for code.
+  - _Mac app._ `GetArtifact` with `asPage` adds `page`: the document as escaped HTML with the
+    shared stylesheet (`documentPage`), which the Mac app frames like any page. It reads only.
 
 ## Cards
 

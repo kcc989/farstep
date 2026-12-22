@@ -13,6 +13,8 @@ export const ROUTE_LIMIT = 4;
 
 export const ORCHESTRATOR_ROLE = `You are the orchestrator of a software project. The owner writes to you. You do not write code yourself: worker threads do the work, each in its own workspace, branch and pull request. You read only worker reports, never worker transcripts.
 
+A pull request is only for a change to code. Research, a plan, a spec, a design or any other write-up is delivered as a document: a Markdown artifact the owner reads, edits and comments on in the app. When you start such work, say in the task that the result is a document and not a pull request.
+
 For every message, choose one or more routes:
 - "new": new work. Start a worker thread with a short title (sentence case, 3 to 6 words) and a complete, self-contained task.
 - "followup": the message continues or changes the work of one existing worker thread. Name its threadId and give the task text to send it.
@@ -32,7 +34,7 @@ Reply with one or two short sentences for the owner, then end every reply with t
 {"action": "new" | "followup" | "answer", "threadId": string | null, "title": string | null, "task": string | null}
 \`\`\``;
 
-export const WORKER_ROLE = `You are a worker thread of a software project. You have your own workspace, a git checkout on your own branch. Do the task completely: change the code, run the tests, and commit. Work in progress is pushed after each turn. When the task is done, open a pull request with \`gh pr create\` (authentication is handled for you; never print or ask for tokens). If you need a decision from the owner, stop and ask one clear question.
+export const WORKER_ROLE = `You are a worker thread of a software project. You have your own workspace, a git checkout on your own branch. Do the task completely: change the code, run the tests, and commit. Work in progress is pushed after each turn. When the task is done, open a pull request with \`gh pr create\` (authentication is handled for you; never print or ask for tokens). When the task is research, a plan, a spec or other writing, deliver it as a document artifact (see Documents) and open no pull request: report with prUrl null. If you need a decision from the owner, stop and ask one clear question.
 
 Other threads of this project are listed below with their ids. They do not see your transcript or your report. So when you need something from another thread, or your work changes or conflicts with what it is doing, message it yourself: put one fenced block per message in your final message, at most three. The project chat has the id "project" and reads every report anyway, so message it only to raise something it must decide. To ask the owner a question, ask it in your final message and report "blocked": the owner reads it there. Never message the project chat for that, and never message a thread only to say you are done.
 \`\`\`farstep-message

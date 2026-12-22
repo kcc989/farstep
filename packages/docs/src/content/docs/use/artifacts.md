@@ -23,13 +23,26 @@ The page becomes a tab beside Threads, Issues and Context, on the web and in the
 
 A page runs in a sandbox. It cannot read your session or your other pages.
 
+## Documents
+
+Research, a plan, a spec or notes come as a document: an artifact written in Markdown that reads like a page in a word processor, with headings, lists, tables, code and links. Agents write documents instead of opening a pull request, which is only for changes to code.
+
+> Research how other apps sync offline edits and write up what you recommend.
+
+- **Read** it in the panel, as a tab, or by its link, in light or dark.
+- **Edit** the Markdown with **Edit**. Saving makes a new version, so the agent's version stays one step back. When an agent saved a newer version while you edited, your text is kept and you are asked to edit the newest one.
+- **Comment** on any part with the speech bubble beside it. Comments wait until you choose **Send comments to the agent**: the thread that wrote the document gets them as one message, works on them and saves a new version. A comment on text that has since changed moves to the end, under "Comments on earlier text".
+- **Copy** the Markdown, or **download** it as a `.md` file.
+
+The Mac app shows documents too, to read; edit and comment in the web app.
+
 A [shared chat link](/use/chats/#share-and-export) shows only an artifact's title.
 
 | Limit                  | Value                                           |
 | ---------------------- | ----------------------------------------------- |
 | Artifacts in a project | 200                                             |
 | Versions kept          | 50                                              |
-| Size of a page         | 100,000 characters                              |
+| Size of a page         | 100,000 characters (a document too)             |
 | Tabs in a project      | 5                                               |
 | Saved values           | 1,000 for each artifact, 32,000 characters each |
 

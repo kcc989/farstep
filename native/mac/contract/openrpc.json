@@ -20749,6 +20749,13 @@
               "title": {
                 "type": "string"
               },
+              "format": {
+                "type": "string",
+                "enum": [
+                  "html",
+                  "markdown"
+                ]
+              },
               "tools": {
                 "type": "array",
                 "items": {
@@ -20882,6 +20889,13 @@
             ]
           },
           "required": true
+        },
+        {
+          "name": "asPage",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": false
         }
       ],
       "result": {
@@ -20900,6 +20914,13 @@
                 },
                 "title": {
                   "type": "string"
+                },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "html",
+                    "markdown"
+                  ]
                 },
                 "tools": {
                   "type": "array",
@@ -21007,8 +21028,22 @@
                 "html": {
                   "type": "string"
                 },
+                "format": {
+                  "type": "string",
+                  "enum": [
+                    "html",
+                    "markdown"
+                  ]
+                },
                 "threadId": {
                   "type": "string"
+                },
+                "author": {
+                  "type": "string",
+                  "enum": [
+                    "agent",
+                    "owner"
+                  ]
                 },
                 "at": {
                   "anyOf": [
@@ -21085,6 +21120,9 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "page": {
+              "type": "string"
             }
           },
           "required": [
@@ -21122,6 +21160,9 @@
                 "type": "null"
               }
             ]
+          },
+          "asPage": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -21843,6 +21884,244 @@
           "projectId",
           "artifactId",
           "tab"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SaveDocument",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "artifactId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "text",
+          "schema": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "required": true
+        },
+        {
+          "name": "base",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "html",
+                "markdown"
+              ]
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "type": "string"
+                  },
+                  "tool": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "server",
+                  "tool"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "version": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "createdAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "updatedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "projectId",
+            "title",
+            "version",
+            "threadId",
+            "createdAt",
+            "updatedAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "base": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "artifactId",
+          "text",
+          "base"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SendDocumentComments",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "artifactId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "requestId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "artifactId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "artifactId",
+          "requestId"
         ],
         "additionalProperties": false
       }

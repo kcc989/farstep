@@ -2,7 +2,9 @@ import {
   ARTIFACT_COUNT_LIMIT,
   ARTIFACT_DATA_VALUE_LIMIT,
   ARTIFACT_HTML_LIMIT,
+  ArtifactFormat,
   ArtifactTool,
+  DOCUMENT_COMMENT_PREFIX,
   type ArtifactSummary,
   isArtifactId,
   parseArtifactTools,
@@ -38,7 +40,9 @@ export const ARTIFACT_BLOCK_LIMIT = 3;
 export const ArtifactBlock = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
+  /** The body: the whole page, or a document's Markdown. */
   html: Schema.String,
+  format: ArtifactFormat.pipe(Schema.withDecodingDefaultKey(Effect.succeed("html" as const))),
   /** The MCP tools the page says it calls. */
   tools: Schema.Array(ArtifactTool).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   /** The tab a new page gets in the project's side panel. */
@@ -47,8 +51,9 @@ export const ArtifactBlock = Schema.Struct({
 
 export type ArtifactBlock = typeof ArtifactBlock.Type;
 
-// The fence opens a line with its attributes and closes on a line of its own.
-const ARTIFACT_FENCE = /^```farstep-artifact\b([^\n]*)\n([\s\S]*?)\n```[ \t]*$/gm;
+// The fence opens a line with its attributes and closes on a line of its own with
+// as many backticks. A document opens with four, so its own code blocks do not close it.
+const ARTIFACT_FENCE = /^(`{3,})farstep-artifact\b([^\n]*)\n([\s\S]*?)\n\1[ \t]*$/gm;
 
 const attributesOf = (line: string) => {
   const out = new Map<string, string>();
@@ -64,23 +69,31 @@ const isTabIcon = Schema.is(ProjectIcon);
 export const tabIconOf = (name: string | undefined): ProjectIcon =>
   isTabIcon(name) ? name : "chart";
 
+/** A block's format: "markdown" (or "md") makes a document; anything else is a page. */
+export const formatOf = (name: string | undefined): ArtifactFormat =>
+  name === "markdown" || name === "md" ? "markdown" : "html";
+
 /** The artifact blocks in one message, at most ARTIFACT_BLOCK_LIMIT. A block with no id is skipped. */
 export const parseArtifactBlocks = (text: string) => {
   const blocks: Array<ArtifactBlock> = [];
 
   for (const match of text.matchAll(ARTIFACT_FENCE)) {
-    const attributes = attributesOf(match[1] ?? "");
+    const attributes = attributesOf(match[2] ?? "");
     const id = attributes.get("id") ?? "";
 
     if (id === "") continue;
 
     const tab = tabNameOf(attributes.get("tab") ?? "");
 
+    const format = formatOf(attributes.get("format"));
+
     const block = {
       id,
       title: attributes.get("title") ?? id,
-      html: match[2] ?? "",
-      tools: parseArtifactTools(attributes.get("tools") ?? ""),
+      html: match[3] ?? "",
+      format,
+      // A document runs no code, so it calls no tools.
+      tools: format === "markdown" ? [] : parseArtifactTools(attributes.get("tools") ?? ""),
     };
 
     blocks.push(
@@ -102,7 +115,8 @@ export const refusal = (existing: ReadonlyArray<ArtifactSummary>, block: Artifac
   if (!isArtifactId(block.id))
     return `"${block.id}" is not an artifact id: use lowercase letters, digits and "-", at most 64.`;
 
-  if (block.html.trim() === "") return `${block.id} has no HTML.`;
+  if (block.html.trim() === "")
+    return `${block.id} has no ${block.format === "markdown" ? "text" : "HTML"}.`;
 
   if (block.html.length > ARTIFACT_HTML_LIMIT)
     return `${block.id} is longer than ${ARTIFACT_HTML_LIMIT} characters.`;
@@ -129,7 +143,7 @@ export const renderArtifacts = (
         .map((item) => {
           const tab = tabs.find((known) => known.artifactId === item.id);
 
-          return `- ${item.id} "${item.title}" (version ${item.version}${tab === undefined ? "" : `, tab "${tab.name}"`}${item.tools.length === 0 ? "" : `, calls ${item.tools.map((tool) => `${tool.server}/${tool.tool}`).join(" ")}`})`;
+          return `- ${item.id} "${item.title}" (${item.format === "markdown" ? "document, " : ""}version ${item.version}${tab === undefined ? "" : `, tab "${tab.name}"`}${item.tools.length === 0 ? "" : `, calls ${item.tools.map((tool) => `${tool.server}/${tool.tool}`).join(" ")}`})`;
         })
         .join("\n")}`;
 
@@ -150,6 +164,20 @@ To save one, put the whole page in a fenced block in your message, at most ${ART
 - Design it like a finished product. The content comes first: the list, the number or the chart that the owner opens the page for is the largest thing on the first screen, and a form to add something is one short row above it or opens from a button. One primary button per view; a repeated row action is quiet. Separate with space and hairlines, and use a card only for a thing that stands alone. No gradients, emoji, uppercase labels, explanatory subtitles or messages that say that loading worked. Write an empty state that says what to do first. It must work at 400 pixels wide.
 - A page that has its own look, such as a game, a poster or one in the owner's brand, leaves the stylesheet out and supports light and dark itself. Keep the look of an existing page when you change it.
 - Close the block with \`\`\` on a line of its own. Outside the block, say in one line what the page is.`;
+
+/** How an agent delivers research, plans and specs. Every role gets it. */
+export const ARTIFACT_DOCUMENT_GUIDE = `# Documents
+Deliver research, a plan, a spec, a design, notes or any other write-up as a document: an artifact in Markdown that the app shows as a clean page, which the owner reads, edits, comments on and downloads. Never open a pull request or add a repository file for a write-up unless the owner asks for one: pull requests are for code changes.
+\`\`\`\`farstep-artifact id="pricing-research" title="Pricing research" format="markdown"
+# Pricing research
+## Summary
+...
+\`\`\`\`
+- Open and close a document with four backticks, as above, so the code blocks inside it do not end it.
+- The body is plain Markdown: headings, lists, task lists, tables, code blocks, links and quotes. No HTML. Start with one # title, then ## sections. Put the answer or the recommendation first.
+- The same id saves a new version, as for pages, at most ${ARTIFACT_HTML_LIMIT} characters. The owner may have edited the text since your version, so read the current one before you change it (artifact_read on the "${ARTIFACTS_SERVER}" MCP server), and keep their edits.
+- The owner comments on parts of a document. Comments arrive as a message; they are also the document's saved data under "${DOCUMENT_COMMENT_PREFIX}" (data_list with that prefix, which also shows when each one was sent to you). When you have worked on one, delete its key with data_delete.
+- A document can be a tab like a page (tab="Plan" icon="book"). Outside the block, say in one line what the document is.`;
 
 /** Why a page gets no tab, or null when it can have one. */
 export const tabRefusal = (tabs: ReadonlyArray<ProjectTab>, artifactId: string) =>
@@ -177,4 +205,4 @@ The owner sees the list and allows each tool for the page before its first call,
 
 /** Only a workspace can reach the pages. */
 export const ARTIFACT_READ_GUIDE = `# Reading artifacts
-To read the current page of an artifact before you change it, run: curl -s http://${ARTIFACTS_HOST}/<id> (http://${ARTIFACTS_HOST}/ lists them).`;
+To read the current page of an artifact, or a document's Markdown, before you change it, run: curl -s http://${ARTIFACTS_HOST}/<id> (http://${ARTIFACTS_HOST}/ lists them).`;

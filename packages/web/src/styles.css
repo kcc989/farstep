@@ -5591,6 +5591,280 @@ input.search-input:focus {
   place-items: center;
 }
 
+/* ---------- documents: Markdown artifacts ---------- */
+
+.doc-body,
+.doc-edit {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.doc-bar {
+  display: flex;
+  min-height: 48px;
+  flex: none;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  gap: 4px;
+}
+
+.doc-bar .button-primary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-hint {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.doc-notice {
+  flex: none;
+  margin: 10px 16px 0;
+  color: var(--danger);
+  font-size: var(--text-meta);
+}
+
+.doc {
+  overflow-x: hidden;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 28px clamp(16px, 5%, 48px) 72px;
+}
+
+.doc-prose {
+  max-width: 752px;
+  margin: 0 auto;
+  font-size: 15.5px;
+  line-height: 1.7;
+}
+
+.doc-prose h1,
+.doc-prose h2,
+.doc-prose h3,
+.doc-prose h4 {
+  scroll-margin-top: 16px;
+  text-wrap: balance;
+}
+
+.doc-prose h1 {
+  margin: 0 0 0.6em;
+  font-size: 26px;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.doc-prose h2 {
+  margin-top: 1.8em;
+  font-size: 19px;
+  letter-spacing: -0.01em;
+}
+
+.doc-prose h3 {
+  margin-top: 1.4em;
+  font-size: 16px;
+}
+
+.doc-prose a {
+  color: var(--hue-blue);
+}
+
+.doc-prose h1,
+.doc-prose h2,
+.doc-prose h3 {
+  font-weight: 650;
+}
+
+.doc-prose li > p {
+  margin: 0;
+}
+
+.doc-prose li:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: baseline;
+  margin-left: -1.3em;
+  gap: 8px;
+  list-style: none;
+}
+
+.doc-table {
+  overflow-x: auto;
+  margin: 0 0 0.75em;
+}
+
+.doc-table table {
+  width: 100%;
+  margin: 0;
+  font-size: 14px;
+}
+
+/* Room on the right for the comment button, inside the column so nothing scrolls sideways. */
+.doc-block {
+  position: relative;
+  padding-right: 32px;
+}
+
+.doc-block-body > :first-child {
+  margin-top: 0;
+}
+
+.doc-comment-button.icon-button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 28px;
+  height: 28px;
+  color: var(--ink-3);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.doc-block:hover > .doc-comment-button,
+.doc-comment-button:focus-visible,
+.doc-block.has-comments > .doc-comment-button {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .doc-comment-button.icon-button {
+    opacity: 0.6;
+  }
+}
+
+.doc-block.has-comments > .doc-block-body {
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--hue-orange) 9%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--hue-orange) 9%, transparent);
+}
+
+.doc-thread {
+  display: grid;
+  margin: 4px 0 18px;
+  gap: 8px;
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+.doc-comment,
+.doc-composer {
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.doc-comment p {
+  margin: 0;
+}
+
+.doc-comment.sent {
+  opacity: 0.7;
+}
+
+.doc-comment-quote {
+  padding-left: 8px;
+  border-left: 2px solid var(--line);
+  margin-bottom: 6px !important;
+  color: var(--ink-3);
+}
+
+.doc-comment-text {
+  white-space: pre-wrap;
+}
+
+.doc-comment-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.doc-composer textarea {
+  min-height: 72px;
+}
+
+.doc-composer .ctx-actions {
+  margin-top: 8px;
+}
+
+.doc-toc {
+  margin: 0 32px 28px 0;
+  padding: 0 0 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-ui);
+}
+
+.doc-toc-title {
+  margin: 0 0 6px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.doc-toc ol {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.doc-toc li {
+  padding: 2px 0;
+}
+
+.doc-toc .doc-toc-3 {
+  padding-left: 16px;
+}
+
+.doc-toc a {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.doc-toc a:hover {
+  color: var(--ink);
+}
+
+.doc-loose {
+  display: grid;
+  max-width: 752px;
+  padding-right: 32px;
+  margin: 40px auto 0;
+  gap: 8px;
+}
+
+.doc-loose h3 {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-ui);
+  font-weight: 600;
+}
+
+.doc-edit {
+  padding: 12px;
+  gap: 10px;
+}
+
+.doc-textarea.ctx-textarea {
+  min-height: 0;
+  flex: 1;
+  font: var(--text-code) / 1.65 var(--font-mono);
+  resize: none;
+}
+
+.doc-edit-actions {
+  align-items: center;
+}
+
+.doc-edit-actions .doc-hint {
+  margin-right: auto;
+}
+
 /* ---------- workspace browser panel ---------- */
 
 .browser-control {

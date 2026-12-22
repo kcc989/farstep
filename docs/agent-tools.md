@@ -76,5 +76,12 @@ tools only when the eval shows they are at least as good.
 App made before, the owner changes it on GitHub (App settings, Permissions) and accepts it for
 each installation. Without it `ci_start` says so, and the other tools work.
 
+## Artifacts and documents
+
+The built-in `artifacts` server (`lib/ArtifactsMcp.ts`) is separate from `project`: `artifact_read`
+(a page's HTML, or a document's Markdown with the owner's comments), `data_list`, `data_get`,
+`data_set`, `data_delete` and `tab_set`. Research, plans and specs are documents
+(`format="markdown"` artifacts, see architecture.md), never pull requests.
+
 Code: `lib/ProjectMcp.ts` (server, threads, issues), `lib/ChangeTools.ts`, `lib/OwnerTools.ts`,
 `lib/GitHubWork.ts`, `lib/SelfWake.ts` (reminders, CI, questions), and `projectServer` in `Api.ts`.

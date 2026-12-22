@@ -20,6 +20,7 @@ export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 export const PipelinesTag = Query.Tag("pipelines");
 export const ReviewsTag = Query.Tag("reviews");
+export const CommentsTag = Query.Tag("comments");
 
 /*
  * Queries and stream queries: fetched and cached by the runtime, never copied into a Model.
@@ -509,6 +510,42 @@ export class DeleteArtifact extends UiRpc.CommandService<DeleteArtifact>()(
 export class SetArtifactTab extends UiRpc.CommandService<SetArtifactTab>()(
   "farstep/SetArtifactTab",
   { group: Api, client: ApiClient, tag: "SetArtifactTab", invalidates: () => [ProjectsTag] },
+) {}
+
+/** A document's comments: its saved data under the comment prefix (Document.ts). */
+export class ListDocumentComments extends UiRpc.QueryService<ListDocumentComments>()(
+  "farstep/ListDocumentComments",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ArtifactData",
+    tags: [CommentsTag],
+    staleTime: "10 seconds",
+    refetchInterval: "60 seconds",
+  },
+) {}
+
+/** Save or delete one of a document's comments. */
+export class SetDocumentComment extends UiRpc.CommandService<SetDocumentComment>()(
+  "farstep/SetDocumentComment",
+  { group: Api, client: ApiClient, tag: "ArtifactData", invalidates: () => [CommentsTag] },
+) {}
+
+export class SaveDocument extends UiRpc.CommandService<SaveDocument>()("farstep/SaveDocument", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveDocument",
+  invalidates: () => [ArtifactsTag],
+}) {}
+
+export class SendDocumentComments extends UiRpc.CommandService<SendDocumentComments>()(
+  "farstep/SendDocumentComments",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SendDocumentComments",
+    invalidates: () => [CommentsTag, ThreadsTag],
+  },
 ) {}
 
 /** A thread just saved a page: read the project's tabs and its pages again. */

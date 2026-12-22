@@ -20,7 +20,7 @@ describe("artifacts", () => {
     ].join("\n");
 
     expect(parseArtifactBlocks(text)).toEqual([
-      { id: "sales", title: "Sales by month", html: page, tools: [] },
+      { id: "sales", title: "Sales by month", html: page, format: "html", tools: [] },
     ]);
     expect(withoutArtifactBlocks(text)).toBe("Here is the chart.");
   });
@@ -79,11 +79,37 @@ describe("artifacts", () => {
   });
 
   it("refuses bad ids and empty pages", () => {
-    expect(refusal([], { id: "Bad Id", title: "x", html: "<p>x</p>", tools: [] })).toContain(
-      "not an artifact id",
+    const block = { id: "ok", title: "x", html: "<p>x</p>", format: "html" as const, tools: [] };
+
+    expect(refusal([], { ...block, id: "Bad Id" })).toContain("not an artifact id");
+    expect(refusal([], { ...block, html: " " })).toContain("no HTML");
+    expect(refusal([], { ...block, html: " ", format: "markdown" })).toContain("no text");
+    expect(refusal([], block)).toBeNull();
+  });
+
+  it("reads a document in four backticks, with its own code blocks", () => {
+    const body = ["# Plan", "", "```ts", "const a = 1;", "```", "", "Done."].join("\n");
+
+    const text = [
+      "Here is the plan.",
+      '````farstep-artifact id="plan" title="Plan" format="markdown" tools="a/b"',
+      body,
+      "````",
+    ].join("\n");
+
+    expect(parseArtifactBlocks(text)).toEqual([
+      { id: "plan", title: "Plan", html: body, format: "markdown", tools: [] },
+    ]);
+    expect(withoutArtifactBlocks(text)).toBe("Here is the plan.");
+  });
+
+  it("closes a three-backtick block only at three backticks", () => {
+    const [block] = parseArtifactBlocks(
+      '```farstep-artifact id="a" format="md"\n# A\n````\nstill in\n```\nafter',
     );
-    expect(refusal([], { id: "ok", title: "x", html: " ", tools: [] })).toContain("no HTML");
-    expect(refusal([], { id: "ok", title: "x", html: "<p>x</p>", tools: [] })).toBeNull();
+
+    expect(block?.html).toBe("# A\n````\nstill in");
+    expect(block?.format).toBe("markdown");
   });
 
   it("puts the content policy before the page", () => {
