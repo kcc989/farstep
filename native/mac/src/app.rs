@@ -397,6 +397,8 @@ pub struct State {
     pub memory: crate::memory::Browser,
     /// The Context tab of the project chat.
     pub context: crate::context::Panel,
+    /// The Issues tab of the project chat.
+    pub issues: crate::issues::Panel,
 }
 
 /// What a `farstep://connect?api=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -653,6 +655,7 @@ impl Default for State {
             integrations: crate::integrations::Forms::default(),
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
+            issues: crate::issues::Panel::default(),
             task_form: None,
             repo_picker: None,
             project_repos: Vec::new(),
@@ -717,6 +720,8 @@ pub enum Update {
     Small(String, u32, u32, Vec<u8>),
     /// What a job of this project's Context tab brought back.
     Context(String, crate::context::News),
+    /// What a job of this project's Issues tab brought back.
+    Issues(String, crate::issues::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
     /// A card's facts read again, for the block with this id: the tool output and its time.
@@ -871,6 +876,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.integrations = crate::integrations::Forms::default();
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
+        s.issues = crate::issues::Panel::default();
         s.task_form = None;
         s.renaming = None;
         s.tools_open = false;
@@ -1557,6 +1563,11 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::context::take(s, &id, news);
             continue;
         }
+        if let Update::Issues(id, news) = update {
+            changed = true;
+            crate::issues::take(s, &id, news);
+            continue;
+        }
         // A card can be in a chat that is not on show now.
         if let Update::Card(id, read) = update {
             s.cards_busy.remove(&id);
@@ -1658,7 +1669,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
-            Update::Thumb(..) | Update::Small(..) | Update::Favicon(..) | Update::Card(..) | Update::Context(..) => {}
+            Update::Thumb(..)
+            | Update::Small(..)
+            | Update::Favicon(..)
+            | Update::Card(..)
+            | Update::Context(..)
+            | Update::Issues(..) => {}
             Update::GitHubStarted(started) => {
                 s.integrations.github_busy = None;
                 match started {

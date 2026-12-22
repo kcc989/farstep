@@ -77,6 +77,7 @@ import {
   pendingThread,
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
+import { IssuesPanel } from "./Issues.ts";
 import { ReviewPanel } from "./Review.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
@@ -155,7 +156,12 @@ import {
   tokenCount,
 } from "../ui/View.ts";
 
-export const ThreadPageMessage = UiSchema.TaggedEnum({
+export /** The side panels of the project chat. */
+const RailTab = Schema.Literals(["threads", "issues", "context"]);
+
+type RailTab = typeof RailTab.Type;
+
+const ThreadPageMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   SubmittedDraft: {},
@@ -211,7 +217,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClosedReview: {},
   ToggledBrowser: {},
   ClosedBrowser: {},
-  PickedRailTab: { tab: Schema.Literals(["threads", "context"]) },
+  PickedRailTab: { tab: RailTab },
   ToggledMenu: { id: Schema.String },
   ClosedMenu: {},
   PickedReaction: { entryId: Schema.String, emoji: Schema.String },
@@ -2071,24 +2077,45 @@ const contextRail = (h: H, projectId: string, picked: boolean, now: number) =>
     .attr("aria-label", "Context")
     .children(ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now } }));
 
-/** Threads and Context: the project chat's side panels, as tabs at the top right. */
-const railTabs = (h: H, tab: "threads" | "context" | null, waiting: number) =>
+/** The project chat's Issues panel: open changes, then issues. */
+const issuesRail = (h: H, projectId: string, picked: boolean, now: number) =>
+  h.aside
+    .class("rail rail-context", picked && "rail-picked")
+    .attr("aria-label", "Issues")
+    .children(
+      IssuesPanel(h, {
+        key: `issues-${projectId}`,
+        props: { projectId, now },
+        onEmit: { Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }) },
+      }),
+    );
+
+const railTabName: Record<RailTab, string> = {
+  threads: "Threads",
+  issues: "Issues",
+  context: "Context",
+};
+
+const railTabIcon = { threads: "orchestrator", issues: "report", context: "book" } as const;
+
+/** Threads, Issues and Context: the project chat's side panels, as tabs at the top right. */
+const railTabs = (h: H, tab: RailTab | null, waiting: number) =>
   h.div
     .class("rail-tabs")
     .attr("role", "tablist")
     .attr("aria-label", "Side panel")
     .children(
-      (["threads", "context"] as const).map((item) =>
+      RailTab.literals.map((item) =>
         h.button
           .key(item)
           .class("rail-tab", tab === item && "rail-tab-on")
-          .attr("aria-label", item === "threads" ? "Threads" : "Context")
+          .attr("aria-label", railTabName[item])
           .attr("role", "tab")
           .attr("aria-selected", tab === item ? "true" : "false")
           .on("click", ThreadPageMessage.PickedRailTab({ tab: item }))
           .children(
-            icon(h, item === "threads" ? "orchestrator" : "book", 15),
-            h.span.class("rail-tab-name").children(item === "threads" ? "Threads" : "Context"),
+            icon(h, railTabIcon[item], 15),
+            h.span.class("rail-tab-name").children(railTabName[item]),
             item === "threads" && waiting > 0
               ? h.span
                   .class("rail-tab-count")
@@ -2927,7 +2954,7 @@ export const ThreadPageNoDeps = Html.component({
     /** The open sign-in sheet's attempt number, or null when closed. */
     signIn: Schema.NullOr(Schema.Number),
     /** The open side panel; null when the person closed it with its tab. */
-    railTab: Schema.NullOr(Schema.Literals(["threads", "context"])),
+    railTab: Schema.NullOr(RailTab),
     /** What is typed in the Threads panel's search box, and its filter. */
     threadQuery: Schema.String,
     threadFilter: ThreadFilter,
@@ -4037,17 +4064,19 @@ export const ThreadPageNoDeps = Html.component({
                             ? null
                             : model.railTab === "context"
                               ? contextRail(h, h.props.projectId, model.railPicked, now)
-                              : threadsPanel(
-                                  h,
-                                  threads,
-                                  {
-                                    query: model.threadQuery,
-                                    filter: model.threadFilter,
-                                    menuOpen: model.menu === FILTER_MENU,
-                                  },
-                                  model.railPicked,
-                                  now,
-                                )
+                              : model.railTab === "issues"
+                                ? issuesRail(h, h.props.projectId, model.railPicked, now)
+                                : threadsPanel(
+                                    h,
+                                    threads,
+                                    {
+                                      query: model.threadQuery,
+                                      filter: model.threadFilter,
+                                      menuOpen: model.menu === FILTER_MENU,
+                                    },
+                                    model.railPicked,
+                                    now,
+                                  )
                           : workerRail(
                               h,
                               summary,
