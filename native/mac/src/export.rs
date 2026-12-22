@@ -126,7 +126,14 @@ mod tests {
         assert_eq!(file_name("Fix Safari export button!", "md"), "fix-safari-export-button.md");
         assert_eq!(file_name("***", "json"), "thread.json");
         let entries = [
-            Entry::User { id: "1".into(), at: Num(0.0), text: "Hi".into(), attachments: None },
+            Entry::User {
+                id: "1".into(),
+                at: Num(0.0),
+                text: "Hi".into(),
+                attachments: None,
+                author: None,
+                unanswered: None,
+            },
             Entry::ToolCall {
                 id: "2".into(),
                 at: Num(0.0),
