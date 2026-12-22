@@ -1806,6 +1806,8 @@ pub struct ModelSettings {
     pub favorites: Option<Option<Vec<ModelEntry>>>,
     #[serde(rename = "claudeChats", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub claude_chats: Option<Option<ClaudeChats>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub defaults: Option<Option<Vec<ModelEntry>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

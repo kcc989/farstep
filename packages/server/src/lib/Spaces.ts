@@ -67,7 +67,7 @@ export const isGeneralScope = (id: string) =>
  * System One log and the old claim.
  */
 const INSTANCE_METHOD =
-  /^(cloudflare|saveCloudflare|forgetCloudflare|shareByToken|shareOf|saveShare|removeShare|providerModels|saveProviderModels|claim|claimed|verify|recordShadow|shadowRecords|labelShadow)$|^(github|saveGithub|moveGithub|forgetGithub|noteGithub|startGithub|takeGithub|linear|saveLinear|moveLinear|signOutLinear|forgetLinear|setLinear|noteLinear|startLinear|takeLinear|linkLinear)/;
+  /^(cloudflare|saveCloudflare|forgetCloudflare|shareByToken|shareOf|saveShare|removeShare|providerModels|saveProviderModels|defaultLists|takeDueLists|saveDefaultList|claim|claimed|verify|recordShadow|shadowRecords|labelShadow)$|^(github|saveGithub|moveGithub|forgetGithub|noteGithub|startGithub|takeGithub|linear|saveLinear|moveLinear|signOutLinear|forgetLinear|setLinear|noteLinear|startLinear|takeLinear|linkLinear)/;
 
 export const isInstanceMethod = (name: string) => INSTANCE_METHOD.test(name);
 

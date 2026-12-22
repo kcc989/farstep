@@ -18756,6 +18756,39 @@
                   "type": "null"
                 }
               ]
+            },
+            "defaults": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "enum": [
+                          "claude-subscription",
+                          "antigravity-subscription",
+                          "codex-subscription",
+                          "openrouter-key",
+                          "anthropic-key"
+                        ]
+                      },
+                      "model": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "provider",
+                      "model"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -18878,6 +18911,39 @@
                     "type": "null"
                   }
                 ]
+              },
+              "defaults": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string",
+                          "enum": [
+                            "claude-subscription",
+                            "antigravity-subscription",
+                            "codex-subscription",
+                            "openrouter-key",
+                            "anthropic-key"
+                          ]
+                        },
+                        "model": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "model"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -18994,6 +19060,39 @@
                       "key",
                       "subscription"
                     ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "defaults": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string",
+                          "enum": [
+                            "claude-subscription",
+                            "antigravity-subscription",
+                            "codex-subscription",
+                            "openrouter-key",
+                            "anthropic-key"
+                          ]
+                        },
+                        "model": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "model"
+                      ],
+                      "additionalProperties": false
+                    }
                   },
                   {
                     "type": "null"

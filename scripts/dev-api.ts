@@ -35,6 +35,7 @@ import {
   type CloudflareStatus,
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
+import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
@@ -2671,7 +2672,8 @@ const handlers = Api.toLayer({
     Effect.gen(function* () {
       const project = yield* projectOf(key);
       const by = callerId(headers);
-      const model = teamModel(project.model, teamCredentials);
+      const settings = { ...modelSettings, defaults: defaultsOf([]) };
+      const model = teamModel(project.model, teamCredentials, settings);
 
       if (model === null)
         return yield* new Invalid({
@@ -2681,7 +2683,7 @@ const handlers = Api.toLayer({
 
       return yield* patchProject(key, {
         model,
-        orchestratorModel: teamModel(modelOf(project, "orchestrator"), teamCredentials),
+        orchestratorModel: teamModel(modelOf(project, "orchestrator"), teamCredentials, settings),
         gateway: {
           servers: keepConnections
             ? project.mcp.map((item) => ({ connectionId: item.id, tools: null, userId: by }))
@@ -3353,11 +3355,11 @@ const handlers = Api.toLayer({
       ];
     }),
 
-  GetModelSettings: () => Effect.sync(() => modelSettings),
+  GetModelSettings: () => Effect.sync(() => ({ ...modelSettings, defaults: defaultsOf([]) })),
   ListModelEfforts: () =>
     Effect.sync(() =>
       Provider.literals.flatMap((provider) =>
-        knownModels(modelSettings, provider).map((model) => ({
+        knownModels({ ...modelSettings, defaults: defaultsOf([]) }, provider).map((model) => ({
           provider,
           model,
           efforts: effortsOf(provider, model),
@@ -3374,7 +3376,7 @@ const handlers = Api.toLayer({
     Effect.sync(() =>
       provider === "antigravity-subscription"
         ? {
-            models: [{ id: "gemini-3-pro", name: null }],
+            models: catalog(provider),
             source: "catalog" as const,
             note: "this provider has no model list",
             checkedAt: Date.now() - 3_600_000,

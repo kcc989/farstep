@@ -20,12 +20,7 @@
  * before any sign-in.
  */
 import { Api } from "@farstep/contract/Api";
-import {
-  AuthStep,
-  DEFAULT_MODELS,
-  pickerModels,
-  type Credential,
-} from "@farstep/contract/Credential";
+import { AuthStep, pickerModels, type Credential } from "@farstep/contract/Credential";
 import {
   CredentialId,
   type AuthSessionId,
@@ -597,7 +592,10 @@ const program = Effect.gen(function* () {
             if (credential !== null) {
               // The last default model is the provider's small one; the owner may have turned it off.
               const offered = pickerModels(settings, credential.provider);
-              const small = DEFAULT_MODELS[credential.provider].at(-1);
+
+              const small = settings.defaults?.findLast(
+                (entry) => entry.provider === credential.provider,
+              )?.model;
 
               const model =
                 process.env[
