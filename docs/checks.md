@@ -98,6 +98,25 @@ A newer push to a branch cancels the older pipelines of that branch. On the
 default branch, pipelines take turns, so an older deploy never ends after a
 newer one. A queued merge or an action started by hand is not cancelled by a plain push.
 
+## What agents hear
+
+When a pipeline ends, the `Pipeline` object tells its project (`pipelineEnded`), by alarm and
+again until the project took it. `lib/Lifecycle.ts` decides what happens then:
+
+| What ended                                          | Who hears it                                                                                                                                       |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Failed checks on the newest commit of a change      | The change's thread gets a turn with the failed step and the end of its output. After three fixes in a row that fail, it stops and asks the owner. |
+| Failed actions after a merge                        | The project chat's agent gets a turn: it tells the owner, and starts a thread when the fix is clear.                                               |
+| A deploy that worked                                | The project chat shows a line with the live address. No turn runs.                                                                                 |
+| Cancelled, or started by hand on the default branch | Nobody, except the line for a deploy.                                                                                                              |
+
+**Auto-fix** on the thread's change card turns the first one off. It is on for changes stored
+in Farstep. For a pull request on GitHub it stays off until somebody turns it on, and there the
+thread reads GitHub's own checks and comments every two minutes.
+
+Agents learn how to write `.farstep/ci.ts` from the `Actions` part of their prompt, in projects
+with a stored repository or with deploys on.
+
 ## Deploy to Cloudflare
 
 The account is a setting of the deployment, not of a project. An admin connects
@@ -168,7 +187,7 @@ give the pipelines and logs. The web component `checksBlock` draws a summary.
 - The log of a step appears when the step ends, not while it runs.
 - `.git` is not in the workspace, so a step cannot run git commands on the history.
 - No pipeline for a push that does not go through Farstep (see above).
-- A failed check does not block Merge and does not start a fix by the thread.
+- A failed check does not block Merge.
 - The Mac app has no Checks or Deploys page.
 
 ## Change the SDK's version

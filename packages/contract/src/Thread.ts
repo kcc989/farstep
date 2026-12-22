@@ -169,7 +169,10 @@ export const ThreadSummary = Schema.Struct({
   /** Tokens, cost and runs since the thread started; missing before the first usage report. */
   spend: Schema.optionalKey(ThreadSpend),
   updatedAt: Schema.Number,
-  /** Auto-fix: the thread fixes failing CI and answers review comments on its pull request. */
+  /**
+   * Auto-fix: the thread fixes failing CI and answers review comments on its pull request.
+   * Missing: see `autoFixes`.
+   */
   autoFix: Schema.optionalKey(Schema.Boolean),
   /** Starred threads sort first in lists. */
   starred: Schema.optionalKey(Schema.Boolean),
@@ -181,6 +184,13 @@ export const ThreadSummary = Schema.Struct({
 export const THREAD_TITLE_LIMIT = 200;
 
 export type ThreadSummary = typeof ThreadSummary.Type;
+
+/**
+ * Whether auto-fix is on. A change stored in Farstep has it on until the owner turns it off;
+ * a pull request on GitHub has it off until they turn it on.
+ */
+export const autoFixes = (summary: Pick<ThreadSummary, "autoFix" | "change" | "prUrl">) =>
+  summary.autoFix ?? (summary.prUrl === null && summary.change !== undefined);
 
 /** The Notice a turn shows when it picks up again after its container stopped. */
 export const RESUMED_NOTICE = "Resumed after the container stopped.";

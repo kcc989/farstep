@@ -72,6 +72,7 @@ import * as Artifacts from "./lib/Artifacts.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Crypto from "./lib/Crypto.ts";
+import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Linear from "./lib/Linear.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
@@ -717,6 +718,10 @@ This project is shared, so it has no general memory: use only the project scope,
             )
             .join("\n");
 
+          const runsActions =
+            project.deploys === true ||
+            project.repositories.some((repo) => repositoryHost(repo) === "farstep");
+
           // Paused and unsigned connections are left out: threads work on without them.
           // Linear's own MCP server comes with the Linear integration, for every project.
           const linear = linearToken === null ? [] : [LINEAR_SERVER];
@@ -810,7 +815,7 @@ This project is shared, so it has no general memory: use only the project scope,
               text:
                 repos === ""
                   ? ""
-                  : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}`,
+                  : `# Repositories\nThe threads of this project have these checked out under /workspace:\n${repos}${runsActions ? `\n\n${Lifecycle.ACTIONS_GUIDE}` : ""}`,
             },
             ...art.guide,
             ...mem,
@@ -1564,6 +1569,39 @@ This project is shared, so it has no general memory: use only the project scope,
 
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
+
+        /** A pipeline of one of the repositories ended: tell the agent it is about. */
+        pipelineEnded: (ended: Lifecycle.Ended) =>
+          Effect.gen(function* () {
+            const { pipeline, fork, defaultBranch } = ended;
+            const project = yield* info;
+            const requestId = Lifecycle.requestIdOf(ended);
+
+            if (fork !== null || pipeline.branch !== defaultBranch) {
+              const owns = (yield* summaries).find(
+                (item) =>
+                  item.change?.repository === pipeline.repository &&
+                  item.change.branch === pipeline.branch &&
+                  (fork === null || item.id === fork),
+              );
+
+              if (owns !== undefined) yield* threads.getByName(owns.id).checksEnded(ended);
+
+              return;
+            }
+
+            const chat = threads.getByName(project.orchestratorId);
+
+            yield* Lifecycle.ProjectStep.match(Lifecycle.forProject(ended), {
+              Wait: () => Effect.void,
+              Note: ({ notice }) =>
+                chat.note(Entry.cases.Notice.make({ id: "", at: 0, text: notice }), requestId),
+              Wake: ({ text, notice }) =>
+                contextFor("orchestrator").pipe(
+                  Effect.flatMap((context) => chat.wake(requestId, text, notice, context)),
+                ),
+            });
+          }),
 
         /** Drop a deleted thread from the list. */
         forgetThread: (threadId: ThreadId) => kv.remove(`thread:${threadId}`),
