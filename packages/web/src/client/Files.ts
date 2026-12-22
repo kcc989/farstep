@@ -1,4 +1,5 @@
 import { ProjectId } from "@farstep/contract/Ids";
+import { MAX_FILE_BYTES } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
@@ -19,6 +20,9 @@ const authorization = () => Session.apiHeaders();
 /** Store one file at a path of project storage; fails with a message for the owner. */
 export const putFile = (projectId: string, path: string, file: File) =>
   Effect.gen(function* () {
+    if (file.size > MAX_FILE_BYTES)
+      return yield* Effect.fail(`${file.name} is over ${MAX_FILE_BYTES / 1_000_000} MB.`);
+
     const response = yield* Effect.tryPromise(() =>
       fetch(fileUrl(projectId, path), {
         method: "PUT",
@@ -38,6 +42,29 @@ export const putFile = (projectId: string, path: string, file: File) =>
       return yield* Effect.fail(text.trim() || `Upload failed (${response.status}).`);
     }
   });
+
+/** The bytes of a stored file. */
+export const readFile = (projectId: string, path: string) =>
+  Effect.gen(function* () {
+    const response = yield* Effect.tryPromise(() =>
+      fetch(fileUrl(projectId, path), { headers: authorization() }),
+    );
+
+    if (!response.ok) return yield* Effect.fail(`Not loaded (${response.status}).`);
+
+    return yield* Effect.tryPromise(() => response.blob());
+  });
+
+/** Where a file goes in a folder: a file of an uploaded folder keeps its place in it. */
+const placeOf = (folder: string, file: File) => {
+  const own = file.webkitRelativePath === "" ? file.name : file.webkitRelativePath;
+
+  return folder === "" ? own : `${folder}/${own}`;
+};
+
+/** Files a folder holds that nobody means to share: Finder's notes and git's own data. */
+const isClutter = (file: File) =>
+  file.name === ".DS_Store" || `/${file.webkitRelativePath}`.includes("/.git/");
 
 export const UploadResult = Schema.Struct({
   ok: Schema.Boolean,
@@ -61,10 +88,10 @@ export class UploadFiles extends Command.Service<UploadFiles>()("farstep/UploadF
 
       return ({ projectId, folder, files, pin }) =>
         Effect.forEach(
-          files,
+          files.filter((file) => !isClutter(file)),
           (file) =>
             Effect.gen(function* () {
-              const path = folder === "" ? file.name : `${folder}/${file.name}`;
+              const path = placeOf(folder, file);
 
               yield* putFile(projectId, path, file);
 
@@ -90,13 +117,7 @@ export const DownloadFile = Command.make(
   { args: { projectId: Schema.String, path: Schema.String } },
   ({ projectId, path }) =>
     Effect.gen(function* () {
-      const response = yield* Effect.tryPromise(() =>
-        fetch(fileUrl(projectId, path), { headers: authorization() }),
-      );
-
-      if (!response.ok) return;
-
-      const blob = yield* Effect.tryPromise(() => response.blob());
+      const blob = yield* readFile(projectId, path);
       const name = path.split("/").at(-1) ?? "file";
 
       yield* HtmlFiles.download(new File([blob], name, { type: blob.type }));

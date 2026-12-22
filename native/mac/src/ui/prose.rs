@@ -173,6 +173,12 @@ pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
     view(markdown, Look { p, size, live: false, copied: None })
 }
 
+/// A whole file of code, colored by the language its name says.
+pub fn code(source: &str, name: &str, p: &Palette) -> El {
+    let language = name.rsplit_once('.').map_or(name, |(_, extension)| extension).to_lowercase();
+    code_block(source, &language, Look { p, size: SIZE, live: false, copied: None })
+}
+
 fn view(markdown: &str, look: Look<'_>) -> El {
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     let (blocks, ends_with_list) = blocks_of(&mut Parser::new_ext(markdown, options), look);

@@ -72,6 +72,7 @@ export const iconPaths = {
   pin: ["M9 4h6l-1 6 3 3v1H7v-1l3-3z", "M12 14v6"],
   download: ["M12 4v11M7 10l5 5 5-5", "M5 20h14"],
   trash: ["M4 7h16M9 7V4h6v3", "M6 7l1 13h10l1-13"],
+  sort: ["M4 7h16M7 12h10M10 17h4"],
   book: ["M5 4h11a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2z", "M5 18a2 2 0 0 1 2-2h11"],
   lock: [
     "M7 11h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z",

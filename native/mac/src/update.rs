@@ -3,11 +3,12 @@
 //! newer build, it downloads the zip, checks its SHA-256, unpacks it beside the running app, and
 //! checks that the same Apple team signed it. The build then goes in by itself: when the app
 //! quits, or when nobody has used the Mac for a while (the app opens again behind the other
-//! windows, on the same chat). Restart in the sidebar does it at once.
+//! windows, on the same chat). Update in the sidebar does it at once.
 //! The app downloads the zip itself, so macOS adds no quarantine flag and shows no prompt.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,6 +30,9 @@ const MAX_ZIP_BYTES: u64 = 200 * 1024 * 1024;
 
 /// How often an open app looks for a newer build.
 const CHECK_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// How long it waits after a build that it downloaded but could not install.
+const FAILED_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 
 /// How often it looks whether the Mac is idle, once a build is ready.
 const IDLE_EVERY: Duration = Duration::from_secs(60);
@@ -56,11 +60,26 @@ pub struct Ready {
     pub build: u64,
 }
 
+/// Where the check is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Step {
+    #[default]
+    Checking,
+    /// The build it downloads.
+    Downloading(u64),
+    /// No newer build is out.
+    Newest,
+    /// Why there is no update, for the person.
+    Failed(String),
+}
+
 #[derive(Default)]
 pub struct Updates {
     pub ready: Option<Ready>,
-    /// A newer build is out, but this app cannot be replaced where it is.
-    pub stuck: bool,
+    /// What the last look came to, or how far this one is.
+    pub step: Step,
+    /// Asks the check's thread to look now.
+    ask: Option<Sender<()>>,
     /// When the Mac was last seen idle, with a build ready.
     idle: Option<Instant>,
 }
@@ -82,7 +101,8 @@ enum Source {
     Public,
 }
 
-fn get(source: Source, path: &str) -> Option<ureq::http::Response<ureq::Body>> {
+/// Reads a file of the feed. The error says why not, in a few words.
+fn get(source: Source, path: &str) -> Result<ureq::http::Response<ureq::Body>, String> {
     // Without a limit, one dead connection would end the checks until the next launch.
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -97,19 +117,22 @@ fn get(source: Source, path: &str) -> Option<ureq::http::Response<ureq::Body>> {
                 request = request.header(name, value);
             }
             let token = config::token().unwrap_or_default();
-            request.header("authorization", format!("Bearer {token}")).call().ok()?
+            request.header("authorization", format!("Bearer {token}")).call()
         }
-        Source::Public => agent.get(format!("{PUBLIC_FEED}/{path}")).call().ok()?,
-    };
-    response.status().is_success().then_some(response)
+        Source::Public => agent.get(format!("{PUBLIC_FEED}/{path}")).call(),
+    }
+    .map_err(|error| error.to_string())?;
+    if response.status().is_success() { Ok(response) } else { Err(format!("status {}", response.status().as_u16())) }
 }
 
-/// The newest release the server lists, else the public feed's.
-fn latest() -> Option<(Source, Latest)> {
-    [Source::Server, Source::Public].into_iter().find_map(|source| {
-        let text = get(source, "latest.json")?.body_mut().read_to_string().ok()?;
-        serde_json::from_str(&text).ok().map(|latest| (source, latest))
-    })
+/// The newest release the server lists, else the public feed's. The error is the public feed's:
+/// a self-hosted server has no releases, which is no fault.
+fn latest() -> Result<(Source, Latest), String> {
+    let read = |source| {
+        let text = get(source, "latest.json")?.body_mut().read_to_string().map_err(|error| error.to_string())?;
+        serde_json::from_str(&text).map(|latest| (source, latest)).map_err(|_| "an answer it can't read".to_owned())
+    };
+    read(Source::Server).or_else(|_| read(Source::Public))
 }
 
 /// Runs a command; true when it exits with success.
@@ -175,48 +198,45 @@ fn genuine(bundle: &Path, app: &Path, build: u64) -> Option<bool> {
     Some(signed && number.trim().parse() == Ok(build))
 }
 
-/// What came of a look for a newer build.
-enum Found {
-    Nothing,
-    Ready(Ready),
-    /// The build is not one to install: do not download it again.
-    Bad(u64),
-    /// The app's folder cannot be written (the disk image, or another person's Applications).
-    Stuck,
-}
-
-/// Downloads and unpacks a build above `newest`.
-fn fetch(newest: u64, bundle: &Path) -> Found {
-    let Some((source, latest)) = latest() else { return Found::Nothing };
+/// Downloads and unpacks a build above `newest`; `Ok(None)` when none is out. `on_download` hears
+/// the build's number before the download starts.
+fn fetch(newest: u64, bundle: &Path, on_download: impl FnOnce(u64)) -> Result<Option<Ready>, String> {
+    let (source, latest) = latest().map_err(|why| format!("Could not reach the update server ({why})."))?;
+    let build = latest.build;
     let named = latest.file.contains("-mac-") && latest.file.ends_with(".zip") && !latest.file.contains('/');
-    if latest.build <= newest || !named {
-        return Found::Nothing;
+    if build <= newest || !named {
+        return Ok(None);
     }
-    let Some(dir) = beside(bundle, &format!("update-{}", latest.build)) else { return Found::Nothing };
+    let dir = beside(bundle, &format!("update-{build}")).ok_or("The app has no name to update under.")?;
     let _ = std::fs::remove_dir_all(&dir);
-    if std::fs::create_dir_all(&dir).is_err() {
-        return Found::Stuck;
-    }
-    let zip = dir.join(&latest.file);
-    let saved = get(source, &latest.file)
-        .and_then(|mut response| response.body_mut().with_config().limit(MAX_ZIP_BYTES).read_to_vec().ok())
-        .is_some_and(|bytes| std::fs::write(&zip, bytes).is_ok());
-    let found = if !saved {
-        Found::Nothing
-    } else if sha256(&zip).is_none_or(|sum| sum != latest.sha256) {
-        // The feed may have moved on between its two files: the next look reads both again.
-        Found::Nothing
-    } else {
-        match unpack(&zip, &dir) {
-            Some(app) if genuine(bundle, &app, latest.build) == Some(true) => {
-                let _ = std::fs::remove_file(&zip);
-                return Found::Ready(Ready { app, build: latest.build });
-            }
-            _ => Found::Bad(latest.build),
+    std::fs::create_dir_all(&dir).map_err(|error| {
+        let place = bundle.parent().unwrap_or(bundle).display();
+        format!("Build {build} is out, but Farstep can't write to {place} ({error}). Move Farstep to Applications.")
+    })?;
+    on_download(build);
+    let unpacked = || {
+        let zip = dir.join(&latest.file);
+        let bytes = get(source, &latest.file)
+            .and_then(|mut response| {
+                let body = response.body_mut().with_config().limit(MAX_ZIP_BYTES).read_to_vec();
+                body.map_err(|error| error.to_string())
+            })
+            .map_err(|why| format!("Could not download build {build} ({why})."))?;
+        std::fs::write(&zip, bytes).map_err(|error| format!("Could not save build {build} ({error})."))?;
+        if sha256(&zip).is_none_or(|sum| sum != latest.sha256) {
+            return Err(format!("The download of build {build} is damaged."));
+        }
+        let app = unpack(&zip, &dir).ok_or_else(|| format!("Could not unpack build {build}."))?;
+        let _ = std::fs::remove_file(&zip);
+        match genuine(bundle, &app, build) {
+            Some(true) => Ok(Some(Ready { app, build })),
+            Some(false) => Err(format!("Build {build} is not signed by the maker of this app.")),
+            None => Err(format!("Could not check the signature of build {build}.")),
         }
     };
-    let _ = std::fs::remove_dir_all(&dir);
-    found
+    unpacked().inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&dir);
+    })
 }
 
 /// How long nobody has touched the keyboard or the pointer.
@@ -230,47 +250,89 @@ fn idle_in(text: &str) -> Option<Duration> {
     value.trim().parse().ok().map(Duration::from_nanos)
 }
 
-/// Looks for newer builds in the background for as long as the app is open; wakes the UI when
-/// one is ready, and again when it is and the Mac is idle.
+/// Looks for newer builds in the background for as long as the app is open; wakes the UI at each
+/// step, and again when a build is ready and the Mac is idle.
 pub fn watch(slot: Slot, waker: Waker) {
     let (Some(current), Some(bundle)) = (BUILD.and_then(|build| build.parse::<u64>().ok()), running_bundle()) else {
+        if let Ok(mut updates) = slot.lock() {
+            updates.step = Step::Failed("It does not run from an app, so it can't update.".into());
+        }
         return;
     };
+    let (ask, asked) = channel();
+    if let Ok(mut updates) = slot.lock() {
+        updates.ask = Some(ask);
+    }
     std::thread::spawn(move || {
         sweep(&bundle);
-        let mut newest = current;
-        loop {
-            let found = fetch(newest, &bundle);
+        let step = |step| {
             if let Ok(mut updates) = slot.lock() {
-                updates.stuck = matches!(found, Found::Stuck);
-                match found {
-                    Found::Ready(ready) => {
-                        newest = ready.build;
-                        // An older one that still waits is of no more use.
-                        if let Some(dir) = updates.ready.replace(ready).as_ref().and_then(|old| old.app.parent()) {
-                            let _ = std::fs::remove_dir_all(dir);
-                        }
-                    }
-                    Found::Bad(build) => newest = build,
-                    Found::Nothing | Found::Stuck => {}
-                }
+                updates.step = step;
             }
             waker();
-            let next = Instant::now() + CHECK_EVERY;
-            while Instant::now() < next {
-                std::thread::sleep(IDLE_EVERY);
-                let waits = slot.lock().is_ok_and(|updates| updates.ready.is_some());
-                if waits
-                    && idle_for().is_some_and(|idle| idle >= IDLE_AFTER)
-                    && let Ok(mut updates) = slot.lock()
-                {
-                    updates.idle = Some(Instant::now());
-                    drop(updates);
-                    waker();
+        };
+        let mut newest = current;
+        loop {
+            let mut tried = false;
+            step(Step::Checking);
+            let found = fetch(newest, &bundle, |build| {
+                tried = true;
+                step(Step::Downloading(build));
+            });
+            let mut wait = CHECK_EVERY;
+            match found {
+                Ok(Some(ready)) => {
+                    newest = ready.build;
+                    if let Ok(mut updates) = slot.lock()
+                        // An older one that still waits is of no more use.
+                        && let Some(dir) = updates.ready.replace(ready).as_ref().and_then(|old| old.app.parent())
+                    {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
+                    step(Step::Newest);
+                }
+                Ok(None) => step(Step::Newest),
+                Err(why) => {
+                    if tried {
+                        wait = FAILED_EVERY;
+                    }
+                    step(Step::Failed(why));
                 }
             }
+            rest(&slot, &waker, &asked, wait);
         }
     });
+}
+
+/// Waits for the next look: `wait`, or until the person asks. Meanwhile it says when the Mac is
+/// idle, if a build is ready.
+fn rest(slot: &Slot, waker: &Waker, asked: &Receiver<()>, wait: Duration) {
+    let next = Instant::now() + wait;
+    while Instant::now() < next {
+        match asked.recv_timeout(IDLE_EVERY) {
+            Err(RecvTimeoutError::Timeout) => {}
+            _ => return,
+        }
+        let waits = slot.lock().is_ok_and(|updates| updates.ready.is_some());
+        if waits
+            && idle_for().is_some_and(|idle| idle >= IDLE_AFTER)
+            && let Ok(mut updates) = slot.lock()
+        {
+            updates.idle = Some(Instant::now());
+            drop(updates);
+            waker();
+        }
+    }
+}
+
+/// Check for updates: looks now. This device says what comes of it.
+pub fn check_now(s: &mut State) {
+    if let Ok(mut updates) = s.update.lock()
+        && !matches!(updates.step, Step::Checking | Step::Downloading(_))
+        && updates.ask.as_ref().is_some_and(|ask| ask.send(()).is_ok())
+    {
+        updates.step = Step::Checking;
+    }
 }
 
 /// Puts `app` where `bundle` is. On any failure `bundle` stays as it was.
@@ -295,7 +357,9 @@ pub fn install(s: &State) -> bool {
     let (Some(bundle), Ok(mut updates)) = (running_bundle(), s.update.lock()) else { return false };
     let Some(ready) = updates.ready.take() else { return false };
     let done = swap(&bundle, &ready.app);
-    updates.stuck = !done;
+    if !done {
+        updates.step = Step::Failed(format!("Could not put build {} in place of this one.", ready.build));
+    }
     done
 }
 
@@ -428,7 +492,19 @@ fn restart(s: &mut State, tx: &mut Tx, behind: bool) {
     }
 }
 
-/// Restart in the sidebar.
+/// The build that is ready to install.
+pub fn ready(s: &State) -> Option<u64> {
+    s.update.lock().ok()?.ready.as_ref().map(|ready| ready.build)
+}
+
+/// A build that is ready, for the headless scene.
+pub fn pretend(s: &mut State) {
+    if let Ok(mut updates) = s.update.lock() {
+        updates.ready = Some(Ready { app: PathBuf::new(), build: 202612220150 });
+    }
+}
+
+/// Update in the sidebar, and Restart to update on This device.
 pub fn restart_now(s: &mut State, tx: &mut Tx) {
     restart(s, tx, false);
 }
@@ -459,21 +535,29 @@ pub fn when_idle(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// What This device says about updates.
-pub fn status(s: &State) -> String {
-    let Some(build) = BUILD else { return "This is a local build. It does not update by itself.".into() };
-    let updates = s.update.lock().ok();
-    match updates.as_deref() {
-        Some(Updates { ready: Some(ready), .. }) => {
-            format!("Build {build}. Build {} is ready: it installs when you quit or leave the Mac.", ready.build)
-        }
-        Some(Updates { stuck: true, .. }) => {
-            format!(
-                "Build {build}. A newer build is out, but Farstep can't replace itself here. Move it to Applications."
-            )
-        }
-        _ => format!("Build {build}. New builds install by themselves when you quit or leave the Mac."),
+/// What This device says about updates, and the button beside it.
+pub fn status(s: &State) -> (String, Option<Offer>) {
+    let Some(build) = BUILD else { return ("This is a local build. It does not update by itself.".into(), None) };
+    let Ok(updates) = s.update.lock() else { return (format!("Build {build}."), None) };
+    if let Some(ready) = &updates.ready {
+        let text = format!(
+            "Build {build}. Build {} is ready: it installs when you quit or leave the Mac, or now.",
+            ready.build
+        );
+        return (text, Some(Offer::Restart));
     }
+    match &updates.step {
+        Step::Checking => (format!("Build {build}. Looking for a newer build…"), None),
+        Step::Downloading(new) => (format!("Build {build}. Downloading build {new}…"), None),
+        Step::Newest => (format!("Build {build} is the newest. New builds install by themselves."), Some(Offer::Check)),
+        Step::Failed(why) => (format!("Build {build}. {why}"), Some(Offer::Check)),
+    }
+}
+
+/// The button beside the update status.
+pub enum Offer {
+    Check,
+    Restart,
 }
 
 #[cfg(test)]

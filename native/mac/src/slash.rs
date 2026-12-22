@@ -7,7 +7,7 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use crate::app::{Route, State, Update, conversation_on_show, report, resolve_thread, stop_thread};
 use crate::app::{run_job, thread_on_show};
-use crate::beside::go;
+use crate::beside::{go, on_side};
 use crate::generated::contract::{
     CompleteMcpArgument, CompleteMcpArgumentPayload, Customization, CustomizationKind, GetMcpPrompt,
     GetMcpPromptPayload, GetProjectPayload, LandThread, ListFiles, ListMcpCatalog, ListRepoFiles, McpCatalog,
@@ -298,7 +298,8 @@ pub fn pick(s: &mut State, tx: &mut Tx, pick: Pick) {
         }
         Pick::Context => {
             if let Some(id) = s.route.project_id().map(str::to_owned) {
-                go(s, Route::Context(id));
+                go(s, Route::Project(id));
+                on_side(s, false, crate::context::show);
             }
         }
         Pick::Prompt(server, prompt) => {

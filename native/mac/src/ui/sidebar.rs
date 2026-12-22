@@ -36,8 +36,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
                 .scroll(ScrollSpec { stick_bottom: false })
                 .children(scroll),
         )
-        .children(update_row(app, p))
-        .child(account(s, p))
+        .child(account(app, s, p))
 }
 
 /// `.side-brand`: the mark, which goes Home, and the collapse button.
@@ -236,39 +235,9 @@ fn settings(s: &State, p: &Palette) -> (Vec<El>, Vec<El>) {
     (nav, scroll)
 }
 
-/// A newer build is unpacked: say so, with Restart (Mac only, builds from CI).
-fn update_row(s: &State, p: &Palette) -> Option<El> {
-    let ready = s.update.lock().ok()?.ready.clone()?;
-    Some(
-        row()
-            .key("update-ready")
-            .mx(12.0)
-            .mt(8.0)
-            .py(8.0)
-            .pl(10.0)
-            .pr(8.0)
-            .gap(8.0)
-            .items_center()
-            .radius(tokens::RADIUS_CONTROL)
-            .fill(p.raised.c())
-            .border(1.0, p.line.c())
-            .child(label(format!("Build {} is ready", ready.build), sans(13.0, 19.5, 500.0), p.ink.c()).grow(1.0))
-            .child(
-                row()
-                    .h(28.0)
-                    .px(10.0)
-                    .center()
-                    .radius(tokens::RADIUS_CONTROL)
-                    .fill(p.ink.c())
-                    .child(label("Restart", sans(12.5, 16.0, 500.0), p.on_ink.c()))
-                    .key("update-restart")
-                    .on_press(crate::update::restart_now),
-            ),
-    )
-}
-
 /// `.side-account`: avatar and name, which open the menu of the person who uses the app.
-fn account(s: &State, p: &Palette) -> El {
+/// While a newer build is ready, Update stands beside them (Mac only, builds from CI).
+fn account(app: &State, s: &State, p: &Palette) -> El {
     let avatar = el().size(28.0, 28.0).radius(999.0).fill(p.avatar.c()).center().child(label(
         "O",
         sans(12.5, 18.75, 600.0),
@@ -279,6 +248,18 @@ fn account(s: &State, p: &Palette) -> El {
     } else {
         icon(&icons::UPDOWN, 14.0, p.side_ink3.c())
     };
+    let update = crate::update::ready(app).map(|build| {
+        row()
+            .h(28.0)
+            .px(12.0)
+            .center()
+            .radius(999.0)
+            .fill(p.ink.c())
+            .child(label("Update", sans(12.5, 16.0, 500.0), p.on_ink.c()))
+            .help(format!("Restart to update to build {build}"))
+            .key("update")
+            .on_press(crate::update::restart_now)
+    });
     let menu = row()
         .key("user-menu")
         .grow(1.0)
@@ -291,8 +272,8 @@ fn account(s: &State, p: &Palette) -> El {
         .hover_fill(p.side_hover.c())
         .child(avatar)
         .child(label("Owner", sans(14.0, 21.0, 500.0), p.ink.c()).grow(1.0))
-        .child(label("Personal", sans(13.0, 19.5, 400.0), p.side_ink3.c()))
+        .children(update.is_none().then(|| label("Personal", sans(13.0, 19.5, 400.0), p.side_ink3.c())))
         .child(mark)
         .on_press(|_: &mut State, tx: &mut Tx| user_menu(tx, "user-menu"));
-    row().pt(8.0).px(12.0).pb(12.0).items_center().child(menu)
+    row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu).children(update)
 }

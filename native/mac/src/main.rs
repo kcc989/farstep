@@ -11,6 +11,7 @@ mod browser;
 mod code;
 mod config;
 mod connect;
+mod context;
 mod cron;
 mod customize;
 mod drafts;
@@ -35,7 +36,7 @@ mod window;
 
 use app::{Route, State};
 use generated::tokens;
-use rune::AppSpec;
+use rune::{AppSpec, MenuItem};
 
 /// Geist and Geist Mono, as the web app loads them (sans serif only).
 const FONTS: &[&[u8]] = &[
@@ -87,7 +88,15 @@ const SCENES: &[Scene] = &[
     ("integrations", |s| open(s, Route::Integrations)),
     ("controls", |s| open_window(s, Route::ProjectControls("proj_farstep".into()))),
     ("general-controls", |s| open(s, Route::Controls)),
-    ("context", |s| open(s, Route::Context("proj_farstep".into()))),
+    // The project chat with its Context tab, and with a file open in it.
+    ("context", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        context::show_now(s, &app::client(), None);
+    }),
+    ("context-file", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
+    }),
     ("settings", |s| open(s, Route::Settings)),
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A standalone chat that searched the web, closed and with its steps open.
@@ -102,6 +111,11 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         let levels = (0..60).map(|bar| 0.12 + 0.5 * ((bar as f32 * 0.7).sin().abs() * (bar as f32 * 0.13).cos().abs()));
         s.voice = app::Voice::Recording(audio::Recording::silent(), levels.collect(), f64::MAX);
+    }),
+    // The sidebar while a new build is ready.
+    ("update", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        update::pretend(s);
     }),
     ("conversation-steps", |s| {
         open(s, Route::Project("chat_safari".into()));
@@ -161,6 +175,10 @@ fn main() -> std::process::ExitCode {
     .on_key_capture(keys::first)
     .on_open_url(app::open_url)
     .on_placement(update::moved)
+    .menu_item(MenuItem::new("Check for Updates…", |s: &mut State, _| {
+        beside::go(s, Route::Device);
+        update::check_now(s);
+    }))
     .on_quit(|s: &mut State, _| {
         drafts::save(s);
         update::install(s);
