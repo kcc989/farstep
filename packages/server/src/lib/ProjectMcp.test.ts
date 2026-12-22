@@ -5,7 +5,7 @@ import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
-import { sumUp } from "./ChangeTools.ts";
+import { sumUp } from "./GitHubCi.ts";
 import { changed } from "./OwnerTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
 import { callTool, toolsFor, type Caller, type Deps } from "./ProjectMcp.ts";

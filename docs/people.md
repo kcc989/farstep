@@ -4,7 +4,7 @@ A deployment can have several people. Each person has a space of their own:
 projects, chats, memory, model sign-ins (Credentials), environments,
 preferences, skills and notifications. Nobody sees another person's space,
 admins included. What the deployment shares stays with the admins: who can
-sign in, GitHub, Linear, and the System One log.
+sign in, GitHub, and Linear.
 
 ## Roles
 

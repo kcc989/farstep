@@ -197,6 +197,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         return spend;
       });
 
+      const trial = kv.get(Schema.Boolean, "trial").pipe(Effect.map(Option.getOrElse(() => false)));
+
       return {
         /* ---------- this person's MCP connections: tokens live here and only here ---------- */
 
@@ -757,11 +759,31 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         watchNotifications: () => Stream.fromPubSub(notifications),
 
+        /** Whether this person takes part in the System One trial. Off until they turn it on. */
+        trial: () => trial,
+
+        /** Turning the trial off also deletes the records it kept. */
+        setTrial: (on: boolean) =>
+          Effect.gen(function* () {
+            yield* kv.put(Schema.Boolean, "trial", on);
+
+            if (on) return;
+
+            for (const [key] of yield* kv.list(ShadowRecord, "shadow:")) yield* kv.remove(key);
+          }),
+
+        /** A turn that ran while the person turned the trial off leaves no record. */
         recordShadow: (record: ShadowRecord) =>
-          kv.put(
-            ShadowRecord,
-            `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
-            record,
+          trial.pipe(
+            Effect.flatMap((on) =>
+              on
+                ? kv.put(
+                    ShadowRecord,
+                    `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
+                    record,
+                  )
+                : Effect.void,
+            ),
           ),
 
         shadowRecords: (kind: ShadowRecord["kind"], limit: number) =>

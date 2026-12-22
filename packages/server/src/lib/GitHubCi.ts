@@ -1,0 +1,189 @@
+import type { CheckSummary } from "@farstep/contract/Checks";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as GitHubWork from "./GitHubWork.ts";
+
+/**
+ * The one reader of CI on GitHub. A service reports on a commit as a check run or, the older
+ * way, as a commit status, and a repository can have both. The app, auto-fix and the agents'
+ * CI tools all read a commit here, so they see the same checks and agree on what failed.
+ */
+
+export type CiState = CheckSummary["state"];
+
+export interface Check {
+  readonly name: string;
+  readonly state: "pending" | "success" | "failure" | "neutral";
+  /** GitHub's own word for the result, such as timed_out. */
+  readonly result: string;
+  /** What the service says about the result; "" when it says nothing. */
+  readonly title: string;
+  readonly summary: string;
+  readonly url: string | null;
+  /** Seconds the check ran, when it finished and the service says. */
+  readonly seconds: number | null;
+  /** GitHub Actions' run and job, when the check is one. */
+  readonly run: string | null;
+  readonly job: string | null;
+}
+
+export interface CommitCi {
+  readonly state: CiState;
+  readonly checks: ReadonlyArray<Check>;
+  /** Why a part of the checks could not be read, or null when these are all of them. */
+  readonly problem: string | null;
+}
+
+const CheckRun = Schema.Struct({
+  name: Schema.String,
+  status: Schema.String,
+  conclusion: Schema.NullOr(Schema.String),
+  html_url: Schema.optional(Schema.NullOr(Schema.String)),
+  details_url: Schema.optional(Schema.NullOr(Schema.String)),
+  started_at: Schema.optional(Schema.NullOr(Schema.String)),
+  completed_at: Schema.optional(Schema.NullOr(Schema.String)),
+  output: Schema.optional(
+    Schema.Struct({
+      title: Schema.NullOr(Schema.String),
+      summary: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+
+const CheckRuns = Schema.Struct({ check_runs: Schema.Array(CheckRun) });
+
+/** One row for each service: its newest status. */
+const Status = Schema.Struct({
+  context: Schema.String,
+  state: Schema.String,
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  target_url: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const Statuses = Schema.Struct({ statuses: Schema.Array(Status) });
+
+const ACTIONS_JOB = /\/actions\/runs\/(\d+)(?:\/job\/(\d+))?/;
+
+/** Results that do not stop a merge. Any other result of a finished check is a failure. */
+const stateOf = (result: string): Check["state"] =>
+  result === "success"
+    ? "success"
+    : result === "neutral" || result === "skipped"
+      ? "neutral"
+      : "failure";
+
+const secondsOf = (run: typeof CheckRun.Type) =>
+  run.status === "completed" && run.started_at != null && run.completed_at != null
+    ? Math.max(0, Math.round((Date.parse(run.completed_at) - Date.parse(run.started_at)) / 1000))
+    : null;
+
+const ofRun = (run: typeof CheckRun.Type): Check => {
+  const place = ACTIONS_JOB.exec(run.details_url ?? "");
+  const finished = run.status === "completed";
+
+  return {
+    name: run.name,
+    state: finished ? stateOf(run.conclusion ?? "") : "pending",
+    result: finished ? (run.conclusion ?? "") : run.status,
+    title: run.output?.title ?? "",
+    summary: run.output?.summary ?? "",
+    url: run.html_url ?? run.details_url ?? null,
+    seconds: secondsOf(run),
+    run: place?.[1] ?? null,
+    job: place?.[2] ?? null,
+  };
+};
+
+const ofStatus = (status: typeof Status.Type): Check => ({
+  name: status.context,
+  state: status.state === "pending" ? "pending" : stateOf(status.state),
+  result: status.state,
+  title: status.description ?? "",
+  summary: "",
+  url: status.target_url ?? null,
+  seconds: null,
+  run: null,
+  job: null,
+});
+
+/** One word for all checks of a commit. Something that runs still outranks a failure. */
+export const sumUp = (checks: ReadonlyArray<Pick<Check, "state">>): CiState => {
+  if (checks.length === 0) return "none";
+
+  if (checks.some((check) => check.state === "pending")) return "pending";
+
+  return checks.some((check) => check.state === "failure") ? "failure" : "success";
+};
+
+const PAGE = 100;
+
+/** GitHub keeps at most 1000 of either on one commit. */
+const MAX_PAGES = 10;
+
+const pages = <A, E, R>(read: (page: number) => Effect.Effect<ReadonlyArray<A>, E, R>) =>
+  Effect.gen(function* () {
+    const all: Array<A> = [];
+
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const rows = yield* read(page);
+
+      all.push(...rows);
+
+      if (rows.length < PAGE) break;
+    }
+
+    return all;
+  });
+
+/**
+ * Every check of a commit. A token may read only one of the two kinds: then the answer has
+ * that kind and says what is missing. It fails only when neither can be read.
+ */
+export const read = (call: GitHubWork.Call, slug: string, sha: string) =>
+  Effect.gen(function* () {
+    const commit = `${GitHubWork.repoPath(slug)}/commits/${sha}`;
+
+    const [runs, statuses] = yield* Effect.all(
+      [
+        Effect.result(
+          pages((page) =>
+            GitHubWork.ask(
+              call,
+              CheckRuns,
+              "GET",
+              `${commit}/check-runs?per_page=${PAGE}&page=${page}`,
+            ).pipe(Effect.map((found) => found.check_runs.map(ofRun))),
+          ),
+        ),
+        Effect.result(
+          pages((page) =>
+            GitHubWork.ask(
+              call,
+              Statuses,
+              "GET",
+              `${commit}/status?per_page=${PAGE}&page=${page}`,
+            ).pipe(Effect.map((found) => found.statuses.map(ofStatus))),
+          ),
+        ),
+      ],
+      { concurrency: 2 },
+    );
+
+    if (Result.isFailure(runs) && Result.isFailure(statuses)) return yield* runs.failure;
+
+    const checks = [
+      ...Result.getOrElse(runs, (): ReadonlyArray<Check> => []),
+      ...Result.getOrElse(statuses, (): ReadonlyArray<Check> => []),
+    ];
+
+    const problem = Result.isFailure(runs)
+      ? `Check runs could not be read. ${runs.failure.message}`
+      : Result.isFailure(statuses)
+        ? `Commit statuses could not be read. ${statuses.failure.message}`
+        : null;
+
+    const ci: CommitCi = { state: sumUp(checks), checks, problem };
+
+    return ci;
+  });
