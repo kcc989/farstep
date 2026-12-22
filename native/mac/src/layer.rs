@@ -23,6 +23,7 @@ pub enum Layer {
         answer: Answer,
     },
     Keys,
+    NewProject(Box<crate::projects::Form>),
     /// A chat to delete, by id and name.
     Delete(String, String),
 }
@@ -52,7 +53,8 @@ pub struct Found {
     pub label: String,
     pub meta: &'static str,
     pub mark: Mark,
-    pub route: Route,
+    /// The page it opens; `None` is the New project dialog.
+    pub route: Option<Route>,
 }
 
 const RESULT_LIMIT: usize = 12;
@@ -68,14 +70,14 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
         label: thread.title.clone(),
         meta: crate::ui::thread::state_label(thread.state),
         mark: Mark::Thread(thread.state, thread.reauth_url.is_some()),
-        route: Route::Thread(thread.project_id.clone(), thread.id.clone()),
+        route: Some(Route::Thread(thread.project_id.clone(), thread.id.clone())),
     });
     let pages = current.filter(|project| !is_chat(&project.kind)).map(|project| {
         let page = |label: String, mark, route: fn(String) -> Route| Found {
             label,
             meta: "Page",
             mark,
-            route: route(project.id.clone()),
+            route: Some(route(project.id.clone())),
         };
         [
             page(format!("{} chat", project.name), Mark::Chat, Route::Project),
@@ -89,10 +91,11 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
         label: project.name.clone(),
         meta: if is_chat(&project.kind) { "Chat" } else { "Project" },
         mark: Mark::Chat,
-        route: Route::Project(project.id.clone()),
+        route: Some(Route::Project(project.id.clone())),
     });
-    let credentials = Found { label: "Credentials".into(), meta: "Settings", mark: Mark::Key, route: Route::Settings };
-    let new_project = Found { label: "New project".into(), meta: "Action", mark: Mark::Plus, route: Route::NewProject };
+    let credentials =
+        Found { label: "Credentials".into(), meta: "Settings", mark: Mark::Key, route: Some(Route::Settings) };
+    let new_project = Found { label: "New project".into(), meta: "Action", mark: Mark::Plus, route: None };
     threads
         .chain(pages.into_iter().flatten())
         .chain(projects)
@@ -129,11 +132,19 @@ pub fn step(s: &mut State, down: bool) {
     }
 }
 
+/// Opens a result.
+pub fn open_found(s: &mut State, tx: &mut Tx, route: Option<Route>) {
+    match route {
+        Some(route) => go(s, route),
+        None => crate::projects::open(s, tx),
+    }
+}
+
 /// Opens the marked result.
-pub fn pick(s: &mut State) {
+pub fn pick(s: &mut State, tx: &mut Tx) {
     let Some(Layer::Search { query, marked: mark }) = &s.layer else { return };
     if let Some(found) = results(s, &query.text).into_iter().nth(marked(query, mark)) {
-        go(s, found.route);
+        open_found(s, tx, found.route);
     }
 }
 

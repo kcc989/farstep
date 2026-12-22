@@ -51,15 +51,28 @@ pub fn content_type(path: &Path) -> String {
     .into()
 }
 
+/// A file on this Mac; `None` for a folder, or when it is gone.
+pub fn on_disk(path: &Path, id: String) -> Option<Staged> {
+    let meta = std::fs::metadata(path).ok().filter(|meta| meta.is_file())?;
+    Some(Staged {
+        id,
+        path: path.to_owned(),
+        name: path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned(),
+        size: meta.len(),
+        content_type: content_type(path),
+    })
+}
+
 /// Files from a dialog or a drop, within the limits; says why any were left out.
 pub fn stage(paths: &[PathBuf], already: usize, now_ms: f64) -> (Vec<Staged>, Option<String>) {
     let room = MAX_ATTACHMENTS.saturating_sub(already);
     let mut kept = Vec::new();
     let mut error = None;
     for (index, path) in paths.iter().enumerate() {
-        let Ok(meta) = std::fs::metadata(path) else { continue };
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
-        if meta.len() > MAX_ATTACHMENT_BYTES {
+        let id = format!("{:08x}", (now_ms as u64).wrapping_mul(31).wrapping_add(index as u64) & 0xffff_ffff);
+        let Some(file) = on_disk(path, id) else { continue };
+        if file.size > MAX_ATTACHMENT_BYTES {
+            let name = &file.name;
             error.get_or_insert(format!("{name} is over {} MB.", MAX_ATTACHMENT_BYTES / 1_000_000));
             continue;
         }
@@ -67,13 +80,7 @@ pub fn stage(paths: &[PathBuf], already: usize, now_ms: f64) -> (Vec<Staged>, Op
             error.get_or_insert(format!("Attach at most {MAX_ATTACHMENTS} files."));
             break;
         }
-        kept.push(Staged {
-            id: format!("{:08x}", (now_ms as u64).wrapping_mul(31).wrapping_add(index as u64) & 0xffff_ffff),
-            path: path.clone(),
-            name,
-            size: meta.len(),
-            content_type: content_type(path),
-        });
+        kept.push(file);
     }
     (kept, error)
 }

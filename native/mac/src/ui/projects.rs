@@ -1,13 +1,18 @@
-//! The project list and the New project form (`ProjectsPage` in `Pages.ts`).
+//! The project list (`ProjectsPage` in `Pages.ts`), the New project dialog (`NewProject.ts`) and the
+//! first screen of a project's chat (`projectStart` in `ThreadPage.ts`).
 
-use rune::{El, col, el, row, text_input};
+use rune::{El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
+use super::context::format_bytes;
 use super::general::field_box;
-use super::parts::{button, elevate, label, link};
+use super::parts::{button, elevate, icon, icon_button, label, link, project_model_picker, spinner};
+use super::repos::{branch_select, repo_picker, small_button};
 use crate::app::{Route, State};
 use crate::generated::contract::{Project, ProjectKind};
+use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::projects::{create, open};
+use crate::layer::Layer;
+use crate::projects::{self, Form, add_files, create, open};
 use crate::theme::sans;
 
 /// `.cards`: as many 240px columns as fit in the page's 760px.
@@ -44,7 +49,8 @@ pub fn list(s: &State, p: &Palette) -> El {
 
 fn cards(p: &Palette, projects: &[&Project]) -> El {
     col().w_full().gap(12.0).children(projects.chunks(COLUMNS).map(|line| {
-        let spacers = (line.len()..COLUMNS).map(|_| el().grow(1.0).flex_basis(0.0));
+        // A card's padding adds to its share of the line, so an empty place has it too.
+        let spacers = (line.len()..COLUMNS).map(|_| el().grow(1.0).flex_basis(0.0).px(18.0));
         row().w_full().gap(12.0).children(line.iter().map(|project| card(p, project))).children(spacers)
     }))
 }
@@ -87,21 +93,218 @@ fn empty(p: &Palette) -> El {
         .child(label(what, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().align(rune::Align::Center).max_w(480.0))
 }
 
-/// The New project form: a name, and Create.
-pub fn new(s: &State, p: &Palette) -> El {
-    let form = &s.new_project;
+/// `.field-label`, with "(optional)" after it.
+fn field_label(p: &Palette, text: &str, optional: bool) -> El {
+    let rest = optional.then(|| label("(optional)", sans(14.0, 21.0, 400.0), p.ink3.c()));
+    row().gap(4.0).child(label(text, sans(14.0, 21.0, 600.0), p.ink.c())).children(rest)
+}
+
+fn hint(p: &Palette, text: &str) -> El {
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()
+}
+
+/// `.np-item`: a repository or a file of the new project, with a button to take it out.
+fn item(p: &Palette, glyph: &'static Icon, name: &str, meta: El, remove: impl Fn(&mut State) + 'static) -> El {
+    row()
+        .key(format!("np-{name}"))
+        .w_full()
+        .min_h(34.0)
+        .gap(10.0)
+        .items_center()
+        .child(icon(glyph, 15.0, p.ink3.c()))
+        .child(label(name, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
+        .child(meta)
+        .child(small_button(p, &icons::CLOSE, 13.0).help("Remove").key(format!("np-remove-{name}")).on_press(remove))
+}
+
+/// `.button-small` with a plus.
+fn add_button(p: &Palette, text: &str) -> El {
+    let base = row().h(32.0).px(14.0).gap(6.0).center().radius(tokens::RADIUS_BUTTON).fill(p.raised.c());
+    elevate(base, p.control).child(icon(&icons::PLUS_W2, 13.0, p.ink.c())).child(label(
+        text,
+        sans(13.0, 16.0, 500.0),
+        p.ink.c(),
+    ))
+}
+
+/// `.np-context`: the repositories and files every thread can use. Files can be dropped on it.
+fn context(p: &Palette, form: &Form, now: f64) -> El {
+    let mut body = col()
+        .w_full()
+        .padding(14.0)
+        .gap(10.0)
+        .radius(tokens::RADIUS_CARD)
+        .border(1.0, p.line.c())
+        .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| add_files(s, paths))
+        .child(field_label(p, "Context", true));
+    body = if form.repos.is_empty() && form.files.is_empty() {
+        body.child(hint(p, "Repositories and files every thread can use. Drop files here."))
+    } else {
+        let repos = form.repos.iter().map(|repo| {
+            let slug = repo.slug.clone();
+            item(p, &icons::BOOK, &repo.slug, branch_select(p, repo), move |s| crate::repos::remove(s, &slug))
+        });
+        let files = form.files.iter().map(|file| {
+            let name = file.name.clone();
+            let size = label(format_bytes(file.size as f64), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
+            item(p, &icons::FILE, &file.name, size, move |s| {
+                if let Some(form) = projects::form(s) {
+                    form.files.retain(|file| file.name != name);
+                }
+            })
+        });
+        body.child(col().w_full().gap(2.0).children(repos).children(files))
+    };
+    body.child(match &form.picker {
+        Some(picker) => repo_picker(p, picker, &form.repos, now),
+        None => row()
+            .gap(8.0)
+            .child(add_button(p, "GitHub repository").key("np-repository").on_press(crate::repos::open))
+            .child(add_button(p, "Files").key("np-files").on_press(projects::pick_files)),
+    })
+}
+
+/// The New project dialog. `height` is the window's.
+pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
     let name = field_box(p, 38.0).items_center().child(
         text_input(&form.name, sans(14.0, 21.0, 400.0))
             .key("new-project-name")
             .label("Name")
+            .placeholder("API performance", p.ink3.c())
             .color(p.ink.c())
-            .on_edit(|s: &mut State| &mut s.new_project.name)
+            .on_edit(|s: &mut State| match &mut s.layer {
+                Some(Layer::NewProject(form)) => &mut form.name,
+                _ => &mut s.unused_edit,
+            })
             .on_submit(|s: &mut State, _| create(s))
             .grow(1.0),
     );
-    let field = col().w_full().gap(6.0).child(label("Name", sans(14.0, 21.0, 600.0), p.ink.c())).child(name);
-    let save = button(p, "Create project", true, 36.0).key("create-project");
-    let save = if form.creating { save.opacity(0.45) } else { save.on_press(create) };
+    let goal = field_box(p, 81.0).child(
+        text_input(&form.goal, sans(14.0, 21.7, 400.0))
+            .key("new-project-goal")
+            .label("What do you want to work on?")
+            .placeholder("Find out why the search page is slow, and fix it", p.ink3.c())
+            .color(p.ink.c())
+            .on_edit(|s: &mut State| match &mut s.layer {
+                Some(Layer::NewProject(form)) => &mut form.goal,
+                _ => &mut s.unused_edit,
+            })
+            .grow(1.0),
+    );
+    let head = row()
+        .w_full()
+        .pt(18.0)
+        .pr(16.0)
+        .pb(4.0)
+        .pl(24.0)
+        .items_center()
+        .justify_between()
+        .child(label("New project", sans(21.0, 31.5, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
+        .child(icon_button(p, &icons::CLOSE).help("Close").key("new-project-close").on_press(close));
     let error = form.error.as_ref().map(|error| label(error, sans(14.0, 21.0, 400.0), p.danger.c()).wrap());
-    page([title(p, "New project"), field].into_iter().chain(error).chain([row().w_full().justify_end().child(save)]))
+    // The head and the foot take 124px, and 24px stay free over and under the sheet.
+    let body = col()
+        .key("new-project-body")
+        .w_full()
+        .max_h((height - 172.0).max(120.0))
+        .pt(14.0)
+        .px(24.0)
+        .pb(20.0)
+        .gap(20.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(col().w_full().gap(6.0).child(field_label(p, "Name", false)).child(name))
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(field_label(p, "What do you want to work on?", true))
+                .child(goal)
+                .child(hint(p, "The first message in the project's chat.")),
+        )
+        .child(context(p, form, s.now))
+        .children(error);
+    let submit = if form.creating {
+        row()
+            .h(36.0)
+            .px(14.0)
+            .gap(6.0)
+            .center()
+            .radius(tokens::RADIUS_BUTTON)
+            .fill(p.ink.c())
+            .opacity(0.45)
+            .child(spinner(14.0, p, p.on_ink.c()))
+            .child(label("Creating", sans(13.0, 16.0, 500.0), p.on_ink.c()))
+    } else {
+        button(p, "Create project", true, 36.0).key("create-project").on_press(create)
+    };
+    let foot = row()
+        .w_full()
+        .pt(12.0)
+        .px(24.0)
+        .pb(16.0)
+        .gap(8.0)
+        .items_center()
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+        .border_layout()
+        .child(project_model_picker(s, p, form))
+        .child(el().grow(1.0))
+        .child(button(p, "Cancel", false, 36.0).key("new-project-cancel").on_press(close))
+        .child(submit);
+    elevate(col().w(560.0).radius(20.0).fill(p.sheet.c()), p.e2).child(head).child(body).child(foot)
+}
+
+fn close(s: &mut State) {
+    s.layer = None;
+}
+
+/// Drafts for a new project's first message, which the person reads and sends (`startersOf`).
+fn starters(project: &Project) -> Vec<(&'static Icon, &'static str, String)> {
+    let name = &project.name;
+    let mut ways = Vec::new();
+    if let Some(first) = project.repositories.first() {
+        let text = format!(
+            "Read through {}. Tell me how it is organized, what looks unfinished, and what you would do first.",
+            first.slug
+        );
+        ways.push((&icons::SEARCH, "Look through the code", text));
+    }
+    if let Some(repo) = project.repositories.iter().find(|repo| crate::repos::on_github(repo)) {
+        let text =
+            format!("Look at the open issues and pull requests of {}, and suggest which to pick up first.", repo.slug);
+        ways.push((&icons::PULL_REQUEST, "Pick up open work", text));
+    }
+    let plan = format!("Help me plan {name}. Ask me what you need to know, then propose the first threads.");
+    ways.push((&icons::OVERVIEW, "Make a plan", plan));
+    ways
+}
+
+/// The first screen of a project's chat: a greeting, and a few ways to begin (`projectStart`).
+pub fn start(s: &State, p: &Palette, project: &Project) -> El {
+    let person = s.data.person.as_deref().and_then(|name| name.split_whitespace().next());
+    let hi = person.map_or_else(|| "Hi".to_owned(), |name| format!("Hi {name}"));
+    let text = format!("{hi}, {} is ready. Say what to work on, or begin with one of these.", project.name);
+    let way = |glyph, text: &str| {
+        let base = row().h(36.0).px(14.0).gap(6.0).center().radius(tokens::RADIUS_BUTTON).fill(p.raised.c());
+        elevate(base, p.control)
+            .hover_fill(p.sunken.c())
+            .child(icon(glyph, 15.0, p.ink.c()))
+            .child(label(text, sans(13.0, 16.0, 500.0), p.ink.c()))
+            .key(s.at(&format!("start-{text}")))
+    };
+    let ways = starters(project).into_iter().map(|(glyph, name, text)| {
+        way(glyph, name).on_press(move |s: &mut State, tx: &mut Tx| {
+            s.set_draft(text.clone());
+            tx.focus(s.at("composer"), false);
+        })
+    });
+    // Project settings has both.
+    let settings = |glyph, text: &str| link(way(glyph, text), Route::ProjectSettings(project.id.clone()));
+    let repository = project.repositories.is_empty().then(|| settings(&icons::PLUS, "Add a repository"));
+    let instructions = project.instructions.trim().is_empty().then(|| settings(&icons::PEN, "Add instructions"));
+    col()
+        .w_full()
+        .pt(8.0)
+        .gap(14.0)
+        .child(label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wrap())
+        .child(row().w_full().flex_wrap().gap(8.0).children(ways).children(repository).children(instructions))
 }

@@ -1,15 +1,14 @@
 //! Search, the side question, the list of keys and the question before a delete, over the app
 //! (`Search.ts`, `asideSheet`, `Keys.ts`).
 
-use rune::{El, Key, ScrollSpec, col, el, row, text_input};
+use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::{button, elevate, icon, label, spinner, state_glyph};
 use super::prose::prose;
 use crate::app::State;
-use crate::beside::go;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::layer::{Answer, Found, Layer, Mark, ask_aside, delete_chat, marked, pick, results, step};
+use crate::layer::{Answer, Found, Layer, Mark, ask_aside, delete_chat, marked, open_found, pick, results, step};
 use crate::theme::{mono, sans};
 
 /// What the keys do, as `KEY_GROUPS` lists them.
@@ -69,7 +68,7 @@ fn found_row(p: &Palette, found: Found, index: usize, selected: bool) -> El {
         .child(label(found.label, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
         .child(label(found.meta, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
         .key(format!("found-{index}"))
-        .on_press(move |s: &mut State| go(s, route.clone()))
+        .on_press(move |s: &mut State, tx: &mut Tx| open_found(s, tx, route.clone()))
 }
 
 fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
@@ -93,7 +92,7 @@ fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
             }
             moves
         })
-        .on_submit(|s: &mut State, _| pick(s));
+        .on_submit(pick);
     let esc = el().py(2.0).px(6.0).radius(6.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(label(
         "esc",
         mono(11.0, 14.0, 400.0),
@@ -205,12 +204,14 @@ fn delete(p: &Palette, name: &str) -> El {
         )
 }
 
-pub fn view(s: &State, p: &Palette) -> Option<El> {
+/// `height` is the window's.
+pub fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
     let layer = s.layer.as_ref()?;
     let panel = match layer {
         Layer::Search { query, marked: mark } => search(s, p, query, marked(query, mark)),
         Layer::Aside { question, answer } => aside(p, question, answer),
         Layer::Keys => keys(p),
+        Layer::NewProject(form) => super::projects::dialog(s, p, form, height),
         Layer::Delete(_, name) => delete(p, name),
     };
     let panel = panel.key("layer").modal(true, close);

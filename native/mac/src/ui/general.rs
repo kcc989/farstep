@@ -4,10 +4,12 @@
 use rune::{El, PopupMenu, Tx, col, row, text_input};
 
 use super::parts::{button, icon, label, list_box, page_head, quiet_button, setting_head, settings_page};
+use super::repos::{add_button, branch_select, repo_picker};
 use crate::app::{State, credential_name, fill_forms, model_name, picker_models, save_project};
 use crate::generated::contract::{CredentialStatus, ModelChoice};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::repos::on_github;
 use crate::theme::{mono, sans};
 
 /// `input` and `textarea`: sunken, 10px radius, a hairline inside.
@@ -31,6 +33,7 @@ pub fn view(s: &State, p: &Palette) -> El {
     let changed = s.data.project.as_ref().is_some_and(|project| {
         project.name != s.project_name.text
             || project.instructions != s.project_instructions.text
+            || project.repositories != s.project_repos
             || project.model != s.project_model
     });
     let save = button(p, "Save", true, 36.0);
@@ -84,7 +87,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         )),
     );
 
-    let repos = s.data.project.as_ref().map(|project| project.repositories.as_slice()).unwrap_or(&[]);
+    let repos = s.project_repos.as_slice();
     let repo_rows = repos.iter().map(|repo| {
         row()
             .key(repo.slug.clone())
@@ -98,8 +101,17 @@ pub fn view(s: &State, p: &Palette) -> El {
             .items_center()
             .child(icon(&icons::BOOK, 16.0, p.ink3.c()))
             .child(label(&repo.slug, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0).shrink().truncate())
-            .child(label(&repo.default_branch, mono(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
-            .child(quiet_button(p, "Remove"))
+            .child(if on_github(repo) {
+                branch_select(p, repo)
+            } else {
+                label(&repo.default_branch, mono(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
+            })
+            .child({
+                let slug = repo.slug.clone();
+                quiet_button(p, "Remove")
+                    .key(format!("remove-{slug}"))
+                    .on_press(move |s: &mut State| crate::repos::remove(s, &slug))
+            })
     });
     let repositories = col()
         .w_full()
@@ -111,8 +123,9 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .justify_between()
                 .gap(16.0)
                 .child(setting_head(p, "Repositories", "Each worker thread clones these into its own workspace."))
-                .child(button(p, "Add repository", false, 36.0)),
+                .children(s.repo_picker.is_none().then(|| add_button(p))),
         )
+        .children(s.repo_picker.as_ref().map(|picker| repo_picker(p, picker, repos, s.now)))
         .child(if repos.is_empty() {
             label("No repositories yet.", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
         } else {

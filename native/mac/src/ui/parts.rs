@@ -384,6 +384,38 @@ pub fn home_model_picker(s: &State, p: &Palette) -> El {
     })
 }
 
+/// The New project dialog's picker (`.model-picker`): the model the project's threads start on.
+pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form) -> El {
+    let style = sans(13.0, 16.0, 500.0);
+    let options = home_options(s);
+    let current = crate::projects::current_model(s, form);
+    let option = options.iter().find(|option| Some(&option.value) == current.as_ref());
+    let shown = option.map_or_else(|| "Connect a model".to_owned(), |option| model_name(&option.model));
+    let picker = row()
+        .key("new-project-model")
+        .h(32.0)
+        .px(10.0)
+        .gap(6.0)
+        .items_center()
+        .radius(999.0)
+        .hover_fill(theme::mix(p.ink, p.sheet, 0.07))
+        .child(label(shown, style, p.ink.c()));
+    let Some(option) = option else { return link(picker, Route::Settings) };
+    let selected = option.value.clone();
+    let clash = clash(&options, &selected).map(|short| label(short, style, p.ink3.c()));
+    let chevron = icon(&icons::CHEVRON_DOWN_W22, 12.0, p.ink2.c());
+    picker.children(clash).child(chevron).on_press(move |s: &mut State, tx: &mut Tx| {
+        let note = "The project's threads start on this model. Each can use another.";
+        let menu = model_menu(&home_options(s), favorites(s), &selected, None, note);
+        tx.popup_menu(menu, "new-project-model", |s: &mut State, picked, _| {
+            let picked = picked.filter(|value| value.contains('|')).map(str::to_owned);
+            if let (Some(form), Some(value)) = (crate::projects::form(s), picked) {
+                form.picked = Some(value);
+            }
+        });
+    })
+}
+
 /// Home's options, as the menu takes them.
 fn home_options(s: &State) -> Vec<ModelOption> {
     new_chat_options(s)
