@@ -62,14 +62,10 @@ fn standing(s: &State, service: Service) -> (String, Option<&'static str>) {
         },
         Service::Cloudflare => match &s.data.cloudflare {
             None => (LOADING.into(), None),
-            Some(Err(())) => ("Could not load the Cloudflare connection.".into(), None),
-            Some(Ok(status)) if status.connected_at.is_none() => {
-                ("Deploy projects to your account, and see what Farstep costs.".into(), Some("Connect"))
-            }
+            Some(Err(())) => ("Could not load the Cloudflare account.".into(), None),
             Some(Ok(status)) => match &status.account {
+                None => ("Projects deploy to your own account.".into(), Some("Connect")),
                 Some(account) => (format!("Projects deploy to {}.", account.name), Some("Manage")),
-                None if status.deploys => ("Pick the account that projects deploy to.".into(), Some("Manage")),
-                None => ("Connected.".into(), Some("Manage")),
             },
         },
     }

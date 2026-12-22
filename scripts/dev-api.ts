@@ -30,11 +30,10 @@ import {
   type PipelineStep,
 } from "@farstep/contract/Checks";
 import {
+  CloudflareConnected,
   type CloudflareCost,
   type CloudflareStatus,
-  NO_CLOUDFLARE,
 } from "@farstep/contract/Cloudflare";
-import { signInState } from "@farstep/contract/CloudflareReturn";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
@@ -2315,7 +2314,11 @@ const DEV_ACCOUNTS = [
   { id: "b".repeat(32), name: "Side projects" },
 ];
 
-let devCloudflare: CloudflareStatus = NO_CLOUDFLARE;
+/** Set FARSTEP_DEPLOY_TOKEN to see the account as the installer sets it up. */
+let devCloudflare: CloudflareStatus = {
+  account: process.env["FARSTEP_DEPLOY_TOKEN"] === undefined ? null : (DEV_ACCOUNTS[0] ?? null),
+  connectedAt: null,
+};
 
 /* ---------- what this Farstep costs on Cloudflare ---------- */
 
@@ -2393,6 +2396,7 @@ const devCostReport = () => {
 
   return {
     connected: true,
+    installed: false,
     report: {
       from: `${day.slice(0, 8)}01`,
       checkedAt: Date.now(),
@@ -2402,9 +2406,18 @@ const devCostReport = () => {
   } satisfies CloudflareCost;
 };
 
-const DEV_NO_COST: CloudflareCost = { connected: false, report: null, problem: null };
+const DEV_NO_COST: CloudflareCost = {
+  connected: false,
+  installed: false,
+  report: null,
+  problem: null,
+};
 
-let devCost: CloudflareCost = DEV_NO_COST;
+/** Set FARSTEP_USAGE_TOKEN to see the cost as the installer sets it up. */
+let devCost: CloudflareCost =
+  process.env["FARSTEP_USAGE_TOKEN"] === undefined
+    ? DEV_NO_COST
+    : { ...devCostReport(), installed: true };
 
 /* ---------- sample pipelines for repositories stored in Farstep ---------- */
 
@@ -3799,33 +3812,31 @@ const handlers = Api.toLayer({
       return devLinear;
     }),
   GetCloudflare: () => Effect.sync(() => devCloudflare),
-  // Sample sign-in: it is done at once, with two accounts and no deploy account picked.
-  StartCloudflareSignIn: () =>
-    Effect.sync(() => {
-      devCloudflare = {
-        account: null,
-        connectedAt: Date.now(),
-        accounts: DEV_ACCOUNTS,
-        deploys: true,
-        usage: true,
-      };
-      devCost = devCostReport();
+  // A token with "many" in it reaches two accounts; one with "bad" in it is refused.
+  ConnectCloudflare: ({ token, accountId }) =>
+    token.includes("bad")
+      ? Effect.fail(
+          new Invalid({ message: "Cloudflare did not accept this token. Copy the whole token." }),
+        )
+      : Effect.sync(() => {
+          const accounts = DEV_ACCOUNTS.slice(0, token.includes("many") ? 2 : 1);
 
-      return {
-        url: `https://dash.cloudflare.com/?state=${signInState("dev", "http://localhost:8787")}`,
-      };
-    }),
-  PickCloudflareAccount: ({ accountId }) =>
-    Effect.sync(() => {
-      const account = DEV_ACCOUNTS.find((item) => item.id === accountId) ?? null;
+          const account =
+            accountId === null && accounts.length > 1
+              ? undefined
+              : (accounts.find((item) => item.id === accountId) ?? accounts[0]);
 
-      devCloudflare = { ...devCloudflare, account };
+          if (account === undefined)
+            return CloudflareConnected.cases.PickAccount.make({ accounts });
 
-      return devCloudflare;
-    }),
+          devCloudflare = { account, connectedAt: Date.now() };
+          devCost = devCostReport();
+
+          return CloudflareConnected.cases.Connected.make({ status: devCloudflare });
+        }),
   DisconnectCloudflare: () =>
     Effect.sync(() => {
-      devCloudflare = NO_CLOUDFLARE;
+      devCloudflare = { account: null, connectedAt: null };
       devCost = DEV_NO_COST;
 
       return devCloudflare;
@@ -3833,6 +3844,21 @@ const handlers = Api.toLayer({
   GetCloudflareCost: (payload) =>
     Effect.sync(() => {
       if (payload.refresh && devCost.connected) devCost = devCostReport();
+
+      return devCost;
+    }),
+  // A token with "bad" in it is refused.
+  ConnectCloudflareCost: ({ token }) =>
+    token.includes("bad")
+      ? Effect.fail(new Invalid({ message: "Cloudflare did not accept this token." }))
+      : Effect.sync(() => {
+          devCost = devCostReport();
+
+          return devCost;
+        }),
+  DisconnectCloudflareCost: () =>
+    Effect.sync(() => {
+      devCost = DEV_NO_COST;
 
       return devCost;
     }),

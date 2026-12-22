@@ -28483,24 +28483,6 @@
         "schema": {
           "type": "object",
           "properties": {
-            "connectedAt": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "Infinity",
-                    "-Infinity",
-                    "NaN"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "account": {
               "anyOf": [
                 {
@@ -28524,38 +28506,28 @@
                 }
               ]
             },
-            "accounts": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
+            "connectedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
                 },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "deploys": {
-              "type": "boolean"
-            },
-            "usage": {
-              "type": "boolean"
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
-            "connectedAt",
             "account",
-            "accounts",
-            "deploys",
-            "usage"
+            "connectedAt"
           ],
           "additionalProperties": false
         }
@@ -28567,38 +28539,27 @@
       }
     },
     {
-      "name": "StartCloudflareSignIn",
-      "paramStructure": "by-name",
-      "params": [],
-      "result": {
-        "name": "result",
-        "schema": {
-          "type": "object",
-          "properties": {
-            "url": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "url"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "x-effect-params-schema": {
-        "not": {
-          "type": "null"
-        }
-      }
-    },
-    {
-      "name": "PickCloudflareAccount",
+      "name": "ConnectCloudflare",
       "paramStructure": "by-name",
       "params": [
         {
-          "name": "accountId",
+          "name": "token",
           "schema": {
             "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "accountId",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "required": true
         }
@@ -28606,93 +28567,131 @@
       "result": {
         "name": "result",
         "schema": {
-          "type": "object",
-          "properties": {
-            "connectedAt": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
                   "type": "string",
                   "enum": [
-                    "Infinity",
-                    "-Infinity",
-                    "NaN"
+                    "Connected"
                   ]
                 },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "account": {
-              "anyOf": [
-                {
+                "status": {
                   "type": "object",
                   "properties": {
-                    "id": {
-                      "type": "string"
+                    "account": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
-                    "name": {
-                      "type": "string"
+                    "connectedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
-                    "id",
-                    "name"
+                    "account",
+                    "connectedAt"
                   ],
                   "additionalProperties": false
-                },
-                {
-                  "type": "null"
                 }
-              ]
+              },
+              "required": [
+                "_tag",
+                "status"
+              ],
+              "additionalProperties": false
             },
-            "accounts": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
+            {
+              "type": "object",
+              "properties": {
+                "_tag": {
+                  "type": "string",
+                  "enum": [
+                    "PickAccount"
+                  ]
                 },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "deploys": {
-              "type": "boolean"
-            },
-            "usage": {
-              "type": "boolean"
+                "accounts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "_tag",
+                "accounts"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "connectedAt",
-            "account",
-            "accounts",
-            "deploys",
-            "usage"
-          ],
-          "additionalProperties": false
+          ]
         }
       },
       "x-effect-params-schema": {
         "type": "object",
         "properties": {
-          "accountId": {
+          "token": {
             "type": "string"
+          },
+          "accountId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
+          "token",
           "accountId"
         ],
         "additionalProperties": false
@@ -28707,24 +28706,6 @@
         "schema": {
           "type": "object",
           "properties": {
-            "connectedAt": {
-              "anyOf": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "string",
-                  "enum": [
-                    "Infinity",
-                    "-Infinity",
-                    "NaN"
-                  ]
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
             "account": {
               "anyOf": [
                 {
@@ -28748,38 +28729,28 @@
                 }
               ]
             },
-            "accounts": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "name": {
-                    "type": "string"
-                  }
+            "connectedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
                 },
-                "required": [
-                  "id",
-                  "name"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "deploys": {
-              "type": "boolean"
-            },
-            "usage": {
-              "type": "boolean"
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
-            "connectedAt",
             "account",
-            "accounts",
-            "deploys",
-            "usage"
+            "connectedAt"
           ],
           "additionalProperties": false
         }
@@ -28808,6 +28779,9 @@
           "type": "object",
           "properties": {
             "connected": {
+              "type": "boolean"
+            },
+            "installed": {
               "type": "boolean"
             },
             "report": {
@@ -28950,6 +28924,7 @@
           },
           "required": [
             "connected",
+            "installed",
             "report",
             "problem"
           ],
@@ -28967,6 +28942,357 @@
           "refresh"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "name": "ConnectCloudflareCost",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "token",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "connected": {
+              "type": "boolean"
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "report": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "product": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "unit": {
+                            "type": "string"
+                          },
+                          "used": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "accountUsed": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "included": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "costUsd": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "product",
+                          "label",
+                          "unit",
+                          "used",
+                          "accountUsed",
+                          "included",
+                          "costUsd"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "checkedAt",
+                    "lines"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "problem": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "connected",
+            "installed",
+            "report",
+            "problem"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "DisconnectCloudflareCost",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "connected": {
+              "type": "boolean"
+            },
+            "installed": {
+              "type": "boolean"
+            },
+            "report": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "checkedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "lines": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "product": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "unit": {
+                            "type": "string"
+                          },
+                          "used": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "accountUsed": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "included": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "costUsd": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "product",
+                          "label",
+                          "unit",
+                          "used",
+                          "accountUsed",
+                          "included",
+                          "costUsd"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "checkedAt",
+                    "lines"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "problem": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "connected",
+            "installed",
+            "report",
+            "problem"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "not": {
+          "type": "null"
+        }
       }
     },
     {

@@ -1,9 +1,11 @@
 ---
 title: Cloudflare
-description: Sign in to Cloudflare one time, for deploys and for the cost of Farstep.
+description: Connect the Cloudflare account that your projects deploy to.
 ---
 
-Farstep can put your projects live on Cloudflare, and [show what it costs](/deploy/usage/#see-the-cost-in-farstep). You sign in to Cloudflare one time for both. Projects can deploy to the account that runs Farstep, or to another one.
+Farstep can put your projects live on Cloudflare. You connect an account one time, and all projects can use it. It can be the account that runs Farstep, or another one.
+
+If you allowed deploys when you ran `npx farstep`, the account that runs Farstep is connected already. Go to [Turn on deploys for a project](#turn-on-deploys-for-a-project).
 
 You must be an [admin](/deploy/people/) of the deployment.
 
@@ -12,16 +14,11 @@ You must be an [admin](/deploy/people/) of the deployment.
 You can do this in the welcome flow, at **Choose where projects deploy**, or later:
 
 1. Open **Settings > Tools > Cloudflare**.
-2. Press **Connect Cloudflare**, then **Continue on Cloudflare**.
-3. Pick your accounts and approve. To see the cost, include the account that runs Farstep.
-4. Cloudflare sends you to a page on `docs.farstep.dev`. It shows the address of the Farstep that gets the access. Check that it is the address your Farstep named, then press **Continue**.
-5. If you picked more than one account, choose in Farstep which one projects deploy to.
+2. Press **Create a token on Cloudflare**. Cloudflare opens with the name and the permissions filled in.
+3. Pick the account and create the token. Your role in the account must let you create account tokens.
+4. Copy the token to Farstep and press **Connect**.
 
-Farstep asks to change Workers, KV, R2, D1, Queues and Workers routes, and to read usage. You can turn off what you do not want: without Workers there are no deploys, and without Account Analytics there is no cost. To change this later, press **Connect again**.
-
-The connection acts as you. If you lose access to the account, deploys and the cost stop until another admin connects.
-
-If a project needs more, such as Containers, use [a token of its own](/agents/checks/).
+The token can change Workers, KV, R2, D1, Queues and Workers routes, and it can read usage. If it is for the account that runs Farstep, the [cost on the Usage page](/deploy/usage/#see-the-cost-in-farstep) uses it too. If a project needs more, such as Containers, add the permission to the token on Cloudflare.
 
 ## Turn on deploys for a project
 
@@ -39,8 +36,8 @@ The page shows the last deploy of each repository and its live address. Press **
 
 With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy does not start.
 
-## Who can use the connection
+## Who can use the token
 
-Agents never get the token. The proxy adds it only to a deploy step, and only in projects where deploys are on. Everyone on your Farstep can turn on deploys in their own projects, and their deploy steps can do what the connection allows. Deploys use the default branch, so anyone who can merge to it can change what goes live.
+Agents never get the token. The proxy adds it only to a deploy step, and only in projects where deploys are on. Everyone on your Farstep can turn on deploys in their own projects, and their deploy steps can do what the token allows. Deploys use the default branch, so anyone who can merge to it can change what goes live.
 
-To stop all deploys and the cost report, press **Disconnect**. This ends the access on Cloudflare too. If you connected with a pasted token in an older version, also delete that token on Cloudflare.
+To stop all deploys, press **Disconnect**. Then delete the token on Cloudflare. If the installer set up the account, set `FARSTEP_DEPLOYS=off` and an empty `FARSTEP_DEPLOY_TOKEN` in the `.env` file of your copy, run `npx farstep` again, and delete the token on Cloudflare.

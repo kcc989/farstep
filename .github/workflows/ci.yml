@@ -76,8 +76,6 @@ jobs:
           FARSTEP_NAME: ${{ vars.FARSTEP_NAME }}
           # A deployment renamed from another name: the web app moves that name's browser storage keys.
           VITE_FARSTEP_LEGACY_NAME: ${{ vars.FARSTEP_LEGACY_NAME }}
-          # The OAuth client behind "Connect Cloudflare" (docs/cloudflare-oauth.md). Not a secret.
-          FARSTEP_CLOUDFLARE_CLIENT_ID: ${{ vars.FARSTEP_CLOUDFLARE_CLIENT_ID }}
           # Optional own domains for the app and the Api (docs/self-host.md).
           FARSTEP_DOMAIN: ${{ vars.FARSTEP_DOMAIN }}
           FARSTEP_API_DOMAIN: ${{ vars.FARSTEP_API_DOMAIN }}

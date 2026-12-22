@@ -187,10 +187,14 @@ project environment still works.
 
 ## The Cloudflare account for projects
 
-Farstep can put your projects live on Cloudflare. The account can be the one that
-runs Farstep, or another. In the welcome flow, or in Settings > Tools >
-Cloudflare, press **Connect Cloudflare** and approve it on Cloudflare. This
-sign-in is not the one that deploys Farstep itself.
+Farstep can put your projects live on Cloudflare. The setup asks if they may use the
+account that runs Farstep, and makes a token for it. It also makes a token that only
+reads usage, for the cost on the Usage page. This works with the browser sign-in, or with
+an API token that has Account API Tokens: Edit. If Cloudflare refuses, the setup goes on.
+
+You can also connect an account in the app, this one or another. In the welcome flow, or in Settings > Tools >
+Cloudflare, press **Create a token on Cloudflare**, pick the account, create the
+token and paste it back. This token is not the one that deploys Farstep itself.
 Then turn deploys on in each project: Project settings > Deploys. See
 [checks.md](checks.md).
 

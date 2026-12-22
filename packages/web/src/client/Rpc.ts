@@ -1032,22 +1032,16 @@ export class GetCloudflare extends UiRpc.QueryService<GetCloudflare>()("farstep/
   tag: "GetCloudflare",
   tags: [CloudflareTag],
   staleTime: "10 seconds",
-  // The sign-in ends in another window.
-  refetchInterval: "5 seconds",
 }) {}
 
-export class StartCloudflareSignIn extends UiRpc.CommandService<StartCloudflareSignIn>()(
-  "farstep/StartCloudflareSignIn",
-  { group: Api, client: ApiClient, tag: "StartCloudflareSignIn", invalidates: () => [] },
-) {}
-
-export class PickCloudflareAccount extends UiRpc.CommandService<PickCloudflareAccount>()(
-  "farstep/PickCloudflareAccount",
+export class ConnectCloudflare extends UiRpc.CommandService<ConnectCloudflare>()(
+  "farstep/ConnectCloudflare",
   {
     group: Api,
     client: ApiClient,
-    tag: "PickCloudflareAccount",
-    invalidates: () => [CloudflareTag],
+    tag: "ConnectCloudflare",
+    // One token can serve both.
+    invalidates: () => [CloudflareTag, CloudflareCostTag],
   },
 ) {}
 
@@ -1057,6 +1051,7 @@ export class DisconnectCloudflare extends UiRpc.CommandService<DisconnectCloudfl
     group: Api,
     client: ApiClient,
     tag: "DisconnectCloudflare",
+    // One token can serve both.
     invalidates: () => [CloudflareTag, CloudflareCostTag],
   },
 ) {}
@@ -1079,6 +1074,26 @@ export class RefreshCloudflareCost extends UiRpc.CommandService<RefreshCloudflar
     group: Api,
     client: ApiClient,
     tag: "GetCloudflareCost",
+    invalidates: () => [CloudflareCostTag],
+  },
+) {}
+
+export class ConnectCloudflareCost extends UiRpc.CommandService<ConnectCloudflareCost>()(
+  "farstep/ConnectCloudflareCost",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ConnectCloudflareCost",
+    invalidates: () => [CloudflareCostTag],
+  },
+) {}
+
+export class DisconnectCloudflareCost extends UiRpc.CommandService<DisconnectCloudflareCost>()(
+  "farstep/DisconnectCloudflareCost",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DisconnectCloudflareCost",
     invalidates: () => [CloudflareCostTag],
   },
 ) {}

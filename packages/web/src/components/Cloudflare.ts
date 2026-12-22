@@ -1,5 +1,8 @@
-import type { CloudflareStatus } from "@farstep/contract/Cloudflare";
-import { originOf } from "@farstep/contract/CloudflareReturn";
+import {
+  CLOUDFLARE_TOKEN_URL,
+  CloudflareAccount,
+  CloudflareConnected,
+} from "@farstep/contract/Cloudflare";
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import { ProjectId } from "@farstep/contract/Ids";
 import { type Action, CI_FILE, DEPLOY_ACTION, type Pipeline } from "@farstep/contract/Checks";
@@ -8,14 +11,13 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  ConnectCloudflare,
   DisconnectCloudflare,
   GetCloudflare,
   GetMe,
   GetProject,
   ListActions,
   ListPipelines,
-  PickCloudflareAccount,
-  StartCloudflareSignIn,
   StartPipeline,
   UpdateProject,
 } from "../client/Rpc.ts";
@@ -33,13 +35,15 @@ import { ago } from "../ui/View.ts";
 const errorText = (error: ApiError | UiRpc.UiRpcError, fallback: string) =>
   error instanceof Invalid ? error.message : fallback;
 
-/* ---------- the connection ---------- */
+/* ---------- the account ---------- */
 
 const Message = UiSchema.TaggedEnum({
-  /** `connectedAt`: the connection that the new one replaces. */
-  ClickedConnect: { connectedAt: Schema.NullOr(Schema.Number) },
-  Started: { url: Schema.String },
+  ChangedToken: { value: Schema.String },
+  Submitted: {},
   PickedAccount: { id: Schema.String },
+  GotAccounts: { accounts: Schema.Array(CloudflareAccount) },
+  ClickedReplace: {},
+  CancelledReplace: {},
   ClickedRemove: {},
   CancelledRemove: {},
   ConfirmedRemove: {},
@@ -48,13 +52,27 @@ const Message = UiSchema.TaggedEnum({
   Done: { error: Schema.NullOr(Schema.String) },
 });
 
+const connect = (token: string, accountId: string | null) =>
+  ConnectCloudflare.make({ token: token.trim(), accountId }).pipe(
+    Command.match({
+      onSuccess: (answer) =>
+        CloudflareConnected.match(answer, {
+          Connected: () => Message.Done({ error: null }),
+          PickAccount: ({ accounts }) => Message.GotAccounts({ accounts }),
+        }),
+      onFailure: (error) =>
+        Message.Done({ error: errorText(error, "Could not check the token. Try again.") }),
+    }),
+  );
+
 export const CloudflareSection = Html.component({
   name: "CloudflareSection",
   model: Schema.Struct({
-    /** Cloudflare's page, once the Api made it. */
-    startUrl: Schema.NullOr(Schema.String),
-    /** The connection when the sign-in started: another one now means that it is done. */
-    startedFrom: Schema.NullOr(Schema.Number),
+    token: Schema.String,
+    /** The accounts the token reaches, when there is more than one. */
+    accounts: Schema.Array(CloudflareAccount),
+    /** Showing the token form over a connected account. */
+    replacing: Schema.Boolean,
     confirmRemove: Schema.Boolean,
     /** The Cloudflare window is open. */
     open: Schema.Boolean,
@@ -65,195 +83,194 @@ export const CloudflareSection = Html.component({
 })
   .make({
     init: () => ({
-      startUrl: null,
-      startedFrom: null,
+      token: "",
+      accounts: [],
+      replacing: false,
       confirmRemove: false,
       open: false,
       notice: null,
     }),
     update: {
-      ClickedConnect: ($, { connectedAt }) =>
-        $.evolve({ notice: null, startUrl: null, startedFrom: connectedAt }).run(
-          StartCloudflareSignIn.make({}).pipe(
-            Command.match({
-              onSuccess: ({ url }) => Message.Started({ url }),
-              onFailure: (error) =>
-                Message.Done({ error: errorText(error, "Could not start. Try again.") }),
-            }),
-          ),
-        ),
-      Started: ($, { url }) => $.evolve({ startUrl: url }),
-      PickedAccount: ($, { id }) =>
-        $.evolve({ notice: null }).run(
-          PickCloudflareAccount.make({ accountId: id }).pipe(
-            Command.match({
-              onSuccess: () => Message.Done({ error: null }),
-              onFailure: (error) =>
-                Message.Done({ error: errorText(error, "Could not pick the account. Try again.") }),
-            }),
-          ),
-        ),
+      ChangedToken: ($, { value }) => $.evolve({ token: value, accounts: [], notice: null }),
+      Submitted: ($) =>
+        $.model.token.trim() === ""
+          ? $.evolve({ notice: "Paste the token first." })
+          : $.evolve({ notice: null }).run(connect($.model.token, null)),
+      PickedAccount: ($, { id }) => $.evolve({ notice: null }).run(connect($.model.token, id)),
+      GotAccounts: ($, { accounts }) => $.evolve({ accounts }),
+      ClickedReplace: ($) => $.evolve({ replacing: true, notice: null }),
+      CancelledReplace: ($) =>
+        $.evolve({ replacing: false, token: "", accounts: [], notice: null }),
       ClickedRemove: ($) => $.evolve({ confirmRemove: true }),
       CancelledRemove: ($) => $.evolve({ confirmRemove: false }),
       ConfirmedRemove: ($) =>
-        $.evolve({ confirmRemove: false, startUrl: null }).run(
+        $.evolve({ confirmRemove: false }).run(
           DisconnectCloudflare.make({}).pipe(
             Command.match({
               onSuccess: () => Message.Done({ error: null }),
-              onFailure: () => Message.Done({ error: "Could not disconnect Cloudflare." }),
+              onFailure: () => Message.Done({ error: "Could not disconnect the account." }),
             }),
           ),
         ),
       ClickedOpen: ($) => $.evolve({ open: true, notice: null }),
-      ClickedClose: ($) => $.evolve({ open: false, startUrl: null, confirmRemove: false }),
-      Done: ($, { error }) => $.evolve({ notice: error }),
+      ClickedClose: ($) =>
+        $.evolve({ open: false, token: "", accounts: [], replacing: false, confirmRemove: false }),
+      Done: ($, { error }) =>
+        error === null
+          ? $.evolve({ token: "", accounts: [], replacing: false, notice: null })
+          : $.evolve({ notice: error }),
     },
     view: (h, model) => {
-      const status = AsyncResult.getOrElse(h.queries.cloudflare, () => null);
-      const connectedAt = status?.connectedAt ?? null;
-      // A link works once, so it goes when the sign-in is done.
-      const startUrl = connectedAt === model.startedFrom ? model.startUrl : null;
+      const busy = h.isRunning(ConnectCloudflare);
 
-      const connect = (label: string, primary: boolean) =>
-        startUrl === null
-          ? h.button
-              .class("button", primary && "button-primary")
-              .attr("type", "button")
-              .disabled(h.isRunning(StartCloudflareSignIn))
-              .on("click", Message.ClickedConnect({ connectedAt }))
-              .children(label)
-          : h.a
-              .class("button button-primary")
-              .attr("href", startUrl)
-              .attr("target", "_blank")
-              .attr("rel", "noreferrer")
-              .children("Continue on Cloudflare", icon(h, "external", 14));
-
-      const returnsTo =
-        startUrl === null ? null : originOf(new URL(startUrl).searchParams.get("state") ?? "");
-
-      const check =
-        returnsTo === null
-          ? null
-          : h.p
-              .class("setting-sub")
-              .children(`On the way back, check that the page shows ${returnsTo}.`);
-
-      const signIn = h.div
-        .class("setting")
-        .children(
-          h.p
-            .class("st-dialog-text")
-            .children(
-              "Sign in on Cloudflare and pick your accounts. Farstep asks to deploy your projects and to read usage, for the cost on the Usage page. You can turn off what you do not want.",
-            ),
-          h.div.class("button-row").children(connect("Connect Cloudflare", true)),
-          check,
-        );
-
-      const accountPicker = ({ account, accounts }: CloudflareStatus) =>
-        h.div.class("field").children(
-          h.span.class("field-label small").children("Projects deploy to"),
-          h.div
-            .class("set-list")
-            .attr("role", "radiogroup")
-            .attr("aria-label", "Account for deploys")
-            .children(
-              accounts.map((item) =>
-                h.button
-                  .key(item.id)
-                  .class("set-row set-row-button")
-                  .attr("type", "button")
-                  .attr("role", "radio")
-                  .attr("aria-checked", item.id === account?.id ? "true" : "false")
-                  .disabled(h.isRunning(PickCloudflareAccount))
-                  .on("click", Message.PickedAccount({ id: item.id }))
-                  .children(
-                    h.span.class("set-row-name").children(item.name),
-                    item.id === account?.id ? icon(h, "check", 14, 2) : null,
-                  ),
-              ),
-            ),
-        );
-
-      const connected = (connection: CloudflareStatus, at: number) => {
-        const since = ago(at, Date.now());
-
-        const permission = (name: string, allowed: boolean) =>
-          h.div
-            .key(name)
-            .class("set-row")
-            .children(
-              h.span.class("set-row-name").children(name),
-              h.span.class("set-row-meta").children(allowed ? "Allowed" : "Not allowed"),
-            );
-
-        return h.div
-          .class("setting")
+      const form = (replacing: boolean) =>
+        h.form
+          .class("github-form")
+          .on("submit", Message.Submitted(), { preventDefault: true })
           .children(
-            h.div
-              .class("set-list")
-              .children(
-                permission("Deploy projects", connection.deploys),
-                permission("Read usage and cost", connection.usage),
-              ),
-            connection.deploys ? accountPicker(connection) : null,
             h.p
               .class("setting-sub")
               .children(
-                `Connected ${since === "now" ? "just now" : `${since} ago`}. To change what is allowed, connect again.`,
+                "Cloudflare opens with the permissions filled in. Pick the account, create the token, then paste it here.",
               ),
-            h.div
-              .class("button-row")
-              .children(
-                connect("Connect again", false),
-                model.confirmRemove
-                  ? h.span
-                      .class("github-remove")
-                      .children(
-                        h.span.children("Stop deploys and the cost report?"),
-                        h.button
-                          .class("button button-small button-danger")
-                          .attr("type", "button")
-                          .on("click", Message.ConfirmedRemove())
-                          .children("Disconnect"),
-                        h.button
-                          .class("button button-quiet button-small")
-                          .attr("type", "button")
-                          .on("click", Message.CancelledRemove())
-                          .children("Keep"),
-                      )
-                  : h.button
-                      .class("button button-quiet")
-                      .attr("type", "button")
-                      .on("click", Message.ClickedRemove())
-                      .children("Disconnect"),
-              ),
-            check,
+            h.div.class("button-row").children(
+              h.a
+                .class("button")
+                .attr("href", CLOUDFLARE_TOKEN_URL)
+                .attr("target", "_blank")
+                .attr("rel", "noreferrer")
+                .children("Create a token on Cloudflare", icon(h, "external", 14)),
+            ),
+            h.label.class("field").children(
+              h.span.class("field-label small").children("API token"),
+              h.input
+                .class("mono")
+                .attr("type", "password")
+                .attr("autocomplete", "off")
+                .attr("aria-label", "Cloudflare API token")
+                .value(model.token)
+                .on("input", ({ value }) => Message.ChangedToken({ value })),
+            ),
+            model.accounts.length === 0
+              ? h.div.class("button-row").children(
+                  h.button
+                    .class("button button-primary")
+                    .attr("type", "submit")
+                    .disabled(busy)
+                    .children(busy ? "Checking" : "Connect"),
+                  replacing
+                    ? h.button
+                        .class("button button-quiet")
+                        .attr("type", "button")
+                        .on("click", Message.CancelledReplace())
+                        .children("Cancel")
+                    : null,
+                )
+              : h.div.class("field").children(
+                  h.span
+                    .class("field-label small")
+                    .children("This token reaches several accounts. Deploy to:"),
+                  h.div.class("set-list").children(
+                    model.accounts.map((account) =>
+                      h.button
+                        .key(account.id)
+                        .class("set-row set-row-button")
+                        .attr("type", "button")
+                        .disabled(busy)
+                        .on("click", Message.PickedAccount({ id: account.id }))
+                        .children(
+                          h.span.class("set-row-name").children(account.name),
+                          icon(h, "chevronRight", 13, 2),
+                        ),
+                    ),
+                  ),
+                ),
           );
-      };
 
-      const isConnected = connectedAt !== null;
+      const body = AsyncResult.match(h.queries.cloudflare, {
+        onInitial: () => h.p.class("page-loading").children("Loading"),
+        onFailure: () => h.p.class("bad").children("Could not load the Cloudflare account."),
+        onSuccess: ({ value }) =>
+          value.account === null
+            ? form(false)
+            : h.div
+                .class("setting")
+                .children(
+                  h.div
+                    .class("set-list")
+                    .children(
+                      h.div
+                        .class("set-row")
+                        .children(
+                          h.span.class("set-row-name").children(value.account.name),
+                          h.span
+                            .class("set-row-meta")
+                            .children(
+                              value.connectedAt === null
+                                ? "Set up by the installer"
+                                : ago(value.connectedAt, Date.now()) === "now"
+                                  ? "Connected just now"
+                                  : `Connected ${ago(value.connectedAt, Date.now())} ago`,
+                            ),
+                        ),
+                    ),
+                  model.replacing
+                    ? form(true)
+                    : h.div
+                        .class("button-row")
+                        .children(
+                          h.button
+                            .class("button")
+                            .attr("type", "button")
+                            .on("click", Message.ClickedReplace())
+                            .children("Change account"),
+                          value.connectedAt === null
+                            ? null
+                            : model.confirmRemove
+                              ? h.span
+                                  .class("github-remove")
+                                  .children(
+                                    h.span.children("Stop deploys from this Farstep?"),
+                                    h.button
+                                      .class("button button-small button-danger")
+                                      .attr("type", "button")
+                                      .on("click", Message.ConfirmedRemove())
+                                      .children("Disconnect"),
+                                    h.button
+                                      .class("button button-quiet button-small")
+                                      .attr("type", "button")
+                                      .on("click", Message.CancelledRemove())
+                                      .children("Keep"),
+                                  )
+                              : h.button
+                                  .class("button button-quiet")
+                                  .attr("type", "button")
+                                  .on("click", Message.ClickedRemove())
+                                  .children("Disconnect"),
+                        ),
+                ),
+      });
 
-      const summary = () => {
-        if (status === null || !isConnected)
-          return "Deploy projects to your account, and see what Farstep costs.";
-
-        if (status.account !== null) return `Projects deploy to ${status.account.name}.`;
-
-        return status.deploys ? "Pick the account that projects deploy to." : "Connected.";
-      };
+      const status = AsyncResult.getOrElse(h.queries.cloudflare, () => null);
+      const account = status?.account ?? null;
 
       return h.div.class("st-item").children(
         settingsRow(
           h,
-          { label: "Cloudflare", sub: summary(), lead: serviceLogo(h, "cloudflare") },
+          {
+            label: "Cloudflare",
+            sub:
+              account === null
+                ? "Projects deploy to your own account."
+                : `Projects deploy to ${account.name}.`,
+            lead: serviceLogo(h, "cloudflare"),
+          },
           status === null
             ? null
             : serviceButton(
                 h,
                 "Cloudflare",
-                isConnected ? "Manage" : "Connect",
+                account === null ? "Connect" : "Manage",
                 Message.ClickedOpen(),
               ),
         ),
@@ -262,24 +279,18 @@ export const CloudflareSection = Html.component({
               h,
               {
                 service: "cloudflare",
-                title: isConnected ? "Cloudflare" : "Connect Cloudflare",
+                title: account === null ? "Connect Cloudflare" : "Cloudflare",
                 progress: null,
                 close: Message.ClickedClose(),
               },
               model.notice === null
                 ? null
                 : h.p.class("bad").attr("role", "alert").children(model.notice),
-              AsyncResult.match(h.queries.cloudflare, {
-                onInitial: () => h.p.class("page-loading").children("Loading"),
-                onFailure: () =>
-                  h.p.class("bad").children("Could not load the Cloudflare connection."),
-                onSuccess: ({ value }) =>
-                  value.connectedAt === null ? signIn : connected(value, value.connectedAt),
-              }),
+              body,
               h.p
                 .class("st-note")
                 .children(
-                  "Agents never see the sign-in. Farstep uses it only for a deploy, in projects where deploys are on, and to read usage.",
+                  "Agents never see the token. Farstep adds it only to a deploy, in projects where deploys are on. A token you paste also reads the cost on the Usage page, if it is for the account Farstep runs in.",
                 ),
             )
           : null,
@@ -287,12 +298,7 @@ export const CloudflareSection = Html.component({
     },
   })
   .pipe(
-    Component.provide([
-      GetCloudflare.layer,
-      StartCloudflareSignIn.layer,
-      PickCloudflareAccount.layer,
-      DisconnectCloudflare.layer,
-    ]),
+    Component.provide([GetCloudflare.layer, ConnectCloudflare.layer, DisconnectCloudflare.layer]),
   );
 
 /* ---------- a project's deploys ---------- */

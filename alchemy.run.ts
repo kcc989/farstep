@@ -20,7 +20,6 @@ const PUBLIC_API_PATHS = [
   MCP_SANDBOX_PATH,
   "/github/*",
   "/linear/*",
-  "/cloudflare/callback",
 ];
 
 export default Alchemy.Stack(
