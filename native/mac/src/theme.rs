@@ -12,7 +12,7 @@ pub fn palette(dark: bool) -> Palette {
     if dark { tokens::DARK } else { tokens::LIGHT }
 }
 
-/// A Geist style: `size` px, CSS line height in px, CSS weight.
+/// A Figtree style: `size` px, CSS line height in px, CSS weight.
 pub const fn sans(size: f32, line_height: f32, weight: f32) -> TextStyle {
     TextStyle::new(size, weight).lh(line_height)
 }

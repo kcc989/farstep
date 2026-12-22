@@ -2096,11 +2096,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             .unwrap_or_default();
     }
 
-    if let Route::Project(_) = route
-        && !data_out.threads.iter().any(|thread| thread.kind == ThreadKind::Worker)
-    {
-        data_out.person = client.call::<GetMe>(&()).ok().map(|me| me.member.name);
-    }
+    // Every screen: the sidebar shows who is signed in.
+    data_out.person = client.call::<GetMe>(&()).ok().map(|me| me.member.name);
     if let Route::Project(id) | Route::Thread(id, _) = route {
         let thread_id = match route {
             Route::Thread(_, thread_id) => Some(thread_id.clone()),

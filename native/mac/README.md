@@ -258,7 +258,7 @@ What still differs:
 
 ## Fonts
 
-Geist and Geist Mono (SIL Open Font License, `assets/fonts/OFL.txt`) are bundled,
+Figtree and Geist Mono (SIL Open Font License, `assets/fonts/OFL.txt`) are bundled,
 as the web app loads them. Sans serif only.
 
 ## Rune
