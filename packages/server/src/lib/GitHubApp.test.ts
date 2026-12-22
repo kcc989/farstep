@@ -1,7 +1,7 @@
 import { createHmac, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vitest";
-import { appJwt, classify, signatureValid } from "./GitHubApp.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { appJwt, classify, findRepository, listRepositories, signatureValid } from "./GitHubApp.ts";
 
 const at = (method: string, url: string, query: string | null = null) =>
   classify(method, new URL(url), query);
@@ -55,5 +55,44 @@ describe("App auth", () => {
     expect(await Effect.runPromise(signatureValid("s3cret", body, good))).toBe(true);
     expect(await Effect.runPromise(signatureValid("other", body, good))).toBe(false);
     expect(await Effect.runPromise(signatureValid("s3cret", body, null))).toBe(false);
+  });
+});
+
+const repoAnswer = (index: number) => ({
+  full_name: `acme/r${index}`,
+  default_branch: "trunk",
+  private: true,
+  description: null,
+  pushed_at: "2026-12-01T00:00:00Z",
+  archived: index === 0,
+});
+
+describe("repositories", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads every page, without archived repositories", async () => {
+    vi.stubGlobal("fetch", async (url: string) => {
+      const page = Number(new URL(url).searchParams.get("page"));
+      const count = page === 3 ? 50 : 100;
+
+      return Response.json({
+        total_count: 250,
+        repositories: Array.from({ length: count }, (_, index) =>
+          repoAnswer((page - 1) * 100 + index),
+        ),
+      });
+    });
+
+    const { repositories, truncated } = await Effect.runPromise(listRepositories("t"));
+
+    expect(repositories).toHaveLength(249);
+    expect(repositories.at(-1)).toMatchObject({ slug: "acme/r249", defaultBranch: "trunk" });
+    expect(truncated).toBe(false);
+  });
+
+  it("answers null for a repository GitHub does not show", async () => {
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 404 }));
+
+    expect(await Effect.runPromise(findRepository(null, "acme/none"))).toBeNull();
   });
 });

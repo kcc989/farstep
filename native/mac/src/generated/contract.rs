@@ -1800,6 +1800,36 @@ pub struct StartGitHubAppPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitHubRepository {
+    pub slug: String,
+    #[serde(rename = "defaultBranch")]
+    pub default_branch: String,
+    pub private: bool,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(rename = "pushedAt", default)]
+    pub pushed_at: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitHubRepositories {
+    pub repositories: Vec<GitHubRepository>,
+    pub truncated: Vec<String>,
+    pub failed: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FindGitHubRepoPayload {
+    pub slug: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitHubLookup {
+    pub repository: GitHubRepository,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinearWorkspace {
     #[serde(rename = "organizationId")]
     pub organization_id: String,
@@ -3167,6 +3197,37 @@ impl Rpc for RefreshGitHub {
     const TAG: &'static str = "RefreshGitHub";
     type Payload = RefreshGitHubPayload;
     type Success = GitHubStatus;
+}
+
+pub type ListGitHubReposPayload = EmptyPayload;
+
+/// The `ListGitHubRepos` RPC.
+pub struct ListGitHubRepos;
+
+impl Rpc for ListGitHubRepos {
+    const TAG: &'static str = "ListGitHubRepos";
+    type Payload = ListGitHubReposPayload;
+    type Success = GitHubRepositories;
+}
+
+/// The `FindGitHubRepo` RPC.
+pub struct FindGitHubRepo;
+
+impl Rpc for FindGitHubRepo {
+    const TAG: &'static str = "FindGitHubRepo";
+    type Payload = FindGitHubRepoPayload;
+    type Success = Option<GitHubLookup>;
+}
+
+pub type ListGitHubBranchesPayload = FindGitHubRepoPayload;
+
+/// The `ListGitHubBranches` RPC.
+pub struct ListGitHubBranches;
+
+impl Rpc for ListGitHubBranches {
+    const TAG: &'static str = "ListGitHubBranches";
+    type Payload = ListGitHubBranchesPayload;
+    type Success = Vec<String>;
 }
 
 pub type ForgetGitHubAppPayload = EmptyPayload;

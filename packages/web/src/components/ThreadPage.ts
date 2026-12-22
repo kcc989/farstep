@@ -8,7 +8,7 @@ import {
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { resolveControls } from "@farstep/contract/Controls";
-import type { MemoryFile, Project } from "@farstep/contract/Project";
+import { type MemoryFile, type Project, repositoryHost } from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
   type Attachment,
@@ -112,6 +112,7 @@ import {
   SuggestNext,
   ListCredentials,
   ListMemory,
+  GetMe,
   ListPullRequestChecks,
   ListThreads,
   ResolveThread,
@@ -182,6 +183,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedCompact: {},
   /** The plus menu opens the "/" or "@" list. */
   StartedToken: { text: Schema.String },
+  /** A way to begin a new project: its text takes the message box. */
+  PickedStarter: { text: Schema.String },
+  OpenedContext: {},
   ToggledAside: {},
   ChangedAside: { question: Schema.String },
   SubmittedAside: {},
@@ -1771,6 +1775,69 @@ const workerRail = (
   );
 };
 
+/** Drafts for a new project's first message. The person reads and sends them. */
+const startersOf = (project: Project) => {
+  const github = project.repositories.find((repo) => repositoryHost(repo) === "github");
+  const [first] = project.repositories;
+
+  const plan = {
+    glyph: "overview" as const,
+    label: "Make a plan",
+    text: `Help me plan ${project.name}. Ask me what you need to know, then propose the first threads.`,
+  };
+
+  if (first === undefined) return [plan];
+
+  const tour = {
+    glyph: "search" as const,
+    label: "Look through the code",
+    text: `Read through ${first.slug}. Tell me how it is organized, what looks unfinished, and what you would do first.`,
+  };
+
+  return github === undefined
+    ? [tour, plan]
+    : [
+        tour,
+        {
+          glyph: "pullRequest" as const,
+          label: "Pick up open work",
+          text: `Look at the open issues and pull requests of ${github.slug}, and suggest which to pick up first.`,
+        },
+        plan,
+      ];
+};
+
+/** The first screen of a project's chat: a greeting, and a few ways to begin. */
+const projectStart = (h: H, project: Project, person: string) => {
+  const name = person.trim().split(/\s+/)[0] ?? "";
+
+  const context = (glyph: "plus" | "pen", label: string) =>
+    h.button
+      .key(label)
+      .class("button project-start-way")
+      .attr("type", "button")
+      .on("click", ThreadPageMessage.OpenedContext())
+      .children(icon(h, glyph, 15), label);
+
+  return h.div.class("project-start").children(
+    h.p.children(
+      `${name === "" ? "Hi" : `Hi ${name}`}, ${project.name} is ready. Say what to work on, or begin with one of these.`,
+    ),
+    h.div.class("project-start-ways").children(
+      startersOf(project).map((way) =>
+        h.button
+          .key(way.label)
+          .class("button project-start-way")
+          .attr("type", "button")
+          .on("click", ThreadPageMessage.PickedStarter({ text: way.text }))
+          .children(icon(h, way.glyph, 15), way.label),
+      ),
+      project.repositories.length === 0 ? context("plus", "Add a repository") : null,
+      project.instructions.trim() === "" ? context("pen", "Add instructions") : null,
+    ),
+  );
+};
+
 const contextRow = (h: H, href: string, key: string, value: string) =>
   h.a
     .key(key)
@@ -1819,7 +1886,13 @@ const orchestratorRail = (
       h.section.class("rail-section").children(
         h.h2.class("rail-label").children("Working now"),
         working.length === 0
-          ? h.p.class("rail-empty").children("No worker is running.")
+          ? h.p
+              .class("rail-empty")
+              .children(
+                threads.some((thread) => thread.kind === "worker")
+                  ? "No worker is running."
+                  : "No threads yet. Ask for some work and it shows up here.",
+              )
           : working.map((thread) =>
               h.a
                 .key(thread.id)
@@ -2750,6 +2823,8 @@ export const ThreadPageNoDeps = Html.component({
       query: ListPullRequestChecks,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
     },
+    // Only read for the greeting of a project chat.
+    me: { query: GetMe, args: () => ({}) },
     changeDiff: {
       query: GetChangeDiff,
       args: ({ props, model }) =>
@@ -3097,6 +3172,11 @@ export const ThreadPageNoDeps = Html.component({
         UnstageFile.make({ file }).pipe(Command.asNoop),
       ),
     DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
+    PickedStarter: ($, { text }) =>
+      $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
+        FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
+      ),
+    OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
     StartedToken: ($, { text }) =>
       $.evolve({
         draft: (draft) => (draft.trim() === "" ? text : `${draft.trimEnd()} ${text}`),
@@ -3501,20 +3581,22 @@ export const ThreadPageNoDeps = Html.component({
                           ? null
                           : activityLine(h, "Thinking"),
                         value.entries.length === 0 && pending === null
-                          ? h.div
-                              .class("thread-empty")
-                              .children(
-                                h.h2
-                                  .class("thread-empty-title")
-                                  .children(
-                                    orchestrator ? "What should we work on?" : "No messages yet",
-                                  ),
-                                h.p.children(
-                                  orchestrator
-                                    ? "Describe a task. The project starts a thread for it, or answers from its own context."
-                                    : "Write to this worker directly.",
-                                ),
+                          ? orchestrator && project !== null
+                            ? projectStart(
+                                h,
+                                project,
+                                AsyncResult.getOrElse(h.queries.me, () => null)?.member.name ?? "",
                               )
+                            : h.div
+                                .class("thread-empty")
+                                .children(
+                                  h.h2.class("thread-empty-title").children("No messages yet"),
+                                  h.p.children(
+                                    orchestrator || conversation
+                                      ? "Write the first one."
+                                      : "Write to this worker directly.",
+                                  ),
+                                )
                           : null,
                         ...(orchestrator
                           ? chatTranscript(
@@ -3893,6 +3975,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListCredentials.layer,
     GetModelSettings.layer,
     ListMemory.layer,
+    GetMe.layer,
     ListPullRequestChecks.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,

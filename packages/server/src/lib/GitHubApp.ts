@@ -1,4 +1,4 @@
-import type { GitHubAppInfo, GitHubInstallation } from "@farstep/contract/GitHub";
+import type { GitHubAppInfo, GitHubInstallation, GitHubRepository } from "@farstep/contract/GitHub";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as Hex from "effect/encoding/Hex";
@@ -13,6 +13,8 @@ import * as Schema from "effect/Schema";
 
 export class GitHubError extends Schema.TaggedError<GitHubError>()("GitHubError", {
   message: Schema.String,
+  /** GitHub's HTTP status, when it answered. */
+  status: Schema.optionalKey(Schema.Number),
 }) {}
 
 const API = "https://api.github.com";
@@ -126,7 +128,9 @@ const githubFetch = (path: string, init: RequestInit & { readonly bearer?: strin
     Effect.flatMap(({ status, text }) =>
       status >= 200 && status < 300
         ? Effect.succeed(text)
-        : Effect.fail(new GitHubError({ message: `GitHub ${status}: ${text.slice(0, 300)}` })),
+        : Effect.fail(
+            new GitHubError({ message: `GitHub ${status}: ${text.slice(0, 300)}`, status }),
+          ),
     ),
   );
 
@@ -313,6 +317,105 @@ export const installationToken = (jwt: string, installationId: number) =>
       expiresAt: Date.parse(value.expires_at),
     })),
   );
+
+/* ---------- repositories ---------- */
+
+const RepositoryAnswer = Schema.Struct({
+  full_name: Schema.String,
+  default_branch: Schema.String,
+  private: Schema.Boolean,
+  description: Schema.NullOr(Schema.String),
+  pushed_at: Schema.NullOr(Schema.String),
+  archived: Schema.Boolean,
+});
+
+const repositoryOf = (item: typeof RepositoryAnswer.Type): GitHubRepository => ({
+  slug: item.full_name,
+  defaultBranch: item.default_branch,
+  private: item.private,
+  description: item.description,
+  pushedAt: item.pushed_at === null ? null : Date.parse(item.pushed_at),
+});
+
+const PAGE = 100;
+
+/** 1000 repositories an account; past that, the owner looks one up by name. */
+const REPOSITORY_PAGES = 10;
+
+const RepositoryPage = Schema.Struct({
+  total_count: Schema.Number,
+  repositories: Schema.Array(RepositoryAnswer),
+});
+
+/** The repositories an installation may use, without archived ones (nobody can push to those). */
+export const listRepositories = (token: string) =>
+  Effect.gen(function* () {
+    const read = (page: number) =>
+      githubFetch(`/installation/repositories?per_page=${PAGE}&page=${page}`, {
+        method: "GET",
+        bearer: token,
+      }).pipe(decodeJson(RepositoryPage));
+
+    const first = yield* read(1);
+    const pages = Math.ceil(first.total_count / PAGE);
+
+    const rest = yield* Effect.forEach(
+      Array.from({ length: Math.max(0, Math.min(pages, REPOSITORY_PAGES) - 1) }, (_, at) => at + 2),
+      read,
+      { concurrency: 5 },
+    );
+
+    return {
+      repositories: [first, ...rest]
+        .flatMap((page) => page.repositories)
+        .flatMap((item) => (item.archived ? [] : [repositoryOf(item)])),
+      truncated: pages > REPOSITORY_PAGES,
+    };
+  });
+
+/** GitHub answers 404 for what is not there and for what the token may not see. */
+const orMissing = (error: GitHubError) =>
+  error.status === 404 ? Effect.succeed(null) : Effect.fail(error);
+
+/** owner/name as a path: each part is encoded, so a slug cannot name another endpoint. */
+const repoPath = (slug: string) => `/repos/${slug.split("/").map(encodeURIComponent).join("/")}`;
+
+/** Without a token, GitHub answers for public repositories only. */
+const reader = (token: string | null) =>
+  token === null ? { method: "GET" } : { method: "GET", bearer: token };
+
+export const findRepository = (token: string | null, slug: string) =>
+  githubFetch(repoPath(slug), reader(token)).pipe(
+    decodeJson(RepositoryAnswer),
+    Effect.map(repositoryOf),
+    Effect.catch(orMissing),
+  );
+
+/** Whether the App is installed on a repository, so agents may push to it. */
+export const reaches = (jwt: string, slug: string) =>
+  githubFetch(`${repoPath(slug)}/installation`, { method: "GET", bearer: jwt }).pipe(
+    Effect.catch(orMissing),
+    Effect.map((answer) => answer !== null),
+  );
+
+const BRANCH_PAGES = 3;
+
+/** Branch names, in GitHub's order. */
+export const listBranches = (token: string | null, slug: string) => {
+  const read = (page: number): Effect.Effect<ReadonlyArray<string>, GitHubError> =>
+    githubFetch(`${repoPath(slug)}/branches?per_page=${PAGE}&page=${page}`, reader(token)).pipe(
+      decodeJson(Schema.Array(Schema.Struct({ name: Schema.String }))),
+      Effect.flatMap((list) => {
+        const names = list.map((item) => item.name);
+
+        return list.length < PAGE || page === BRANCH_PAGES
+          ? Effect.succeed(names)
+          : Effect.map(read(page + 1), (more) => [...names, ...more]);
+      }),
+    );
+
+  return read(1);
+};
 
 /** The installation for a repository owner, matched without case. */
 export const installationFor = (

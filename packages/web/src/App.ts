@@ -15,13 +15,8 @@ import {
 import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
 import { AccountPage } from "./components/Account.ts";
 import { PeoplePage } from "./components/People.ts";
-import {
-  ChatPage,
-  NewChatPage,
-  NewProjectPage,
-  ProjectPage,
-  ProjectsPage,
-} from "./components/Pages.ts";
+import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
+import { NewProjectDialog } from "./components/NewProject.ts";
 import { ArtifactPage } from "./components/Artifact.ts";
 import { ControlsPage, ProjectControlsPage } from "./components/Controls.ts";
 import { MemoryPage } from "./components/Memory.ts";
@@ -68,6 +63,8 @@ const AppMessage = UiSchema.TaggedEnum({
   ClosedDrawer: {},
   ToggledCollapsed: {},
   OpenedSearch: {},
+  ClosedNewProject: {},
+  LeftNewProject: {},
   ClosedSearch: {},
   ToggledKeys: {},
   OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
@@ -101,6 +98,9 @@ const pressed = (
   key: Omit<HtmlKeyboard.Shortcut<never>, "message" | "whileTyping">,
 ) => ({ ...key, whileTyping: true, message: AppMessage.PressedKey({ what }) });
 
+/** The New project dialog has an address of its own and stands over the page before it. */
+const isNewProject = (route: AppRoute) => AppRoute.guards.NewProject(route);
+
 /** A shared link is for visitors: it never checks, claims or asks for the owner token. */
 const isShared = (route: AppRoute) => AppRoute.guards.Shared(route);
 
@@ -110,6 +110,8 @@ export const App = Html.component({
   props: Schema.Struct({ route: AppRoute }),
   model: Schema.Struct({
     route: AppRoute,
+    /** The page shown: the route, or the page under the New project dialog. */
+    shown: AppRoute,
     session: Session,
     drawer: Schema.Boolean,
     collapsed: Schema.Boolean,
@@ -140,6 +142,7 @@ export const App = Html.component({
     init: ($) => {
       const next = $.set({
         route: $.props.route,
+        shown: isNewProject($.props.route) ? AppRoute.Projects({}) : $.props.route,
         session: "checking",
         drawer: false,
         collapsed: false,
@@ -161,6 +164,8 @@ export const App = Html.component({
       ChangedRoute: ($, { route }) => {
         const { beside } = $.model;
 
+        if (isNewProject(route)) return $.evolve({ route, drawer: false, search: false });
+
         // The page now shows the thread that was beside it, or is no place for one.
         const keeps =
           beside !== null &&
@@ -169,6 +174,7 @@ export const App = Html.component({
 
         const next = $.evolve({
           route,
+          shown: route,
           drawer: false,
           search: false,
           beside: keeps ? beside : null,
@@ -188,6 +194,14 @@ export const App = Html.component({
       ClosedBeside: ($) => $.evolve({ beside: null }),
       ToggledKeys: ($) => $.evolve({ keys: (open) => !open, search: false }),
       PressedKey: ($, { what }) => $.run(Press.make({ what }).pipe(Command.asNoop)),
+      // Back to the page under the dialog. Opened by its address, there is none in the history.
+      ClosedNewProject: ($) =>
+        $.run(
+          Router.replace(AppRoute, $.model.shown).pipe(
+            Command.map(() => AppMessage.LeftNewProject()),
+          ),
+        ),
+      LeftNewProject: ($) => $.model,
       ClosedSearch: ($) => $.evolve({ search: false }),
       ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
       CheckedSession: ($, { session, notice }) => {
@@ -451,14 +465,14 @@ export const App = Html.component({
         );
       }
 
-      const focus = focusOf(model.route);
+      const focus = focusOf(model.shown);
 
-      const page = AppRoute.match(model.route, {
+      const page = AppRoute.match(model.shown, {
         Home: () => NewChatPage(h, { key: "home" }),
         Projects: () => ProjectsPage(h, { key: "projects" }),
         Chat: ({ params }) =>
           ChatPage(h, { key: `chat-${params.projectId}`, props: { projectId: params.projectId } }),
-        NewProject: () => NewProjectPage(h, { key: "new" }),
+        NewProject: () => null,
         Welcome: () => WelcomePage(h, { key: "welcome" }),
         Settings: () => CredentialsPage(h, { key: "credentials" }),
         Device: () => DevicePage(h, { key: "device" }),
@@ -624,6 +638,12 @@ export const App = Html.component({
                     }),
                   ),
           ),
+          isNewProject(model.route)
+            ? NewProjectDialog(h, {
+                key: "new-project",
+                onEmit: { Closed: () => AppMessage.ClosedNewProject() },
+              })
+            : null,
           model.search
             ? SearchPalette(h, {
                 key: "search",

@@ -9,7 +9,7 @@
  */
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
-import type { GitHubStatus } from "@farstep/contract/GitHub";
+import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
 import {
   EMPTY_SETTINGS,
@@ -94,6 +94,38 @@ const NO_GITHUB: GitHubStatus = {
 };
 
 let devGithub: GitHubStatus = NO_GITHUB;
+
+const devRepo = (
+  slug: string,
+  hours: number,
+  description: string | null,
+  isPrivate = true,
+  defaultBranch = "main",
+): GitHubRepository => ({
+  slug,
+  defaultBranch,
+  private: isPrivate,
+  description,
+  pushedAt: Date.now() - hours * 3_600_000,
+});
+
+const DEV_REPOS: ReadonlyArray<GitHubRepository> = [
+  devRepo("kcc989/farstep", 1, "Cloud agents on your own Cloudflare account", false),
+  devRepo("kcc989/field-notes", 20, "Notes from the greenhouse sensors"),
+  devRepo("kcc989/lamp-log", 75, "When the lamps go on, and why", true, "trunk"),
+  devRepo("kcc989/recipes", 400, null),
+  devRepo("kcc989/tide-table", 900, "Tide times for the harbor", false),
+  devRepo("kcc989/dotfiles", 2400, null, false),
+  devRepo("kcc989/weather-station", 5000, "Firmware for the roof station"),
+];
+
+const devNamed = (list: ReadonlyArray<GitHubRepository>, slug: string) =>
+  list.find((repo) => repo.slug.toLowerCase() === slug.toLowerCase());
+
+/** Public repositories the App is not installed on: a lookup by name finds them. */
+const DEV_PUBLIC: ReadonlyArray<GitHubRepository> = [
+  devRepo("eligrey/FileSaver.js", 9000, "An HTML5 saveAs() implementation", false, "master"),
+];
 
 const DEV_LINEAR: LinearStatus = {
   clientId: null,
@@ -2619,6 +2651,7 @@ const handlers = Api.toLayer({
   StartMcpSignIn: () => Effect.succeed({ url: "https://example.com/authorize" }),
   GetGitHub: () => Effect.succeed(devGithub),
   // The dev api has no GitHub: starting acts as if the owner made and installed the App.
+  // The delay stands for the owner's clicks on GitHub.
   StartGitHubApp: ({ name }) =>
     Effect.sync(() => {
       devGithub = {
@@ -2645,15 +2678,40 @@ const handlers = Api.toLayer({
         apiUrl: DEV_API,
         appApiUrl: DEV_API,
       };
-
-      return { url: "https://github.com/settings/apps/new" };
-    }),
+    }).pipe(
+      Effect.delay("6 seconds"),
+      Effect.forkDetach,
+      Effect.as({ url: "https://github.com/settings/apps/new" }),
+    ),
   RefreshGitHub: () =>
     Effect.sync(() => {
       devGithub = { ...devGithub, checkedAt: Date.now() };
 
       return devGithub;
     }),
+  ListGitHubRepos: () =>
+    Effect.sleep("300 millis").pipe(
+      Effect.as({
+        repositories: devGithub.installations.length === 0 ? [] : DEV_REPOS,
+        truncated: [],
+        failed: [],
+      }),
+    ),
+  FindGitHubRepo: ({ slug }) =>
+    Effect.sync(() => {
+      const own = devGithub.installations.length === 0 ? undefined : devNamed(DEV_REPOS, slug);
+      const repository = own ?? devNamed(DEV_PUBLIC, slug);
+
+      return repository === undefined ? null : { repository, connected: own !== undefined };
+    }),
+  ListGitHubBranches: ({ slug }) =>
+    Effect.sleep("300 millis").pipe(
+      Effect.as([
+        [...DEV_REPOS, ...DEV_PUBLIC].find((repo) => repo.slug === slug)?.defaultBranch ?? "main",
+        "develop",
+        "release/2.4",
+      ]),
+    ),
   ForgetGitHubApp: () =>
     Effect.sync(() => {
       devGithub = NO_GITHUB;

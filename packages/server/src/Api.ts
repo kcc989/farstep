@@ -18,7 +18,7 @@ import {
 } from "@farstep/contract/Environment";
 import { DEFAULT_POLICY, hostAllowed, hostMatches } from "@farstep/contract/Network";
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
-import { appNameProblem, loginProblem } from "@farstep/contract/GitHub";
+import { appNameProblem, loginProblem, slugIn } from "@farstep/contract/GitHub";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
@@ -238,6 +238,23 @@ const deviceNameOf = (body: string, request: HttpServerRequest.HttpServerRequest
 
   return `${browser === "Edg" ? "Edge" : browser}${system === "" ? "" : ` on ${system.replace("Mac OS X", "Mac")}`}`;
 };
+
+/** The owner/name a client sent, or why it is none. */
+const githubSlug = (text: string) => {
+  const slug = slugIn(text);
+
+  return slug === null
+    ? Effect.fail(new Invalid({ message: "Use owner/name, or paste the GitHub address." }))
+    : Effect.succeed(slug);
+};
+
+/** GitHub failed: the log has why, the person gets one line. */
+const githubSilent = (error: GitHubApp.GitHubError) =>
+  Effect.logWarning(error.message).pipe(
+    Effect.andThen(
+      Effect.fail(new Invalid({ message: "GitHub did not answer. Try again in a minute." })),
+    ),
+  );
 
 /**
  * The stored name of a space's repository. Names share one namespace, so a
@@ -597,6 +614,55 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ),
         ),
       );
+
+    /** The repositories of every account the App is installed on. */
+    const githubRepos = Effect.gen(function* () {
+      const installations = (yield* owner().githubInstallations()).filter(
+        (item) => !item.suspended,
+      );
+
+      const read = yield* Effect.forEach(
+        installations,
+        ({ account }) =>
+          Effect.gen(function* () {
+            const token = yield* githubToken(account);
+
+            const list = token === null ? null : yield* GitHubApp.listRepositories(token);
+
+            return { account, list };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning(`GitHub repositories of ${account}: ${error.message}`).pipe(
+                Effect.as({ account, list: null }),
+              ),
+            ),
+          ),
+        { concurrency: 4 },
+      );
+
+      return {
+        repositories: read
+          .flatMap(({ list }) => list?.repositories ?? [])
+          .toSorted((a, b) => (b.pushedAt ?? 0) - (a.pushedAt ?? 0)),
+        truncated: read.flatMap(({ account, list }) => (list?.truncated === true ? [account] : [])),
+        failed: read.flatMap(({ account, list }) => (list === null ? [account] : [])),
+      };
+    });
+
+    /**
+     * What reads a repository: the owner's installation, or any other one for a
+     * public repository (without a token GitHub answers few requests an hour).
+     */
+    const githubReader = (slug: string) =>
+      Effect.gen(function* () {
+        const own = yield* githubToken(slug.split("/")[0] ?? "");
+
+        if (own !== null) return own;
+
+        const other = (yield* owner().githubInstallations()).find((item) => !item.suspended);
+
+        return other === undefined ? null : yield* githubToken(other.account);
+      });
 
     /**
      * Put GitHub auth on a request to github.com or its API, within the chat's
@@ -3395,6 +3461,37 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           RefreshGitHub: (_payload, { headers }) => refreshGithub(apiOrigin(headers)),
+
+          ListGitHubRepos: () => githubRepos,
+
+          FindGitHubRepo: (payload) =>
+            Effect.gen(function* () {
+              const slug = yield* githubSlug(payload.slug);
+              const token = yield* githubReader(slug);
+
+              const repository = yield* GitHubApp.findRepository(token, slug).pipe(
+                Effect.catch(githubSilent),
+              );
+
+              if (repository === null) return null;
+
+              const jwt = yield* githubJwt.pipe(Effect.catch(githubSilent));
+
+              const connected =
+                jwt !== null &&
+                (yield* GitHubApp.reaches(jwt, repository.slug).pipe(Effect.catch(githubSilent)));
+
+              return { repository, connected };
+            }),
+
+          ListGitHubBranches: (payload) =>
+            Effect.gen(function* () {
+              const slug = yield* githubSlug(payload.slug);
+
+              return yield* GitHubApp.listBranches(yield* githubReader(slug), slug).pipe(
+                Effect.catch(githubSilent),
+              );
+            }),
 
           ForgetGitHubApp: () =>
             owner()
