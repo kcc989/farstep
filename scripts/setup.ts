@@ -6,9 +6,9 @@
  *
  * It signs you in to Cloudflare in the browser (or takes an API token), picks
  * the account, checks what the
- * account needs (workers.dev subdomain, R2, Docker for the workspace image),
- * makes a claim code, saves all of it in .env (git ignores it), deploys with
- * Alchemy and prints the link that claims the new deployment. Run it again to
+ * account needs (workers.dev subdomain, R2), makes a claim code, saves all of it
+ * in .env (git ignores it), builds the container images in that account
+ * (scripts/cloud-build.ts, so no Docker is needed here), deploys with Alchemy and prints the link that claims the new deployment. Run it again to
  * redeploy: it reuses .env and asks nothing it already knows.
  *
  * Flags: --stage <name> (default prod), --yes (no questions; read .env and the
@@ -23,6 +23,7 @@ import {
   STACK_NAME,
   toHostname,
 } from "../packages/server/src/lib/DeployConfig.ts";
+import { buildImages, type Images } from "./cloud-build.ts";
 
 const CF = "https://api.cloudflare.com/client/v4";
 
@@ -132,7 +133,7 @@ const cf = async <T>(token: string, path: string, init: RequestInit = {}) => {
 const errorsOf = (response: CfResponse<unknown>) =>
   response.errors.map((error) => `${error.message} (${error.code})`).join("; ");
 
-// 1. The name, Bun and Docker.
+// 1. The name and Bun.
 const wantedName = known("FARSTEP_NAME");
 
 // DeployConfig falls back to the default name; here that would deploy to another copy.
@@ -141,29 +142,7 @@ if (wantedName !== "" && wantedName !== STACK_NAME)
 
 step("Checking local tools");
 
-const dockerRuns = () =>
-  Bun.spawnSync(["docker", "info"], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
-
-if (Bun.which("docker") === null)
-  fail(
-    "Docker is not installed. The deploy builds the image that agents work in with it.\n" +
-      `  Install Docker Desktop (https://docs.docker.com/get-started/get-docker/), then run \`${COMMAND}\` again.\n` +
-      "  Without Docker, deploy from a GitHub fork: docs/self-host.md, Path B.",
-  );
-
-if (!dockerRuns() && !yes && process.platform === "darwin") {
-  say("  Starting Docker. This can take a minute.");
-  Bun.spawnSync(["open", "-a", "Docker"], { stdout: "ignore", stderr: "ignore" });
-
-  for (let tries = 0; tries < 45 && !dockerRuns(); tries++) await Bun.sleep(2000);
-}
-
-while (!dockerRuns()) {
-  if (!pause("Docker is not running. Start it."))
-    fail(`Docker is not running. Start it, then run \`${COMMAND}\` again.`);
-}
-
-say(`  Bun ${Bun.version}, Docker running.`);
+say(`  Bun ${Bun.version}.`);
 
 // 2. Sign in: in the browser through Alchemy's Cloudflare OAuth (the default),
 // or with an API token (needed for CI, and for anyone who prefers one).
@@ -293,9 +272,7 @@ if (canCheck) {
 
   say(`  ${account.result.name} ${dim(accountId)}`);
 } else {
-  say(
-    "  Could not read the sign-in here, so the account checks are skipped. The deploy still runs.",
-  );
+  say("  Could not read the sign-in here, so the account checks are skipped.");
 }
 
 // 4. workers.dev subdomain: both Workers answer on it.
@@ -513,10 +490,30 @@ if (flag("check")) {
   process.exit(0);
 }
 
-// 11. Deploy.
-step(
-  `Deploying stage "${stage}" (the first deploy builds the workspace image: about 5-10 minutes)`,
-);
+// 11. The container images, built in the account. Only a change to them builds again.
+step("Building the container images in your Cloudflare account (the first time: some minutes)");
+
+if (!canCheck)
+  fail(
+    `The build needs the Cloudflare sign-in, which could not be read. Run \`${COMMAND}\` again with\n` +
+      "  an API token in CLOUDFLARE_API_TOKEN.",
+  );
+
+const makeImages = async (): Promise<Images> => {
+  try {
+    return await buildImages({ token, accountId, stage, say: (text) => say(`  ${text}`) });
+  } catch (error) {
+    return fail(
+      `${error instanceof Error ? error.message : String(error)}\n\n` +
+        `  Fix the error above, then run \`${COMMAND}\` again.`,
+    );
+  }
+};
+
+const images = await makeImages();
+
+// 12. Deploy.
+step(`Deploying stage "${stage}"`);
 
 const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--yes"], {
   stdio: ["inherit", "inherit", "inherit"],
@@ -532,13 +529,15 @@ const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--y
     FARSTEP_ACCESS_EMAIL: accessEmail,
     FARSTEP_DOMAIN: domain,
     FARSTEP_API_DOMAIN: apiDomain,
+    FARSTEP_WORKSPACE_IMAGE: images.workspace,
+    FARSTEP_SANDBOX_IMAGE: images.sandbox,
   },
 });
 
 if (deploy.exitCode !== 0)
   fail(`The deploy failed. Fix the error above, then run \`${COMMAND}\` again.`);
 
-// 12. Find the web Worker and print the claim link.
+// 13. Find the web Worker and print the claim link.
 const web = canCheck ? (await workersOf("web"))[0] : undefined;
 
 const workersDevUrl =

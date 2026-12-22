@@ -12,7 +12,7 @@ Run your own copy on your own Cloudflare account (Workers Paid plan):
 npx farstep       # signs in to Cloudflare in the browser, deploys, prints your claim link
 ```
 
-No Docker? [Fork the repo](https://github.com/kcc989/farstep/fork) and let GitHub Actions deploy it. See
+No terminal? [Fork the repo](https://github.com/kcc989/farstep/fork) and let GitHub Actions deploy it. See
 [docs/self-host.md](docs/self-host.md) for both paths, the token permissions
 and what it costs.
 

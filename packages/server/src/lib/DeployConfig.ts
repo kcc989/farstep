@@ -24,6 +24,18 @@ export const STACK_NAME = /^[A-Za-z][A-Za-z0-9-]{0,30}$/.test(read("FARSTEP_NAME
 /** The lower-case prefix Cloudflare resource names use. */
 export const RESOURCE_PREFIX = STACK_NAME.toLowerCase();
 
+/** Must be the version of the installed `@cloudflare/sandbox`: its server is in the image. */
+export const SANDBOX_SOURCE = "docker.io/cloudflare/sandbox:0.12.1";
+
+/**
+ * Finished images in the account's own registry, by digest. `bun run setup`
+ * builds them in the account and sets both, so the deploy needs no Docker. When
+ * they are empty (CI), Alchemy builds and copies the images with Docker.
+ */
+export const WORKSPACE_IMAGE = read("FARSTEP_WORKSPACE_IMAGE");
+
+export const SANDBOX_IMAGE = read("FARSTEP_SANDBOX_IMAGE") || SANDBOX_SOURCE;
+
 const HOSTNAME = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 /** A bare hostname from a value that may carry a scheme or path; undefined when it is not one. */

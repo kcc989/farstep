@@ -1,11 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { CiSandbox } from "./ci/worker.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
+import { SANDBOX_IMAGE } from "./lib/DeployConfig.ts";
 import { INSTANCE } from "./lib/Box.ts";
 import { PipelineWorkspaces } from "./Storage.ts";
-
-/** Must be the version of the installed `@cloudflare/sandbox`: its server is in the image. */
-const SANDBOX_IMAGE = "docker.io/cloudflare/sandbox:0.12.1";
 
 /**
  * Where pipelines run: Cloudflare's CI SDK (a Workflow and one sandbox for each

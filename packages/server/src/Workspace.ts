@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { WORKSPACE_IMAGE } from "./lib/DeployConfig.ts";
 
 /**
  * The workspace image. A Durable Object (Thread or Credential) owns one
@@ -7,5 +8,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
  */
 export class Workspace extends Cloudflare.Container<Workspace>()("Workspace", {
   schedulingPolicy: "durable_object",
-  context: `${import.meta.dirname}/../workspace`,
+  ...(WORKSPACE_IMAGE === ""
+    ? { context: `${import.meta.dirname}/../workspace` }
+    : { image: WORKSPACE_IMAGE }),
 }) {}

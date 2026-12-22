@@ -12,6 +12,8 @@ on:
       - packages/server/**
       - packages/contract/**
       - scripts/acceptance.ts
+      - scripts/cloud-build.ts
+      - scripts/cloud-build/**
       - alchemy.run.ts
       - bun.lock
       - .github/workflows/diag.yml
@@ -46,6 +48,14 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
+      # As `npx farstep` does it: the images are built in the Cloudflare account, and the
+      # deploy has no Docker. The deploy after a merge (ci.yml) is the one that uses Docker.
+      - name: Take Docker away
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          ! docker info
+      - name: Build the images in the account
+        run: bun scripts/cloud-build.ts --stage diag | tee -a "$GITHUB_ENV"
       - name: Deploy (stage diag)
         run: bun alchemy deploy --stage diag --yes
       - name: Find the diag Api and claim it
