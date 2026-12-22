@@ -119,6 +119,8 @@ import * as SetupCache from "./lib/SetupCache.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import * as Draft from "./lib/Draft.ts";
 import * as Runs from "./lib/Runs.ts";
+import { MessageSource } from "@farstep/contract/Run";
+import { sourceOf } from "./lib/Source.ts";
 import * as Team from "./lib/Team.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -152,10 +154,6 @@ interface WakeHooks {
 interface LandHooks {
   run: (head: string | null) => Effect.Effect<boolean, never, RuntimeContext>;
 }
-
-/** Request ids that Farstep makes: such a message is not the owner's own. */
-export const MACHINE_REQUEST =
-  /^(?:relay|route|sched|agent|issue|github-issue|evt|linear|autofix|review|appr|mcp|wake|ci|ask|react)[:-]/;
 
 /** The message that has the agent's 👀, until the agent answers. */
 const SEEN_ON = "react:seen";
@@ -223,6 +221,8 @@ export type TurnContext = typeof TurnContext.Type;
 
 const Queued = Schema.Struct({
   requestId: Schema.String,
+  /** Read it with `sourceOf`: messages stored before this field have none. */
+  source: Schema.optional(MessageSource),
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   /** In a shared project: who wrote it, or whose work it carries on. */
@@ -235,6 +235,7 @@ type Queued = typeof Queued.Type;
 
 const Turn = Schema.Struct({
   requestId: Schema.String,
+  source: Schema.optional(MessageSource),
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   author: Schema.optionalKey(Author),
@@ -496,8 +497,8 @@ const askedIn = (turn: Turn) => ({
 });
 
 /** A message as the agent reads it. Only a person's own words carry their name. */
-const spoken = (item: Pick<Queued, "requestId" | "text" | "author">) =>
-  MACHINE_REQUEST.test(item.requestId) ? item.text : Team.withAuthor(item.text, item.author);
+const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author">) =>
+  sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
 
 /** The messages between people that a thread keeps for its next turn. */
 const HEARD_LIMIT = 100;
@@ -1733,6 +1734,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             "run",
             Runs.start({
               requestId: turn.requestId,
+              source: sourceOf(turn),
               author: turn.author,
               text: turn.text,
               model: choice?.model ?? "unknown",
@@ -2560,6 +2562,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           turn = {
             requestId: next.requestId,
+            source: sourceOf(next),
             text: next.text,
             attachments: next.attachments ?? [],
             ...Runs.authored(next.author),
@@ -2904,7 +2907,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const kickWarm = warm.schedule("open", { after: 0, payload: null }).pipe(Effect.ignore);
 
       /** Queue a turn from inside the thread (an MCP result that arrived later). */
-      const enqueue = (requestId: string, text: string, shown: Entry) =>
+      const enqueue = (source: MessageSource, requestId: string, text: string, shown: Entry) =>
         Effect.gen(function* () {
           const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
 
@@ -2917,7 +2920,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (current.summary.state === "Resolved") return;
 
-          yield* saveMeta({ ...current, queue: [...current.queue, { requestId, text }] });
+          yield* saveMeta({ ...current, queue: [...current.queue, { requestId, source, text }] });
           yield* kick;
         });
 
@@ -2928,7 +2931,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
         append: (entry) => append(entry),
-        enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
+        enqueue: (requestId, text, shown) => enqueue("approval", requestId, text, shown),
       });
 
       // The wake jobs are made before what they run, so they read it here.
@@ -2988,7 +2991,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         kv,
         now: () => Date.now(),
         append: (entry) => append(entry),
-        enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
+        enqueue,
         scheduleReminder: (id, afterMs) =>
           reminderJob.schedule(id, { after: afterMs, payload: { id } }).pipe(Effect.orDie),
         startCi: ciJob.schedule("ci", { every: "1 minute", payload: null }).pipe(Effect.orDie),
@@ -3036,7 +3039,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         allowed: (server) =>
           Effect.map(meta, (current) => current.context?.mcpTools?.[server] ?? null),
         append: (entry) => append(entry),
-        enqueue,
+        enqueue: (requestId, text, shown) => enqueue("tool-result", requestId, text, shown),
         schedulePoll: (afterMs) =>
           mcpPoll.schedule("poll", { after: afterMs, payload: null }).pipe(Effect.ignore),
         roots: meta.pipe(
@@ -3152,6 +3155,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (asked !== true) {
               yield* setState("Idle");
               yield* enqueue(
+                "conflict",
                 requestId,
                 `The owner tried to merge your change, but it conflicts with newer work on ${change.base}. Run \`git fetch base\`, merge \`base/${change.base}\` into your branch (in a checkout with no remote \`base\`, use \`origin\`), fix the conflicts so that both changes keep their purpose, run the checks and commit. The owner then looks at the result and merges again.`,
                 Entry.cases.Notice.make({
@@ -3500,6 +3504,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             Effect.gen(function* () {
               yield* keep(fix.seen);
               yield* enqueue(
+                "auto-fix",
                 fix.requestId,
                 fix.prompt,
                 Entry.cases.Notice.make({ id: "", at: 0, text: fix.notice }),
@@ -3603,9 +3608,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           text: string,
           requestId: string,
           context: TurnContext,
-          shown?: EntryDraft,
-          attachments: ReadonlyArray<Attachment> = [],
-          author?: Author,
+          shown: EntryDraft | undefined,
+          attachments: ReadonlyArray<Attachment>,
+          author: Author | undefined,
+          source: MessageSource,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -3615,7 +3621,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
 
             // The owner's own words answer open questions, and let the thread wake itself again.
-            if (shown === undefined && !MACHINE_REQUEST.test(requestId)) yield* selfWake.ownerWrote;
+            if (source === "person") yield* selfWake.ownerWrote;
 
             const before = yield* meta;
 
@@ -3646,6 +3652,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ...current.queue,
                 {
                   requestId,
+                  source,
                   text,
                   attachments: [...attachments],
                   waiting,
@@ -3771,6 +3778,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               queue: [
                 {
                   requestId,
+                  source: "reaction",
                   text: Reactions.answerText(news, entry),
                   ...Runs.authored(author),
                 },
@@ -3791,7 +3799,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (turn === null) return "No turn runs.";
 
-            if (MACHINE_REQUEST.test(turn.requestId) && (turn.joined ?? []).length === 0)
+            if (sourceOf(turn) !== "person" && (turn.joined ?? []).length === 0)
               return "No person's message started this turn, so there is none to react to.";
 
             const recent = yield* entriesAfter(Math.max(0, current.seq - 500), 500);
@@ -4092,11 +4100,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          * Add a system entry (routing, reports, notices) without running a turn. A caller that
          * may try again gives a `noteId`, and the entry is added once.
          */
-        /** Something happened that this chat's agent must look at: run a turn on it. */
+        /** A pipeline ended that this chat's agent must look at: run a turn on it. */
         wake: (requestId: string, text: string, notice: string, context: TurnContext) =>
           Effect.gen(function* () {
             yield* saveMeta({ ...(yield* meta), context });
             yield* enqueue(
+              "checks",
               requestId,
               text,
               Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
@@ -4141,6 +4150,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                       autoFix: { ...seen, failedSha: sha, rounds: seen.rounds + 1 },
                     });
                     yield* enqueue(
+                      "auto-fix",
                       Lifecycle.requestIdOf(ended),
                       text,
                       Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
@@ -4163,9 +4173,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* append(draft);
           }),
 
-        /** Queue work that Farstep asks of the agent, shown as a notice. Once for each id. */
+        /** Queue what a review agent found, shown as a notice. Once for each id. */
         ask: (requestId: string, text: string, notice: string) =>
-          enqueue(requestId, text, Entry.cases.Notice.make({ id: "", at: 0, text: notice })),
+          enqueue(
+            "review",
+            requestId,
+            text,
+            Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+          ),
 
         /** Tell the owner in the chat why it waits, when no turn runs. */
         waitForOwner: (reason: string) =>
