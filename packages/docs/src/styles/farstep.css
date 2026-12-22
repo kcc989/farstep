@@ -24,7 +24,7 @@
   --sl-color-accent-high: var(--ink);
   --sl-color-bg: var(--sheet);
   --sl-color-bg-nav: var(--sheet);
-  --sl-color-bg-sidebar: var(--canvas);
+  --sl-color-bg-sidebar: var(--side);
   --sl-color-bg-inline-code: var(--bubble);
   --sl-color-hairline: var(--line);
   --sl-color-hairline-light: var(--line);
