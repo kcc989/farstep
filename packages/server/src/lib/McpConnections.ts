@@ -124,7 +124,7 @@ export const pack = (kv: KvStore, connection: McpConnection) =>
     return { connection, kept } satisfies Handover;
   });
 
-/** Drops what `pack` read, once the person's Owner has it. */
+/** Drops what `pack` read, once the person has removed the connection. */
 export const unpack = (kv: KvStore, id: string) =>
   Effect.forEach(KEPT, (kind) => kv.remove(`${kind}:${id}`), { discard: true });
 

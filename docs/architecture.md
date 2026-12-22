@@ -150,7 +150,8 @@ Connections belong to a person. Tokens live in the `Owner` DO, encrypted.
   A shared project has only what its people turned on, each with their own sign-in.
 - **Projects from before that** have connections of their own and no `gateway`. The first
   read hands them to the person with their sealed sign-ins, and gives the project a gateway
-  with only those, under the names it knows.
+  with only those, under the names it knows. Its own copy stays for a rollback, until the
+  person removes the connection.
 - Mode A: the `Thread` DO calls the MCP server directly.
 - Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
   `McpGateway` adds the token.

@@ -362,6 +362,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /**
        * A project from before connections belonged to a person hands them over with their
        * sign-ins, once. Its gateway then lets through those and no others, so it gains nothing.
+       * Its own copy stays, so that the version before this one still works after a rollback.
        */
       const gateway = handing.withPermits(1)(
         Effect.gen(function* () {
@@ -392,14 +393,33 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             })),
           };
 
-          yield* saveInfo({ ...(yield* info), mcp: [], gateway: next });
-          yield* Effect.forEach(project.mcp, ({ id }) => McpConnections.unpack(kv, id), {
-            discard: true,
-          });
+          yield* saveInfo({ ...(yield* info), gateway: next });
 
           return next;
         }),
       );
+
+      /** Drops the copy of each connection that its person has removed since, with its sign-in. */
+      const forgetRemoved = Effect.gen(function* () {
+        const project = yield* info;
+
+        if (project.gateway === undefined || project.mcp.length === 0) return;
+
+        const space = yield* spaceOfEntry(inTeam() ? project.sharing?.sharedBy : undefined);
+
+        if (space === null) return;
+
+        const held = yield* owners.getByName(space).mcpConnections();
+        const gone = project.mcp.filter(({ id }) => !held.some((item) => item.id === id));
+
+        if (gone.length === 0) return;
+
+        yield* Effect.forEach(gone, ({ id }) => McpConnections.unpack(kv, id), { discard: true });
+        yield* saveInfo({
+          ...(yield* info),
+          mcp: project.mcp.filter((item) => !gone.includes(item)),
+        });
+      });
 
       /** The connections this project may use now, with the space that holds each. */
       const reach = Effect.gen(function* () {
@@ -557,6 +577,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /** The project as clients see it, with the connections it may use. */
       const toClient = Effect.gen(function* () {
         const connections = (yield* reach).map((item) => item.connection);
+
+        yield* forgetRemoved;
 
         return { ...(yield* settled), mcp: connections };
       });
