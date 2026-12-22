@@ -89,7 +89,7 @@ jobs:
       - name: Egress probe
         run: bun scripts/acceptance.ts probe
         continue-on-error: true
-      # Checks for stored repositories: one pipeline from a pushed settings file to its logs.
+      # Checks for stored repositories: pipelines on Cloudflare's CI SDK, from a pushed CI file to logs.
       - name: Pipeline on a stored repository
         if: always()
         run: bun scripts/acceptance.ts pipeline

@@ -1051,8 +1051,10 @@ const program = Effect.gen(function* () {
     }
 
     case "pipeline": {
-      // One pipeline on a real container: a stored repository with a settings file, pushed from
-      // here, then Run checks. It must clone through the proxy, run each step and keep its logs.
+      // Pipelines on real sandboxes: a stored repository with a CI file, pushed from here, then
+      // Run checks. The steps must clone and install through the proxy, hand their workspace on,
+      // and keep their logs. The second pipeline must take the install from the cache. The third
+      // has a CI file that never ends, which must fail alone.
       const project = yield* newProject(`acceptance-pipeline-${Date.now()}`);
       const name = `acceptance-${Date.now().toString(36)}`;
 
@@ -1062,15 +1064,26 @@ const program = Effect.gen(function* () {
       const secret = access.token.split("?expires=")[0] ?? access.token;
       const remote = access.remote.replace(/^https:\/\//, `https://x:${secret}@`);
 
-      const config = JSON.stringify({
-        setup: "echo setup-ran",
-        checks: [
-          { name: "node", run: "node --version" },
-          { name: "git", run: "git ls-remote origin HEAD" },
-        ],
-        deploy: { run: 'test "$CLOUDFLARE_API_TOKEN" = farstep-egress && echo deploy-ran $MARK' },
-        env: { MARK: "from-env" },
-      });
+      const file = `interface Options { name: string; command: string }
+
+export default async function build(ci: any): Promise<void> {
+  const check = (name: string, command: string): Options => ({ name, command });
+  const installed = await ci.runner({
+    ...check("install", "npm install --no-audit --no-fund && bun install && echo install-ran"),
+    cache: { inputs: ["package.json"] },
+  });
+  await Promise.all([
+    installed.runner(check("node", 'node -e "console.log(require(process.argv[1])(3))" is-odd && test -z "$CLOUDFLARE_API_TOKEN"')),
+    installed.runner({ ...check("env", 'echo "mark $MARK on $FARSTEP_BRANCH"'), env: { MARK: "from-env" } }),
+  ]);
+  await installed.runner({
+    ...check("ship", 'test "$CLOUDFLARE_API_TOKEN" = farstep-egress && echo deploy-ran'),
+    deploy: true,
+  });
+}
+`;
+
+      const manifest = JSON.stringify({ name: "acceptance", dependencies: { "is-odd": "3.0.1" } });
 
       const pushed = yield* Effect.promise(async () => {
         const dir = `/tmp/acceptance-pipeline-${Date.now()}`;
@@ -1079,9 +1092,25 @@ const program = Effect.gen(function* () {
           [
             "sh",
             "-c",
-            `git clone -q "$REMOTE" ${dir} && cd ${dir} && mkdir -p .farstep && printf %s "$CONFIG" > .farstep/ci.json && git add -A && git -c user.name=acceptance -c user.email=acceptance@farstep.internal commit -q -m "Add checks" && git push -q origin HEAD:main`,
+            `set -e
+git clone -q "$REMOTE" ${dir}
+cd ${dir}
+git config user.name acceptance
+git config user.email acceptance@farstep.internal
+mkdir -p .farstep
+printf %s "$CI_FILE" > .farstep/ci.ts
+printf %s "$MANIFEST" > package.json
+git add -A
+git commit -q -m "Add checks"
+git push -q origin HEAD:main
+echo "export default async function build() { for (;;) {} }" > .farstep/ci.ts
+git commit -q -a -m "Never end"
+git push -q origin HEAD:endless`,
           ],
-          { env: { ...process.env, REMOTE: remote, CONFIG: config }, stderr: "pipe" },
+          {
+            env: { ...process.env, REMOTE: remote, CI_FILE: file, MANIFEST: manifest },
+            stderr: "pipe",
+          },
         );
 
         const code = await child.exited;
@@ -1099,59 +1128,85 @@ const program = Effect.gen(function* () {
         return;
       }
 
-      const started = yield* client.StartPipeline({ projectId: project.id, repository: name });
-      const t0 = Date.now();
-      let pipeline = started;
+      const runPipeline = (branch: string) =>
+        Effect.gen(function* () {
+          const t0 = Date.now();
 
-      while (
-        (pipeline.state === "queued" || pipeline.state === "running") &&
-        Date.now() - t0 < 5 * MINUTE
-      ) {
-        yield* Effect.sleep("3 seconds");
-        pipeline = yield* client.GetPipeline({
-          projectId: project.id,
-          repository: name,
-          pipelineId: started.id,
+          const started = yield* client.StartPipeline({
+            projectId: project.id,
+            repository: name,
+            branch,
+          });
+
+          let pipeline = started;
+
+          while (
+            (pipeline.state === "queued" || pipeline.state === "running") &&
+            Date.now() - t0 < 6 * MINUTE
+          ) {
+            yield* Effect.sleep("3 seconds");
+            pipeline = yield* client.GetPipeline({
+              projectId: project.id,
+              repository: name,
+              pipelineId: started.id,
+            });
+          }
+
+          const logs = new Map<string, string>();
+
+          for (const [step, item] of pipeline.steps.entries()) {
+            const log = yield* client.GetPipelineLog({
+              projectId: project.id,
+              repository: name,
+              pipelineId: started.id,
+              step,
+            });
+
+            logs.set(item.name, log.text);
+          }
+
+          console.log(
+            JSON.stringify({
+              branch,
+              state: pipeline.state,
+              note: pipeline.note,
+              seconds: Math.round((Date.now() - t0) / 1000),
+              steps: pipeline.steps.map((step) => `${step.name}:${step.state}:${step.exitCode}`),
+              logs: [...logs].map(([step, text]) => `${step}: ${text.slice(-400)}`),
+            }),
+          );
+
+          return { pipeline, log: (step: string) => logs.get(step) ?? "" };
         });
-      }
 
-      const logs = yield* Effect.forEach(pipeline.steps, (_, step) =>
-        client.GetPipelineLog({
-          projectId: project.id,
-          repository: name,
-          pipelineId: started.id,
-          step,
-        }),
-      );
+      const first = yield* runPipeline("main");
+      const second = yield* runPipeline("main");
+      const endless = yield* runPipeline("endless");
 
-      const summary =
-        pipeline.sha === ""
-          ? null
-          : yield* client.GetChecks({ projectId: project.id, repository: name, sha: pipeline.sha });
+      const summary = yield* client.GetChecks({
+        projectId: project.id,
+        repository: name,
+        sha: first.pipeline.sha,
+      });
 
       const checks = {
-        ended: pipeline.state === "success",
+        ended: first.pipeline.state === "success",
         fourSteps:
-          pipeline.steps.length === 4 && pipeline.steps.every((step) => step.state === "success"),
-        setupLog: (logs[0]?.text ?? "").includes("setup-ran"),
-        gitThroughProxy: /[0-9a-f]{40}/.test(logs[2]?.text ?? ""),
-        deployLog: (logs[3]?.text ?? "").includes("deploy-ran from-env"),
-        summary: summary?.state === "success" && summary.checks.length === 4,
+          first.pipeline.steps.length === 4 &&
+          first.pipeline.steps.every((step) => step.state === "success"),
+        installLog: first.log("install").includes("install-ran"),
+        workspaceHandedOn: first.log("node").includes("true"),
+        envLog: first.log("env").includes("mark from-env on main"),
+        deployLog: first.log("ship").includes("deploy-ran"),
+        summary: summary.state === "success" && summary.checks.length === 4,
+        cached:
+          second.pipeline.state === "success" && !second.log("install").includes("install-ran"),
+        endlessFails: endless.pipeline.state === "failure" && endless.pipeline.note !== null,
       };
 
       const pass = Object.values(checks).every(Boolean);
 
-      console.log(
-        JSON.stringify({
-          ...checks,
-          pass,
-          seconds: Math.round((Date.now() - t0) / 1000),
-          state: pipeline.state,
-          note: pipeline.note,
-          steps: pipeline.steps.map((step) => `${step.name}:${step.state}:${step.exitCode}`),
-          logs: pass ? undefined : logs.map((log) => log.text.slice(-300)),
-        }),
-      );
+      console.log(JSON.stringify({ ...checks, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 

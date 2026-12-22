@@ -29,3 +29,19 @@ export const Snapshots = Cloudflare.R2.Bucket("Snapshots", {
     },
   ],
 });
+
+/**
+ * What pipelines leave between their steps (see ci/worker.ts): the workspace a
+ * step ended with, for the steps after it and as the cache of the next
+ * pipeline. A cache only. The CI SDK stops using one after a week; this rule
+ * removes the bytes a day later.
+ */
+export const PipelineWorkspaces = Cloudflare.R2.Bucket("PipelineWorkspaces", {
+  lifecycleRules: [
+    {
+      id: "expire-pipeline-workspaces",
+      deleteObjectsTransition: { condition: { type: "Age", maxAge: 8 * 24 * 60 * 60 } },
+      abortMultipartUploadsTransition: { condition: { type: "Age", maxAge: 24 * 60 * 60 } },
+    },
+  ],
+});

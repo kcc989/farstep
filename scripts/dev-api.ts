@@ -2070,7 +2070,7 @@ const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
       state: "running",
       endedAt: null,
       steps: [
-        devStep("setup", "setup", "bun install --frozen-lockfile", "success", t1 + 5000, 9),
+        devStep("setup", "install", "bun install --frozen-lockfile", "success", t1 + 5000, 9),
         devStep("check", "lint", "bun run lint", "success", t1 + 14_000, 6),
         devStep("check", "typecheck", "bun run typecheck", "running", t1 + 20_000, 0),
         devStep("check", "test", "bun run test", "queued", 0, 0),
@@ -2081,7 +2081,7 @@ const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
       state: "success",
       endedAt: t2 + 96_000,
       steps: [
-        devStep("setup", "setup", "bun install --frozen-lockfile", "success", t2 + 5000, 11),
+        devStep("setup", "install", "bun install --frozen-lockfile", "success", t2 + 5000, 11),
         devStep("check", "lint", "bun run lint", "success", t2 + 16_000, 6),
         devStep("check", "typecheck", "bun run typecheck", "success", t2 + 22_000, 19),
         devStep("check", "test", "bun run test", "success", t2 + 41_000, 27),
@@ -2093,7 +2093,7 @@ const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
       state: "failure",
       endedAt: t3 + 71_000,
       steps: [
-        devStep("setup", "setup", "bun install --frozen-lockfile", "success", t3 + 5000, 10),
+        devStep("setup", "install", "bun install --frozen-lockfile", "success", t3 + 5000, 10),
         devStep("check", "lint", "bun run lint", "success", t3 + 15_000, 6),
         devStep("check", "typecheck", "bun run typecheck", "success", t3 + 21_000, 18),
         devStep("check", "test", "bun run test", "failure", t3 + 39_000, 28),

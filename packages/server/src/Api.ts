@@ -75,6 +75,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import Credential from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
+import { CiWorker } from "./Ci.ts";
+import * as CiClient from "./lib/CiClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
@@ -371,7 +373,7 @@ const withCors = (response: HttpServerResponse.HttpServerResponse) =>
  */
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
-  Effect.map(ProgramWorker, (programs) => ({
+  Effect.map(Effect.all([ProgramWorker, CiWorker]), ([programs, ci]) => ({
     main: import.meta.url,
     // Optional custom domain (FARSTEP_API_DOMAIN). Unset: workers.dev only.
     domain: API_DOMAIN,
@@ -395,6 +397,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       [CodeMode.BINDING]: Cloudflare.DurableObject("ProgramSandbox", {
         scriptName: programs.workerName,
       }),
+      // Runs the pipelines of repositories stored in Farstep.
+      [CiClient.BINDING]: ci,
     },
   })),
   Effect.gen(function* () {
@@ -524,6 +528,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (target === null || props.projectId === null)
           return HttpServerResponse.text("Not a git request\n", { status: 404 });
 
+        if (props.ci !== undefined && target.write) return denied("a pipeline cannot push");
+
         const project = yield* projects.getByName(props.projectId).get();
 
         const listed = project.repositories.some(
@@ -563,6 +569,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             .getByName(stored)
             .start({
               projectId: props.projectId,
+              store: stored,
               repository: target.name,
               defaultBranch,
               branch: moved.branch,
@@ -749,6 +756,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const kind = GitHubApp.classify(request.method, url, query);
 
         if (kind === null) return null;
+
+        if (kind.write && props.ci !== undefined) return denied("a pipeline cannot change GitHub");
 
         const access =
           system || props.threadId === null
@@ -1091,7 +1100,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // Linear's API is open to every chat while Linear is connected; the token stays here.
         const linearHost =
-          url.hostname === Linear.API_HOST && (yield* owner().linearAuth()) !== null;
+          props.ci === undefined &&
+          url.hostname === Linear.API_HOST &&
+          (yield* owner().linearAuth()) !== null;
 
         const policy = environment ?? DEFAULT_POLICY;
 
@@ -1132,6 +1143,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const value = sealed[secret.name];
 
             if (value === undefined || !hostMatches(url.hostname, secret.host)) continue;
+
+            // Any branch can hold any check, so only a deploy step gets the deploy token.
+            if (props.ci === "check" && url.hostname === Checks.DEPLOY_HOST) continue;
 
             const plain = yield* unseal(value);
 
@@ -1984,7 +1998,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (repo === undefined) return yield* notFound("repository", name);
 
-        return { repo, stub: pipelines.getByName(codeName(yield* Spaces.space, name)) };
+        const store = codeName(yield* Spaces.space, name);
+
+        return { repo, store, stub: pipelines.getByName(store) };
       });
 
     /** One memory repository: general for null, else the project's. Older memory seeds it. */
@@ -2748,7 +2764,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           StartPipeline: (payload) =>
             Effect.gen(function* () {
-              const { stub, repo } = yield* pipelineOf(payload.projectId, payload.repository);
+              const { stub, store, repo } = yield* pipelineOf(
+                payload.projectId,
+                payload.repository,
+              );
+
               const branch = payload.branch?.trim() || repo.defaultBranch;
 
               if (!Checks.isBranch(branch))
@@ -2756,6 +2776,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               return yield* stub.start({
                 projectId: payload.projectId,
+                store,
                 repository: repo.slug,
                 defaultBranch: repo.defaultBranch,
                 branch,
@@ -4298,22 +4319,101 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
       });
 
-    return {
-      fetch: Effect.gen(function* () {
-        const props = Schema.decodeUnknownOption(InterceptProps)(yield* exec.props);
+    /** An internal call, in the space of the project it comes from. */
+    const internal = (props: InterceptProps) =>
+      Effect.gen(function* () {
+        const inSpace = props.projectId === null ? null : yield* spaceOfProject(props.projectId);
 
-        if (Option.isNone(props)) return yield* publicRoutes;
-
-        // Internal calls act in the space of the project they come from.
-        const projectId = props.value.projectId;
-        const inSpace = projectId === null ? null : yield* spaceOfProject(projectId);
-
-        return yield* InterceptProps.match(props.value, {
+        return yield* InterceptProps.match(props, {
           Egress: egress,
           Mcp: mcpGateway,
           Context: contextHost,
           Upcall: upcall,
         }).pipe(Effect.provideService(Spaces.CurrentSpace, inSpace));
+      });
+
+    /* ---------- calls from the Ci Worker ---------- */
+
+    /** The projects of live pipelines, by key, so that an install of many packages asks once. */
+    const ciProjects = new Map<string, { readonly projectId: string; readonly until: number }>();
+
+    const ciProject = (run: Checks.RunRef) =>
+      Effect.gen(function* () {
+        const id = `${run.store}/${run.id}/${run.key}`;
+        const known = ciProjects.get(id);
+
+        if (known !== undefined && known.until > Date.now()) return known.projectId;
+
+        ciProjects.delete(id);
+
+        const projectId = yield* pipelines.getByName(run.store).projectOf(run.id, run.key);
+
+        if (projectId !== null) ciProjects.set(id, { projectId, until: Date.now() + 30_000 });
+
+        return projectId;
+      });
+
+    /**
+     * A call of the Ci Worker for a live pipeline: a step's result, or a request a
+     * step's sandbox made, which goes through the egress proxy. The binding brings
+     * no props, so the pipeline's own key is the proof.
+     */
+    const ciCall = (header: string) =>
+      Effect.gen(function* () {
+        const run = Schema.decodeUnknownOption(Schema.fromJsonString(Checks.RunRef))(header);
+        const request = yield* webRequest;
+
+        if (Option.isNone(run) || request === null) return denied("bad request");
+
+        const step = request.headers.get(Checks.STEP_HEADER);
+
+        if (step === null) {
+          const body = Schema.decodeUnknownOption(Schema.fromJsonString(Checks.Report))(
+            yield* Effect.promise(() => request.text()),
+          );
+
+          if (Option.isNone(body)) return denied("bad request");
+
+          const taken = yield* pipelines
+            .getByName(run.value.store)
+            .report(run.value.id, run.value.key, body.value);
+
+          return taken ? HttpServerResponse.empty({ status: 204 }) : denied("no such pipeline");
+        }
+
+        const projectId = yield* ciProject(run.value);
+
+        if (projectId === null) return denied("no such pipeline");
+
+        const headers = new Headers(request.headers);
+
+        headers.delete(Checks.RUN_HEADER);
+        headers.delete(Checks.STEP_HEADER);
+
+        return yield* internal(
+          InterceptProps.cases.Egress.make({
+            projectId,
+            threadId: null,
+            extraHosts: [],
+            ci: step === "deploy" ? "deploy" : "check",
+          }),
+        ).pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(new Request(request, { headers })),
+          ),
+        );
+      });
+
+    return {
+      fetch: Effect.gen(function* () {
+        const props = Schema.decodeUnknownOption(InterceptProps)(yield* exec.props);
+
+        if (Option.isSome(props)) return yield* internal(props.value);
+
+        const run = (yield* HttpServerRequest.HttpServerRequest).headers[Checks.RUN_HEADER];
+
+        return yield* run === undefined ? publicRoutes : ciCall(run);
       }).pipe(Effect.orDie),
     };
   }).pipe(

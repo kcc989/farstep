@@ -1,7 +1,7 @@
 import {
   type Check,
   type CheckSummary,
-  CI_CONFIG_PATH,
+  CI_FILE,
   type Pipeline,
   type PipelineStep,
 } from "@farstep/contract/Checks";
@@ -405,7 +405,7 @@ export const ChecksPage = Html.component({
             h.p
               .class("page-sub")
               .children(
-                `Every push that goes through Farstep runs this repository's checks: a thread's branch, and each merge. The steps come from ${CI_CONFIG_PATH}, or from the lint, typecheck, test and build scripts in package.json. A deploy step runs after a merge when every check passed.`,
+                `Every push that goes through Farstep runs this repository's checks: a thread's branch, and each merge. The steps come from ${CI_FILE}, or from the lint, typecheck, test and build scripts in package.json. A deploy step runs after a merge when every check passed.`,
               ),
           ),
           h.div

@@ -2,8 +2,8 @@ import * as Schema from "effect/Schema";
 
 /**
  * Checks and deploys for repositories stored in Farstep. A **pipeline** is one
- * pass over one commit: an optional setup step, the checks, and an optional
- * deploy. (A "run" is an agent's turn; see Run.ts.) Checks belong to a commit,
+ * pass over one commit: a setup step, the checks, and a deploy, as the
+ * repository's `.farstep/ci.ts` asks for them. (A "run" is an agent's turn; see Run.ts.) Checks belong to a commit,
  * so a change request reads them by the sha of its branch tip.
  */
 
@@ -87,12 +87,12 @@ export type PipelineTrigger = typeof PipelineTrigger.Type;
 export const Pipeline = Schema.Struct({
   id: Schema.String,
   repository: Schema.String,
-  /** Empty until a manual pipeline has read its branch tip. */
+  /** Empty when the branch tip could not be read. */
   sha: Schema.String,
   branch: Schema.String,
   trigger: PipelineTrigger,
   state: PipelineState,
-  /** Empty until the pipeline has read the repository's settings. */
+  /** In the order they started. A step is added when the pipeline's code asks for it. */
   steps: Schema.Array(PipelineStep),
   /** Why the pipeline has no steps or did not finish; null when there is nothing to say. */
   note: Schema.NullOr(Schema.String),
@@ -108,33 +108,11 @@ export const PipelineLog = Schema.Struct({ text: Schema.String, truncated: Schem
 
 export type PipelineLog = typeof PipelineLog.Type;
 
-/** Where a repository keeps its pipeline settings. */
-export const CI_CONFIG_PATH = ".farstep/ci.json";
+/** The TypeScript file that says what a repository's pipeline does. See docs/checks.md. */
+export const CI_FILE = ".farstep/ci.ts";
 
-/** Bytes of one step's output that are kept (its end). */
-export const LOG_LIMIT = 256 * 1024;
+/** Characters of one step's output that are kept (its end). */
+export const LOG_LIMIT = 64 * 1024;
 
 /** Pipelines a repository keeps; older ones are deleted with their logs. */
 export const PIPELINES_KEPT = 50;
-
-/**
- * `.farstep/ci.json`. Checks run in order and all of them run, so one pipeline
- * shows every failure. `deploy` runs after them on a push to its branch (the
- * default branch when not given), only when setup and every check passed.
- * `env` holds plain values; secrets are the environment's network secrets.
- */
-export const CiConfig = Schema.Struct({
-  setup: Schema.optionalKey(Schema.String),
-  checks: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ name: Schema.String, run: Schema.String })),
-  ),
-  deploy: Schema.optionalKey(
-    Schema.Struct({
-      run: Schema.String,
-      branch: Schema.optionalKey(Schema.String),
-    }),
-  ),
-  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-});
-
-export type CiConfig = typeof CiConfig.Type;
