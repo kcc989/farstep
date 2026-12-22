@@ -4468,6 +4468,9 @@
                           "failed"
                         ]
                       },
+                      "missing": {
+                        "type": "boolean"
+                      },
                       "summary": {
                         "type": "string"
                       },
@@ -5331,6 +5334,9 @@
                                 "blocked",
                                 "failed"
                               ]
+                            },
+                            "missing": {
+                              "type": "boolean"
                             },
                             "summary": {
                               "type": "string"
@@ -6343,6 +6349,9 @@
                                 "failed"
                               ]
                             },
+                            "missing": {
+                              "type": "boolean"
+                            },
                             "summary": {
                               "type": "string"
                             },
@@ -7191,6 +7200,9 @@
                                     "blocked",
                                     "failed"
                                   ]
+                                },
+                                "missing": {
+                                  "type": "boolean"
                                 },
                                 "summary": {
                                   "type": "string"
@@ -8203,6 +8215,9 @@
                                     "failed"
                                   ]
                                 },
+                                "missing": {
+                                  "type": "boolean"
+                                },
                                 "summary": {
                                   "type": "string"
                                 },
@@ -9048,6 +9063,9 @@
                                   "blocked",
                                   "failed"
                                 ]
+                              },
+                              "missing": {
+                                "type": "boolean"
                               },
                               "summary": {
                                 "type": "string"
@@ -10059,6 +10077,9 @@
                                   "blocked",
                                   "failed"
                                 ]
+                              },
+                              "missing": {
+                                "type": "boolean"
                               },
                               "summary": {
                                 "type": "string"
@@ -16861,6 +16882,9 @@
                         "failed"
                       ]
                     },
+                    "missing": {
+                      "type": "boolean"
+                    },
                     "summary": {
                       "type": "string"
                     },
@@ -20425,6 +20449,9 @@
                           "blocked",
                           "failed"
                         ]
+                      },
+                      "missing": {
+                        "type": "boolean"
                       },
                       "summary": {
                         "type": "string"

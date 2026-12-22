@@ -115,5 +115,7 @@ export const answer = (
         );
   }
 
+  if (name === "work_report") return said("The report is saved.");
+
   return name === "issue_list" ? said("No issues.") : failed("This tool does not answer now.");
 };

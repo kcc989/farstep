@@ -1810,6 +1810,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             change,
             owner: ownerTools,
             submitReview: (result) => project.submitReview(threadId, result),
+            report: (report) => stub.keepReport(report),
             refusal: (tool) => stub.refusalOf(tool),
             threads: project.threads(),
             start: (title, task) => project.agentStart(threadId, title, task),

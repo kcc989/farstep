@@ -126,6 +126,7 @@ import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
 import * as Runs from "./lib/Runs.ts";
 import { MessageSource } from "@farstep/contract/Run";
+import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as Team from "./lib/Team.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
@@ -162,6 +163,9 @@ interface LandHooks {
   /** Look at the merge again in a minute. */
   again: Effect.Effect<void, never, RuntimeContext>;
 }
+
+/** The report that the agent gave in the running turn. */
+const REPORTED = "reported";
 
 /** The message that has the agent's 👀, until the agent answers. */
 const SEEN_ON = "react:seen";
@@ -551,6 +555,9 @@ const stateOfReport = (report: WorkerReport): ThreadState => {
 };
 
 const waitingReasonOf = (report: WorkerReport) => {
+  if (report.missing === true)
+    return `The agent ended its turn with no report, so check if the work is done.${report.summary === "" ? "" : ` Its last message:\n\n${report.summary}`}`;
+
   if (report.outcome === "blocked") return report.summary;
 
   if (report.outcome === "failed") return `Failed: ${report.failureCause ?? report.summary}`;
@@ -2137,7 +2144,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           UpcallBody.cases.Turn.make({
             threadId: current.summary.id,
             user: askedIn(turn).text,
-            assistant: SystemOne.withoutMessageBlocks(SystemOne.withoutReportBlock(answer)),
+            assistant: SystemOne.withoutMessageBlocks(Report.withoutReportBlock(answer)),
           }),
         );
 
@@ -2204,6 +2211,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!taken) return;
 
+          // A report from before this message says nothing about it.
+          yield* kv.remove(REPORTED);
+
           const now = yield* meta;
 
           // The turn was stopped meanwhile: the message stays, for a turn of its own.
@@ -2259,14 +2269,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* owners.getByName(space).recordShadow(shadow);
         }).pipe(Effect.ignore);
 
+      /** What the agent reported in this turn with `work_report`, or null. */
+      const reportedIn = (turn: Turn) =>
+        kv
+          .get(Report.Kept, REPORTED)
+          .pipe(
+            Effect.map((kept) =>
+              Option.isSome(kept) && kept.value.requestId === turn.requestId
+                ? kept.value.report
+                : null,
+            ),
+          );
+
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
+          const answer = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
           const pushedPr = yield* pushWork(current);
 
-          const extracted = SystemOne.baselineReport(raw?.summary ?? "");
+          const extracted = Report.reportOf(yield* reportedIn(turn), answer);
 
           let report: WorkerReport = {
             ...extracted,
@@ -2305,16 +2327,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
-          yield* relayMessages(current, raw?.summary ?? "", turn);
-          yield* learnTurn(current, turn, raw?.summary ?? "");
-          yield* tryExtract(current, raw?.summary ?? "", extracted);
+          yield* relayMessages(current, answer, turn);
+          yield* learnTurn(current, turn, answer);
+          yield* tryExtract(current, answer, extracted);
         });
 
       /** After an orchestrator turn. Its tool calls started and continued threads already. */
       const finishOrchestratorTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
+          const answer = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
 
           if (!(yield* stands(turn))) return;
 
@@ -2330,7 +2352,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }),
           );
 
-          yield* learnTurn(current, turn, raw?.summary ?? "");
+          yield* learnTurn(current, turn, answer);
         });
 
       /** Run the current turn to its end, or resume it after a crash. */
@@ -3947,6 +3969,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* kick;
 
             return true;
+          }),
+
+        /** Keep the agent's report until its turn ends; the last one counts. A string is why not. */
+        keepReport: (report: Report.Submitted) =>
+          Effect.gen(function* () {
+            const { turn } = yield* meta;
+
+            if (turn === null) return "No turn runs.";
+
+            yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
+
+            return null;
           }),
 
         /** The agent's emoji on the message of the running turn. A string is why not. */

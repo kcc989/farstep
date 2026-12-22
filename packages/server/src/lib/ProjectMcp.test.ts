@@ -135,6 +135,7 @@ const setup = (caller: Caller, off = false) => {
 
   const deps: Deps = {
     submitReview: () => Effect.succeed(null),
+    report: () => Effect.succeed(null),
     refusal: (tool) =>
       Effect.succeed(tool === "mcp__project__issue_start" && off ? "Turned off." : null),
     change: {
@@ -243,6 +244,18 @@ it("tells the agent at once when a thread did not start", async () => {
   expect(second.isError).toBe(true);
   expect(second.text).toContain("the limit");
   expect((await call("thread_message", { to: "thr_x", text: "Hi" })).isError).toBe(true);
+});
+
+it("takes a report from a worker only, and refuses one with a wrong outcome", async () => {
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+  const report = { outcome: "done", summary: "Fixed." };
+
+  expect((await worker.call("work_report", report)).isError).toBe(false);
+  expect((await worker.call("work_report", { ...report, outcome: "ok" })).isError).toBe(true);
+
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+
+  expect((await chat.call("work_report", report)).isError).toBe(true);
 });
 
 it("lets the project chat hand out work with no text of its own", async () => {

@@ -13,6 +13,11 @@ export type ThreadKind = typeof ThreadKind.Type;
 /** Typed fields pulled from a worker's output for its report. */
 export const WorkerReport = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),
+  /**
+   * The agent ended its turn with no report, so nobody knows if the work is done. The outcome
+   * is then "blocked", which older clients read too, and `summary` is the agent's last text.
+   */
+  missing: Schema.optionalKey(Schema.Boolean),
   summary: Schema.String,
   prUrl: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
@@ -22,6 +27,16 @@ export const WorkerReport = Schema.Struct({
 });
 
 export type WorkerReport = typeof WorkerReport.Type;
+
+const OUTCOME_LABEL: Record<WorkerReport["outcome"], string> = {
+  done: "Done",
+  blocked: "Blocked",
+  failed: "Failed",
+};
+
+/** A report's outcome in the words that people read. */
+export const outcomeLabel = (report: WorkerReport) =>
+  report.missing === true ? "No report" : OUTCOME_LABEL[report.outcome];
 
 /**
  * How full the model's context window is, from the last model call. `windowTokens`

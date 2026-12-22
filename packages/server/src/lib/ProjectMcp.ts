@@ -8,6 +8,7 @@ import * as ChangeTools from "./ChangeTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 import * as OwnerTools from "./OwnerTools.ts";
+import * as Report from "./Report.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 import { threadLine } from "./Routing.ts";
 
@@ -83,6 +84,10 @@ export interface Deps {
   /** Take a reviewer's result. A string is why it was not taken. */
   readonly submitReview: (
     result: ReviewAgents.Submission,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Keep a worker's report until its turn ends. A string is why it was not taken. */
+  readonly report: (
+    report: Report.Submitted,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Why the chat's controls turn a tool off, or null. It also holds a CLI that asks no one. */
   readonly refusal: (tool: string) => Effect.Effect<string | null, never, RuntimeContext>;
@@ -267,10 +272,11 @@ const TOOLS = [...PROJECT_TOOLS, ...OwnerTools.CHAT_TOOLS];
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 
-/** Tools that change nothing: never asked about. */
-export const READ_TOOLS: ReadonlyArray<string> = TOOLS.flatMap((tool) =>
-  tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [],
-);
+/** Tools that change nothing, and the agent's own report: never asked about. */
+export const READ_TOOLS: ReadonlyArray<string> = [
+  ...TOOLS.flatMap((tool) => (tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [])),
+  nameOf(Report.REPORT_TOOL),
+];
 
 /** What a reviewer gets besides its result: the checks of the change that it reads. */
 const REVIEWER_TOOLS = [
@@ -285,7 +291,7 @@ export const toolsFor = (caller: Caller) => {
   if (caller.kind === "chat") return OwnerTools.CHAT_TOOLS;
 
   return caller.kind === "worker"
-    ? TOOLS
+    ? [Report.TOOL, ...TOOLS]
     : TOOLS.flatMap((tool) =>
         NOT_FOR_PROJECT_CHAT.includes(tool.name)
           ? []
@@ -346,7 +352,7 @@ const readThread = (deps: Deps, caller: Caller, threadId: string, before: number
         ...(thread.change === undefined ? [] : [`Change request: ${thread.change.state}`]),
         thread.report === null
           ? "No report yet."
-          : `Last report (${thread.report.outcome}):\n${thread.report.summary}`,
+          : `${thread.report.missing === true ? "The last turn ended with no report. Its last message" : `Last report (${thread.report.outcome})`}:\n${thread.report.summary}`,
         `\nMessages, newest last:\n\n${said.text === "" ? "(none)" : said.text}`,
         ...(said.before === null
           ? []
@@ -548,6 +554,18 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       const problem = yield* deps.submitReview(given.value);
 
       return problem === null ? ok("The review is saved. End your turn now.") : fail(problem);
+    }
+
+    if (call.name === Report.REPORT_TOOL) {
+      const given = Schema.decodeUnknownOption(Report.Submitted)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      const problem = yield* deps.report(given.value);
+
+      return problem === null
+        ? ok("The report is saved. End your turn with your final message.")
+        : fail(problem);
     }
 
     if (isOneOf(ChangeTools.TOOLS, call.name)) {

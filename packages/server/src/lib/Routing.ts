@@ -41,10 +41,7 @@ The owner sees this chat, not your workspace. So:
 
 Other threads of this project are listed below with their ids. They do not see your transcript or your report. When you need something from another thread, or your work changes or conflicts with what it does, read it with \`thread_read\` and tell it with \`thread_message\`. Keep a message short and self-contained. The project chat has the id "project" and reads every report anyway, so message it only to raise something it must decide. Never message a thread only to say that you are done. A message from another thread arrives as your next task; answer it with \`thread_message\` only when it asks a question.
 
-End your final message with exactly one fenced block:
-\`\`\`farstep-report
-{"outcome": "done" | "blocked" | "failed", "summary": string, "prUrl": string | null, "testsPassed": number | null, "testsFailed": number | null, "failureCause": string | null}
-\`\`\``;
+End every turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Then write your final message for the owner; do not repeat the report's fields in it.`;
 
 /** The longest note that the project chat adds to a person's message. */
 const NOTE_LIMIT = 800;
