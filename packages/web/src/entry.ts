@@ -7,7 +7,7 @@ import { App } from "./App.ts";
 import { ApiClient } from "./client/ApiClient.ts";
 import { migrateStorage } from "./client/LegacyStorage.ts";
 import { watchInputKind } from "./client/InputKind.ts";
-import { loadServedUrl } from "./client/Session.ts";
+import { loadServedUrl, lockFrames } from "./client/Session.ts";
 import { applySizes } from "./client/Sizes.ts";
 import { applyTheme, theme } from "./client/Theme.ts";
 import { AppRoute } from "./routes.ts";
@@ -43,7 +43,7 @@ if (root !== null) {
     Layer.launch,
   );
 
-  Effect.runFork(Effect.andThen(loadServedUrl, app));
+  Effect.runFork(loadServedUrl.pipe(Effect.andThen(Effect.sync(lockFrames)), Effect.andThen(app)));
 }
 
 if ("serviceWorker" in navigator && import.meta.env.PROD) {

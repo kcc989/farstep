@@ -113,6 +113,8 @@ export const Tool = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   inputSchema: Schema.optionalKey(Json),
   _meta: Schema.optionalKey(Json),
+  /** Hints such as readOnlyHint. */
+  annotations: Schema.optionalKey(Json),
 });
 
 export type Tool = typeof Tool.Type;

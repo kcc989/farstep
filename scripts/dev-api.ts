@@ -21,7 +21,12 @@ import { Api } from "@farstep/contract/Api";
 import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
-import { ArtifactId, type ArtifactSummary, type ArtifactVersion } from "@farstep/contract/Artifact";
+import {
+  ArtifactId,
+  type ArtifactSummary,
+  type ArtifactTool,
+  type ArtifactVersion,
+} from "@farstep/contract/Artifact";
 import {
   AuthStep,
   type Credential,
@@ -479,7 +484,14 @@ const artifactVersions = new Map<string, Array<ArtifactVersion>>();
 
 const artifactSummaries = new Map<string, ArtifactSummary>();
 
-const saveArtifact = (key: string, title: string, html: string, threadId: string, at: number) => {
+const saveArtifact = (
+  key: string,
+  title: string,
+  html: string,
+  threadId: string,
+  at: number,
+  tools: ReadonlyArray<ArtifactTool> = [],
+) => {
   const list = artifactVersions.get(key) ?? [];
   const version = list.length + 1;
   const artifactId = ArtifactId.make(key);
@@ -492,6 +504,7 @@ const saveArtifact = (key: string, title: string, html: string, threadId: string
     id: artifactId,
     projectId,
     title,
+    tools,
     version,
     threadId: ThreadId.make(threadId),
     createdAt: artifactSummaries.get(key)?.createdAt ?? at,
@@ -514,6 +527,52 @@ saveArtifact(
   "thr_safari",
   now - 3 * MINUTE,
 );
+
+/* A sample page that keeps data and calls an MCP tool. The tool only pretends. */
+saveArtifact(
+  "release-tracker",
+  "Release tracker",
+  `<!DOCTYPE html><html><head><style>
+body { max-width: 620px; margin: 0 auto; padding: 28px; font: 15px/1.5 system-ui, sans-serif; color-scheme: light dark; }
+h1 { font-size: 22px; } li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid #8883; list-style: none; }
+ul { padding: 0; } form { display: flex; gap: 8px; } input[type=text] { flex: 1; padding: 8px; font: inherit; } button { padding: 8px 12px; font: inherit; }
+</style></head><body><h1>Release tracker</h1>
+<form id="add"><input id="name" type="text" placeholder="Add a task" aria-label="Task"><button>Add</button></form>
+<ul id="list"></ul><button id="load">Load open issues</button><p id="status" role="status"></p>
+<script>
+const list = document.getElementById("list"), status = document.getElementById("status");
+const show = async () => {
+  const { items } = await farstep.data.list({ prefix: "task/" });
+  list.replaceChildren(...items.map(({ key, value }) => {
+    const row = document.createElement("li"), box = document.createElement("input"), text = document.createElement("span");
+    box.type = "checkbox"; box.checked = value.done; text.textContent = value.name;
+    box.onchange = () => farstep.data.set(key, { ...value, done: box.checked });
+    row.append(box, text); return row;
+  }));
+};
+document.getElementById("add").onsubmit = async (event) => {
+  event.preventDefault();
+  const field = document.getElementById("name");
+  await farstep.data.set("task/" + Date.now(), { name: field.value, done: false });
+  field.value = ""; await show();
+};
+document.getElementById("load").onclick = async () => {
+  try {
+    const result = await farstep.tools.call("sentry", "list_issues", { state: "open", limit: 5 });
+    status.textContent = result.content[0].text;
+  } catch (error) { status.textContent = error.code + ": " + error.message; }
+};
+show();
+</script></body></html>`,
+  "thr_safari",
+  now - 2 * MINUTE,
+  [{ server: "sentry", tool: "list_issues" }],
+);
+
+/** Saved data by artifact, and the tools the owner always allows. */
+const artifactData = new Map<string, Map<string, { readonly json: string; readonly at: number }>>();
+
+const artifactGrants = new Set<string>();
 
 /** Project files: index and bytes, in memory. */
 const files = new Map<string, Map<string, { file: ProjectFile; bytes: Uint8Array }>>([
@@ -2594,7 +2653,57 @@ const handlers = Api.toLayer({
       if (head === undefined || current === undefined)
         return yield* new NotFound({ what: "artifact", id: artifactId });
 
-      return { summary: head, current, versions: list.map((item) => item.version) };
+      return {
+        summary: head,
+        current,
+        versions: list.map((item) => item.version),
+        tools: head.tools.map(({ server, tool }) => ({
+          server,
+          tool,
+          state: "ready" as const,
+          allowed: artifactGrants.has(`${artifactId}:${server}/${tool}`),
+        })),
+      };
+    }),
+  ArtifactData: ({ artifactId, request }) =>
+    Effect.sync(() => {
+      const data = artifactData.get(artifactId) ?? new Map();
+
+      artifactData.set(artifactId, data);
+
+      if (request.op === "set") data.set(request.key, { json: request.json, at: Date.now() });
+
+      if (request.op === "delete") data.delete(request.key);
+
+      if (request.op === "get")
+        return { ok: true as const, json: data.get(request.key)?.json ?? "null" };
+
+      if (request.op !== "list") return { ok: true as const, json: "null" };
+
+      const items = [...data]
+        .filter(([key]) => key.startsWith(request.prefix) && key > request.after)
+        .toSorted(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, { json, at }]) => ({ key, value: JSON.parse(json), at }));
+
+      return { ok: true as const, json: JSON.stringify({ items, next: null }) };
+    }),
+  CallArtifactTool: ({ artifactId, server, tool, grant }) =>
+    Effect.sync(() => {
+      const name = `${artifactId}:${server}/${tool}`;
+
+      if (grant === "always") artifactGrants.add(name);
+
+      return grant === "none" && !artifactGrants.has(name)
+        ? { status: "ask" as const, resultJson: "", message: "The owner has not allowed this." }
+        : {
+            status: "done" as const,
+            resultJson: JSON.stringify({ content: [{ type: "text", text: "3 open issues" }] }),
+            message: "",
+          };
+    }),
+  ForgetArtifactTool: ({ artifactId, server, tool }) =>
+    Effect.sync(() => {
+      artifactGrants.delete(`${artifactId}:${server}/${tool}`);
     }),
   DeleteArtifact: ({ artifactId }) =>
     Effect.sync(() => {

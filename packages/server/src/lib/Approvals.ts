@@ -15,7 +15,8 @@ import * as Semaphore from "effect/Semaphore";
 import type { RuntimeContext } from "alchemy";
 import type * as Kv from "./Kv.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
-import { READ_TOOLS } from "./FilesMcp.ts";
+import * as ArtifactsMcp from "./ArtifactsMcp.ts";
+import * as FilesMcp from "./FilesMcp.ts";
 import { CODE_KEY } from "./CodeMode.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
@@ -55,6 +56,9 @@ const refuse = (message: string): Verdict => ({ ok: false, message });
 
 /** The thread's own MCP servers: always on, never asked about. */
 const INTERNAL = new Set([MEMORY_SERVER, CARDS_SERVER, "farstep"]);
+
+/** Reads of the project's own files and artifact data. */
+const READ_TOOLS = [...FilesMcp.READ_TOOLS, ...ArtifactsMcp.READ_TOOLS];
 
 /** Claude Code's name of the tool that runs a program (code mode). */
 const RUN_PROGRAM = "mcp__farstep__run_program";
