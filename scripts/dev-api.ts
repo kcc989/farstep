@@ -78,6 +78,7 @@ import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox
 import {
   STORAGE_QUOTA_BYTES,
   activityOf,
+  type McpConnection,
   mayOpen,
   modelOf,
   normalizeFilePath,
@@ -91,6 +92,7 @@ import {
   withTab,
 } from "@farstep/contract/Project";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
+import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
 import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
 import type { Run } from "@farstep/contract/Run";
 import { type ScheduledTask, scheduleProblem } from "@farstep/contract/Schedule";
@@ -262,14 +264,16 @@ const projects: Array<Project> = [
     environmentId: EnvironmentId.make("env_default"),
     model: { credentialId: CredentialId.make("cred_claude"), model: "claude-opus-5-5" },
     orchestratorId,
-    mcp: [
-      {
-        id: McpConnectionId.make("mcp_linear"),
-        name: "linear",
-        url: "https://mcp.linear.app/mcp",
-        status: "active",
-      },
-    ],
+    mcp: [],
+    gateway: {
+      servers: [
+        {
+          connectionId: McpConnectionId.make("mcp_sentry"),
+          tools: ["search_issues", "get_issue"],
+        },
+        { connectionId: McpConnectionId.make("mcp_notion"), tools: null },
+      ],
+    },
     createdAt: now - 2 * 24 * 60 * MINUTE,
     tabs: [{ artifactId: "release", name: "Release", icon: "rocket" }],
   },
@@ -2011,10 +2015,51 @@ const threadOf = (threadId: string) => {
   return thread === undefined ? missing("thread", threadId) : Effect.succeed(thread);
 };
 
+/** The person's MCP connections: every project uses all of them, or has a gateway. */
+let connections: ReadonlyArray<McpConnection> = [
+  {
+    id: McpConnectionId.make("mcp_sentry"),
+    name: "sentry",
+    url: "https://mcp.sentry.dev/mcp",
+    status: "active",
+    auth: "oauth",
+    tools: ["search_issues", "get_issue", "update_issue", "find_releases", "create_project"],
+    checkedAt: now - 5 * MINUTE,
+  },
+  {
+    id: McpConnectionId.make("mcp_notion"),
+    name: "notion",
+    url: "https://mcp.notion.com/mcp",
+    status: "expired",
+    auth: "oauth",
+    tools: ["search", "fetch", "create_page", "update_page"],
+    error: "rejected the token (401)",
+    checkedAt: now - 90 * MINUTE,
+  },
+  {
+    id: McpConnectionId.make("mcp_figma"),
+    name: "figma",
+    url: "https://mcp.figma.com/mcp",
+    status: "active",
+    auth: "oauth",
+    tools: ["get_design_context", "get_screenshot", "get_metadata"],
+    checkedAt: now - 5 * MINUTE,
+  },
+];
+
+/** A project with the connections it may use, as the Api answers it. */
+const withConnections = (project: Project): Project => ({
+  ...project,
+  mcp: (project.gateway === undefined || project.gateway === null
+    ? inherit(connections)
+    : reach(project.gateway.servers, connections)
+  ).map((item) => item.connection),
+});
+
 const projectOf = (key: string) => {
   const project = projects.find((item) => item.id === key);
 
-  return project === undefined ? missing("project", key) : Effect.succeed(project);
+  return project === undefined ? missing("project", key) : Effect.succeed(withConnections(project));
 };
 
 const DEV_PULL_CHECKS = [
@@ -2050,9 +2095,13 @@ const devPageProject = (key: string) => {
 
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
-    const next = { ...project, ...patch };
+    const next = withConnections({ ...project, ...patch });
 
-    projects.splice(projects.indexOf(project), 1, next);
+    projects.splice(
+      projects.findIndex((item) => item.id === key),
+      1,
+      next,
+    );
 
     return next;
   });
@@ -2619,7 +2668,11 @@ const handlers = Api.toLayer({
       return yield* patchProject(key, {
         model,
         orchestratorModel: teamModel(modelOf(project, "orchestrator"), teamCredentials),
-        mcp: keepConnections ? project.mcp : [],
+        gateway: {
+          servers: keepConnections
+            ? project.mcp.map((item) => ({ connectionId: item.id, tools: null, userId: by }))
+            : [],
+        },
         sharing: { access, members: [...new Set([by, ...added])], sharedBy: by, replies: "auto" },
       });
     }),
@@ -3600,31 +3653,45 @@ const handlers = Api.toLayer({
   GetSetupCache: () =>
     Effect.succeed({ builtAt: Date.now() - 3 * 60 * MINUTE, bytes: 184_000_000 }),
   ClearSetupCache: () => Effect.void,
-  AddMcpConnection: ({ projectId: key, name, url, token, client }) =>
+  ListMcpConnections: () => Effect.sync(() => connections),
+  AddMcpConnection: ({ name, url, token, client }) =>
+    Effect.sync(() => {
+      connections = [
+        ...connections.filter((item) => item.name !== name),
+        token === "" && client?.signIn !== "app"
+          ? { id: McpConnectionId.make(id("mcp")), name, url, status: "pending", auth: "oauth" }
+          : {
+              id: McpConnectionId.make(id("mcp")),
+              name,
+              url,
+              status: "active",
+              auth: client === undefined ? "token" : "oauth",
+              app: client?.signIn === "app",
+              tools: ["search", "create_issue"],
+            },
+      ];
+
+      return connections;
+    }),
+  CheckMcpConnection: ({ connectionId }) =>
+    Effect.sync(() => {
+      connections = connections.map((item) =>
+        item.id === connectionId ? { ...item, error: null, checkedAt: Date.now() } : item,
+      );
+
+      return connections;
+    }),
+  SetMcpGateway: ({ projectId: key, gateway }, { headers }) =>
     Effect.flatMap(projectOf(key), (project) =>
       patchProject(key, {
-        mcp: [
-          ...project.mcp,
-          token === "" && client?.signIn !== "app"
-            ? { id: McpConnectionId.make(id("mcp")), name, url, status: "pending", auth: "oauth" }
-            : {
-                id: McpConnectionId.make(id("mcp")),
-                name,
-                url,
-                status: "active",
-                auth: client === undefined ? "token" : "oauth",
-                app: client?.signIn === "app",
-                tools: ["search", "create_issue"],
-              },
-        ],
-      }),
-    ),
-  CheckMcpConnection: ({ projectId: key, connectionId }) =>
-    Effect.flatMap(projectOf(key), (project) =>
-      patchProject(key, {
-        mcp: project.mcp.map((item) =>
-          item.id === connectionId ? { ...item, error: null, checkedAt: Date.now() } : item,
-        ),
+        gateway:
+          project.sharing === undefined
+            ? gateway
+            : withOwn(
+                project.gateway ?? { servers: [] },
+                gateway?.servers ?? [],
+                callerId(headers),
+              ),
       }),
     ),
   StartMcpSignIn: () => Effect.succeed({ url: "https://example.com/authorize" }),
@@ -3895,10 +3962,12 @@ const handlers = Api.toLayer({
 
       return subscriptions;
     }),
-  RemoveMcpConnection: ({ projectId: key, connectionId }) =>
-    Effect.flatMap(projectOf(key), (project) =>
-      patchProject(key, { mcp: project.mcp.filter((item) => item.id !== connectionId) }),
-    ),
+  RemoveMcpConnection: ({ connectionId }) =>
+    Effect.sync(() => {
+      connections = connections.filter((item) => item.id !== connectionId);
+
+      return connections;
+    }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
   ListShadow: ({ kind, limit }) =>

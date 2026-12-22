@@ -12,7 +12,7 @@ The domain must already be in the same Cloudflare account. If you deploy with an
 
 Use hostnames that have no DNS record yet. Cloudflare makes the record and the certificate.
 
-- **From your machine**: run `bun run setup` and answer the question about your domain. To change it later, edit `.env` and run the setup again.
+- **From your machine**: run `npx farstep` and answer the question about your domain. To change it later, edit `~/.farstep/copies/<name>/.env` and run `npx farstep update`.
 - **From a fork**: add the settings as repository variables and run the CI workflow.
 
 A new certificate can take a few minutes. The workers.dev addresses continue to work.

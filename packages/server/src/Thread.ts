@@ -176,6 +176,8 @@ export const TurnContext = Schema.Struct({
   setupScript: Schema.String,
   /** Names of the project's MCP connections, reached through the MCP gateway. */
   mcp: Schema.Array(Schema.String),
+  /** For a server that the project's gateway narrows: the tools it lets through. */
+  mcpTools: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   /** The project's environment: the setup cache is kept per environment. */
   environmentId: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
@@ -2953,6 +2955,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }),
           );
         }).pipe(Effect.mapError((cause) => new Mcp.McpError({ message: String(cause) }))),
+        allowed: (server) =>
+          Effect.map(meta, (current) => current.context?.mcpTools?.[server] ?? null),
         append: (entry) => append(entry),
         enqueue,
         schedulePoll: (afterMs) =>

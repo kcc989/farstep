@@ -99,6 +99,8 @@ export interface Connection {
   readonly id: string;
   readonly name: string;
   readonly status: string;
+  /** The tools that the project's gateway lets through. Null: every tool. */
+  readonly allowed: ReadonlyArray<string> | null;
 }
 
 export interface Host<R> {
@@ -172,7 +174,9 @@ export const make = <R>(host: Host<R>) => {
       const verdict = verdictOf({
         declared,
         call: wanted,
-        connected: connection !== null,
+        connected:
+          connection !== null &&
+          (connection.allowed === null || connection.allowed.includes(wanted.tool)),
         controls,
         allowed: held.some((item) => item.name === nameOf(wanted)),
         grant,
@@ -240,7 +244,10 @@ export const make = <R>(host: Host<R>) => {
 
       return declared.map((tool): ArtifactToolState => {
         const connected = connections.some(
-          (item) => item.name === tool.server && item.status === "active",
+          (item) =>
+            item.name === tool.server &&
+            item.status === "active" &&
+            (item.allowed === null || item.allowed.includes(tool.tool)),
         );
 
         const off =

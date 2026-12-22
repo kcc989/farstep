@@ -1,0 +1,26 @@
+{
+  "name": "farstep",
+  "version": "0.1.0",
+  "description": "Install, update and remove your own Farstep on your Cloudflare account.",
+  "homepage": "https://docs.farstep.dev",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kcc989/farstep.git",
+    "directory": "packages/install"
+  },
+  "bin": {
+    "farstep": "dist/farstep.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/main.ts --target=node --outfile=dist/farstep.js",
+    "prepack": "bun run build"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

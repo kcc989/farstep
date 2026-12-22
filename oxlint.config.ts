@@ -51,8 +51,8 @@ export default defineConfig({
   },
   overrides: [
     {
-      // Scripts and the CLI client write to stdout on purpose.
-      files: ["scripts/**", "packages/cli/**"],
+      // Scripts, the CLI client and the installer write to stdout on purpose.
+      files: ["scripts/**", "packages/cli/**", "packages/install/**"],
       rules: { "no-console": "off" },
     },
     {

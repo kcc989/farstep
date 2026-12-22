@@ -30,6 +30,7 @@ mod mcp_input;
 mod memory;
 mod models;
 mod page;
+mod plugins;
 mod projects;
 mod repos;
 mod reveal;
@@ -48,6 +49,7 @@ mod window;
 
 use app::{Route, State};
 use generated::tokens;
+use plugins::Part;
 use rune::{AppSpec, MenuItem};
 
 /// Figtree and Geist Mono, as the web app loads them (sans serif only).
@@ -126,8 +128,11 @@ const SCENES: &[Scene] = &[
     ("general", |s| open_window(s, Route::ProjectSettings("proj_farstep".into()))),
     ("project-memory", |s| open_window(s, Route::ProjectMemory("proj_farstep".into()))),
     ("environment", |s| open_window(s, Route::Environment("proj_farstep".into()))),
-    ("mcp", |s| open_window(s, Route::Mcp("proj_farstep".into()))),
-    ("skills", |s| open_window(s, Route::Skills("proj_farstep".into()))),
+    ("plugins", |s| open(s, Route::Plugins(None, Part::Connections))),
+    ("plugins-skills", |s| open(s, Route::Plugins(None, Part::Skills))),
+    ("plugins-hooks", |s| open(s, Route::Plugins(None, Part::Plugins))),
+    ("project-plugins", |s| open(s, Route::Plugins(Some("proj_farstep".into()), Part::Connections))),
+    ("project-skills", |s| open(s, Route::Plugins(Some("proj_farstep".into()), Part::Skills))),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
@@ -135,7 +140,6 @@ const SCENES: &[Scene] = &[
     ("usage", |s| open(s, Route::Usage)),
     ("preferences", |s| open_settings(s, Route::Preferences)),
     ("tools", |s| open_settings(s, Route::Tools)),
-    ("general-skills", |s| open_settings(s, Route::GeneralSkills)),
     ("account", |s| open_settings(s, Route::Account)),
     ("team", |s| open_settings(s, Route::Team)),
     ("controls", |s| open_window(s, Route::ProjectControls("proj_farstep".into()))),

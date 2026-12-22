@@ -103,6 +103,23 @@ pub struct McpConnection {
     pub checked_at: Option<Option<Num>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpGatewayServer {
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub name: Option<Option<String>>,
+    #[serde(default)]
+    pub tools: Option<Vec<String>>,
+    #[serde(rename = "userId", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub user_id: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct McpGateway {
+    pub servers: Vec<McpGatewayServer>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProjectKind {
     #[serde(rename = "project")]
@@ -243,6 +260,8 @@ pub struct Project {
     #[serde(rename = "orchestratorId")]
     pub orchestrator_id: String,
     pub mcp: Vec<McpConnection>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub gateway: Option<Option<McpGateway>>,
     #[serde(rename = "createdAt")]
     pub created_at: Num,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -2632,8 +2651,6 @@ pub struct AddMcpConnectionPayloadClient {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AddMcpConnectionPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
     pub name: String,
     pub url: String,
     pub token: String,
@@ -2643,8 +2660,6 @@ pub struct AddMcpConnectionPayload {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RemoveMcpConnectionPayload {
-    #[serde(rename = "projectId")]
-    pub project_id: String,
     #[serde(rename = "connectionId")]
     pub connection_id: String,
 }
@@ -2652,6 +2667,14 @@ pub struct RemoveMcpConnectionPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StartMcpSignInSuccess {
     pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetMcpGatewayPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default)]
+    pub gateway: Option<McpGateway>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3024,6 +3047,14 @@ pub struct CompleteMcpArgumentPayload {
     pub argument: String,
     pub value: String,
     pub context: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListMcpEventsPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4438,13 +4469,22 @@ impl Rpc for ClearSetupCache {
     type Success = ();
 }
 
+/// The `ListMcpConnections` RPC.
+pub struct ListMcpConnections;
+
+impl Rpc for ListMcpConnections {
+    const TAG: &'static str = "ListMcpConnections";
+    type Payload = ();
+    type Success = Vec<McpConnection>;
+}
+
 /// The `AddMcpConnection` RPC.
 pub struct AddMcpConnection;
 
 impl Rpc for AddMcpConnection {
     const TAG: &'static str = "AddMcpConnection";
     type Payload = AddMcpConnectionPayload;
-    type Success = Project;
+    type Success = Vec<McpConnection>;
 }
 
 /// The `RemoveMcpConnection` RPC.
@@ -4453,7 +4493,7 @@ pub struct RemoveMcpConnection;
 impl Rpc for RemoveMcpConnection {
     const TAG: &'static str = "RemoveMcpConnection";
     type Payload = RemoveMcpConnectionPayload;
-    type Success = Project;
+    type Success = Vec<McpConnection>;
 }
 
 pub type CheckMcpConnectionPayload = RemoveMcpConnectionPayload;
@@ -4464,7 +4504,7 @@ pub struct CheckMcpConnection;
 impl Rpc for CheckMcpConnection {
     const TAG: &'static str = "CheckMcpConnection";
     type Payload = CheckMcpConnectionPayload;
-    type Success = Project;
+    type Success = Vec<McpConnection>;
 }
 
 pub type StartMcpSignInPayload = RemoveMcpConnectionPayload;
@@ -4476,6 +4516,15 @@ impl Rpc for StartMcpSignIn {
     const TAG: &'static str = "StartMcpSignIn";
     type Payload = StartMcpSignInPayload;
     type Success = StartMcpSignInSuccess;
+}
+
+/// The `SetMcpGateway` RPC.
+pub struct SetMcpGateway;
+
+impl Rpc for SetMcpGateway {
+    const TAG: &'static str = "SetMcpGateway";
+    type Payload = SetMcpGatewayPayload;
+    type Success = Project;
 }
 
 pub type GetGitHubPayload = EmptyPayload;
@@ -4721,8 +4770,6 @@ impl Rpc for CompleteMcpArgument {
     type Payload = CompleteMcpArgumentPayload;
     type Success = Vec<String>;
 }
-
-pub type ListMcpEventsPayload = RemoveMcpConnectionPayload;
 
 /// The `ListMcpEvents` RPC.
 pub struct ListMcpEvents;

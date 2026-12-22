@@ -2384,6 +2384,53 @@ select:focus {
 
 /* ---------- Settings pages ---------- */
 
+.plug-part {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.plug-page > .segmented {
+  align-self: flex-start;
+}
+
+.plug-scope {
+  max-width: 220px;
+}
+
+.plug-part .setting-head {
+  align-items: center;
+}
+
+.plug-part .segment {
+  white-space: nowrap;
+}
+
+.plug-uses .button-row {
+  min-width: 160px;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.plug-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+}
+
+.plug-tool input {
+  accent-color: var(--ink);
+}
+
+.plug-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
 .settings-page {
   gap: 28px;
 }
@@ -5832,6 +5879,15 @@ input.search-input:focus {
 
   .mcp-row .button-row {
     grid-column: 1 / -1;
+  }
+
+  .plug-page .page-head,
+  .plug-part .setting-head {
+    flex-wrap: wrap;
+  }
+
+  .plug-uses .button-row {
+    grid-column: 2 / -1;
   }
 
   .schedule-row {

@@ -43,8 +43,10 @@ import {
 } from "./Ids.ts";
 import {
   CodeRepoAccess,
+  McpConnection,
   McpEventSubscription,
   McpEventType,
+  McpGateway,
   MemoryFile,
   MemoryVersion,
   PendingMemory,
@@ -161,7 +163,7 @@ const ShareProject = Rpc.make("ShareProject", {
     access: ProjectSharing.fields.access,
     /** Ids of the people to add. */
     members: Schema.Array(Schema.String),
-    /** Keep its MCP connections, with the sign-ins they have: everyone in it then uses them. */
+    /** Keep the caller's MCP connections that it uses on: everyone in it then uses their sign-ins. */
     keepConnections: Schema.Boolean,
   },
   success: Project,
@@ -1215,9 +1217,14 @@ const ClearSetupCache = Rpc.make("ClearSetupCache", {
 
 // MCP
 
+/** The caller's own MCP connections. Every project of theirs may use them, or some: see SetMcpGateway. */
+const ListMcpConnections = Rpc.make("ListMcpConnections", {
+  success: Schema.Array(McpConnection),
+  error: ApiError,
+});
+
 const AddMcpConnection = Rpc.make("AddMcpConnection", {
   payload: {
-    projectId: ProjectId,
     name: Schema.String,
     url: Schema.String,
     token: Schema.String,
@@ -1232,27 +1239,37 @@ const AddMcpConnection = Rpc.make("AddMcpConnection", {
       }),
     ),
   },
-  success: Project,
+  success: Schema.Array(McpConnection),
   error: ApiError,
 });
 
 const RemoveMcpConnection = Rpc.make("RemoveMcpConnection", {
-  payload: { projectId: ProjectId, connectionId: McpConnectionId },
-  success: Project,
+  payload: { connectionId: McpConnectionId },
+  success: Schema.Array(McpConnection),
   error: ApiError,
 });
 
 /** Connect to the server through its token and list its tools. Sets status and tools. */
 const CheckMcpConnection = Rpc.make("CheckMcpConnection", {
-  payload: { projectId: ProjectId, connectionId: McpConnectionId },
-  success: Project,
+  payload: { connectionId: McpConnectionId },
+  success: Schema.Array(McpConnection),
   error: ApiError,
 });
 
 /** Start an OAuth sign-in. The owner opens `url`; the server's redirect lands on the Api. */
 const StartMcpSignIn = Rpc.make("StartMcpSignIn", {
-  payload: { projectId: ProjectId, connectionId: McpConnectionId },
+  payload: { connectionId: McpConnectionId },
   success: Schema.Struct({ url: Schema.String }),
+  error: ApiError,
+});
+
+/**
+ * Which connections and tools a project may use. Null: all of its owner's, which a shared
+ * project cannot have. In a shared project the caller changes their own connections only.
+ */
+const SetMcpGateway = Rpc.make("SetMcpGateway", {
+  payload: { projectId: ProjectId, gateway: Schema.NullOr(McpGateway) },
+  success: Project,
   error: ApiError,
 });
 
@@ -1732,10 +1749,12 @@ export class Api extends RpcGroup.make(
   SaveEnvironment,
   GetSetupCache,
   ClearSetupCache,
+  ListMcpConnections,
   AddMcpConnection,
   RemoveMcpConnection,
   CheckMcpConnection,
   StartMcpSignIn,
+  SetMcpGateway,
   GetGitHub,
   StartGitHubApp,
   RefreshGitHub,

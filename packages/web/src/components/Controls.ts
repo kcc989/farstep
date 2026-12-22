@@ -13,7 +13,7 @@ import {
   TOOL_KEYS,
   ToolRule,
 } from "@farstep/contract/Controls";
-import { GENERAL_SCOPE, type ProjectCustomization } from "@farstep/contract/Customization";
+import { type ProjectCustomization } from "@farstep/contract/Customization";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { McpConnection } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
@@ -30,7 +30,7 @@ import {
   SetControls,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
-import { segments, settingsRow, settingsSection, toggle } from "../ui/Settings.ts";
+import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { FocusField } from "./Focus.ts";
 
 /* ---------- Words ---------- */
@@ -617,93 +617,6 @@ export const ThinkingSection = Html.component({
     },
   })
   .pipe(Component.provide([GetControls.layer, SetControls.layer]));
-
-const SkillsMessage = UiSchema.TaggedEnum({
-  ToggledSkills: { on: Schema.Boolean },
-  ToggledSkill: { name: Schema.String, on: Schema.Boolean },
-  ClickedOpen: {},
-  Saved: { ok: Schema.Boolean },
-});
-
-const SkillsEvents = UiSchema.TaggedEnum({ Opened: {} });
-
-/** Settings > Tools: the general skills, each with its switch. Their files are a page of their own. */
-export const SkillsSummary = Html.component({
-  name: "SkillsSummary",
-  model: Schema.Struct({ failed: Schema.Boolean }),
-  message: SkillsMessage,
-  events: SkillsEvents,
-  queries: {
-    view: generalQuery,
-    customization: {
-      query: ListCustomizations,
-      args: () => ({ projectId: ProjectId.make(GENERAL_SCOPE) }),
-    },
-  },
-})
-  .make({
-    init: () => ({ failed: false }),
-    update: {
-      ToggledSkills: ($, { on }) =>
-        $.run(saveGeneral({ skills: on ? null : false }, SkillsMessage.Saved)),
-      ToggledSkill: ($, { name, on }) =>
-        $.run(saveGeneral({ skill: { [name]: on ? null : false } }, SkillsMessage.Saved)),
-      ClickedOpen: ($) => $.emit(SkillsEvents.Opened()),
-      Saved: ($, { ok }) => $.evolve({ failed: !ok }),
-    },
-    view: (h, model) => {
-      const own = generalOf(h.queries.view);
-      const on = own.skills ?? true;
-      const names = skillNames(h.queries.customization);
-
-      const plugins =
-        AsyncResult.getOrElse(h.queries.customization, (): ProjectCustomization | null => null)
-          ?.settings.plugins ?? [];
-
-      return h.div.class("st-page").children(
-        settingsSection<typeof SkillsMessage.Type>(
-          h,
-          "Skills and plugins",
-          settingsRow(
-            h,
-            { label: "Use skills", sub: "Agents load a skill when a task fits it." },
-            toggle(h, "Use skills", on, SkillsMessage.ToggledSkills({ on: !on })),
-          ),
-          ...(on
-            ? names.map((name) => {
-                const used = own.skill?.[name] ?? true;
-
-                return settingsRow(
-                  h,
-                  { key: `skill-${name}`, label: name },
-                  toggle(h, name, used, SkillsMessage.ToggledSkill({ name, on: !used })),
-                );
-              })
-            : []),
-          ...plugins.map((id) =>
-            settingsRow(
-              h,
-              { key: `plugin-${id}`, label: id },
-              h.span.class("st-sub").children("Plugin"),
-            ),
-          ),
-          notSaved(h, model.failed),
-          h.div.class("button-row st-actions").children(
-            h.button
-              .class("button")
-              .attr("type", "button")
-              .on("click", SkillsMessage.ClickedOpen())
-              .children(
-                names.length + plugins.length === 0
-                  ? "Add a skill or plugin"
-                  : "Manage skills and plugins",
-              ),
-          ),
-        ),
-      );
-    },
-  })
-  .pipe(Component.provide([GetControls.layer, SetControls.layer, ListCustomizations.layer]));
 
 /** Project settings > Agent controls. */
 export const ProjectControlsPage = Html.component({

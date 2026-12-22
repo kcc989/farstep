@@ -1,5 +1,4 @@
 import type { Credential } from "@farstep/contract/Credential";
-import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
@@ -8,7 +7,7 @@ import { GetMe, ListCredentials, ListPendingMemory } from "../client/Rpc.ts";
 import { AppRoute, SettingsPart, SettingsSection } from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { AccountPage } from "./Account.ts";
-import { SkillsSummary, ThinkingSection, ToolRules } from "./Controls.ts";
+import { ThinkingSection, ToolRules } from "./Controls.ts";
 import { CredentialsPage } from "./Credentials.ts";
 import { ConnectionDetails, GeneralPage } from "./General.ts";
 import { IntegrationsPage } from "./Integrations.ts";
@@ -17,7 +16,6 @@ import { ModelsPage } from "./Models.ts";
 import { PeoplePage } from "./People.ts";
 import { PreferencesPage } from "./Preferences.ts";
 import { needsRenewal } from "./Sidebar.ts";
-import { SkillsPage } from "./Skills.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedSection: { section: SettingsSection },
@@ -75,7 +73,6 @@ const index: ReadonlyArray<Entry> = [
   entry("tools", "Run commands", "agent controls permissions bash allow ask"),
   entry("tools", "Change files", "agent controls permissions edit"),
   entry("tools", "Search the web and read pages", "agent controls permissions browse"),
-  entry("skills", "Skills and plugins", "hooks subagents slash commands marketplace"),
   entry("account", "Name and email", "profile"),
   entry("account", "Signed in on", "devices sign out token cli sessions"),
   entry("account", "Passkeys", "touch id face id sign-in security"),
@@ -88,7 +85,6 @@ const index: ReadonlyArray<Entry> = [
 
 const partHome: Record<SettingsPart, SettingsSection> = {
   memory: "preferences",
-  skills: "tools",
 };
 
 const isPart = Schema.is(SettingsPart);
@@ -125,8 +121,6 @@ const show = (to: Entry["to"]) => {
       return Navigation.Team.replace({});
     case "memory":
       return Navigation.Memory.replace({});
-    case "skills":
-      return Navigation.GeneralSkills.replace({});
   }
 };
 
@@ -224,9 +218,6 @@ export const AccountSettingsWindow = Html.component({
       const page = () => {
         if (part === "memory") return [MemoryPage(h, { key: "memory" })];
 
-        if (part === "skills")
-          return [SkillsPage(h, { key: "skills", props: { projectId: GENERAL_SCOPE } })];
-
         switch (section) {
           case "general":
             return [GeneralPage(h, { key: "general" })];
@@ -248,10 +239,6 @@ export const AccountSettingsWindow = Html.component({
             return [
               IntegrationsPage(h, { key: "integrations", props: { welcome: false } }),
               ToolRules(h, { key: "rules" }),
-              SkillsSummary(h, {
-                key: "skills-summary",
-                onEmit: { Opened: () => Message.ClickedPart({ part: "skills" }) },
-              }),
             ];
           case "account":
             return [

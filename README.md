@@ -9,11 +9,10 @@ credentials. The user docs are in `packages/docs`; see `docs/` for the design.
 Run your own copy on your own Cloudflare account (Workers Paid plan):
 
 ```sh
-bun install
-bun run setup     # signs in to Cloudflare in the browser, deploys, prints your claim link
+npx farstep       # signs in to Cloudflare in the browser, deploys, prints your claim link
 ```
 
-No Docker or Bun? [Fork the repo](https://github.com/kcc989/farstep/fork) and let GitHub Actions deploy it. See
+No Docker? [Fork the repo](https://github.com/kcc989/farstep/fork) and let GitHub Actions deploy it. See
 [docs/self-host.md](docs/self-host.md) for both paths, the token permissions
 and what it costs.
 
@@ -35,14 +34,19 @@ Stack: TypeScript strict, Effect 4, Effect RPC, Effect UI, Alchemy v2, oxlint, o
 - `packages/shell`: Tauri shell for desktop and mobile, loading the web build
 - `native/mac`: the native Mac app in Rust with Rune (Casey's one exception to TypeScript and Effect UI; contract and tokens are generated from the TypeScript sources)
 - `packages/cli`: a second client on the same contract
+- `packages/install`: the `farstep` npm package (`npx farstep`): install, update and remove a copy
 - `packages/docs`: the user docs site (Astro Starlight), deployed on its own with `bun run --cwd packages/docs deploy`
 - `packages/design`: design tokens, the only place colors and type live
 
 ## First use
 
-Open the claim link that `bun run setup` printed (or the web URL and paste the
+Open the claim link that the install printed (or the web URL and paste the
 claim code). That claims the deployment and keeps an owner token on that
 device (Settings shows it, for your other devices). Then sign in
 to each credential under Settings and create a project.
 
 See `docs/acceptance.md` for the acceptance checks.
+
+## License
+
+[Apache 2.0](LICENSE). [NOTICE](NOTICE) lists the work by others in this repository.

@@ -20,9 +20,17 @@ export const AppRoute = Route.union({
   Organization: Route.make("/settings/organization"),
   Memory: Route.make("/settings/memory"),
   Controls: Route.make("/settings/controls"),
+  /** Plugins, by the addresses it had in the settings: this one, Mcp and Skills. */
   GeneralSkills: Route.make("/settings/skills"),
   Preferences: Route.make("/settings/preferences"),
   Models: Route.make("/settings/models"),
+  /** MCP connections, skills and plugins: of the person, or as one project uses them. */
+  Plugins: Route.make("/plugins"),
+  PluginsTab: Route.make("/plugins/:tab", { params: { tab: Schema.String } }),
+  ProjectPlugins: Route.make("/p/:projectId/plugins", { params: { projectId: Schema.String } }),
+  ProjectPluginsTab: Route.make("/p/:projectId/plugins/:tab", {
+    params: { projectId: Schema.String, tab: Schema.String },
+  }),
   Usage: Route.make("/settings/usage"),
   Runs: Route.make("/settings/runs"),
   Tools: Route.make("/settings/tools"),
@@ -77,8 +85,6 @@ export const ProjectSection = Schema.Literals([
   "projectPeople",
   "projectMemory",
   "environment",
-  "mcp",
-  "skills",
   "projectControls",
   "reviewAgents",
   "deploys",
@@ -109,7 +115,7 @@ export const SettingsSection = Schema.Literals([
 export type SettingsSection = typeof SettingsSection.Type;
 
 /** A page that opens from a section and has a way back to it. */
-export const SettingsPart = Schema.Literals(["memory", "skills"]);
+export const SettingsPart = Schema.Literals(["memory"]);
 
 export type SettingsPart = typeof SettingsPart.Type;
 
@@ -137,7 +143,6 @@ const settingsPlaces: ReadonlyArray<
   [guards.Tools, place("tools")],
   [guards.Integrations, place("tools")],
   [guards.Controls, place("tools")],
-  [guards.GeneralSkills, place("tools", "skills")],
   [guards.Account, place("account")],
   [guards.Team, place("team")],
   [guards.People, place("team")],
@@ -147,6 +152,27 @@ const settingsPlaces: ReadonlyArray<
 /** The account settings a route shows, or null on every other page. */
 export const accountSettingsOf = (route: AppRoute): SettingsPlace | null =>
   settingsPlaces.find(([is]) => is(route))?.[1] ?? null;
+
+/** The parts of the Plugins page. */
+export const PluginsTab = Schema.Literals(["connections", "skills", "plugins"]);
+
+export type PluginsTab = typeof PluginsTab.Type;
+
+/** What the Plugins page shows for a route, or null on every other page. */
+export const pluginsOf = (
+  route: AppRoute,
+): { readonly projectId: string | null; readonly tab: PluginsTab } | null => {
+  const { projectId, section } = focusOf(route);
+
+  if (section !== "plugins") return null;
+
+  if (guards.Skills(route) || guards.GeneralSkills(route)) return { projectId, tab: "skills" };
+
+  const named =
+    guards.PluginsTab(route) || guards.ProjectPluginsTab(route) ? route.params.tab : "connections";
+
+  return { projectId, tab: Schema.is(PluginsTab)(named) ? named : "connections" };
+};
 
 /** Which part of the app a route belongs to: picks the sidebar's mode and its selected row. */
 export const Section = Schema.Literals([
@@ -160,8 +186,7 @@ export const Section = Schema.Literals([
   "projectPeople",
   "projectMemory",
   "environment",
-  "mcp",
-  "skills",
+  "plugins",
   "reviewAgents",
   "deploys",
   "schedules",
@@ -206,7 +231,19 @@ export const focusOf = (
       threadId: null,
       section: "projectControls" as const,
     }),
-    GeneralSkills: () => nowhere,
+    GeneralSkills: () => ({ projectId: null, threadId: null, section: "plugins" as const }),
+    Plugins: () => ({ projectId: null, threadId: null, section: "plugins" as const }),
+    PluginsTab: () => ({ projectId: null, threadId: null, section: "plugins" as const }),
+    ProjectPlugins: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "plugins" as const,
+    }),
+    ProjectPluginsTab: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "plugins" as const,
+    }),
     Preferences: () => nowhere,
     Models: () => nowhere,
     Usage: () => ({ projectId: null, threadId: null, section: "usage" as const }),
@@ -242,12 +279,12 @@ export const focusOf = (
     Mcp: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "mcp" as const,
+      section: "plugins" as const,
     }),
     Skills: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "skills" as const,
+      section: "plugins" as const,
     }),
     ReviewAgents: ({ params }) => ({
       projectId: params.projectId,

@@ -1,12 +1,13 @@
-//! Settings, Skills and plugins (`Skills.ts`): a project's `.claude` folder (or the general
-//! one): skills, plugins, subagents, slash commands, and hooks in settings.json.
+//! Skills, and Plugins and hooks, on the Plugins page (`Skills.ts`): a project's `.claude` folder
+//! (or the general one): skills, plugins, subagents, slash commands, and hooks in settings.json.
 
 use std::path::PathBuf;
 
 use rune::{El, FileDialogOptions, Tx, col, row, text_input};
 
+use super::controls::{Switches, skill_switch, skills_switches};
 use super::general::field_box;
-use super::parts::{button, elevate, label, list_box, quiet_button, window_head, window_page};
+use super::parts::{button, elevate, label, list_box, quiet_button};
 use crate::app::{SkillsEditor, State, close_skills_editor, edit_settings, skills_job};
 use crate::customize::{self, SETTINGS_PATH};
 use crate::files;
@@ -15,6 +16,7 @@ use crate::generated::contract::{
     WriteTextFilePayload,
 };
 use crate::generated::tokens::{self, Palette};
+use crate::plugins::Part;
 use crate::theme::{mono, sans};
 
 fn tile_text(kind: CustomizationKind) -> &'static str {
@@ -73,7 +75,8 @@ fn item_row(p: &Palette, tile_text: &str, title: El, sub: &str, status: Option<&
     line.child(action)
 }
 
-fn customization_row(s: &State, p: &Palette, item: &Customization) -> El {
+/// `switches`: which skills are on; none for what has no switch.
+fn customization_row(s: &State, p: &Palette, item: &Customization, switches: Option<&Switches>) -> El {
     let skill = item.kind == CustomizationKind::Skill;
     let path = customize::delete_path(&item.path, skill);
     let confirming = s.confirm_delete.as_deref() == Some(path.as_str());
@@ -108,7 +111,12 @@ fn customization_row(s: &State, p: &Palette, item: &Customization) -> El {
                     .map_err(|_| "Could not delete it.".to_owned())
             });
         });
-    item_row(p, tile_text(item.kind), title, non_empty(&item.description), status, delete).key(item.path.clone())
+    let action = row()
+        .gap(8.0)
+        .items_center()
+        .child(delete)
+        .children(switches.map(|switches| skill_switch(p, switches, &item.name)));
+    item_row(p, tile_text(item.kind), title, non_empty(&item.description), status, action).key(item.path.clone())
 }
 
 fn non_empty(text: &str) -> &str {
@@ -121,15 +129,22 @@ fn section(p: &Palette, title: &str, action: Option<El>, body: Vec<El>) -> El {
     if let Some(action) = action {
         head = head.child(action);
     }
-    col().w_full().gap(12.0).child(head).children(body)
+    col().w_full().pt(8.0).gap(12.0).child(head).children(body)
 }
 
-fn kind_section(s: &State, p: &Palette, kind: CustomizationKind, items: &[Customization], action: Option<El>) -> El {
+fn kind_section(
+    s: &State,
+    p: &Palette,
+    kind: CustomizationKind,
+    items: &[Customization],
+    switches: Option<&Switches>,
+    action: Option<El>,
+) -> El {
     let ours: Vec<&Customization> = items.iter().filter(|item| item.kind == kind).collect();
     let body = if ours.is_empty() {
         hint(p, kind_empty(kind)).mt(3.0)
     } else {
-        list_box(p, ours.into_iter().map(|item| customization_row(s, p, item)))
+        list_box(p, ours.into_iter().map(|item| customization_row(s, p, item, switches)))
     };
     section(p, kind_title(kind), action, vec![body])
 }
@@ -356,29 +371,30 @@ fn hooks(s: &State, p: &Palette, settings: &ClaudeSettings) -> El {
     section(p, "Hooks and settings", action, body)
 }
 
-pub fn view(s: &State, p: &Palette, general: bool) -> El {
-    let head = window_head(
-        p,
-        if general { "General skills and plugins" } else { "Skills and plugins" },
-        if general {
-            "Skills, plugins and hooks for every project and chat. A project's own skill with the same name wins."
-        } else {
-            "Skills, subagents, slash commands, hooks and plugins for every thread in this project. They live in the \
-             project's .claude folder, so agents can add skills too."
-        },
-        None,
-    );
-    let empty = ClaudeSettings { marketplaces: Vec::new(), plugins: Vec::new(), hooks: Vec::new(), error: None };
-    let (items, settings) = match &s.data.customization {
-        Some(custom) => (custom.items.as_slice(), &custom.settings),
-        None => (&[][..], &empty),
+/// The skills with what agents load them for, or the plugins and hooks. `general`: of all projects.
+pub fn view(s: &State, p: &Palette, general: bool, part: Part) -> Vec<El> {
+    let about = if general {
+        "For every project and chat. A project's own skill with the same name wins."
+    } else {
+        "Only for this project. They live in its .claude folder, so agents can add skills too."
     };
-    let mut children = vec![head];
+    let mut children = vec![hint(p, about)];
+    let Some(custom) = &s.data.customization else {
+        children.push(hint(p, if s.data.loaded { "The skills and plugins could not be loaded." } else { "Loading" }));
+        return children;
+    };
     if s.skills_editor == SkillsEditor::None
         && let Some(notice) = &s.skills_notice
     {
         children.push(label(notice, sans(13.0, 19.5, 400.0), p.danger.c()).wrap());
     }
+    let (items, settings) = (custom.items.as_slice(), &custom.settings);
+    if part != Part::Skills {
+        children.extend([plugins(s, p, settings), hooks(s, p, settings)]);
+        return children;
+    }
+    let (switches, line) = skills_switches(s, p, general);
+    children.extend(line);
     let new_skill = (s.skills_editor != SkillsEditor::Skill).then(|| {
         let upload = button(p, if s.skills_uploading { "Uploading…" } else { "Upload .zip" }, false, 36.0)
             .key("upload-skill-zip");
@@ -392,12 +408,10 @@ pub fn view(s: &State, p: &Palette, general: bool) -> El {
     if s.skills_editor == SkillsEditor::Skill {
         children.push(skill_form(s, p));
     }
-    children.push(kind_section(s, p, CustomizationKind::Skill, items, new_skill));
-    children.push(plugins(s, p, settings));
-    children.push(kind_section(s, p, CustomizationKind::Agent, items, None));
-    children.push(kind_section(s, p, CustomizationKind::Command, items, None));
-    children.push(hooks(s, p, settings));
-    window_page(children)
+    children.push(kind_section(s, p, CustomizationKind::Skill, items, switches.as_ref(), new_skill));
+    children.push(kind_section(s, p, CustomizationKind::Agent, items, None, None));
+    children.push(kind_section(s, p, CustomizationKind::Command, items, None, None));
+    children
 }
 
 fn save_skill(s: &mut State) {
