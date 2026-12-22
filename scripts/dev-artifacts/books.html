@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta name="viewport" content="width=device-width" />
+    <link rel="stylesheet" href="farstep.css" />
+    <title>Books</title>
+    <style>
+      :root {
+        --accent: var(--orange);
+        --on-accent: var(--paper);
+      }
+      .stars {
+        color: var(--accent);
+        letter-spacing: 1px;
+        white-space: nowrap;
+      }
+      .stars i {
+        color: var(--track);
+        font-style: normal;
+      }
+      form {
+        display: grid;
+        grid-template-columns: 2fr 1.4fr 84px auto;
+        align-items: end;
+        gap: 10px;
+      }
+      @media (max-width: 560px) {
+        form {
+          grid-template-columns: 1fr 84px;
+        }
+        form :is(label:first-child, button) {
+          grid-column: 1 / -1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Books I've read</h1>
+      <div class="stats" id="stats"></div>
+      <form id="add">
+        <label>Title<input id="title" required autocomplete="off" /></label>
+        <label>Author<input id="author" autocomplete="off" /></label>
+        <label
+          >Rating<select id="rating">
+            <option>5
+            <option>4
+            <option>3
+            <option>2
+            <option>1
+          </select></label
+        >
+        <button class="primary">Add book</button>
+      </form>
+      <ul class="list" id="list"></ul>
+      <div class="empty" id="empty" hidden>No books yet. Add the last one you finished.</div>
+      <script type="module">
+        const $ = (id) => document.getElementById(id);
+        const el = (tag, name, text) =>
+          Object.assign(document.createElement(tag), { className: name, textContent: text ?? "" });
+        const show = async () => {
+          const { items } = await farstep.data.list({ prefix: "book/" });
+          $("empty").hidden = items.length > 0;
+          $("list").hidden = $("stats").hidden = items.length === 0;
+          const average =
+            items.reduce((sum, { value }) => sum + value.rating, 0) / (items.length || 1);
+          $("stats").replaceChildren(
+            ...[
+              [items.length, "Books"],
+              [average.toFixed(1), "Average rating"],
+            ].map(([figure, label]) => {
+              const stat = el("div", "stat");
+              stat.append(el("b", "", figure), label);
+              return stat;
+            }),
+          );
+          $("list").replaceChildren(
+            ...items.reverse().map(({ key, value }) => {
+              const row = el("li", ""),
+                name = el("div", "grow", value.title),
+                stars = el("span", "stars", "★".repeat(value.rating)),
+                remove = el("button", "quiet", "Remove");
+              name.append(el("span", "muted", value.author));
+              stars.append(el("i", "", "★".repeat(5 - value.rating)));
+              remove.onclick = async () => {
+                await farstep.data.delete(key);
+                await show();
+              };
+              row.append(name, stars, remove);
+              return row;
+            }),
+          );
+        };
+        $("add").onsubmit = async (event) => {
+          event.preventDefault();
+          await farstep.data.set("book/" + Date.now(), {
+            title: $("title").value,
+            author: $("author").value,
+            rating: Number($("rating").value),
+          });
+          event.target.reset();
+          $("title").focus();
+          await show();
+        };
+        show();
+      </script>
+    </main>
+  </body>
+</html>

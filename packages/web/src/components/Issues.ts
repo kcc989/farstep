@@ -1,11 +1,5 @@
 import { IssueId, ProjectId } from "@farstep/contract/Ids";
-import {
-  type Issue,
-  issueProblem,
-  issueStatus,
-  type IssueStatus,
-  openChanges,
-} from "@farstep/contract/Issue";
+import { type Issue, issueProblem, issueStatus, type IssueStatus } from "@farstep/contract/Issue";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -82,47 +76,6 @@ const threadLink = (h: H, thread: Pick<ThreadSummary, "id" | "projectId">) =>
       AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } }),
     )
     .on("click", opens(thread.id), { preventDefault: true });
-
-const changeWord: Record<ThreadSummary["state"], string> = {
-  WaitingOnYou: "Needs you",
-  ReadyForReview: "Ready to merge",
-  Working: "Working",
-  Landing: "Merging",
-  Idle: "Open",
-  Resolved: "Merged",
-};
-
-/** One open change: the thread's title, where it goes and its size. */
-const changeRow = (h: H, thread: ThreadSummary, now: number) =>
-  threadLink(h, thread)
-    .key(thread.id)
-    .class("issue-row")
-    .children(
-      h.span
-        .class("rail-thread-glyph")
-        .children(icon(h, thread.change === undefined ? "pullRequest" : "merge", 15)),
-      h.span
-        .class("issue-row-text")
-        .children(
-          h.span.class("issue-row-title").children(thread.title),
-          h.span
-            .class("issue-row-sub")
-            .children(
-              thread.change === undefined
-                ? "Pull request on GitHub"
-                : [
-                    h.span.children(`${thread.change.repository} · `),
-                    h.span.class("change-add").children(`+${thread.change.insertions}`),
-                    " ",
-                    h.span.class("change-del").children(`−${thread.change.deletions}`),
-                  ],
-            ),
-        ),
-      h.span
-        .class("rail-thread-meta", thread.state === "ReadyForReview" && "signal")
-        .children(changeWord[thread.state]),
-      h.span.class("rail-thread-meta").children(ago(thread.updatedAt, now)),
-    );
 
 const statusGlyph = (h: H, status: IssueStatus, thread: ThreadSummary | undefined) =>
   status === "Closed"
@@ -257,8 +210,8 @@ const form = (h: H, draft: Form, notice: string | null) =>
     );
 
 /**
- * The project chat's Issues panel: the changes that wait for the owner, then
- * the project's issues. An issue starts a thread; the thread's change closes it.
+ * The project chat's Issues panel: bugs and ideas to work on. An issue starts a
+ * thread; the thread's change closes it.
  */
 export const IssuesPanel = Html.component({
   name: "IssuesPanel",
@@ -375,7 +328,6 @@ export const IssuesPanel = Html.component({
       );
 
       const byId = new Map(threads.map((thread) => [String(thread.id), thread]));
-      const changes = openChanges(threads.filter((thread) => thread.kind === "worker"));
       const open = issues.filter((issue) => issue.state === "open");
       const closed = issues.filter((issue) => issue.state === "closed");
 
@@ -391,16 +343,6 @@ export const IssuesPanel = Html.component({
         );
 
       return h.div.class("issues").children(
-        h.section
-          .class("issues-section")
-          .children(
-            h.h2.class("rail-label issues-label").children("Changes to review"),
-            changes.length === 0
-              ? h.p.class("issues-none").children("No open changes.")
-              : h.div
-                  .class("issues-list")
-                  .children(changes.map((thread) => changeRow(h, thread, now))),
-          ),
         h.section.class("issues-section").children(
           h.div.class("issues-head").children(
             h.h2.class("rail-label issues-label").children("Issues"),

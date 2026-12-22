@@ -6,6 +6,7 @@ use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, t
 use super::cards;
 use super::composer::{almost_full, composer};
 use super::look::project_icon;
+use super::mcp_input;
 use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button, tool_button,
     user_message, waiting_messages,
@@ -19,10 +20,10 @@ use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submi
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
-use crate::generated::contract::EntryApprovalDoneDecision;
 use crate::generated::contract::{
     Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadState, ThreadSummary,
 };
+use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
@@ -53,6 +54,14 @@ enum Block<'a> {
         title: &'a str,
         version: f64,
     },
+    /// An MCP server asked the person for input.
+    Input(mcp_input::Request<'a>),
+    /// A page an MCP server sent with a tool result.
+    App {
+        app_id: &'a str,
+        server: &'a str,
+        tool: &'a str,
+    },
     Notice(&'a str),
     /// An agent asked to run a tool, and the answer when there is one.
     Approval {
@@ -70,6 +79,13 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         .iter()
         .filter_map(|entry| match entry {
             Entry::ApprovalDone { approval_id, decision, .. } => Some((approval_id.as_str(), *decision)),
+            _ => None,
+        })
+        .collect();
+    let answered: std::collections::HashMap<&str, EntryMcpInputDoneAction> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::McpInputDone { input_id, action, .. } => Some((input_id.as_str(), *action)),
             _ => None,
         })
         .collect();
@@ -113,6 +129,11 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 Block::Message { incoming: *direction == EntryMessageDirection::In, thread_id, title, text },
             )),
             Entry::Artifact { title, version, .. } => blocks.push((id, Block::Artifact { title, version: version.0 })),
+            Entry::McpInput { input_id, server, tool, requests, .. } => {
+                let done = answered.get(input_id.as_str()).copied();
+                blocks.push((id, Block::Input(mcp_input::Request { input_id, server, tool, requests, done })))
+            }
+            Entry::McpApp { app_id, server, tool, .. } => blocks.push((id, Block::App { app_id, server, tool })),
             Entry::Notice { text, .. } => blocks.push((id, Block::Notice(text))),
             Entry::Approval { approval_id, tool, input, .. } => blocks.push((
                 id,
@@ -150,6 +171,38 @@ pub fn cards_on_show(s: &State) -> Vec<(String, Card, f64, String)> {
             _ => None,
         })
         .collect()
+}
+
+/// The MCP Apps of the transcript on show, by app id.
+pub fn apps_on_show(s: &State) -> Vec<String> {
+    s.data
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::McpApp { app_id, .. } => Some(app_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `McpAppFrame`: the App's page under a line that says whose it is.
+fn app_card(s: &State, p: &Palette, app_id: &str, server: &str, tool: &str) -> El {
+    let meta = sans(tokens::TYPE_META, tokens::TYPE_META * tokens::TYPE_UI_LEADING, 400.0);
+    let line = || el().w_full().h(1.0).fill(p.line.c());
+    let wait = |text: &str, color: Rgba| el().px(16.0).py(16.0).child(label(text, sans(14.0, 21.0, 400.0), color.c()));
+    let frame = s.apps.get(app_id);
+    let body = match frame.map(|frame| (frame, &frame.view)) {
+        None | Some((_, None)) => wait("Loading the app", p.ink3),
+        Some((_, Some(None))) => wait("The app could not load.", p.danger),
+        Some((frame, Some(Some(view)))) => {
+            frame.dark.set(p.canvas == tokens::DARK.canvas);
+            let page = el().w_full().h(frame.height).radius(tokens::RADIUS_CARD).native_view(&frame.slot);
+            col().w_full().children(view.prefers_border.then(line)).child(page)
+        }
+    };
+    let head = el().w_full().px(14.0).py(10.0).child(label(format!("{server} · {tool}"), meta, p.ink3.c()).truncate());
+    let card = col().w_full().max_w(640.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
+    elevate(card, p.card).child(head).child(line()).child(body)
 }
 
 /// The hosts whose favicons the transcript shows now.
@@ -535,6 +588,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 )
                 .child(label("Open", sans(12.5, 18.75, 400.0), p.ink3.c()))
             }
+            Block::Input(request) => mcp_input::view(s, p, request),
+            Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(text) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
             Block::Approval { approval_id, tool, input, done } => {
                 let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());

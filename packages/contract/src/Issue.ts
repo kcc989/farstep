@@ -76,18 +76,9 @@ export const sortIssues = (issues: ReadonlyArray<Issue>) =>
   );
 
 /**
- * The threads with a change that waits for the owner: a change request on a
- * repository stored in Farstep, or a pull request. Newest first.
+ * Whether a thread has a change that is not merged yet: a change request on a
+ * repository stored in Farstep, or a pull request.
  */
-export const openChanges = <
-  T extends Pick<ThreadSummary, "state" | "change" | "prUrl" | "updatedAt">,
->(
-  threads: ReadonlyArray<T>,
-) =>
-  threads
-    .filter(
-      (thread) =>
-        thread.state !== "Resolved" &&
-        (thread.change === undefined ? thread.prUrl !== null : thread.change.state === "open"),
-    )
-    .toSorted((a, b) => b.updatedAt - a.updatedAt);
+export const hasOpenChange = (thread: Pick<ThreadSummary, "state" | "change" | "prUrl">) =>
+  thread.state !== "Resolved" &&
+  (thread.change === undefined ? thread.prUrl !== null : thread.change.state === "open");

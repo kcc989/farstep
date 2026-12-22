@@ -47,11 +47,6 @@ const PAD: f32 = 20.0;
 /// The Edited column.
 const TIME: f32 = 92.0;
 
-/// `.rail-context`: a third of the window, from the threads' width to 480px.
-pub fn width_in(window: f32) -> f32 {
-    (window * 0.34).clamp(tokens::RAIL_WIDTH, 480.0).round()
-}
-
 pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     let now = &s.context;
     let body = match context::open_file(now) {
@@ -263,7 +258,7 @@ fn instructions_card(s: &State, p: &Palette) -> El {
                     edit,
                     "ctx-instructions",
                     "Project instructions",
-                    "Tell Claude how to work in this project.",
+                    "Tell your agent how to work in this project.",
                     160.0,
                     false,
                 )
@@ -279,7 +274,7 @@ fn instructions_card(s: &State, p: &Palette) -> El {
     }
     let text = s.data.project.as_ref().map_or("", |project| project.instructions.as_str());
     let empty = text.trim().is_empty();
-    let shown = if empty { "Tell Claude how to work in this project." } else { text };
+    let shown = if empty { "Tell your agent how to work in this project." } else { text };
     let current = text.to_owned();
     // `.ctx-doc`: the top of a page that goes on below the edge.
     let page = col()

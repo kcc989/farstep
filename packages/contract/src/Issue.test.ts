@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { IssueId } from "./Ids.ts";
 import {
+  hasOpenChange,
   type Issue,
   issueProblem,
   issueStatus,
   issueTask,
-  openChanges,
   sortIssues,
 } from "./Issue.ts";
 
@@ -47,7 +47,7 @@ describe("issues", () => {
       issue(1),
       issue(2, { state: "closed", updatedAt: 9 }),
       issue(3),
-      issue(4, { state: "closed", updatedAt: 5 }),
+      issue(4, { state: "closed" }),
     ]);
 
     expect(sorted.map((item) => item.number)).toEqual([3, 1, 2, 4]);
@@ -66,26 +66,24 @@ describe("open changes", () => {
   };
 
   it("are open change requests and pull requests of threads that are not resolved", () => {
-    const rows = openChanges([
+    const threads = [
       {
         id: "a",
         state: "ReadyForReview",
         prUrl: null,
-        updatedAt: 1,
         change: { ...change, state: "open" },
       },
       {
         id: "b",
         state: "Resolved",
         prUrl: null,
-        updatedAt: 2,
         change: { ...change, state: "merged" },
       },
-      { id: "c", state: "Working", prUrl: "https://github.com/o/r/pull/1", updatedAt: 3 },
-      { id: "d", state: "Idle", prUrl: null, updatedAt: 4 },
-      { id: "e", state: "Resolved", prUrl: "https://github.com/o/r/pull/2", updatedAt: 5 },
-    ] as const);
+      { id: "c", state: "Working", prUrl: "https://github.com/o/r/pull/1" },
+      { id: "d", state: "Idle", prUrl: null },
+      { id: "e", state: "Resolved", prUrl: "https://github.com/o/r/pull/2" },
+    ] as const;
 
-    expect(rows.map((row) => row.id)).toEqual(["c", "a"]);
+    expect(threads.map(hasOpenChange)).toEqual([true, false, true, false, false]);
   });
 });

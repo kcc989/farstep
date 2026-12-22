@@ -25,7 +25,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
     let (nav, scroll) = if s.route.is_account() { settings(s, p) } else { (navigation(s, p), lists(app, s, p)) };
 
     col()
-        .w(tokens::SIDEBAR_WIDTH)
+        .w(crate::sizes::sidebar(app))
         .h_full()
         .fill(p.side.c())
         .child(top().child(toggle(p, "Hide sidebar")))

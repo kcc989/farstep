@@ -22,7 +22,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);
     (s.appearance, s.pointer) = (other.appearance, other.pointer);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
-    s.sidebar_hidden = other.sidebar_hidden;
+    (s.sidebar_hidden, s.widths) = (other.sidebar_hidden, other.widths);
 }
 
 /// Puts the side `right` in use. With one chat on show this does nothing.
@@ -78,6 +78,8 @@ pub fn go(s: &mut State, route: Route) {
 /// Shows a thread beside the page (`OpenedBeside`).
 pub fn open(s: &mut State, project_id: String, thread_id: String) {
     on_side(s, false, |s| {
+        // The thread takes the panel's place, beside the chat.
+        s.panel_full = false;
         if s.beside.is_none() {
             let mut other = State { right: true, ..State::default() };
             // What the page knows of the project shows until the thread's own data comes.

@@ -1,7 +1,15 @@
 import * as Schema from "effect/Schema";
 import { Rpc, RpcGroup } from "effect/rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
-import { ArtifactId, ArtifactSummary, ArtifactView } from "./Artifact.ts";
+import {
+  ArtifactDataReply,
+  ArtifactDataRequest,
+  ArtifactId,
+  ArtifactSummary,
+  ArtifactToolGrant,
+  ArtifactToolReply,
+  ArtifactView,
+} from "./Artifact.ts";
 import { CheckSummary, CommitRef, Pipeline, PipelineLog } from "./Checks.ts";
 import {
   AuthStep,
@@ -54,6 +62,7 @@ import { ShadowEntry } from "./SystemOne.ts";
 import {
   Attachment,
   ChangeDiff,
+  ChangeRequest,
   ForkResult,
   McpAppView,
   McpCatalog,
@@ -491,6 +500,38 @@ const ProbeContainer = Rpc.make("ProbeContainer", {
   error: ApiError,
 });
 
+/** What one probe turn on a stored repository left. */
+export const ProbeWorkResult = Schema.Struct({
+  threadId: ThreadId,
+  change: Schema.NullOr(ChangeRequest),
+  /** The files of the checkout before the turn wrote its own. */
+  files: Schema.Array(Schema.String),
+  /** The workspace could push to the project's default branch without the thread's key. */
+  defaultBranchOpen: Schema.Boolean,
+  /** From nothing to a workspace with the checkout. */
+  readyMs: Schema.Number,
+  /** The look for newer work in the project's repository. */
+  followMs: Schema.Number,
+});
+
+export type ProbeWorkResult = typeof ProbeWorkResult.Type;
+
+/**
+ * Test of stored repositories with no model credential: one turn of a worker
+ * thread with the agent left out. It writes the files in the thread's real
+ * workspace, commits and pushes to the thread's copy. No threadId: a new thread.
+ */
+const ProbeWork = Rpc.make("ProbeWork", {
+  payload: {
+    projectId: ProjectId,
+    threadId: Schema.NullOr(ThreadId),
+    title: Schema.String,
+    files: Schema.Record(Schema.String, Schema.String),
+  },
+  success: ProbeWorkResult,
+  error: ApiError,
+});
+
 /** Run a thread's paused turn again, after the owner fixed what it waited on (a sign-in). */
 const ResumeThread = Rpc.make("ResumeThread", {
   payload: { threadId: ThreadId },
@@ -902,6 +943,42 @@ const GetArtifact = Rpc.make("GetArtifact", {
 
 const DeleteArtifact = Rpc.make("DeleteArtifact", {
   payload: { projectId: ProjectId, artifactId: ArtifactId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Read or change an artifact's saved data, for its open page. */
+const ArtifactData = Rpc.make("ArtifactData", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, request: ArtifactDataRequest },
+  success: ArtifactDataReply,
+  error: ApiError,
+});
+
+/**
+ * An MCP tool call from an artifact's open page. `grant` is the owner's answer
+ * to the question about this call; the page itself never sets it.
+ */
+const CallArtifactTool = Rpc.make("CallArtifactTool", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    server: Schema.String,
+    tool: Schema.String,
+    argsJson: Schema.String,
+    grant: ArtifactToolGrant,
+  },
+  success: ArtifactToolReply,
+  error: ApiError,
+});
+
+/** Take back "always": the page asks again before it calls the tool. */
+const ForgetArtifactTool = Rpc.make("ForgetArtifactTool", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    server: Schema.String,
+    tool: Schema.String,
+  },
   success: Schema.Void,
   error: ApiError,
 });
@@ -1370,6 +1447,7 @@ export class Api extends RpcGroup.make(
   SendBrowserInput,
   ResumeThread,
   ProbeContainer,
+  ProbeWork,
   ListPullRequestChecks,
   AskAside,
   SuggestNext,
@@ -1407,6 +1485,9 @@ export class Api extends RpcGroup.make(
   ListArtifacts,
   GetArtifact,
   DeleteArtifact,
+  ArtifactData,
+  CallArtifactTool,
+  ForgetArtifactTool,
   ListFiles,
   ListCustomizations,
   WriteTextFile,

@@ -93,6 +93,10 @@ jobs:
       - name: Pipeline on a stored repository
         if: always()
         run: bun scripts/acceptance.ts pipeline
+      # The copies of a stored repository: clone, push, checks and merge from real workspaces.
+      - name: Threads on their own copies
+        if: always()
+        run: bun scripts/acceptance.ts copies
       - name: Workspace start time per size
         run: bun scripts/acceptance.ts speed
         continue-on-error: true
