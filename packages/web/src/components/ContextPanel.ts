@@ -9,7 +9,7 @@ import {
 } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DownloadFile, UploadFiles } from "../client/Files.ts";
 import {
@@ -21,13 +21,22 @@ import {
   UpdateProject,
   WriteTextFile,
 } from "../client/Rpc.ts";
-import { icon } from "../ui/Icons.ts";
-import { type Entry, entriesIn, formatBytes } from "../ui/Files.ts";
+import { icon, type IconName, spinner } from "../ui/Icons.ts";
+import { type Entry, entriesIn, filesMatching, type FileSort, formatBytes } from "../ui/Files.ts";
 import { ago } from "../ui/View.ts";
+import { fileView } from "./FileView.ts";
 import { RepoPicker } from "./Repositories.ts";
 
 /** Drag type for a file row dragged onto the Pinned zone. */
 const PATH_TYPE = "application/x-farstep-path";
+
+const Sort = Schema.Literals(["edited", "name", "size"]);
+
+const SORT_LABEL: Record<FileSort, string> = {
+  edited: "Last edited",
+  name: "Name",
+  size: "Size",
+};
 
 const Editor = Schema.Literals(["none", "instructions", "repo", "note"]);
 
@@ -46,13 +55,20 @@ const Message = UiSchema.TaggedEnum({
   ClickedNewNote: {},
   ChangedNoteName: { value: Schema.String },
   ChangedNoteBody: { value: Schema.String },
-  SubmittedNote: {},
+  /** `taken`: a file already has that path. */
+  SubmittedNote: { taken: Schema.Boolean },
   ClickedCancel: {},
   Finished: { ok: Schema.Boolean, error: Schema.NullOr(Schema.String) },
   ChoseFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)), pin: Schema.Boolean },
   DroppedPath: { path: Schema.String },
   OpenedFolder: { path: Schema.String },
+  OpenedFile: { path: Schema.String },
+  ToggledMenu: { menu: Schema.Literals(["add", "sort"]) },
+  ClosedMenu: {},
+  PickedSort: { sort: Sort },
+  ToggledSearch: {},
+  ChangedQuery: { value: Schema.String },
   ClickedPin: { path: Schema.String, pinned: Schema.Boolean },
   ClickedDownload: { path: Schema.String },
   ClickedDelete: { path: Schema.String },
@@ -74,6 +90,12 @@ const Model = Schema.Struct({
   noteBody: Schema.String,
   /** The open folder, "" for the top. */
   folder: Schema.String,
+  /** The file open in the panel, or null for the list. */
+  file: Schema.NullOr(Schema.String),
+  /** The search text; null while the search field is closed. */
+  query: Schema.NullOr(Schema.String),
+  sort: Sort,
+  menu: Schema.NullOr(Schema.Literals(["add", "sort"])),
   /** The path whose Delete was pressed once; a second press deletes. */
   confirmDelete: Schema.NullOr(Schema.String),
   over: Schema.NullOr(Schema.Literals(["pin", "all"])),
@@ -81,6 +103,7 @@ const Model = Schema.Struct({
 });
 
 const FilePicker = Html.ref("ContextFilePicker", "input");
+const FolderPicker = Html.ref("ContextFolderPicker", "input");
 
 /* ---------- Pure helpers ---------- */
 
@@ -266,73 +289,260 @@ const reposCard = (
       : null,
   );
 
-const fileRow = (h: H, entry: Entry, now: number, confirmDelete: string | null) => {
-  if (entry.kind === "folder")
-    return h.li.key(`d:${entry.path}`).children(
+const deleteButton = (h: H, path: string, name: string, confirming: boolean) =>
+  h.button
+    .class("icon-button ctx-small", confirming && "ctx-confirm")
+    .attr("aria-label", confirming ? `Delete ${name} for good` : `Delete ${name}`)
+    .attr("title", confirming ? "Press again to delete" : "Delete")
+    .on("click", Message.ClickedDelete({ path }))
+    .children(confirming ? "Delete" : icon(h, "trash", 14));
+
+const fileActions = (h: H, file: ProjectFile, name: string, confirming: boolean) => [
+  h.button
+    .class("icon-button ctx-small", file.pinned && "ctx-on")
+    .attr("aria-label", file.pinned ? `Unpin ${name}` : `Pin ${name}`)
+    .attr("title", file.pinned ? "Unpin" : "Pin: agents see it in every message")
+    .attr("aria-pressed", file.pinned ? "true" : "false")
+    .on("click", Message.ClickedPin({ path: file.path, pinned: !file.pinned }))
+    .children(icon(h, "pin", 14)),
+  h.button
+    .class("icon-button ctx-small")
+    .attr("aria-label", `Download ${name}`)
+    .attr("title", "Download")
+    .disabled(h.isRunning(DownloadFile))
+    .on("click", Message.ClickedDownload({ path: file.path }))
+    .children(icon(h, "download", 14)),
+  deleteButton(h, file.path, name, confirming),
+];
+
+/** A folder or a file. `searching` shows the folder a found file is in. */
+const entryRow = (
+  h: H,
+  entry: Entry,
+  now: number,
+  confirmDelete: string | null,
+  searching: boolean,
+) => {
+  const isFolder = entry.kind === "folder";
+  const path = isFolder ? entry.path : entry.file.path;
+  const confirming = confirmDelete === path;
+  const parent = path.slice(0, Math.max(0, path.length - entry.name.length - 1));
+
+  const meta = isFolder
+    ? `Folder · ${entry.count === 1 ? "1 file" : `${entry.count} files`}`
+    : [
+        searching && parent !== "" ? parent : kindOf(entry.file),
+        formatBytes(entry.file.size),
+        ...(entry.file.pinned ? ["Pinned"] : []),
+      ].join(" · ");
+
+  const row = h.li.key(`${isFolder ? "d" : "f"}:${path}`).class("ctx-row");
+
+  return (
+    isFolder
+      ? row
+      : row.draggable({ [PATH_TYPE]: path, "text/plain": path }, { effectAllowed: "link" })
+  ).children(
+    h.button
+      .class("ctx-row-open")
+      .attr("type", "button")
+      .attr("title", path)
+      .on("click", isFolder ? Message.OpenedFolder({ path }) : Message.OpenedFile({ path }))
+      .children(
+        h.span
+          .class("ctx-row-icon", isFolder && "ctx-row-folder")
+          .children(icon(h, isFolder ? "folder" : "file", 20)),
+        h.span
+          .class("ctx-row-text")
+          .children(
+            h.span.class("ctx-row-name").children(entry.name),
+            h.span.class("ctx-row-meta").children(meta),
+          ),
+        h.span
+          .class("ctx-row-time")
+          .children(ago(isFolder ? entry.updatedAt : entry.file.updatedAt, now)),
+      ),
+    h.span
+      .class("ctx-row-actions", confirming && "ctx-row-asking")
+      .children(
+        isFolder
+          ? deleteButton(h, path, entry.name, confirming)
+          : fileActions(h, entry.file, entry.name, confirming),
+      ),
+  );
+};
+
+/** A menu under a button of the panel's head, closed by a press anywhere else. */
+const menuOf = (
+  h: H,
+  menu: "add" | "sort",
+  glyph: IconName,
+  label: string,
+  open: boolean,
+  items: () => ReadonlyArray<View.Content<Msg, never>>,
+) =>
+  h.div.class("ctx-menu-anchor").children(
+    h.button
+      .class("icon-button ctx-small", open && "ctx-on")
+      .attr("type", "button")
+      .attr("aria-label", label)
+      .attr("title", label)
+      .attr("aria-haspopup", "menu")
+      .attr("aria-expanded", open ? "true" : "false")
+      .on("click", Message.ToggledMenu({ menu }))
+      .children(icon(h, glyph, 17)),
+    open
+      ? h.button
+          .class("menu-scrim")
+          .attr("type", "button")
+          .attr("tabindex", "-1")
+          .attr("aria-label", "Close menu")
+          .on("click", Message.ClosedMenu())
+      : null,
+    open
+      ? h.div
+          .class("msg-menu ctx-menu")
+          .attr("role", "menu")
+          .attr("aria-label", label)
+          .on("keydown", ({ key }) => (key === "Escape" ? Message.ClosedMenu() : undefined))
+          .children(items())
+      : null,
+  );
+
+const addMenu = (h: H, open: boolean) =>
+  menuOf(h, "add", "plus", "Add files", open, () => [
+    h.label.class("msg-menu-item ctx-upload").children(
+      icon(h, "file", 15),
+      "Upload files",
+      h.input
+        .ref(FilePicker)
+        .attr("type", "file")
+        .attr("multiple", "multiple")
+        .class("ctx-file-input")
+        .value("")
+        .on("change", ({ files }) => Message.ChoseFiles({ files })),
+    ),
+    h.label.class("msg-menu-item ctx-upload").children(
+      icon(h, "folder", 15),
+      "Upload a folder",
+      h.input
+        .ref(FolderPicker)
+        .attr("type", "file")
+        .attr("webkitdirectory", "")
+        .class("ctx-file-input")
+        .value("")
+        .on("change", ({ files }) => Message.ChoseFiles({ files })),
+    ),
+    h.button
+      .class("msg-menu-item")
+      .attr("type", "button")
+      .attr("role", "menuitem")
+      .on("click", Message.ClickedNewNote())
+      .children(icon(h, "pen", 15), "New note"),
+  ]);
+
+const sortMenu = (h: H, open: boolean, sort: FileSort) =>
+  menuOf(h, "sort", "sort", "Sort files", open, () =>
+    Sort.literals.map((item) =>
       h.button
-        .class("ctx-row")
+        .key(item)
+        .class("msg-menu-item")
         .attr("type", "button")
-        .on("click", Message.OpenedFolder({ path: entry.path }))
+        .attr("role", "menuitemradio")
+        .attr("aria-checked", item === sort ? "true" : "false")
+        .on("click", Message.PickedSort({ sort: item }))
         .children(
-          h.span.class("ctx-row-icon").children(icon(h, "folder", 18)),
-          h.span
-            .class("ctx-row-text")
-            .children(
-              h.span.class("ctx-row-name").children(entry.name),
-              h.span
-                .class("ctx-row-meta")
-                .children(`Folder · ${entry.count === 1 ? "1 file" : `${entry.count} files`}`),
-            ),
-          h.span.class("ctx-row-time").children(ago(entry.updatedAt, now)),
+          h.span.class("ctx-menu-label").children(SORT_LABEL[item]),
+          item === sort ? icon(h, "check", 14) : null,
         ),
-    );
+    ),
+  );
 
-  const { file } = entry;
-  const confirming = confirmDelete === file.path;
+/** "All files / design / plan.md": each part opens that folder. */
+const crumbsOf = (h: H, path: string) => {
+  const parts = path === "" ? [] : path.split("/");
 
-  return h.li
-    .key(`f:${file.path}`)
-    .class("ctx-row")
-    .draggable({ [PATH_TYPE]: file.path, "text/plain": file.path }, { effectAllowed: "link" })
+  return h.nav
+    .class("ctx-crumbs")
+    .attr("aria-label", "Folder")
     .children(
-      h.span.class("ctx-row-icon").children(icon(h, "file", 18)),
-      h.span
-        .class("ctx-row-text")
-        .children(
-          h.span.class("ctx-row-name").attr("title", file.path).children(entry.name),
-          h.span
-            .class("ctx-row-meta")
-            .children(
-              `${kindOf(file)} · ${formatBytes(file.size)}${file.pinned ? " · Pinned" : ""}`,
-            ),
-        ),
-      h.span.class("ctx-row-time").children(ago(file.updatedAt, now)),
-      h.span.class("ctx-row-actions").children(
-        h.button
-          .class("icon-button ctx-small", file.pinned && "ctx-on")
-          .attr("aria-label", file.pinned ? `Unpin ${entry.name}` : `Pin ${entry.name}`)
-          .attr("aria-pressed", file.pinned ? "true" : "false")
-          .on("click", Message.ClickedPin({ path: file.path, pinned: !file.pinned }))
-          .children(icon(h, "pin", 14)),
-        h.button
-          .class("icon-button ctx-small")
-          .attr("aria-label", `Download ${entry.name}`)
-          .disabled(h.isRunning(DownloadFile))
-          .on("click", Message.ClickedDownload({ path: file.path }))
-          .children(icon(h, "download", 14)),
-        h.button
-          .class("icon-button ctx-small", confirming && "ctx-confirm")
-          .attr("aria-label", confirming ? `Delete ${entry.name} for good` : `Delete ${entry.name}`)
-          .on("click", Message.ClickedDelete({ path: file.path }))
-          .children(confirming ? "Delete" : icon(h, "trash", 14)),
+      h.button
+        .class("ctx-crumb", parts.length === 0 && "ctx-crumb-current")
+        .attr("type", "button")
+        .on("click", Message.OpenedFolder({ path: "" }))
+        .children("All files"),
+      parts.map((name, index) =>
+        h.span
+          .key(`${index}:${name}`)
+          .class("ctx-crumb-part")
+          .children(
+            h.span.class("ctx-crumb-sep").children("/"),
+            index === parts.length - 1
+              ? h.span.class("ctx-crumb ctx-crumb-current").attr("title", path).children(name)
+              : h.button
+                  .class("ctx-crumb")
+                  .attr("type", "button")
+                  .on("click", Message.OpenedFolder({ path: parts.slice(0, index + 1).join("/") }))
+                  .children(name),
+          ),
       ),
     );
 };
 
-const noteForm = (h: H, name: string, body: string) =>
+const pinnedZone = (h: H, pinned: ReadonlyArray<ProjectFile>, over: boolean) =>
+  h.section.class("ctx-section").children(
+    h.h3.class("ctx-label").children("Pinned"),
+    h.div
+      .class(
+        "ctx-dropzone",
+        over && "ctx-over",
+        pinned.length > 0 && "ctx-dropzone-filled",
+      )
+      .dropTarget({ accepts: ["Files", PATH_TYPE], dropEffect: "link" })
+      .on("dragenter", Message.EnteredZone({ zone: "pin" }))
+      .on("dragleave", Message.LeftZone())
+      .on("drop", ({ data, files: dropped }) =>
+        dropped.length > 0
+          ? Message.DroppedFiles({ files: dropped, pin: true })
+          : data[PATH_TYPE] === undefined
+            ? Message.LeftZone()
+            : Message.DroppedPath({ path: data[PATH_TYPE] }),
+      )
+      .children(
+        pinned.length === 0
+          ? h.span.class("ctx-dropzone-text").children("Drag a file here to pin it")
+          : h.ul.class("ctx-pinned").children(
+              pinned.map((file) =>
+                h.li
+                  .key(file.path)
+                  .class("ctx-pin")
+                  .children(
+                    icon(h, "pin", 13),
+                    h.button
+                      .class("ctx-pin-name")
+                      .attr("type", "button")
+                      .attr("title", file.path)
+                      .on("click", Message.OpenedFile({ path: file.path }))
+                      .children(file.path),
+                    h.button
+                      .class("icon-button ctx-small ctx-hover")
+                      .attr("aria-label", `Unpin ${file.path}`)
+                      .on("click", Message.ClickedPin({ path: file.path, pinned: false }))
+                      .children(icon(h, "close", 12)),
+                  ),
+              ),
+            ),
+      ),
+  );
+
+/** Where a new note is saved: Markdown, unless the name says something else. */
+const notePath = (name: string) =>
+  name.slice(name.lastIndexOf("/") + 1).includes(".") ? name : `${name}.md`;
+
+const noteForm = (h: H, name: string, body: string, taken: boolean) =>
   h.form
     .class("ctx-card ctx-card-open")
-    .on("submit", Message.SubmittedNote(), { preventDefault: true })
+    .on("submit", Message.SubmittedNote({ taken }), { preventDefault: true })
     .children(
       h.span.class("ctx-card-title").children("New note"),
       h.input
@@ -415,6 +625,10 @@ const ContextPanelNoDeps = Html.component({
     noteName: "",
     noteBody: "",
     folder: "",
+    file: null,
+    query: null,
+    sort: "edited" as const,
+    menu: null,
     confirmDelete: null,
     over: null,
     notice: null,
@@ -480,19 +694,22 @@ const ContextPanelNoDeps = Html.component({
     ClickedNewNote: ($) =>
       $.evolve({
         editor: "note",
+        menu: null,
         noteName: $.model.folder === "" ? "" : `${$.model.folder}/`,
         noteBody: "",
         notice: null,
       }),
     ChangedNoteName: ($, { value }) => $.evolve({ noteName: value }),
     ChangedNoteBody: ($, { value }) => $.evolve({ noteBody: value }),
-    SubmittedNote: ($) => {
+    SubmittedNote: ($, { taken }) => {
       const name = $.model.noteName.trim();
 
       if (name === "" || name.endsWith("/"))
         return $.evolve({ notice: "Give the note a file name." });
 
-      const path = name.includes(".") ? name : `${name}.md`;
+      if (taken) return $.evolve({ notice: "A file with this name exists. Pick another name." });
+
+      const path = notePath(name);
 
       return $.evolve({ editor: "none" }).run(
         WriteTextFile.make({
@@ -518,8 +735,8 @@ const ContextPanelNoDeps = Html.component({
         : $.evolve({ notice: ok ? null : error }),
     ChoseFiles: ($, { files }) =>
       files.length === 0
-        ? $.model
-        : $.evolve({ notice: null }).run(
+        ? $.evolve({ menu: null })
+        : $.evolve({ menu: null, notice: null }).run(
             UploadFiles.make({
               projectId: $.props.projectId,
               folder: $.model.folder,
@@ -544,7 +761,14 @@ const ContextPanelNoDeps = Html.component({
           finish,
         ),
       ),
-    OpenedFolder: ($, { path }) => $.evolve({ folder: path, confirmDelete: null }),
+    OpenedFolder: ($, { path }) =>
+      $.evolve({ folder: path, file: null, query: null, confirmDelete: null, notice: null }),
+    OpenedFile: ($, { path }) => $.evolve({ file: path, confirmDelete: null, notice: null }),
+    ToggledMenu: ($, { menu }) => $.evolve({ menu: (open) => (open === menu ? null : menu) }),
+    ClosedMenu: ($) => $.evolve({ menu: null }),
+    PickedSort: ($, { sort }) => $.evolve({ sort, menu: null }),
+    ToggledSearch: ($) => $.evolve({ query: (query) => (query === null ? "" : null) }),
+    ChangedQuery: ($, { value }) => $.evolve({ query: value, confirmDelete: null }),
     ClickedPin: ($, { path, pinned }) =>
       $.run(
         PinFile.make({ projectId: ProjectId.make($.props.projectId), path, pinned }).pipe(finish),
@@ -553,7 +777,7 @@ const ContextPanelNoDeps = Html.component({
       $.run(DownloadFile.make({ projectId: $.props.projectId, path }).pipe(Command.asNoop)),
     ClickedDelete: ($, { path }) =>
       $.model.confirmDelete === path
-        ? $.evolve({ confirmDelete: null }).run(
+        ? $.evolve({ confirmDelete: null, file: null }).run(
             DeleteFile.make({ projectId: ProjectId.make($.props.projectId), path }).pipe(finish),
           )
         : $.evolve({ confirmDelete: path }),
@@ -564,69 +788,104 @@ const ContextPanelNoDeps = Html.component({
     const project = AsyncResult.getOrElse(h.queries.project, () => null);
     const storage = AsyncResult.getOrElse(h.queries.storage, () => null);
     const files = storage?.files ?? [];
-    const pinned = files.filter((file) => file.pinned);
-    const entries = entriesIn(files, model.folder);
-    const crumbs = model.folder === "" ? [] : model.folder.split("/");
     const uploading = h.isRunning(UploadFiles);
+    const open = files.find((file) => file.path === model.file) ?? null;
 
-    return h.div.class("ctx").children(
-      instructionsCard(
-        h,
-        project?.instructions ?? "",
-        model.editor === "instructions",
-        model.instructions,
-      ),
-      reposCard(
-        h,
-        project?.repositories ?? [],
-        model.editor === "repo",
-        model.repoDraft,
-        model.repoHost,
-        model.repoImport,
-      ),
+    const notice =
       model.notice === null
         ? null
-        : h.p.class("ctx-notice").attr("role", "alert").children(model.notice),
-      h.section.class("ctx-section").children(
-        h.h3.class("ctx-label").children("Pinned"),
-        h.div
-          .class(
-            "ctx-dropzone",
-            model.over === "pin" && "ctx-over",
-            pinned.length > 0 && "ctx-dropzone-filled",
+        : h.p.class("ctx-notice").attr("role", "alert").children(model.notice);
+
+    if (open !== null) {
+      const name = open.path.slice(open.path.lastIndexOf("/") + 1);
+
+      return h.div
+        .class("ctx")
+        .children(
+          h.div
+            .class("ctx-files-head")
+            .children(
+              crumbsOf(h, open.path),
+              ...fileActions(h, open, name, model.confirmDelete === open.path),
+            ),
+          notice,
+          h.p
+            .class("ctx-file-meta")
+            .children(
+              `${kindOf(open)} · ${formatBytes(open.size)} · edited ${ago(open.updatedAt, h.props.now)}`,
+            ),
+          fileView(h, h.props.projectId, open),
+        );
+    }
+
+    const query = model.query ?? "";
+    const searching = query.trim() !== "";
+    const top = model.folder === "" && !searching;
+
+    const entries = searching
+      ? filesMatching(files, model.folder, query, model.sort)
+      : entriesIn(files, model.folder, model.sort);
+
+    const taken = files.some((file) => file.path === notePath(model.noteName.trim()));
+
+    return h.div.class("ctx").children(
+      h.div
+        .class("ctx-files-head")
+        .children(
+          crumbsOf(h, model.folder),
+          uploading ? h.span.class("ctx-uploading").children(spinner(h, 13), "Uploading") : null,
+          addMenu(h, model.menu === "add"),
+          h.button
+            .class("icon-button ctx-small", model.query !== null && "ctx-on")
+            .attr("type", "button")
+            .attr("aria-label", "Search files")
+            .attr("title", "Search files")
+            .attr("aria-pressed", model.query === null ? "false" : "true")
+            .on("click", Message.ToggledSearch())
+            .children(icon(h, "search", 16)),
+          sortMenu(h, model.menu === "sort", model.sort),
+        ),
+      model.query === null
+        ? null
+        : h.input
+            .class("ctx-search")
+            .attr("type", "search")
+            .attr("aria-label", "Search files")
+            .attr(
+              "placeholder",
+              model.folder === "" ? "Search files" : `Search in ${model.folder}`,
+            )
+            .attr("autofocus", "autofocus")
+            .value(model.query)
+            .on("input", ({ value }) => Message.ChangedQuery({ value }))
+            .on("keydown", ({ key }) => (key === "Escape" ? Message.ToggledSearch() : undefined)),
+      notice,
+      model.editor === "note" ? noteForm(h, model.noteName, model.noteBody, taken) : null,
+      top
+        ? instructionsCard(
+            h,
+            project?.instructions ?? "",
+            model.editor === "instructions",
+            model.instructions,
           )
-          .dropTarget({ accepts: ["Files", PATH_TYPE], dropEffect: "link" })
-          .on("dragenter", Message.EnteredZone({ zone: "pin" }))
-          .on("dragleave", Message.LeftZone())
-          .on("drop", ({ data, files: dropped }) =>
-            dropped.length > 0
-              ? Message.DroppedFiles({ files: dropped, pin: true })
-              : data[PATH_TYPE] === undefined
-                ? Message.LeftZone()
-                : Message.DroppedPath({ path: data[PATH_TYPE] }),
+        : null,
+      top
+        ? reposCard(
+            h,
+            project?.repositories ?? [],
+            model.editor === "repo",
+            model.repoDraft,
+            model.repoHost,
+            model.repoImport,
           )
-          .children(
-            pinned.length === 0
-              ? h.span.class("ctx-dropzone-text").children("Drag a file here to pin it")
-              : h.ul.class("ctx-pinned").children(
-                  pinned.map((file) =>
-                    h.li
-                      .key(file.path)
-                      .class("ctx-pin")
-                      .children(
-                        icon(h, "pin", 13),
-                        h.span.class("ctx-pin-name").attr("title", file.path).children(file.path),
-                        h.button
-                          .class("icon-button ctx-small ctx-hover")
-                          .attr("aria-label", `Unpin ${file.path}`)
-                          .on("click", Message.ClickedPin({ path: file.path, pinned: false }))
-                          .children(icon(h, "close", 12)),
-                      ),
-                  ),
-                ),
-          ),
-      ),
-      model.editor === "note" ? noteForm(h, model.noteName, model.noteBody) : null,
+        : null,
+      top
+        ? pinnedZone(
+            h,
+            files.filter((file) => file.pinned),
+            model.over === "pin",
+          )
+        : null,
       h.section
         .class("ctx-section ctx-files", model.over === "all" && "ctx-over")
         .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
@@ -634,71 +893,33 @@ const ContextPanelNoDeps = Html.component({
         .on("dragleave", Message.LeftZone())
         .on("drop", ({ files: dropped }) => Message.DroppedFiles({ files: dropped, pin: false }))
         .children(
-          h.div.class("ctx-files-head").children(
-            h.nav
-              .class("ctx-crumbs")
-              .attr("aria-label", "Folder")
-              .children(
-                h.button
-                  .class("ctx-crumb", crumbs.length === 0 && "ctx-crumb-current")
-                  .attr("type", "button")
-                  .on("click", Message.OpenedFolder({ path: "" }))
-                  .children("All files"),
-                crumbs.map((name, index) =>
-                  h.span
-                    .key(`${index}:${name}`)
-                    .class("ctx-crumb-part")
-                    .children(
-                      h.span.class("ctx-crumb-sep").children("/"),
-                      h.button
-                        .class("ctx-crumb", index === crumbs.length - 1 && "ctx-crumb-current")
-                        .attr("type", "button")
-                        .on(
-                          "click",
-                          Message.OpenedFolder({ path: crumbs.slice(0, index + 1).join("/") }),
-                        )
-                        .children(name),
-                    ),
-                ),
-              ),
-            h.button
-              .class("icon-button ctx-small")
-              .attr("aria-label", "New note")
-              .on("click", Message.ClickedNewNote())
-              .children(icon(h, "pen", 15)),
-            h.label
-              .class("icon-button ctx-small ctx-upload")
-              .attr("aria-label", "Upload files")
-              .attr("title", "Upload files")
-              .children(
-                uploading ? icon(h, "clock", 15) : icon(h, "plus", 16),
-                h.input
-                  .ref(FilePicker)
-                  .attr("type", "file")
-                  .attr("multiple", "multiple")
-                  .class("ctx-file-input")
-                  .value("")
-                  .on("change", ({ files: chosen }) => Message.ChoseFiles({ files: chosen })),
-              ),
-          ),
           h.div
             .class("ctx-columns")
             .attr("aria-hidden", "true")
-            .children(h.span.children("Name"), h.span.children("Edited ↓")),
+            .children(
+              h.span.children(model.sort === "name" ? "Name ↓" : "Name"),
+              h.span.children(
+                model.sort === "edited" ? "Edited ↓" : model.sort === "size" ? "Size ↓" : "Edited",
+              ),
+            ),
           storage === null
             ? h.p.class("ctx-empty").children("Loading files")
             : entries.length === 0
               ? h.p
                   .class("ctx-empty")
                   .children(
-                    model.folder === ""
-                      ? "No files yet. Drop files here, or press + to upload. Every thread can read them."
-                      : "This folder is empty.",
+                    searching
+                      ? "No file matches."
+                      : model.folder === ""
+                        ? "No files yet. Drop files here, or press + to add them. Every thread can read them."
+                        : "This folder is empty.",
                   )
               : h.ul
                   .class("ctx-list")
                   .children(
-                    entries.map((entry) => fileRow(h, entry, h.props.now, model.confirmDelete)),
+                    entries.map((entry) =>
+                      entryRow(h, entry, h.props.now, model.confirmDelete, searching),
+                    ),
                   ),
         ),
       storage === null ? null : storageMeter(h, storage.usedBytes, storage.quotaBytes),

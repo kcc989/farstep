@@ -23,17 +23,60 @@ export type Entry =
       readonly path: string;
       readonly name: string;
       readonly count: number;
+      readonly size: number;
       readonly updatedAt: number;
     }
   | { readonly kind: "file"; readonly name: string; readonly file: ProjectFile };
 
-/** The folders and files directly inside `folder`, most recently edited first. */
+export type FileSort = "edited" | "name" | "size";
+
+const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+
+const updatedOf = (entry: Entry) =>
+  entry.kind === "folder" ? entry.updatedAt : entry.file.updatedAt;
+
+const sizeOf = (entry: Entry) => (entry.kind === "folder" ? entry.size : entry.file.size);
+
+/** Newest first, A to Z, or largest first. */
+const sorted = (entries: ReadonlyArray<Entry>, sort: FileSort): ReadonlyArray<Entry> =>
+  entries.toSorted((a, b) => {
+    if (sort === "name") return a.name.localeCompare(b.name, undefined, { numeric: true });
+
+    return sort === "size" ? sizeOf(b) - sizeOf(a) : updatedOf(b) - updatedOf(a);
+  });
+
+/** Every file under `folder` whose path holds all the words, whatever folder it is in. */
+export const filesMatching = (
+  files: ReadonlyArray<ProjectFile>,
+  folder: string,
+  query: string,
+  sort: FileSort,
+): ReadonlyArray<Entry> => {
+  const prefix = folder === "" ? "" : `${folder}/`;
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+
+  return sorted(
+    files.flatMap((file): ReadonlyArray<Entry> => {
+      if (!file.path.startsWith(prefix)) return [];
+
+      const text = file.path.slice(prefix.length).toLowerCase();
+
+      return words.every((word) => text.includes(word))
+        ? [{ kind: "file", name: nameOf(file.path), file }]
+        : [];
+    }),
+    sort,
+  );
+};
+
+/** The folders and files directly inside `folder`. */
 export const entriesIn = (
   files: ReadonlyArray<ProjectFile>,
   folder: string,
+  sort: FileSort,
 ): ReadonlyArray<Entry> => {
   const prefix = folder === "" ? "" : `${folder}/`;
-  const folders = new Map<string, { count: number; updatedAt: number }>();
+  const folders = new Map<string, { count: number; size: number; updatedAt: number }>();
   const direct: Array<Entry> = [];
 
   for (const file of files) {
@@ -48,10 +91,11 @@ export const entriesIn = (
     }
 
     const name = rest.slice(0, slash);
-    const current = folders.get(name) ?? { count: 0, updatedAt: 0 };
+    const current = folders.get(name) ?? { count: 0, size: 0, updatedAt: 0 };
 
     folders.set(name, {
       count: current.count + 1,
+      size: current.size + file.size,
       updatedAt: Math.max(current.updatedAt, file.updatedAt),
     });
   }
@@ -63,8 +107,5 @@ export const entriesIn = (
     ...info,
   }));
 
-  const updated = (entry: Entry) =>
-    entry.kind === "folder" ? entry.updatedAt : entry.file.updatedAt;
-
-  return [...folderEntries, ...direct].toSorted((a, b) => updated(b) - updated(a));
+  return sorted([...folderEntries, ...direct], sort);
 };

@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import type { RuntimeContext } from "alchemy";
 import type * as Kv from "./Kv.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
+import { READ_TOOLS } from "./FilesMcp.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
 /**
@@ -142,7 +143,7 @@ export const claudeArgs = (
     mode,
     ...(mode === "bypassPermissions"
       ? []
-      : ["--permission-prompt-tool", "mcp__farstep__permit", "--allowedTools", "mcp__memory__*"]),
+      : ["--permission-prompt-tool", "mcp__farstep__permit", "--allowedTools", "mcp__memory__*", ...READ_TOOLS]),
     ...(denied.size === 0 ? [] : ["--disallowedTools", ...denied]),
   ];
 };
@@ -188,6 +189,8 @@ export const make = (deps: Deps) => {
       const server = /^mcp__(.+?)__/.exec(tool)?.[1];
 
       if (server !== undefined && INTERNAL.has(server)) return ALLOW;
+
+      if (READ_TOOLS.includes(tool)) return ALLOW;
 
       const controls = yield* deps.controls;
       const grants = yield* deps.grants;
