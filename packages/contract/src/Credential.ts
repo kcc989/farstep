@@ -13,6 +13,12 @@ export const Provider = Schema.Literals([
 
 export type Provider = typeof Provider.Type;
 
+/**
+ * What an organization can sign in with. A subscription belongs to one person, and its
+ * provider does not let others use it: only API keys can be shared.
+ */
+export const TEAM_PROVIDERS: ReadonlyArray<Provider> = ["anthropic-key", "openrouter-key"];
+
 /** Mode A runs the loop in the Thread DO. Mode B drives the vendor CLI in the container. */
 export const RunMode = Schema.Literals(["A", "B"]);
 

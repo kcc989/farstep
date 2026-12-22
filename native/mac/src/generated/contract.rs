@@ -166,6 +166,31 @@ pub enum ProjectHue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ProjectSharingAccess {
+    #[serde(rename = "everyone")]
+    Everyone,
+    #[serde(rename = "members")]
+    Members,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SharedReplies {
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "mention")]
+    Mention,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSharing {
+    pub access: ProjectSharingAccess,
+    pub members: Vec<String>,
+    #[serde(rename = "sharedBy")]
+    pub shared_by: String,
+    pub replies: SharedReplies,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThreadState {
     #[serde(rename = "Working")]
     Working,
@@ -220,6 +245,8 @@ pub struct Project {
     pub icon: Option<Option<ProjectIcon>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub hue: Option<Option<ProjectHue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub sharing: Option<Option<ProjectSharing>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub state: Option<Option<ThreadState>>,
     #[serde(rename = "activeAt", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -279,6 +306,28 @@ pub struct UpdateProjectPayload {
     pub icon: Option<Option<ProjectIcon>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub hue: Option<Option<ProjectHue>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShareProjectPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub access: ProjectSharingAccess,
+    pub members: Vec<String>,
+    #[serde(rename = "keepConnections")]
+    pub keep_connections: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetProjectSharingPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub access: Option<Option<ProjectSharingAccess>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub members: Option<Option<Vec<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub replies: Option<Option<SharedReplies>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -382,11 +431,20 @@ pub struct Attachment {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Author {
+    #[serde(rename = "userId")]
+    pub user_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WaitingMessage {
     #[serde(rename = "requestId")]
     pub request_id: String,
     pub text: String,
     pub attachments: Vec<Attachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -500,6 +558,10 @@ pub enum Entry {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         attachments: Option<Vec<Attachment>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        author: Option<Author>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unanswered: Option<bool>,
     },
     #[serde(rename = "Assistant")]
     Assistant { id: String, at: Num, text: String },
@@ -1795,6 +1857,8 @@ pub struct Run {
     #[serde(rename = "threadKind")]
     pub thread_kind: ThreadKind,
     pub trigger: RunTrigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
     pub prompt: String,
     pub model: String,
     #[serde(rename = "credentialId", default)]
@@ -2311,6 +2375,8 @@ pub struct StartAuthPayload {
     pub credential_id: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub method: Option<Option<StartAuthPayloadMethod>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub team: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2352,12 +2418,16 @@ pub struct AuthInputPayload {
     #[serde(rename = "sessionId")]
     pub session_id: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub team: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeleteCredentialPayload {
     #[serde(rename = "credentialId")]
     pub credential_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub team: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2400,6 +2470,8 @@ pub struct Environment {
 pub struct SaveEnvironmentPayload {
     #[serde(default)]
     pub id: Option<String>,
+    #[serde(rename = "projectId", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub project_id: Option<Option<String>>,
     pub name: String,
     pub image: String,
     #[serde(rename = "setupScript")]
@@ -2978,6 +3050,38 @@ pub struct DeletePasskeyPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TeamSpendPeople {
+    #[serde(rename = "userId", default)]
+    pub user_id: Option<String>,
+    pub name: String,
+    #[serde(rename = "costUsd")]
+    pub cost_usd: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TeamSpend {
+    pub month: String,
+    #[serde(rename = "totalUsd")]
+    pub total_usd: Num,
+    #[serde(rename = "limitUsd", default)]
+    pub limit_usd: Option<Num>,
+    pub people: Vec<TeamSpendPeople>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetTeamLimitPayload {
+    #[serde(rename = "limitUsd", default)]
+    pub limit_usd: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InviteMemberPayload {
     pub email: String,
     pub name: String,
@@ -3105,6 +3209,24 @@ impl Rpc for DeleteProject {
     const TAG: &'static str = "DeleteProject";
     type Payload = DeleteProjectPayload;
     type Success = ();
+}
+
+/// The `ShareProject` RPC.
+pub struct ShareProject;
+
+impl Rpc for ShareProject {
+    const TAG: &'static str = "ShareProject";
+    type Payload = ShareProjectPayload;
+    type Success = Project;
+}
+
+/// The `SetProjectSharing` RPC.
+pub struct SetProjectSharing;
+
+impl Rpc for SetProjectSharing {
+    const TAG: &'static str = "SetProjectSharing";
+    type Payload = SetProjectSharingPayload;
+    type Success = Project;
 }
 
 pub type ListThreadsPayload = GetProjectPayload;
@@ -4021,6 +4143,15 @@ impl Rpc for ListCredentials {
     type Success = Vec<Credential>;
 }
 
+/// The `ListTeamCredentials` RPC.
+pub struct ListTeamCredentials;
+
+impl Rpc for ListTeamCredentials {
+    const TAG: &'static str = "ListTeamCredentials";
+    type Payload = ();
+    type Success = Vec<Credential>;
+}
+
 /// The `StartAuth` RPC.
 pub struct StartAuth;
 
@@ -4471,6 +4602,33 @@ impl Rpc for ListMembers {
     const TAG: &'static str = "ListMembers";
     type Payload = ();
     type Success = Vec<Member>;
+}
+
+/// The `ListPeople` RPC.
+pub struct ListPeople;
+
+impl Rpc for ListPeople {
+    const TAG: &'static str = "ListPeople";
+    type Payload = ();
+    type Success = Vec<Person>;
+}
+
+/// The `GetTeamSpend` RPC.
+pub struct GetTeamSpend;
+
+impl Rpc for GetTeamSpend {
+    const TAG: &'static str = "GetTeamSpend";
+    type Payload = ();
+    type Success = TeamSpend;
+}
+
+/// The `SetTeamLimit` RPC.
+pub struct SetTeamLimit;
+
+impl Rpc for SetTeamLimit {
+    const TAG: &'static str = "SetTeamLimit";
+    type Payload = SetTeamLimitPayload;
+    type Success = TeamSpend;
 }
 
 /// The `InviteMember` RPC.

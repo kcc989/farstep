@@ -13,13 +13,15 @@ import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/c
 import { LinearWorkspace } from "@farstep/contract/Linear";
 import { CredentialId, EnvironmentId, ProjectId, type ThreadId } from "@farstep/contract/Ids";
 import { MemoryFile, PendingMemory } from "@farstep/contract/Project";
-import { Notification, ThreadShare } from "@farstep/contract/Thread";
+import type { TeamSpend } from "@farstep/contract/Usage";
+import { type Author, Notification, ThreadShare } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Kv from "./lib/Kv.ts";
+import * as Team from "./lib/Team.ts";
 import { ShadowRecord } from "@farstep/contract/SystemOne";
 
 /** A project as the owner's list holds it. */
@@ -100,6 +102,13 @@ export const LinearSessionLink = Schema.Struct({
 
 export type LinearSessionLink = typeof LinearSessionLink.Type;
 
+/** What one person's work in shared projects cost in one month. */
+const PersonSpend = Schema.Struct({
+  userId: Schema.NullOr(Schema.String),
+  name: Schema.String,
+  costUsd: Schema.Number,
+});
+
 const KEEP_NOTIFICATIONS = 200;
 
 /**
@@ -134,7 +143,52 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
           ),
         );
 
+      const teamSpend = Effect.gen(function* () {
+        const month = Team.monthOf(Date.now());
+        const people = (yield* kv.list(PersonSpend, `spend:${month}:`)).map(([, row]) => row);
+
+        const spend: TeamSpend = {
+          month,
+          totalUsd: people.reduce((sum, person) => sum + person.costUsd, 0),
+          limitUsd: Option.getOrNull(yield* kv.get(Schema.Number, "spend-limit")),
+          people: people.toSorted((a, b) => b.costUsd - a.costUsd),
+        };
+
+        return spend;
+      });
+
       return {
+        /* ---------- what shared projects cost (the organization's space only) ---------- */
+
+        teamSpend: () => teamSpend,
+
+        /** Add a cost to a person's month; no author for work that started by itself. */
+        addTeamSpend: (author: Author | null, costUsd: number) =>
+          Effect.gen(function* () {
+            const before = yield* teamSpend;
+            const key = `spend:${before.month}:${author?.userId ?? "-"}`;
+            const row = Option.getOrNull(yield* kv.get(PersonSpend, key));
+
+            yield* kv.put(PersonSpend, key, {
+              userId: author?.userId ?? null,
+              name: author?.name ?? "Farstep, on its own",
+              costUsd: (row?.costUsd ?? 0) + costUsd,
+            });
+
+            const totalUsd = before.totalUsd + costUsd;
+
+            return {
+              mark: Team.crossed(before.totalUsd, totalUsd, before.limitUsd),
+              over: before.limitUsd !== null && totalUsd >= before.limitUsd,
+            };
+          }),
+
+        setTeamLimit: (limitUsd: number | null) =>
+          (limitUsd === null
+            ? kv.remove("spend-limit")
+            : kv.put(Schema.Number, "spend-limit", limitUsd)
+          ).pipe(Effect.andThen(teamSpend)),
+
         /** The read-only link of a thread, by the link's token. */
         shareByToken: (token: string) =>
           kv.get(ThreadShare, `share:${token}`).pipe(Effect.map(Option.getOrNull)),

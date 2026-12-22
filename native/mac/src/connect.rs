@@ -246,12 +246,13 @@ pub fn store(client: &Client, provider: Provider, token: &str, renew: Option<Str
         label: crate::app::provider_name(provider).to_owned(),
         credential_id: renew.map(Some),
         method: Some(Some(StartAuthPayloadMethod::Token)),
+        team: None,
     };
     let mut result = Err("The server ended the sign-in with no result.".to_owned());
     client
         .stream::<StartAuth>(&payload, |step| match step {
             AuthStep::NeedInput { session_id, .. } => {
-                match client.call::<AuthInput>(&AuthInputPayload { session_id, text: token.to_owned() }) {
+                match client.call::<AuthInput>(&AuthInputPayload { session_id, text: token.to_owned(), team: None }) {
                     Ok(()) => true,
                     Err(e) => {
                         result = Err(format!("Could not send the token: {e}"));

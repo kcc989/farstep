@@ -1,7 +1,7 @@
 import { ModelChoice } from "@farstep/contract/Credential";
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { Repository, repositoryHost } from "@farstep/contract/Project";
+import { ProjectSharing, Repository, repositoryHost } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { RpcClientError } from "effect/rpc";
@@ -29,6 +29,13 @@ export class SetUpProject extends Command.Service<SetUpProject>()("farstep/SetUp
     repositories: Schema.Array(Repository),
     model: Schema.NullOr(ModelChoice),
     files: Schema.Array(Schema.instanceOf(File)),
+    /** Who else works in it, or null for a project of one person. */
+    share: Schema.NullOr(
+      Schema.Struct({
+        access: ProjectSharing.fields.access,
+        members: Schema.Array(Schema.String),
+      }),
+    ),
     /** The first message of the project's chat, or "". */
     message: Schema.String,
   },
@@ -39,7 +46,7 @@ export class SetUpProject extends Command.Service<SetUpProject>()("farstep/SetUp
     Effect.gen(function* () {
       const client = yield* ApiClient;
 
-      return ({ id, name, code, repositories, model, files, message }) =>
+      return ({ id, name, code, repositories, model, files, share, message }) =>
         Effect.gen(function* () {
           const project = yield* client
             .CreateProject({ id, name, instructions: "", repositories: [...repositories] })
@@ -63,7 +70,8 @@ export class SetUpProject extends Command.Service<SetUpProject>()("farstep/SetUp
               projectId: id,
               name,
               repositories: [...stored, ...repositories],
-              model,
+              // A key of the organization can be chosen only once the project is shared.
+              model: share === null ? model : null,
             })
             .pipe(Effect.mapError(reasonOf));
 
@@ -71,6 +79,23 @@ export class SetUpProject extends Command.Service<SetUpProject>()("farstep/SetUp
             concurrency: 3,
             discard: true,
           });
+
+          if (share !== null) {
+            yield* client
+              .ShareProject({
+                projectId: id,
+                access: share.access,
+                members: [...share.members],
+                keepConnections: false,
+              })
+              .pipe(Effect.mapError(reasonOf));
+
+            // It has a model of the organization already: a pick that fails is changed in its settings.
+            if (model !== null)
+              yield* client
+                .UpdateProject({ projectId: id, model, orchestratorModel: null })
+                .pipe(Effect.ignore);
+          }
 
           if (message === "") return null;
 

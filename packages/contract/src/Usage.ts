@@ -21,6 +21,25 @@ export const UsageRow = Schema.Struct({
 
 export type UsageRow = typeof UsageRow.Type;
 
+/** What shared projects cost the organization this month, per person who asked for the work. */
+export const TeamSpend = Schema.Struct({
+  /** UTC month, such as 2026-12. */
+  month: Schema.String,
+  totalUsd: Schema.Number,
+  /** The most the shared projects may cost in a month; null for no limit. */
+  limitUsd: Schema.NullOr(Schema.Number),
+  people: Schema.Array(
+    Schema.Struct({
+      /** Null for work that started by itself, such as a scheduled task. */
+      userId: Schema.NullOr(Schema.String),
+      name: Schema.String,
+      costUsd: Schema.Number,
+    }),
+  ),
+});
+
+export type TeamSpend = typeof TeamSpend.Type;
+
 export const USAGE_DAYS = 30;
 
 /** One rate-limit window of a subscription, such as the 5-hour or weekly limit. */

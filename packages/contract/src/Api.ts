@@ -24,7 +24,7 @@ import { ProjectCustomization } from "./Customization.ts";
 import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.ts";
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
-import { PlanUsage, UsageRow } from "./Usage.ts";
+import { PlanUsage, TeamSpend, UsageRow } from "./Usage.ts";
 import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
@@ -51,6 +51,7 @@ import {
   ProjectHue,
   ProjectIcon,
   ProjectKind,
+  ProjectSharing,
   ProjectStorage,
   Repository,
 } from "./Project.ts";
@@ -58,7 +59,17 @@ import { MAX_REVIEW_COMMENTS, MAX_REVIEW_TEXT, ReviewComment, ThreadDiff } from 
 import { Review, ReviewAgent } from "./ReviewAgent.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Issue } from "./Issue.ts";
-import { AuthSettings, Device, Invite, Me, Member, OAuthProvider, Passkey, Role } from "./User.ts";
+import {
+  AuthSettings,
+  Device,
+  Invite,
+  Me,
+  Member,
+  OAuthProvider,
+  Passkey,
+  Person,
+  Role,
+} from "./User.ts";
 import { ShadowEntry } from "./SystemOne.ts";
 import {
   Attachment,
@@ -134,6 +145,36 @@ const UpdateProject = Rpc.make("UpdateProject", {
 const DeleteProject = Rpc.make("DeleteProject", {
   payload: { projectId: ProjectId },
   success: Schema.Void,
+  error: ApiError,
+});
+
+/**
+ * Make a project or chat one that several people work in. It moves to the organization: from
+ * then on it runs on the organization's keys. The model picks, environment variables, network
+ * secrets and the sharer's own preferences, skills and general memory stay behind.
+ */
+const ShareProject = Rpc.make("ShareProject", {
+  payload: {
+    projectId: ProjectId,
+    access: ProjectSharing.fields.access,
+    /** Ids of the people to add. */
+    members: Schema.Array(Schema.String),
+    /** Keep its MCP connections, with the sign-ins they have: everyone in it then uses them. */
+    keepConnections: Schema.Boolean,
+  },
+  success: Project,
+  error: ApiError,
+});
+
+/** Change who is in a shared project, or when Farstep answers in its chat. */
+const SetProjectSharing = Rpc.make("SetProjectSharing", {
+  payload: {
+    projectId: ProjectId,
+    access: Schema.optional(ProjectSharing.fields.access),
+    members: Schema.optional(Schema.Array(Schema.String)),
+    replies: Schema.optional(ProjectSharing.fields.replies),
+  },
+  success: Project,
   error: ApiError,
 });
 
@@ -1036,6 +1077,12 @@ const ListCredentials = Rpc.make("ListCredentials", {
   error: ApiError,
 });
 
+/** The organization's keys, which shared projects run on. Everyone sees them; admins change them. */
+const ListTeamCredentials = Rpc.make("ListTeamCredentials", {
+  success: Schema.Array(Credential),
+  error: ApiError,
+});
+
 /** Start a one-time in-app sign-in. Steps stream until Done or Failed. */
 const StartAuth = Rpc.make("StartAuth", {
   /** Pass `credentialId` to sign in again on a credential you own: projects keep pointing at it. */
@@ -1049,6 +1096,8 @@ const StartAuth = Rpc.make("StartAuth", {
      * `codex login`, or the `.gemini` folder from `agy login` (tar.gz, base64).
      */
     method: Schema.optional(Schema.Literals(["browser", "token"])),
+    /** Admin: a key of the organization, not the caller's own. */
+    team: Schema.optional(Schema.Boolean),
   },
   success: RpcSchema.Stream(AuthStep, ApiError),
   error: ApiError,
@@ -1066,13 +1115,17 @@ const WarmSignIn = Rpc.make("WarmSignIn", {
 
 /** Answer a NeedInput step (an API key, or a code the provider shows). */
 const AuthInput = Rpc.make("AuthInput", {
-  payload: { sessionId: AuthSessionId, text: Schema.String },
+  payload: {
+    sessionId: AuthSessionId,
+    text: Schema.String,
+    team: Schema.optional(Schema.Boolean),
+  },
   success: Schema.Void,
   error: ApiError,
 });
 
 const DeleteCredential = Rpc.make("DeleteCredential", {
-  payload: { credentialId: CredentialId },
+  payload: { credentialId: CredentialId, team: Schema.optional(Schema.Boolean) },
   success: Schema.Void,
   error: ApiError,
 });
@@ -1087,6 +1140,8 @@ const ListEnvironments = Rpc.make("ListEnvironments", {
 const SaveEnvironment = Rpc.make("SaveEnvironment", {
   payload: {
     id: Schema.NullOr(EnvironmentId),
+    /** The project it is for. A shared project's environment belongs to the organization. */
+    projectId: Schema.optional(ProjectId),
     name: Schema.String,
     image: Schema.String,
     setupScript: Schema.String,
@@ -1421,6 +1476,19 @@ const DeletePasskey = Rpc.make("DeletePasskey", {
 /** Admin. */
 const ListMembers = Rpc.make("ListMembers", { success: Schema.Array(Member), error: ApiError });
 
+/** Everyone on this Farstep, to pick who a shared project is for. */
+const ListPeople = Rpc.make("ListPeople", { success: Schema.Array(Person), error: ApiError });
+
+/** Admin: this month's cost of the shared projects, and its limit. */
+const GetTeamSpend = Rpc.make("GetTeamSpend", { success: TeamSpend, error: ApiError });
+
+/** Admin: the most the shared projects may cost in a month. Null: no limit. */
+const SetTeamLimit = Rpc.make("SetTeamLimit", {
+  payload: { limitUsd: Schema.NullOr(Schema.Number) },
+  success: TeamSpend,
+  error: ApiError,
+});
+
 /** Admin: add a person and get their invite link (emailed too when email is on). */
 const InviteMember = Rpc.make("InviteMember", {
   payload: { email: Schema.String, name: Schema.String, role: Role },
@@ -1472,6 +1540,8 @@ export class Api extends RpcGroup.make(
   GetProject,
   UpdateProject,
   DeleteProject,
+  ShareProject,
+  SetProjectSharing,
   ListThreads,
   WatchThread,
   SendMessage,
@@ -1566,6 +1636,7 @@ export class Api extends RpcGroup.make(
   DeleteIssue,
   StartIssue,
   ListCredentials,
+  ListTeamCredentials,
   StartAuth,
   WarmSignIn,
   AuthInput,
@@ -1612,6 +1683,9 @@ export class Api extends RpcGroup.make(
   ListPasskeys,
   DeletePasskey,
   ListMembers,
+  ListPeople,
+  GetTeamSpend,
+  SetTeamLimit,
   InviteMember,
   NewInviteLink,
   SetMemberRole,

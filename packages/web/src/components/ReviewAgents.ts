@@ -26,7 +26,9 @@ import { Html } from "effect/ui/html";
 import {
   DeleteReviewAgent,
   GetModelSettings,
+  GetProject,
   ListCredentials,
+  ListTeamCredentials,
   ListReviewAgents,
   ListReviews,
   SaveReviewAgent,
@@ -502,7 +504,16 @@ export const ReviewAgentsPage = Html.component({
       query: ListReviewAgents,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
+    project: {
+      query: GetProject,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
     credentials: { query: ListCredentials, args: () => ({}) },
+    teamCredentials: {
+      query: ListTeamCredentials,
+      args: ({ queries }) =>
+        AsyncResult.getOrElse(queries.project, () => null)?.sharing === undefined ? undefined : {},
+    },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
   },
 })
@@ -684,7 +695,12 @@ export const ReviewAgentsPage = Html.component({
               h,
               model.form,
               model.notice,
-              AsyncResult.getOrElse(h.queries.credentials, (): ReadonlyArray<Credential> => []),
+              AsyncResult.getOrElse(
+                AsyncResult.getOrElse(h.queries.project, () => null)?.sharing === undefined
+                  ? h.queries.credentials
+                  : h.queries.teamCredentials,
+                (): ReadonlyArray<Credential> => [],
+              ),
               AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS),
             ),
       );
@@ -695,7 +711,9 @@ export const ReviewAgentsPage = Html.component({
       ListReviewAgents.layer,
       SaveReviewAgent.layer,
       DeleteReviewAgent.layer,
+      GetProject.layer,
       ListCredentials.layer,
+      ListTeamCredentials.layer,
       GetModelSettings.layer,
     ]),
   );

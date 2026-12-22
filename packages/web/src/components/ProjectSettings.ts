@@ -34,6 +34,7 @@ import {
   GetModelSettings,
   GetProject,
   ListCredentials,
+  ListTeamCredentials,
   ListModelEfforts,
   UpdateProject,
 } from "../client/Rpc.ts";
@@ -688,6 +689,11 @@ export const ProjectSettingsPage = Html.component({
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
     credentials: { query: ListCredentials, args: () => ({}) },
+    teamCredentials: {
+      query: ListTeamCredentials,
+      args: ({ queries }) =>
+        AsyncResult.getOrElse(queries.project, () => null)?.sharing === undefined ? undefined : {},
+    },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
     modelEfforts: { query: ListModelEfforts, args: () => ({}) },
     controls: { query: GetControls, args: () => ({ projectId: null, threadId: null }) },
@@ -712,7 +718,8 @@ export const ProjectSettingsPage = Html.component({
             props: {
               project: value,
               credentials: AsyncResult.getOrElse(
-                h.queries.credentials,
+                // A shared project runs on the organization's keys only.
+                value.sharing === undefined ? h.queries.credentials : h.queries.teamCredentials,
                 (): ReadonlyArray<Credential> => [],
               ),
               modelSettings: AsyncResult.getOrElse(
@@ -736,6 +743,7 @@ export const ProjectSettingsPage = Html.component({
     Component.provide([
       GetProject.layer,
       ListCredentials.layer,
+      ListTeamCredentials.layer,
       GetModelSettings.layer,
       ListModelEfforts.layer,
       GetControls.layer,

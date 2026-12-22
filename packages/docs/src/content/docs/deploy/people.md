@@ -3,14 +3,14 @@ title: People and sign-in
 description: Invite people to your deployment, choose how they sign in, and know what they share.
 ---
 
-Several people can use one deployment. Each person has a private space with their own projects, chats, memory, model sign-ins and settings. Nobody can open another person's space, admins included.
+Several people can use one deployment. Each person has a private space with their own projects, chats, memory, model sign-ins and settings. Nobody can open another person's space, admins included. To work together, [share a project](/use/sharing/).
 
 ## Roles
 
-| Role       | Can do                                                                                       |
-| ---------- | -------------------------------------------------------------------------------------------- |
-| **Admin**  | Use their own space, invite and remove people, set up sign-in, and connect GitHub and Linear |
-| **Member** | Use their own space                                                                          |
+| Role       | Can do                                                                                                                                              |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Admin**  | Use their own space, invite and remove people, set up sign-in, connect GitHub and Linear, and manage the [organization keys](/deploy/organization/) |
+| **Member** | Use their own space, and share projects                                                                                                             |
 
 The person who claims the deployment is the first admin.
 
@@ -41,6 +41,7 @@ A passkey belongs to one web address. If you move to a new domain, each person n
 
 - The GitHub App, and the repositories it is installed on
 - The Linear connection
+- [Shared projects](/use/sharing/), for the people in them
 
 Everything else is private to each person.
 

@@ -12,7 +12,7 @@ Agents save facts that a later thread will need: how you like work done, decisio
 | **General memory** | Facts about you and how you work | **Settings > Memory**         |
 | **Project memory** | Facts about one project          | **Project settings > Memory** |
 
-General memory reaches every project and chat. Project memory stays in its project.
+General memory reaches every project and chat. Project memory stays in its project. A [shared project](/use/sharing/) uses only its project memory.
 
 ## Approve changes to general memory
 

@@ -1,13 +1,25 @@
+import type { Person } from "@farstep/contract/User";
 import { type Credential, EMPTY_MODEL_SETTINGS } from "@farstep/contract/Credential";
 import { ProjectId } from "@farstep/contract/Ids";
-import { codeRepoNameOf, isCodeRepoName, Repository } from "@farstep/contract/Project";
+import {
+  codeRepoNameOf,
+  isCodeRepoName,
+  ProjectSharing,
+  Repository,
+} from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { SetUpProject } from "../client/NewProject.ts";
 import { newProjectId } from "../client/PendingChat.ts";
-import { GetModelSettings, ListCredentials } from "../client/Rpc.ts";
+import {
+  GetMe,
+  GetModelSettings,
+  ListCredentials,
+  ListPeople,
+  ListTeamCredentials,
+} from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { formatBytes } from "../ui/Files.ts";
 import { icon, type IconName, spinner } from "../ui/Icons.ts";
@@ -15,6 +27,7 @@ import { field } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { choiceOf, newChatOptions, readNewChatModel } from "./Pages.ts";
+import { accessChoices, noTeamKey, personRow } from "./ProjectPeople.ts";
 import { RepoPicker } from "./Repositories.ts";
 
 const Navigation = Router.navigable(AppRoute);
@@ -29,6 +42,8 @@ const Message = UiSchema.TaggedEnum({
   RemovedRepo: { slug: Schema.String },
   AddedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   RemovedFile: { name: Schema.String },
+  PickedAccess: { access: Schema.NullOr(ProjectSharing.fields.access) },
+  ToggledPerson: { id: Schema.String },
   DraggedOver: { over: Schema.Boolean },
   PickedModel: { value: Schema.String },
   /** choice is the model as "credentialId|model", or "" when there is none. */
@@ -143,6 +158,9 @@ export const NewProjectDialog = Html.component({
     codeName: Schema.NullOr(Schema.String),
     repos: Schema.Array(Repository),
     files: Schema.Array(Schema.instanceOf(File)),
+    /** Who else can use it; null for only this person. */
+    access: Schema.NullOr(ProjectSharing.fields.access),
+    people: Schema.Array(Schema.String),
     picking: Schema.Boolean,
     dragging: Schema.Boolean,
     /** The picked model as "credentialId|model"; null until a pick or a saved one. */
@@ -154,6 +172,9 @@ export const NewProjectDialog = Html.component({
   queries: {
     credentials: { query: ListCredentials, args: () => ({}) },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    me: { query: GetMe, args: () => ({}) },
+    people: { query: ListPeople, args: () => ({}) },
+    teamKeys: { query: ListTeamCredentials, args: () => ({}) },
   },
 })
   .make({
@@ -166,6 +187,8 @@ export const NewProjectDialog = Html.component({
       codeName: null,
       repos: [],
       files: [],
+      access: null,
+      people: [],
       picking: false,
       dragging: false,
       picked: readNewChatModel(),
@@ -198,12 +221,24 @@ export const NewProjectDialog = Html.component({
         }),
       RemovedFile: ($, { name }) =>
         $.evolve({ files: (files) => files.filter((file) => file.name !== name) }),
+      // The keys to choose a model from change with it.
+      PickedAccess: ($, { access }) =>
+        $.evolve({ access, error: null, picked: access === null ? readNewChatModel() : null }),
+      ToggledPerson: ($, { id }) =>
+        $.evolve({
+          people: (people) =>
+            people.includes(id) ? people.filter((item) => item !== id) : [...people, id],
+          error: null,
+        }),
       DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
       PickedModel: ($, { value }) => $.evolve({ picked: value }),
       Submitted: ($, { choice }) => {
         const name = $.model.name.trim();
 
         if (name === "") return $.evolve({ error: "Give the project a name." });
+
+        if ($.model.access === "members" && $.model.people.length === 0)
+          return $.evolve({ error: "Add at least one person, or keep the project to yourself." });
 
         const code = $.model.code ? ($.model.codeName ?? codeRepoNameOf(name)).trim() : null;
 
@@ -220,6 +255,13 @@ export const NewProjectDialog = Html.component({
             repositories: $.model.repos,
             model: choiceOf(choice),
             files: $.model.files,
+            share:
+              $.model.access === null
+                ? null
+                : {
+                    access: $.model.access,
+                    members: $.model.access === "everyone" ? [] : $.model.people,
+                  },
             message: $.model.goal.trim(),
           }).pipe(Command.map((error) => Message.Finished({ error }))),
         );
@@ -240,12 +282,23 @@ export const NewProjectDialog = Html.component({
       const settings = AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS);
 
       const options = newChatOptions(
-        AsyncResult.getOrElse(h.queries.credentials, (): ReadonlyArray<Credential> => []),
+        AsyncResult.getOrElse(
+          model.access === null ? h.queries.credentials : h.queries.teamKeys,
+          (): ReadonlyArray<Credential> => [],
+        ),
         settings,
       );
 
       const current = options.find((option) => option.value === model.picked) ?? options[0];
       const busy = h.isRunning(SetUpProject);
+      const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
+
+      const others = AsyncResult.getOrElse(
+        h.queries.people,
+        (): ReadonlyArray<Person> => [],
+      ).filter((person) => person.id !== me?.id);
+
+      const noKey = model.access !== null && AsyncResult.isSuccess(h.queries.teamKeys) && !current;
 
       return h.div.class("sheet-layer np-layer").children(
         h.button
@@ -365,38 +418,84 @@ export const NewProjectDialog = Html.component({
                     ),
                   ),
                 ),
+              // Alone on this Farstep there is nobody to share with.
+              others.length === 0
+                ? null
+                : h.div.class("np-code").children(
+                    h.span.class("field-label").children("Who can use it?"),
+                    h.div.class("np-choices np-who").children(
+                      codeChoice(h, {
+                        icon: "person",
+                        title: "Only you",
+                        text: "Runs on your own sign-ins.",
+                        on: model.access === null,
+                        press: Message.PickedAccess({ access: null }),
+                      }),
+                    ),
+                    accessChoices(h, model.access, (access) => Message.PickedAccess({ access })),
+                    model.access === "members"
+                      ? h.div.class("setting-list").children(
+                          others.map((person) => {
+                            const on = model.people.includes(person.id);
+
+                            return personRow(
+                              h,
+                              person,
+                              "",
+                              h.button
+                                .class("button button-small", on && "button-quiet")
+                                .attr("type", "button")
+                                .attr("aria-label", `${on ? "Remove" : "Add"} ${person.name}`)
+                                .on("click", Message.ToggledPerson({ id: person.id }))
+                                .children(on ? "Remove" : "Add"),
+                            );
+                          }),
+                        )
+                      : null,
+                    noKey
+                      ? noTeamKey(h, me?.role === "admin")
+                      : model.access === null
+                        ? null
+                        : h.span
+                            .class("field-hint")
+                            .children(
+                              "A shared project runs on your organization's keys. It cannot become private later.",
+                            ),
+                  ),
               model.error === null
                 ? null
                 : h.p.class("bad np-error").attr("role", "alert").children(model.error),
             ),
             h.div.class("np-foot").children(
-              current === undefined
-                ? h.a
-                    .class("model-picker")
-                    .attr("href", AppRoute.Settings.href())
-                    .children(h.span.class("model-picker-model").children("Connect a model"))
-                : ModelMenu(h, {
-                    key: "new-project-model",
-                    props: {
-                      options: options.map((option) => ({
-                        value: option.value,
-                        model: option.model,
-                        provider: option.credential.provider,
-                        label: option.credential.label,
-                      })),
-                      favorites: settings.favorites ?? [],
-                      current: current.value,
-                      defaultLabel: null,
-                      defaultModel: null,
-                      note: "The project's threads start on this model. Each can use another.",
-                      ariaLabel: "Model for this project",
-                      effort: null,
-                    },
-                    onEmit: {
-                      Picked: ({ value }) => Message.PickedModel({ value }),
-                      PickedEffort: () => undefined,
-                    },
-                  }),
+              noKey
+                ? null
+                : current === undefined
+                  ? h.a
+                      .class("model-picker")
+                      .attr("href", AppRoute.Settings.href())
+                      .children(h.span.class("model-picker-model").children("Connect a model"))
+                  : ModelMenu(h, {
+                      key: "new-project-model",
+                      props: {
+                        options: options.map((option) => ({
+                          value: option.value,
+                          model: option.model,
+                          provider: option.credential.provider,
+                          label: option.credential.label,
+                        })),
+                        favorites: settings.favorites ?? [],
+                        current: current.value,
+                        defaultLabel: null,
+                        defaultModel: null,
+                        note: "The project's threads start on this model. Each can use another.",
+                        ariaLabel: "Model for this project",
+                        effort: null,
+                      },
+                      onEmit: {
+                        Picked: ({ value }) => Message.PickedModel({ value }),
+                        PickedEffort: () => undefined,
+                      },
+                    }),
               h.span.class("spacer"),
               h.button
                 .class("button")
@@ -406,11 +505,20 @@ export const NewProjectDialog = Html.component({
               h.button
                 .class("button button-primary")
                 .attr("type", "submit")
-                .disabled(busy)
+                .disabled(busy || noKey)
                 .children(busy ? spinner(h, 14) : null, busy ? "Creating" : "Create project"),
             ),
           ),
       );
     },
   })
-  .pipe(Component.provide([SetUpProject.layer, ListCredentials.layer, GetModelSettings.layer]));
+  .pipe(
+    Component.provide([
+      SetUpProject.layer,
+      ListCredentials.layer,
+      GetModelSettings.layer,
+      GetMe.layer,
+      ListPeople.layer,
+      ListTeamCredentials.layer,
+    ]),
+  );

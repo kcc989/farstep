@@ -137,6 +137,8 @@ export const AuthFlow = Html.component({
     label: Schema.String,
     renew: Schema.String,
     method: Schema.Literals(["browser", "token"]),
+    /** A key of the organization, not the person's own. */
+    team: Schema.Boolean,
     attempt: Schema.Number,
   }),
   model: Schema.Struct({
@@ -157,6 +159,7 @@ export const AuthFlow = Html.component({
         label: props.label,
         renew: props.renew,
         method: model.token ? "token" : props.method,
+        team: props.team,
         attempt: props.attempt,
       }),
       // A finished sign-in closes itself: no Done button to press.
@@ -179,9 +182,11 @@ export const AuthFlow = Html.component({
         if (!pasted || need === null || $.model.sent) return $.evolve({ answer: value });
 
         return $.evolve({ answer: value, sent: true }).run(
-          AnswerAuth.make({ sessionId: need.sessionId, text: value.trim() }).pipe(
-            Command.map((result) => AuthFlowMessage.SentAnswer({ ok: result.ok })),
-          ),
+          AnswerAuth.make({
+            sessionId: need.sessionId,
+            text: value.trim(),
+            team: $.props.team,
+          }).pipe(Command.map((result) => AuthFlowMessage.SentAnswer({ ok: result.ok }))),
         );
       },
       SubmittedAnswer: ($) => {
@@ -191,9 +196,11 @@ export const AuthFlow = Html.component({
         if (need === null || $.model.answer.trim() === "" || $.model.sent) return $.model;
 
         return $.evolve({ sent: true }).run(
-          AnswerAuth.make({ sessionId: need.sessionId, text: $.model.answer.trim() }).pipe(
-            Command.map((result) => AuthFlowMessage.SentAnswer({ ok: result.ok })),
-          ),
+          AnswerAuth.make({
+            sessionId: need.sessionId,
+            text: $.model.answer.trim(),
+            team: $.props.team,
+          }).pipe(Command.map((result) => AuthFlowMessage.SentAnswer({ ok: result.ok }))),
         );
       },
       // A deploy can cut the stream after the code is sent: give up rather than check forever.
@@ -233,7 +240,11 @@ export const AuthFlow = Html.component({
 
         if (session === null) return $.model;
 
-        return $.run(AnswerAuth.make({ sessionId: session, text: "poll" }).pipe(Command.asNoop));
+        return $.run(
+          AnswerAuth.make({ sessionId: session, text: "poll", team: $.props.team }).pipe(
+            Command.asNoop,
+          ),
+        );
       },
       FoundCode: ($, { value }) => {
         const auth = AsyncResult.getOrElse($.queries.auth, () => null);
@@ -242,7 +253,7 @@ export const AuthFlow = Html.component({
         if (value === "" || need === null || $.model.sent || $.model.answer !== "") return $.model;
 
         return $.evolve({ answer: value, sent: true }).run(
-          AnswerAuth.make({ sessionId: need.sessionId, text: value }).pipe(
+          AnswerAuth.make({ sessionId: need.sessionId, text: value, team: $.props.team }).pipe(
             Command.map((result) => AuthFlowMessage.SentAnswer({ ok: result.ok })),
           ),
         );
@@ -458,7 +469,7 @@ const cardOfSignIn = (signIn: SignIn) => cardOf(signIn.provider, signIn.renew);
 
 type Status = { readonly text: string; readonly tone: "plain" | "ok" | "signal" };
 
-const statusView = (h: H, status: Status) =>
+export const statusView = <M>(h: Html.H<M>, status: Status) =>
   h.span
     .class("cred-status", status.tone)
     .children(status.tone === "ok" ? icon(h, "check", 14, 2.2) : null, status.text);
@@ -485,6 +496,7 @@ const flow = (h: H, signIn: SignIn) =>
       label: signIn.label,
       renew: signIn.startOn,
       method: signIn.method,
+      team: false,
       attempt: signIn.attempt,
     },
     onEmit: {
@@ -500,7 +512,7 @@ const flow = (h: H, signIn: SignIn) =>
     },
   });
 
-const statusOf = (credential: Credential, now: number): Status => {
+export const statusOf = (credential: Credential, now: number): Status => {
   if (credential.status === "failed")
     return {
       text: credential.provider.endsWith("-key") ? "Key stopped working" : "Not signed in",
