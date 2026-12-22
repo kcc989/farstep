@@ -24,6 +24,7 @@ mod issues;
 mod keys;
 mod layer;
 mod mcp_app;
+mod mcp_input;
 mod memory;
 mod projects;
 mod repos;

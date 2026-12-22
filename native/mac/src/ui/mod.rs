@@ -15,6 +15,7 @@ mod issues;
 mod layer;
 mod look;
 mod mcp;
+mod mcp_input;
 mod memory;
 mod models;
 pub mod parts;

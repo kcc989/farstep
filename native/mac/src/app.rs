@@ -272,6 +272,8 @@ pub struct State {
     pub cards: HashMap<String, (crate::card::Card, f64)>,
     pub cards_busy: HashSet<String>,
     pub cards_failed: HashSet<String>,
+    /// What the person did so far on MCP servers' requests for input, by input id.
+    pub inputs: HashMap<String, crate::mcp_input::Answering>,
     /// The MCP Apps of the transcript on show, by app id.
     pub apps: HashMap<String, crate::mcp_app::Frame>,
     /// The steps blocks, groups and single steps that are open, by key (`ui/steps.rs`).
@@ -611,6 +613,7 @@ impl Default for State {
             cards: HashMap::new(),
             cards_busy: HashSet::new(),
             cards_failed: HashSet::new(),
+            inputs: HashMap::new(),
             apps: HashMap::new(),
             open_steps: HashSet::new(),
             thread_query: rune::TextEdit::default(),
@@ -762,6 +765,8 @@ pub enum Update {
     ModelsSaved(Option<String>),
     /// An approval answer did not send: the card asks again.
     ApprovalFailed(String),
+    /// An answer to an MCP server did not send: its form opens again.
+    InputFailed(String),
     /// The thread's share link as the Api has it now (`None`: no link), or the call failed.
     Shared(Result<Option<ThreadShare>, ()>),
     /// A change to the controls saved (the layers as they are now), or failed.
@@ -1588,6 +1593,14 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::issues::take(s, &id, news);
             continue;
         }
+        // The form can be in a chat that is not on show now.
+        if let Update::InputFailed(id) = update {
+            let answering = s.inputs.entry(id).or_default();
+            answering.sent = false;
+            answering.error = Some("Could not send the answer.".into());
+            changed = true;
+            continue;
+        }
         // A card can be in a chat that is not on show now.
         if let Update::Card(id, read) = update {
             s.cards_busy.remove(&id);
@@ -1693,6 +1706,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Small(..)
             | Update::Favicon(..)
             | Update::Card(..)
+            | Update::InputFailed(..)
             | Update::Context(..)
             | Update::Issues(..) => {}
             Update::GitHubStarted(started) => {

@@ -6,6 +6,7 @@ use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, t
 use super::cards;
 use super::composer::{almost_full, composer};
 use super::look::project_icon;
+use super::mcp_input;
 use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button, tool_button,
     user_message, waiting_messages,
@@ -19,10 +20,10 @@ use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submi
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
-use crate::generated::contract::EntryApprovalDoneDecision;
 use crate::generated::contract::{
     Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadState, ThreadSummary,
 };
+use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
@@ -53,6 +54,8 @@ enum Block<'a> {
         title: &'a str,
         version: f64,
     },
+    /// An MCP server asked the person for input.
+    Input(mcp_input::Request<'a>),
     /// A page an MCP server sent with a tool result.
     App {
         app_id: &'a str,
@@ -76,6 +79,13 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         .iter()
         .filter_map(|entry| match entry {
             Entry::ApprovalDone { approval_id, decision, .. } => Some((approval_id.as_str(), *decision)),
+            _ => None,
+        })
+        .collect();
+    let answered: std::collections::HashMap<&str, EntryMcpInputDoneAction> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::McpInputDone { input_id, action, .. } => Some((input_id.as_str(), *action)),
             _ => None,
         })
         .collect();
@@ -119,6 +129,10 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 Block::Message { incoming: *direction == EntryMessageDirection::In, thread_id, title, text },
             )),
             Entry::Artifact { title, version, .. } => blocks.push((id, Block::Artifact { title, version: version.0 })),
+            Entry::McpInput { input_id, server, tool, requests, .. } => {
+                let done = answered.get(input_id.as_str()).copied();
+                blocks.push((id, Block::Input(mcp_input::Request { input_id, server, tool, requests, done })))
+            }
             Entry::McpApp { app_id, server, tool, .. } => blocks.push((id, Block::App { app_id, server, tool })),
             Entry::Notice { text, .. } => blocks.push((id, Block::Notice(text))),
             Entry::Approval { approval_id, tool, input, .. } => blocks.push((
@@ -574,6 +588,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 )
                 .child(label("Open", sans(12.5, 18.75, 400.0), p.ink3.c()))
             }
+            Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(text) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
             Block::Approval { approval_id, tool, input, done } => {
