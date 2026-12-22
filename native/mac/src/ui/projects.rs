@@ -5,6 +5,7 @@ use rune::{El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::context::format_bytes;
 use super::general::field_box;
+use super::look::project_icon;
 use super::parts::{button, elevate, icon, icon_button, label, link, project_model_picker, spinner};
 use super::repos::{branch_select, repo_picker, small_button};
 use crate::app::{Route, State};
@@ -70,7 +71,13 @@ fn card(p: &Palette, project: &Project) -> El {
         .radius(tokens::RADIUS_CARD)
         .fill(p.raised.c());
     let body = elevate(body, p.card)
-        .child(label(&project.name, sans(15.0, 22.5, 600.0), p.ink.c()).wrap())
+        .child(
+            row()
+                .gap(9.0)
+                .items_center()
+                .child(project_icon(p, project, 18.0))
+                .child(label(&project.name, sans(15.0, 22.5, 600.0), p.ink.c()).wrap().shrink().min_w(0.0)),
+        )
         .child(label(repos, sans(13.0, 19.5, 400.0), p.ink3.c()).wrap());
     link(body, Route::Project(project.id.clone()))
 }

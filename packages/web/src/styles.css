@@ -592,7 +592,10 @@ button.side-row {
 }
 
 .card h3 {
+  display: flex;
+  align-items: center;
   margin: 0;
+  gap: 9px;
   font-size: 15px;
   font-weight: 600;
 }
@@ -8365,7 +8368,8 @@ a.game:hover .game-logo-image img {
   color: var(--hue);
 }
 
-.thread-head .project-icon {
+.thread-head .project-icon,
+.card .project-icon {
   display: flex;
   flex: none;
 }

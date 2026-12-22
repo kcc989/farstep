@@ -6,7 +6,7 @@ import {
   pickerModels,
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { Project } from "@farstep/contract/Project";
+import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -631,7 +631,12 @@ export const ProjectsPage = Html.component({
                       .class("card")
                       .attr("href", AppRoute.Project.href({ params: { projectId: project.id } }))
                       .children(
-                        h.h3.children(project.name),
+                        h.h3.children(
+                          h.span
+                            .class("project-icon", `hue-${hueOf(project)}`)
+                            .children(icon(h, iconOf(project))),
+                          project.name,
+                        ),
                         h.p
                           .class("muted")
                           .children(
