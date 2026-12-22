@@ -1235,8 +1235,22 @@ export const make = <R>(host: Host<R>) => {
       return `${text}\n\n${blocks.join("\n\n")}`;
     });
 
+  /** Forms whose answer is on its way to the server. */
+  const answering = new Set<string>();
+
   /** The owner answered an McpInput. */
   const answer = (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
+    Effect.suspend(() => {
+      if (answering.has(inputId)) return Effect.fail(fail("This request was already answered."));
+
+      answering.add(inputId);
+
+      return give(inputId, answers).pipe(
+        Effect.ensuring(Effect.sync(() => void answering.delete(inputId))),
+      );
+    });
+
+  const give = (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
     Effect.gen(function* () {
       const stored = yield* kv.get(PendingInput, `mcpin:${inputId}`);
 
@@ -1244,18 +1258,21 @@ export const make = <R>(host: Host<R>) => {
 
       const pending = stored.value;
 
-      yield* kv.remove(`mcpin:${inputId}`);
-
       const actions = pending.keys.map((key) => answers[key]?.action ?? "cancel");
       const declined = actions.every((action) => action !== "accept");
 
-      yield* host.append(
-        Entry.cases.McpInputDone.make({
-          id: "",
-          at: 0,
-          inputId,
-          action: declined ? (actions[0] ?? "cancel") : "accept",
-        }),
+      // Only when nothing can fail any more: until then the owner can answer again.
+      const close = kv.remove(`mcpin:${inputId}`).pipe(
+        Effect.andThen(
+          host.append(
+            Entry.cases.McpInputDone.make({
+              id: "",
+              at: 0,
+              inputId,
+              action: declined ? (actions[0] ?? "cancel") : "accept",
+            }),
+          ),
+        ),
       );
 
       const given = yield* Effect.forEach(pending.keys, (key) =>
@@ -1278,6 +1295,8 @@ export const make = <R>(host: Host<R>) => {
       const responses: Modern.JsonObject = { ...pending.presets, ...Object.fromEntries(given) };
 
       if (pending.kind === "skill") {
+        yield* close;
+
         const skill = Schema.decodeUnknownOption(Schema.fromJsonString(Skills.Skill))(
           pending.requestState,
         );
@@ -1309,6 +1328,8 @@ export const make = <R>(host: Host<R>) => {
       }
 
       if (pending.kind === "stream") {
+        yield* close;
+
         const answered = waiting.get(inputId);
 
         waiting.delete(inputId);
@@ -1330,6 +1351,7 @@ export const make = <R>(host: Host<R>) => {
         yield* Modern.updateTask(server, pending.taskId, responses).pipe(
           Effect.mapError((cause) => fail(cause.message)),
         );
+        yield* close;
 
         const task = yield* kv.get(TrackedTask, `mcptask:${pending.taskId}`);
 
@@ -1345,7 +1367,12 @@ export const make = <R>(host: Host<R>) => {
         return;
       }
 
-      if (!(yield* isModern(pending.server))) {
+      const modern = yield* isModern(pending.server);
+
+      // The call goes out now, and the agent hears of its failure too.
+      yield* close;
+
+      if (!modern) {
         const text = declined
           ? "error: the owner declined to open the page that this call needs."
           : yield* legacyCall(

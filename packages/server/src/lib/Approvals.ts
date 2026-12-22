@@ -16,6 +16,7 @@ import type { RuntimeContext } from "alchemy";
 import type * as Kv from "./Kv.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import * as ArtifactsMcp from "./ArtifactsMcp.ts";
+import { sha256Hex } from "./Crypto.ts";
 import * as FilesMcp from "./FilesMcp.ts";
 import * as ProjectMcp from "./ProjectMcp.ts";
 import { CODE_KEY } from "./CodeMode.ts";
@@ -32,6 +33,8 @@ const PendingApproval = Schema.Struct({
   approvalId: Schema.String,
   tool: Schema.String,
   input: Schema.String,
+  /** The grant that one yes gives. Missing in a question from before this field. */
+  grant: Schema.optionalKey(Schema.String),
 });
 
 /** Grants the owner gave in this chat: tools allowed from now on, and single calls. */
@@ -167,6 +170,18 @@ export interface Deps {
 
 const key = (approvalId: string) => `appr:${approvalId}`;
 
+/** What one yes allows: this exact call. A long input goes in as its hash, not cut short. */
+const grantFor = (tool: string, input: string) =>
+  input.length <= PLAN_LIMIT
+    ? Effect.succeed(`${tool}|${input}`)
+    : sha256Hex(input).pipe(Effect.map((hash) => `${tool}|sha256:${hash}`));
+
+/** The part of an input that the owner sees, which says so when there is more. */
+const shownOf = (input: string, limit: number) =>
+  input.length <= limit
+    ? input
+    : `${input.slice(0, limit)}\n… ${input.length - limit} more characters are not shown.`;
+
 export const make = (deps: Deps) => {
   // One at a time: two calls of one program must not both use a single approval.
   const lock = Semaphore.makeUnsafe(1);
@@ -175,12 +190,17 @@ export const make = (deps: Deps) => {
   const waiting = new Set<string>();
 
   /** File the question for the owner, and tell the agent to wait for the answer. */
-  const ask = (tool: string, input: string, limit: number) =>
+  const ask = (tool: string, input: string, limit: number, grant: string) =>
     Effect.gen(function* () {
       const approvalId = crypto.randomUUID();
-      const shown = input.slice(0, limit);
+      const shown = shownOf(input, limit);
 
-      yield* deps.kv.put(PendingApproval, key(approvalId), { approvalId, tool, input: shown });
+      yield* deps.kv.put(PendingApproval, key(approvalId), {
+        approvalId,
+        tool,
+        input: shown,
+        grant,
+      });
       yield* deps.append(
         Entry.cases.Approval.make({ id: "", at: 0, approvalId, tool, input: shown }),
       );
@@ -218,7 +238,7 @@ export const make = (deps: Deps) => {
 
       if (verdict === "allow" || grants.always.includes(tool)) return ALLOW;
 
-      const single = `${tool}|${input}`;
+      const single = yield* grantFor(tool, input);
 
       if (grants.once.includes(single)) {
         yield* deps.saveGrants({
@@ -235,7 +255,7 @@ export const make = (deps: Deps) => {
         waiting.add(program);
       }
 
-      return yield* ask(tool, input, INPUT_LIMIT);
+      return yield* ask(tool, input, INPUT_LIMIT, single);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /**
@@ -251,7 +271,7 @@ export const make = (deps: Deps) => {
       if (input.length > PLAN_LIMIT) return refuse("This is too long for the owner to review.");
 
       const grants = yield* deps.grants;
-      const single = `${tool}|${input}`;
+      const single = yield* grantFor(tool, input);
 
       if (grants.once.includes(single)) {
         yield* deps.saveGrants({ ...grants, once: grants.once.filter((item) => item !== single) });
@@ -271,7 +291,7 @@ export const make = (deps: Deps) => {
           "The owner has several open questions from this chat. End your turn and wait.",
         );
 
-      return yield* ask(tool, input, PLAN_LIMIT);
+      return yield* ask(tool, input, PLAN_LIMIT, single);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   const answer = (approvalId: string, given: Decision, reason = "") =>
@@ -300,7 +320,7 @@ export const make = (deps: Deps) => {
       if (decision === "once")
         yield* deps.saveGrants({
           ...grants,
-          once: [...grants.once, `${pending.tool}|${pending.input}`],
+          once: [...grants.once, pending.grant ?? `${pending.tool}|${pending.input}`],
         });
 
       if (decision === "always" && !grants.always.includes(pending.tool))
