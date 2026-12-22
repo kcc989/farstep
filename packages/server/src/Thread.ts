@@ -3557,12 +3557,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 `mkdir -p "$(dirname ${quote(path)})" && printf %s ${quote(content)} > ${quote(path)}`,
               );
 
+            yield* pushWork(current);
+
             // As an agent would try it, without the thread's key: must be refused.
+            // After the commit, so that there is something to push.
             const direct = yield* shIn(
               `git push -q base HEAD:${quote(storedPrimary(current)?.defaultBranch ?? "main")} 2>&1 && echo pushed-default || true`,
             );
-
-            yield* pushWork(current);
 
             const change = yield* readChange(current);
 
