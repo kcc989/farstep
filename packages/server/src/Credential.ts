@@ -116,6 +116,7 @@ const UsageReading = Schema.Struct({
   balance: Schema.NullOr(
     Schema.Struct({ remainingUsd: Schema.Number, limitUsd: Schema.NullOr(Schema.Number) }),
   ),
+  credits: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   checkedAt: Schema.Number,
 });
 
@@ -963,7 +964,9 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
             label,
             plan: reading?.plan ?? null,
             windows: reading?.windows ?? [],
-            balance: reading?.balance ?? null,
+            // Readings stored before `credits` existed hold ChatGPT credits as dollars.
+            balance: provider === "codex-subscription" ? null : (reading?.balance ?? null),
+            credits: reading?.credits ?? null,
             checkedAt: reading?.checkedAt ?? null,
             note,
           });
@@ -987,6 +990,7 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
                   plan: read.plan,
                   windows: [...read.windows],
                   balance: read.balance,
+                  credits: read.credits,
                   checkedAt: Date.now(),
                 };
 

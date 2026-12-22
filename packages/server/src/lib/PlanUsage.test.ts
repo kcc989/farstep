@@ -30,7 +30,7 @@ describe("plan usage", () => {
           reset_at: 1_800_000_000,
         },
       },
-      credits: { has_credits: false, balance: "0" },
+      credits: { has_credits: true, balance: "35533" },
     });
 
     expect(codexReading(codex, 0)).toEqual({
@@ -40,11 +40,12 @@ describe("plan usage", () => {
         { label: "Weekly", usedPercent: 5, resetsAt: 1_800_000_000_000 },
       ],
       balance: null,
+      credits: 35_533,
     });
 
     const agy = await Effect.runPromise(
       parseAgyOutput(
-        'note\n{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"display_name":"Gemini","buckets":[{"bucket_id":"g5","display_name":"5-hour","remaining_fraction":0.75,"reset_time":"2027-01-01T00:00:00Z"}]}]}}}',
+        'note\n{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"display_name":"Gemini Models","buckets":[{"bucket_id":"g5","display_name":"Five Hour Limit Remaining","remaining_fraction":0.75,"reset_time":"2027-01-01T00:00:00Z"}]}]}}}',
       ),
     );
 

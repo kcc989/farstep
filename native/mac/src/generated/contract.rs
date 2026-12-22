@@ -1860,6 +1860,8 @@ pub struct PlanUsage {
     pub windows: Vec<UsageWindow>,
     #[serde(default)]
     pub balance: Option<PlanUsageBalance>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub credits: Option<Option<Num>>,
     #[serde(rename = "checkedAt", default)]
     pub checked_at: Option<Num>,
     #[serde(default)]

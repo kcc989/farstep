@@ -2935,6 +2935,7 @@ const handlers = Api.toLayer({
             { label: "Weekly", usedPercent: 94, resetsAt: at + 30 * hour },
           ],
           balance: null,
+          credits: 35_533,
           checkedAt: at,
           note: null,
         },
@@ -2946,6 +2947,7 @@ const handlers = Api.toLayer({
           windows: [
             { label: "Gemini, 5-hour", usedPercent: 20, resetsAt: at + 3 * hour },
             { label: "Claude and GPT, 5-hour", usedPercent: 55, resetsAt: at + 3 * hour },
+            { label: "Claude and GPT, Weekly", usedPercent: 0, resetsAt: at + 160 * hour },
           ],
           balance: null,
           checkedAt: at - 4 * 60_000,

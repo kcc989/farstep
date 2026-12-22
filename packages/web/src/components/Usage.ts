@@ -13,7 +13,7 @@ import {
   RefreshPlanUsage,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
-import { money, tokenCount } from "../ui/View.ts";
+import { creditCount, money, tokenCount } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedRefresh: {},
@@ -177,6 +177,14 @@ export const UsagePage = Html.component({
                         ? " left"
                         : ` left of ${money(plan.balance.limitUsd)}`,
                     ),
+                  ),
+            plan.credits === undefined || plan.credits === null
+              ? null
+              : h.div
+                  .class("plan-balance")
+                  .children(
+                    h.span.class("plan-balance-value").children(creditCount(plan.credits)),
+                    h.span.children(" credits left"),
                   ),
             h.p
               .class("plan-note")

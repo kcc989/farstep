@@ -169,6 +169,9 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
     let balance = plan
         .and_then(|plan| plan.balance.as_ref())
         .map(|balance| line("Balance".into(), format!("{} left", money(balance.remaining_usd.0))));
+    let credits = plan
+        .and_then(|plan| plan.credits.flatten())
+        .map(|credits| line("Credits".into(), format!("{} left", super::usage::credit_count(credits.0))));
     let meter = el()
         .w_full()
         .h(6.0)
@@ -196,6 +199,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         .child(line("This chat".into(), money(thread.spend.as_ref().map_or(0.0, |spend| spend.cost_usd.0))))
         .children(windows)
         .children(balance)
+        .children(credits)
         .child(compact);
     Some(
         elevate(panel, p.group)

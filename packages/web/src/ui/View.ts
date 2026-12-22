@@ -139,6 +139,9 @@ export const money = (usd: number) => {
   return `$${usd.toFixed(usd >= 100 ? 0 : 2)}`;
 };
 
+/** Credits as a whole number, such as "35,533". */
+export const creditCount = (credits: number) => Math.round(credits).toLocaleString("en-US");
+
 /** The state pill in a thread header. */
 export const statePill = <Msg>(h: Html.H<Msg>, state: ThreadState) =>
   h.span
