@@ -343,7 +343,8 @@ export const unansweredMessage = (reason: string, detail: EffectSchema.Json | un
     case "model_error":
       return text === "" ? "The model call failed." : `The model call failed: ${text}`;
     case "no_model":
-      return `The model${text === "" ? "" : ` ${text}`} is not available on this credential. Choose another model.`;
+      // Pi's own model list lacks it: the provider was not asked, so this says nothing of the key.
+      return `Farstep cannot run ${text === "" ? "this model" : text} yet. Choose another model.`;
     case "turn_limit":
       return "The agent reached its limit of tool rounds for one message.";
     case "aborted":
@@ -1351,7 +1352,11 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
                     return Option.some<Settled>({
                       kind: "failed",
                       reason: record.reason,
-                      message: unansweredMessage(record.reason, record.detail),
+                      // Pi gives no detail when it does not know the model, so name it here.
+                      message: unansweredMessage(
+                        record.reason,
+                        record.reason === "no_model" ? context.model : record.detail,
+                      ),
                     });
 
                   if (record.status !== "done") return Option.none<Settled>();
