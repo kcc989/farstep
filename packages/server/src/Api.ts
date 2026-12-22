@@ -2402,15 +2402,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.andThen(noteTeamSpend(value.threadId, value.author ?? null, value.costUsd)),
               ),
           Run: (value) => project.recordRun(value.run),
-          Route: (value) =>
-            project.route(
-              value.threadId,
-              value.requestId,
-              value.message,
-              value.decisions,
-              value.attachments ?? [],
-              value.author,
-            ),
+          Routed: (value) => project.shadowRoute(value.threadId, value.requestId, value.message),
           Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
           Turn: (value) => project.ingestTurn(value.threadId, value.user, value.assistant),
           Artifact: (value) => project.saveArtifacts(value.threadId, value.blocks),

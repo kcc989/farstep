@@ -7,7 +7,7 @@ const OPENER = "```farstep-";
 /** The same text the finished entry shows: the control blocks are for Farstep, not the reader. */
 export const shown = (text: string) =>
   Artifacts.withoutArtifactBlocks(
-    SystemOne.withoutMessageBlocks(SystemOne.withoutRouteBlock(SystemOne.withoutReportBlock(text))),
+    SystemOne.withoutMessageBlocks(SystemOne.withoutReportBlock(text)),
   );
 
 /** The length of the longest end of `text` that could be the start of a control block. */

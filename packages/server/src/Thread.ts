@@ -116,7 +116,6 @@ import {
 } from "./lib/Props.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as Prompt from "./lib/Prompt.ts";
-import * as Routing from "./lib/Routing.ts";
 import * as Draft from "./lib/Draft.ts";
 import * as Runs from "./lib/Runs.ts";
 import * as Team from "./lib/Team.ts";
@@ -840,7 +839,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }).pipe(Effect.ignore);
 
       /**
-       * Tell the project something the turn depends on (a route, a message to a thread).
+       * Tell the project something the turn depends on (such as a message to a thread).
        * A refusal or an error is tried again; false when the project never took it.
        */
       const upcallChecked = (projectId: string, what: string, message: UpcallBody) =>
@@ -2279,47 +2278,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* learnTurn(current, turn, raw?.summary ?? "");
         });
 
-      /** After an orchestrator turn: hand its routing blocks to the project. */
+      /** After an orchestrator turn. Its tool calls started and continued threads already. */
       const finishOrchestratorTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
           const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
-          const text = raw?.summary ?? "";
-          const routes = Routing.parseRouteBlocks(text);
 
           if (!(yield* stands(turn))) return;
 
-          const asked = askedIn(turn);
-          let routed = true;
+          // The answer is out: the chat is idle before anything learns from the turn.
+          yield* setState("Idle");
 
-          if (routes.length > 0 || Routing.hasRouteBlock(text)) {
-            routed = yield* upcallChecked(
-              current.summary.projectId,
-              "route upcall",
-              UpcallBody.cases.Route.make({
-                threadId: current.summary.id,
-                requestId: turn.requestId,
-                message: asked.text,
-                decisions: routes.length > 0 ? routes : [Routing.ANSWER],
-                attachments: asked.attachments,
-                ...Runs.authored(turn.author),
-              }),
-            );
-          }
+          yield* upcall(
+            current.summary.projectId,
+            UpcallBody.cases.Routed.make({
+              threadId: current.summary.id,
+              requestId: turn.requestId,
+              message: askedIn(turn).text,
+            }),
+          );
 
-          if (!(yield* stands(turn))) return;
-
-          // A route that did not start is said in the chat: the answer alone would promise work.
-          if (!routed) {
-            const reason = "The threads for this message did not start. Send the message again.";
-
-            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
-            yield* setState("WaitingOnYou", reason);
-          }
-          // The answer is out: the chat is idle before memory learns from the turn.
-          else yield* setState("Idle");
-
-          yield* learnTurn(current, turn, Routing.withoutRouteBlock(text));
+          yield* learnTurn(current, turn, raw?.summary ?? "");
         });
 
       /** Run the current turn to its end, or resume it after a crash. */
@@ -4598,6 +4577,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 text: `The change was not opened: ${String(error)}`,
                 isError: true,
               }),
+            ),
+          ),
+
+        /** What the running turn was asked, for the work it hands to a thread. Null between turns. */
+        asked: () =>
+          meta.pipe(
+            Effect.map(({ turn }) =>
+              turn === null
+                ? null
+                : {
+                    requestId: turn.requestId,
+                    attachments: askedIn(turn).attachments,
+                    author: turn.author,
+                  },
             ),
           ),
 

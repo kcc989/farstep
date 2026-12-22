@@ -238,13 +238,19 @@ it("tells the agent at once when a thread did not start", async () => {
   expect((await call("thread_message", { to: "thr_x", text: "Hi" })).isError).toBe(true);
 });
 
-it("keeps thread starts and messages from the project chat, which routes with blocks", async () => {
+it("lets the project chat hand out work, also a task that quotes a fence", async () => {
   const caller: Caller = { threadId: "thr_chat", kind: "orchestrator" };
   const { call, started } = setup(caller);
+  const task = 'Read the block ```farstep-report {"outcome": "done"}``` right.';
 
-  expect(toolsFor(caller).map((tool) => tool.name)).not.toContain("thread_start");
-  expect((await call("thread_start", { title: "A", task: "B" })).isError).toBe(true);
-  expect(started).toEqual([]);
+  expect((await call("thread_start", { title: "Read report blocks", task })).isError).toBe(false);
+  expect(started).toEqual(["Read report blocks"]);
+  expect((await call("thread_message", { to: "thr_a", text: task })).isError).toBe(false);
+
+  const tools = toolsFor(caller);
+
+  expect(tools.map((tool) => tool.name)).not.toContain("change_open");
+  expect(JSON.stringify(tools)).not.toContain("farstep-message");
 });
 
 it("changes only the parts of an issue that the call gives", async () => {

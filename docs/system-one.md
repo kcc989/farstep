@@ -5,7 +5,7 @@ Two call sites can move from the LLM to small Workers AI models, through AI Gate
 | Call site                                                                              | System One model         | LLM baseline (on the thread's credential)                                     |
 | -------------------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------- |
 | **Extract**: typed worker report (outcome, PR URL, branch, test counts, failure cause) | `@cf/cloudflare/clairic` | The worker writes a fenced `farstep-report` JSON block at the end of its turn |
-| **Decide**: orchestrator routing (new worker, follow-up to a thread, direct answer)    | `@cf/cloudflare/clef-2`  | The orchestrator writes a fenced `farstep-route` JSON block                   |
+| **Decide**: orchestrator routing (new worker, follow-up to a thread, direct answer)    | `@cf/cloudflare/clef-2`  | The first `thread_start` or `thread_message` call of the orchestrator's turn  |
 
 The baseline is the agent's own structured output, produced in the same turn on
 the same credential. No credential is used as a raw model proxy.
@@ -64,5 +64,5 @@ during development.
 ## Orchestrator with System One backends off
 
 Routing never depends on System One: with `ADOPTED.decide` false (the
-default), the orchestrator routes from its own `farstep-route` block. If a
+default), the orchestrator routes with its own tool calls. If a
 Workers AI call fails, the shadow record logs the failure and the turn goes on.

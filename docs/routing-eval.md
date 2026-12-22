@@ -3,8 +3,8 @@
 The project chat (the orchestrator) decides, for each message, whether to
 answer, start worker threads, or send work to existing threads. Workers decide
 when to message each other. This eval checks those choices on labeled cases
-with a real model, using the server's own prompts and parsers
-(`packages/server/src/lib/Routing.ts`).
+with a real model, using the server's own prompts (`packages/server/src/lib/Routing.ts`)
+and tool definitions (`packages/server/src/lib/ProjectMcp.ts`).
 
 ## Run it
 
@@ -19,8 +19,9 @@ In GitHub: Actions > Routing eval > Run workflow (manual only, never on push).
 It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
-The model answers with no tools, from the prompt alone. One repeat is 48 short
-calls, about 40 seconds.
+The project chat gets its real tools over the fixed threads (`scripts/route-eval/tools.ts`). A
+call is written down and answered, and changes nothing. Workers get no tools, since their
+messages are blocks. One repeat is 48 cases, about 100 short model calls.
 
 ## What is scored
 
@@ -41,6 +42,11 @@ A run passes when its set of routes equals one of the case's accepted sets, and
 every `mustMention` word appears in the handoff text (task or message), which
 checks that handoffs are self-contained. Titles are checked for 3 to 6 words,
 sentence case and no end stop, and reported apart.
+
+## Results with tool calls
+
+Not measured yet. The project chat moved from `farstep-route` blocks to tools on 2026-12-22,
+and the results below are from the blocks.
 
 ## Results (2026-12-20, 2 runs per case, OpenRouter)
 
