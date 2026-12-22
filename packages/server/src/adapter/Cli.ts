@@ -443,7 +443,21 @@ interface CommandInput {
   readonly sessionId: string | null;
   readonly controls: EffectiveControls;
   readonly servers: ReadonlyArray<string>;
+  /** A review agent: it reads code that another agent wrote, and takes nothing from it. */
+  readonly reviewer: boolean;
 }
+
+/**
+ * A reviewer's checkout holds a change that nobody looked at yet. Its settings, hooks, MCP
+ * servers and CLAUDE.md must not load, and the CLI has no tool that writes or runs.
+ */
+const REVIEWER_FLAGS = [
+  "--setting-sources",
+  "user",
+  "--strict-mcp-config",
+  "--tools",
+  "Read,Grep,Glob",
+];
 
 interface CliSpec {
   readonly provider: "claude-subscription" | "antigravity-subscription";
@@ -478,7 +492,9 @@ const claudeFlags = ({
   systemPrompt,
   controls,
   servers,
+  reviewer,
 }: Omit<CommandInput, "prompt" | "sessionId">) => [
+  ...(reviewer ? REVIEWER_FLAGS : []),
   "--output-format",
   "stream-json",
   "--verbose",
@@ -652,6 +668,7 @@ const cliAdapter =
               systemPrompt: context.systemPrompt,
               controls: context.controls,
               servers: context.servers,
+              reviewer: context.kind === "reviewer",
             };
 
             const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec

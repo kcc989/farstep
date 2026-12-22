@@ -1,0 +1,538 @@
+import { ThreadId } from "@farstep/contract/Ids";
+import { type Repository } from "@farstep/contract/Project";
+import {
+  type Finding,
+  isRunning,
+  MAX_REVIEW_AGENTS,
+  MAX_REVIEW_ROUNDS,
+  openHigh,
+  REVIEW_PRESETS,
+  type Review,
+  ReviewAgent,
+} from "@farstep/contract/ReviewAgent";
+import { ThreadSummary } from "@farstep/contract/Thread";
+import type { RuntimeContext } from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Kv from "./Kv.ts";
+import * as ReviewAgents from "./ReviewAgents.ts";
+
+/**
+ * The review agents of one project: their settings, one record for each agent and change,
+ * and the steps of the loop (review, send findings, review the fix). What comes next is
+ * decided by ReviewAgents.next; a durable job runs `advance` when a thread changed.
+ */
+
+/** What this needs from the project and its threads. */
+export interface Deps {
+  readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
+  readonly thread: (id: ThreadId) => Effect.Effect<ThreadSummary | null, never, RuntimeContext>;
+  readonly repositories: Effect.Effect<ReadonlyArray<Repository>, never, RuntimeContext>;
+  readonly newThreadId: () => ThreadId;
+  /** Make the reviewer's thread, or find it. */
+  readonly open: (
+    id: ThreadId,
+    title: string,
+  ) => Effect.Effect<ThreadSummary, never, RuntimeContext>;
+  readonly send: (
+    reviewer: ThreadId,
+    agent: ReviewAgent,
+    target: ReviewAgents.Target,
+    text: string,
+    requestId: string,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  /** Give the thread that made the change work, shown as a notice. */
+  readonly ask: (
+    thread: ThreadId,
+    requestId: string,
+    text: string,
+    notice: string,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  readonly waitForOwner: (
+    thread: ThreadId,
+    reason: string,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  /** What the owner first asked of a thread. */
+  readonly taskOf: (thread: ThreadId) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** The files that a thread's change touches; null when they cannot be read. */
+  readonly filesOf: (
+    thread: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
+  readonly erase: (reviewer: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
+  /** Run `advance` for this thread soon. */
+  readonly later: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+const Agents = Schema.Array(ReviewAgent);
+
+const AGENTS = "review-agents";
+
+const reviewKey = (thread: string, agent: string) => `review:${thread}:${agent}`;
+
+const reviewerKey = (id: string) => `reviewer:${id}`;
+
+/** Which review a reviewer's thread works on. */
+const reviewOfKey = (id: string) => `review-of:${id}`;
+
+const publicOf = ({
+  patch: _patch,
+  asked: _asked,
+  answered: _answered,
+  submitted: _submitted,
+  gaveUp: _gaveUp,
+  starts: _starts,
+  ...review
+}: ReviewAgents.Stored): Review => review;
+
+const folderOf = (repository: Repository) => repository.slug.split("/").at(-1) ?? "repo";
+
+export const make = (deps: Deps) => {
+  const { kv } = deps;
+
+  const agents = kv
+    .get(Agents, AGENTS)
+    .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<ReviewAgent> => REVIEW_PRESETS)));
+
+  const storedAt = (key: string) =>
+    kv.get(ReviewAgents.Stored, key).pipe(Effect.map(Option.getOrNull));
+
+  const save = (stored: ReviewAgents.Stored) =>
+    kv.put(ReviewAgents.Stored, reviewKey(stored.threadId, stored.agentId), stored);
+
+  const storedOf = (thread: string | null) =>
+    kv
+      .list(ReviewAgents.Stored, thread === null ? "review:" : `review:${thread}:`)
+      .pipe(Effect.map((rows) => rows.map(([, stored]) => stored)));
+
+  const ofReviewer = (id: string) =>
+    kv
+      .get(Schema.String, reviewOfKey(id))
+      .pipe(
+        Effect.flatMap((key) => (Option.isNone(key) ? Effect.succeed(null) : storedAt(key.value))),
+      );
+
+  const repositoryOf = (change: ReviewAgents.Change) =>
+    deps.repositories.pipe(
+      Effect.map(
+        (all) =>
+          all.find((repo) => repo.slug.toLowerCase() === change.repository.toLowerCase()) ?? null,
+      ),
+    );
+
+  /** Start a round. The record says "running" before any other object is asked. */
+  const start = (
+    agent: ReviewAgent,
+    author: ThreadSummary,
+    change: ReviewAgents.Change,
+    repository: Repository,
+    before: ReviewAgents.Stored | null,
+    byOwner: boolean,
+  ) =>
+    Effect.gen(function* () {
+      const reviewerId = before?.reviewerId ?? deps.newThreadId();
+
+      const stored: ReviewAgents.Stored = {
+        id: before?.id ?? `${author.id}:${agent.id}`,
+        agentId: agent.id,
+        agentName: agent.name,
+        threadId: author.id,
+        reviewerId,
+        repository: change.repository,
+        head: change.head,
+        state: "running",
+        summary: before?.summary ?? "",
+        problem: null,
+        findings: before?.findings ?? [],
+        rounds: byOwner ? 0 : (before?.rounds ?? 0),
+        startedAt: Date.now(),
+        endedAt: null,
+        patch: change.patch,
+        asked: null,
+        answered: false,
+        submitted: false,
+        gaveUp: byOwner ? false : (before?.gaveUp ?? false),
+        starts: (before?.starts ?? 0) + 1,
+      };
+
+      yield* save(stored);
+      yield* kv.put(
+        Schema.String,
+        reviewOfKey(reviewerId),
+        reviewKey(stored.threadId, stored.agentId),
+      );
+
+      // A review with no result leaves nothing that a later round could go on from.
+      const previous = before !== null && before.state === "done" ? before.head : null;
+
+      const begin = Effect.gen(function* () {
+        const summary = yield* deps.open(reviewerId, `${agent.name}: ${author.title}`);
+
+        yield* kv.put(ThreadSummary, reviewerKey(reviewerId), summary);
+
+        const text = ReviewAgents.request(stored, {
+          dir: folderOf(repository),
+          title: author.title,
+          task: previous === null ? yield* deps.taskOf(author.id) : null,
+          answer: author.report?.summary ?? null,
+          previous,
+        });
+
+        yield* deps.send(
+          reviewerId,
+          agent,
+          {
+            repository,
+            threadId: author.id,
+            branch: change.branch,
+            pull: change.pull,
+            head: change.head,
+            previous,
+          },
+          text,
+          `review:${stored.id}:${stored.starts}`,
+        );
+      });
+
+      yield* begin.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("review not started", cause).pipe(
+            Effect.andThen(
+              save({
+                ...stored,
+                state: "failed",
+                problem: "The reviewer could not start.",
+                endedAt: Date.now(),
+              }),
+            ),
+          ),
+        ),
+      );
+    });
+
+  /** A change that an agent's path filters leave out: said on the change, with no reviewer. */
+  const skip = (agent: ReviewAgent, author: ThreadSummary, change: ReviewAgents.Change) =>
+    Effect.gen(function* () {
+      const before = yield* storedAt(reviewKey(author.id, agent.id));
+      const now = Date.now();
+
+      yield* save({
+        id: `${author.id}:${agent.id}`,
+        agentId: agent.id,
+        agentName: agent.name,
+        threadId: author.id,
+        reviewerId: before?.reviewerId ?? deps.newThreadId(),
+        repository: change.repository,
+        head: change.head,
+        state: "skipped",
+        summary: "",
+        problem: null,
+        findings: before?.findings ?? [],
+        rounds: 0,
+        startedAt: now,
+        endedAt: now,
+        patch: change.patch,
+        asked: null,
+        answered: false,
+        submitted: false,
+        gaveUp: false,
+        starts: before?.starts ?? 0,
+      });
+    });
+
+  /** Take the next step of every agent on one thread's change. */
+  const advance = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const list = yield* agents;
+      const first = yield* deps.thread(threadId);
+
+      if (first === null || ReviewAgents.changeOf(first) === null) return;
+
+      const files = list.some((agent) => agent.enabled && agent.paths.length > 0)
+        ? yield* deps.filesOf(threadId)
+        : null;
+
+      // The files took a call to the thread: read again what may have changed meanwhile.
+      const author = (yield* deps.thread(threadId)) ?? first;
+      const change = ReviewAgents.changeOf(author);
+
+      if (change === null) return;
+
+      const repository = yield* repositoryOf(change);
+
+      if (repository === null) return;
+
+      for (const agent of list) {
+        const stored = yield* storedAt(reviewKey(threadId, agent.id));
+        const step = ReviewAgents.next(agent, stored, change, author.state, Date.now());
+
+        if (step === "keep" && stored !== null) yield* save({ ...stored, head: change.head });
+
+        if (step === "start") {
+          // Files that could not be read are no reason to leave a review out.
+          if (files === null || ReviewAgents.fits(agent.paths, files))
+            yield* start(agent, author, change, repository, stored, false);
+          else yield* skip(agent, author, change);
+        }
+      }
+
+      // The thread gets the findings of all agents at once, so it waits for the slowest one.
+      const now = Date.now();
+      const all = yield* storedOf(threadId);
+
+      if (all.some((stored) => isRunning(stored, now))) return;
+
+      const steps = all.flatMap((stored) => {
+        const agent = list.find((item) => item.id === stored.agentId);
+
+        return agent === undefined
+          ? []
+          : [{ stored, step: ReviewAgents.next(agent, stored, change, author.state, now) }];
+      });
+
+      const asks = steps.flatMap(({ stored, step }) => (step === "ask" ? [stored] : []));
+      const over = steps.flatMap(({ stored, step }) => (step === "giveUp" ? [stored] : []));
+
+      if (asks.length > 0) {
+        yield* Effect.forEach(
+          asks,
+          (stored) =>
+            save({ ...stored, asked: change.head, answered: false, rounds: stored.rounds + 1 }),
+          { discard: true },
+        );
+
+        const count = asks.flatMap(openHigh).length;
+
+        yield* deps.ask(
+          threadId,
+          `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}`).join(":")}`,
+          ReviewAgents.askText(asks, change.branch),
+          `${asks.map((stored) => stored.agentName).join(" and ")} found ${count} ${count === 1 ? "problem" : "problems"} of high severity. Your agent looks at ${count === 1 ? "it" : "them"} now.`,
+        );
+
+        return;
+      }
+
+      if (over.length > 0) {
+        yield* Effect.forEach(over, (stored) => save({ ...stored, gaveUp: true }), {
+          discard: true,
+        });
+        yield* deps.waitForOwner(
+          threadId,
+          `${over.map((stored) => stored.agentName).join(" and ")}: findings of high severity are still open after ${MAX_REVIEW_ROUNDS} rounds. Look at them, then dismiss them or tell your agent what to do.`,
+        );
+      }
+    });
+
+  return {
+    agents,
+
+    /** Add an agent, or replace the one with its id. Null: there are too many. */
+    saveAgent: (agent: ReviewAgent) =>
+      Effect.gen(function* () {
+        const before = yield* agents;
+        const known = before.some((item) => item.id === agent.id);
+
+        if (!known && before.length >= MAX_REVIEW_AGENTS) return null;
+
+        const after = known
+          ? before.map((item) => (item.id === agent.id ? agent : item))
+          : [...before, agent];
+
+        yield* kv.put(Agents, AGENTS, after);
+
+        return after;
+      }),
+
+    deleteAgent: (id: string) =>
+      Effect.gen(function* () {
+        const after = (yield* agents).filter((agent) => agent.id !== id);
+
+        yield* kv.put(Agents, AGENTS, after);
+
+        return after;
+      }),
+
+    list: (thread: ThreadId | null) =>
+      storedOf(thread).pipe(
+        Effect.map((all) => all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt)),
+      ),
+
+    advance,
+
+    /** The owner asks for a review now. A string is why there is none. */
+    startNow: (threadId: ThreadId, agentId: string | null) =>
+      Effect.gen(function* () {
+        const author = yield* deps.thread(threadId);
+        const change = author === null ? null : ReviewAgents.changeOf(author);
+
+        if (author === null || change === null)
+          return "This thread has no open change to review yet.";
+
+        const repository = yield* repositoryOf(change);
+
+        if (repository === null) return `${change.repository} is not in this project any more.`;
+
+        const list = yield* agents;
+        const on = list.filter((agent) => agent.enabled);
+
+        const wanted =
+          agentId === null
+            ? on.length > 0
+              ? on
+              : list.slice(0, 1)
+            : list.filter((agent) => agent.id === agentId);
+
+        if (wanted.length === 0) return "This project has no such review agent.";
+
+        for (const agent of wanted) {
+          const stored = yield* storedAt(reviewKey(threadId, agent.id));
+
+          if (stored === null || !isRunning(stored, Date.now()))
+            yield* start(agent, author, change, repository, stored, true);
+        }
+
+        return null;
+      }),
+
+    /** The owner closes a finding or opens it again. Null: there is no such finding. */
+    setFinding: (
+      threadId: ThreadId,
+      reviewId: string,
+      findingId: string,
+      status: Exclude<Finding["status"], "fixed">,
+    ) =>
+      Effect.gen(function* () {
+        const stored = (yield* storedOf(threadId)).find((item) => item.id === reviewId);
+
+        if (stored === undefined || !stored.findings.some((item) => item.id === findingId))
+          return null;
+
+        const after: ReviewAgents.Stored = {
+          ...stored,
+          findings: stored.findings.map((item) =>
+            item.id === findingId ? { ...item, status, note: null } : item,
+          ),
+        };
+
+        yield* save(after);
+        yield* deps.later(threadId);
+
+        return publicOf(after);
+      }),
+
+    /** A reviewer's result. A string is why it was not taken. */
+    submit: (reviewer: string, result: ReviewAgents.Submission) =>
+      Effect.gen(function* () {
+        const stored = yield* ofReviewer(reviewer);
+
+        if (stored === null) return "This thread has no review to report on.";
+
+        if (stored.submitted) return "The result of this review is saved already.";
+
+        const problem = ReviewAgents.submissionProblem(stored, result);
+
+        if (problem !== null) return problem;
+
+        // A review that failed first (a sign-in, for example) runs again when its turn does.
+        yield* save({ ...ReviewAgents.submit(stored, result), state: "running" });
+
+        return null;
+      }),
+
+    /** The thread that made a change changed itself. */
+    authorChanged: (previous: ThreadSummary | null, next: ThreadSummary) =>
+      Effect.gen(function* () {
+        if (next.kind !== "worker") return;
+
+        const change = ReviewAgents.changeOf(next);
+
+        if (change === null) return;
+
+        const stopped = previous?.state === "Working" && next.state !== "Working";
+
+        if (stopped)
+          for (const stored of yield* storedOf(next.id))
+            if (stored.asked !== null && !stored.answered)
+              yield* save({ ...stored, answered: true });
+
+        const was = previous === null ? null : ReviewAgents.changeOf(previous);
+
+        if (stopped || previous?.state !== next.state || was?.head !== change.head)
+          yield* deps.later(next.id);
+      }),
+
+    /** The thread of a reviewer, which is in no thread list. */
+    reviewer: (id: string) =>
+      kv.get(ThreadSummary, reviewerKey(id)).pipe(Effect.map(Option.getOrNull)),
+
+    /** A reviewer's thread changed: with the end of its turn, the review ends. */
+    reviewerChanged: (next: ThreadSummary) =>
+      Effect.gen(function* () {
+        const previous = yield* kv
+          .get(ThreadSummary, reviewerKey(next.id))
+          .pipe(Effect.map(Option.getOrNull));
+
+        if (previous !== null && previous.updatedAt > next.updatedAt) return;
+
+        yield* kv.put(ThreadSummary, reviewerKey(next.id), next);
+
+        const stored = yield* ofReviewer(next.id);
+
+        if (stored === null || stored.state !== "running" || next.state === "Working") return;
+
+        if (!stored.submitted && previous?.state !== "Working") return;
+
+        yield* save(ReviewAgents.settle(stored, next.waitingReason, Date.now()));
+        yield* deps.later(stored.threadId);
+      }),
+
+    /** What a message from the owner to a reviewer needs: its agent and the commit it reads. */
+    contextOf: (reviewer: string) =>
+      Effect.gen(function* () {
+        const stored = yield* ofReviewer(reviewer);
+
+        if (stored === null) return null;
+
+        const agent = (yield* agents).find((item) => item.id === stored.agentId);
+        const author = yield* deps.thread(stored.threadId);
+        const change = author === null ? null : ReviewAgents.changeOf(author);
+        const repository = change === null ? null : yield* repositoryOf(change);
+
+        if (agent === undefined || change === null || repository === null) return null;
+
+        const target: ReviewAgents.Target = {
+          repository,
+          threadId: stored.threadId,
+          branch: change.branch,
+          pull: change.pull,
+          head: stored.head,
+          previous: null,
+        };
+
+        return { agent, target };
+      }),
+
+    /** Remove the reviews and reviewer threads of one thread, or of the whole project. */
+    drop: (thread: ThreadId | null) =>
+      storedOf(thread).pipe(
+        Effect.flatMap((all) =>
+          Effect.forEach(
+            all,
+            (stored) =>
+              Effect.gen(function* () {
+                yield* kv.remove(reviewKey(stored.threadId, stored.agentId));
+                yield* kv.remove(reviewOfKey(stored.reviewerId));
+                yield* kv.remove(reviewerKey(stored.reviewerId));
+                yield* deps
+                  .erase(stored.reviewerId)
+                  .pipe(
+                    Effect.catchCause((cause) => Effect.logWarning("reviewer not erased", cause)),
+                  );
+              }),
+            { concurrency: 4, discard: true },
+          ),
+        ),
+      ),
+  };
+};

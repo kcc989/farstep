@@ -1,0 +1,7 @@
+[
+  { "t": 0.5, "type": "tap", "key": "review-agent-on-security" },
+  { "t": 2.5, "type": "tap", "key": "review-agent-edit-slop" },
+  { "t": 3.5, "type": "tap", "key": "review-agent-paths" },
+  { "t": 3.8, "type": "type", "text": "packages/web/**, *.css" },
+  { "t": 6.5, "type": "mark", "name": "end" }
+]

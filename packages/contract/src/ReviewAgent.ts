@@ -1,0 +1,189 @@
+import * as Schema from "effect/Schema";
+import { ModelChoice } from "./Credential.ts";
+import { ThreadId } from "./Ids.ts";
+import { DiffSide, MAX_REVIEW_COMMENTS, type ReviewComment } from "./Review.ts";
+
+/**
+ * Review agents: agents that read a thread's change and report findings. They change
+ * no code. A project keeps a list of them; each one reviews every new commit of a
+ * change, a change request in Farstep or a thread's own pull request on GitHub.
+ */
+
+export const REVIEW_INSTRUCTIONS_LIMIT = 10_000;
+export const REVIEW_AGENT_NAME_LIMIT = 60;
+export const MAX_REVIEW_AGENTS = 8;
+
+/** The file with the owner's review rules. It is read from the default branch only. */
+export const REVIEW_FILE = "REVIEW.md";
+
+export const ReviewAgent = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  /** What to look for, added to the rules that every reviewer has. */
+  instructions: Schema.String,
+  /** Reviews each new commit of a change. Off: only when the owner asks. */
+  enabled: Schema.Boolean,
+  /** Open findings of high severity go back to the thread that made the change. */
+  fix: Schema.Boolean,
+  /** Only changes with a file that fits one of these patterns; empty: every change. */
+  paths: Schema.Array(Schema.String),
+  /** Null: the model of the project's threads. */
+  model: Schema.NullOr(ModelChoice),
+});
+
+export type ReviewAgent = typeof ReviewAgent.Type;
+
+export const CODE_REVIEW = "code-review";
+
+/** The agents a project starts with, all off: a review costs tokens on each change. The owner's edits replace them. */
+export const REVIEW_PRESETS: ReadonlyArray<ReviewAgent> = [
+  {
+    id: CODE_REVIEW,
+    name: "Code review",
+    instructions:
+      "Find bugs that this change adds: wrong logic, missing error handling where an error can really happen, races, lost data, broken callers of changed code, and work that the task asked for but the change does not do. Report style only when a rule of the repository asks for it.",
+    enabled: false,
+    fix: true,
+    paths: [],
+    model: null,
+  },
+  {
+    id: "slop",
+    name: "Slop",
+    instructions:
+      "Find code that does not need to be there: copies of a helper that the repository already has, layers with one use, checks for cases that cannot occur, dead code, comments that repeat the code, tests that check nothing, and changes that the task did not ask for. Name the shorter form. Use high severity only for code that will clearly cause harm if it stays.",
+    enabled: false,
+    fix: true,
+    paths: [],
+    model: null,
+  },
+  {
+    id: "security",
+    name: "Security",
+    instructions:
+      "Find security faults that this change adds and that a real attacker could use: missing access checks, injection, secrets in code or logs, unsafe handling of input from outside, and weak use of cryptography. For each one, say who the attacker is and what they get.",
+    enabled: false,
+    fix: true,
+    paths: [],
+    model: null,
+  },
+];
+
+export const Severity = Schema.Literals(["high", "medium", "low"]);
+
+export type Severity = typeof Severity.Type;
+
+export const Finding = Schema.Struct({
+  id: Schema.String,
+  severity: Severity,
+  title: Schema.String,
+  /** What goes wrong, when, and how to fix it. */
+  explanation: Schema.String,
+  /** Where: the same as a comment in the review pane. */
+  path: Schema.String,
+  side: DiffSide,
+  line: Schema.Number,
+  code: Schema.String,
+  status: Schema.Literals(["open", "fixed", "dismissed"]),
+  /** Why it was closed, when the reviewer closed it. */
+  note: Schema.NullOr(Schema.String),
+});
+
+export type Finding = typeof Finding.Type;
+
+/** One agent's review of one thread's change: the findings of all its rounds. */
+export const Review = Schema.Struct({
+  id: Schema.String,
+  agentId: Schema.String,
+  agentName: Schema.String,
+  /** The thread that made the change. */
+  threadId: ThreadId,
+  /** The reviewer's own thread, with what it read and wrote. */
+  reviewerId: ThreadId,
+  repository: Schema.String,
+  /** The commit that was reviewed, or is being reviewed. */
+  head: Schema.String,
+  state: Schema.Literals(["running", "done", "failed", "skipped"]),
+  summary: Schema.String,
+  /** Why there is no result, for state "failed". */
+  problem: Schema.NullOr(Schema.String),
+  findings: Schema.Array(Finding),
+  /** Times the findings went back to the thread. */
+  rounds: Schema.Number,
+  startedAt: Schema.Number,
+  endedAt: Schema.NullOr(Schema.Number),
+});
+
+export type Review = typeof Review.Type;
+
+/** Times one review may send its findings to the thread before the owner has to look. */
+export const MAX_REVIEW_ROUNDS = 3;
+
+/** A review that runs longer than this was lost: it no longer holds anything up. */
+export const REVIEW_LOST_MS = 60 * 60_000;
+
+export const isRunning = (review: Pick<Review, "state" | "startedAt">, now: number) =>
+  review.state === "running" && now - review.startedAt < REVIEW_LOST_MS;
+
+const RANK: Readonly<Record<Severity, number>> = { high: 0, medium: 1, low: 2 };
+
+/** The findings still open, worst first. */
+export const openFindings = (review: Pick<Review, "findings">) =>
+  review.findings
+    .filter((finding) => finding.status === "open")
+    .toSorted((a, b) => RANK[a.severity] - RANK[b.severity]);
+
+const isHigh = (finding: Finding) => finding.severity === "high";
+
+export const openHigh = (review: Pick<Review, "findings">) => openFindings(review).filter(isHigh);
+
+/** How a review stands, in the words that the change shows. */
+export const reviewLabel = (review: Review, now: number) => {
+  if (isRunning(review, now)) return review.rounds === 0 ? "Reviewing" : "Checking the fix";
+
+  if (review.state === "running") return "Did not finish";
+
+  if (review.state === "failed") return "Did not finish";
+
+  if (review.state === "skipped") return "Skipped: no matching files";
+
+  const open = openFindings(review).length;
+
+  return open === 0 ? "Passed" : `${open} open ${open === 1 ? "finding" : "findings"}`;
+};
+
+/** Findings as line comments, to show in the review pane or to send to an agent. */
+export const findingComments = (findings: ReadonlyArray<Finding>): ReadonlyArray<ReviewComment> =>
+  findings.slice(0, MAX_REVIEW_COMMENTS).map((finding) => ({
+    path: finding.path,
+    side: finding.side,
+    line: finding.line,
+    code: finding.code,
+    text: `${finding.title}\n${finding.explanation}`.slice(0, 4000),
+  }));
+
+/** Why an agent may not merge this change now, or null. The owner always may. */
+export const mergeProblem = (reviews: ReadonlyArray<Review>, now: number): string | null => {
+  const high = reviews.flatMap((review) =>
+    openHigh(review).map((finding) => `- ${finding.path}:${finding.line} ${finding.title}`),
+  );
+
+  if (high.length > 0)
+    return `These review findings of high severity are open:\n${high.join("\n")}\nFix them, or say in your answer why one is wrong; the reviewer then looks again. The owner can still merge in the app.`;
+
+  return reviews.some((review) => isRunning(review, now))
+    ? "A review of this change still runs. End your turn and try again after it, for example with wake_me."
+    : null;
+};
+
+/** Why an agent cannot be saved, or null. */
+export const reviewAgentProblem = (agent: Pick<ReviewAgent, "name" | "instructions">) =>
+  agent.name.trim() === ""
+    ? "Give the agent a name."
+    : agent.name.trim().length > REVIEW_AGENT_NAME_LIMIT
+      ? `Keep the name under ${REVIEW_AGENT_NAME_LIMIT} characters.`
+      : agent.instructions.trim() === ""
+        ? "Say what the agent must look for."
+        : agent.instructions.length > REVIEW_INSTRUCTIONS_LIMIT
+          ? `Keep the instructions under ${REVIEW_INSTRUCTIONS_LIMIT} characters.`
+          : null;
