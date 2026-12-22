@@ -195,9 +195,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let items = items_of(&entries);
     let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
     let activity = match entries.last() {
-        _ if live => None,
-        Some(Entry::ToolCall { name, .. }) => Some(steps_live(Some(name))),
-        _ => Some(steps_live(None)),
+        _ if live => "Writing",
+        Some(Entry::ToolCall { name, .. }) => steps_live(Some(name)),
+        _ => steps_live(None),
     };
     // Nothing came yet from a chat that is still opening: only then is it empty.
     let waits = s.data.thread.as_ref().is_some_and(|thread| thread.waiting.as_ref().is_some_and(|all| !all.is_empty()));
@@ -255,7 +255,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .gap(30.0)
                 .children(start)
                 .children(transcript)
-                .children(working.then(|| activity_line(p, activity)))
+                .children(working.then(|| activity_line(s, p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         );
     let dock =

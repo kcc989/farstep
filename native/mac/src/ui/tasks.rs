@@ -1,25 +1,18 @@
-//! What stands over the message box while the agent works or waits: its task list, a plan that
-//! waits for a yes, and the button to the latest message (`Tasks.ts`, `planRow`).
+//! What stands over the message box while the agent works or waits: its task list, the pull
+//! request, a plan that waits for a yes, and the button to the latest message (`Tasks.ts`, `planRow`).
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::parts::{button, elevate, icon, label, spinner};
 use crate::app::{State, approve_plan, plan_waits};
-use crate::generated::contract::{Entry, PermissionMode, ThreadState};
+use crate::generated::contract::{ChangeRequestState, PermissionMode, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::tasks::{Progress, tasks_of};
 use crate::theme::sans;
 
-/// "4:05", "1:02:09".
-fn clock(ms: f64) -> String {
-    let seconds = (ms / 1000.0).max(0.0) as u64;
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
-}
-
 fn card(p: &Palette) -> El {
-    elevate(col().w_full().mb(8.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.control)
+    elevate(col().w_full().radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.control)
 }
 
 /// The agent's tasks: the one it does now, and the list when it is opened (`taskList`).
@@ -31,10 +24,6 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
     if tasks.is_empty() {
         return None;
     }
-    let since = s.data.entries.iter().rev().find_map(|entry| match entry {
-        Entry::User { at, .. } => Some(at.0),
-        _ => None,
-    });
     let find = |state: Progress| tasks.iter().find(|task| task.state == state);
     let now = find(Progress::Working).or_else(|| find(Progress::Waiting));
     let done = tasks.iter().filter(|task| task.state == Progress::Done).count();
@@ -45,7 +34,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
         .px(14.0)
         .gap(9.0)
         .items_center()
-        .child(spinner(13.0, p, p.ink.c()))
+        .child(spinner(13.0, p, p.primary.c()))
         .child(
             label(now.map_or("Finishing", |task| task.title.as_str()), sans(13.5, 20.25, 400.0), p.ink.c())
                 .grow(1.0)
@@ -53,8 +42,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
                 .min_w(0.0)
                 .truncate(),
         )
-        .child(label(format!("{done} of {}", tasks.len()), meta, p.ink3.c()))
-        .children(since.map(|since| label(clock(s.now - since), meta, p.ink3.c())))
+        .child(label(format!("{done}/{} done", tasks.len()), meta, p.ink3.c()))
         .child(icon(if s.tasks_open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_UP_W2 }, 14.0, p.ink3.c()))
         .key("tasks")
         .on_press(|s: &mut State| s.tasks_open = !s.tasks_open);
@@ -83,7 +71,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
 fn plan_row(p: &Palette) -> El {
     let text = label("Start this plan? Or write what to change.", sans(13.5, 20.25, 400.0), p.ink2.c());
     let start = |mode: PermissionMode| move |s: &mut State| approve_plan(s, mode);
-    card(p).child(
+    card(p).mb(8.0).child(
         row()
             .w_full()
             .py(8.0)
@@ -124,8 +112,56 @@ fn jump(s: &State, p: &Palette) -> El {
     row().w_full().justify_center().mb(8.0).child(button)
 }
 
+/// `.pr-chip`: the thread's pull request, or its change to a stored repository, always in view.
+fn pr_chip(s: &State, p: &Palette) -> Option<El> {
+    let thread = s.data.thread.as_ref()?;
+    let landed = thread.change.as_ref().is_some_and(|change| change.state == ChangeRequestState::Merged);
+    let status = match thread.state {
+        _ if landed => "Merged",
+        ThreadState::Landing => "Merging",
+        ThreadState::Resolved => "Merged",
+        _ => "Open",
+    };
+    let name = match (&thread.pr_url, &thread.change) {
+        (Some(url), _) => format!("#{}", url.rsplit('/').next().unwrap_or_default()),
+        (None, Some(change)) => format!("+{} −{}", change.insertions.0, change.deletions.0),
+        (None, None) => return None,
+    };
+    let style = sans(13.5, 20.25, 500.0);
+    let ink = if status == "Merged" { p.ink3.c() } else { p.primary.c() };
+    let chip = row()
+        .h(38.0)
+        .px(14.0)
+        .gap(7.0)
+        .items_center()
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.raised.c())
+        .child(icon(&icons::PULL_REQUEST_W2, 15.0, ink))
+        .child(label(name, style, p.ink.c()))
+        .children((status != "Open").then(|| label(status, style, p.ink3.c())));
+    let chip = elevate(chip, p.control).key(s.at("pr-chip"));
+    Some(match thread.pr_url.clone() {
+        Some(url) => {
+            chip.hover_fill(p.sunken.c()).help("View on GitHub").on_press(move |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url_redacted(&url);
+            })
+        }
+        None => chip,
+    })
+}
+
+/// `.dock-status`: the task the agent does now, and the pull request.
+fn status(s: &State, p: &Palette) -> Option<El> {
+    let (tasks, chip) = (task_list(s, p), pr_chip(s, p));
+    if tasks.is_none() && chip.is_none() {
+        return None;
+    }
+    let tasks = tasks.map(|tasks| tasks.grow(1.0).flex_basis(0.0).min_w(0.0));
+    Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_end().children(tasks).children(chip))
+}
+
 pub fn over_composer(s: &State, p: &Palette) -> Vec<El> {
     let jump = s.far_up.then(|| jump(s, p));
     let plan = plan_waits(s).then(|| plan_row(p));
-    [jump, task_list(s, p), plan].into_iter().flatten().collect()
+    [jump, status(s, p), plan].into_iter().flatten().collect()
 }

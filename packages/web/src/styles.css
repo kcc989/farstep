@@ -742,7 +742,20 @@ button.side-row {
   max-width: var(--reading-width);
   flex-direction: column;
   margin: 0 auto auto;
-  gap: 24px;
+  gap: 16px;
+}
+
+/* One turn reads as one piece: its steps and its text stand closer than two turns do. */
+.transcript > .block-steps + .block-agent,
+.transcript > .block-agent + .block-steps {
+  margin-top: -6px;
+}
+
+/* An owner message stands off the turn before it, and has its tools in the space below it. */
+.transcript > .block:not(.block-agent) + .block-user,
+.transcript > .block-middle + .block-user,
+.transcript > .block-user + .block {
+  margin-top: 12px;
 }
 
 .block-user,
@@ -1297,10 +1310,10 @@ button.side-row {
 
 .working-line {
   display: flex;
-  height: 20px;
+  height: 24px;
   align-items: center;
   color: var(--ink-3);
-  font-size: 13px;
+  font-size: 14px;
   gap: 8px;
 }
 
@@ -1468,7 +1481,11 @@ button.side-row {
 }
 
 .composer-foot .model-picker-model {
-  color: var(--ink-2);
+  color: var(--ink);
+}
+
+.composer-foot .foot-mode {
+  color: var(--ink-3);
 }
 
 .foot-button:hover,
@@ -1597,7 +1614,8 @@ a.usage-line:hover {
   color: var(--ink);
 }
 
-.model-picker-provider {
+.model-picker-provider,
+.model-picker-effort {
   color: var(--ink-3);
 }
 
@@ -1715,7 +1733,17 @@ button.model-picker {
 
 .model-menu-chevron {
   display: flex;
+  align-items: center;
   color: var(--ink-3);
+  gap: 6px;
+}
+
+.model-menu-value {
+  font-size: 13px;
+}
+
+.model-submenu.effort-submenu {
+  width: 180px;
 }
 
 .model-menu-divider {
@@ -1765,6 +1793,17 @@ button.model-picker {
 }
 
 @media (width > 760px) {
+  /* One side menu at a time: the one under the pointer goes before the one that was clicked. */
+  .model-menu-panel:not(.more-inside):has(.model-menu-more:hover)
+    .model-menu-more.open:not(:hover)
+    > .model-submenu {
+    display: none;
+  }
+
+  .more-inside .model-submenu.effort-submenu {
+    width: auto;
+  }
+
   .more-right .model-submenu {
     right: auto;
     left: calc(100% + 6px);
@@ -6393,6 +6432,31 @@ button.attach-chip:hover {
   margin-left: -6px;
 }
 
+/* Out of the flow: tools that nobody sees do not push the text apart. */
+.block-user:not(:has(.turn-edit)) .turn-tools {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 0;
+}
+
+.block-middle .turn-tools {
+  position: absolute;
+  z-index: 3;
+  top: -30px;
+  right: 0;
+  padding: 2px;
+  border-radius: var(--radius-control);
+  background: var(--raised);
+  box-shadow: var(--shadow-control);
+  pointer-events: none;
+}
+
+.block-middle:hover .turn-tools,
+.block-middle:focus-within .turn-tools {
+  pointer-events: auto;
+}
+
 .block:hover .turn-tools,
 .block:focus-within .turn-tools,
 .turn-tools-shown {
@@ -6473,6 +6537,10 @@ button.attach-chip:hover {
 @media (hover: none) {
   .turn-tools {
     opacity: 1;
+  }
+
+  .block-middle .turn-tools {
+    display: none;
   }
 }
 
@@ -8736,10 +8804,64 @@ a.game:hover .game-logo-image img {
 
 /* ---------- The agent's tasks, over the message box ---------- */
 
-.tasks,
+/* What stands over the message box: the task the agent does now, and the pull request. */
+.dock-status {
+  display: flex;
+  max-width: var(--composer-width);
+  align-items: flex-end;
+  justify-content: flex-end;
+  margin: 0 auto;
+  gap: 8px;
+}
+
+.dock-status > * {
+  margin: 0 0 8px;
+}
+
+.dock-status > .tasks {
+  min-width: 0;
+  flex: 1;
+}
+
+.pr-chip {
+  display: flex;
+  height: 38px;
+  flex: none;
+  align-items: center;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-control);
+  color: var(--ink);
+  cursor: pointer;
+  font: 500 13.5px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  gap: 7px;
+  pointer-events: auto;
+  text-decoration: none;
+}
+
+.pr-chip:hover {
+  background: color-mix(in srgb, var(--ink) 5%, var(--raised));
+}
+
+.pr-chip svg,
+.pr-chip-status {
+  color: var(--ink-3);
+}
+
+.pr-chip-open svg {
+  color: var(--primary);
+}
+
 .plan-row {
   max-width: var(--composer-width);
   margin: 0 auto 8px;
+}
+
+.tasks,
+.plan-row {
   border-radius: var(--radius-card);
   background: var(--raised);
   box-shadow: var(--shadow-control);
@@ -8769,8 +8891,7 @@ a.game:hover .game-logo-image img {
   white-space: nowrap;
 }
 
-.tasks-count,
-.tasks-time {
+.tasks-count {
   color: var(--ink-3);
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
@@ -9376,7 +9497,7 @@ a.game:hover .game-logo-image img {
 }
 
 /* Green where the agent speaks; gray in the lists, as every state is. */
-:is(.working-line, .steps-summary, .tasks-now, .aside-busy) .working-dots {
+:is(.working-line, .tasks-now, .aside-busy) .working-dots {
   color: var(--primary);
 }
 

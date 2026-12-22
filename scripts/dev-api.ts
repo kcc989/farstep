@@ -1087,20 +1087,63 @@ const controlsView = (key: string | null, threadId: string | null) => {
   };
 };
 
-addThread(summary("thr_kill", "Run kill test on Mode B", "Working", 1), [
-  Entry.cases.User.make({
-    id: "k1",
-    at: now - 6 * MINUTE,
-    text: "Run the kill test 20 times on Mode B.",
+const killStep = (step: string, minutes: number, name: string, input: string) => [
+  Entry.cases.ToolCall.make({ id: step, at: now - minutes * MINUTE, callId: step, name, input }),
+  Entry.cases.ToolResult.make({
+    id: `${step}-done`,
+    at: now - minutes * MINUTE,
+    callId: step,
+    output: "ok",
+    isError: false,
   }),
-  Entry.cases.ToolCall.make({
-    id: "k2",
-    at: now - 1 * MINUTE,
-    callId: "k",
-    name: "Bash",
-    input: '{"command":"bun scripts/kill-test.ts --mode B --runs 20"}',
+];
+
+// A long turn that still runs: steps and text in turn, a task list and an open pull request.
+addThread(
+  summary("thr_kill", "Run kill test on Mode B", "Working", 1, {
+    branch: "farstep/kill-test",
+    prUrl: "https://github.com/kcc989/farstep/pull/14",
   }),
-]);
+  [
+    Entry.cases.User.make({
+      id: "k1",
+      at: now - 6 * MINUTE,
+      text: "Run the kill test 20 times on Mode B.",
+    }),
+    ...killStep(
+      "k2",
+      5,
+      "TodoWrite",
+      JSON.stringify({
+        todos: [
+          { content: "Read the kill test", status: "completed" },
+          { content: "Run it 20 times", status: "in_progress", activeForm: "Running it 20 times" },
+          { content: "Write down what failed", status: "pending" },
+        ],
+      }),
+    ),
+    ...killStep("k3", 5, "Read", '{"file_path":"scripts/kill-test.ts"}'),
+    Entry.cases.Assistant.make({
+      id: "k4",
+      at: now - 4 * MINUTE,
+      text: "The test stops the container in the middle of a turn, then checks that the turn picks up again. I will run it once first, to see that Mode B is ready for the full set.",
+    }),
+    ...killStep("k5", 3, "Bash", '{"command":"bun scripts/kill-test.ts --mode B --runs 1"}'),
+    ...killStep("k6", 3, "Bash", '{"command":"git push"}'),
+    Entry.cases.Assistant.make({
+      id: "k7",
+      at: now - 2 * MINUTE,
+      text: "One run passes. Now the other 19.",
+    }),
+    Entry.cases.ToolCall.make({
+      id: "k8",
+      at: now - 1 * MINUTE,
+      callId: "k8",
+      name: "Bash",
+      input: '{"command":"bun scripts/kill-test.ts --mode B --runs 19"}',
+    }),
+  ],
+);
 
 const cardChat = (
   chatId: string,

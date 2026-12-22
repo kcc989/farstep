@@ -234,19 +234,38 @@ fn pick_effort(s: &mut State, tx: &mut Tx) {
     });
 }
 
-/// The effort below the message box: this chat's own, or the default (`ChatModes`).
-pub fn pick_chat_effort(s: &mut State, tx: &mut Tx) {
-    let Some(view) = s.data.controls.as_ref() else { return };
-    let mut items = vec![("default".to_owned(), "Default".to_owned())];
-    items.extend(EFFORTS.iter().map(|effort| (effort_id(*effort).to_owned(), effort_label(*effort).to_owned())));
-    let selected = resolve_controls(view).effort.map_or("default", effort_id);
-    let right = s.right;
-    tx.popup_menu(PopupMenu::picker(items, selected), s.at("foot-effort"), move |s: &mut State, picked, _| {
-        let Some(picked) = picked else { return };
-        let mut patch = empty_patch();
-        patch.effort = Some(EFFORTS.into_iter().find(|effort| effort_id(*effort) == picked));
-        on_side(s, right, |s| save_controls(s, patch));
+/// The effort this chat's turns run with; nothing for the model's default.
+pub fn chat_effort(s: &State) -> Option<Effort> {
+    resolve_controls(s.data.controls.as_ref()?).effort
+}
+
+/// What an effort's row in the model menu is called, apart from the ids of models.
+fn effort_row(effort: Option<Effort>) -> String {
+    format!("effort:{}", effort.map_or("default", effort_id))
+}
+
+fn effort_rows() -> impl Iterator<Item = Option<Effort>> {
+    std::iter::once(None).chain(EFFORTS.into_iter().map(Some))
+}
+
+/// The efforts, for the model menu below the message box (`effortRow` in `ModelMenu.ts`).
+pub fn effort_menu(s: &State) -> Option<PopupMenu> {
+    s.data.controls.as_ref()?;
+    let current = chat_effort(s);
+    let rows = effort_rows().map(|effort| {
+        let name = effort.map_or("Default", effort_label);
+        PopupItem::new(effort_row(effort), name).checked(effort == current)
     });
+    Some(PopupMenu::new().items(rows))
+}
+
+/// Saves the picked effort for this chat; false when the row is not an effort.
+pub fn pick_chat_effort(s: &mut State, picked: &str) -> bool {
+    let Some(effort) = effort_rows().find(|effort| effort_row(*effort) == picked) else { return false };
+    let mut patch = empty_patch();
+    patch.effort = Some(effort);
+    save_controls(s, patch);
+    true
 }
 
 /// The permission mode below the message box, each with what it does.

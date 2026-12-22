@@ -33,19 +33,18 @@ export const pendingBlock = <M>(h: Html.H<M>, pending: PendingMessage) =>
     );
 
 /** How long the turn has run. Hidden from screen readers, which would read it out each second. */
-export const workingTime = <M>(h: Html.H<M>, since: number) =>
+const workingTime = <M>(h: Html.H<M>, since: number) =>
   h.span
     .key(String(since))
     .class("working-time")
     .attr("aria-hidden", "true")
     .attr("data-since", String(since))
-    .onMount(Ticking({ words: true }));
+    .onMount(Ticking());
 
 /**
- * What the agent does now. The line keeps its place while it has nothing to say, so the text
- * above it does not move when it comes and goes. `since` is when the turn started.
+ * What the agent does now, and how long it has worked. `since` is when the turn started.
  */
-export const activityLine = <M>(h: Html.H<M>, text: string | null, since: number | null = null) =>
+export const activityLine = <M>(h: Html.H<M>, text: string, since: number | null = null) =>
   h.div
     .key("activity")
     .class("block")
@@ -54,9 +53,9 @@ export const activityLine = <M>(h: Html.H<M>, text: string | null, since: number
       h.div
         .class("working-line")
         .children(
-          text === null ? null : workingDots(h),
-          text === null ? null : h.span.class("shimmer").children(text),
-          text === null || since === null ? null : workingTime(h, since),
+          workingDots(h),
+          h.span.class("shimmer").children(text),
+          since === null ? null : workingTime(h, since),
         ),
     );
 

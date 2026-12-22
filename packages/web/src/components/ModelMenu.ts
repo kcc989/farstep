@@ -1,3 +1,4 @@
+import { Effort, EFFORT_LABELS } from "@farstep/contract/Controls";
 import { ModelEntry, Provider } from "@farstep/contract/Credential";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -29,23 +30,38 @@ const Space = Schema.Struct({
   maxY: Schema.Number,
 });
 
+/** The lists that open beside the menu. */
+const Side = Schema.Literals(["effort", "more"]);
+
 const Message = UiSchema.TaggedEnum({
   Toggled: {},
   Measured: { space: Space },
   Closed: {},
-  ToggledMore: {},
+  ToggledSide: { side: Side },
   Picked: { value: Schema.String },
+  PickedEffort: { effort: Schema.NullOr(Effort) },
   PressedKey: { key: Schema.String },
   Focused: {},
 });
 
-const Events = UiSchema.TaggedEnum({ Picked: { value: Schema.String } });
+const Events = UiSchema.TaggedEnum({
+  Picked: { value: Schema.String },
+  /** Null is the default of the project or the model. */
+  PickedEffort: { effort: Schema.NullOr(Effort) },
+});
 
 const Panel = Html.ref("ModelMenuPanel", "div");
 
 const Trigger = Html.ref("ModelMenuTrigger", "button");
 
 const More = Html.ref("ModelMenuMore", "div");
+
+const EffortRow = Html.ref("ModelMenuEffort", "div");
+
+const EFFORTS = [null, ...Effort.literals];
+
+const effortLabel = (effort: Effort | null) =>
+  effort === null ? "Default" : EFFORT_LABELS[effort];
 
 /** Space between the button, the menu and the edge it must stay in. */
 const GAP = 8;
@@ -199,20 +215,22 @@ export const ModelMenu = Html.component({
     defaultModel: Schema.NullOr(Schema.String),
     note: Schema.String,
     ariaLabel: Schema.String,
+    /** The effort, picked in the same menu and shown after the model; null where there is none. */
+    effort: Schema.NullOr(Schema.Struct({ current: Schema.NullOr(Effort) })),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
-    more: Schema.Boolean,
+    side: Schema.NullOr(Side),
     place: Schema.NullOr(Place),
   }),
   message: Message,
   events: Events,
 }).make({
-  init: () => ({ open: false, more: false, place: null }),
+  init: () => ({ open: false, side: null, place: null }),
   update: {
     Toggled: ($) =>
       $.model.open
-        ? $.evolve({ open: false, more: false })
+        ? $.evolve({ open: false, side: null })
         : $.run(
             MeasureSpace.make({}).pipe(
               Command.map(
@@ -224,20 +242,26 @@ export const ModelMenu = Html.component({
             ),
           ),
     Measured: ($, { space }) =>
-      $.evolve({ open: true, more: false, place: placeOf(space) }).run(
+      $.evolve({ open: true, side: null, place: placeOf(space) }).run(
         HtmlCommand.focus(Panel, () => Message.Focused(), { preventScroll: true }),
       ),
-    Closed: ($) => $.evolve({ open: false, more: false }),
+    Closed: ($) => $.evolve({ open: false, side: null }),
     // Inside the menu the list can open below the fold, so bring it into view.
-    ToggledMore: ($) =>
-      $.model.more
-        ? $.evolve({ more: false })
-        : $.evolve({ more: true }).run(
-            HtmlCommand.scrollIntoView(More, () => Message.Focused(), { block: "nearest" }),
+    ToggledSide: ($, { side }) =>
+      $.model.side === side
+        ? $.evolve({ side: null })
+        : $.evolve({ side }).run(
+            HtmlCommand.scrollIntoView(
+              side === "more" ? More : EffortRow,
+              () => Message.Focused(),
+              { block: "nearest" },
+            ),
           ),
-    Picked: ($, { value }) => $.evolve({ open: false, more: false }).emit(Events.Picked({ value })),
+    Picked: ($, { value }) => $.evolve({ open: false, side: null }).emit(Events.Picked({ value })),
+    PickedEffort: ($, { effort }) =>
+      $.evolve({ open: false, side: null }).emit(Events.PickedEffort({ effort })),
     PressedKey: ($, { key }) => {
-      if (key === "Escape") return $.evolve({ open: false, more: false });
+      if (key === "Escape") return $.evolve({ open: false, side: null });
 
       const { starred, main } = listsOf(
         $.props.options,
@@ -254,7 +278,7 @@ export const ModelMenu = Html.component({
 
       return picked === undefined
         ? $.model
-        : $.evolve({ open: false, more: false }).emit(Events.Picked({ value: picked }));
+        : $.evolve({ open: false, side: null }).emit(Events.Picked({ value: picked }));
     },
     Focused: ($) => $.model,
   },
@@ -326,6 +350,49 @@ export const ModelMenu = Html.component({
         );
     };
 
+    const effortRow = (current: Effort | null) =>
+      h.div
+        .ref(EffortRow)
+        .class("model-menu-more", model.side === "effort" && "open")
+        .children(
+          h.button
+            .class("model-menu-row")
+            .attr("type", "button")
+            .attr("aria-haspopup", "menu")
+            .attr("aria-expanded", model.side === "effort" ? "true" : "false")
+            .on("click", Message.ToggledSide({ side: "effort" }))
+            .children(
+              h.span.class("model-menu-name").children("Effort"),
+              h.span
+                .class("model-menu-chevron")
+                .children(
+                  h.span.class("model-menu-value").children(effortLabel(current)),
+                  icon(h, "chevronRight", 14, 2),
+                ),
+            ),
+          h.div
+            .class("model-submenu effort-submenu")
+            .attr("role", "menu")
+            .attr("aria-label", "Effort")
+            .children(
+              EFFORTS.map((effort) =>
+                h.button
+                  .key(effort ?? "default")
+                  .class("model-menu-row", effort === current && "selected")
+                  .attr("type", "button")
+                  .attr("role", "menuitemradio")
+                  .attr("aria-checked", effort === current ? "true" : "false")
+                  .on("click", Message.PickedEffort({ effort }))
+                  .children(
+                    h.span.class("model-menu-name").children(effortLabel(effort)),
+                    effort === current
+                      ? h.span.class("model-menu-check").children(icon(h, "check", 16, 2))
+                      : null,
+                  ),
+              ),
+            ),
+        );
+
     const mainTitle = main[0] === undefined ? null : groupTitle(main[0]);
 
     return h.div.class("model-menu").children(
@@ -345,9 +412,13 @@ export const ModelMenu = Html.component({
         .on("click", Message.Toggled())
         .children(
           h.span.class("model-picker-model").children(shown),
-          clash && currentOption !== undefined
+          // With an effort after it the provider would be a third word: the title and the menu say it.
+          clash && currentOption !== undefined && props.effort === null
             ? h.span.class("model-picker-provider").children(providerShort[currentOption.provider])
             : null,
+          props.effort === null || props.effort.current === null
+            ? null
+            : h.span.class("model-picker-effort").children(effortLabel(props.effort.current)),
           icon(h, "chevronDown", 12, 2.2),
         ),
       model.open
@@ -397,21 +468,22 @@ export const ModelMenu = Html.component({
                     : h.div.class("model-menu-title").children(mainTitle),
                   ...main.map((option) => row(option.value, modelName(option.model), null)),
                 ),
-              groups.length === 0
+              groups.length === 0 && props.effort === null
                 ? null
                 : h.div.class("model-menu-divider").attr("role", "separator"),
+              props.effort === null ? null : effortRow(props.effort.current),
               groups.length === 0
                 ? null
                 : h.div
                     .ref(More)
-                    .class("model-menu-more", model.more && "open")
+                    .class("model-menu-more", model.side === "more" && "open")
                     .children(
                       h.button
                         .class("model-menu-row")
                         .attr("type", "button")
                         .attr("aria-haspopup", "menu")
-                        .attr("aria-expanded", model.more ? "true" : "false")
-                        .on("click", Message.ToggledMore())
+                        .attr("aria-expanded", model.side === "more" ? "true" : "false")
+                        .on("click", Message.ToggledSide({ side: "more" }))
                         .children(
                           h.span.class("model-menu-name").children("More models"),
                           h.span
