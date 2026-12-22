@@ -133,6 +133,46 @@ export const addPasskey = (name: string) =>
       : auth().passkey.addPasskey({ name: name.trim(), fetchOptions });
   }).pipe(Effect.asVoid);
 
+/** The page, on an address where this browser is signed in, that carries the sign-in here. */
+export const carryUrl = (from: string) =>
+  `${from}/sign-in-on?to=${encodeURIComponent(globalThis.location.origin)}`;
+
+/** The address in this page's `?to=`; null when it is not a web address. */
+export const carryTarget = () => {
+  const to = new URLSearchParams(globalThis.location.search).get("to") ?? "";
+
+  return URL.canParse(to) && /^https?:$/.test(new URL(to).protocol) ? new URL(to).origin : null;
+};
+
+const CodeBody = Schema.Struct({ code: Schema.String });
+
+/**
+ * Sign in on another address of this deployment. The server gives a one-time
+ * code only for an address it trusts; the other page takes it as an invite.
+ */
+const signInOn = (origin: string) =>
+  Effect.tryPromise({
+    try: () =>
+      Session.accessAwareFetch(`${Session.apiUrl()}/sign-in-code`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...Session.apiHeaders() },
+        body: JSON.stringify({ origin }),
+      }).then(async (response) => ({ ok: response.ok, text: await response.text() })),
+    catch: () => failWith("Can't reach the server."),
+  }).pipe(
+    Effect.flatMap(({ ok, text }) =>
+      ok
+        ? Schema.decodeUnknownEffect(Schema.fromJsonString(CodeBody))(text).pipe(
+            Effect.mapError(() => failWith("The server's answer was not understood.")),
+          )
+        : Effect.fail(failWith(text.trim() || "Sign-in did not finish.")),
+    ),
+    Effect.tap(({ code }) =>
+      Effect.sync(() => globalThis.location.assign(`${origin}/#invite=${code}`)),
+    ),
+    Effect.asVoid,
+  );
+
 const takeHash = (pattern: RegExp) => {
   const match = pattern.exec(globalThis.location.hash);
 
@@ -160,7 +200,7 @@ export const finishFromLink = Effect.gen(function* () {
       Effect.orElseSucceed(() => null),
     );
 
-    if (token === null) return "This invite link is not valid any more. Ask for a new one.";
+    if (token === null) return "This sign-in link is not valid any more. Get a new one.";
 
     Session.setToken(token);
     // A new person adds a passkey first, on their account page.
@@ -229,6 +269,14 @@ export class AddPasskey extends Command.Service<AddPasskey>()("farstep/AddPasske
   invalidates: () => [PasskeysTag, MeTag, MembersTag],
 }) {
   static readonly layer = this.toLayer(Effect.succeed(({ name }) => outcome(addPasskey(name))));
+}
+
+/** Carry this sign-in to another address; null when the browser is on its way there. */
+export class CarrySignIn extends Command.Service<CarrySignIn>()("farstep/CarrySignIn", {
+  args: { origin: Schema.String },
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(({ origin }) => outcome(signInOn(origin))));
 }
 
 /** Where this device stands, after finishing any sign-in the address bar carries. */
