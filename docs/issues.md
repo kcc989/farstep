@@ -12,7 +12,8 @@ you review the diff and merge. Merged and resolved threads leave the list.
 ## Issues
 
 An issue is a note of work to do: a title and a description. The project keeps
-it; no code host is needed, and GitHub issues are not copied here.
+it; no code host is needed, and GitHub issues are not copied here. Agents can read and
+write both kinds with their tools (docs/agent-tools.md).
 
 - **New issue** writes one. Numbers count from 1 in each project and are not
   used again.
@@ -26,7 +27,6 @@ it; no code host is needed, and GitHub issues are not copied here.
 ## Limits
 
 - A pull request merged on GitHub does not close the issue; close it yourself.
-- Agents can't open or read issues yet.
 - No labels, comments or people on issues.
 - Check status from CI does not show on a change row yet. A change request
   keeps the sha of its branch tip (`head`) for that.

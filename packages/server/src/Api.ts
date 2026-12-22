@@ -93,6 +93,9 @@ import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
+import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as GitHubWork from "./lib/GitHubWork.ts";
+import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
@@ -1299,6 +1302,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
+    /**
+     * The log of a GitHub Actions job, for a chat that may read GitHub. GitHub answers with
+     * a short-lived link to its log storage, which takes no token.
+     */
+    const githubJobLog = (
+      access: Effect.Effect<{ readonly read: boolean }, never, RuntimeContext>,
+      slug: string,
+      job: string,
+    ) =>
+      Effect.gen(function* () {
+        const token = (yield* access).read ? yield* githubToken(slug.split("/")[0] ?? "") : null;
+
+        if (token === null) return null;
+
+        return yield* Effect.tryPromise(async () => {
+          const first = await fetch(
+            `https://api.github.com${GitHubWork.repoPath(slug)}/actions/jobs/${encodeURIComponent(job)}/logs`,
+            {
+              headers: { authorization: `Bearer ${token}`, "user-agent": "farstep" },
+              redirect: "manual",
+            },
+          );
+
+          const link = first.headers.get("location");
+
+          if (link === null || !link.startsWith("https://")) return null;
+
+          const log = await fetch(link);
+
+          return log.ok ? await log.text() : null;
+        }).pipe(Effect.orElseSucceed(() => null));
+      });
+
     /** Farstep's own actions for agents: threads and issues of the caller's project. */
     const projectServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
@@ -1327,8 +1363,77 @@ export default class Api extends Cloudflare.Worker<Api>()(
             .issues()
             .pipe(Effect.map((issues) => issues.find((issue) => issue.number === number)?.id));
 
+        const stub = threads.getByName(threadId);
+
+        const approve = (tool: string, input: string) =>
+          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input);
+
+        const onGithub = info.repositories
+          .filter((repo) => repositoryHost(repo) === "github")
+          .map((repo) => repo.slug);
+
+        /** A stored repository's pipelines. Its name comes from a change of this project. */
+        const pipelinesOf = (name: string) => pipelineOf(info.id, name).pipe(Effect.orDie);
+
+        const change: ChangeTools.Deps = {
+          caller: threadId,
+          threads: project.threads(),
+          githubRepos: onGithub,
+          github: (method, path, content) => stub.githubRequest(method, path, content),
+          githubLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
+          open: (title, content) => stub.openChange(title, content),
+          storedDiff: (id) => threads.getByName(id).changeDiff(),
+          approve,
+          land: (id, head) => threads.getByName(id).landApproved(head, id === threadId),
+          checks: (repository, sha) =>
+            pipelinesOf(repository).pipe(
+              Effect.flatMap((found) => found.stub.checks(repository, [sha])),
+              Effect.map((list) => list[0] ?? Checks.noChecks(repository, sha)),
+            ),
+          pipeline: (repository, id) =>
+            pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.get(id))),
+          pipelineLog: (repository, id, step) =>
+            pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.log(id, step))),
+          startPipeline: (repository, branch, sha) =>
+            pipelinesOf(repository).pipe(
+              Effect.flatMap((found) =>
+                found.stub.start({
+                  projectId: info.id,
+                  store: found.store,
+                  repository,
+                  defaultBranch: found.repo.defaultBranch,
+                  branch,
+                  sha,
+                  trigger: "manual",
+                }),
+              ),
+            ),
+          watch: (name) => stub.watchCi(name),
+        };
+
+        const ownerTools: OwnerTools.Deps = {
+          now: () => Date.now(),
+          remind: (minutes, note) => stub.remind(minutes, note),
+          schedules: project.scheduledTasks(),
+          createSchedule: (draft) => project.saveScheduledTask(null, draft),
+          pauseSchedule: (task, paused) => project.pauseScheduledTask(task.id, paused),
+          deleteSchedule: (task) => project.deleteScheduledTask(task.id),
+          project: Effect.succeed(info),
+          environment:
+            info.environmentId === null
+              ? Effect.succeed(null)
+              : owner().environment(info.environmentId),
+          saveEnvironment: (next) => owner().saveEnvironment(next, {}),
+          saveInstructions: (instructions) => project.update({ instructions }),
+          approve,
+          ask: (question, options) => stub.askOwner(question, options),
+        };
+
         const reply = yield* ProjectMcp.handle(
           {
+            change,
+            owner: ownerTools,
+            refusal: (tool, readOnly) => stub.refusalOf(tool, readOnly),
             threads: project.threads(),
             start: (title, task) => project.agentStart(threadId, title, task),
             message: (to, message) =>
@@ -1358,15 +1463,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 ),
               ),
             startIssue: (number) => project.agentStartIssue(threadId, number),
-            githubRepos: info.repositories
-              .filter((repo) => repositoryHost(repo) === "github")
-              .map((repo) => repo.slug),
-            github: (method, path, content) =>
-              threads.getByName(threadId).githubRequest(method, path, content),
+            githubRepos: onGithub,
+            github: change.github,
             startGithubIssue: (key, title, task) =>
               project.agentStartGithubIssue(threadId, key, title, task),
           },
-          { threadId, kind: self.kind === "orchestrator" ? "orchestrator" : "worker" },
+          {
+            threadId,
+            kind: info.kind === "conversation" ? "chat" : self.kind,
+          },
           body.value,
         );
 

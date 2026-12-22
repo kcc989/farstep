@@ -6100,6 +6100,26 @@ input.search-input:focus {
   color: var(--ink-2);
 }
 
+.question-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.question-choices .button {
+  height: auto;
+  min-height: 36px;
+  justify-content: flex-start;
+  padding-block: 8px;
+  text-align: left;
+  white-space: normal;
+}
+
+.question-choices .field-hint {
+  margin: 0;
+}
+
 .mcp-input fieldset {
   padding: 0;
   border: 0;

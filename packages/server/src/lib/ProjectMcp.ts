@@ -4,8 +4,10 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as ChangeTools from "./ChangeTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as OwnerTools from "./OwnerTools.ts";
 import { threadLine } from "./Routing.ts";
 
 /**
@@ -17,23 +19,22 @@ import { threadLine } from "./Routing.ts";
 
 export const PROJECT_SERVER = "project";
 
-const READ = ["thread_list", "thread_read", "issue_list", "issue_read"] as const;
-
-/** Tools that change nothing: never asked about, and fine in plan mode. */
-export const READ_TOOLS: ReadonlyArray<string> = READ.map(
-  (name) => `mcp__${PROJECT_SERVER}__${name}`,
-);
-
 /**
  * The project chat routes work with its reply's blocks (lib/Routing.ts), which the routing
  * eval measures. It does not get these tools: two ways to start a thread would start two.
  */
-const WORKER_ONLY: ReadonlyArray<string> = ["thread_start", "thread_message"];
+const NOT_FOR_PROJECT_CHAT: ReadonlyArray<string> = [
+  "thread_start",
+  "thread_message",
+  // It has no branch of its own.
+  "change_open",
+];
 
 /** Who calls: the thread, and whether it is the project chat. */
 export interface Caller {
   readonly threadId: string;
-  readonly kind: "orchestrator" | "worker";
+  /** "chat": the thread of a conversation, which belongs to no project. */
+  readonly kind: "orchestrator" | "worker" | "chat";
 }
 
 /** A thread that was started, or why none was. */
@@ -42,6 +43,13 @@ export type Started =
   | { readonly ok: false; readonly reason: string };
 
 export interface Deps {
+  readonly change: ChangeTools.Deps;
+  readonly owner: OwnerTools.Deps;
+  /** Why the chat's controls turn a tool off, or null. It also holds a CLI that asks no one. */
+  readonly refusal: (
+    tool: string,
+    readOnly: boolean,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
   readonly start: (title: string, task: string) => Effect.Effect<Started, never, RuntimeContext>;
   /** Send `text` to another thread. A string is why it was not sent. */
@@ -85,7 +93,7 @@ const repository = {
     "owner/name of a GitHub repository of this project, for its GitHub issues. Omit for the project's own issues (the Issues tab).",
 };
 
-export const TOOLS = [
+const WORK_TOOLS = [
   {
     name: "thread_list",
     description:
@@ -205,9 +213,28 @@ export const TOOLS = [
   },
 ];
 
+const PROJECT_TOOLS = [...WORK_TOOLS, ...ChangeTools.TOOLS, ...OwnerTools.PROJECT_TOOLS];
+
+const TOOLS = [...PROJECT_TOOLS, ...OwnerTools.CHAT_TOOLS];
+
+const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
+
+/** Tools that change nothing: never asked about, and fine in plan mode. */
+export const READ_TOOLS: ReadonlyArray<string> = TOOLS.flatMap((tool) =>
+  tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [],
+);
+
 /** The tools one caller sees and may call. */
-export const toolsFor = (caller: Caller) =>
-  caller.kind === "worker" ? TOOLS : TOOLS.filter((tool) => !WORKER_ONLY.includes(tool.name));
+export const toolsFor = (caller: Caller) => {
+  if (caller.kind === "chat") return OwnerTools.CHAT_TOOLS;
+
+  return caller.kind === "worker"
+    ? TOOLS
+    : TOOLS.filter((tool) => !NOT_FOR_PROJECT_CHAT.includes(tool.name));
+};
+
+const isOneOf = (tools: ReadonlyArray<{ readonly name: string }>, name: string) =>
+  tools.some((tool) => tool.name === name);
 
 const Args = Schema.Struct({
   threadId: Schema.optional(Schema.String),
@@ -223,8 +250,9 @@ const Args = Schema.Struct({
 
 type Args = typeof Args.Type;
 
-const ok = (text: string) => ({ text, isError: false });
-const fail = (text: string) => ({ text, isError: true });
+const { fail, ok } = ChangeTools;
+
+const WRONG_ARGS = "The arguments do not match the tool's schema.";
 
 const TITLE_LIMIT = 200;
 const TASK_LIMIT = 20_000;
@@ -368,11 +396,15 @@ const githubIssue = (deps: Deps, slug: string, call: string, args: Args) =>
       if (problem !== null) return fail(problem);
 
       // Only what the call gives: someone may have edited the rest on GitHub meanwhile.
-      yield* GitHubWork.updateIssue(deps.github, slug, args.number, {
-        ...(args.title === undefined ? {} : { title }),
-        ...(args.body === undefined ? {} : { body: args.body }),
-        ...(args.state === "open" || args.state === "closed" ? { state: args.state } : {}),
-      });
+      const change = Object.fromEntries(
+        [
+          ["title", args.title === undefined ? undefined : title] as const,
+          ["body", args.body] as const,
+          ["state", args.state === "all" ? undefined : args.state] as const,
+        ].flatMap(([key, value]) => (value === undefined ? [] : [[key, value] as const])),
+      );
+
+      yield* GitHubWork.updateIssue(deps.github, slug, args.number, change);
 
       return ok(`Saved ${slug}#${args.number}.`);
     }
@@ -423,13 +455,34 @@ const updateIssue = (deps: Deps, wanted: number, args: Args) =>
 
 /** Run one tool for `caller`. Errors become tool results, so the agent can read and recover. */
 export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
-  Effect.gen(function* () {
-    if (!toolsFor(caller).some((tool) => tool.name === call.name))
-      return fail(`No tool named ${call.name}.`);
+  Effect.gen(function* (): Effect.fn.Return<ChangeTools.Result, never, RuntimeContext> {
+    const tool = toolsFor(caller).find((item) => item.name === call.name);
+
+    if (tool === undefined) return fail(`No tool named ${call.name}.`);
+
+    const off = yield* deps.refusal(nameOf(tool.name), tool.annotations.readOnlyHint);
+
+    if (off !== null) return fail(off);
+
+    if (isOneOf(ChangeTools.TOOLS, call.name)) {
+      const given = Schema.decodeUnknownOption(ChangeTools.Args)(call.arguments ?? {});
+
+      return Option.isNone(given)
+        ? fail(WRONG_ARGS)
+        : yield* ChangeTools.call(deps.change, call.name, given.value);
+    }
+
+    if (isOneOf(OwnerTools.PROJECT_TOOLS, call.name) || isOneOf(OwnerTools.CHAT_TOOLS, call.name)) {
+      const given = Schema.decodeUnknownOption(OwnerTools.Args)(call.arguments ?? {});
+
+      return Option.isNone(given)
+        ? fail(WRONG_ARGS)
+        : yield* OwnerTools.call(deps.owner, call.name, given.value);
+    }
 
     const decoded = Schema.decodeUnknownOption(Args)(call.arguments ?? {});
 
-    if (Option.isNone(decoded)) return fail("The arguments do not match the tool's schema.");
+    if (Option.isNone(decoded)) return fail(WRONG_ARGS);
 
     const args = decoded.value;
 
@@ -519,9 +572,14 @@ const answer = (deps: Deps, caller: Caller, request: Request) =>
         arguments: request.params?.arguments,
       });
 
+      const said = { content: [{ type: "text", text: result.text }], isError: result.isError };
+
       return {
         ...reply,
-        result: { content: [{ type: "text", text: result.text }], isError: result.isError },
+        result:
+          result.structured === undefined
+            ? said
+            : { ...said, structuredContent: result.structured },
       };
     }
 

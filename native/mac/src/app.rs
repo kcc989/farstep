@@ -15,7 +15,10 @@ use rune::Waker;
 use crate::beside::on_side;
 use crate::files::Staged;
 
-use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
+use crate::generated::contract::{
+    AnswerApproval, AnswerApprovalPayload, AnswerMcpInput, AnswerMcpInputPayload, EntryApprovalDoneDecision,
+    EntryMcpInputDoneAction, McpInputAnswer, McpInputAnswerContent,
+};
 use crate::generated::contract::{Attachment, ResolveThread, ResolveThreadPayload, ThreadState};
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
@@ -48,7 +51,7 @@ use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage,
 use crate::generated::contract::{RemoveWaiting, RemoveWaitingPayload, SendNow, SendNowPayload};
 use crate::generated::num::Num;
 use crate::rpc::Client;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The screens, after the web app's routes.
 #[derive(Debug, Clone, PartialEq)]
@@ -326,6 +329,8 @@ pub struct State {
     pub renaming: Option<rune::TextEdit>,
     /// Approval answers sent and not yet in the transcript, by approval id.
     pub approvals_sent: BTreeMap<String, EntryApprovalDoneDecision>,
+    /// Questions whose answer is sent and not yet in the transcript, by input id.
+    pub questions_sent: BTreeSet<String>,
     /// The approval whose answer did not send, and why.
     pub approval_error: Option<(String, String)>,
     /// The provider whose Add model field is open on Settings > Models, and its text.
@@ -681,6 +686,7 @@ impl Default for State {
             connect_link: None,
             update: crate::update::Slot::default(),
             approvals_sent: BTreeMap::new(),
+            questions_sent: BTreeSet::new(),
             approval_error: None,
             controls_expanded: None,
             controls_error: None,
@@ -1782,6 +1788,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::ApprovalFailed(id) => {
                 s.approvals_sent.remove(&id);
+                s.questions_sent.remove(&id);
                 s.approval_error = Some((id, "Could not send the answer.".into()));
             }
             Update::Shared(result) => {
@@ -2894,6 +2901,30 @@ fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDeci
     std::thread::spawn(move || {
         if client().call::<AnswerApproval>(&payload).is_err()
             && sender.send((generation, Update::ApprovalFailed(payload.approval_id))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Answers the agent's own question; the card closes at once and opens again if the call fails.
+pub fn answer_question(s: &mut State, input_id: &str, answer: &str) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    s.questions_sent.insert(input_id.to_owned());
+    s.approval_error = None;
+    let said = BTreeMap::from([("answer".to_owned(), McpInputAnswerContent::V0(answer.to_owned()))]);
+    let given = McpInputAnswer { action: EntryMcpInputDoneAction::Accept, content: Some(said) };
+    let payload = AnswerMcpInputPayload {
+        thread_id,
+        input_id: input_id.to_owned(),
+        answers: BTreeMap::from([("answer".to_owned(), given)]),
+    };
+    let generation = s.live.generation.load(Ordering::SeqCst);
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        if client().call::<AnswerMcpInput>(&payload).is_err()
+            && sender.send((generation, Update::ApprovalFailed(payload.input_id))).is_ok()
             && let Some(wake) = &waker
         {
             wake();

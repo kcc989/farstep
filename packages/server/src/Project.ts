@@ -604,7 +604,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           const servers = [
             ...project.mcp
-              .filter((connection) => connection.status === "active")
+              .filter(
+                // Its name was free before the built-in server took it.
+                (connection) =>
+                  connection.status === "active" && connection.name !== PROJECT_SERVER,
+              )
               .map((connection) => connection.name),
             ...linear,
           ];
@@ -638,7 +642,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               model,
               repositories: [],
               setupScript: environment?.setupScript ?? "",
-              mcp: [Memory.MEMORY_SERVER, CARDS_SERVER, ...servers],
+              mcp: [Memory.MEMORY_SERVER, CARDS_SERVER, PROJECT_SERVER, ...servers],
               ...environmentContext,
               claude,
               controls: layers,

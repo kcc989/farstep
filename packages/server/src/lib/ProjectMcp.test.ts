@@ -1,9 +1,13 @@
 import type { Issue } from "@farstep/contract/Issue";
-import { IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import type { Environment } from "@farstep/contract/Environment";
+import { EnvironmentId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
+import { sumUp } from "./ChangeTools.ts";
+import { changed } from "./OwnerTools.ts";
+import { parseEnv } from "@farstep/contract/Environment";
 import { callTool, toolsFor, type Caller, type Deps } from "./ProjectMcp.ts";
 
 const testContext = {
@@ -40,7 +44,56 @@ const GITHUB_ISSUE = {
   labels: [{ name: "bug" }],
 };
 
-const setup = (caller: Caller) => {
+const SHA = "a".repeat(40);
+
+/** What GitHub answers, by a part of the path. The first that fits wins. */
+const GITHUB = new Map<string, object>([
+  ["/issues/7", GITHUB_ISSUE],
+  [
+    `/commits/${SHA}/check-runs`,
+    {
+      check_runs: [
+        {
+          name: "test",
+          status: "completed",
+          conclusion: "success",
+          details_url: "https://github.com/acme/app/actions/runs/1/job/2",
+        },
+      ],
+    },
+  ],
+  [`/commits/${SHA}/status`, { statuses: [] }],
+  [
+    "/pulls/9",
+    {
+      title: "Add search",
+      body: null,
+      state: "open",
+      merged: false,
+      draft: false,
+      html_url: "https://github.com/acme/app/pull/9",
+      user: { login: "sam" },
+      head: { sha: SHA, ref: "search" },
+      base: { ref: "main" },
+    },
+  ],
+]);
+
+const ENVIRONMENT: Environment = {
+  id: EnvironmentId.make("env_1"),
+  name: "Default",
+  image: "",
+  setupScript: "",
+  envVars: "MODE=quiet-value",
+  network: "limited",
+  packageManagers: true,
+  allowedHosts: ["api.example.com"],
+  secrets: [
+    { name: "STRIPE_KEY", host: "api.stripe.com", header: "authorization", template: "{secret}" },
+  ],
+};
+
+const setup = (caller: Caller, planning = false) => {
   const issues: Array<Issue> = [];
   const started: Array<string> = [];
   const requests: Array<string> = [];
@@ -59,8 +112,71 @@ const setup = (caller: Caller) => {
       return next;
     });
 
+  const approvals: Array<string> = [];
+  const landed: Array<string> = [];
+  const unused = Effect.die("not used in this test");
+
+  const threads = Effect.succeed([
+    thread("thr_chat", "orchestrator"),
+    thread("thr_a", "worker"),
+    { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
+  ]);
+
+  const github: Deps["github"] = (method, path) =>
+    Effect.sync(() => {
+      requests.push(`${method} ${path}`);
+
+      const found = [...GITHUB].find(([end]) => path.includes(end))?.[1];
+
+      return found === undefined
+        ? { status: 403, text: JSON.stringify({ message: "Not allowed" }) }
+        : { status: 200, text: JSON.stringify(found) };
+    });
+
   const deps: Deps = {
-    threads: Effect.succeed([thread("thr_chat", "orchestrator"), thread("thr_a", "worker")]),
+    refusal: (tool) =>
+      Effect.succeed(tool === "mcp__project__issue_start" && planning ? "Plan mode." : null),
+    change: {
+      caller: caller.threadId,
+      threads,
+      githubRepos: ["acme/app"],
+      github,
+      githubLog: () => Effect.succeed("log"),
+      open: () => unused,
+      storedDiff: () => unused,
+      approve: (_tool, input) =>
+        Effect.sync(() => {
+          approvals.push(input);
+
+          return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
+        }),
+      land: (id, head) =>
+        Effect.sync(() => {
+          landed.push(`${id} ${head}`);
+
+          return null;
+        }),
+      checks: () => unused,
+      pipeline: () => unused,
+      pipelineLog: () => unused,
+      startPipeline: () => unused,
+      watch: () => Effect.succeed(null),
+    },
+    owner: {
+      now: () => 0,
+      remind: () => unused,
+      schedules: unused,
+      createSchedule: () => unused,
+      pauseSchedule: () => unused,
+      deleteSchedule: () => unused,
+      project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
+      environment: Effect.succeed(ENVIRONMENT),
+      saveEnvironment: () => unused,
+      saveInstructions: () => unused,
+      approve: () => unused,
+      ask: () => unused,
+    },
+    threads,
     start: (title) =>
       Effect.sync(() => {
         if (started.length === 1) return { ok: false, reason: "the limit" };
@@ -89,14 +205,7 @@ const setup = (caller: Caller) => {
       }),
     countIssue: Effect.succeed(null),
     githubRepos: ["acme/app"],
-    github: (method, path) =>
-      Effect.sync(() => {
-        requests.push(`${method} ${path}`);
-
-        return path.endsWith("/issues/7")
-          ? { status: 200, text: JSON.stringify(GITHUB_ISSUE) }
-          : { status: 403, text: JSON.stringify({ message: "Not allowed" }) };
-      }),
+    github,
     startGithubIssue: (key, title) => Effect.succeed({ ok: true, id: key, title }),
     saveIssue: patch,
     setIssueState: (number, state) => patch(number, { state }),
@@ -110,7 +219,7 @@ const setup = (caller: Caller) => {
       ),
     );
 
-  return { call, issues, requests, started };
+  return { approvals, call, issues, landed, requests, started };
 };
 
 it("tells the agent at once when a thread did not start", async () => {
@@ -176,4 +285,53 @@ it("still lists the project's issues when GitHub refuses", async () => {
 
   expect(listed.text).toContain("#1 [Open] Broken link");
   expect(listed.text).toContain("acme/app: GitHub answered 403");
+});
+
+it("merges only after the owner approved exactly the commit that has green checks", async () => {
+  const { approvals, call, landed } = setup({ threadId: "thr_a", kind: "worker" });
+
+  // A pull request by its number is the same change as its thread.
+  expect((await call("change_merge", { change: "acme/app#9" })).isError).toBe(true);
+  expect(landed).toEqual([]);
+  expect(approvals[0]).toContain(SHA);
+
+  expect((await call("change_merge", { change: "thr_pr" })).isError).toBe(false);
+  expect(landed).toEqual([`thr_pr ${SHA}`]);
+});
+
+it("reads one state from many checks", () => {
+  expect(sumUp([])).toBe("none");
+  expect(sumUp([{ state: "failure" }, { state: "pending" }])).toBe("pending");
+  expect(sumUp([{ state: "failure" }, { state: "neutral" }])).toBe("failure");
+  expect(sumUp([{ state: "success" }, { state: "neutral" }])).toBe("success");
+});
+
+it("shows names of variables and secrets, never a value", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+  const { text } = await call("settings_read");
+
+  expect(text).toContain("MODE");
+  expect(text).toContain("STRIPE_KEY for api.stripe.com");
+  expect(text).not.toContain("quiet-value");
+});
+
+it("adds variables whose values read back as they were", () => {
+  const values = { JSON_TEXT: '{"a": "$HOME \\ b"}\nend', SAID: "it's $5 \\ day" };
+  const next = changed(ENVIRONMENT, { setVariables: values });
+
+  expect(parseEnv(Object(next).envVars).vars.slice(1)).toEqual(
+    Object.entries(values).map(([name, value]) => ({ name, value })),
+  );
+  expect(changed(ENVIRONMENT, { setVariables: { BOTH: `'"` } })).toContain("quotes");
+});
+
+it("holds the chat's controls for an agent that asks no one, and gives a plain chat no project tools", async () => {
+  const planned = setup({ threadId: "thr_a", kind: "worker" }, true);
+
+  expect((await planned.call("issue_start", { number: 1 })).text).toBe("Plan mode.");
+
+  const names = toolsFor({ threadId: "thr_a", kind: "chat" }).map((tool) => tool.name);
+
+  expect(names).toContain("ask_owner");
+  expect(names).not.toContain("settings_update");
 });

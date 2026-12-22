@@ -13,16 +13,16 @@ use super::parts::{
 use super::prose::{live_prose, message_prose, prose};
 use super::steps::{self, Call, Results};
 use super::tasks::over_composer;
-use crate::app::answer_approval;
 use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, star_thread};
+use crate::app::{answer_approval, answer_question};
 use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submit_edit};
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
-use crate::generated::contract::EntryApprovalDoneDecision;
 use crate::generated::contract::{
     Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadState, ThreadSummary,
 };
+use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
@@ -61,6 +61,22 @@ enum Block<'a> {
         input: &'a str,
         done: Option<EntryApprovalDoneDecision>,
     },
+    /// The agent's own question to the owner (`ask_owner`), with choices to press.
+    Question {
+        input_id: &'a str,
+        text: &'a str,
+        choices: Vec<String>,
+        done: Option<EntryMcpInputDoneAction>,
+    },
+}
+
+/// The choices of a question: the `enum` of its one field. None: the owner writes the answer.
+fn choices_of(schema: Option<&str>) -> Vec<String> {
+    schema
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
+        .and_then(|form| form.pointer("/properties/answer/enum").cloned())
+        .and_then(|list| serde_json::from_value(list).ok())
+        .unwrap_or_default()
 }
 
 /// Each block with the id of the entry that starts it, which keys it in the view.
@@ -70,6 +86,13 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         .iter()
         .filter_map(|entry| match entry {
             Entry::ApprovalDone { approval_id, decision, .. } => Some((approval_id.as_str(), *decision)),
+            _ => None,
+        })
+        .collect();
+    let answered: std::collections::HashMap<&str, EntryMcpInputDoneAction> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::McpInputDone { input_id, action, .. } => Some((input_id.as_str(), *action)),
             _ => None,
         })
         .collect();
@@ -118,6 +141,18 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 id,
                 Block::Approval { approval_id, tool, input, done: decided.get(approval_id.as_str()).copied() },
             )),
+            Entry::McpInput { input_id, tool, requests, .. } if tool == "ask_owner" => {
+                let Some(request) = requests.first() else { continue };
+                blocks.push((
+                    id,
+                    Block::Question {
+                        input_id,
+                        text: &request.message,
+                        choices: choices_of(request.schema.as_deref()),
+                        done: answered.get(input_id.as_str()).copied(),
+                    },
+                ))
+            }
             _ => {}
         }
     }
@@ -540,6 +575,11 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
                 approval_card(s, p, approval_id, tool, input, done)
             }
+            Block::Question { input_id, text, choices, done } => {
+                let done =
+                    done.or_else(|| s.questions_sent.contains(input_id).then_some(EntryMcpInputDoneAction::Accept));
+                question_card(s, p, input_id, text, &choices, done)
+            }
         };
         (id.to_owned(), view.key(id.to_owned()))
     });
@@ -752,10 +792,12 @@ fn approval_card(
                 .child(label("3", sans(12.0, 16.0, 400.0), p.ink3.c()).opacity(0.7))
                 .key(format!("deny-{approval_id}"))
                 .on_press(move |s: &mut State, tx: &mut Tx| start_deny(s, tx, &id));
+            let for_chat = (!ALWAYS_ASKED.contains(&tool))
+                .then(|| choice(p, always, "2", false).key(format!("always-{approval_id}")).on_press(answer(Always)));
             buttons
                 .child(el().grow(1.0))
                 .child(quiet)
-                .child(choice(p, always, "2", false).key(format!("always-{approval_id}")).on_press(answer(Always)))
+                .children(for_chat)
                 .child(choice(p, once, "1", true).key(format!("once-{approval_id}")).on_press(answer(Once)))
         }
     };
@@ -764,6 +806,69 @@ fn approval_card(
         .child(head)
         .child(asked)
         .child(buttons)
+}
+
+/// The agent's question: one press on a choice answers it, and so does a message.
+fn question_card(
+    s: &State,
+    p: &Palette,
+    input_id: &str,
+    text: &str,
+    choices: &[String],
+    done: Option<EntryMcpInputDoneAction>,
+) -> El {
+    let ink = if done.is_some() { p.ink3.c() } else { p.ink.c() };
+    let heading = match done {
+        None => "A question for you",
+        Some(EntryMcpInputDoneAction::Accept) => "You answered the question",
+        Some(_) => "Question closed",
+    };
+    let weight = if done.is_some() { 500.0 } else { 600.0 };
+    let head = row().gap(10.0).items_center().child(icon(&icons::CHAT, 15.0, ink)).child(label(
+        heading,
+        sans(14.0, 21.0, weight),
+        ink,
+    ));
+    let asked = label(text, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().selectable(true).w_full();
+    if done.is_some() {
+        return col()
+            .w_full()
+            .max_w(640.0)
+            .py(10.0)
+            .px(14.0)
+            .gap(10.0)
+            .radius(tokens::RADIUS_CARD)
+            .fill(p.sunken.c())
+            .border(1.0, p.line.c())
+            .child(head)
+            .child(asked);
+    }
+    let buttons = choices.iter().enumerate().map(|(index, choice)| {
+        let (id, answer) = (input_id.to_owned(), choice.clone());
+        row()
+            .w_full()
+            .min_h(36.0)
+            .py(8.0)
+            .px(14.0)
+            .items_center()
+            .radius(tokens::RADIUS_BUTTON)
+            .border(1.0, p.line.c())
+            .hover_fill(p.sunken.c())
+            .child(label(choice, sans(13.0, 19.5, 500.0), p.ink.c()).wrap().w_full())
+            .key(format!("question-{input_id}-{index}"))
+            .on_press(move |s: &mut State| answer_question(s, &id, &answer))
+    });
+    let error = s.approval_error.as_ref().filter(|(id, _)| id == input_id).map(|(_, text)| text.as_str());
+    let hint = error.unwrap_or(if choices.is_empty() {
+        "Write your answer in the message box."
+    } else {
+        "Or write your answer in the message box."
+    });
+    elevate(col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
+        .child(head)
+        .child(asked)
+        .child(col().w_full().gap(8.0).children(buttons))
+        .child(label(hint, sans(13.0, 19.5, 400.0), if error.is_some() { p.danger.c() } else { p.ink3.c() }))
 }
 
 /// Asks what to tell the agent before the question is denied.
@@ -790,8 +895,13 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
 /// The tool name of a question that asks to leave plan mode (`PLAN_KEY`).
 const PLAN_KEY: &str = "plan";
 
+/// `ALWAYS_ASKED`: tools the owner is asked about each time.
+pub const ALWAYS_ASKED: [&str; 2] = ["mcp__project__change_merge", "mcp__project__settings_update"];
+
 /// `TOOL_KEYS`, for the approval card's question.
-const TOOL_LABELS: [(&str, &str); 10] = [
+const TOOL_LABELS: [(&str, &str); 12] = [
+    ("mcp__project__change_merge", "Merge this change"),
+    ("mcp__project__settings_update", "Change the project's settings"),
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
     ("read", "Read files"),

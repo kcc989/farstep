@@ -1,4 +1,5 @@
 import {
+  ALWAYS_ASKED,
   decide,
   PLAN_KEY,
   PROXY_KEYS,
@@ -49,6 +50,9 @@ export type Decision = "once" | "always" | "deny";
 const INPUT_LIMIT = 4000;
 
 const PLAN_LIMIT = 40_000;
+
+/** Questions of one chat that may wait for the owner before `approve` adds no more. */
+const OPEN_LIMIT = 5;
 
 /** Farstep's own tools that change nothing. */
 const READ_TOOLS: ReadonlyArray<string> = [...FILE_READ_TOOLS, ...PROJECT_READ_TOOLS];
@@ -223,6 +227,13 @@ export const make = (deps: Deps) => {
       const controls = yield* deps.controls;
       const grants = yield* deps.grants;
 
+      // The tool itself asks the owner (`approve`), with what it found out about the call.
+      if (ALWAYS_ASKED.includes(tool)) {
+        const off = refusal(controls, tool, readOnly);
+
+        return off === null ? ALLOW : refuse(off);
+      }
+
       // Outside plan mode there is nothing to approve: the agent goes on.
       if (tool === PLAN_KEY)
         return controls.mode === "plan" ? yield* ask(tool, input, PLAN_LIMIT) : ALLOW;
@@ -258,13 +269,52 @@ export const make = (deps: Deps) => {
       return yield* ask(tool, input, INPUT_LIMIT);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
-  const answer = (approvalId: string, decision: Decision, reason = "") =>
+  /**
+   * Ask the owner about a tool in ALWAYS_ASKED, in every mode and for every provider. One
+   * yes is good for one call with exactly this input.
+   */
+  const approve = (tool: string, input: string) =>
+    Effect.gen(function* () {
+      const off = refusal(yield* deps.controls, tool, false);
+
+      if (off !== null) return refuse(off);
+
+      if (input.length > PLAN_LIMIT) return refuse("This is too long for the owner to review.");
+
+      const grants = yield* deps.grants;
+      const single = `${tool}|${input}`;
+
+      if (grants.once.includes(single)) {
+        yield* deps.saveGrants({ ...grants, once: grants.once.filter((item) => item !== single) });
+
+        return ALLOW;
+      }
+
+      const waits = (yield* deps.kv.list(PendingApproval, "appr:")).map(([, item]) => item);
+
+      if (waits.some((item) => item.tool === tool && item.input === input))
+        return refuse(
+          "The owner has this question already. End your turn; the answer arrives as your next message.",
+        );
+
+      if (waits.length >= OPEN_LIMIT)
+        return refuse(
+          "The owner has several open questions from this chat. End your turn and wait.",
+        );
+
+      return yield* ask(tool, input, PLAN_LIMIT);
+    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+
+  const answer = (approvalId: string, given: Decision, reason = "") =>
     Effect.gen(function* () {
       const stored = yield* deps.kv.get(PendingApproval, key(approvalId));
 
       if (Option.isNone(stored)) return;
 
       const pending = stored.value;
+
+      const decision =
+        given === "always" && ALWAYS_ASKED.includes(pending.tool) ? ("once" as const) : given;
 
       yield* deps.kv.remove(key(approvalId));
 
@@ -306,7 +356,7 @@ export const make = (deps: Deps) => {
     Effect.orDie,
   );
 
-  return { gate, answer, open };
+  return { gate, approve, answer, open };
 };
 
 const ONE_QUESTION =
@@ -321,6 +371,12 @@ const planAnswer = (decision: Decision, reason: string) => {
     ? "The owner wants a different plan. Ask what to change, or read more and present a new plan."
     : `The owner wants changes to the plan: ${reason.trim()}\n\nChange the plan and present it again.`;
 };
+
+/** Why the controls turn a tool off, or null. Asking is not turning off. */
+export const refusal = (controls: EffectiveControls, tool: string, readOnly: boolean) =>
+  decide(controls, tool, readOnly) === "deny"
+    ? denyText(tool, controls.mode === "plan" ? "plan" : "off")
+    : null;
 
 const denyText = (tool: string, why: "plan" | "off") =>
   why === "plan"

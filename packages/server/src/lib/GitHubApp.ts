@@ -48,8 +48,8 @@ export const authorization = (host: string, token: string) =>
     : `Bearer ${token}`;
 
 /**
- * What agents need: code, pull requests, issues and comments to write; CI to read.
- * workflows lets an agent change files under .github/workflows.
+ * What agents need: code, pull requests, issues and comments to write; checks to read,
+ * and Actions to write, which runs failed jobs again. workflows lets an agent change files under .github/workflows.
  */
 export const PERMISSIONS = {
   contents: "write",
@@ -57,7 +57,7 @@ export const PERMISSIONS = {
   issues: "write",
   workflows: "write",
   checks: "read",
-  actions: "read",
+  actions: "write",
   statuses: "read",
   metadata: "read",
 } as const;

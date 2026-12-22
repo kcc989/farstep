@@ -1117,6 +1117,52 @@ addThread(
   ],
 );
 
+addThread(
+  summary("thr_ask", "Move the export job", "WaitingOnYou", 3, {
+    waitingReason: "Where should finished exports be stored?",
+  }),
+  [
+    Entry.cases.User.make({
+      id: "q1",
+      at: now - 6 * MINUTE,
+      text: "Move the export job out of the web server.",
+    }),
+    Entry.cases.McpInput.make({
+      id: "q2",
+      at: now - 5 * MINUTE,
+      inputId: "ask:demo",
+      server: "Farstep",
+      tool: "ask_owner",
+      requests: [
+        {
+          key: "answer",
+          mode: "form",
+          message: "Where should finished exports be stored?",
+          url: null,
+          schema: JSON.stringify({
+            type: "object",
+            properties: {
+              answer: {
+                type: "string",
+                title: "Your answer",
+                enum: ["In R2, deleted after 30 days", "In R2, kept forever", "Only sent by email"],
+              },
+            },
+            required: ["answer"],
+          }),
+        },
+      ],
+    }),
+    Entry.cases.Approval.make({
+      id: "q3",
+      at: now - 4 * MINUTE,
+      approvalId: "appr_merge",
+      tool: "mcp__project__change_merge",
+      input: JSON.stringify({ change: "acme/app#9", title: "Add search", commit: "4a436bc" }),
+    }),
+  ],
+);
+
 /** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
 const controlLayers = new Map<string, Controls>([
   ["general", { mode: "auto", webSearch: true }],
