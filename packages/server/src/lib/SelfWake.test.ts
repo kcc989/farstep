@@ -1,0 +1,105 @@
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { expect, it } from "vitest";
+import * as SelfWake from "./SelfWake.ts";
+
+const testContext = {
+  Type: "test",
+  id: "test",
+  env: {},
+  get: () => Effect.succeed(undefined),
+  set: (id: string) => Effect.succeed(id),
+};
+
+const run = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
+  Effect.runPromise(effect.pipe(Effect.provideService(RuntimeContext, testContext)));
+
+const setup = () => {
+  const stored = new Map<string, string>();
+  const heard: Array<string> = [];
+  let now = 0;
+  let ci: SelfWake.CiNow | null = null;
+
+  const kv: SelfWake.Deps["kv"] = {
+    get: (schema, key) =>
+      Effect.sync(() => Schema.decodeUnknownOption(Schema.fromJsonString(schema))(stored.get(key))),
+    put: (schema, key, value) =>
+      Schema.encodeEffect(Schema.fromJsonString(schema))(value).pipe(
+        Effect.map((raw) => void stored.set(key, raw)),
+        Effect.orDie,
+      ),
+    remove: (key) => Effect.sync(() => void stored.delete(key)),
+    list: (schema, prefix) =>
+      Effect.sync(() =>
+        [...stored].flatMap(([key, raw]) =>
+          key.startsWith(prefix)
+            ? [[key, Schema.decodeUnknownSync(Schema.fromJsonString(schema))(raw)] as const]
+            : [],
+        ),
+      ),
+  };
+
+  const wake = SelfWake.make({
+    kv,
+    now: () => now,
+    append: () => Effect.void,
+    enqueue: (_id, text) => Effect.sync(() => void heard.push(text)),
+    scheduleReminder: () => Effect.void,
+    startCi: Effect.void,
+    stopCi: Effect.void,
+    autoFixes: () => Effect.succeed(false),
+    ciNow: () => Effect.sync(() => ci),
+  });
+
+  const at = (minutes: number, state: SelfWake.CiNow["state"]) => {
+    now = minutes * 60_000;
+    ci = { state, text: state };
+  };
+
+  return { at, heard, stored, wake };
+};
+
+it("stops a thread that wakes itself again and again, until the owner writes", async () => {
+  const { stored, wake } = setup();
+  let refused: string | null = null;
+  let set = 0;
+
+  while (refused === null) {
+    refused = await run(wake.remind(5, "Look again"));
+
+    if (refused === null) set += 1;
+
+    for (const key of stored.keys())
+      if (key.startsWith("wake:")) await run(wake.ring(key.slice("wake:".length)));
+  }
+
+  expect(set).toBe(20);
+
+  await run(wake.ownerWrote);
+
+  expect(await run(wake.remind(5, "Look again"))).toBeNull();
+});
+
+it("wakes the thread once, when CI ends, and not for a commit whose checks did not start yet", async () => {
+  const { at, heard, wake } = setup();
+
+  await run(wake.watch("acme/app#9"));
+
+  for (const [minutes, state] of [
+    [1, "none"],
+    [2, "pending"],
+  ] as const) {
+    at(minutes, state);
+    await run(wake.lookAtCi);
+  }
+
+  expect(heard).toEqual([]);
+
+  at(9, "failure");
+  await run(wake.lookAtCi);
+  await run(wake.lookAtCi);
+
+  expect(heard).toHaveLength(1);
+  expect(heard[0]).toContain("ci_log");
+});

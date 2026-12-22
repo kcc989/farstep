@@ -22,6 +22,8 @@ const Stored = Schema.Struct({
   defaultBranch: Schema.String,
   /** The name this Durable Object has: the repository's stored name. */
   store: Schema.String,
+  /** The thread whose copy of the repository holds the commit; missing: the repository itself. */
+  fork: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The Workflow that runs it. */
   instance: Schema.String,
   /** The secret the Ci Worker shows on each call for this pipeline. */
@@ -40,12 +42,18 @@ export interface StartInput {
   /** Empty: the tip of the branch when the pipeline starts. */
   readonly sha: string;
   readonly trigger: PipelineTrigger;
+  /** The thread whose copy of the repository holds the commit. */
+  readonly fork?: string | null;
 }
 
 /** How often a live pipeline's Workflow is looked at, in case it ended without a word. */
 const WATCH_MS = 2 * 60 * 1000;
 
 const live = (state: PipelineState) => state === "queued" || state === "running";
+
+/** Two threads can have a branch of the same name, each in its own copy. */
+const sameLine = (item: Stored, input: StartInput) =>
+  item.pipeline.branch === input.branch && (item.fork ?? null) === (input.fork ?? null);
 
 const randomKey = () =>
   [...crypto.getRandomValues(new Uint8Array(32))]
@@ -156,6 +164,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               branch: pipeline.branch,
               defaultBranch: stored.defaultBranch,
               sha: pipeline.sha,
+              fork: stored.fork ?? null,
             })
             .pipe(
               Effect.catchCause((cause) =>
@@ -243,7 +252,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                 live(item.pipeline.state) &&
                 input.sha !== "" &&
                 item.pipeline.sha === input.sha &&
-                item.pipeline.branch === input.branch,
+                sameLine(item, input),
             );
 
             if (same !== undefined) return same.pipeline;
@@ -266,7 +275,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
             const older = (yield* all).filter(
               (item) =>
-                item.pipeline.branch === input.branch &&
+                sameLine(item, input) &&
                 (item.pipeline.state === "queued" ||
                   (item.pipeline.state === "running" && input.branch !== input.defaultBranch)),
             );
@@ -276,6 +285,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               projectId: input.projectId,
               defaultBranch: input.defaultBranch,
               store: input.store,
+              fork: input.fork ?? null,
               instance: crypto.randomUUID(),
               key: randomKey(),
             });
@@ -364,6 +374,15 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             yield* state.storage.setAlarm(Date.now());
 
             return true;
+          }),
+
+        /** A thread's copy goes away: end its live pipelines, which could not read it any more. */
+        cancelFork: (fork: string) =>
+          Effect.gen(function* () {
+            for (const item of yield* all) {
+              if (item.fork === fork && live(item.pipeline.state))
+                yield* stop(item, "cancelled", "The thread was merged or deleted.");
+            }
           }),
 
         /** Start what waits, and close a pipeline whose Workflow is gone or takes too long. */

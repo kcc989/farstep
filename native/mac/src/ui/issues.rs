@@ -1,5 +1,5 @@
 //! The Issues tab of the project chat (`Issues.ts`), beside the chat in place of the threads:
-//! the changes that wait for the owner, then the project's issues.
+//! the project's issues.
 
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 
@@ -19,7 +19,6 @@ const INSET: f32 = 10.0;
 pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
     let now = &s.issues;
     let by_id = |id: &str| s.data.threads.iter().find(|thread| thread.id == id);
-    let changes = issues::open_changes(&s.data.threads);
     let all: &[Issue] = now.issues.as_deref().unwrap_or(&[]);
     let rows = |state: IssueState| {
         let mut list: Vec<&Issue> = all.iter().filter(|issue| issue.state == state).collect();
@@ -34,13 +33,6 @@ pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
     };
     let closed = all.iter().filter(|issue| issue.state == IssueState::Closed).count();
     let any_open = all.iter().any(|issue| issue.state == IssueState::Open);
-
-    let changes_part =
-        col().w_full().gap(6.0).child(section_label(p, "Changes to review")).child(if changes.is_empty() {
-            none(p, "No open changes.")
-        } else {
-            col().w_full().children(changes.into_iter().map(|thread| change_row(s, p, thread, room)))
-        });
 
     let new = row()
         .h(32.0)
@@ -105,7 +97,6 @@ pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
             .px(PAD - INSET)
             .gap(22.0)
             .scroll(ScrollSpec { stick_bottom: false })
-            .child(changes_part)
             .child(issues_part),
     )
 }
@@ -120,53 +111,13 @@ fn none(p: &Palette, text: &str) -> El {
     label(text, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().py(6.0).px(INSET)
 }
 
-/// `.issue-row`: the row of a change or an issue. It reaches 10px past the text on each side.
+/// `.issue-row`: the row of an issue. It reaches 10px past the text on each side.
 fn line() -> El {
     row().w_full().min_h(36.0).py(6.0).px(10.0).gap(9.0).items_center().radius(tokens::RADIUS_CONTROL)
 }
 
 fn meta(p: &Palette, text: impl Into<String>, signal: bool) -> El {
     label(text, sans(12.0, 18.0, 400.0), if signal { p.signal.c() } else { p.ink3.c() })
-}
-
-fn change_word(state: ThreadState) -> &'static str {
-    match state {
-        ThreadState::WaitingOnYou => "Needs you",
-        ThreadState::ReadyForReview => "Ready to merge",
-        ThreadState::Working => "Working",
-        ThreadState::Landing => "Merging",
-        ThreadState::Idle => "Open",
-        ThreadState::Resolved => "Merged",
-    }
-}
-
-/// One open change: the thread's title, where it goes and its size.
-fn change_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
-    let small = sans(12.0, 18.0, 400.0);
-    let sub = match &thread.change {
-        None => row().child(label("Pull request on GitHub", small, p.ink3.c())),
-        Some(change) => row()
-            .child(label(format!("{} · ", change.repository), small, p.ink3.c()))
-            .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
-            .child(label(format!(" −{}", change.deletions.0), small, p.danger.c())),
-    };
-    let glyph = if thread.change.is_some() { &icons::MERGE } else { &icons::PULL_REQUEST };
-    let text = col()
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
-        .gap(1.0)
-        .child(label(&thread.title, sans(13.5, 20.25, 400.0), p.ink.c()).truncate())
-        .child(sub);
-    let (project_id, thread_id) = (thread.project_id.clone(), thread.id.clone());
-    line()
-        .key(format!("change-{}", thread.id))
-        .hover_fill(p.sunken.c())
-        .child(el().w(15.0).center().child(icon(glyph, 15.0, p.ink2.c())))
-        .child(text)
-        .child(meta(p, change_word(thread.state), thread.state == ThreadState::ReadyForReview))
-        .child(meta(p, ago(thread.updated_at.0, s.now), false))
-        .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))
 }
 
 fn status_glyph(p: &Palette, status: Status, thread: Option<&ThreadSummary>) -> El {

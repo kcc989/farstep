@@ -150,7 +150,7 @@ const instructionsCard = (h: H, instructions: string, editing: boolean, draft: s
             .class("ctx-textarea")
             .attr("rows", "8")
             .attr("aria-label", "Project instructions")
-            .attr("placeholder", "Tell Claude how to work in this project.")
+            .attr("placeholder", "Tell your agent how to work in this project.")
             .value(draft)
             .on("input", ({ value }) => Message.ChangedInstructions({ value })),
           h.div
@@ -182,7 +182,7 @@ const instructionsCard = (h: H, instructions: string, editing: boolean, draft: s
                 .class("ctx-doc-text", instructions.trim() === "" && "ctx-placeholder")
                 .children(
                   instructions.trim() === ""
-                    ? "Tell Claude how to work in this project."
+                    ? "Tell your agent how to work in this project."
                     : instructions,
                 ),
             ),

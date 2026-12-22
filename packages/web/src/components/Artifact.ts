@@ -7,6 +7,7 @@ import {
   usesArtifactBridge,
 } from "@farstep/contract/Artifact";
 import { ProjectId } from "@farstep/contract/Ids";
+import { withArtifactStyle } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -189,6 +190,13 @@ const eventMessage = (event: BridgeEvent) =>
     Allowed: ({ server, tool }) => Message.Allowed({ name: nameOf({ server, tool }) }),
   });
 
+/** Light or dark when the owner picked one for the app; null follows the system. */
+const pickedTheme = () => {
+  const picked = globalThis.document.documentElement.dataset["theme"];
+
+  return picked === "dark" || picked === "light" ? picked : null;
+};
+
 /** The page in its sandboxed frame. Only a page that uses the bridge gets answers. */
 const frame = (
   h: H,
@@ -201,7 +209,7 @@ const frame = (
     .attr("title", view.current.title)
     .attr("sandbox", ARTIFACT_SANDBOX)
     .attr("referrerpolicy", "no-referrer")
-    .attr("srcdoc", sandboxDocument(view.current.html));
+    .attr("srcdoc", sandboxDocument(view.current.html, pickedTheme()));
 
   return usesArtifactBridge(view.current.html)
     ? page.onMount(
@@ -349,7 +357,7 @@ export const ArtifactPanel = Html.component({
                 .class("icon-button")
                 .attr(
                   "href",
-                  `data:text/html;charset=utf-8,${encodeURIComponent(view.current.html)}`,
+                  `data:text/html;charset=utf-8,${encodeURIComponent(withArtifactStyle(view.current.html))}`,
                 )
                 .attr("download", fileName(view))
                 .attr("aria-label", "Download")

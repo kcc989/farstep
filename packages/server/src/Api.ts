@@ -37,6 +37,8 @@ import {
 } from "@farstep/contract/Ids";
 import {
   CODE_HOST,
+  codeForkStore,
+  type Repository,
   fallbackChatTitle,
   isCodeRepoName,
   PINNED_TEXT_LIMIT,
@@ -96,6 +98,10 @@ import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
+import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as GitHubWork from "./lib/GitHubWork.ts";
+import type * as OwnerTools from "./lib/OwnerTools.ts";
+import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
@@ -518,10 +524,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /* ---------- repositories stored in Farstep ---------- */
 
+    /** Remove a thread's copy of a repository. Its live pipelines end first: they read the copy. */
+    const dropCopy = (source: string, threadId: string) =>
+      Effect.gen(function* () {
+        const copy = codeForkStore(source, threadId);
+
+        yield* pipelines
+          .getByName(source)
+          .cancelFork(threadId)
+          .pipe(
+            Effect.catchCause((cause) => Effect.logWarning("code: pipelines not ended", cause)),
+          );
+
+        codeAccess.forget(copy);
+        yield* CodeRepo.dropFork(codeRepos, copy);
+      });
+
+    /** Remove a thread's copies of all stored repositories that its project lists. */
+    const dropCopies = (space: string, repos: ReadonlyArray<Repository>, threadId: string) =>
+      Effect.forEach(
+        repos.filter((repo) => repositoryHost(repo) === "farstep"),
+        (repo) => dropCopy(codeName(space, repo.slug), threadId),
+        { discard: true },
+      );
+
     /**
      * git for a workspace at CODE_HOST: clone, fetch and push of the project's own
-     * Farstep-stored repositories. The token is put on here. An agent's push may
-     * not move the default branch; the thread's own steps (with its key) may.
+     * Farstep-stored repositories. The token is put on here.
+     *
+     * `/fork/<thread>/<name>.git` is a thread's own copy (an Artifacts fork, made
+     * on its first request). Only that thread pushes to it; the project's threads
+     * and pipelines may read it. `/<name>.git` is the repository itself: every
+     * thread reads it, the thread's own steps (with its key) merge into it, and an
+     * agent's push may not move its default branch.
      */
     const codeHost = (
       props: Extract<InterceptProps, { _tag: "Egress" }>,
@@ -536,27 +571,66 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (props.ci !== undefined && target.write) return denied("a pipeline cannot push");
 
+        const own = target.fork !== null && target.fork === props.threadId;
+
+        if (target.fork !== null && target.write && !own)
+          return denied("only the thread itself changes its copy of a repository");
+
         const project = yield* projects.getByName(props.projectId).get();
 
-        const listed = project.repositories.some(
+        const listed = project.repositories.find(
           (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
         );
 
-        if (!listed) return denied(`the repository ${target.name} is not in this project`);
+        if (listed === undefined)
+          return denied(`the repository ${target.name} is not in this project`);
 
-        const stored = codeName(yield* spaceOfProject(props.projectId), target.name);
+        const source = codeName(yield* spaceOfProject(props.projectId), target.name);
+        const stored = target.fork === null ? source : codeForkStore(source, target.fork);
         const key = props.systemKey ?? null;
         const system = key !== null && request.headers.get(GITHUB_SYSTEM_HEADER) === key;
 
-        const result = yield* Effect.gen(function* () {
-          const access = yield* codeAccess(stored, target.write);
+        // The thread's own step removes its copy once the change is merged.
+        if (target.path === "") {
+          if (request.method !== "DELETE" || !system || !own || props.threadId === null)
+            return denied("not a git request");
+
+          yield* dropCopy(source, props.threadId);
+
+          return HttpServerResponse.empty({ status: 204 });
+        }
+
+        const send = Effect.gen(function* () {
+          if (own && !(yield* CodeRepo.ensureFork(codeRepos, source, stored)))
+            return { refused: `no repository ${target.name}` };
+
+          const access = yield* codeAccess.get(stored, target.write);
 
           if (access === null) return { refused: `no repository ${target.name}` };
 
-          return yield* CodeRepo.proxy(access, request, url, target, system);
-        }).pipe(
+          // In its own copy a thread may push any branch: the copy is nobody else's.
+          return yield* CodeRepo.proxy(access, request, url, target, system || own);
+        });
+
+        const sent = yield* send.pipe(
           Effect.catchTag("CodeRepoError", (error) => Effect.succeed({ refused: error.message })),
         );
+
+        // A copy that was removed (after a merge) leaves a token that no longer works: start again.
+        const stale =
+          request.method === "GET" &&
+          sent.refused === undefined &&
+          [401, 403, 404].includes(sent.response.status);
+
+        if (stale) codeAccess.forget(stored);
+
+        const result = stale
+          ? yield* send.pipe(
+              Effect.catchTag("CodeRepoError", (error) =>
+                Effect.succeed({ refused: error.message }),
+              ),
+            )
+          : sent;
 
         if (result.refused !== undefined) {
           yield* Effect.logInfo(`code: refused for ${props.threadId}: ${result.refused}`);
@@ -565,22 +639,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
         }
 
         // Every branch a push moved gets its checks. A failure here must not fail the push.
-        const defaultBranch =
-          project.repositories.find(
-            (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
-          )?.defaultBranch ?? CodeRepo.DEFAULT_BRANCH;
-
         for (const moved of CodeRepo.pushedBranches(result.pushed)) {
+          // In a copy the default branch is only the base: it never deploys, so it gets no pipeline.
+          if (target.fork !== null && moved.branch === listed.defaultBranch) continue;
+
           yield* pipelines
-            .getByName(stored)
+            .getByName(source)
             .start({
               projectId: props.projectId,
-              store: stored,
+              store: source,
               repository: target.name,
-              defaultBranch,
+              defaultBranch: listed.defaultBranch,
               branch: moved.branch,
               sha: moved.sha,
               trigger: "push",
+              fork: target.fork,
             })
             .pipe(
               Effect.catchCause((cause) => Effect.logWarning("code: no pipeline started", cause)),
@@ -1328,6 +1401,191 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
+    /**
+     * The log of a GitHub Actions job, for a chat that may read GitHub. GitHub answers with
+     * a short-lived link to its log storage, which takes no token.
+     */
+    const githubJobLog = (
+      access: Effect.Effect<{ readonly read: boolean }, never, RuntimeContext>,
+      slug: string,
+      job: string,
+    ) =>
+      Effect.gen(function* () {
+        const token = (yield* access).read ? yield* githubToken(slug.split("/")[0] ?? "") : null;
+
+        if (token === null) return null;
+
+        return yield* Effect.tryPromise(async () => {
+          const first = await fetch(
+            `https://api.github.com${GitHubWork.repoPath(slug)}/actions/jobs/${encodeURIComponent(job)}/logs`,
+            {
+              headers: { authorization: `Bearer ${token}`, "user-agent": "farstep" },
+              redirect: "manual",
+            },
+          );
+
+          const link = first.headers.get("location");
+
+          if (link === null || !link.startsWith("https://")) return null;
+
+          const log = await fetch(link);
+
+          return log.ok ? await log.text() : null;
+        }).pipe(Effect.orElseSucceed(() => null));
+      });
+
+    /** Farstep's own actions for agents: threads and issues of the caller's project. */
+    const projectServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
+      Effect.gen(function* () {
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const project = projects.getByName(props.projectId);
+        const threadId = props.threadId ?? props.clientId ?? "";
+        const all = yield* project.threads();
+        const self = all.find((thread) => thread.id === threadId);
+
+        if (self === undefined) return denied("the project server needs a thread of this project");
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+        const info = yield* project.get();
+
+        const idOf = (number: number) =>
+          project
+            .issues()
+            .pipe(Effect.map((issues) => issues.find((issue) => issue.number === number)?.id));
+
+        const stub = threads.getByName(threadId);
+
+        const approve = (tool: string, input: string) =>
+          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input);
+
+        const onGithub = info.repositories
+          .filter((repo) => repositoryHost(repo) === "github")
+          .map((repo) => repo.slug);
+
+        /** A stored repository's pipelines. Its name comes from a change of this project. */
+        const pipelinesOf = (name: string) => pipelineOf(info.id, name).pipe(Effect.orDie);
+
+        const change: ChangeTools.Deps = {
+          caller: threadId,
+          threads: project.threads(),
+          githubRepos: onGithub,
+          github: (method, path, content) => stub.githubRequest(method, path, content),
+          githubLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
+          open: (title, content) => stub.openChange(title, content),
+          storedDiff: (id) => threads.getByName(id).changeDiff(),
+          approve,
+          land: (id, head) => threads.getByName(id).landApproved(head, id === threadId),
+          checks: (repository, sha) =>
+            pipelinesOf(repository).pipe(
+              Effect.flatMap((found) => found.stub.checks(repository, [sha])),
+              Effect.map((list) => list[0] ?? Checks.noChecks(repository, sha)),
+            ),
+          pipeline: (repository, id) =>
+            pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.get(id))),
+          pipelineLog: (repository, id, step) =>
+            pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.log(id, step))),
+          startPipeline: (repository, branch, sha, holder) =>
+            Effect.gen(function* () {
+              const found = yield* pipelinesOf(repository);
+
+              // A thread from before the copies has its branch in the repository itself.
+              const copied = yield* codeRepos.get(codeForkStore(found.store, holder)).pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              );
+
+              return yield* found.stub.start({
+                projectId: info.id,
+                store: found.store,
+                repository,
+                defaultBranch: found.repo.defaultBranch,
+                branch,
+                sha,
+                trigger: "manual",
+                fork: copied ? holder : null,
+              });
+            }),
+          watch: (name) => stub.watchCi(name),
+        };
+
+        const ownerTools: OwnerTools.Deps = {
+          now: () => Date.now(),
+          remind: (minutes, note) => stub.remind(minutes, note),
+          schedules: project.scheduledTasks(),
+          createSchedule: (draft) => project.saveScheduledTask(null, draft),
+          pauseSchedule: (task, paused) => project.pauseScheduledTask(task.id, paused),
+          deleteSchedule: (task) => project.deleteScheduledTask(task.id),
+          project: Effect.succeed(info),
+          environment:
+            info.environmentId === null
+              ? Effect.succeed(null)
+              : owner().environment(info.environmentId),
+          saveEnvironment: (next) => owner().saveEnvironment(next, {}),
+          saveInstructions: (instructions) => project.update({ instructions }),
+          approve,
+          ask: (question, options) => stub.askOwner(question, options),
+        };
+
+        const reply = yield* ProjectMcp.handle(
+          {
+            change,
+            owner: ownerTools,
+            refusal: (tool, readOnly) => stub.refusalOf(tool, readOnly),
+            threads: project.threads(),
+            start: (title, task) => project.agentStart(threadId, title, task),
+            message: (to, message) =>
+              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
+            issues: project.issues(),
+            createIssue: (draft) =>
+              project
+                .saveIssue(null, draft)
+                .pipe(
+                  Effect.flatMap((issue) =>
+                    issue === null
+                      ? Effect.die("a new issue was not saved")
+                      : Effect.succeed(issue),
+                  ),
+                ),
+            countIssue: project.countAgentIssue(threadId),
+            saveIssue: (number, draft) =>
+              idOf(number).pipe(
+                Effect.flatMap((id) =>
+                  id === undefined ? Effect.succeed(null) : project.saveIssue(id, draft),
+                ),
+              ),
+            setIssueState: (number, state) =>
+              idOf(number).pipe(
+                Effect.flatMap((id) =>
+                  id === undefined ? Effect.succeed(null) : project.setIssueState(id, state),
+                ),
+              ),
+            startIssue: (number) => project.agentStartIssue(threadId, number),
+            githubRepos: onGithub,
+            github: change.github,
+            startGithubIssue: (key, title, task) =>
+              project.agentStartGithubIssue(threadId, key, title, task),
+          },
+          {
+            threadId,
+            kind: info.kind === "conversation" ? "chat" : self.kind,
+          },
+          body.value,
+        );
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
     /** Claude Code's permission prompt tool, answered by the calling thread. */
     const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
@@ -1412,6 +1670,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (name === CARDS_SERVER) return yield* cardsServer(request);
 
         if (name === FilesMcp.FILES_SERVER) return yield* filesServer(props.projectId, request);
+
+        if (name === ProjectMcp.PROJECT_SERVER) return yield* projectServer(props, request);
 
         if (name === Artifacts.ARTIFACTS_SERVER)
           return yield* artifactsServer(props.projectId, request);
@@ -2522,12 +2782,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // Off the list first: a failure later leaves nothing the owner can open half-deleted.
               yield* owner().removeProject(payload.projectId);
 
+              const space = yield* Spaces.space;
+              const { repositories } = yield* stub.get();
+
               yield* Effect.forEach(
                 yield* stub.threads(),
                 (thread) =>
                   Effect.gen(function* () {
                     yield* threads.getByName(thread.id).erase();
                     yield* owner().removeShare(thread.id);
+                    yield* dropCopies(space, repositories, thread.id);
                   }).pipe(
                     Effect.catchCause((cause) => Effect.logWarning("thread not erased", cause)),
                   ),
@@ -2704,6 +2968,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A project chat cannot be deleted." });
 
               yield* stub.erase();
+
+              // The thread's copies of stored repositories go with it.
+              const space = yield* Spaces.space;
+              const project = yield* (yield* projectOf(summary.projectId)).get();
+
+              yield* dropCopies(space, project.repositories, summary.id);
+
               yield* owner().removeShare(summary.id);
               yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
             }),
@@ -2909,6 +3180,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 AdapterError: (error) => Effect.fail(new Invalid({ message: error.message })),
                 ContainerError: (error) => Effect.fail(new Invalid({ message: error.message })),
               }),
+            ),
+
+          ProbeWork: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) =>
+                project.probeWork(payload.threadId, payload.title, payload.files),
+              ),
+              Effect.catchTag("AdapterError", (error) =>
+                Effect.fail(new Invalid({ message: error.message })),
+              ),
+              Effect.flatMap((result) =>
+                result === null
+                  ? notFound("thread", payload.threadId ?? "")
+                  : Effect.succeed(result),
+              ),
             ),
 
           GetBrowser: (payload) =>
@@ -3749,6 +4035,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.name === FilesMcp.FILES_SERVER) {
                 return yield* new Invalid({
                   message: `"${FilesMcp.FILES_SERVER}" is the built-in project files server. Pick another name.`,
+                });
+              }
+
+              if (payload.name === ProjectMcp.PROJECT_SERVER) {
+                return yield* new Invalid({
+                  message: `"${ProjectMcp.PROJECT_SERVER}" is the built-in project server. Pick another name.`,
                 });
               }
 

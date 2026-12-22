@@ -116,6 +116,18 @@ Connect link: `farstep://connect?api=<url>&token=<owner token>&accessId=<id>&acc
 (values URL-encoded; all but `api` optional; `api` must be https, or http on localhost). The app
 opens This device and asks before it saves anything.
 
+## MCP Apps
+
+An MCP App is a page from someone else's server (`src/mcp_app.rs`). Each one runs in a WKWebView
+(wry) inside a Rune native view, behind the same sandbox proxy page as on the web:
+`native-gen` copies it from `packages/contract/src/McpSandbox.ts`. The web view also refuses new
+windows, downloads, the camera and microphone, and every address the server did not declare for
+frames, and it keeps nothing on disk. A link opens only after a click in the App.
+
+Linux has no such web view, so headless runs draw the card with an empty page. On a Mac,
+`cargo run -- --try-app` opens a page that looks for ways out and fails if it finds one. The macOS
+job runs it on each build.
+
 ## Run it
 
 Needs Rust (the toolchain is pinned in `rust-toolchain.toml`; rustup installs it).
@@ -157,9 +169,12 @@ lists, searches, sorts, uploads (files or a folder), opens, edits, pins and dele
 project's files. `parity/flows/context.json` is its scripted check against the dev Api; it
 reads `/tmp/site`, `/tmp/notes.md` and `/tmp/shot.png`, so create those first.
 
-Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs`) lists the open
-changes and the project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
+Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs`) lists the
+project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.
+
+The widths of the sidebar, the side panel and a thread beside the page can be dragged
+(`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
 
 `parity/flows/reply.json` is a scripted check of that path against the dev Api: it
 opens a thread from the sidebar, types a reply and sends it.
@@ -243,7 +258,7 @@ What still differs:
 
 ## Fonts
 
-Geist and Geist Mono (SIL Open Font License, `assets/fonts/OFL.txt`) are bundled,
+Figtree and Geist Mono (SIL Open Font License, `assets/fonts/OFL.txt`) are bundled,
 as the web app loads them. Sans serif only.
 
 ## Rune

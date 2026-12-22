@@ -280,7 +280,7 @@ pub fn is_pinned(project: &Project) -> bool {
 }
 
 /// Moves a project or chat to Pinned, or back to Recents.
-fn pin(s: &mut State, id: String, pinned: bool) {
+pub fn pin(s: &mut State, id: String, pinned: bool) {
     let Some(project) = s.data.projects.iter_mut().find(|project| project.id == id) else { return };
     project.pinned = Some(Some(pinned));
     let payload = UpdateProjectPayload {

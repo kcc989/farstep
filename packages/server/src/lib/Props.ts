@@ -27,8 +27,16 @@ export const InterceptProps = Schema.TaggedUnion({
      */
     ci: Schema.optional(Schema.Literals(["check", "deploy"])),
   },
-  /** threadId names the caller for the built-in memory server; missing on older stubs. */
-  Mcp: { projectId: Schema.String, threadId: Schema.optional(Schema.String) },
+  /**
+   * threadId names the caller for the built-in memory server; missing on older stubs.
+   * clientId is the thread when the thread itself is the client (Pi), not an agent in its
+   * container: the two must stay apart, or a server that the thread answers would call itself.
+   */
+  Mcp: {
+    projectId: Schema.String,
+    threadId: Schema.optional(Schema.String),
+    clientId: Schema.optional(Schema.String),
+  },
   /** Project files for agents, at CONTEXT_HOST: read, list and save. */
   Context: { projectId: Schema.String },
   /** A thread tells its project that its summary changed (threads never bind the Project DO). */

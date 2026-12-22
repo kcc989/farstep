@@ -146,7 +146,12 @@ export const nextRuns = (cron: string, timeZone: string, now: number, count: num
 };
 
 /** Why a schedule cannot be saved, or null when it can. */
-export const scheduleProblem = (cron: string, timeZone: string, now: number) => {
+export const scheduleProblem = (
+  cron: string,
+  timeZone: string,
+  now: number,
+  gapMs: number = MIN_GAP_MS,
+) => {
   if (Result.isFailure(Cron.parse("0 0 * * *", timeZone))) return `Unknown time zone ${timeZone}`;
 
   if (parse(cron, timeZone) === null) return "Use a cron expression with five fields";
@@ -156,7 +161,7 @@ export const scheduleProblem = (cron: string, timeZone: string, now: number) => 
   for (let index = 1; index < runs.length; index++) {
     const gap = (runs[index] ?? 0) - (runs[index - 1] ?? 0);
 
-    if (gap < MIN_GAP_MS) return "Runs must be at least 15 minutes apart";
+    if (gap < gapMs) return `Runs must be at least ${gapMs / 60_000} minutes apart`;
   }
 
   return runs.length === 0 ? "This schedule never runs" : null;

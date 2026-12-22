@@ -62,6 +62,7 @@ import { ShadowEntry } from "./SystemOne.ts";
 import {
   Attachment,
   ChangeDiff,
+  ChangeRequest,
   ForkResult,
   McpAppView,
   McpCatalog,
@@ -496,6 +497,38 @@ const ProbeContainer = Rpc.make("ProbeContainer", {
     size: Schema.optional(WorkspaceSize),
   },
   success: ProbeResult,
+  error: ApiError,
+});
+
+/** What one probe turn on a stored repository left. */
+export const ProbeWorkResult = Schema.Struct({
+  threadId: ThreadId,
+  change: Schema.NullOr(ChangeRequest),
+  /** The files of the checkout before the turn wrote its own. */
+  files: Schema.Array(Schema.String),
+  /** The workspace could push to the project's default branch without the thread's key. */
+  defaultBranchOpen: Schema.Boolean,
+  /** From nothing to a workspace with the checkout. */
+  readyMs: Schema.Number,
+  /** The look for newer work in the project's repository. */
+  followMs: Schema.Number,
+});
+
+export type ProbeWorkResult = typeof ProbeWorkResult.Type;
+
+/**
+ * Test of stored repositories with no model credential: one turn of a worker
+ * thread with the agent left out. It writes the files in the thread's real
+ * workspace, commits and pushes to the thread's copy. No threadId: a new thread.
+ */
+const ProbeWork = Rpc.make("ProbeWork", {
+  payload: {
+    projectId: ProjectId,
+    threadId: Schema.NullOr(ThreadId),
+    title: Schema.String,
+    files: Schema.Record(Schema.String, Schema.String),
+  },
+  success: ProbeWorkResult,
   error: ApiError,
 });
 
@@ -1424,6 +1457,7 @@ export class Api extends RpcGroup.make(
   SendBrowserInput,
   ResumeThread,
   ProbeContainer,
+  ProbeWork,
   ListPullRequestChecks,
   AskAside,
   SuggestNext,

@@ -7,6 +7,8 @@
  *   FARSTEP_DEV_FRESH=1 bun scripts/dev-api.ts   # no model and no chat: the welcome flow
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
+import { readFileSync } from "node:fs";
+import type * as Schema from "effect/Schema";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
@@ -385,7 +387,7 @@ const generalSeed: ReadonlyArray<MemoryFile> = [
   {
     path: "design-taste.md",
     content:
-      "# Design taste\n\n- Sans-serif only. Geist for everything; never a serif face.\n- Close to Claude: flat, little depth, one accent color for things that need attention.\n- Real provider logos instead of monograms.\n- Do not run design iterations without being asked.\n",
+      "# Design taste\n\n- Sans-serif only. Figtree for everything; never a serif face.\n- Close to Claude: flat, little depth, one accent color for things that need attention.\n- Real provider logos instead of monograms.\n- Do not run design iterations without being asked.\n",
   },
   {
     path: "git-workflow.md",
@@ -440,45 +442,12 @@ recordMemory(
   "Pin exact dependency versions",
 );
 
-/* A sample artifact with two versions: a small vanilla JS page. */
-const samplePage = (heading: string, bars: ReadonlyArray<number>) => `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>${heading}</title>
-<style>
-  :root { color-scheme: light dark; --ink: #171716; --muted: #73736E; --bar: #2350E6; --line: #ECECE8; }
-  @media (prefers-color-scheme: dark) { :root { --ink: #EDEDEA; --muted: #86867F; --bar: #7C9BFF; --line: #2A2A28; } }
-  body { font: 15px/1.5 system-ui, sans-serif; color: var(--ink); margin: 32px; }
-  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
-  p { color: var(--muted); margin: 0 0 24px; }
-  .chart { display: flex; align-items: flex-end; gap: 12px; height: 180px; border-bottom: 1px solid var(--line); }
-  .bar { flex: 1; background: var(--bar); border-radius: 6px 6px 0 0; transition: height 150ms ease-out; }
-  button { margin-top: 20px; font: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer; }
-</style>
-</head>
-<body>
-<h1>${heading}</h1>
-<p>Seconds from click to download, per browser.</p>
-<div class="chart" id="chart"></div>
-<button id="shuffle">Shuffle</button>
-<script>
-  const data = ${JSON.stringify(bars)};
-  const chart = document.getElementById("chart");
-  const draw = (values) => {
-    chart.replaceChildren(...values.map((value) => {
-      const bar = document.createElement("div");
-      bar.className = "bar";
-      bar.style.height = (value / Math.max(...values)) * 100 + "%";
-      bar.title = value + " s";
-      return bar;
-    }));
-  };
-  draw(data);
-  document.getElementById("shuffle").addEventListener("click", () => draw(data.toSorted(() => Math.random() - 0.5)));
-</script>
-</body>
-</html>`;
+/* The sample artifacts, written as the agents' guide says (scripts/dev-artifacts). */
+const sampleArtifact = (name: string) =>
+  readFileSync(new URL(`./dev-artifacts/${name}.html`, import.meta.url), "utf8");
+
+const timingPage = (seconds: ReadonlyArray<number>) =>
+  sampleArtifact("timing").replace("__DATA__", JSON.stringify(seconds));
 
 const artifactVersions = new Map<string, Array<ArtifactVersion>>();
 
@@ -515,7 +484,7 @@ const saveArtifact = (
 saveArtifact(
   "export-timing",
   "Export timing",
-  samplePage("Export timing", [1.2, 0.8, 4.1, 0.9]),
+  timingPage([1.2, 0.8, 4.1, 0.9]),
   "thr_safari",
   now - 5 * MINUTE,
 );
@@ -523,54 +492,53 @@ saveArtifact(
 saveArtifact(
   "export-timing",
   "Export timing after the fix",
-  samplePage("Export timing after the fix", [1.1, 0.8, 0.9, 0.9]),
+  timingPage([1.1, 0.8, 0.9, 0.9]),
   "thr_safari",
   now - 3 * MINUTE,
 );
 
-/* A sample page that keeps data and calls an MCP tool. The tool only pretends. */
+/* A page that keeps data, and one that also calls an MCP tool. The tool only pretends. */
+saveArtifact("books", "Books", sampleArtifact("books"), "thr_safari", now - 2 * MINUTE);
+
 saveArtifact(
   "release-tracker",
   "Release tracker",
-  `<!DOCTYPE html><html><head><style>
-body { max-width: 620px; margin: 0 auto; padding: 28px; font: 15px/1.5 system-ui, sans-serif; color-scheme: light dark; }
-h1 { font-size: 22px; } li { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid #8883; list-style: none; }
-ul { padding: 0; } form { display: flex; gap: 8px; } input[type=text] { flex: 1; padding: 8px; font: inherit; } button { padding: 8px 12px; font: inherit; }
-</style></head><body><h1>Release tracker</h1>
-<form id="add"><input id="name" type="text" placeholder="Add a task" aria-label="Task"><button>Add</button></form>
-<ul id="list"></ul><button id="load">Load open issues</button><p id="status" role="status"></p>
-<script>
-const list = document.getElementById("list"), status = document.getElementById("status");
-const show = async () => {
-  const { items } = await farstep.data.list({ prefix: "task/" });
-  list.replaceChildren(...items.map(({ key, value }) => {
-    const row = document.createElement("li"), box = document.createElement("input"), text = document.createElement("span");
-    box.type = "checkbox"; box.checked = value.done; text.textContent = value.name;
-    box.onchange = () => farstep.data.set(key, { ...value, done: box.checked });
-    row.append(box, text); return row;
-  }));
-};
-document.getElementById("add").onsubmit = async (event) => {
-  event.preventDefault();
-  const field = document.getElementById("name");
-  await farstep.data.set("task/" + Date.now(), { name: field.value, done: false });
-  field.value = ""; await show();
-};
-document.getElementById("load").onclick = async () => {
-  try {
-    const result = await farstep.tools.call("sentry", "list_issues", { state: "open", limit: 5 });
-    status.textContent = result.content[0].text;
-  } catch (error) { status.textContent = error.code + ": " + error.message; }
-};
-show();
-</script></body></html>`,
+  sampleArtifact("release"),
   "thr_safari",
   now - 2 * MINUTE,
   [{ server: "sentry", tool: "list_issues" }],
 );
 
+const sampleData = (values: ReadonlyArray<Schema.Json>, prefix: string) =>
+  new Map(values.map((value, at) => [`${prefix}/${at}`, { json: JSON.stringify(value), at: now }]));
+
 /** Saved data by artifact, and the tools the owner always allows. */
-const artifactData = new Map<string, Map<string, { readonly json: string; readonly at: number }>>();
+const artifactData = new Map<string, Map<string, { readonly json: string; readonly at: number }>>([
+  [
+    "books",
+    sampleData(
+      [
+        { title: "Piranesi", author: "Susanna Clarke", rating: 5 },
+        { title: "The Overstory", author: "Richard Powers", rating: 4 },
+        { title: "Dune", author: "Frank Herbert", rating: 5 },
+        { title: "Klara and the Sun", author: "Kazuo Ishiguro", rating: 3 },
+      ],
+      "book",
+    ),
+  ],
+  [
+    "release-tracker",
+    sampleData(
+      [
+        { name: "Freeze the branch", done: true },
+        { name: "Write the release notes", done: true },
+        { name: "Test sign-in on Safari", done: false },
+        { name: "Cut the build", done: false },
+      ],
+      "task",
+    ),
+  ],
+]);
 
 const artifactGrants = new Set<string>();
 
@@ -1176,6 +1144,52 @@ addThread(
   ],
 );
 
+addThread(
+  summary("thr_ask", "Move the export job", "WaitingOnYou", 3, {
+    waitingReason: "Where should finished exports be stored?",
+  }),
+  [
+    Entry.cases.User.make({
+      id: "q1",
+      at: now - 6 * MINUTE,
+      text: "Move the export job out of the web server.",
+    }),
+    Entry.cases.McpInput.make({
+      id: "q2",
+      at: now - 5 * MINUTE,
+      inputId: "ask:demo",
+      server: "Farstep",
+      tool: "ask_owner",
+      requests: [
+        {
+          key: "answer",
+          mode: "form",
+          message: "Where should finished exports be stored?",
+          url: null,
+          schema: JSON.stringify({
+            type: "object",
+            properties: {
+              answer: {
+                type: "string",
+                title: "Your answer",
+                enum: ["In R2, deleted after 30 days", "In R2, kept forever", "Only sent by email"],
+              },
+            },
+            required: ["answer"],
+          }),
+        },
+      ],
+    }),
+    Entry.cases.Approval.make({
+      id: "q3",
+      at: now - 4 * MINUTE,
+      approvalId: "appr_merge",
+      tool: "mcp__project__change_merge",
+      input: JSON.stringify({ change: "acme/app#9", title: "Add search", commit: "4a436bc" }),
+    }),
+  ],
+);
+
 /** Agent controls by layer: "general", a project id, or `chat:<threadId>`. */
 const controlLayers = new Map<string, Controls>([
   ["general", { mode: "auto", webSearch: true }],
@@ -1679,11 +1693,14 @@ addThread(
       repository: "field-notes",
       branch: "farstep/add-csv-import",
       base: "main",
+      // The dev pipeline whose test step failed.
+      head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
       commits: 2,
       files: 2,
       insertions: 12,
       deletions: 2,
       state: "open",
+      baseState: "conflict",
     },
   }),
   [
@@ -2486,6 +2503,15 @@ const handlers = Api.toLayer({
       unlistedDeniedByProxy: true,
       streamLagMs: [0, 1000, 2000, 3000, 4000],
     }),
+  ProbeWork: () =>
+    Effect.succeed({
+      threadId: ThreadId.make("thr_probe"),
+      change: null,
+      files: [],
+      defaultBranchOpen: false,
+      readyMs: 0,
+      followMs: 0,
+    }),
   ListPullRequestChecks: ({ threadId }) =>
     Effect.map(threadOf(threadId), (thread) =>
       thread.summary.prUrl === null
@@ -2695,7 +2721,18 @@ const handlers = Api.toLayer({
         ? { status: "ask" as const, resultJson: "", message: "The owner has not allowed this." }
         : {
             status: "done" as const,
-            resultJson: JSON.stringify({ content: [{ type: "text", text: "3 open issues" }] }),
+            resultJson: JSON.stringify({
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify([
+                    { id: "FAR-41", title: "Fix login on Firefox", state: "Urgent" },
+                    { id: "FAR-38", title: "Export drops the last row", state: "In review" },
+                    { id: "FAR-22", title: "Rename Idle to Paused", state: "Backlog" },
+                  ]),
+                },
+              ],
+            }),
             message: "",
           };
     }),

@@ -169,7 +169,7 @@ are supported.
 ### Tool search
 
 Each model call reads every loaded tool definition, so many connected servers cost context
-and time. Farstep's own servers (`memory`, `cards`, `files`) are always loaded; the tools of
+and time. Farstep's own servers (`memory`, `cards`, `files`, `project`) are always loaded; the tools of
 connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
 
 - Mode A: when the connected servers' definitions take more than 10% of the context window, or
@@ -322,6 +322,11 @@ versions, opens in a panel beside the chat, and has its own link
   has a tighter policy: scripts, styles and fonts from public package hosts only, and
   no remote images, so what it reads cannot leave in a URL. The app's own `frame-src`
   policy (`lockFrames`) stops a page from going to another address.
+- **Look.** A page that links `farstep.css` gets Farstep's own type, colors and controls
+  (`packages/design/src/Artifact.ts`). The app puts the styles in place of the link, also
+  in a downloaded copy, and they follow the app's light or dark theme. They are in a
+  cascade layer, so any rule of the page wins. The agents' guide tells them to use it
+  unless the page has a look of its own; older pages without the link do not change.
 - **Saved data.** `farstep.data` keeps JSON values by key, per artifact and not per
   version: 32,000 characters a value, 1,000 values. The `Project` DO stores them
   (`artd:<id>:<key>`). Agents use the same data through the built-in `artifacts` MCP

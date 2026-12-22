@@ -2416,6 +2416,14 @@
                       "open",
                       "merged"
                     ]
+                  },
+                  "baseState": {
+                    "type": "string",
+                    "enum": [
+                      "current",
+                      "behind",
+                      "conflict"
+                    ]
                   }
                 },
                 "required": [
@@ -3953,6 +3961,14 @@
                             "open",
                             "merged"
                           ]
+                        },
+                        "baseState": {
+                          "type": "string",
+                          "enum": [
+                            "current",
+                            "behind",
+                            "conflict"
+                          ]
                         }
                       },
                       "required": [
@@ -5475,6 +5491,14 @@
                                 "open",
                                 "merged"
                               ]
+                            },
+                            "baseState": {
+                              "type": "string",
+                              "enum": [
+                                "current",
+                                "behind",
+                                "conflict"
+                              ]
                             }
                           },
                           "required": [
@@ -6993,6 +7017,14 @@
                             "enum": [
                               "open",
                               "merged"
+                            ]
+                          },
+                          "baseState": {
+                            "type": "string",
+                            "enum": [
+                              "current",
+                              "behind",
+                              "conflict"
                             ]
                           }
                         },
@@ -11470,6 +11502,253 @@
       }
     },
     {
+      "name": "ProbeWork",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "threadId",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "title",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "files",
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "type": "string"
+            },
+            "change": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "repository": {
+                      "type": "string"
+                    },
+                    "branch": {
+                      "type": "string"
+                    },
+                    "base": {
+                      "type": "string"
+                    },
+                    "head": {
+                      "type": "string"
+                    },
+                    "commits": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "files": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "insertions": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "deletions": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "open",
+                        "merged"
+                      ]
+                    },
+                    "baseState": {
+                      "type": "string",
+                      "enum": [
+                        "current",
+                        "behind",
+                        "conflict"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "repository",
+                    "branch",
+                    "base",
+                    "commits",
+                    "files",
+                    "insertions",
+                    "deletions",
+                    "state"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "defaultBranchOpen": {
+              "type": "boolean"
+            },
+            "readyMs": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "followMs": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "threadId",
+            "change",
+            "files",
+            "defaultBranchOpen",
+            "readyMs",
+            "followMs"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "threadId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "projectId",
+          "threadId",
+          "title",
+          "files"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "ListPullRequestChecks",
       "paramStructure": "by-name",
       "params": [
@@ -12183,6 +12462,14 @@
                   "enum": [
                     "open",
                     "merged"
+                  ]
+                },
+                "baseState": {
+                  "type": "string",
+                  "enum": [
+                    "current",
+                    "behind",
+                    "conflict"
                   ]
                 }
               },
@@ -15726,6 +16013,14 @@
                     "enum": [
                       "open",
                       "merged"
+                    ]
+                  },
+                  "baseState": {
+                    "type": "string",
+                    "enum": [
+                      "current",
+                      "behind",
+                      "conflict"
                     ]
                   }
                 },

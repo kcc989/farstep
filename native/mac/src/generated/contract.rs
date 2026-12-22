@@ -297,6 +297,16 @@ pub enum ChangeRequestState {
     Merged,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ChangeRequestBaseState {
+    #[serde(rename = "current")]
+    Current,
+    #[serde(rename = "behind")]
+    Behind,
+    #[serde(rename = "conflict")]
+    Conflict,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChangeRequest {
     pub repository: String,
@@ -309,6 +319,8 @@ pub struct ChangeRequest {
     pub insertions: Num,
     pub deletions: Num,
     pub state: ChangeRequestState,
+    #[serde(rename = "baseState", default, skip_serializing_if = "Option::is_none")]
+    pub base_state: Option<ChangeRequestBaseState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1094,6 +1106,31 @@ pub struct ProbeResult {
     pub stream_lag_ms: Option<Option<Vec<Num>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub speed: Option<Option<ProbeResultSpeed>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProbeWorkPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    pub title: String,
+    pub files: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProbeWorkResult {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default)]
+    pub change: Option<ChangeRequest>,
+    pub files: Vec<String>,
+    #[serde(rename = "defaultBranchOpen")]
+    pub default_branch_open: bool,
+    #[serde(rename = "readyMs")]
+    pub ready_ms: Num,
+    #[serde(rename = "followMs")]
+    pub follow_ms: Num,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3233,6 +3270,15 @@ impl Rpc for ProbeContainer {
     const TAG: &'static str = "ProbeContainer";
     type Payload = ProbeContainerPayload;
     type Success = ProbeResult;
+}
+
+/// The `ProbeWork` RPC.
+pub struct ProbeWork;
+
+impl Rpc for ProbeWork {
+    const TAG: &'static str = "ProbeWork";
+    type Payload = ProbeWorkPayload;
+    type Success = ProbeWorkResult;
 }
 
 pub type ListPullRequestChecksPayload = WatchThreadPayload;

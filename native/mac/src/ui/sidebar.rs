@@ -3,7 +3,7 @@
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::look::project_icon;
-use super::parts::{glyph_box, icon, label, link, state_glyph};
+use super::parts::{icon, label, link, state_glyph};
 use crate::app::{Route, State};
 use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState};
 use crate::generated::icons;
@@ -24,16 +24,16 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
     let (nav, scroll) = if s.route.is_account() { settings(s, p) } else { (navigation(s, p), lists(app, s, p)) };
 
     col()
-        .w(tokens::SIDEBAR_WIDTH)
+        .w(crate::sizes::sidebar(app))
         .h_full()
-        .fill(p.canvas.c())
+        .fill(p.side.c())
         .child(top().child(toggle(p, "Hide sidebar")))
         .child(col().px(12.0).gap(1.0).children(nav))
         .child(
             col()
                 .grow(1.0)
                 .min_h(0.0)
-                .pt(8.0)
+                .pt(2.0)
                 .px(12.0)
                 .pb(12.0)
                 .key("sidebar-scroll")
@@ -62,15 +62,14 @@ pub fn toggle(p: &Palette, help: &'static str) -> El {
         .on_press(|s: &mut State| s.sidebar_hidden = !s.sidebar_hidden)
 }
 
-/// `.side-row`: 34px, an optional 17px icon, a label, and trailing text.
+/// `.side-row`: 34px, an optional 18px icon, a label, and trailing text.
 fn side_row(p: &Palette, glyph: Option<El>, text: &str, selected: bool, trailing: Option<El>) -> El {
-    let style = if selected { sans(14.0, 21.0, 500.0) } else { UI };
-    let mut r = row().h(ROW_H).px(10.0).gap(10.0).items_center().radius(tokens::RADIUS_BUTTON);
+    let mut r = row().h(ROW_H).px(10.0).gap(11.0).items_center().radius(tokens::RADIUS_BUTTON);
     r = if selected { r.fill(p.side_selected.c()) } else { r.hover_fill(p.side_hover.c()) };
     if let Some(glyph) = glyph {
-        r = r.child(glyph_box(glyph));
+        r = r.child(el().size(18.0, 18.0).center().child(glyph));
     }
-    r = r.child(label(text, style, p.ink.c()).grow(1.0).shrink().truncate());
+    r = r.child(label(text, UI, p.ink.c()).grow(1.0).shrink().truncate());
     if let Some(trailing) = trailing {
         r = r.child(trailing);
     }
@@ -79,22 +78,24 @@ fn side_row(p: &Palette, glyph: Option<El>, text: &str, selected: bool, trailing
 
 fn nav_row(p: &Palette, glyph: &'static Icon, text: &str, selected: bool, hint: Option<&str>) -> El {
     let hint = hint.map(|hint| label(hint, sans(13.0, 19.5, 400.0), p.side_ink3.c()));
-    side_row(p, Some(icon(glyph, 17.0, p.side_ink2.c())), text, selected, hint)
+    // Over the row and not in it, so that a narrow sidebar has room for the label.
+    let hint = hint.map(|hint| hint.group_opacity(0.0, 1.0).pin(None, Some(7.25), Some(10.0), None));
+    side_row(p, Some(icon(glyph, 18.0, p.ink.c())), text, selected, hint).hover_group()
 }
 
 fn meta(text: &str, color: Color) -> El {
     label(text, sans(12.5, 18.75, 400.0), color)
 }
 
-/// `.side-group`: a 12.5px label over rows, 14px below what comes before.
+/// `.side-group`: a 12.5px label over rows, 22px below what comes before.
 fn group(p: &Palette, title: &str, rows: Vec<El>) -> Option<El> {
     if rows.is_empty() {
         return None;
     }
     Some(
         col()
-            .mt(14.0)
-            .child(el().px(10.0).pb(6.0).child(label(title, sans(12.5, 18.75, 500.0), p.side_ink3.c())))
+            .mt(22.0)
+            .child(el().px(10.0).pb(6.0).child(label(title, sans(12.5, 18.75, 400.0).tracking(0.125), p.side_ink3.c())))
             .children(rows),
     )
 }
@@ -149,7 +150,7 @@ fn row_button(p: &Palette, glyph: &'static Icon, selected: bool, help: &str) -> 
         .child(icon(glyph, 15.0, p.side_ink2.c()))
         .help(help)
         .group_opacity(0.0, 1.0)
-        .pin(Some(4.0), Some(4.0), None, None)
+        .pin(None, Some(4.0), Some(6.0), None)
 }
 
 /// What a project or chat does now: it needs the owner, works, or has work to review.
@@ -188,14 +189,14 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     let mark = row_mark(p, project);
     let trailing =
         (draft.is_some() || mark.is_some()).then(|| row().gap(8.0).items_center().children(draft).children(mark));
-    let glyph =
-        if is_chat(project) { icon(&icons::CHAT, 17.0, p.side_ink2.c()) } else { project_icon(p, project, 17.0) };
+    // A chat is its name alone: the same mark on every row says nothing.
+    let glyph = (!is_chat(project)).then(|| project_icon(p, project, 18.0));
     let anchor = format!("row-menu-{}", project.id);
     let of = project.clone();
     let more = row_button(p, &icons::MORE, selected, "More")
         .key(anchor.clone())
         .on_press(move |_: &mut State, tx: &mut Tx| row_menu(tx, &anchor, &of));
-    let line = side_row(p, Some(glyph), &project.name, selected, trailing);
+    let line = side_row(p, glyph, &project.name, selected, trailing);
     col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 
@@ -203,7 +204,7 @@ fn navigation(s: &State, p: &Palette) -> Vec<El> {
     vec![
         link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
         search_row(p),
-        link(nav_row(p, &icons::OVERVIEW, "Projects", s.route == Route::Projects, None), Route::Projects),
+        link(nav_row(p, &icons::PROJECTS, "Projects", s.route == Route::Projects, None), Route::Projects),
     ]
 }
 
@@ -243,8 +244,10 @@ fn settings(s: &State, p: &Palette) -> (Vec<El>, Vec<El>) {
 /// `.side-account`: avatar and name, which open the menu of the person who uses the app.
 /// While a newer build is ready, Update stands beside them (Mac only, builds from CI).
 fn account(app: &State, s: &State, p: &Palette) -> El {
+    let name = s.data.person.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("Owner");
+    let first: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
     let avatar = el().size(28.0, 28.0).radius(999.0).fill(p.avatar.c()).center().child(label(
-        "O",
+        first,
         sans(12.5, 18.75, 600.0),
         p.ink.c(),
     ));
@@ -281,8 +284,7 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
         .radius(tokens::RADIUS_BUTTON)
         .hover_fill(p.side_hover.c())
         .child(avatar)
-        .child(label("Owner", sans(14.0, 21.0, 500.0), p.ink.c()).grow(1.0))
-        .children(update.is_none().then(|| label("Personal", sans(13.0, 19.5, 400.0), p.side_ink3.c())))
+        .child(label(name, UI, p.ink.c()).grow(1.0).shrink().truncate())
         .child(mark)
         .on_press(|_: &mut State, tx: &mut Tx| user_menu(tx, "user-menu"));
     row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu).children(update)
