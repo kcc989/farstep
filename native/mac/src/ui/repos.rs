@@ -1,13 +1,13 @@
-//! The list to choose a GitHub repository from, and the menu of its branches (`Repositories.ts`).
+//! The list to choose a GitHub repository from (`Repositories.ts`).
 
-use rune::{El, Key, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
+use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::{button, icon, label, link, spinner, underlined};
 use crate::app::{Route, State, ago};
 use crate::generated::contract::{GitHubRepositories, GitHubRepository, GitHubStatus, Repository};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::repos::{self, Lookup, Picker, Start, find, is_taken, pick, pick_marked, set_branch};
+use crate::repos::{self, Lookup, Picker, Start, find, is_taken, pick, pick_marked};
 use crate::theme::sans;
 
 const NOTE: rune::tok::TextStyle = sans(13.0, 19.5, 400.0);
@@ -274,40 +274,6 @@ pub fn repo_picker(p: &Palette, picker: &Picker, taken: &[Repository], now: f64)
         body = body.child(foot);
     }
     body
-}
-
-/// `.branch-select`: the branch that threads start from, chosen from those the repository has.
-pub fn branch_select(p: &Palette, repo: &Repository) -> El {
-    let anchor = format!("branch-{}", repo.slug);
-    let (slug, branch, at) = (repo.slug.clone(), repo.default_branch.clone(), anchor.clone());
-    row()
-        .key(anchor)
-        .h(28.0)
-        .max_w(150.0)
-        .pl(10.0)
-        .pr(7.0)
-        .gap(5.0)
-        .items_center()
-        .radius(tokens::RADIUS_CONTROL)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .help("Threads branch from here")
-        .child(label(&repo.default_branch, sans(13.0, 19.5, 400.0), p.ink.c()).shrink().min_w(0.0).truncate())
-        .child(icon(&icons::UPDOWN, 14.0, p.ink3.c()))
-        .on_press(move |s: &mut State, tx: &mut Tx| {
-            let mut names = s.branches.get(&slug).cloned().unwrap_or_default();
-            // GitHub lists at most 300, and the chosen one is always a choice.
-            if !names.contains(&branch) {
-                names.insert(0, branch.clone());
-            }
-            let slug = slug.clone();
-            let items = names.into_iter().map(|name| (name.clone(), name));
-            tx.popup_menu(PopupMenu::picker(items, &branch), at.as_str(), move |s: &mut State, picked, _| {
-                if let Some(branch) = picked {
-                    set_branch(s, &slug, branch);
-                }
-            });
-        })
 }
 
 /// The button that opens the list.

@@ -7,7 +7,7 @@ use super::context::format_bytes;
 use super::general::field_box;
 use super::look::project_icon;
 use super::parts::{button, elevate, icon, icon_button, label, link, project_model_picker, spinner};
-use super::repos::{branch_select, repo_picker, small_button};
+use super::repos::{repo_picker, small_button};
 use crate::app::{Route, State};
 use crate::generated::contract::{Project, ProjectKind};
 use crate::generated::icons;
@@ -111,7 +111,7 @@ fn hint(p: &Palette, text: &str) -> El {
 }
 
 /// `.np-item`: a repository or a file of the new project, with a button to take it out.
-fn item(p: &Palette, glyph: &'static Icon, name: &str, meta: El, remove: impl Fn(&mut State) + 'static) -> El {
+fn item(p: &Palette, glyph: &'static Icon, name: &str, meta: Option<El>, remove: impl Fn(&mut State) + 'static) -> El {
     row()
         .key(format!("np-{name}"))
         .w_full()
@@ -120,7 +120,7 @@ fn item(p: &Palette, glyph: &'static Icon, name: &str, meta: El, remove: impl Fn
         .items_center()
         .child(icon(glyph, 15.0, p.ink3.c()))
         .child(label(name, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
-        .child(meta)
+        .children(meta)
         .child(small_button(p, &icons::CLOSE, 13.0).help("Remove").key(format!("np-remove-{name}")).on_press(remove))
 }
 
@@ -149,12 +149,12 @@ fn context(p: &Palette, form: &Form, now: f64) -> El {
     } else {
         let repos = form.repos.iter().map(|repo| {
             let slug = repo.slug.clone();
-            item(p, &icons::BOOK, &repo.slug, branch_select(p, repo), move |s| crate::repos::remove(s, &slug))
+            item(p, &icons::BOOK, &repo.slug, None, move |s| crate::repos::remove(s, &slug))
         });
         let files = form.files.iter().map(|file| {
             let name = file.name.clone();
             let size = label(format_bytes(file.size as f64), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
-            item(p, &icons::FILE, &file.name, size, move |s| {
+            item(p, &icons::FILE, &file.name, Some(size), move |s| {
                 if let Some(form) = projects::form(s) {
                     form.files.retain(|file| file.name != name);
                 }

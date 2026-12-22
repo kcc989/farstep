@@ -397,6 +397,10 @@ const waitingReasonOf = (report: WorkerReport) => {
 
 const quote = Box.quote;
 
+/** Prints the saved branch, or GitHub's default when the repository has no such branch. */
+const baseOf = (saved: string) =>
+  `git ls-remote --exit-code --heads origin ${quote(saved)} >/dev/null && echo ${quote(saved)} || git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\\(.*\\)\tHEAD$|\\1|p'`;
+
 const MODE_TEXT = {
   auto: "",
   acceptEdits:
@@ -973,7 +977,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               'git config --global user.name "Farstep"',
               'git config --global user.email "farstep@users.noreply.github.com"',
               "git fetch -q origin",
-              `if git ls-remote --exit-code --heads origin ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(branch)}; elif [ -n ${quote(base)} ] && git ls-remote --exit-code --heads origin ${quote(base)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(base)}; else git checkout -q -B ${quote(branch)} origin/${quote(primary.defaultBranch)}; fi`,
+              `if git ls-remote --exit-code --heads origin ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(branch)}; elif [ -n ${quote(base)} ] && git ls-remote --exit-code --heads origin ${quote(base)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(base)}; else git checkout -q -B ${quote(branch)} "origin/$(${baseOf(primary.defaultBranch)})"; fi`,
               ...SetupCache.setupLines({
                 environmentId: current.context?.environmentId ?? null,
                 script: current.context?.setupScript ?? "",
@@ -1651,7 +1655,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (repositoryHost(primary) === "farstep") return null;
 
           const out = yield* shIn(
-            `gh pr create --head ${quote(branch)} --base ${quote(primary.defaultBranch)} --title ${quote(current.summary.title)} --body ${quote(report.summary.slice(0, 60_000))} 2>&1 || true`,
+            `gh pr create --head ${quote(branch)} --base "$(${baseOf(primary.defaultBranch)})" --title ${quote(current.summary.title)} --body ${quote(report.summary.slice(0, 60_000))} 2>&1 || true`,
             yield* systemEnv,
           );
 
@@ -2611,6 +2615,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const compare = yield* get(
             Diff.GitHubCompare,
             `compare/${Diff.refPath(base)}...${Diff.refPath(branch)}`,
+          ).pipe(
+            // The repository may not have the saved branch; HEAD is its default.
+            Effect.catch(() => get(Diff.GitHubCompare, `compare/HEAD...${Diff.refPath(branch)}`)),
           );
 
           return { diff: Diff.ofCompare(primary.slug, base, branch, compare), problem: null };

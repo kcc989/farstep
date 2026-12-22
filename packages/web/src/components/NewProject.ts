@@ -15,7 +15,7 @@ import { field } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { choiceOf, newChatOptions, readNewChatModel } from "./Pages.ts";
-import { BranchSelect, RepoPicker } from "./Repositories.ts";
+import { RepoPicker } from "./Repositories.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -24,7 +24,6 @@ const Message = UiSchema.TaggedEnum({
   ChangedGoal: { value: Schema.String },
   ToggledPicker: {},
   PickedRepo: { repository: Repository },
-  PickedBranch: { slug: Schema.String, branch: Schema.String },
   RemovedRepo: { slug: Schema.String },
   AddedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   RemovedFile: { name: Schema.String },
@@ -58,11 +57,6 @@ const repoRow = (h: H, repo: Repository) =>
     .children(
       icon(h, "book", 15),
       h.span.class("np-item-name").children(repo.slug),
-      BranchSelect(h, {
-        key: `branch-${repo.slug}`,
-        props: { slug: repo.slug, branch: repo.defaultBranch },
-        onEmit: { Picked: ({ branch }) => Message.PickedBranch({ slug: repo.slug, branch }) },
-      }),
       h.button
         .class("icon-button ctx-small")
         .attr("type", "button")
@@ -137,11 +131,6 @@ export const NewProjectDialog = Html.component({
           name: $.model.named ? $.model.name : (repository.slug.split("/")[1] ?? ""),
           named: true,
           error: null,
-        }),
-      PickedBranch: ($, { slug, branch }) =>
-        $.evolve({
-          repos: (repos) =>
-            repos.map((item) => (item.slug === slug ? { ...item, defaultBranch: branch } : item)),
         }),
       RemovedRepo: ($, { slug }) =>
         $.evolve({ repos: (repos) => repos.filter((item) => item.slug !== slug) }),

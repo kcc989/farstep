@@ -32,7 +32,7 @@ import {
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
-import { BranchSelect, RepoPicker } from "./Repositories.ts";
+import { RepoPicker } from "./Repositories.ts";
 import { modelName, providerName } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
@@ -57,7 +57,6 @@ const Message = UiSchema.TaggedEnum({
   /** Make a repository stored in Farstep. */
   SubmittedRepo: {},
   PickedRepo: { repository: Repository },
-  PickedBranch: { slug: Schema.String, branch: Schema.String },
   ClosedRepo: {},
   ClickedRemoveRepo: { slug: Schema.String },
   PickedCredential: { id: Schema.String },
@@ -226,11 +225,6 @@ const ProjectEditor = Html.component({
           repos: (repos) => [...repos.filter((item) => item.slug !== repository.slug), repository],
           repoOpen: false,
           notice: null,
-        }),
-      PickedBranch: ($, { slug, branch }) =>
-        $.evolve({
-          repos: (repos) =>
-            repos.map((item) => (item.slug === slug ? { ...item, defaultBranch: branch } : item)),
         }),
       ClosedRepo: ($) => $.evolve({ repoOpen: false, repoDraft: "" }),
       ClickedRemoveRepo: ($, { slug }) =>
@@ -451,16 +445,7 @@ const ProjectEditor = Html.component({
                       repositoryHost(repo) === "farstep"
                         ? h.span.class("repo-host").children("Farstep")
                         : null,
-                      repositoryHost(repo) === "farstep"
-                        ? h.span.class("set-row-meta mono").children(repo.defaultBranch)
-                        : BranchSelect(h, {
-                            key: `branch-${repo.slug}`,
-                            props: { slug: repo.slug, branch: repo.defaultBranch },
-                            onEmit: {
-                              Picked: ({ branch }) =>
-                                Message.PickedBranch({ slug: repo.slug, branch }),
-                            },
-                          }),
+                      h.span.class("set-row-meta mono").children(repo.defaultBranch),
                       repositoryHost(repo) === "farstep" &&
                         h.props.project.repositories.some((saved) => saved.slug === repo.slug)
                         ? h.button

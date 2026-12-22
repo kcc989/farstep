@@ -18999,40 +18999,6 @@
       }
     },
     {
-      "name": "ListGitHubBranches",
-      "paramStructure": "by-name",
-      "params": [
-        {
-          "name": "slug",
-          "schema": {
-            "type": "string"
-          },
-          "required": true
-        }
-      ],
-      "result": {
-        "name": "result",
-        "schema": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      },
-      "x-effect-params-schema": {
-        "type": "object",
-        "properties": {
-          "slug": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "slug"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
       "name": "ForgetGitHubApp",
       "paramStructure": "by-name",
       "params": [],

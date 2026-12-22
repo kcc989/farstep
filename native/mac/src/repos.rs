@@ -1,16 +1,16 @@
 //! Choosing a repository from GitHub (`Repositories.ts`): the repositories the GitHub App may
-//! use, a lookup by name, and the branches of the ones that were picked.
+//! use, and a lookup by name.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use rune::{TextEdit, Tx};
 
-use crate::app::{Route, State, Update, now_ms, run_job, run_jobs};
+use crate::app::{State, Update, now_ms, run_job, run_jobs};
 use crate::generated::contract::{
     EmptyPayload, FindGitHubRepo, FindGitHubRepoPayload, GetGitHub, GetMe, GitHubLookup, GitHubRepositories,
-    GitHubRepository, GitHubStatus, ListGitHubBranches, ListGitHubRepos, Repository, RepositoryHost, Role,
-    StartGitHubApp, StartGitHubAppPayload,
+    GitHubRepository, GitHubStatus, ListGitHubRepos, Repository, RepositoryHost, Role, StartGitHubApp,
+    StartGitHubAppPayload,
 };
 use crate::integrations::{default_app_name, error_text, login_problem};
 use crate::layer::{Layer, marked};
@@ -307,13 +307,12 @@ pub fn pick(s: &mut State, slug: String, branch: String) {
     if is_taken(taken(s), &slug) {
         return;
     }
-    let repo = Repository { slug: slug.clone(), default_branch: branch, host: None };
+    let repo = Repository { slug, default_branch: branch, host: None };
     match &mut s.layer {
         Some(Layer::NewProject(form)) => form.add(repo),
         _ => s.project_repos.push(repo),
     }
     close(s);
-    read_branches(s, slug);
 }
 
 fn list(s: &mut State) -> &mut Vec<Repository> {
@@ -325,33 +324,6 @@ fn list(s: &mut State) -> &mut Vec<Repository> {
 
 pub fn remove(s: &mut State, slug: &str) {
     list(s).retain(|repo| repo.slug != slug);
-}
-
-pub fn set_branch(s: &mut State, slug: &str, branch: &str) {
-    if let Some(repo) = list(s).iter_mut().find(|repo| repo.slug == slug) {
-        repo.default_branch = branch.to_owned();
-    }
-}
-
-/// Reads a repository's branches once, for its menu.
-pub fn read_branches(s: &mut State, slug: String) {
-    if s.branches.contains_key(&slug) {
-        return;
-    }
-    run_job(s, move |client| {
-        let names = client.call::<ListGitHubBranches>(&FindGitHubRepoPayload { slug: slug.clone() });
-        Update::Branches(slug, names.ok())
-    });
-}
-
-/// Project settings shows its repositories: their menus need the branches.
-pub fn read_all_branches(s: &mut State) {
-    if let Route::ProjectSettings(_) = s.route {
-        let slugs: Vec<_> = s.project_repos.iter().filter(|repo| on_github(repo)).map(|r| r.slug.clone()).collect();
-        for slug in slugs {
-            read_branches(s, slug);
-        }
-    }
 }
 
 #[cfg(test)]
