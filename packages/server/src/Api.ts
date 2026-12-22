@@ -46,6 +46,7 @@ import {
 } from "@farstep/contract/Project";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { scheduleProblem } from "@farstep/contract/Schedule";
+import { issueProblem } from "@farstep/contract/Issue";
 import {
   ATTACHMENTS_FOLDER,
   MAX_ATTACHMENT_BYTES,
@@ -347,6 +348,9 @@ const validPath = (raw: string) => {
 
 const taskOrNotFound = <T>(task: T | null, id: ScheduledTaskId | string) =>
   task === null ? Effect.fail(notFound("scheduled task", id)) : Effect.succeed(task);
+
+const issueOrNotFound = <T>(issue: T | null, id: string) =>
+  issue === null ? Effect.fail(notFound("issue", id)) : Effect.succeed(issue);
 
 const bearer = (request: HttpServerRequest.HttpServerRequest) =>
   Option.fromNullishOr(request.headers["authorization"]).pipe(
@@ -3203,6 +3207,48 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap((stub) => stub.runScheduledTask(payload.taskId)),
               Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
             ),
+
+          ListIssues: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.issues())),
+
+          SaveIssue: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const problem = issueProblem(payload.title, payload.body);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              const issue = yield* stub.saveIssue(payload.issueId, {
+                title: payload.title.trim(),
+                body: payload.body.trim(),
+              });
+
+              return yield* issueOrNotFound(issue, payload.issueId ?? "");
+            }),
+
+          SetIssueState: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.setIssueState(payload.issueId, payload.state)),
+              Effect.flatMap((issue) => issueOrNotFound(issue, payload.issueId)),
+            ),
+
+          DeleteIssue: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.deleteIssue(payload.issueId)),
+            ),
+
+          StartIssue: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+
+              if ((yield* stub.get()).kind === "conversation")
+                return yield* new Invalid({ message: "A chat has no threads for issues." });
+
+              return yield* issueOrNotFound(
+                yield* stub.startIssue(payload.issueId),
+                payload.issueId,
+              );
+            }),
 
           ListFiles: (payload) =>
             storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.storage())),

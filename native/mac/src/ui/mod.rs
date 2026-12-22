@@ -11,6 +11,7 @@ mod environment;
 mod general;
 mod home;
 mod integrations;
+mod issues;
 mod layer;
 mod look;
 mod mcp;

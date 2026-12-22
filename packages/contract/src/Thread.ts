@@ -69,6 +69,8 @@ export const ChangeRequest = Schema.Struct({
   repository: Schema.String,
   branch: Schema.String,
   base: Schema.String,
+  /** The commit at the tip of the branch; checks are read by it. Missing on older changes. */
+  head: Schema.optionalKey(Schema.String),
   /** Commits on the branch that the base does not have. */
   commits: Schema.Number,
   files: Schema.Number,

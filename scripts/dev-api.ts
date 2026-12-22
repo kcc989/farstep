@@ -38,6 +38,7 @@ import {
   McpConnectionId,
   ProjectId,
   ScheduledTaskId,
+  IssueId,
   ThreadId,
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
@@ -61,6 +62,7 @@ import {
 } from "@farstep/contract/Project";
 import type { Run } from "@farstep/contract/Run";
 import { type ScheduledTask, scheduleProblem } from "@farstep/contract/Schedule";
+import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
   Entry,
@@ -633,6 +635,56 @@ const replaceSchedule = (next: ScheduledTask) => {
 
   if (index === -1) schedules.push(next);
   else schedules.splice(index, 1, next);
+
+  return next;
+};
+
+const issues: Array<Issue> = [
+  {
+    id: IssueId.make("iss_csv"),
+    number: 1,
+    title: "Import notes from a CSV file",
+    body: "One note for each line: title, then the text.",
+    state: "open",
+    threadId: ThreadId.make("thr_csv"),
+    createdAt: now - 50 * MINUTE,
+    updatedAt: now - 6 * MINUTE,
+  },
+  {
+    id: IssueId.make("iss_dark"),
+    number: 2,
+    title: "Dark theme flashes white on load",
+    body: "The page is white for a moment before the theme applies. Seen on Safari and Chrome.",
+    state: "open",
+    threadId: null,
+    createdAt: now - 30 * MINUTE,
+    updatedAt: now - 30 * MINUTE,
+  },
+  {
+    id: IssueId.make("iss_readme"),
+    number: 3,
+    title: "README does not say how to run the tests",
+    body: "",
+    state: "closed",
+    threadId: null,
+    createdAt: now - 3 * 24 * 60 * MINUTE,
+    updatedAt: now - 24 * 60 * MINUTE,
+  },
+];
+
+const issueOf = (issueId: string) => {
+  const issue = issues.find((item) => item.id === issueId);
+
+  return issue === undefined
+    ? Effect.fail(new NotFound({ what: "issue", id: issueId }))
+    : Effect.succeed(issue);
+};
+
+const replaceIssue = (next: Issue) => {
+  const index = issues.findIndex((item) => item.id === next.id);
+
+  if (index === -1) issues.push(next);
+  else issues.splice(index, 1, next);
 
   return next;
 };
@@ -2650,6 +2702,52 @@ const handlers = Api.toLayer({
     Effect.map(scheduleOf(taskId), (task) =>
       replaceSchedule({ ...task, runs: task.runs + 1, lastRunAt: Date.now() }),
     ),
+  ListIssues: () => Effect.sync(() => sortIssues(issues)),
+  SaveIssue: ({ issueId, title, body }) =>
+    Effect.gen(function* () {
+      const problem = issueProblem(title, body);
+
+      if (problem !== null) return yield* new Invalid({ message: problem });
+
+      if (issueId !== null)
+        return replaceIssue({
+          ...(yield* issueOf(issueId)),
+          title: title.trim(),
+          body: body.trim(),
+          updatedAt: Date.now(),
+        });
+
+      return replaceIssue({
+        id: IssueId.make(id("iss")),
+        number: Math.max(0, ...issues.map((item) => item.number)) + 1,
+        title: title.trim(),
+        body: body.trim(),
+        state: "open",
+        threadId: null,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }),
+  SetIssueState: ({ issueId, state }) =>
+    Effect.map(issueOf(issueId), (issue) =>
+      replaceIssue({ ...issue, state, updatedAt: Date.now() }),
+    ),
+  DeleteIssue: ({ issueId }) =>
+    Effect.sync(() => {
+      const index = issues.findIndex((item) => item.id === issueId);
+
+      if (index !== -1) issues.splice(index, 1);
+    }),
+  StartIssue: ({ issueId }) =>
+    Effect.map(issueOf(issueId), (issue) => {
+      const started = summary(id("thr"), `#${issue.number} ${issue.title}`, "Working", 0);
+
+      addThread({ ...started, updatedAt: Date.now() }, [
+        Entry.cases.User.make({ id: id("e"), at: Date.now(), text: issueTask(issue) }),
+      ]);
+
+      return replaceIssue({ ...issue, threadId: started.id, updatedAt: Date.now() });
+    }),
   ListCredentials: () => Effect.succeed(credentials),
   StartAuth: ({ provider, label, method, credentialId }) => {
     // A sign-in on a credential the owner has keeps its id. As on the real server, the id

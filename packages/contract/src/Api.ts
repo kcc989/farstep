@@ -28,6 +28,7 @@ import {
   McpConnectionId,
   ProjectId,
   ScheduledTaskId,
+  IssueId,
   ThreadId,
 } from "./Ids.ts";
 import {
@@ -46,6 +47,7 @@ import {
 } from "./Project.ts";
 import { MAX_REVIEW_COMMENTS, MAX_REVIEW_TEXT, ReviewComment, ThreadDiff } from "./Review.ts";
 import { ScheduledTask } from "./Schedule.ts";
+import { Issue } from "./Issue.ts";
 import { AuthSettings, Device, Invite, Me, Member, OAuthProvider, Passkey, Role } from "./User.ts";
 import { ShadowEntry } from "./SystemOne.ts";
 import {
@@ -758,6 +760,49 @@ const DeleteScheduledTask = Rpc.make("DeleteScheduledTask", {
   error: ApiError,
 });
 
+// Issues: notes of work to do, kept by the project.
+
+const ListIssues = Rpc.make("ListIssues", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(Issue),
+  error: ApiError,
+});
+
+/** Create (`issueId` null) or change an issue. Fails Invalid without a title. */
+const SaveIssue = Rpc.make("SaveIssue", {
+  payload: {
+    projectId: ProjectId,
+    issueId: Schema.NullOr(IssueId),
+    title: Schema.String,
+    body: Schema.String,
+  },
+  success: Issue,
+  error: ApiError,
+});
+
+/** Close or reopen an issue. */
+const SetIssueState = Rpc.make("SetIssueState", {
+  payload: { projectId: ProjectId, issueId: IssueId, state: Schema.Literals(["open", "closed"]) },
+  success: Issue,
+  error: ApiError,
+});
+
+const DeleteIssue = Rpc.make("DeleteIssue", {
+  payload: { projectId: ProjectId, issueId: IssueId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/**
+ * Start a thread that works on the issue. An issue whose thread is not resolved
+ * keeps that thread; the answer names it in `threadId`.
+ */
+const StartIssue = Rpc.make("StartIssue", {
+  payload: { projectId: ProjectId, issueId: IssueId },
+  success: Issue,
+  error: ApiError,
+});
+
 /** A pinned file is in every prompt of the project; other files are read on demand. */
 const PinFile = Rpc.make("PinFile", {
   payload: { projectId: ProjectId, path: Schema.String, pinned: Schema.Boolean },
@@ -1303,6 +1348,11 @@ export class Api extends RpcGroup.make(
   PauseScheduledTask,
   DeleteScheduledTask,
   RunScheduledTask,
+  ListIssues,
+  SaveIssue,
+  SetIssueState,
+  DeleteIssue,
+  StartIssue,
   ListCredentials,
   StartAuth,
   WarmSignIn,

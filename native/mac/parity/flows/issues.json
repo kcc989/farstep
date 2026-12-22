@@ -1,0 +1,12 @@
+[
+  { "t": 0.2, "type": "tap", "key": "row-proj_farstep" },
+  { "t": 2.0, "type": "tap", "key": "tab-issues" },
+  { "t": 3.0, "type": "tap", "key": "issue-new" },
+  { "t": 3.4, "type": "tap", "key": "issue-title" },
+  { "t": 3.6, "type": "type", "text": "Add a search box to the notes list" },
+  { "t": 6.0, "type": "tap", "key": "issue-body" },
+  { "t": 6.2, "type": "type", "text": "Filter notes by title as I type." },
+  { "t": 8.5, "type": "tap", "key": "issue-save" },
+  { "t": 10.5, "type": "tap", "key": "issue-iss_dark" },
+  { "t": 11.5, "type": "mark", "name": "end" }
+]

@@ -2,7 +2,13 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { WorkspaceSize } from "@farstep/contract/Api";
 import { Controls, type ControlsPatch, patchControls } from "@farstep/contract/Controls";
 import type { ModelChoice } from "@farstep/contract/Credential";
-import { McpConnectionId, ProjectId, ScheduledTaskId, ThreadId } from "@farstep/contract/Ids";
+import {
+  IssueId,
+  McpConnectionId,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@farstep/contract/Ids";
 import {
   CONTEXT_HOST,
   activityOf,
@@ -32,6 +38,7 @@ import { MAX_RUNS, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
 import { describeCron, ScheduledTask } from "@farstep/contract/Schedule";
+import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
 import { Entry, ThreadSummary, type Attachment, type Notification } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Alchemy from "alchemy";
@@ -836,6 +843,29 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           );
         });
 
+      const issues = kv
+        .list(Issue, "issue:")
+        .pipe(Effect.map((rows) => rows.map(([, issue]) => issue)));
+
+      const issueOf = (id: IssueId) =>
+        kv.get(Issue, `issue:${id}`).pipe(Effect.map(Option.getOrNull));
+
+      const saveIssue = (issue: Issue) =>
+        kv.put(Issue, `issue:${issue.id}`, issue).pipe(Effect.as(issue));
+
+      /** A thread's change merged: the issue it worked on is done. */
+      const closeIssueOf = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          if (next.change?.state !== "merged" || previous?.change?.state === "merged") return;
+
+          const issue = (yield* issues).find(
+            (item) => item.threadId === next.id && item.state === "open",
+          );
+
+          if (issue !== undefined)
+            yield* saveIssue({ ...issue, state: "closed", updatedAt: Date.now() });
+        });
+
       /**
        * Agent Memory learns from a finished turn here, off the thread's turn: an ingest can take
        * a minute, and the thread must not show Working for that time.
@@ -1042,6 +1072,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             if (previous !== null && previous.updatedAt > next.updatedAt) return;
 
             yield* kv.put(ThreadSummary, `thread:${next.id}`, next);
+            yield* closeIssueOf(previous, next);
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
@@ -1383,6 +1414,78 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             const task = yield* taskOf(id);
 
             return task === null ? null : yield* runTask(task, Date.now());
+          }),
+
+        issues: () => issues.pipe(Effect.map(sortIssues)),
+
+        /** Create (id null) or change an issue. Null when the id names no issue. */
+        saveIssue: (id: IssueId | null, draft: Pick<Issue, "title" | "body">) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+
+            if (id !== null) {
+              const existing = yield* issueOf(id);
+
+              return existing === null
+                ? null
+                : yield* saveIssue({ ...existing, ...draft, updatedAt: now });
+            }
+
+            // Numbers are never used again, also after a delete.
+            const number =
+              Option.getOrElse(yield* kv.get(Schema.Number, "issue-count"), () => 0) + 1;
+
+            yield* kv.put(Schema.Number, "issue-count", number);
+
+            return yield* saveIssue({
+              id: IssueId.make(newId("iss")),
+              number,
+              ...draft,
+              state: "open",
+              threadId: null,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }),
+
+        setIssueState: (id: IssueId, state: Issue["state"]) =>
+          Effect.gen(function* () {
+            const existing = yield* issueOf(id);
+
+            if (existing === null || existing.state === state) return existing;
+
+            return yield* saveIssue({ ...existing, state, updatedAt: Date.now() });
+          }),
+
+        deleteIssue: (id: IssueId) => kv.remove(`issue:${id}`),
+
+        /**
+         * A worker thread for the issue. The thread it has already is kept while that
+         * thread is not resolved. Null when the id names no issue.
+         */
+        startIssue: (id: IssueId) =>
+          Effect.gen(function* () {
+            const issue = yield* issueOf(id);
+
+            if (issue === null) return null;
+
+            const current = (yield* summaries).find((thread) => thread.id === issue.threadId);
+
+            if (current !== undefined && current.state !== "Resolved") return issue;
+
+            // The old thread's id is in the request id: a second press starts no second thread.
+            const summary = yield* startWorker(
+              `#${issue.number} ${issue.title}`.slice(0, 200),
+              issueTask(issue),
+              `issue:${issue.id}:${issue.threadId ?? "first"}`,
+            );
+
+            return yield* saveIssue({
+              ...issue,
+              state: "open",
+              threadId: summary.id,
+              updatedAt: Date.now(),
+            });
           }),
 
         /** Memory stored here before it moved to git: the seed of the project's repository. */

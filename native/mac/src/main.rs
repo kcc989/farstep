@@ -20,6 +20,7 @@ mod export;
 mod files;
 mod generated;
 mod integrations;
+mod issues;
 mod keys;
 mod layer;
 mod memory;
@@ -102,6 +103,15 @@ const SCENES: &[Scene] = &[
     ("context", |s| {
         open(s, Route::Project("proj_farstep".into()));
         context::show_now(s, &app::client(), None);
+    }),
+    // The project chat with its Issues tab, and with an issue open in it.
+    ("issues", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        issues::show_now(s, &app::client(), None);
+    }),
+    ("issue-open", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        issues::show_now(s, &app::client(), Some("iss_dark"));
     }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));

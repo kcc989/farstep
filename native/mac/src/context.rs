@@ -257,6 +257,7 @@ fn project(s: &State) -> Option<String> {
 /// Shows the Context tab, and reads the files again: agents save files too.
 pub fn show(s: &mut State) {
     s.context.open = true;
+    s.issues.open = false;
     let Some(id) = project(s) else { return };
     run_jobs(s, move |client, send| {
         let now = storage(client, &id);
@@ -277,6 +278,7 @@ pub fn show_now(s: &mut State, client: &Client, file: Option<&str>) {
 
 pub fn show_threads(s: &mut State) {
     s.context.open = false;
+    s.issues.open = false;
 }
 
 pub fn open_folder(s: &mut State, path: String) {
