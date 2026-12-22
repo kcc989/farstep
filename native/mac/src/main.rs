@@ -106,6 +106,7 @@ const SCENES: &[Scene] = &[
     ("mcp", |s| open_window(s, Route::Mcp("proj_farstep".into()))),
     ("skills", |s| open_window(s, Route::Skills("proj_farstep".into()))),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
+    ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("models", |s| open(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),

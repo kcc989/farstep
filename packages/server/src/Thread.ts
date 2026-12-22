@@ -83,7 +83,10 @@ import * as AutoFix from "./lib/AutoFix.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
+import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
+import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
+import * as SelfWake from "./lib/SelfWake.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as ToolSearch from "./lib/ToolSearch.ts";
 import * as Mcp from "./lib/Mcp.ts";
@@ -120,6 +123,27 @@ interface AutoFixHooks {
   run: Effect.Effect<void, never, RuntimeContext>;
   stop: Effect.Effect<void, never, RuntimeContext>;
 }
+
+/** A reminder that is due, and a look at the CI this thread waits for; set once both exist. */
+interface WakeHooks {
+  ring: (id: string) => Effect.Effect<void, never, RuntimeContext>;
+  ci: Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** Merges this thread's change, once the merge job exists. `head`: only that commit. */
+interface LandHooks {
+  run: (head: string | null) => Effect.Effect<boolean, never, RuntimeContext>;
+}
+
+/** Request ids that Farstep makes: such a message is not the owner's own. */
+const MACHINE_REQUEST =
+  /^(?:relay|route|sched|agent|issue|github-issue|evt|linear|autofix|appr|mcp|wake|ci|ask)[:-]/;
+
+/** The commit whose merge the owner approved, for the end of this turn. */
+const LAND_AFTER = "land-after";
+
+/** The commit that the running merge may take; none when the owner pressed Merge. */
+const LAND_HEAD = "land-head";
 
 /** Standing context the project hands a thread with each message. */
 export const TurnContext = Schema.Struct({
@@ -245,6 +269,19 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 
 /** An entry before the thread gives it an id and a time. */
 export type EntryDraft = DistributiveOmit<Entry, "id" | "at">;
+
+/** Why `change_open` did nothing, as its result. */
+const notOpened = (text: string) => ({ text, isError: true });
+
+/** What `ci_status` answers over MCP. */
+const CiAnswer = Schema.Struct({
+  result: Schema.Struct({
+    content: Schema.Array(Schema.Struct({ text: Schema.String })),
+    structuredContent: Schema.Struct({
+      state: Schema.Literals(["none", "pending", "success", "failure"]),
+    }),
+  }),
+});
 
 const MAX_FAILURES = 5;
 
@@ -1739,6 +1776,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // Auto-fix queues turns, so the turn code reaches its job through this holder.
       const autoFixArm: AutoFixHooks = { run: Effect.void, stop: Effect.void };
 
+      // The same for a merge that the agent asked for and the owner approved.
+      const landArm: LandHooks = { run: () => Effect.succeed(false) };
+
       /** Commit and push work in progress; git is the durable store. */
       const pushWork = (current: Meta) =>
         Effect.gen(function* () {
@@ -1906,6 +1946,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (current.turn !== null) dropped = current.turn.requestId;
 
           yield* saveMeta({ ...current, turn: null, queue: queueOf(current) });
+          yield* state.storage.delete(LAND_AFTER).pipe(Effect.ignore);
           yield* drive.cancel("turn").pipe(Effect.ignore);
         });
 
@@ -2417,6 +2458,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const open = yield* McpThread.openInputs(kv);
           const asks = yield* approvals.open;
+          const question = (yield* selfWake.questions)[0];
           const now = yield* meta;
           const idle = now.queue.length === 0 && now.summary.state !== "Resolved";
 
@@ -2427,6 +2469,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               "WaitingOnYou",
               "An MCP server needs your input to finish a tool call.",
             );
+          } else if (question !== undefined && idle) {
+            yield* setState("WaitingOnYou", question.question.slice(0, 300));
+          }
+
+          const head = yield* state.storage.get<string>(LAND_AFTER).pipe(Effect.orDie);
+
+          if (head !== undefined && idle) {
+            yield* state.storage.delete(LAND_AFTER).pipe(Effect.ignore);
+            yield* landArm.run(head);
           }
         }
 
@@ -2577,6 +2628,82 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
       });
 
+      // The wake jobs are made before what they run, so they read it here.
+      const waking: WakeHooks = {
+        ring: () => Effect.void,
+        ci: Effect.void,
+      };
+
+      const reminderJob = yield* Alchemy.makeCallback(
+        "reminder",
+        Effect.fn(function* (payload: { readonly id: string }) {
+          yield* waking.ring(payload.id);
+        }),
+      );
+
+      const ciJob = yield* Alchemy.makeCallback(
+        "ciwatch",
+        Effect.fn(function* () {
+          yield* waking.ci;
+        }),
+      );
+
+      /** The checks of a change, from the project tool server: it reaches both hosts. */
+      const ciNow = (change: string) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const gateway = yield* loopback(
+            InterceptProps.cases.Mcp.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+            }),
+          );
+
+          const response = yield* gateway.fetch(
+            HttpClientRequest.post(`https://farstep.internal/${PROJECT_SERVER}`).pipe(
+              HttpClientRequest.bodyText(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  method: "tools/call",
+                  params: { name: "ci_status", arguments: { change } },
+                }),
+                "application/json",
+              ),
+            ),
+          );
+
+          const { result } = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(CiAnswer))(
+            yield* response.text,
+          );
+
+          return { state: result.structuredContent.state, text: result.content[0]?.text ?? "" };
+        }).pipe(Effect.catch(() => Effect.succeed(null)));
+
+      const selfWake = SelfWake.make({
+        kv,
+        now: () => Date.now(),
+        append: (entry) => append(entry),
+        enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
+        scheduleReminder: (id, afterMs) =>
+          reminderJob.schedule(id, { after: afterMs, payload: { id } }).pipe(Effect.orDie),
+        startCi: ciJob.schedule("ci", { every: "1 minute", payload: null }).pipe(Effect.orDie),
+        stopCi: ciJob.cancel("ci").pipe(Effect.ignore),
+        ciNow,
+        autoFixes: (change) =>
+          meta.pipe(
+            Effect.map(({ summary }) => {
+              const [, repo = "", number = ""] = PR_URL.exec(summary.prUrl ?? "") ?? [];
+
+              return summary.autoFix === true && change === `${repo}#${number}`;
+            }),
+          ),
+      });
+
+      waking.ring = selfWake.ring;
+      waking.ci = selfWake.lookAtCi;
+
       // The poll callback is made before the MCP host that it runs, so it reads it here.
       const polling: McpPolling = { run: Effect.void };
 
@@ -2593,7 +2720,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const current = yield* meta;
 
           return yield* loopback(
-            InterceptProps.cases.Mcp.make({ projectId: current.summary.projectId }),
+            InterceptProps.cases.Mcp.make({
+              projectId: current.summary.projectId,
+              clientId: current.summary.id,
+            }),
           );
         }).pipe(Effect.mapError((cause) => new Mcp.McpError({ message: String(cause) }))),
         append: (entry) => append(entry),
@@ -2661,7 +2791,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * copy is removed after the merge. A change that does not merge cleanly goes
        * back to the owner.
        */
-      const landChange = (current: Meta, change: ChangeRequest, env: Record<string, string>) =>
+      const landChange = (
+        current: Meta,
+        change: ChangeRequest,
+        env: Record<string, string>,
+        head: string | null,
+      ) =>
         Effect.gen(function* () {
           const message = `${current.summary.title}\n\n${current.summary.report?.summary.slice(0, 4000) ?? ""}`;
           const copy = codeForkRemote(change.repository, current.summary.id);
@@ -2674,6 +2809,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               "cd /tmp/farstep-land",
               `git checkout -q -B ${quote(change.base)} ${quote(`origin/${change.base}`)} 2>&1 || exit 3`,
               `git fetch -q ${quote(copy)} ${quote(change.branch)} 2>/dev/null || git fetch -q origin ${quote(change.branch)} 2>&1 || exit 3`,
+              head === null
+                ? "true"
+                : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
               "git merge -q --squash FETCH_HEAD >/dev/null 2>&1 || exit 4",
               `git diff --cached --quiet || git -c user.name=Farstep -c user.email=farstep@farstep.internal commit -q -m ${quote(message)} 2>&1 || exit 3`,
               `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
@@ -2718,11 +2856,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }
           }
 
+          const why = new Map([
+            [
+              4,
+              `The change still does not merge cleanly into ${change.base}. Tell the thread how to fix the conflicts, then merge again.`,
+            ],
+            [
+              6,
+              "The change got new commits after you approved the merge. Look at it again, then merge.",
+            ],
+          ]);
+
           yield* setState(
             "WaitingOnYou",
-            out.exitCode === 4
-              ? `The change still does not merge cleanly into ${change.base}. Tell the thread how to fix the conflicts, then merge again.`
-              : `The merge did not finish: ${detail || `exit ${out.exitCode}`}`,
+            why.get(out.exitCode) ??
+              `The merge did not finish: ${detail || `exit ${out.exitCode}`}`,
           );
         });
 
@@ -2756,9 +2904,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
         const github = yield* systemEnv;
+        const head = (yield* state.storage.get<string>(LAND_HEAD).pipe(Effect.orDie)) ?? null;
 
         if (url === null) {
-          if (open !== null) yield* landChange(current, open, github);
+          if (open !== null) yield* landChange(current, open, github, head);
 
           return "done" as const;
         }
@@ -2785,9 +2934,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return "done" as const;
         }
 
+        const only = head === null ? "" : ` --match-head-commit ${quote(head)}`;
+
         const merged = yield* Box.sh(
           box,
-          `gh pr merge ${quote(url)} --squash --delete-branch 2>&1 || gh pr merge ${quote(url)} --squash --auto 2>&1`,
+          `gh pr merge ${quote(url)} --squash --delete-branch${only} 2>&1 || gh pr merge ${quote(url)} --squash --auto${only} 2>&1`,
           github,
         );
 
@@ -3027,6 +3178,73 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       autoFixArm.run = armAutoFix;
       autoFixArm.stop = autoFixJob.cancel("watch").pipe(Effect.ignore);
 
+      /** Start the merge of this thread's change. False: there is nothing to merge. */
+      const landNow = (head: string | null) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const change = current.summary.change;
+          const pr = current.summary.prUrl !== null;
+
+          if (current.summary.kind !== "worker" || (!pr && change?.state !== "open")) return false;
+
+          yield* append(
+            Entry.cases.Notice.make({
+              id: "",
+              at: 0,
+              text: pr
+                ? "Landing the pull request."
+                : `Merging the change into ${change?.base ?? "the default branch"}.`,
+            }),
+          );
+          yield* head === null
+            ? state.storage.delete(LAND_HEAD).pipe(Effect.ignore)
+            : state.storage.put(LAND_HEAD, head).pipe(Effect.orDie);
+          yield* setState("Landing");
+          yield* landing.schedule("land", { after: 0, payload: null }).pipe(Effect.orDie);
+
+          return true;
+        });
+
+      landArm.run = landNow;
+
+      /**
+       * One GitHub API request for the agent, through this chat's Egress: its controls,
+       * network access and token apply. The answer comes back whatever its status.
+       */
+      const githubCall = (
+        method: "GET" | "POST" | "PATCH" | "PUT",
+        path: string,
+        body: Schema.JsonObject | null,
+      ) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const proxy = yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            }),
+          );
+
+          const request = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
+            headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
+          });
+
+          const response = yield* proxy.fetch(
+            body === null
+              ? request
+              : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
+          );
+
+          return { status: response.status, text: yield* response.text };
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
+          ),
+        );
+
       return {
         init: (args: ThreadInit) =>
           Effect.gen(function* () {
@@ -3084,6 +3302,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (seen === true) return;
 
             yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
+
+            // The owner's own words answer open questions, and let the thread wake itself again.
+            if (shown === undefined && !MACHINE_REQUEST.test(requestId)) yield* selfWake.ownerWrote;
+
             const before = yield* meta;
 
             // An owner message waits for the turn before it, and can be taken back until then.
@@ -3124,7 +3346,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** The owner answered an MCP server's request for input. */
         answerMcp: (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
           Effect.gen(function* () {
-            yield* mcp.answer(inputId, answers);
+            if (SelfWake.isQuestion(inputId)) yield* selfWake.answer(inputId, answers);
+            else yield* mcp.answer(inputId, answers);
 
             const current = yield* meta;
 
@@ -3199,6 +3422,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         linearAccess: () => meta.pipe(Effect.map((current) => linearAccess(controlsOf(current)))),
 
         /** What this chat's agent may do on GitHub, for the egress proxy. */
+        githubRequest: (
+          method: "GET" | "POST" | "PATCH" | "PUT",
+          path: string,
+          body: Schema.JsonObject | null,
+        ) => githubCall(method, path, body),
+
         githubAccess: () => meta.pipe(Effect.map((current) => githubAccess(controlsOf(current)))),
 
         setControls: (patch: ControlsPatch) =>
@@ -3582,30 +3811,114 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Merge the thread's pull request (the owner's Land action). */
-        land: () =>
+        land: () => landNow(null),
+
+        /**
+         * A merge that an agent asked for and the owner approved, of exactly the commit
+         * `head`. This thread's own merge waits for the end of its turn. A string is why not.
+         */
+        landApproved: (head: string, own: boolean) =>
           Effect.gen(function* () {
             const current = yield* meta;
 
-            const change = current.summary.change;
-            const pr = current.summary.prUrl !== null;
+            if (own) {
+              yield* state.storage.put(LAND_AFTER, head).pipe(Effect.orDie);
 
-            if (current.summary.kind !== "worker" || (!pr && change?.state !== "open"))
-              return false;
+              return null;
+            }
 
-            yield* append(
-              Entry.cases.Notice.make({
-                id: "",
-                at: 0,
-                text: pr
-                  ? "Landing the pull request."
-                  : `Merging the change into ${change?.base ?? "the default branch"}.`,
-              }),
-            );
-            yield* setState("Landing");
-            yield* landing.schedule("land", { after: 0, payload: null }).pipe(Effect.orDie);
+            if (current.turn !== null || current.queue.length > 0)
+              return "that thread is working now. Try again when it is done.";
 
-            return true;
+            return (yield* landNow(head)) ? null : "that thread has nothing to merge.";
           }),
+
+        /** Push the agent's commits and open the change of this thread for review. */
+        openChange: (title: string, body: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const branch = current.summary.branch;
+            const primary = current.context?.repositories[0];
+
+            if (branch === null || primary === undefined)
+              return notOpened("This thread has no repository, so it has no change to open.");
+
+            const onGithub = repositoryHost(primary) === "github";
+
+            if (onGithub && githubAccess(controlsOf(current)).write !== "allow")
+              return notOpened(
+                "GitHub changes are off for this chat. Ask the owner to allow them.",
+              );
+
+            const out = yield* shIn(
+              [
+                `[ -z "$(git status --porcelain --untracked-files=no)" ] || exit 9`,
+                `git push -q origin HEAD:refs/heads/${quote(branch)} 2>&1 || exit 5`,
+              ].join("\n"),
+              yield* systemEnv,
+            );
+
+            if (out.exitCode === 9)
+              return notOpened("There are changes that are not committed. Commit them first.");
+
+            if (out.exitCode !== 0)
+              return notOpened(`The push failed: ${out.output.trim().slice(-600) || out.exitCode}`);
+
+            if (!onGithub) {
+              const change = yield* readChange(current);
+
+              if (change === null) return notOpened("The branch has no commits of its own yet.");
+
+              yield* setSummary({ change });
+
+              return {
+                text: `The change request is open: ${change.files} files, +${change.insertions} -${change.deletions}, ${change.branch} into ${change.base}. Its text for the owner is your report at the end of this turn.`,
+                isError: false,
+              };
+            }
+
+            if (current.summary.prUrl !== null)
+              return { text: `Pushed to ${current.summary.prUrl}.`, isError: false };
+
+            const answer = yield* githubCall("POST", `${GitHubWork.repoPath(primary.slug)}/pulls`, {
+              title,
+              body,
+              head: branch,
+              base: primary.defaultBranch,
+            });
+
+            const url = /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(answer.text)?.[0];
+
+            if (answer.status !== 201 || url === undefined)
+              return notOpened(`GitHub answered ${answer.status}: ${answer.text.slice(0, 600)}`);
+
+            yield* setSummary({ prUrl: url });
+
+            return { text: `Opened ${url}.`, isError: false };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({
+                text: `The change was not opened: ${String(error)}`,
+                isError: true,
+              }),
+            ),
+          ),
+
+        /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
+        approveCall: (tool: string, input: string) => approvals.approve(tool, input),
+
+        /** Why this chat's controls turn a tool off, or null. */
+        refusalOf: (tool: string, readOnly: boolean) =>
+          meta.pipe(
+            Effect.map((current) => Approvals.refusal(controlsOf(current), tool, readOnly)),
+          ),
+
+        remind: (minutes: number, note: string) => selfWake.remind(minutes, note),
+
+        watchCi: (change: string) => selfWake.watch(change),
+
+        askOwner: (question: string, options: ReadonlyArray<string>) =>
+          selfWake.ask(question, options),
 
         /** Turn auto-fix on or off for the thread's pull request. */
         setAutoFix: (on: boolean) =>

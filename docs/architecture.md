@@ -150,7 +150,7 @@ Connections belong to the project. Tokens live in the `Project` DO, encrypted.
 ### Tool search
 
 Each model call reads every loaded tool definition, so many connected servers cost context
-and time. Farstep's own servers (`memory`, `cards`, `files`) are always loaded; the tools of
+and time. Farstep's own servers (`memory`, `cards`, `files`, `project`) are always loaded; the tools of
 connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
 
 - Mode A: when the connected servers' definitions take more than 10% of the context window, or

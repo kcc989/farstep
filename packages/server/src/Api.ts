@@ -96,6 +96,10 @@ import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
+import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as GitHubWork from "./lib/GitHubWork.ts";
+import type * as OwnerTools from "./lib/OwnerTools.ts";
+import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
@@ -1392,6 +1396,191 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
+    /**
+     * The log of a GitHub Actions job, for a chat that may read GitHub. GitHub answers with
+     * a short-lived link to its log storage, which takes no token.
+     */
+    const githubJobLog = (
+      access: Effect.Effect<{ readonly read: boolean }, never, RuntimeContext>,
+      slug: string,
+      job: string,
+    ) =>
+      Effect.gen(function* () {
+        const token = (yield* access).read ? yield* githubToken(slug.split("/")[0] ?? "") : null;
+
+        if (token === null) return null;
+
+        return yield* Effect.tryPromise(async () => {
+          const first = await fetch(
+            `https://api.github.com${GitHubWork.repoPath(slug)}/actions/jobs/${encodeURIComponent(job)}/logs`,
+            {
+              headers: { authorization: `Bearer ${token}`, "user-agent": "farstep" },
+              redirect: "manual",
+            },
+          );
+
+          const link = first.headers.get("location");
+
+          if (link === null || !link.startsWith("https://")) return null;
+
+          const log = await fetch(link);
+
+          return log.ok ? await log.text() : null;
+        }).pipe(Effect.orElseSucceed(() => null));
+      });
+
+    /** Farstep's own actions for agents: threads and issues of the caller's project. */
+    const projectServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
+      Effect.gen(function* () {
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const project = projects.getByName(props.projectId);
+        const threadId = props.threadId ?? props.clientId ?? "";
+        const all = yield* project.threads();
+        const self = all.find((thread) => thread.id === threadId);
+
+        if (self === undefined) return denied("the project server needs a thread of this project");
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+        const info = yield* project.get();
+
+        const idOf = (number: number) =>
+          project
+            .issues()
+            .pipe(Effect.map((issues) => issues.find((issue) => issue.number === number)?.id));
+
+        const stub = threads.getByName(threadId);
+
+        const approve = (tool: string, input: string) =>
+          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input);
+
+        const onGithub = info.repositories
+          .filter((repo) => repositoryHost(repo) === "github")
+          .map((repo) => repo.slug);
+
+        /** A stored repository's pipelines. Its name comes from a change of this project. */
+        const pipelinesOf = (name: string) => pipelineOf(info.id, name).pipe(Effect.orDie);
+
+        const change: ChangeTools.Deps = {
+          caller: threadId,
+          threads: project.threads(),
+          githubRepos: onGithub,
+          github: (method, path, content) => stub.githubRequest(method, path, content),
+          githubLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
+          open: (title, content) => stub.openChange(title, content),
+          storedDiff: (id) => threads.getByName(id).changeDiff(),
+          approve,
+          land: (id, head) => threads.getByName(id).landApproved(head, id === threadId),
+          checks: (repository, sha) =>
+            pipelinesOf(repository).pipe(
+              Effect.flatMap((found) => found.stub.checks(repository, [sha])),
+              Effect.map((list) => list[0] ?? Checks.noChecks(repository, sha)),
+            ),
+          pipeline: (repository, id) =>
+            pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.get(id))),
+          pipelineLog: (repository, id, step) =>
+            pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.log(id, step))),
+          startPipeline: (repository, branch, sha, holder) =>
+            Effect.gen(function* () {
+              const found = yield* pipelinesOf(repository);
+
+              // A thread from before the copies has its branch in the repository itself.
+              const copied = yield* codeRepos.get(codeForkStore(found.store, holder)).pipe(
+                Effect.as(true),
+                Effect.orElseSucceed(() => false),
+              );
+
+              return yield* found.stub.start({
+                projectId: info.id,
+                store: found.store,
+                repository,
+                defaultBranch: found.repo.defaultBranch,
+                branch,
+                sha,
+                trigger: "manual",
+                fork: copied ? holder : null,
+              });
+            }),
+          watch: (name) => stub.watchCi(name),
+        };
+
+        const ownerTools: OwnerTools.Deps = {
+          now: () => Date.now(),
+          remind: (minutes, note) => stub.remind(minutes, note),
+          schedules: project.scheduledTasks(),
+          createSchedule: (draft) => project.saveScheduledTask(null, draft),
+          pauseSchedule: (task, paused) => project.pauseScheduledTask(task.id, paused),
+          deleteSchedule: (task) => project.deleteScheduledTask(task.id),
+          project: Effect.succeed(info),
+          environment:
+            info.environmentId === null
+              ? Effect.succeed(null)
+              : owner().environment(info.environmentId),
+          saveEnvironment: (next) => owner().saveEnvironment(next, {}),
+          saveInstructions: (instructions) => project.update({ instructions }),
+          approve,
+          ask: (question, options) => stub.askOwner(question, options),
+        };
+
+        const reply = yield* ProjectMcp.handle(
+          {
+            change,
+            owner: ownerTools,
+            refusal: (tool, readOnly) => stub.refusalOf(tool, readOnly),
+            threads: project.threads(),
+            start: (title, task) => project.agentStart(threadId, title, task),
+            message: (to, message) =>
+              project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
+            issues: project.issues(),
+            createIssue: (draft) =>
+              project
+                .saveIssue(null, draft)
+                .pipe(
+                  Effect.flatMap((issue) =>
+                    issue === null
+                      ? Effect.die("a new issue was not saved")
+                      : Effect.succeed(issue),
+                  ),
+                ),
+            countIssue: project.countAgentIssue(threadId),
+            saveIssue: (number, draft) =>
+              idOf(number).pipe(
+                Effect.flatMap((id) =>
+                  id === undefined ? Effect.succeed(null) : project.saveIssue(id, draft),
+                ),
+              ),
+            setIssueState: (number, state) =>
+              idOf(number).pipe(
+                Effect.flatMap((id) =>
+                  id === undefined ? Effect.succeed(null) : project.setIssueState(id, state),
+                ),
+              ),
+            startIssue: (number) => project.agentStartIssue(threadId, number),
+            githubRepos: onGithub,
+            github: change.github,
+            startGithubIssue: (key, title, task) =>
+              project.agentStartGithubIssue(threadId, key, title, task),
+          },
+          {
+            threadId,
+            kind: info.kind === "conversation" ? "chat" : self.kind,
+          },
+          body.value,
+        );
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
     /** Claude Code's permission prompt tool, answered by the calling thread. */
     const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
@@ -1440,6 +1629,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (name === CARDS_SERVER) return yield* cardsServer(request);
 
         if (name === FilesMcp.FILES_SERVER) return yield* filesServer(props.projectId, request);
+
+        if (name === ProjectMcp.PROJECT_SERVER) return yield* projectServer(props, request);
 
         if (name === Artifacts.ARTIFACTS_SERVER)
           return yield* artifactsServer(props.projectId, request);
@@ -3788,6 +3979,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.name === FilesMcp.FILES_SERVER) {
                 return yield* new Invalid({
                   message: `"${FilesMcp.FILES_SERVER}" is the built-in project files server. Pick another name.`,
+                });
+              }
+
+              if (payload.name === ProjectMcp.PROJECT_SERVER) {
+                return yield* new Invalid({
+                  message: `"${ProjectMcp.PROJECT_SERVER}" is the built-in project server. Pick another name.`,
                 });
               }
 

@@ -1,0 +1,60 @@
+# Farstep's own tools for agents
+
+Every thread has a built-in MCP server, `project`, with Farstep's own actions. Pi threads and
+Claude Code threads get the same tools. Antigravity threads have no MCP servers yet, so they do
+not have them. A chat that belongs to no project gets the last group only.
+
+| Tools                                                                         | What they do                                                                           |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `thread_list`, `thread_read`, `thread_start`, `thread_message`                | Other threads. The result says at once whether a thread started or a message was sent. |
+| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`     | The project's issues, or with `repository` the issues of a GitHub repository.          |
+| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`  | Pull requests on GitHub and change requests on stored repositories.                    |
+| `change_merge`                                                                | Merge, always with the owner's approval.                                               |
+| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                  | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
+| `settings_read`, `settings_update`, `secret_request`                          | Instructions and environment. A change always needs the owner's approval.              |
+| `wake_me`, `schedule_list`, `schedule_create`, `schedule_update`, `ask_owner` | Reminders, tasks that repeat, and a question card.                                     |
+
+## One name for a change
+
+`change` is a thread id, or `owner/name#12` for a GitHub pull request. Without it, the tools
+use the caller's own change. The same tools work on both hosts.
+
+## Permissions
+
+- The tools pass the same gate as every tool (`lib/Approvals.ts`). The server also applies the
+  chat's "off" and plan-mode rules itself, for a CLI that asks no one.
+- `change_merge` and `settings_update` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
+  each time, in every mode. One yes is good for one call with the same input, and there is no
+  "allow in this chat". For a merge the input holds the commit: a push after the approval asks
+  again, and the merge itself takes only that commit.
+- GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the
+  environment's network access apply. Only repositories of the project can be named. Job logs
+  are read by the Api Worker, with the App's token.
+- No tool shows the value of a variable or a secret. `secret_request` asks the owner to add
+  one in Settings.
+
+## Limits
+
+| What                                         | Limit                                                      |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| Threads started by one worker's agent        | 3 an hour                                                  |
+| Threads started by all agents of a project   | 10 an hour (the project chat's routing blocks not counted) |
+| Messages from one thread                     | 6 an hour, with the `farstep-message` blocks               |
+| Issues created by one thread                 | 20 an hour                                                 |
+| Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                     |
+| Scheduled tasks                              | 10 in a project, each at most once an hour                 |
+
+## The project chat still routes with blocks
+
+`thread_start` and `thread_message` are for workers. The project chat keeps its
+`farstep-route` blocks, which the routing eval measures (docs/routing-eval.md). Move it to the
+tools only when the eval shows they are at least as good.
+
+## GitHub App permission
+
+`ci_start` runs failed jobs again, which needs "Actions: write". New Apps ask for it. For an
+App made before, the owner changes it on GitHub (App settings, Permissions) and accepts it for
+each installation. Without it `ci_start` says so, and the other tools work.
+
+Code: `lib/ProjectMcp.ts` (server, threads, issues), `lib/ChangeTools.ts`, `lib/OwnerTools.ts`,
+`lib/GitHubWork.ts`, `lib/SelfWake.ts` (reminders, CI, questions), and `projectServer` in `Api.ts`.

@@ -104,6 +104,17 @@ export const LINEAR_KEYS: ReadonlyArray<string> = ["linear", "linear_write"];
 /** Every key that Farstep's proxies enforce instead of the CLI. */
 export const PROXY_KEYS: ReadonlyArray<string> = [...GITHUB_KEYS, ...LINEAR_KEYS];
 
+/**
+ * Tools the owner is asked about each time, whatever the controls say: a merge and a change
+ * of the project's settings. There is no "allow in this chat" for them.
+ */
+export const ALWAYS_ASKED_LABELS = new Map([
+  ["mcp__project__change_merge", "Merge this change"],
+  ["mcp__project__settings_update", "Change the project's settings"],
+]);
+
+export const ALWAYS_ASKED: ReadonlyArray<string> = [...ALWAYS_ASKED_LABELS.keys()];
+
 export type BuiltinTool = keyof typeof TOOL_KEYS;
 
 export const DEFAULT_CONTROLS: EffectiveControls = {

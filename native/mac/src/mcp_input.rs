@@ -196,6 +196,13 @@ pub fn submit(s: &mut State, input_id: &str, requests: &[McpInputRequest]) {
     }
 }
 
+/// Answers the agent's own question (`ask_owner`) with one of its choices.
+pub fn choose(s: &mut State, input_id: &str, choice: &str) {
+    let content = BTreeMap::from([("answer".to_owned(), McpInputAnswerContent::V0(choice.to_owned()))]);
+    let answer = McpInputAnswer { action: EntryMcpInputDoneAction::Accept, content: Some(content) };
+    send(s, input_id, BTreeMap::from([("answer".to_owned(), answer)]));
+}
+
 /// Declines every part of the request.
 pub fn decline(s: &mut State, input_id: &str, requests: &[McpInputRequest]) {
     let no = |request: &McpInputRequest| {

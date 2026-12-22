@@ -3,7 +3,8 @@
 The **Issues** tab of a project chat (beside Threads and Context, web and Mac)
 lists the project's issues. An issue is a note of work to do: a title and a
 description. The project keeps it; no code host is needed, and GitHub issues are
-not copied here.
+not copied here. Agents can read and write both kinds with their tools
+(docs/agent-tools.md).
 
 - **New issue** writes one. Numbers count from 1 in each project and are not
   used again.
@@ -26,7 +27,6 @@ listed first, after those that need you.
 ## Limits
 
 - A pull request merged on GitHub does not close the issue; close it yourself.
-- Agents can't open or read issues yet.
 - No labels, comments or people on issues.
 - The Threads tab does not show the checks of a pull request on GitHub. The
   thread itself shows them.
