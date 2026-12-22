@@ -170,9 +170,6 @@ const readProfile = () => {
   return access === undefined ? undefined : { access, account: account ?? "" };
 };
 
-const alchemy = (...command: ReadonlyArray<string>) =>
-  Bun.spawnSync(["bun", "alchemy", ...command], { stdio: ["inherit", "inherit", "inherit"] });
-
 let token = known("CLOUDFLARE_API_TOKEN");
 let accountId = known("CLOUDFLARE_ACCOUNT_ID");
 let browser = token === "" && known("ALCHEMY_PROFILE") === PROFILE;
@@ -191,17 +188,19 @@ if (browser) {
       stderr: "ignore",
     });
   } else {
-    say("\n  Alchemy opens the Cloudflare sign-in. Choose:");
     say(
-      `    ${bold("OAuth")}, then ${bold("All Scopes")} (or Basic Scopes if you skip Access and your own domain),`,
+      "\n  Approve the sign-in in the browser. It asks only for what Farstep needs (docs/self-host.md).\n",
     );
-    say("    approve in the browser, then pick the account.\n");
     Bun.spawnSync(["bun", "alchemy", "profile", "create", PROFILE], {
       stdout: "ignore",
       stderr: "ignore",
     });
 
-    if (alchemy("profile", "edit", "--profile", PROFILE, "--add", "Cloudflare").exitCode !== 0)
+    const signIn = Bun.spawnSync(["bun", "scripts/cloudflare-sign-in.ts", PROFILE], {
+      stdio: ["inherit", "inherit", "inherit"],
+    });
+
+    if (signIn.exitCode !== 0)
       fail(`The Cloudflare sign-in did not finish. Run \`${COMMAND}\` again.`);
   }
 
