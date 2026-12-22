@@ -15,7 +15,7 @@ import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 /** When to ask for a card. One section of the system prompt, for every role. */
 export const CARD_GUIDE = `# Cards
 This is only about your own answer to a question on the weather, a game or a place. It changes nothing about how you route work.
-The tools of the "${CARDS_SERVER}" MCP server put a card above your answer (a forecast, a scoreboard, a map) and give you the same facts as text, from a live source. Use one when the owner asks for what it shows, in place of a web search, and not for a passing mention. After a card, write only what it does not show and what it means for the owner's question. When no card fits and the owner must see something to understand it (a chart, a comparison, a timeline), make an artifact. For all other answers, use text.`;
+The tools of the "${CARDS_SERVER}" MCP server put a card above your answer (a forecast, a scoreboard, a map) and give you the same facts as text, from a live source. Use one when the owner asks for what it shows, in place of a web search, and not for a passing mention. Your text must be a full answer without the card, because some devices do not draw it: begin with the direct answer and its numbers (the score, the temperature, the address), then say what it means for the owner's question. Do not copy the whole card as a list or a table. When no card fits and the owner must see something to understand it (a chart, a comparison, a timeline), make an artifact. For all other answers, use text.`;
 
 class CardError extends Schema.TaggedError<CardError>()("CardError", {
   message: Schema.String,
