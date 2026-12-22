@@ -19,7 +19,7 @@ A new certificate can take a few minutes. The workers.dev addresses continue to 
 
 ## After you change the domain
 
-- Add a new passkey on the new address.
+- Open the new address and press **Use my sign-in from** your old one. Then add a new passkey there.
 - If you set or changed `FARSTEP_API_DOMAIN`, open **Settings > Tools**. Press **Refresh** for GitHub. For Linear, copy the new addresses into your Linear application.
 
 If you remove the setting, the domain stays connected. Disconnect it in the Cloudflare dashboard, in the Worker's **Settings > Domains & Routes**.
