@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 /**
  * The Linear integration: one Linear OAuth app per deployment, which the owner
- * makes in Linear's settings and pastes into Settings > Integrations. Farstep
+ * makes in Linear's settings and pastes into Settings > Tools. Farstep
  * signs in as the app (actor=app), so agents act as the app in Linear and can be
  * mentioned or delegated issues. Containers never see a token: the MCP gateway
  * and the egress proxy add it.

@@ -333,7 +333,7 @@ export const NewChatPage = Html.component({
               current === ""
                 ? h.a
                     .class("model-picker")
-                    .attr("href", AppRoute.Settings.href())
+                    .attr("href", AppRoute.Models.href())
                     .children(h.span.class("model-picker-model").children("Connect a model"))
                 : ModelMenu(h, {
                     key: "new-chat-model",

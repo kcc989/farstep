@@ -18,7 +18,7 @@ To turn it off, set `FARSTEP_ACCESS=off` and deploy.
 ## Apps and the command line
 
 - **Mac app**: press **Sign in with browser** on its This device page, or use a service token.
-- **Desktop and mobile apps**: make a service token in **Zero Trust > Access > Service credentials**. Paste its client ID and secret in **Settings > This device > Cloudflare Access**.
+- **Desktop and mobile apps**: make a service token in **Zero Trust > Access > Service credentials**. Paste its client ID and secret in **Settings > Account > Connection details**.
 - **Command line**: set `FARSTEP_ACCESS_CLIENT_ID` and `FARSTEP_ACCESS_CLIENT_SECRET`.
 
 ## What stays open

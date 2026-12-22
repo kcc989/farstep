@@ -85,9 +85,7 @@ const connect = (
     return h.div
       .class("repo-connect")
       .children(
-        h.p.children(
-          "GitHub is not connected yet. An admin connects it in Settings > Integrations.",
-        ),
+        h.p.children("GitHub is not connected yet. An admin connects it in Settings > Tools."),
       );
 
   if (status.app !== null)
@@ -105,7 +103,7 @@ const connect = (
     .children(
       h.p.children(
         failed
-          ? "The connection to GitHub could not be started. Try it in Settings > Integrations."
+          ? "The connection to GitHub could not be started. Try it in Settings > Tools."
           : "Connect GitHub to choose from your repositories. GitHub asks you to confirm an App, then which repositories it may use. They show up here.",
       ),
       h.div
@@ -121,7 +119,7 @@ const connect = (
             : outside(h, startUrl, "Connect GitHub", true),
           h.a
             .class("repo-link")
-            .attr("href", AppRoute.Integrations.href())
+            .attr("href", AppRoute.Tools.href())
             .children("Use an organization"),
         ),
     );

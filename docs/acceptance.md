@@ -5,7 +5,7 @@ Every check runs on the real deployment through the public RPC contract.
 
 ```sh
 export FARSTEP_API=https://<name>-api-prod-<id>.<subdomain>.workers.dev   # the Api URL from the deploy
-export FARSTEP_TOKEN=…   # Settings → This device → owner token
+export FARSTEP_TOKEN=…   # Settings > Account > Signed in on > Make a token
 ```
 
 After each deploy of stage prod, CI runs `bun scripts/acceptance.ts smoke`: one real message per

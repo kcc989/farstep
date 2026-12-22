@@ -14,7 +14,7 @@ The command line works from a copy of the repository. It needs [Bun](https://bun
    bun install
    ```
 
-2. In the app, open **Settings > Profile and sign-in > Devices** and make a token.
+2. In the app, open **Settings > Account > Signed in on** and make a token.
 
 3. Set your server and the token:
 

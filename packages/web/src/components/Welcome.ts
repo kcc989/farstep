@@ -59,7 +59,7 @@ const stepSub = {
   model:
     "Sign in with a subscription you already pay for, or add an API key. Agents need at least one model.",
   tools:
-    "Optional. Agents open pull requests, answer reviews and pick up Linear issues once these are connected. You can do this later in Settings > Integrations.",
+    "Optional. Agents open pull requests, answer reviews and pick up Linear issues once these are connected. You can do this later in Settings > Tools.",
   deploys:
     "Optional. Connect the Cloudflare account that your projects go live on. It can be the account that runs Farstep, or another one.",
   you: "Optional. A few lines about you and how you like answers. They go into every chat and thread.",

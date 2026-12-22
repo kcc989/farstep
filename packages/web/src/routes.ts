@@ -9,9 +9,13 @@ export const AppRoute = Route.union({
   NewProject: Route.make("/new"),
   /** The welcome flow: model, GitHub and Linear, Cloudflare, preferences, first chat. */
   Welcome: Route.make("/welcome"),
+  /** Models, by the address that sign-in links and OpenRouter's way back use. */
   Settings: Route.make("/settings"),
+  General: Route.make("/settings/general"),
+  /** General, by its old address. */
   Device: Route.make("/settings/device"),
   Account: Route.make("/settings/account"),
+  Team: Route.make("/settings/team"),
   People: Route.make("/settings/people"),
   Organization: Route.make("/settings/organization"),
   Memory: Route.make("/settings/memory"),
@@ -21,6 +25,8 @@ export const AppRoute = Route.union({
   Models: Route.make("/settings/models"),
   Usage: Route.make("/settings/usage"),
   Runs: Route.make("/settings/runs"),
+  Tools: Route.make("/settings/tools"),
+  /** Tools and Team, by the addresses of the pages they took in. */
   Integrations: Route.make("/settings/integrations"),
   Project: Route.make("/p/:projectId", { params: { projectId: Schema.String } }),
   ProjectSettings: Route.make("/p/:projectId/settings", { params: { projectId: Schema.String } }),
@@ -90,24 +96,57 @@ export const projectSettingsOf = (
   return projectId !== null && Schema.is(ProjectSection)(section) ? { projectId, section } : null;
 };
 
-/** The pages of the account's settings, which have a sidebar of their own. */
-const accountSections: ReadonlyArray<Section> = [
-  "credentials",
-  "device",
-  "account",
-  "people",
-  "organization",
-  "memory",
-  "controls",
-  "generalSkills",
+/** The pages of the account's settings, in the order the window lists them. */
+export const SettingsSection = Schema.Literals([
+  "general",
   "preferences",
   "models",
-  "usage",
-  "runs",
-  "integrations",
+  "tools",
+  "account",
+  "team",
+]);
+
+export type SettingsSection = typeof SettingsSection.Type;
+
+/** A page that opens from a section and has a way back to it. */
+export const SettingsPart = Schema.Literals(["memory", "skills"]);
+
+export type SettingsPart = typeof SettingsPart.Type;
+
+export interface SettingsPlace {
+  readonly section: SettingsSection;
+  readonly part: SettingsPart | null;
+}
+
+const place = (section: SettingsSection, part: SettingsPart | null = null): SettingsPlace => ({
+  section,
+  part,
+});
+
+const { guards } = AppRoute;
+
+const settingsPlaces: ReadonlyArray<
+  readonly [is: (route: AppRoute) => boolean, place: SettingsPlace]
+> = [
+  [guards.General, place("general")],
+  [guards.Device, place("general")],
+  [guards.Preferences, place("preferences")],
+  [guards.Memory, place("preferences", "memory")],
+  [guards.Settings, place("models")],
+  [guards.Models, place("models")],
+  [guards.Tools, place("tools")],
+  [guards.Integrations, place("tools")],
+  [guards.Controls, place("tools")],
+  [guards.GeneralSkills, place("tools", "skills")],
+  [guards.Account, place("account")],
+  [guards.Team, place("team")],
+  [guards.People, place("team")],
+  [guards.Organization, place("team")],
 ];
 
-export const isAccountSettings = (section: Section) => accountSections.includes(section);
+/** The account settings a route shows, or null on every other page. */
+export const accountSettingsOf = (route: AppRoute): SettingsPlace | null =>
+  settingsPlaces.find(([is]) => is(route))?.[1] ?? null;
 
 /** Which part of the app a route belongs to: picks the sidebar's mode and its selected row. */
 export const Section = Schema.Literals([
@@ -126,25 +165,16 @@ export const Section = Schema.Literals([
   "reviewAgents",
   "deploys",
   "schedules",
-  "credentials",
-  "device",
-  "account",
-  "people",
-  "organization",
-  "memory",
-  "controls",
   "projectControls",
-  "generalSkills",
-  "preferences",
-  "models",
   "usage",
   "runs",
-  "integrations",
   "artifact",
   "none",
 ]);
 
 export type Section = typeof Section.Type;
+
+const nowhere = { projectId: null, threadId: null, section: "none" as const };
 
 /** The project, thread and section a route points at. */
 export const focusOf = (
@@ -160,24 +190,28 @@ export const focusOf = (
     }),
     NewProject: () => ({ projectId: null, threadId: null, section: "newProject" as const }),
     Welcome: () => ({ projectId: null, threadId: null, section: "none" as const }),
-    Settings: () => ({ projectId: null, threadId: null, section: "credentials" as const }),
-    Device: () => ({ projectId: null, threadId: null, section: "device" as const }),
-    Account: () => ({ projectId: null, threadId: null, section: "account" as const }),
-    People: () => ({ projectId: null, threadId: null, section: "people" as const }),
-    Organization: () => ({ projectId: null, threadId: null, section: "organization" as const }),
-    Memory: () => ({ projectId: null, threadId: null, section: "memory" as const }),
-    Controls: () => ({ projectId: null, threadId: null, section: "controls" as const }),
+    // The account's settings are a window: the page under it has the focus.
+    Settings: () => nowhere,
+    General: () => nowhere,
+    Tools: () => nowhere,
+    Team: () => nowhere,
+    Device: () => nowhere,
+    Account: () => nowhere,
+    People: () => nowhere,
+    Organization: () => nowhere,
+    Memory: () => nowhere,
+    Controls: () => nowhere,
     ProjectControls: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
       section: "projectControls" as const,
     }),
-    GeneralSkills: () => ({ projectId: null, threadId: null, section: "generalSkills" as const }),
-    Preferences: () => ({ projectId: null, threadId: null, section: "preferences" as const }),
-    Models: () => ({ projectId: null, threadId: null, section: "models" as const }),
+    GeneralSkills: () => nowhere,
+    Preferences: () => nowhere,
+    Models: () => nowhere,
     Usage: () => ({ projectId: null, threadId: null, section: "usage" as const }),
     Runs: () => ({ projectId: null, threadId: null, section: "runs" as const }),
-    Integrations: () => ({ projectId: null, threadId: null, section: "integrations" as const }),
+    Integrations: () => nowhere,
     NotFound: () => ({ projectId: null, threadId: null, section: "none" as const }),
     Shared: () => ({ projectId: null, threadId: null, section: "none" as const }),
     Project: ({ params }) => ({

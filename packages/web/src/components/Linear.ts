@@ -1,6 +1,7 @@
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import { credentialProblem, type LinearStatus } from "@farstep/contract/Linear";
 import type { Project } from "@farstep/contract/Project";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
@@ -15,6 +16,7 @@ import {
   StartLinearSignIn,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { serviceButton, serviceDialog, serviceLogo, settingsRow } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
@@ -32,6 +34,12 @@ const Message = UiSchema.TaggedEnum({
   ConfirmedRemove: {},
   ClickedMoved: {},
   Done: { error: Schema.NullOr(Schema.String) },
+  ClickedOpen: {},
+  ClickedClose: {},
+  /** The app exists in Linear: its keys come next. */
+  ClickedMade: {},
+  ClickedBack: {},
+  Copied: { text: Schema.String },
 });
 
 type Msg = typeof Message.Type;
@@ -52,13 +60,29 @@ const external = (h: H, href: string, text: string, primary = false) =>
     .attr("rel", "noreferrer")
     .children(text, icon(h, "external", 14));
 
+const CopyText = Command.make(
+  "farstep/CopyLinearText",
+  { args: { text: Schema.String } },
+  ({ text }) =>
+    Effect.promise(() => globalThis.navigator.clipboard.writeText(text)).pipe(Effect.ignore),
+);
+
 /** A value to paste into Linear's form. */
 const pasteRow = (h: H, label: string, value: string) =>
-  h.label
+  h.div
+    .key(label)
     .class("field")
     .children(
       h.span.class("field-label small").children(label),
-      h.input.class("mono").attr("readonly", "").attr("aria-label", label).value(value),
+      h.div.class("token-row").children(
+        h.code.class("token").attr("title", value).children(value),
+        h.button
+          .class("button")
+          .attr("type", "button")
+          .attr("aria-label", `Copy ${label.toLowerCase()}`)
+          .on("click", Message.Copied({ text: value }))
+          .children("Copy"),
+      ),
     );
 
 const secretField = (
@@ -80,7 +104,7 @@ const secretField = (
       .on("input", (event) => onInput(event.value)),
   );
 
-/** Settings > Integrations > Linear: the OAuth app agents act as. */
+/** Settings > Tools > Linear: the OAuth app agents act as. */
 export const LinearSection = Html.component({
   name: "LinearSection",
   model: Schema.Struct({
@@ -92,6 +116,10 @@ export const LinearSection = Html.component({
     /** Linear's consent page, once the owner asked for it. */
     startUrl: Schema.NullOr(Schema.String),
     confirmRemove: Schema.Boolean,
+    /** The Linear window is open. */
+    open: Schema.Boolean,
+    /** The app is made in Linear, so the window asks for its keys. */
+    made: Schema.Boolean,
     notice: Schema.NullOr(Schema.String),
   }),
   message: Message,
@@ -108,6 +136,8 @@ export const LinearSection = Html.component({
       editing: false,
       startUrl: null,
       confirmRemove: false,
+      open: false,
+      made: false,
       notice: null,
     }),
     update: {
@@ -180,37 +210,51 @@ export const LinearSection = Html.component({
           ),
         ),
       Done: ($, { error }) => $.evolve({ notice: error }),
+      ClickedOpen: ($) => $.evolve({ open: true, notice: null }),
+      ClickedClose: ($) =>
+        $.evolve({
+          open: false,
+          editing: false,
+          confirmRemove: false,
+          startUrl: null,
+          clientSecret: "",
+          webhookSecret: "",
+        }),
+      ClickedMade: ($) => $.evolve({ made: true }),
+      ClickedBack: ($) => $.evolve({ made: false, notice: null }),
+      Copied: ($, { text }) => $.run(CopyText.make({ text }).pipe(Command.asNoop)),
     },
     view: (h, model) => {
       const now = Date.now();
 
-      const appForm = (status: LinearStatus) =>
+      const makeApp = (status: LinearStatus) =>
+        h.div
+          .class("setting")
+          .children(
+            h.p
+              .class("st-dialog-text")
+              .children(
+                "Linear opens its form for a new app. Name it Farstep, or what people will mention. Paste these two addresses, turn on Webhooks, and tick Agent session events and App events.",
+              ),
+            pasteRow(h, "Callback URL", status.callbackUrl),
+            pasteRow(h, "Webhook URL", status.webhookUrl),
+            h.div
+              .class("button-row")
+              .children(
+                external(h, NEW_APP_URL, "Open Linear", true),
+                h.button
+                  .class("button button-quiet")
+                  .attr("type", "button")
+                  .on("click", Message.ClickedMade())
+                  .children("I made the app"),
+              ),
+          );
+
+      const keysForm = () =>
         h.div.class("setting").children(
-          h.ol
-            .class("setting-sub linear-steps")
-            .children(
-              h.li.children(
-                "In Linear, open ",
-                h.a
-                  .attr("href", NEW_APP_URL)
-                  .attr("target", "_blank")
-                  .attr("rel", "noreferrer")
-                  .children("Settings > API > New OAuth application"),
-                ". Name it (people will mention it, for example Farstep) and paste the callback URL below.",
-              ),
-              h.li.children(
-                "Turn on Webhooks, paste the webhook URL, and tick Agent session events (and App events, so revoking it reaches Farstep).",
-              ),
-              h.li.children(
-                "Create the app, then paste its client ID, client secret and webhook signing secret here.",
-              ),
-            ),
-          h.div
-            .class("github-form")
-            .children(
-              pasteRow(h, "Callback URL", status.callbackUrl),
-              pasteRow(h, "Webhook URL", status.webhookUrl),
-            ),
+          h.p
+            .class("st-dialog-text")
+            .children("Linear shows these on the page of the app that you made."),
           h.form
             .class("github-form")
             .on("submit", Message.Saved(), { preventDefault: true })
@@ -238,22 +282,18 @@ export const LinearSection = Html.component({
                 (value) => Message.ChangedWebhookSecret({ value }),
                 "lin_wh_… (optional)",
               ),
-              h.div
-                .class("button-row")
-                .children(
-                  h.button
-                    .class("button button-primary")
-                    .attr("type", "submit")
-                    .disabled(h.isRunning(SaveLinearApp))
-                    .children("Save app"),
-                  model.editing
-                    ? h.button
-                        .class("button button-quiet")
-                        .attr("type", "button")
-                        .on("click", Message.CancelledEdit())
-                        .children("Cancel")
-                    : null,
-                ),
+              h.div.class("button-row").children(
+                h.button
+                  .class("button button-primary")
+                  .attr("type", "submit")
+                  .disabled(h.isRunning(SaveLinearApp))
+                  .children("Save app"),
+                h.button
+                  .class("button button-quiet")
+                  .attr("type", "button")
+                  .on("click", model.editing ? Message.CancelledEdit() : Message.ClickedBack())
+                  .children(model.editing ? "Cancel" : "Back"),
+              ),
             ),
         );
 
@@ -284,11 +324,13 @@ export const LinearSection = Html.component({
 
       const signIn = () =>
         h.div
-          .class("github-next")
+          .class("setting")
           .children(
-            h.p.children(
-              "Approve the app in Linear. It joins the workspace as its own user: agents act as it, and people can mention it or delegate issues to it.",
-            ),
+            h.p
+              .class("st-dialog-text")
+              .children(
+                "Approve the app in Linear. It joins the workspace as its own user: agents act as it, and people can mention it or delegate issues to it.",
+              ),
             h.div
               .class("button-row")
               .children(
@@ -404,43 +446,83 @@ export const LinearSection = Html.component({
           );
       };
 
-      const body = AsyncResult.match(h.queries.linear, {
-        onInitial: () => h.p.class("page-loading").children("Loading"),
-        onFailure: () => h.p.class("bad").children("Could not load the Linear integration."),
-        onSuccess: ({ value }) =>
-          value.clientId === null || model.editing
-            ? appForm(value)
-            : [moved(value), value.workspace === null ? signIn() : connected(value)],
-      });
+      const status = AsyncResult.getOrElse(h.queries.linear, () => null);
+      const workspace = status?.workspace ?? null;
 
-      return h.div
-        .class("setting")
-        .children(
-          h.div
-            .class("models-head")
-            .children(
-              h.span.class("mono-tile").attr("aria-hidden", "true").children("LN"),
-              h.div.children(
-                h.h2.class("setting-title").children("Linear"),
-                h.p
-                  .class("setting-sub")
-                  .children(
-                    "Issues, projects and comments through Linear's MCP server. Mention the app or delegate an issue to it to start a thread.",
-                  ),
-              ),
-            ),
+      const sub = () => {
+        if (AsyncResult.isFailure(h.queries.linear)) return "Could not load Linear.";
+
+        if (status === null) return "Loading";
+
+        if (status.clientId === null) return "Give an issue to Farstep, and a thread starts on it.";
+
+        return workspace === null
+          ? "One step left: approve the app in Linear."
+          : `Connected to ${workspace.name}. Agents act as ${workspace.appUserName}.`;
+      };
+
+      /** Make the app, paste its keys, approve it. A connected Linear has no steps. */
+      const step = (value: LinearStatus) => {
+        if (value.clientId === null) return model.made ? 2 : 1;
+
+        if (model.editing) return value.workspace === null ? 2 : null;
+
+        return value.workspace === null ? 3 : null;
+      };
+
+      const titles = {
+        1: "Create the app in Linear",
+        2: "Paste its keys",
+        3: "Approve it",
+      } as const;
+
+      const window = (value: LinearStatus) => {
+        const at = step(value);
+
+        const body = () => {
+          if (value.clientId === null) return model.made ? keysForm() : makeApp(value);
+
+          if (model.editing) return keysForm();
+
+          return value.workspace === null ? signIn() : connected(value);
+        };
+
+        return serviceDialog(
+          h,
+          {
+            service: "linear",
+            title: at === null ? "Linear" : "Connect Linear",
+            progress: at === null ? null : { step: at, of: 3 },
+            close: Message.ClickedClose(),
+          },
+          at === null ? null : h.h3.class("st-title").children(titles[at]),
           model.notice === null
             ? null
             : h.p.class("bad").attr("role", "alert").children(model.notice),
-          body,
-          h.div
-            .class("lock-note")
-            .children(
-              icon(h, "lock", 15),
-              h.span.children(
-                "Tokens never enter a workspace: the MCP gateway and the network proxy add them. Agent controls decide whether agents may read or change Linear.",
-              ),
-            ),
+          model.editing ? null : moved(value),
+          body(),
+          h.p
+            .class("st-note")
+            .children("Agents never see these keys. Farstep adds them to each Linear request."),
+        );
+      };
+
+      return h.div
+        .class("st-item")
+        .children(
+          settingsRow(
+            h,
+            { label: "Linear", sub: sub(), lead: serviceLogo(h, "linear") },
+            status === null
+              ? null
+              : serviceButton(
+                  h,
+                  "Linear",
+                  status.clientId === null ? "Connect" : workspace === null ? "Finish" : "Manage",
+                  Message.ClickedOpen(),
+                ),
+          ),
+          model.open && status !== null ? window(status) : null,
         );
     },
   })

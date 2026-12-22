@@ -28,8 +28,8 @@ import {
   RefreshProviderModels,
   SaveModelSettings,
 } from "../client/Rpc.ts";
-import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
+import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { modelName, providerLogo, providerName } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
@@ -148,33 +148,21 @@ const CHATS_SUB: Record<ClaudeChats, string> = {
 
 /** Only shown with both Claude sign-ins: the one place where the difference costs money. */
 const claudeChatsSetting = (h: H, chats: ClaudeChats, loaded: boolean) =>
-  h.div.class("setting").children(
-    h.div.class("setting-head").children(
-      h.div.children(
-        h.h2.class("setting-title").children("Claude in chats"),
-        h.p.class("setting-sub").children(CHATS_SUB[chats]),
-      ),
-      h.div
-        .class("segmented")
-        .attr("role", "radiogroup")
-        .attr("aria-label", "Claude in chats")
-        .children(
-          ClaudeChats.literals.map((value) =>
-            h.button
-              .key(value)
-              .class("segment", chats === value && "selected")
-              .attr("type", "button")
-              .attr("role", "radio")
-              .attr("aria-checked", chats === value ? "true" : "false")
-              .disabled(!loaded)
-              .on("click", Message.PickedClaudeChats({ chats: value }))
-              .children(CHATS_LABEL[value]),
-          ),
-        ),
-    ),
+  settingsRow(
+    h,
+    { label: "Runs on", sub: CHATS_SUB[chats] },
+    loaded
+      ? segments(
+          h,
+          "Claude in chats",
+          ClaudeChats.literals.map((value) => [value, CHATS_LABEL[value]] as const),
+          chats,
+          (value) => Message.PickedClaudeChats({ chats: value }),
+        )
+      : null,
   );
 
-/** Settings > Account > Models: the one list of models that every picker offers. */
+/** Settings > Models: the one list of models that every picker offers. */
 export const ModelsPage = Html.component({
   name: "ModelsPage",
   model: Schema.Struct({
@@ -477,61 +465,55 @@ export const ModelsPage = Html.component({
         own.some((item) => item.provider === provider),
       );
 
-      return h.section.class("page settings-page").children(
-        h.div
-          .class("page-head")
-          .children(
-            h.div
-              .class("page-head-text")
-              .children(
-                h.h1.class("page-title").children("Models"),
-                h.p
-                  .class("page-sub")
-                  .children("Your list, in the order that every model menu shows it."),
-              ),
-            connected.length === 0 || model.adding
-              ? null
-              : h.div
-                  .class("page-head-actions")
-                  .children(
-                    h.button
-                      .class("button")
-                      .attr("type", "button")
-                      .disabled(!loaded)
-                      .on("click", Message.ClickedAdd())
-                      .children("Add model"),
-                  ),
-          ),
-        model.notice === null
-          ? null
-          : h.p.class("bad").attr("role", "alert").children(model.notice),
-        model.adding ? search() : null,
-        !loaded
-          ? h.p.key("loading").class("setting-sub").children("Loading your models")
-          : connected.length === 0
-            ? h.p
-                .key("none")
-                .class("setting-sub")
-                .children(
-                  h.a.attr("href", AppRoute.Settings.href()).children("Connect a provider"),
-                  " to choose its models.",
-                )
-            : list.length === 0
+      return h.div.class("st-page").children(
+        h.section.class("st-section").children(
+          h.div
+            .class("st-head")
+            .children(
+              h.h2.class("st-title").children("Model list"),
+              connected.length === 0 || model.adding
+                ? null
+                : h.button
+                    .class("button button-small")
+                    .attr("type", "button")
+                    .disabled(!loaded)
+                    .on("click", Message.ClickedAdd())
+                    .children("Add model"),
+            ),
+          model.notice === null
+            ? null
+            : h.p.class("bad").attr("role", "alert").children(model.notice),
+          model.adding ? search() : null,
+          !loaded
+            ? h.p.key("loading").class("setting-sub").children("Loading your models")
+            : connected.length === 0
               ? h.p
-                  .key("empty")
+                  .key("none")
                   .class("setting-sub")
-                  .children("Your list is empty. Add a model to use one.")
-              : h.div
-                  .key("list")
-                  .class("set-list")
-                  .children(
-                    ...front.map(row),
-                    more.length === 0
-                      ? null
-                      : h.div.key("more").class("model-rows-more").children("Under More models"),
-                    ...more.map((item, index) => row(item, FRONT_MODELS + index)),
-                  ),
-        bothClaudes ? claudeChatsSetting(h, saved.claudeChats ?? "key", loaded) : null,
+                  .children("Connect an account above to choose its models.")
+              : list.length === 0
+                ? h.p
+                    .key("empty")
+                    .class("setting-sub")
+                    .children("Your list is empty. Add a model to use one.")
+                : h.div
+                    .key("list")
+                    .class("set-list")
+                    .children(
+                      ...front.map(row),
+                      more.length === 0
+                        ? null
+                        : h.div.key("more").class("model-rows-more").children("Under More models"),
+                      ...more.map((item, index) => row(item, FRONT_MODELS + index)),
+                    ),
+        ),
+        bothClaudes
+          ? settingsSection(
+              h,
+              "Claude in chats",
+              claudeChatsSetting(h, saved.claudeChats ?? "key", loaded),
+            )
+          : null,
       );
     },
   })

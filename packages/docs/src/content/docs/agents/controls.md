@@ -57,7 +57,7 @@ On **Antigravity**, Farstep cannot enforce the rules for shell commands, files a
 
 | Place                                 | Applies to                       |
 | ------------------------------------- | -------------------------------- |
-| **Settings > Agent controls**         | Every project and chat           |
+| **Settings > Tools**                  | Every project and chat           |
 | **Project settings > Agent controls** | One project                      |
 | The tools button in a chat            | That chat, from the next message |
 

@@ -13,7 +13,7 @@ Open your deployment's address in any current browser. On a phone, add it to the
 
 The Mac app is a native app for macOS 13 or later.
 
-1. On the web, open **Settings > This device > Mac app** and press **Download for Mac**.
+1. On the web, open **Settings > General > Mac app** and press **Download for Mac**.
 2. Open the download and move Farstep to Applications.
 3. Back on the web, press **Open in Mac app**. This connects the app to your server and signs you in. The app asks before it saves anything.
 
@@ -31,4 +31,4 @@ See [Command line](/reference/cli/).
 
 ## Sign in on another device
 
-Use a passkey, or make a token in **Settings > Profile and sign-in > Devices** and paste it in the app. The same page lists your devices. Remove one to sign it out at once.
+Use a passkey, or make a token in **Settings > Account > Signed in on** and paste it in the app. The same page lists your devices. Remove one to sign it out at once.

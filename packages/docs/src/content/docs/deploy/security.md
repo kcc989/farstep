@@ -33,4 +33,4 @@ With Claude and Antigravity, the sign-in is in the thread's container, so an age
 - Set tools that change things outside the workspace to **Ask** or **Off** in [Agent controls](/agents/controls/).
 - Do not use Antigravity for work that needs strict [Agent controls](/agents/controls/), because its CLI does not enforce them.
 - Read a change before you merge it.
-- Remove devices you do not use in **Settings > Profile and sign-in**.
+- Remove devices you do not use in **Settings > Account**.

@@ -13,7 +13,7 @@ import {
   TOOL_KEYS,
   ToolRule,
 } from "@farstep/contract/Controls";
-import type { ProjectCustomization } from "@farstep/contract/Customization";
+import { GENERAL_SCOPE, type ProjectCustomization } from "@farstep/contract/Customization";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { McpConnection } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
@@ -30,12 +30,10 @@ import {
   SetControls,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { segments, settingsRow, settingsSection, toggle } from "../ui/Settings.ts";
 import { FocusField } from "./Focus.ts";
 
 /* ---------- Words ---------- */
-
-const effortHint =
-  "How long the model thinks before it answers. More effort is slower and uses more tokens.";
 
 const ruleLabel: Record<ToolRule, string> = { allow: "Allow", ask: "Ask", deny: "Off" };
 
@@ -61,7 +59,7 @@ const layerOf = (view: ControlsView, scope: ControlsScope) => {
 };
 
 const scopeHint: Record<ControlsScope, string> = {
-  general: "Defaults for every project and chat. Projects and chats can change them.",
+  general: "Defaults for every project and chat.",
   project: "Defaults for this project's threads. Each chat can change them.",
   chat: "Only this chat. Changes apply from the next message.",
 };
@@ -69,7 +67,6 @@ const scopeHint: Record<ControlsScope, string> = {
 /* ---------- Editor ---------- */
 
 const EditorMessage = UiSchema.TaggedEnum({
-  PickedEffort: { effort: Schema.String },
   ToggledWebSearch: { on: Schema.Boolean },
   ToggledSkills: { on: Schema.Boolean },
   ToggledSkill: { name: Schema.String, on: Schema.Boolean },
@@ -196,10 +193,6 @@ export const ControlsEditor = Html.component({
   .make({
     init: () => ({ open: null, error: null }),
     update: {
-      PickedEffort: ($, { effort }) =>
-        $.run(
-          save($.props, { effort: Option.getOrNull(Schema.decodeUnknownOption(Effort)(effort)) }),
-        ),
       ToggledWebSearch: ($, { on }) => $.run(save($.props, { webSearch: on })),
       ToggledSkills: ($, { on }) => $.run(save($.props, { skills: on })),
       ToggledSkill: ($, { name, on }) => $.run(save($.props, { skill: { [name]: on } })),
@@ -235,48 +228,11 @@ export const ControlsEditor = Html.component({
           const scope = props.scope;
           const own = layerOf(view, scope) ?? {};
           const effective = resolveControls(view.general, view.project, view.chat);
-          const effortSource = sourceOf(view, (layer) => layer.effort !== undefined);
           const searchSource = sourceOf(view, (layer) => layer.webSearch !== undefined);
           const skillsSource = sourceOf(view, (layer) => layer.skills !== undefined);
           const active = props.servers.filter((server) => server.status !== "pending");
 
           return h.div.class("controls", props.compact && "compact").children(
-            // A chat has effort below its message box; a project sets it beside each model, in General.
-            props.compact || scope === "project"
-              ? null
-              : h.div.class("controls-section").children(
-                  h.div
-                    .class("controls-section-head")
-                    .children(
-                      h.span.class("controls-section-title").children("Effort"),
-                      fromNote(h, scope, effortSource),
-                    ),
-                  h.select
-                    .class("controls-effort")
-                    .attr("aria-label", "Effort")
-                    .on("change", ({ value }) => EditorMessage.PickedEffort({ effort: value }))
-                    .children(
-                      h.option
-                        .attr("value", "")
-                        .selected(own.effort === undefined)
-                        .children(
-                          scope === "general" ||
-                            effective.effort === null ||
-                            own.effort !== undefined
-                            ? "Model default"
-                            : `Default (${EFFORT_LABELS[effective.effort]})`,
-                        ),
-                      Effort.literals.map((effort) =>
-                        h.option
-                          .key(effort)
-                          .attr("value", effort)
-                          .selected(own.effort === effort)
-                          .children(EFFORT_LABELS[effort]),
-                      ),
-                    ),
-                  h.p.class("controls-row-hint").children(effortHint),
-                ),
-
             h.div
               .class("controls-section")
               .children(
@@ -461,43 +417,293 @@ export const skillNames = (result: AsyncResult.AsyncResult<ProjectCustomization,
 
 const PageMessage = UiSchema.TaggedEnum({});
 
-/** Settings > Agent controls: defaults for every project and chat. */
-export const ControlsPage = Html.component({
-  name: "ControlsPage",
-  model: Schema.Struct({}),
-  message: PageMessage,
-}).make({
-  init: () => ({}),
-  update: {},
-  view: (h) =>
-    h.section.class("page settings-page").children(
-      h.div
-        .class("page-head")
-        .children(
-          h.div
-            .class("page-head-text")
-            .children(
-              h.h1.class("page-title").children("Agent controls"),
-              h.p
-                .class("page-sub")
-                .children(
-                  "What agents may use, and when they ask you first. Each project, and each chat from its Tools button, can change these.",
-                ),
-            ),
-        ),
-      ControlsEditor(h, {
-        key: "ctl-general",
-        props: {
-          scope: "general",
-          projectId: null,
-          threadId: null,
-          servers: [],
-          skills: [],
-          compact: false,
-        },
-      }),
-    ),
+const saveGeneral = <M>(patch: ControlsPatch, saved: (result: { readonly ok: boolean }) => M) =>
+  SetControls.make({ scope: "general", projectId: null, threadId: null, patch }).pipe(
+    Command.match({
+      onSuccess: () => saved({ ok: true }),
+      onFailure: () => saved({ ok: false }),
+    }),
+  );
+
+const generalQuery = {
+  query: GetControls,
+  args: () => ({ projectId: null, threadId: null }),
+};
+
+const generalOf = (result: AsyncResult.AsyncResult<ControlsView, unknown>): Controls =>
+  AsyncResult.getOrElse(result, (): ControlsView | null => null)?.general ?? {};
+
+const notSaved = <M>(h: Html.H<M>, failed: boolean) =>
+  failed
+    ? h.p
+        .key("failed")
+        .class("bad st-note")
+        .attr("role", "alert")
+        .children("Could not save. Try again.")
+    : null;
+
+/** Both web tools go on and off together, with the old switch for web search. */
+const WEB_KEYS = ["web_search", "web_fetch"];
+
+interface RuleRow {
+  readonly label: string;
+  readonly keys: ReadonlyArray<string>;
+}
+
+const ruleGroups: ReadonlyArray<{ readonly title: string; readonly rows: ReadonlyArray<RuleRow> }> =
+  [
+    {
+      title: "Workspace",
+      rows: [
+        { label: "Run commands", keys: ["bash"] },
+        { label: "Change files", keys: ["edit"] },
+        { label: "Read files", keys: ["read"] },
+        { label: "Search the web and read pages", keys: WEB_KEYS },
+        { label: "Run small programs that call tools", keys: ["code_mode"] },
+      ],
+    },
+    {
+      title: "GitHub and Linear",
+      rows: [
+        { label: "Read GitHub", keys: ["github"] },
+        { label: "Change GitHub", keys: ["github_write"] },
+        { label: "Read Linear", keys: ["linear"] },
+        { label: "Change Linear", keys: ["linear_write"] },
+      ],
+    },
+  ];
+
+const isWeb = (keys: ReadonlyArray<string>) => keys.some((key) => WEB_KEYS.includes(key));
+
+/** The rule of a row, or null when its keys have different ones. */
+const ruleOf = (own: Controls, keys: ReadonlyArray<string>): ToolRule | null => {
+  if (isWeb(keys) && own.webSearch === false) return "deny";
+
+  const rules = new Set(keys.map((key) => own.rules?.[key] ?? "allow"));
+  const [rule] = rules;
+
+  return rules.size === 1 && rule !== undefined ? rule : null;
+};
+
+const RulesMessage = UiSchema.TaggedEnum({
+  PickedRule: { keys: Schema.Array(Schema.String), rule: ToolRule },
+  Saved: { ok: Schema.Boolean },
 });
+
+/** Settings > Tools: what every agent may do. A project or a chat can change it for itself. */
+export const ToolRules = Html.component({
+  name: "ToolRules",
+  model: Schema.Struct({ failed: Schema.Boolean }),
+  message: RulesMessage,
+  queries: { view: generalQuery },
+})
+  .make({
+    init: () => ({ failed: false }),
+    update: {
+      PickedRule: ($, { keys, rule }) => {
+        // Allow is what a tool does with no rule.
+        const rules = Object.fromEntries(keys.map((key) => [key, rule === "allow" ? null : rule]));
+
+        return $.run(
+          saveGeneral(
+            isWeb(keys) ? { webSearch: rule !== "deny", rules } : { rules },
+            RulesMessage.Saved,
+          ),
+        );
+      },
+      Saved: ($, { ok }) => $.evolve({ failed: !ok }),
+    },
+    view: (h, model) => {
+      const own = generalOf(h.queries.view);
+      const loaded = AsyncResult.isSuccess(h.queries.view);
+
+      return h.div.class("st-page").children(
+        ...ruleGroups.map((group, index) =>
+          settingsSection(
+            h,
+            group.title,
+            ...group.rows.map((item) =>
+              settingsRow(
+                h,
+                { label: item.label },
+                loaded
+                  ? segments(
+                      h,
+                      item.label,
+                      ToolRule.literals.map((rule) => [rule, ruleLabel[rule]] as const),
+                      ruleOf(own, item.keys),
+                      (rule) => RulesMessage.PickedRule({ keys: item.keys, rule }),
+                    )
+                  : null,
+              ),
+            ),
+            index === 0
+              ? h.p
+                  .class("st-note")
+                  .children(
+                    "Agents always ask before they merge a change or edit a project's settings.",
+                  )
+              : null,
+          ),
+        ),
+        notSaved(h, model.failed),
+      );
+    },
+  })
+  .pipe(Component.provide([GetControls.layer, SetControls.layer]));
+
+const ThinkingMessage = UiSchema.TaggedEnum({
+  PickedEffort: { effort: Schema.String },
+  Saved: { ok: Schema.Boolean },
+});
+
+/** Settings > Models: how long agents think, unless a project or a chat says otherwise. */
+export const ThinkingSection = Html.component({
+  name: "ThinkingSection",
+  model: Schema.Struct({ failed: Schema.Boolean }),
+  message: ThinkingMessage,
+  queries: { view: generalQuery },
+})
+  .make({
+    init: () => ({ failed: false }),
+    update: {
+      PickedEffort: ($, { effort }) =>
+        $.run(
+          saveGeneral(
+            { effort: Option.getOrNull(Schema.decodeUnknownOption(Effort)(effort)) },
+            ThinkingMessage.Saved,
+          ),
+        ),
+      Saved: ($, { ok }) => $.evolve({ failed: !ok }),
+    },
+    view: (h, model) => {
+      const { effort } = generalOf(h.queries.view);
+
+      return h.div.class("st-page").children(
+        settingsSection(
+          h,
+          "Thinking",
+          settingsRow(
+            h,
+            {
+              label: "How long agents think",
+              sub:
+                effort === undefined
+                  ? "Each model uses its own default."
+                  : "Longer is slower and uses more tokens.",
+            },
+            h.select
+              .class("st-select")
+              .attr("aria-label", "How long agents think")
+              .on("change", ({ value }) => ThinkingMessage.PickedEffort({ effort: value }))
+              .children(
+                h.option
+                  .key("auto")
+                  .attr("value", "")
+                  .selected(effort === undefined)
+                  .children("Auto"),
+                Effort.literals.map((level) =>
+                  h.option
+                    .key(level)
+                    .attr("value", level)
+                    .selected(effort === level)
+                    .children(EFFORT_LABELS[level]),
+                ),
+              ),
+          ),
+          notSaved(h, model.failed),
+        ),
+      );
+    },
+  })
+  .pipe(Component.provide([GetControls.layer, SetControls.layer]));
+
+const SkillsMessage = UiSchema.TaggedEnum({
+  ToggledSkills: { on: Schema.Boolean },
+  ToggledSkill: { name: Schema.String, on: Schema.Boolean },
+  ClickedOpen: {},
+  Saved: { ok: Schema.Boolean },
+});
+
+const SkillsEvents = UiSchema.TaggedEnum({ Opened: {} });
+
+/** Settings > Tools: the general skills, each with its switch. Their files are a page of their own. */
+export const SkillsSummary = Html.component({
+  name: "SkillsSummary",
+  model: Schema.Struct({ failed: Schema.Boolean }),
+  message: SkillsMessage,
+  events: SkillsEvents,
+  queries: {
+    view: generalQuery,
+    customization: {
+      query: ListCustomizations,
+      args: () => ({ projectId: ProjectId.make(GENERAL_SCOPE) }),
+    },
+  },
+})
+  .make({
+    init: () => ({ failed: false }),
+    update: {
+      ToggledSkills: ($, { on }) =>
+        $.run(saveGeneral({ skills: on ? null : false }, SkillsMessage.Saved)),
+      ToggledSkill: ($, { name, on }) =>
+        $.run(saveGeneral({ skill: { [name]: on ? null : false } }, SkillsMessage.Saved)),
+      ClickedOpen: ($) => $.emit(SkillsEvents.Opened()),
+      Saved: ($, { ok }) => $.evolve({ failed: !ok }),
+    },
+    view: (h, model) => {
+      const own = generalOf(h.queries.view);
+      const on = own.skills ?? true;
+      const names = skillNames(h.queries.customization);
+
+      const plugins =
+        AsyncResult.getOrElse(h.queries.customization, (): ProjectCustomization | null => null)
+          ?.settings.plugins ?? [];
+
+      return h.div.class("st-page").children(
+        settingsSection<typeof SkillsMessage.Type>(
+          h,
+          "Skills and plugins",
+          settingsRow(
+            h,
+            { label: "Use skills", sub: "Agents load a skill when a task fits it." },
+            toggle(h, "Use skills", on, SkillsMessage.ToggledSkills({ on: !on })),
+          ),
+          ...(on
+            ? names.map((name) => {
+                const used = own.skill?.[name] ?? true;
+
+                return settingsRow(
+                  h,
+                  { key: `skill-${name}`, label: name },
+                  toggle(h, name, used, SkillsMessage.ToggledSkill({ name, on: !used })),
+                );
+              })
+            : []),
+          ...plugins.map((id) =>
+            settingsRow(
+              h,
+              { key: `plugin-${id}`, label: id },
+              h.span.class("st-sub").children("Plugin"),
+            ),
+          ),
+          notSaved(h, model.failed),
+          h.div.class("button-row st-actions").children(
+            h.button
+              .class("button")
+              .attr("type", "button")
+              .on("click", SkillsMessage.ClickedOpen())
+              .children(
+                names.length + plugins.length === 0
+                  ? "Add a skill or plugin"
+                  : "Manage skills and plugins",
+              ),
+          ),
+        ),
+      );
+    },
+  })
+  .pipe(Component.provide([GetControls.layer, SetControls.layer, ListCustomizations.layer]));
 
 /** Project settings > Agent controls. */
 export const ProjectControlsPage = Html.component({

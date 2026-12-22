@@ -121,7 +121,7 @@ with a stored repository or with deploys on.
 
 The account is a setting of the deployment, not of a project. An admin connects
 it once: in the welcome flow, step **Choose where projects deploy**, or later in
-Settings > Integrations > Cloudflare. **Create a token on Cloudflare** opens
+Settings > Tools > Cloudflare. **Create a token on Cloudflare** opens
 Cloudflare's form for an account token with the permissions filled in
 (`CLOUDFLARE_TOKEN_URL`). Farstep checks that the token works for Workers in the
 account, and keeps it sealed in the first space's `Owner` Durable Object.

@@ -5,7 +5,7 @@ description: See what is left on each plan, what each thread cost, and what Clou
 
 ## Usage
 
-**Settings > Usage** shows two things:
+**Usage**, in the menu under your name, shows two things:
 
 - **What is left on each plan**, such as Claude's 5-hour and weekly limits, or the balance of an API key.
 - **Tokens and cost for the last 30 days**, by day, model, project and thread.
@@ -16,7 +16,7 @@ The ring below a message box shows the current chat's context. Press it to see w
 
 ## Run history
 
-**Settings > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which scheduled task costs the most. Each project keeps its newest 2,000 runs.
+**Usage > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which scheduled task costs the most. Each project keeps its newest 2,000 runs.
 
 ## What Cloudflare bills
 

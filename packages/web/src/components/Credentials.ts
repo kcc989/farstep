@@ -12,6 +12,7 @@ import { AnswerAuth, AuthFeed } from "../client/Feeds.ts";
 import { FinishOpenRouter, StartOpenRouter } from "../client/OpenRouter.ts";
 import { CredentialsTag, DeleteCredential, ListCredentials, WarmSignIn } from "../client/Rpc.ts";
 import { icon, spinner } from "../ui/Icons.ts";
+import { settingsRow, settingsSection } from "../ui/Settings.ts";
 import { providerLogo, providerName } from "../ui/View.ts";
 
 /** What each credential is, in the words of the plan the owner pays for. */
@@ -32,14 +33,34 @@ const providerSite: Record<Provider, string> = {
   "anthropic-key": "the Claude Console",
 };
 
-/** Subscriptions first, then the key. */
-const providerOrder: ReadonlyArray<Provider> = [
-  "claude-subscription",
-  "codex-subscription",
-  "antigravity-subscription",
-  "openrouter-key",
-  "anthropic-key",
+/** The accounts as people know them. A Claude plan and a Claude key are one account here. */
+const accounts: ReadonlyArray<{
+  readonly name: string;
+  readonly about: string;
+  readonly providers: readonly [Provider, ...ReadonlyArray<Provider>];
+}> = [
+  {
+    name: "Claude",
+    about: "Your Claude plan, an API key, or both",
+    providers: ["claude-subscription", "anthropic-key"],
+  },
+  { name: "ChatGPT", about: "Your Plus or Pro plan", providers: ["codex-subscription"] },
+  {
+    name: "Google Antigravity",
+    about: "Your Google account",
+    providers: ["antigravity-subscription"],
+  },
+  { name: "OpenRouter", about: "Any model, with one key", providers: ["openrouter-key"] },
 ];
+
+/** What a connected account runs on, in a few words. */
+const connectedAs: Record<Provider, string> = {
+  "claude-subscription": "Subscription",
+  "codex-subscription": "Subscription",
+  "antigravity-subscription": "Your Google account",
+  "openrouter-key": "API key",
+  "anthropic-key": "API key",
+};
 
 const DAY = 86_400_000;
 
@@ -438,6 +459,8 @@ const Message = UiSchema.TaggedEnum({
   },
   ClickedOpenRouter: { renew: Schema.String },
   ClosedSignIn: { card: Schema.String },
+  /** Shows or hides what is under an account's row. */
+  Toggled: { name: Schema.String },
   ClickedRemove: { id: Schema.String },
   Removed: {},
   OpenRouterSaved: {},
@@ -526,9 +549,16 @@ export const statusOf = (credential: Credential, now: number): Status => {
 };
 
 /** Connect, or connect again: OpenRouter goes to its own consent page, the rest sign in here. */
-const connect = (h: H, provider: Provider, renew: string, label: string, text: string) =>
+const connect = (
+  h: H,
+  provider: Provider,
+  renew: string,
+  label: string,
+  text: string,
+  primary = true,
+) =>
   h.button
-    .class("button button-primary button-small")
+    .class("button", primary && "button-primary")
     .on(
       "click",
       provider === "openrouter-key"
@@ -637,10 +667,92 @@ const emptyCard = (
     );
 };
 
+const accountRow = (
+  h: H,
+  account: (typeof accounts)[number],
+  credentials: ReadonlyArray<Credential>,
+  signIns: ReadonlyArray<SignIn>,
+  open: boolean,
+  now: number,
+) => {
+  const mine = credentials.filter((item) => account.providers.includes(item.provider));
+  const waits = signIns.some((one) => account.providers.includes(one.provider));
+  const broken = mine.find((item) => statusOf(item, now).tone !== "ok");
+  const [only] = account.providers;
+  const several = account.providers.length > 1;
+
+  const sub =
+    mine.length === 0
+      ? account.about
+      : broken === undefined
+        ? [...new Set(mine.map((item) => connectedAs[item.provider]))].join(" and ")
+        : `${several ? `${connectedAs[broken.provider]}: ` : ""}${statusOf(broken, now).text}`;
+
+  const manage = (text: string, look: string) =>
+    h.button
+      .class("button", look)
+      .attr("type", "button")
+      .attr("aria-expanded", open ? "true" : "false")
+      .on("click", Message.Toggled({ name: account.name }))
+      .children(text);
+
+  const shown = open || waits;
+
+  return h.div
+    .key(account.name)
+    .class("st-item", shown && "open")
+    .children(
+      settingsRow<Msg, ApiClient>(
+        h,
+        { label: account.name, sub, lead: providerLogo(h, only) },
+        broken !== undefined && !shown
+          ? connect(
+              h,
+              broken.provider,
+              broken.id,
+              broken.label,
+              broken.status === "failed"
+                ? broken.provider.endsWith("-key")
+                  ? "Reconnect"
+                  : "Sign in again"
+                : "Renew",
+            )
+          : null,
+        mine.length > 0
+          ? manage(open ? "Done" : "Manage", "button-quiet")
+          : waits
+            ? null
+            : several
+              ? manage(open ? "Close" : "Connect", open ? "button-quiet" : "")
+              : connect(h, only, "", providerName[only], "Connect", false),
+      ),
+      shown
+        ? h.div.class("st-under cred-list").children(
+            account.providers.flatMap((provider) => {
+              const saved = mine.filter((item) => item.provider === provider);
+
+              if (saved.length > 0)
+                return saved.map((credential) => credentialCard(h, credential, signIns, now));
+
+              return [emptyCard(h, provider, signIns)];
+            }),
+          )
+        : mine.length === 0 && !several
+          ? fallback(h, only, "", providerName[only])
+          : null,
+    );
+};
+
+/** Settings > Models: the accounts that run the agents. */
 export const CredentialsPage = Html.component({
   name: "CredentialsPage",
   // One sign-in a card: a sign-in with one provider leaves the others running.
-  model: Schema.Struct({ signIns: Schema.Array(SignIn), attempt: Schema.Number }),
+  model: Schema.Struct({
+    signIns: Schema.Array(SignIn),
+    attempt: Schema.Number,
+    /** The account whose sign-ins show under its row. */
+    open: Schema.NullOr(Schema.String),
+  }),
   message: Message,
   queries: {
     credentials: { query: ListCredentials, args: () => ({}) },
@@ -665,7 +777,7 @@ export const CredentialsPage = Html.component({
   },
 })
   .make({
-    init: () => ({ signIns: [], attempt: 0 }),
+    init: () => ({ signIns: [], attempt: 0, open: null }),
     update: {
       ClickedSignIn: ($, { provider, renew, label, method }) => {
         const warmQuery: Partial<Record<Provider, typeof $.queries.warmClaude>> = {
@@ -703,6 +815,7 @@ export const CredentialsPage = Html.component({
             }),
           ),
         ),
+      Toggled: ($, { name }) => $.evolve({ open: (open) => (open === name ? null : name) }),
       Removed: ($) => $.model,
       OpenRouterSaved: ($) => $.run(RefreshCredentials.make({}).pipe(Command.asNoop)),
     },
@@ -716,38 +829,26 @@ export const CredentialsPage = Html.component({
 
       const now = Date.now();
 
-      return h.section.class("page settings-page").children(
-        h.div
-          .class("page-head")
-          .children(
-            h.div
-              .class("page-head-text")
-              .children(
-                h.h1.class("page-title").children("Credentials"),
-                h.p
-                  .class("page-sub")
-                  .children("Connect each provider once. Every thread and container uses it."),
-              ),
+      return h.div
+        .class("st-page")
+        .children(
+          openRouter !== null && openRouter.phase === "working"
+            ? h.div.class("cred-banner").children(spinner(h, 14), "Saving your OpenRouter key…")
+            : null,
+          openRouter !== null && openRouter.phase === "failed"
+            ? h.div
+                .class("cred-banner bad")
+                .attr("role", "alert")
+                .children(`OpenRouter did not connect: ${openRouter.message}`)
+            : null,
+          settingsSection<Msg, ApiClient>(
+            h,
+            "Accounts",
+            ...accounts.map((account) =>
+              accountRow(h, account, credentials, model.signIns, model.open === account.name, now),
+            ),
           ),
-        openRouter !== null && openRouter.phase === "working"
-          ? h.div.class("cred-banner").children(spinner(h, 14), "Saving your OpenRouter key…")
-          : null,
-        openRouter !== null && openRouter.phase === "failed"
-          ? h.div
-              .class("cred-banner bad")
-              .attr("role", "alert")
-              .children(`OpenRouter did not connect: ${openRouter.message}`)
-          : null,
-        h.div.class("cred-list").children(
-          providerOrder.flatMap((provider) => {
-            const mine = credentials.filter((credential) => credential.provider === provider);
-
-            return mine.length === 0
-              ? [emptyCard(h, provider, model.signIns)]
-              : mine.map((credential) => credentialCard(h, credential, model.signIns, now));
-          }),
-        ),
-      );
+        );
     },
   })
   .pipe(
