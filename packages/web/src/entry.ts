@@ -6,6 +6,7 @@ import { BrowserHost, BrowserRouter } from "effect/ui/html";
 import { App } from "./App.ts";
 import { ApiClient } from "./client/ApiClient.ts";
 import { migrateStorage } from "./client/LegacyStorage.ts";
+import { watchInputKind } from "./client/InputKind.ts";
 import { loadServedUrl } from "./client/Session.ts";
 import { applyTheme, theme } from "./client/Theme.ts";
 import { AppRoute } from "./routes.ts";
@@ -14,6 +15,8 @@ import "./styles.css";
 applyTheme(theme());
 
 migrateStorage();
+
+watchInputKind();
 
 const tokens = document.createElement("style");
 

@@ -3,7 +3,8 @@ import * as Schema from "effect/Schema";
 import type { Html } from "effect/ui/html";
 import { StagedFile } from "../client/Attachments.ts";
 import { AppRoute } from "../routes.ts";
-import { icon, spinner } from "../ui/Icons.ts";
+import { Ticking } from "../client/Ticking.ts";
+import { icon, workingDots } from "../ui/Icons.ts";
 import { stagedFiles } from "./Attachments.ts";
 
 /** A chat's first message, shown while the server makes the chat and takes the message. */
@@ -31,16 +32,33 @@ export const pendingBlock = <M>(h: Html.H<M>, pending: PendingMessage) =>
         ),
     );
 
+/** How long the turn has run. Hidden from screen readers, which would read it out each second. */
+export const workingTime = <M>(h: Html.H<M>, since: number) =>
+  h.span
+    .key(String(since))
+    .class("working-time")
+    .attr("aria-hidden", "true")
+    .attr("data-since", String(since))
+    .onMount(Ticking({ words: true }));
+
 /**
  * What the agent does now. The line keeps its place while it has nothing to say, so the text
- * above it does not move when it comes and goes.
+ * above it does not move when it comes and goes. `since` is when the turn started.
  */
-export const activityLine = <M>(h: Html.H<M>, text: string | null) =>
+export const activityLine = <M>(h: Html.H<M>, text: string | null, since: number | null = null) =>
   h.div
     .key("activity")
     .class("block")
     .attr("aria-live", "polite")
-    .children(h.div.class("working-line").children(text === null ? null : spinner(h, 13), text));
+    .children(
+      h.div
+        .class("working-line")
+        .children(
+          text === null ? null : workingDots(h),
+          text === null ? null : h.span.class("shimmer").children(text),
+          text === null || since === null ? null : workingTime(h, since),
+        ),
+    );
 
 /**
  * A new chat's page before its thread can be shown: the header, the message,

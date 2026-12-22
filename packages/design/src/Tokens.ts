@@ -155,7 +155,14 @@ export const corners = {
 
 export const motion = {
   duration: "150ms",
-  easing: "ease-out",
+  /** Hover and color changes. */
+  easing: "ease",
+  /** What enters, or answers a press: fast at the start. */
+  easeOut: "cubic-bezier(0.23, 1, 0.32, 1)",
+  /** What moves from one place to another on the page. */
+  easeInOut: "cubic-bezier(0.77, 0, 0.175, 1)",
+  /** Drawers and sheets, which slide in from an edge. */
+  easeDrawer: "cubic-bezier(0.32, 0.72, 0, 1)",
 } as const;
 
 export const layout = {
@@ -229,6 +236,7 @@ export const cssVariables = () =>
     `--radius-control: ${corners.control}; --radius-button: ${corners.button}; --radius-card: ${corners.card};`,
     `--radius-sheet: ${corners.sheet}; --radius-composer: ${corners.composer}; --pill: ${corners.pill};`,
     `--duration: ${motion.duration}; --easing: ${motion.easing};`,
+    `--ease-out: ${motion.easeOut}; --ease-in-out: ${motion.easeInOut}; --ease-drawer: ${motion.easeDrawer};`,
     `--sidebar-width: ${layout.sidebarWidth}; --reading-width: ${layout.readingWidth}; --composer-width: ${layout.composerWidth};`,
     `--rail-width: ${layout.railWidth}; --inset: ${layout.inset};`,
     `${Object.entries(sky)

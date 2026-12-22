@@ -69,6 +69,7 @@ import { steadyMarkdown } from "../ui/LiveText.ts";
 import { messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
   activityLine,
+  workingTime,
   chatTitle,
   PendingMessage,
   pendingBlock,
@@ -78,6 +79,7 @@ import { ArtifactPanel } from "./Artifact.ts";
 import { ReviewPanel } from "./Review.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
+import type * as Scope from "effect/Scope";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
 import {
@@ -139,7 +141,7 @@ import {
 } from "../ui/Slash.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { type IconName, icon, spinner, stateGlyph } from "../ui/Icons.ts";
+import { type IconName, icon, stateGlyph, workingDots } from "../ui/Icons.ts";
 import {
   ago,
   modelLabel,
@@ -270,8 +272,8 @@ type H = Html.H<Msg>;
 
 type Content = View.Content<Msg, never>;
 
-/** Transcript content: MCP App frames call the Api from their mount. */
-type TranscriptContent = View.Content<Msg, ApiClient>;
+/** Transcript content: MCP App frames call the Api from their mount, and a live step has a timer. */
+type TranscriptContent = View.Content<Msg, ApiClient | Scope.Scope>;
 
 type ToolCall = Extract<Entry, { _tag: "ToolCall" }>;
 
@@ -480,6 +482,16 @@ const activityOf = (view: ThreadView, stepsShown: boolean): string | null => {
 
   return Entry.guards.ToolCall(last) ? stepsLive([stepNameOf(last)], true) : stepsLive([], false);
 };
+
+/** When the turn that runs now started: the last thing that sets a thread to work. */
+const turnStart = (entries: ReadonlyArray<Entry>) =>
+  entries.findLast(
+    (entry) =>
+      Entry.guards.User(entry) ||
+      Entry.guards.Report(entry) ||
+      (Entry.guards.Message(entry) && entry.direction === "in") ||
+      (Entry.guards.StateChanged(entry) && entry.state === "Working"),
+  )?.at ?? null;
 
 const verbs = new Map([
   ["bash", "Ran"],
@@ -755,6 +767,7 @@ const stepsView = (
   results: ReadonlyMap<string, ToolResult>,
   live: boolean,
   level: Detail,
+  since: number | null,
 ) => {
   const names = block.calls.map(stepNameOf);
 
@@ -768,13 +781,16 @@ const stepsView = (
     .attr("open", level === "verbose" ? "" : undefined)
     .children(
       h.summary.class("steps-summary").children(
-        live ? spinner(h, 13) : null,
+        live ? workingDots(h) : null,
         live
-          ? stepsLive(
-              names,
-              block.calls.some((call) => !results.has(call.callId)),
+          ? h.span.class("shimmer").children(
+              stepsLive(
+                names,
+                block.calls.some((call) => !results.has(call.callId)),
+              ),
             )
           : stepsSummary(names),
+        live && since !== null ? workingTime(h, since) : null,
         sourceStrip(h, blockSources(block, results)),
         icon(h, "chevronRight", 12, 2.4),
       ),
@@ -1260,7 +1276,11 @@ const asideSheet = (h: H, aside: typeof Aside.Type) =>
           .attr("maxlength", "2000")
           .value(aside.question)
           .on("input", ({ value }) => ThreadPageMessage.ChangedAside({ question: value })),
-        aside.busy ? h.p.class("aside-busy muted").children(spinner(h, 13), "Reading") : null,
+        aside.busy
+          ? h.p
+              .class("aside-busy muted")
+              .children(workingDots(h), h.span.class("shimmer").children("Reading"))
+          : null,
         aside.error === null
           ? null
           : h.p.class("danger small").attr("role", "alert").children(aside.error),
@@ -2289,7 +2309,7 @@ const transcript = (
             ? liveProse(h, block.entry.id, block.entry.text)
             : prose(h, block.entry.id, block.entry.text);
         case "steps":
-          return stepsView(h, block, results, live, ui.detail);
+          return stepsView(h, block, results, live, ui.detail, turnStart(view.entries));
         case "started":
           return h.div.class("worker-cards").children(
             block.routes.map((route) =>
@@ -3738,7 +3758,11 @@ export const ThreadPageNoDeps = Html.component({
                               model,
                             )),
                         summary?.state === "Working"
-                          ? activityLine(h, activityOf(value, !orchestrator))
+                          ? activityLine(
+                              h,
+                              activityOf(value, !orchestrator),
+                              turnStart(value.entries),
+                            )
                           : null,
                         ...waitingMessages(h, summary?.waiting ?? []),
                         summary === null || orchestrator || conversation
