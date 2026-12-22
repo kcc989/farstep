@@ -79,6 +79,15 @@ const SCENES: &[Scene] = &[
         open(s, Route::Projects);
         projects::fresh(s);
     }),
+    // The same dialog with new code in Farstep.
+    ("new-project-code", |s| {
+        open(s, Route::Projects);
+        projects::fresh(s);
+        if let Some(form) = projects::form(s) {
+            form.name = rune::TextEdit::new("Harbor site");
+            form.toggle_code();
+        }
+    }),
     // The dialog behind "Icon and color" in a project's menu.
     ("look", |s| {
         open(s, Route::Home);

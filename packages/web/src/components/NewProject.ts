@@ -1,6 +1,6 @@
 import { type Credential, EMPTY_MODEL_SETTINGS } from "@farstep/contract/Credential";
 import { ProjectId } from "@farstep/contract/Ids";
-import { Repository } from "@farstep/contract/Project";
+import { codeRepoNameOf, isCodeRepoName, Repository } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
@@ -10,7 +10,7 @@ import { newProjectId } from "../client/PendingChat.ts";
 import { GetModelSettings, ListCredentials } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { formatBytes } from "../ui/Files.ts";
-import { icon, spinner } from "../ui/Icons.ts";
+import { icon, type IconName, spinner } from "../ui/Icons.ts";
 import { field } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
 import { ModelMenu } from "./ModelMenu.ts";
@@ -23,6 +23,8 @@ const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
   ChangedGoal: { value: Schema.String },
   ToggledPicker: {},
+  ToggledCode: {},
+  ChangedCodeName: { value: Schema.String },
   PickedRepo: { repository: Repository },
   RemovedRepo: { slug: Schema.String },
   AddedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
@@ -49,6 +51,50 @@ const optional = (h: H, label: string) => [
   " ",
   h.span.class("field-optional").children("(optional)"),
 ];
+
+/** One place the project's code can live. */
+const codeChoice = (
+  h: H,
+  choice: { icon: IconName; title: string; text: string; on: boolean; press: Msg },
+) =>
+  h.button
+    .class("np-choice", choice.on && "selected")
+    .attr("type", "button")
+    .attr("aria-pressed", choice.on ? "true" : "false")
+    .on("click", choice.press)
+    .children(
+      icon(h, choice.icon, 17),
+      h.span
+        .class("np-choice-text")
+        .children(
+          h.span.class("np-choice-title").children(choice.title),
+          h.span.class("np-choice-sub").children(choice.text),
+        ),
+    );
+
+/** The new repository stored in Farstep, with its name to change. */
+const codeRow = (h: H, name: string) =>
+  h.li
+    .key("code")
+    .class("np-item")
+    .children(
+      icon(h, "cloud", 15),
+      h.input
+        .class("np-code-name")
+        .attr("aria-label", "Name of the code in Farstep")
+        .attr("placeholder", "name-of-the-code")
+        .attr("autocomplete", "off")
+        .attr("spellcheck", "false")
+        .value(name)
+        .on("input", ({ value }) => Message.ChangedCodeName({ value })),
+      h.span.class("np-item-meta").children("New, in Farstep"),
+      h.button
+        .class("icon-button ctx-small")
+        .attr("type", "button")
+        .attr("aria-label", "Do not store code in Farstep")
+        .on("click", Message.ToggledCode())
+        .children(icon(h, "close", 13)),
+    );
 
 const repoRow = (h: H, repo: Repository) =>
   h.li
@@ -91,6 +137,10 @@ export const NewProjectDialog = Html.component({
     /** The person typed a name: a picked repository does not replace it. */
     named: Schema.Boolean,
     goal: Schema.String,
+    /** New code stored in Farstep goes with the project. */
+    code: Schema.Boolean,
+    /** The name typed for that code; null while it follows the project's name. */
+    codeName: Schema.NullOr(Schema.String),
     repos: Schema.Array(Repository),
     files: Schema.Array(Schema.instanceOf(File)),
     picking: Schema.Boolean,
@@ -112,6 +162,8 @@ export const NewProjectDialog = Html.component({
       name: "",
       named: false,
       goal: "",
+      code: false,
+      codeName: null,
       repos: [],
       files: [],
       picking: false,
@@ -124,6 +176,8 @@ export const NewProjectDialog = Html.component({
         $.evolve({ name: value, named: value.trim() !== "", error: null }),
       ChangedGoal: ($, { value }) => $.evolve({ goal: value }),
       ToggledPicker: ($) => $.evolve({ picking: (open) => !open }),
+      ToggledCode: ($) => $.evolve({ code: (on) => !on, codeName: null, error: null }),
+      ChangedCodeName: ($, { value }) => $.evolve({ codeName: value, error: null }),
       PickedRepo: ($, { repository }) =>
         $.evolve({
           repos: (repos) => [...repos.filter((item) => item.slug !== repository.slug), repository],
@@ -151,10 +205,18 @@ export const NewProjectDialog = Html.component({
 
         if (name === "") return $.evolve({ error: "Give the project a name." });
 
+        const code = $.model.code ? ($.model.codeName ?? codeRepoNameOf(name)).trim() : null;
+
+        if (code !== null && !isCodeRepoName(code))
+          return $.evolve({
+            error: "Name the code with lower-case letters, digits, '.', '_' or '-'.",
+          });
+
         return $.evolve({ error: null }).run(
           SetUpProject.make({
             id: $.model.id,
             name,
+            code,
             repositories: $.model.repos,
             model: choiceOf(choice),
             files: $.model.files,
@@ -184,7 +246,6 @@ export const NewProjectDialog = Html.component({
 
       const current = options.find((option) => option.value === model.picked) ?? options[0];
       const busy = h.isRunning(SetUpProject);
-      const empty = model.repos.length === 0 && model.files.length === 0;
 
       return h.div.class("sheet-layer np-layer").children(
         h.button
@@ -234,21 +295,38 @@ export const NewProjectDialog = Html.component({
                 h.span.class("field-hint").children("The first message in the project's chat."),
               ),
               h.div
-                .class("np-context", model.dragging && "ctx-over")
-                .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-                .on("dragenter", Message.DraggedOver({ over: true }))
-                .on("dragleave", Message.DraggedOver({ over: false }))
-                .on("drop", ({ files }) => Message.AddedFiles({ files }))
+                .class("np-code")
+                .attr("role", "group")
+                .attr("aria-labelledby", "np-code-label")
                 .children(
-                  h.span.class("field-label").children(...optional(h, "Context")),
-                  empty
-                    ? h.span
-                        .class("field-hint")
-                        .children("Repositories and files every thread can use. Drop files here.")
-                    : h.ul.class("np-items").children(
+                  h.span
+                    .class("field-label")
+                    .attr("id", "np-code-label")
+                    .children(...optional(h, "Where should the code live?")),
+                  h.div.class("np-choices").children(
+                    codeChoice(h, {
+                      icon: "cloud",
+                      title: "In Farstep",
+                      text: "Start new code, kept private in your Cloudflare account. No GitHub needed.",
+                      on: model.code,
+                      press: Message.ToggledCode(),
+                    }),
+                    codeChoice(h, {
+                      icon: "book",
+                      title: "On GitHub",
+                      text: "Work on repositories you already have there.",
+                      on: model.picking || model.repos.length > 0,
+                      press: Message.ToggledPicker(),
+                    }),
+                  ),
+                  model.code || model.repos.length > 0
+                    ? h.ul.class("np-items").children(
+                        model.code
+                          ? codeRow(h, model.codeName ?? codeRepoNameOf(model.name))
+                          : null,
                         model.repos.map((repo) => repoRow(h, repo)),
-                        model.files.map((file) => fileRow(h, file)),
-                      ),
+                      )
+                    : null,
                   model.picking
                     ? RepoPicker(h, {
                         key: "picker",
@@ -258,24 +336,34 @@ export const NewProjectDialog = Html.component({
                           Closed: () => Message.ToggledPicker(),
                         },
                       })
-                    : h.div.class("np-add").children(
-                        h.button
-                          .class("button button-small")
-                          .attr("type", "button")
-                          .on("click", Message.ToggledPicker())
-                          .children(icon(h, "plus", 13, 2), "GitHub repository"),
-                        h.label.class("button button-small ctx-upload").children(
-                          icon(h, "plus", 13, 2),
-                          "Files",
-                          h.input
-                            .ref(FilePicker)
-                            .attr("type", "file")
-                            .attr("multiple", "multiple")
-                            .class("ctx-file-input")
-                            .value("")
-                            .on("change", ({ files }) => Message.AddedFiles({ files })),
-                        ),
-                      ),
+                    : null,
+                ),
+              h.div
+                .class("np-context", model.dragging && "ctx-over")
+                .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+                .on("dragenter", Message.DraggedOver({ over: true }))
+                .on("dragleave", Message.DraggedOver({ over: false }))
+                .on("drop", ({ files }) => Message.AddedFiles({ files }))
+                .children(
+                  h.span.class("field-label").children(...optional(h, "Files")),
+                  model.files.length === 0
+                    ? h.span
+                        .class("field-hint")
+                        .children("Files every thread can use. Drop them here.")
+                    : h.ul.class("np-items").children(model.files.map((file) => fileRow(h, file))),
+                  h.div.class("np-add").children(
+                    h.label.class("button button-small ctx-upload").children(
+                      icon(h, "plus", 13, 2),
+                      "Add files",
+                      h.input
+                        .ref(FilePicker)
+                        .attr("type", "file")
+                        .attr("multiple", "multiple")
+                        .class("ctx-file-input")
+                        .value("")
+                        .on("change", ({ files }) => Message.AddedFiles({ files })),
+                    ),
+                  ),
                 ),
               model.error === null
                 ? null

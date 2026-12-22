@@ -1,7 +1,7 @@
 import { ModelChoice } from "@farstep/contract/Credential";
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { Repository } from "@farstep/contract/Project";
+import { Repository, repositoryHost } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { RpcClientError } from "effect/rpc";
@@ -15,7 +15,7 @@ const reasonOf = (error: ApiError | RpcClientError.RpcClientError) =>
   error instanceof Invalid ? error.message : "The project could not be created. Try again.";
 
 /**
- * Make a project with all it starts with: repositories, a model, context files
+ * Make a project with all it starts with: new code in Farstep, repositories, a model, context files
  * and its first message. Null when the project is ready, else why it is not.
  * A second try with the same id goes on with the same project.
  */
@@ -23,6 +23,9 @@ export class SetUpProject extends Command.Service<SetUpProject>()("farstep/SetUp
   args: {
     id: ProjectId,
     name: Schema.String,
+    /** The name of a new repository stored in Farstep, or null for none. */
+    code: Schema.NullOr(Schema.String),
+    /** Repositories on GitHub. */
     repositories: Schema.Array(Repository),
     model: Schema.NullOr(ModelChoice),
     files: Schema.Array(Schema.instanceOf(File)),
@@ -36,15 +39,32 @@ export class SetUpProject extends Command.Service<SetUpProject>()("farstep/SetUp
     Effect.gen(function* () {
       const client = yield* ApiClient;
 
-      return ({ id, name, repositories, model, files, message }) =>
+      return ({ id, name, code, repositories, model, files, message }) =>
         Effect.gen(function* () {
           const project = yield* client
             .CreateProject({ id, name, instructions: "", repositories: [...repositories] })
             .pipe(Effect.mapError(reasonOf));
 
-          // Also brings a project from an earlier try up to date with the form.
+          const stored =
+            code === null
+              ? []
+              : yield* client.CreateCodeRepo({ projectId: id, name: code, fresh: true }).pipe(
+                  Effect.map((made) =>
+                    made.repositories.filter(
+                      (repo) => repositoryHost(repo) === "farstep" && repo.slug === code,
+                    ),
+                  ),
+                  Effect.mapError(reasonOf),
+                );
+
+          // Threads work in the first repository. Also brings a project from an earlier try up to date with the form.
           yield* client
-            .UpdateProject({ projectId: id, name, repositories: [...repositories], model })
+            .UpdateProject({
+              projectId: id,
+              name,
+              repositories: [...stored, ...repositories],
+              model,
+            })
             .pipe(Effect.mapError(reasonOf));
 
           yield* Effect.forEach(files, (file) => putFile(id, file.name, file), {
