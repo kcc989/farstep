@@ -38,10 +38,7 @@ Other threads of this project are listed below with their ids. They do not see y
 \`\`\`
 Keep a message self-contained. A message from another thread arrives as your next task; answer it with a farstep-message block only when it asks a question.
 
-End your final message with exactly one fenced block:
-\`\`\`farstep-report
-{"outcome": "done" | "blocked" | "failed", "summary": string, "prUrl": string | null, "testsPassed": number | null, "testsFailed": number | null, "failureCause": string | null}
-\`\`\``;
+End every turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Then write your final message for the owner; do not repeat the report's fields in it.`;
 
 /** The role of a chat that belongs to no project. */
 export const CONVERSATION_ROLE = `You are a general assistant in a chat of its own. It belongs to no software project: it has no worker threads, repositories or reports. Answer the owner directly.`;

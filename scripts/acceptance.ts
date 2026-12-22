@@ -1370,6 +1370,7 @@ git push -q origin HEAD:main`,
       const line = (start: string) => log.split("\n").find((text) => text.startsWith(start)) ?? "";
       const other = `/accounts/${accountId}/workers/scripts/farstep-probe-none/settings`;
       const withFake = yield* Effect.promise(() => askCloudflare(other, {}, fake));
+
       const withPlaceholder = yield* Effect.promise(() =>
         askCloudflare(other, {}, "farstep-egress"),
       );
