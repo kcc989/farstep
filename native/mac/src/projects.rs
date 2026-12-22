@@ -1,42 +1,245 @@
-//! A new project: only its name for now, then its chat opens. The web app's new flow replaces it.
+//! The New project dialog (`NewProject.ts`): what is typed in it, and the calls that make the
+//! project with its repositories, model, files and first message.
 
-use rune::{TextEdit, Tx};
+use std::hash::{BuildHasher, RandomState};
+use std::path::PathBuf;
 
-use crate::app::{Route, State, Update, run_job};
-use crate::beside::go;
-use crate::generated::contract::{CreateProject, CreateProjectPayload};
+use rune::{FileDialogOptions, TextEdit, Tx};
 
-#[derive(Default)]
+use crate::app::{Route, State, Update, navigate, new_chat_options, run_jobs};
+use crate::files::{Staged, on_disk, put, safe_file_name};
+use crate::generated::contract::{
+    CreateProject, CreateProjectPayload, EmptyPayload, GetModelSettings, ListCredentials, ModelChoice, Project,
+    Repository, SendMessage, SendMessagePayload, UpdateProject, UpdateProjectPayload,
+};
+use crate::integrations::error_text;
+use crate::layer::Layer;
+use crate::repos::Picker;
+use crate::rpc::Client;
+
+const NOT_CREATED: &str = "The project could not be created. Try again.";
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct Form {
+    /// Made here, so that a second try goes on with the same project.
+    pub id: String,
     pub name: TextEdit,
+    /// What to work on: the first message of the project's chat.
+    pub goal: TextEdit,
+    pub repos: Vec<Repository>,
+    pub files: Vec<Staged>,
+    pub picker: Option<Picker>,
+    /// The picked model as `credentialId|model`.
+    pub picked: Option<String>,
     /// Why the project was not created.
     pub error: Option<String>,
-    /// The Api is creating the project.
+    /// The project is being made.
     pub creating: bool,
 }
 
-/// Opens the form, ready to type the name.
+/// `prj_` and 20 hex digits, as the web app makes them (`newProjectId`).
+fn new_id() -> String {
+    // Each `RandomState` has fresh random keys.
+    let random = || RandomState::new().hash_one(crate::app::now_ms() as u64);
+    format!("prj_{:016x}{:04x}", random(), random() & 0xffff)
+}
+
+impl Form {
+    fn new(picked: Option<String>) -> Self {
+        Self {
+            id: new_id(),
+            name: TextEdit::default(),
+            goal: TextEdit::default(),
+            repos: Vec::new(),
+            files: Vec::new(),
+            picker: None,
+            picked,
+            error: None,
+            creating: false,
+        }
+    }
+
+    /// Adds a picked repository. A project with no name yet takes the repository's.
+    pub fn add(&mut self, repo: Repository) {
+        if self.name.text.trim().is_empty() {
+            self.name = TextEdit::new(repo.slug.split_once('/').map_or("", |(_, name)| name));
+        }
+        self.error = None;
+        self.repos.push(repo);
+    }
+}
+
+pub fn form(s: &mut State) -> Option<&mut Form> {
+    match &mut s.layer {
+        Some(Layer::NewProject(form)) => Some(form),
+        _ => None,
+    }
+}
+
+/// Opens the dialog over the page, ready to type the name.
 pub fn open(s: &mut State, tx: &mut Tx) {
-    go(s, Route::NewProject);
+    fresh(s);
     tx.focus("new-project-name", false);
 }
 
-/// Creates the project and opens its chat.
-pub fn create(s: &mut State) {
-    if s.new_project.creating {
-        return;
-    }
-    let name = s.new_project.name.text.trim().to_owned();
-    if name.is_empty() {
-        s.new_project.error = Some("Give the project a name.".into());
-        return;
-    }
-    s.new_project.error = None;
-    s.new_project.creating = true;
-    let payload =
-        CreateProjectPayload { id: None, name, instructions: String::new(), repositories: Vec::new(), kind: None };
-    run_job(s, move |client| match client.call::<CreateProject>(&payload) {
-        Ok(project) => Update::Open(Route::Project(project.id)),
-        Err(_) => Update::ProjectFailed("The project could not be created.".into()),
+pub fn fresh(s: &mut State) {
+    // Its project opens as the page, so the page's side holds it.
+    crate::beside::to_page(s);
+    s.layer = Some(Layer::NewProject(Box::new(Form::new(s.new_chat_model.clone()))));
+    // Not every page has the models.
+    run_jobs(s, |client, send| {
+        let credentials = client.call::<ListCredentials>(&());
+        let settings = client.call::<GetModelSettings>(&EmptyPayload {});
+        if let Ok(credentials) = credentials {
+            send(Update::Models(credentials, settings.ok()));
+        }
     });
+}
+
+/// Adds context files; one with the name of an earlier file takes its place.
+pub fn add_files(s: &mut State, paths: &[PathBuf]) {
+    let Some(form) = form(s) else { return };
+    for file in paths.iter().filter_map(|path| on_disk(path, String::new())) {
+        form.files.retain(|known| known.name != file.name);
+        form.files.push(file);
+    }
+}
+
+pub fn pick_files(_: &mut State, tx: &mut Tx) {
+    let options = FileDialogOptions { title: "Add files".into(), ..Default::default() };
+    tx.open_files(options, |s: &mut State, picked, _| match picked {
+        Ok(Some(paths)) => add_files(s, &paths),
+        Ok(None) => {}
+        Err(e) => {
+            if let Some(form) = form(s) {
+                form.error = Some(format!("Could not open the file dialog: {e}"));
+            }
+        }
+    });
+}
+
+/// The model the project starts on, as `credentialId|model`: the pick while it is offered,
+/// else the first.
+pub fn current_model(s: &State, form: &Form) -> Option<String> {
+    let options = new_chat_options(s);
+    let picked = options.iter().position(|option| Some(&option.0) == form.picked.as_ref());
+    options.into_iter().nth(picked.unwrap_or(0)).map(|option| option.0)
+}
+
+/// Makes the project, then opens its chat.
+pub fn create(s: &mut State) {
+    let Some(Layer::NewProject(form)) = &s.layer else { return };
+    if form.creating {
+        return;
+    }
+    let model = current_model(s, form);
+    let Some(form) = self::form(s) else { return };
+    if form.name.text.trim().is_empty() {
+        form.error = Some("Give the project a name.".into());
+        return;
+    }
+    form.error = None;
+    form.creating = true;
+    let made = form.clone();
+    let model = model
+        .as_deref()
+        .and_then(|value| value.split_once('|'))
+        .map(|(id, model)| ModelChoice { credential_id: id.to_owned(), model: model.to_owned() });
+    run_jobs(s, move |client, send| {
+        send(Update::ProjectMade(made.id.clone(), set_up(client, &made, model).map(Box::new)));
+    });
+}
+
+/// A project that is ready, and its first message when that was not sent.
+pub struct Made {
+    pub project: Project,
+    pub unsent: Option<String>,
+}
+
+/// Makes a project with all it starts with. A second try with the same id goes on with the same
+/// project (`SetUpProject`).
+fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Made, String> {
+    let name = form.name.text.trim().to_owned();
+    let project = client
+        .call::<CreateProject>(&CreateProjectPayload {
+            id: Some(Some(form.id.clone())),
+            name: name.clone(),
+            instructions: String::new(),
+            repositories: form.repos.clone(),
+            kind: None,
+        })
+        .map_err(|e| error_text(e, NOT_CREATED))?;
+    let has_model = model.is_some();
+    // This also brings a project from an earlier try up to date with the form.
+    client
+        .call::<UpdateProject>(&UpdateProjectPayload {
+            project_id: form.id.clone(),
+            name: Some(Some(name)),
+            instructions: None,
+            repositories: Some(Some(form.repos.clone())),
+            environment_id: None,
+            model: Some(model),
+        })
+        .map_err(|e| error_text(e, NOT_CREATED))?;
+    for file in &form.files {
+        let bytes = std::fs::read(&file.path).map_err(|_| format!("{} is no longer available.", file.name))?;
+        if !put(&form.id, &safe_file_name(&file.name), &bytes, &file.content_type) {
+            return Err(format!("{} was not uploaded.", file.name));
+        }
+    }
+    let text = form.goal.text.trim().to_owned();
+    if text.is_empty() {
+        return Ok(Made { project, unsent: None });
+    }
+    // With no model nobody can answer yet, and a failed send loses nothing: the message waits in
+    // the chat's message box.
+    let message = SendMessagePayload {
+        thread_id: project.orchestrator_id.clone(),
+        text: text.clone(),
+        request_id: format!("first-{}", form.id),
+        attachments: None,
+    };
+    let sent = has_model && client.call::<SendMessage>(&message).is_ok();
+    Ok(Made { project, unsent: (!sent).then_some(text) })
+}
+
+/// The project is there, or it is not.
+pub fn made(s: &mut State, id: &str, result: Result<Box<Made>, String>) {
+    let open = form(s).filter(|form| form.id == id);
+    match result {
+        Ok(made) => {
+            let shows = open.is_some();
+            let route = Route::Project(id.to_owned());
+            if let Some(text) = made.unsent {
+                crate::drafts::keep(s, &route, text, Vec::new());
+            }
+            if shows {
+                navigate(s, route);
+            } else if !s.data.projects.iter().any(|project| project.id == id) {
+                // The person closed the dialog: the project only joins the list.
+                s.data.projects.push(made.project);
+            }
+        }
+        Err(reason) => {
+            if let Some(form) = open {
+                form.creating = false;
+                form.error = Some(reason);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picked_repository_names_a_project_that_has_no_name() {
+        let repo = |slug: &str| Repository { slug: slug.into(), default_branch: "main".into(), host: None };
+        let mut form = Form::new(None);
+        assert!(form.id.len() == 24 && form.id != Form::new(None).id);
+        form.add(repo("acme/app"));
+        form.add(repo("acme/web"));
+        assert_eq!((form.name.text.as_str(), form.repos.len()), ("app", 2));
+    }
 }

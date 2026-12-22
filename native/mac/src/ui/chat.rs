@@ -12,7 +12,9 @@ use super::prose::{live_prose, message_prose};
 use super::tasks::over_composer;
 use super::thread::dock;
 use crate::app::{Route, State, ago, entry_at};
-use crate::generated::contract::{Attachment, Entry, EntryMessageDirection, ThreadState, ThreadSummary, WorkerReport};
+use crate::generated::contract::{
+    Attachment, Entry, EntryMessageDirection, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
+};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::reveal::{shown, steady_id, writing};
@@ -165,6 +167,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         Some(Entry::ToolCall { name, .. }) => Some(steps_live(Some(name))),
         _ => Some(steps_live(None)),
     };
+    // Nothing came yet from a chat that is still opening: only then is it empty.
+    let waits = s.data.thread.as_ref().is_some_and(|thread| thread.waiting.as_ref().is_some_and(|all| !all.is_empty()));
+    let empty = entries.is_empty() && s.opening.is_done() && !waits;
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
         Item::User(at, text, attachments) => message(s, p, &at, &text, true, user_message(s, p, &text, &attachments)),
@@ -199,6 +204,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         Item::Notice(text) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
     });
 
+    let project = s.data.project.as_ref().filter(|_| empty && !working);
+    let start = project.map(|project| super::projects::start(s, p, project));
+
     // The transcript runs under the dock, pinned to its newest message.
     let scroll = col()
         .key(s.at("thread-scroll"))
@@ -213,6 +221,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
             col()
                 .w_full()
                 .gap(30.0)
+                .children(start)
                 .children(transcript)
                 .children(working.then(|| activity_line(p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
@@ -328,6 +337,12 @@ fn rail(s: &State, p: &Palette) -> El {
     let working: Vec<_> = s.data.threads.iter().filter(|thread| thread.state == ThreadState::Working).collect();
     let section_label = |text: &str| el().mb(6.0).child(label(text, sans(12.5, 18.75, 500.0), p.ink3.c()));
     let mut now = col().child(section_label("Working now"));
+    if working.is_empty() {
+        let any = s.data.threads.iter().any(|thread| thread.kind == ThreadKind::Worker);
+        let text =
+            if any { "No worker is running." } else { "No threads yet. Ask for some work and it shows up here." };
+        now = now.child(label(text, sans(13.0, 19.5, 400.0), p.ink3.c()).wrap().mt(4.0));
+    }
     for thread in working {
         now = now.child(
             col()

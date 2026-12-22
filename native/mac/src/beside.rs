@@ -60,6 +60,12 @@ pub fn keys_side(s: &State) -> bool {
     s.right != other
 }
 
+/// Puts the page in use, for something over the app that belongs to it.
+pub fn to_page(s: &mut State) {
+    s.pointer = false;
+    turn(s, false);
+}
+
 /// Opens `route` on the page: links and the sidebar change the left side only.
 pub fn go(s: &mut State, route: Route) {
     on_side(s, false, |s| navigate(s, route));

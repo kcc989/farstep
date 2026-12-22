@@ -36,6 +36,11 @@ pub fn new_chat(s: &mut State, tx: &mut Tx) {
 
 /// Closes what is on top, else stops the agent.
 fn escape(s: &mut State, tx: &mut Tx) -> bool {
+    if crate::repos::picker(s).is_some() {
+        crate::repos::close(s);
+        tx.blur();
+        return true;
+    }
     if s.layer.take().is_some()
         || s.chat_name.take().is_some()
         || s.denying.take().is_some()

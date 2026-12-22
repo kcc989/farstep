@@ -108,7 +108,7 @@ pub fn credential_problem(label: &str, value: &str) -> Option<String> {
 }
 
 /// The Api's own words when it refused the input, else `fallback`.
-fn error_text(error: RpcError, fallback: &str) -> String {
+pub fn error_text(error: RpcError, fallback: &str) -> String {
     match error {
         RpcError::Api(ApiFailure::Invalid { message }) => message,
         _ => fallback.to_owned(),

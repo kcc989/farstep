@@ -20,6 +20,7 @@ pub mod parts;
 mod preferences;
 mod projects;
 mod prose;
+mod repos;
 mod schedules;
 mod settings;
 mod share;
@@ -89,7 +90,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(popover)
         .children(usage)
         .children(share)
-        .children(layer::view(s, &p))
+        .children(layer::view(s, &p, cx.window_height()))
 }
 
 /// One side: its screen, and the pointer over it puts it in use.
@@ -98,7 +99,6 @@ fn side(s: &State, p: &Palette, split: bool) -> El {
     let sheet = match &s.route {
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
-        Route::NewProject => projects::new(s, p),
         Route::Project(_) => chat::view(s, p, split),
         Route::Thread(..) => thread::view(s, p, split),
         Route::Overview(_) => overview::view(s, p),

@@ -40,6 +40,7 @@ use crate::generated::contract::{
     RemoveMcpConnectionPayload, SaveEnvironment, SaveEnvironmentPayload, ScheduledTask, SetupCache, UpdateProject,
     UpdateProjectPayload,
 };
+use crate::generated::contract::{GetMe, Repository, ThreadKind};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
 use crate::generated::contract::{GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread};
 use crate::generated::contract::{GitHubStatus, LinearStatus};
@@ -56,8 +57,6 @@ pub enum Route {
     Home,
     /// `/projects`: the project list.
     Projects,
-    /// `/new`: the form for a new project.
-    NewProject,
     /// `/p/:projectId`: the project chat.
     Project(String),
     /// `/p/:projectId/t/:threadId`: one worker thread.
@@ -116,7 +115,6 @@ impl Route {
             | Route::ProjectControls(id) => Some(id),
             Route::Home
             | Route::Projects
-            | Route::NewProject
             | Route::Settings
             | Route::Memory
             | Route::Device
@@ -137,6 +135,8 @@ pub struct Data {
     /// Whether `projects` could be read: `None` while it loads.
     pub projects_read: Option<bool>,
     pub project: Option<Project>,
+    /// The owner's name, for the greeting of a project with no threads yet.
+    pub person: Option<String>,
     pub threads: Vec<ThreadSummary>,
     /// The transcript of the thread on show (the project chat on a project screen).
     pub entries: Vec<Entry>,
@@ -324,8 +324,14 @@ pub struct State {
     pub controls_error: Option<String>,
     /// The New task or Edit form on Scheduled tasks.
     pub task_form: Option<TaskForm>,
-    /// The New project form.
-    pub new_project: crate::projects::Form,
+    /// The open list of GitHub repositories on Project settings (the dialog has its own).
+    pub repo_picker: Option<crate::repos::Picker>,
+    /// The branches of the repositories on show, by owner/name.
+    pub branches: HashMap<String, Vec<String>>,
+    /// The repositories on the project's General settings, until saved.
+    pub project_repos: Vec<Repository>,
+    /// What the thread on show had before it was opened has begun to come.
+    pub read: bool,
     /// What was copied last, by name, and when: its button says so for a moment.
     pub copied: Option<(String, f64)>,
     /// The owner message that is edited in its place, and its text.
@@ -593,7 +599,10 @@ impl Default for State {
             integrations: crate::integrations::Forms::default(),
             memory: crate::memory::Browser::default(),
             task_form: None,
-            new_project: crate::projects::Form::default(),
+            repo_picker: None,
+            branches: HashMap::new(),
+            project_repos: Vec::new(),
+            read: false,
             project_model: None,
             renaming: None,
             tools_open: false,
@@ -663,8 +672,14 @@ pub enum Update {
     PromptText(Option<String>),
     /// Values for a field of an MCP prompt, with the text they complete.
     PromptValues(usize, String, Vec<String>),
-    /// The new project was not created, and why.
-    ProjectFailed(String),
+    /// The project with this id is made, or why it is not.
+    ProjectMade(String, Result<Box<crate::projects::Made>, String>),
+    /// What the open list of repositories asked for.
+    Repos(crate::repos::News),
+    /// A repository's branches (`None`: they could not be read).
+    Branches(String, Option<Vec<String>>),
+    /// The credentials and the model settings, for the New project dialog.
+    Models(Vec<Credential>, Option<ModelSettings>),
     /// A chat was deleted.
     ChatDeleted(String),
     /// The text of a waiting message that was taken back to edit.
@@ -753,6 +768,7 @@ pub fn open_now(s: &mut State, route: Route) {
     s.live.generation.fetch_add(1, Ordering::SeqCst);
     s.data = load(&client(), &route, true);
     s.route = route;
+    s.read = true;
     fill_forms(s);
     ask_thumbs(s, true);
     ask_favicons(s, true);
@@ -785,7 +801,6 @@ pub fn navigate(s: &mut State, route: Route) {
         s.integrations = crate::integrations::Forms::default();
         s.memory = crate::memory::Browser::default();
         s.task_form = None;
-        s.new_project = crate::projects::Form::default();
         s.renaming = None;
         s.tools_open = false;
         s.usage_open = false;
@@ -798,6 +813,8 @@ pub fn navigate(s: &mut State, route: Route) {
     s.data.entries.clear();
     s.answer = None;
     s.opening = crate::reveal::Opening::default();
+    s.read = false;
+    s.repo_picker = None;
     s.data.checks.clear();
     // The thread's summary from the list shows its header and rail before the load lands.
     s.data.thread = match &route {
@@ -901,6 +918,8 @@ pub fn fill_forms(s: &mut State) {
         s.project_name = rune::TextEdit::new(project.name.clone());
         s.project_instructions = rune::TextEdit::new(project.instructions.clone());
         s.project_model = project.model.clone();
+        s.project_repos = project.repositories.clone();
+        crate::repos::read_all_branches(s);
     }
     if s.route == Route::Preferences {
         let saved = s.data.preferences.as_ref();
@@ -920,7 +939,7 @@ pub fn fill_forms(s: &mut State) {
     }
 }
 
-/// Saves the project's name and instructions.
+/// Saves the project's name, instructions, repositories and model.
 pub fn save_project(s: &mut State) {
     let Route::ProjectSettings(project_id) = s.route.clone() else { return };
     let name = s.project_name.text.trim().to_owned();
@@ -931,7 +950,7 @@ pub fn save_project(s: &mut State) {
         project_id,
         name: Some(Some(name)),
         instructions: Some(Some(s.project_instructions.text.clone())),
-        repositories: None,
+        repositories: Some(Some(s.project_repos.clone())),
         environment_id: None,
         model: Some(s.project_model.clone().filter(|choice| !choice.model.trim().is_empty())),
     };
@@ -991,15 +1010,25 @@ pub fn run_then_reload(s: &mut State, job: impl FnOnce(&Client) -> bool + Send +
 /// Runs `job` against the Api off the UI thread and hands its result to `poll`. A result
 /// that lands after the owner left the screen is dropped.
 pub fn run_job(s: &mut State, job: impl FnOnce(&Client) -> Update + Send + 'static) {
+    run_jobs(s, |client, send| {
+        send(job(client));
+    });
+}
+
+/// `run_job` for work with more than one result. Its `send` says whether the owner is still on
+/// the screen.
+pub fn run_jobs(s: &mut State, job: impl FnOnce(&Client, &dyn Fn(Update) -> bool) + Send + 'static) {
     let generation = s.live.generation.load(Ordering::SeqCst);
-    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    let (sender, waker, current) = (s.live.sender.clone(), s.live.waker.clone(), s.live.generation.clone());
     std::thread::spawn(move || {
-        let update = job(&client());
-        if sender.send((generation, update)).is_ok()
-            && let Some(wake) = &waker
-        {
-            wake();
-        }
+        job(&client(), &|update| {
+            if sender.send((generation, update)).is_ok()
+                && let Some(wake) = &waker
+            {
+                wake();
+            }
+            current.load(Ordering::SeqCst) == generation
+        });
     });
 }
 
@@ -1375,10 +1404,24 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.data = *data;
                 fill_forms(s);
             }
-            Update::Event(event) => apply(&mut s.data, *event),
-            Update::ProjectFailed(reason) => {
-                s.new_project.creating = false;
-                s.new_project.error = Some(reason);
+            Update::Event(event) => {
+                s.read = true;
+                apply(&mut s.data, *event);
+            }
+            Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
+            Update::Repos(news) => {
+                if let Some(picker) = crate::repos::picker(s) {
+                    picker.take(news);
+                }
+            }
+            Update::Branches(slug, names) => {
+                if let Some(names) = names {
+                    s.branches.insert(slug, names);
+                }
+            }
+            Update::Models(credentials, settings) => {
+                s.data.credentials = credentials;
+                s.data.model_settings = settings;
             }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
@@ -1551,7 +1594,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     let metered = meter_voice(s, clock, tx);
     let (more_text, text_next) = crate::reveal::track(&mut s.answer, &s.data.entries, clock);
-    let (opened, open_next) = s.opening.track(!s.data.entries.is_empty(), clock);
+    let (opened, open_next) = s.opening.track(s.read, clock);
     for next in [text_next, open_next] {
         match next {
             // Zero is the next frame of the display.
@@ -1775,6 +1818,11 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             .unwrap_or_default();
     }
 
+    if let Route::Project(_) = route
+        && !data_out.threads.iter().any(|thread| thread.kind == ThreadKind::Worker)
+    {
+        data_out.person = client.call::<GetMe>(&()).ok().map(|me| me.member.name);
+    }
     if let Route::Project(id) | Route::Thread(id, _) = route {
         let thread_id = match route {
             Route::Thread(_, thread_id) => Some(thread_id.clone()),
