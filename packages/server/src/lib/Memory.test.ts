@@ -63,6 +63,7 @@ const setup = (worker: boolean) => {
   const proposed: Array<PendingMemory> = [];
 
   const deps: Deps = {
+    scopes: ["general", "project"],
     caller: { projectId: "prj_1", threadId: "thr_1", threadTitle: "Fix login", worker },
     author: { name: "Fix login", email: "thr_1@farstep.internal" },
     open: (scope) => Effect.succeed(scope === "general" ? general.repo : project.repo),

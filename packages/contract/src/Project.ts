@@ -167,6 +167,31 @@ export const ProjectIcon = Schema.Literals([
 
 export type ProjectIcon = typeof ProjectIcon.Type;
 
+/** When Farstep answers in a shared project's chat: when a message is for it, or only on @Farstep. */
+export const SharedReplies = Schema.Literals(["auto", "mention"]);
+
+export type SharedReplies = typeof SharedReplies.Type;
+
+/**
+ * Who works in a shared project. Everyone in it can do the same things. It runs on the
+ * organization's keys, never on one person's sign-ins.
+ */
+export const ProjectSharing = Schema.Struct({
+  /** Everyone on this Farstep, or only the people in `members`. */
+  access: Schema.Literals(["everyone", "members"]),
+  /** Ids of the people added by name. */
+  members: Schema.Array(Schema.String),
+  /** The id of the person who shared it. */
+  sharedBy: Schema.String,
+  replies: SharedReplies,
+});
+
+export type ProjectSharing = typeof ProjectSharing.Type;
+
+/** Whether a person may open a shared project. */
+export const mayOpen = (sharing: ProjectSharing, userId: string) =>
+  sharing.access === "everyone" || sharing.members.includes(userId);
+
 export const Project = Schema.Struct({
   id: ProjectId,
   name: Schema.String,
@@ -190,6 +215,8 @@ export const Project = Schema.Struct({
   /** The owner's icon and color. Missing until they choose: see `iconOf` and `hueOf`. */
   icon: Schema.optional(ProjectIcon),
   hue: Schema.optional(ProjectHue),
+  /** Missing on a project of one person. */
+  sharing: Schema.optional(ProjectSharing),
   /** What its agents do now, a thread that needs the owner first. Read with the project, never stored. */
   state: Schema.optional(ThreadState),
   /** When one of its threads last changed. Read with the project, never stored. */

@@ -1,11 +1,19 @@
 import { type Run, RUN_PROMPT_LIMIT, type RunOutcome, triggerOf } from "@farstep/contract/Run";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { Author, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AgentEvent } from "../adapter/Adapter.ts";
+
+/** The `author` field of a message, entry or run, left out when there is none. */
+export const authored = (author: Author | undefined) => {
+  if (author === undefined) return {};
+
+  return { author };
+};
 
 /** A run in progress, kept in the thread's storage until the run ends. */
 export const Draft = Schema.Struct({
   id: Schema.String,
+  author: Schema.optionalKey(Author),
   prompt: Schema.String,
   model: Schema.String,
   credentialId: Schema.NullOr(Schema.String),
@@ -29,6 +37,7 @@ export type Draft = typeof Draft.Type;
 
 export interface Start {
   readonly requestId: string;
+  readonly author?: Author | undefined;
   readonly text: string;
   readonly model: string;
   readonly credentialId: string | null;
@@ -39,6 +48,7 @@ export interface Start {
 
 export const start = (from: Start): Draft => ({
   id: from.requestId,
+  ...authored(from.author),
   prompt: from.text.trim().slice(0, RUN_PROMPT_LIMIT),
   model: from.model,
   credentialId: from.credentialId,
@@ -104,6 +114,7 @@ export const finish = (draft: Draft, end: End): Run => ({
   threadTitle: end.thread.title,
   threadKind: end.thread.kind,
   trigger: triggerOf(draft.id),
+  ...authored(draft.author),
   prompt: draft.prompt,
   model: draft.model,
   credentialId: draft.credentialId,

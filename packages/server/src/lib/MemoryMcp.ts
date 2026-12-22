@@ -26,6 +26,8 @@ export interface Caller {
 
 export interface Deps {
   readonly caller: Caller;
+  /** The scopes this thread has. A shared project has no general memory: that is one person's. */
+  readonly scopes: ReadonlyArray<Memory.MemoryScope>;
   readonly open: (
     scope: Memory.MemoryScope,
   ) => Effect.Effect<MemoryRepo.Repo, MemoryRepo.MemoryError, RuntimeContext>;
@@ -190,8 +192,7 @@ const view = (deps: Deps, scope: Memory.MemoryScope, path: string | undefined) =
 
 const searchAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefined) =>
   Effect.gen(function* () {
-    const scopes: ReadonlyArray<Memory.MemoryScope> =
-      only === undefined ? ["general", "project"] : [only];
+    const scopes: ReadonlyArray<Memory.MemoryScope> = only === undefined ? deps.scopes : [only];
 
     const hits: Array<Memory.SearchHit> = [];
 
@@ -304,8 +305,7 @@ const missing = (field: string) => fail(`Give ${field}.`);
 /** Agent Memory's answers from each scope, then matching file lines. */
 const recallAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefined) =>
   Effect.gen(function* () {
-    const scopes: ReadonlyArray<Memory.MemoryScope> =
-      only === undefined ? ["general", "project"] : [only];
+    const scopes: ReadonlyArray<Memory.MemoryScope> = only === undefined ? deps.scopes : [only];
 
     const parts: Array<string> = [];
 

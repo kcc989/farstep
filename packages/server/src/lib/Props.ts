@@ -1,5 +1,5 @@
 import { Run } from "@farstep/contract/Run";
-import { Attachment, ThreadSummary } from "@farstep/contract/Thread";
+import { Attachment, Author, ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { ArtifactBlock } from "./Artifacts.ts";
 import { RouteDecision } from "./Routing.ts";
@@ -83,6 +83,8 @@ export const UpcallBody = Schema.TaggedUnion({
     message: Schema.String,
     /** In order; one "answer" when the reply routes nothing. */
     decisions: Schema.Array(RouteDecision),
+    /** Who wrote the message, in a shared project: the work is theirs. */
+    author: Schema.optionalKey(Author),
     /** The owner message's attachments, passed on to the worker. */
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
   },
@@ -102,6 +104,8 @@ export const UpcallBody = Schema.TaggedUnion({
   /** A model call or CLI turn reported tokens and cost. */
   Usage: {
     threadId: Schema.String,
+    /** Whose work it was, in a shared project. */
+    author: Schema.optionalKey(Author),
     model: Schema.String,
     inputTokens: Schema.Number,
     outputTokens: Schema.Number,
