@@ -50,6 +50,8 @@ export const Game = Schema.Struct({
   away: Side,
   home: Side,
   link: Schema.NullOr(Schema.String),
+  /** A live game's state of play, such as "NE ball, 1st & Goal at KC 9". */
+  situation: Schema.optionalKey(Schema.String),
 });
 
 export type Game = typeof Game.Type;
@@ -104,7 +106,7 @@ export const formatCard = (card: Card, facts: string) =>
   [
     facts.trim(),
     `${PREFIX}${encodeCard(card)}`,
-    "The owner sees the card above your answer. Do not list its numbers again: say what they mean for the question.",
+    "A card with these facts may show above your answer, but not on every device. Begin your answer with the direct answer to the question, with its numbers (the score and the clock, the temperature, the address). Then add what matters. Do not copy the whole card as a list or a table.",
   ].join("\n\n");
 
 /** The card in a tool's output, if it holds one. */
