@@ -34,6 +34,8 @@ export type ChatItem =
       readonly id: string;
       readonly at: number;
       readonly text: string;
+      /** Files that the agent shows. */
+      readonly attachments: ReadonlyArray<Attachment>;
       readonly threads: ReadonlyArray<ThreadLink>;
       readonly reactions: ReadonlyArray<Reaction>;
     }
@@ -45,6 +47,8 @@ export type ChatItem =
       readonly title: string;
       readonly text: string;
       readonly report: WorkerReport | null;
+      /** Files that the thread showed in the turn it reports. */
+      readonly attachments: ReadonlyArray<Attachment>;
       readonly reactions: ReadonlyArray<Reaction>;
     }
   | { readonly kind: "threads"; readonly id: string; readonly threads: ReadonlyArray<ThreadLink> }
@@ -134,6 +138,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           id: item.id,
           at: item.at,
           text: item.text,
+          attachments: item.attachments ?? [],
           threads: held?.kind === "threads" ? held.threads : [],
           reactions: item.reactions ?? [],
         });
@@ -164,6 +169,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           title: "",
           text: item.report.failureCause ?? item.report.summary,
           report: item.report,
+          attachments: item.attachments ?? [],
           reactions: item.reactions ?? [],
         }),
       Message: (item) =>
@@ -176,6 +182,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
               title: item.title,
               text: item.text,
               report: null,
+              attachments: [],
               reactions: item.reactions ?? [],
             })
           : hang({ id: item.id, threadId: item.threadId, title: item.title }),

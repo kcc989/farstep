@@ -31,16 +31,17 @@ file is silent, the Claude Code Projects design applies.
 
 - A **project** is one orchestrator thread plus the worker threads it starts.
 - The **orchestrator thread** takes the owner's messages. For each message it decides: new
-  worker thread, route to an existing thread, or direct answer. It reads worker reports
-  only, never worker transcripts.
+  worker thread, route to an existing thread, or direct answer. The thread gets the person's
+  message word for word, and at most a short note from the project chat. It reads worker
+  reports, and a thread's messages when a report is not enough.
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
   pushes work in progress, opens a PR, and sends a report when it stops.
 - The owner can write to any worker thread directly.
-- Threads message each other directly. A worker ends its turn with up to three
-  `farstep-message` blocks (`{"to": threadId | "project", "text": ...}`). The Project DO
-  checks both threads belong to it, notes the message in both transcripts, and queues it as
-  the receiver's next turn. One thread can send 6 messages an hour, so two threads cannot
-  keep each other busy without end. The UI calls the orchestrator thread the project chat.
+- Threads message each other directly with the `thread_message` tool, and read each other's
+  messages with `thread_read`. The Project DO checks both threads belong to it, notes the
+  message in both transcripts, and queues it as the receiver's next turn. One thread can send
+  6 messages an hour, so two threads cannot keep each other busy without end. The UI calls
+  the orchestrator thread the project chat.
 - **States**: `Working`, `WaitingOnYou`, `ReadyForReview`, `Landing`, `Idle`, `Resolved`.
   The project chat's Threads panel lists threads by state.
 

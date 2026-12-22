@@ -5065,6 +5065,18 @@
                         "unanswered": {
                           "type": "boolean"
                         },
+                        "forwarded": {
+                          "type": "object",
+                          "properties": {
+                            "note": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "note"
+                          ],
+                          "additionalProperties": false
+                        },
                         "reactions": {
                           "type": "array",
                           "items": {
@@ -5142,6 +5154,45 @@
                         },
                         "text": {
                           "type": "string"
+                        },
+                        "attachments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "contentType": {
+                                "type": "string"
+                              },
+                              "size": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "name",
+                              "contentType",
+                              "size"
+                            ],
+                            "additionalProperties": false
+                          }
                         },
                         "reactions": {
                           "type": "array",
@@ -5499,6 +5550,45 @@
                             "failureCause"
                           ],
                           "additionalProperties": false
+                        },
+                        "attachments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "path": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "contentType": {
+                                "type": "string"
+                              },
+                              "size": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "path",
+                              "name",
+                              "contentType",
+                              "size"
+                            ],
+                            "additionalProperties": false
+                          }
                         },
                         "reactions": {
                           "type": "array",
@@ -6841,6 +6931,18 @@
                             "unanswered": {
                               "type": "boolean"
                             },
+                            "forwarded": {
+                              "type": "object",
+                              "properties": {
+                                "note": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "note"
+                              ],
+                              "additionalProperties": false
+                            },
                             "reactions": {
                               "type": "array",
                               "items": {
@@ -6918,6 +7020,45 @@
                             },
                             "text": {
                               "type": "string"
+                            },
+                            "attachments": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "contentType": {
+                                    "type": "string"
+                                  },
+                                  "size": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "name",
+                                  "contentType",
+                                  "size"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "reactions": {
                               "type": "array",
@@ -7275,6 +7416,45 @@
                                 "failureCause"
                               ],
                               "additionalProperties": false
+                            },
+                            "attachments": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "contentType": {
+                                    "type": "string"
+                                  },
+                                  "size": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "name",
+                                  "contentType",
+                                  "size"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "reactions": {
                               "type": "array",
@@ -8614,6 +8794,18 @@
                           "unanswered": {
                             "type": "boolean"
                           },
+                          "forwarded": {
+                            "type": "object",
+                            "properties": {
+                              "note": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "note"
+                            ],
+                            "additionalProperties": false
+                          },
                           "reactions": {
                             "type": "array",
                             "items": {
@@ -8691,6 +8883,45 @@
                           },
                           "text": {
                             "type": "string"
+                          },
+                          "attachments": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "contentType": {
+                                  "type": "string"
+                                },
+                                "size": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "name",
+                                "contentType",
+                                "size"
+                              ],
+                              "additionalProperties": false
+                            }
                           },
                           "reactions": {
                             "type": "array",
@@ -9048,6 +9279,45 @@
                               "failureCause"
                             ],
                             "additionalProperties": false
+                          },
+                          "attachments": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "contentType": {
+                                  "type": "string"
+                                },
+                                "size": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "name",
+                                "contentType",
+                                "size"
+                              ],
+                              "additionalProperties": false
+                            }
                           },
                           "reactions": {
                             "type": "array",
