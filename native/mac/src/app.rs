@@ -3,7 +3,7 @@
 //! Like the web app, the client holds no source of truth. `Data` is a cache of
 //! RPC answers for the screen on show, refreshed from the Api.
 
-use crate::generated::contract::{CredentialStatus, TranscribeSpeech, TranscribeSpeechPayload};
+use crate::generated::contract::{CredentialStatus, RefreshCard, TranscribeSpeech, TranscribeSpeechPayload};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -265,6 +265,11 @@ pub struct State {
     /// Site icons for the sources of web steps, by host, and the hosts already asked for.
     pub favicons: HashMap<String, rune::Image>,
     pub favicons_asked: HashSet<String>,
+    /// Cards read again since the agent's tool read them, by the id of their block, with the
+    /// time of the read; and the cards a read runs for now, or failed for.
+    pub cards: HashMap<String, (crate::card::Card, f64)>,
+    pub cards_busy: HashSet<String>,
+    pub cards_failed: HashSet<String>,
     /// The steps blocks, groups and single steps that are open, by key (`ui/steps.rs`).
     pub open_steps: HashSet<String>,
     /// The Threads panel's search box and filter.
@@ -596,6 +601,9 @@ impl Default for State {
             thumbs_asked: HashSet::new(),
             favicons: HashMap::new(),
             favicons_asked: HashSet::new(),
+            cards: HashMap::new(),
+            cards_busy: HashSet::new(),
+            cards_failed: HashSet::new(),
             open_steps: HashSet::new(),
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
@@ -711,6 +719,8 @@ pub enum Update {
     Context(String, crate::context::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
+    /// A card's facts read again, for the block with this id: the tool output and its time.
+    Card(String, Option<(String, f64)>),
     /// A change on Skills and plugins finished: the form closes, or says why it failed.
     SkillsDone(Result<(), String>),
     /// The answer to this side question, or none came.
@@ -1384,6 +1394,41 @@ fn fetch_favicon(host: &str) -> Option<Vec<u8>> {
     asked.call().ok()?.body_mut().with_config().limit(512 * 1024).read_to_vec().ok()
 }
 
+/// Reads the facts of the card in block `id` again from their source, with no model turn.
+pub fn refresh_card(s: &mut State, id: &str, card: &crate::card::Card, input: &str) {
+    let Some(payload) = crate::card::request_of(card, input) else { return };
+    if !s.cards_busy.insert(id.to_owned()) {
+        return;
+    }
+    let id = id.to_owned();
+    // Sent as generation 0: the answer counts on any screen.
+    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
+    std::thread::spawn(move || {
+        let read = client().call::<RefreshCard>(&payload).ok().map(|read| (read.output, read.at.0));
+        if sender.send((0, Update::Card(id, read))).is_ok()
+            && let Some(wake) = &waker
+        {
+            wake();
+        }
+    });
+}
+
+/// Cards whose facts still change (a live game, a forecast) read them again by themselves
+/// while their chat is on show in a window.
+fn track_cards(s: &mut State, tx: &mut rune::Tx) {
+    if s.live.waker.is_none() {
+        return;
+    }
+    for (id, card, at, input) in crate::ui::cards_on_show(s) {
+        let (card, at) = s.cards.get(&id).cloned().unwrap_or((card, at));
+        let Some(pace) = crate::card::pace_of(&card) else { continue };
+        tx.wake_after(Duration::from_secs_f64(pace / 1000.0));
+        if crate::card::is_due(&card, at, now_ms()) && !s.cards_failed.contains(&id) {
+            refresh_card(s, &id, &card, &input);
+        }
+    }
+}
+
 /// Fetches the site icons the steps on show need and do not have yet.
 pub fn ask_favicons(s: &mut State, wait: bool) {
     if !matches!(s.route, Route::Thread(..) | Route::Project(_)) {
@@ -1512,6 +1557,22 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::context::take(s, &id, news);
             continue;
         }
+        // A card can be in a chat that is not on show now.
+        if let Update::Card(id, read) = update {
+            s.cards_busy.remove(&id);
+            match read.and_then(|(output, at)| Some((crate::card::card_of(&output)?, at))) {
+                Some(fresh) => {
+                    s.cards_failed.remove(&id);
+                    s.cards.insert(id, fresh);
+                }
+                None => {
+                    s.cards_failed.insert(id);
+                }
+            }
+            ask_favicons(s, false);
+            changed = true;
+            continue;
+        }
         if let Update::Favicon(host, bytes) = update {
             let image = image_cache(s).load(bytes);
             s.favicons.insert(host, image);
@@ -1597,7 +1658,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
-            Update::Thumb(..) | Update::Small(..) | Update::Favicon(..) | Update::Context(..) => {}
+            Update::Thumb(..) | Update::Small(..) | Update::Favicon(..) | Update::Card(..) | Update::Context(..) => {}
             Update::GitHubStarted(started) => {
                 s.integrations.github_busy = None;
                 match started {
@@ -1753,6 +1814,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     if copied {
         s.copied = None;
     }
+    // Asked first: a sooner wake below takes its place, and each poll asks again.
+    track_cards(s, tx);
     // The time beside the task list goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let ticks = working && thread_on_show(s).is_some() && !crate::tasks::tasks_of(&s.data.entries).is_empty();

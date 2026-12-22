@@ -2980,6 +2980,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 ),
               ),
 
+          RefreshCard: ({ tool, input, date }) =>
+            Cards.refresh(tool, input, date).pipe(
+              Effect.map((output) => ({ output, at: Date.now() })),
+              Effect.mapError((error) => new Invalid({ message: error.message })),
+            ),
+
           ListProviderModels: ({ provider, refresh }) =>
             Effect.gen(function* () {
               const kept = refresh === true ? null : yield* owner().providerModels(provider);

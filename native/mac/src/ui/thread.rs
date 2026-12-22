@@ -37,7 +37,12 @@ enum Block<'a> {
     /// Tool calls and thoughts in a row, folded into one summary line.
     Steps(Vec<Call<'a>>),
     /// A card a `cards` tool returned, in place of that tool's step.
-    Card(Box<Card>),
+    Card {
+        card: Box<Card>,
+        /// When the tool read it, and the input of the call, to read it again with.
+        at: f64,
+        input: &'a str,
+    },
     Message {
         incoming: bool,
         thread_id: &'a str,
@@ -69,15 +74,23 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         })
         .collect();
     let results = results_of(entries);
+    let read_at: std::collections::HashMap<&str, f64> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::ToolResult { call_id, .. } => Some((call_id.as_str(), entry_at(entry))),
+            _ => None,
+        })
+        .collect();
     for entry in entries {
         let id = steady_id(entry);
         // A card tool that answered is its card, not a step (`blocksOf`).
-        if let Entry::ToolCall { call_id, name, .. } = entry
+        if let Entry::ToolCall { call_id, name, input, .. } = entry
             && is_card_tool(name)
             && let Some((output, false)) = results.get(call_id.as_str())
             && let Some(card) = card_of(output)
         {
-            blocks.push((id, Block::Card(Box::new(card))));
+            let at = read_at.get(call_id.as_str()).copied().unwrap_or_default();
+            blocks.push((id, Block::Card { card: Box::new(card), at, input }));
             continue;
         }
         match entry {
@@ -124,6 +137,21 @@ fn results_of(entries: &[Entry]) -> Results<'_> {
         .collect()
 }
 
+/// The cards of the transcript on show: the id of each one's block, the card as the agent's
+/// tool read it, when, and the input of that call.
+pub fn cards_on_show(s: &State) -> Vec<(String, Card, f64, String)> {
+    if !matches!(s.route, Route::Thread(..) | Route::Project(_)) {
+        return Vec::new();
+    }
+    blocks_of(&s.data.entries)
+        .into_iter()
+        .filter_map(|(id, block)| match block {
+            Block::Card { card, at, input } => Some((id.to_owned(), *card, at, input.to_owned())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The hosts whose favicons the transcript shows now.
 pub fn favicon_hosts(s: &State) -> Vec<String> {
     let results = results_of(&s.data.entries);
@@ -131,7 +159,7 @@ pub fn favicon_hosts(s: &State) -> Vec<String> {
         .iter()
         .filter_map(|(id, block)| match block {
             Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &results)),
-            Block::Card(card) => Some(cards::images_of(card)),
+            Block::Card { card, .. } => Some(cards::images_of(s.cards.get(*id).map_or(card, |(fresh, _)| fresh))),
             _ => None,
         })
         .flatten()
@@ -384,7 +412,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .child(turn_tools(newest, tools.into_iter().flatten()).ml(-6.0))
             }
             Block::Steps(calls) => steps::view(s, p, id, &calls, &results, working && index == last),
-            Block::Card(card) => cards::view(s, p, &card),
+            Block::Card { card, at, input } => cards::view(s, p, id, &card, at, input),
             Block::Message { incoming, thread_id, title, text } => {
                 let meta = sans(12.5, 18.75, 400.0);
                 let routed = el().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(label(

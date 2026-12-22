@@ -13415,6 +13415,107 @@
       }
     },
     {
+      "name": "RefreshCard",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "tool",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "weather",
+              "scores",
+              "map"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "input",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "date",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "type": "string"
+            },
+            "at": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "output",
+            "at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "enum": [
+              "weather",
+              "scores",
+              "map"
+            ]
+          },
+          "input": {
+            "type": "string"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "tool",
+          "input"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "ListUsage",
       "paramStructure": "by-name",
       "params": [],

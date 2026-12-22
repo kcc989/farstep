@@ -1323,6 +1323,30 @@ pub struct ProviderModels {
     pub checked_at: Num,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum RefreshCardPayloadTool {
+    #[serde(rename = "weather")]
+    Weather,
+    #[serde(rename = "scores")]
+    Scores,
+    #[serde(rename = "map")]
+    Map,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RefreshCardPayload {
+    pub tool: RefreshCardPayloadTool,
+    pub input: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub date: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RefreshCardSuccess {
+    pub output: String,
+    pub at: Num,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UsageRow {
     #[serde(rename = "projectId")]
@@ -2983,6 +3007,15 @@ impl Rpc for ListProviderModels {
     const TAG: &'static str = "ListProviderModels";
     type Payload = ListProviderModelsPayload;
     type Success = ProviderModels;
+}
+
+/// The `RefreshCard` RPC.
+pub struct RefreshCard;
+
+impl Rpc for RefreshCard {
+    const TAG: &'static str = "RefreshCard";
+    type Payload = RefreshCardPayload;
+    type Success = RefreshCardSuccess;
 }
 
 pub type ListUsagePayload = EmptyPayload;

@@ -43,7 +43,7 @@ import {
 import { formatSearch } from "@farstep/contract/Web";
 import { Card, formatCard } from "@farstep/contract/Card";
 import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
-import { scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
+import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
 import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
@@ -2424,6 +2424,12 @@ const handlers = Api.toLayer({
           efforts: effortsOf(provider, model),
         })),
       ),
+    ),
+  // The real sources answer, so a sample card changes to today's facts.
+  RefreshCard: ({ tool, input, date }) =>
+    refresh(tool, input, date).pipe(
+      Effect.map((output) => ({ output, at: Date.now() })),
+      Effect.mapError((error) => new Invalid({ message: error.message })),
     ),
   ListProviderModels: ({ provider }) =>
     Effect.sync(() =>

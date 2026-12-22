@@ -321,6 +321,14 @@ read better as a picture. An artifact is for all other things to look at.
   design tokens (`sky` holds the weather skies).
 - **Mac app.** `native/mac/src/card.rs` reads the same `Card:` line and
   `ui/cards.rs` draws the three cards. Logos and map tiles load like site icons.
+- **Refresh.** The `RefreshCard` RPC runs a card's tool again with the input
+  of the call that made it, with no model turn (`Cards.refresh`). A scoreboard
+  keeps its own day. The web `LiveCard` component and the Mac app (`app.rs`
+  `refresh_card`) show the time of the facts and a refresh button, and read
+  again by themselves while the chat is on show: a live game every 30 seconds,
+  a game still to start every 5 minutes, a forecast every 30 minutes
+  (`paceOf`). The transcript keeps the card as the agent read it; newer facts
+  live in the client, and a line under the card says so.
 - **Not done.** The map does not pan or zoom. Leagues outside the list in `LEAGUES` need a web search.
 
 ## Voice input
