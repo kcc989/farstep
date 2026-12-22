@@ -3,7 +3,7 @@ import { type Project, type Repository, repositoryHost } from "@farstep/contract
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { type DeployPlan, NO_DEPLOY, TOKEN_PLACEHOLDER } from "./Checks.ts";
+import { TOKEN_PLACEHOLDER } from "./Checks.ts";
 
 /** The Cloudflare account projects deploy to: its token, and when a pipeline may use it. */
 
@@ -80,38 +80,25 @@ export const checkWorkers = (token: string, account: CloudflareAccount) =>
 export const wantsToken = (authorization: string | null) =>
   (authorization ?? "").includes(TOKEN_PLACEHOLDER);
 
-/**
- * Whether a pipeline deploys. A project that never chose keeps the older way: the
- * deploy steps of its CI file run, with a token from its environment.
- */
-export const deployPlan = (input: {
-  readonly mode: Project["deploy"];
+/** The account a pipeline's deploy steps use: only on the default branch, in a project that has deploys on. */
+export const accountFor = (input: {
+  readonly deploys: Project["deploys"];
   readonly accountId: string | null;
   readonly repository: Repository;
   readonly branch: string;
   readonly fork: string | null;
-  /** The person pressed Deploy. */
-  readonly asked: boolean;
-}): DeployPlan => {
-  const mode = input.mode ?? "off";
-
-  if (mode === "off") return NO_DEPLOY;
-
-  const now =
-    input.fork === null &&
-    input.branch === input.repository.defaultBranch &&
-    (input.asked || mode === "merge");
-
-  return { accountId: now ? input.accountId : null, skipDeploy: !now };
-};
+}) =>
+  input.deploys === true && input.fork === null && input.branch === input.repository.defaultBranch
+    ? input.accountId
+    : null;
 
 /** The name a GitHub repository's pipelines have in a project. A stored repository's name has no colon. */
 export const githubStore = (projectId: string, slug: string) =>
   `github:${projectId}:${slug.toLowerCase()}`;
 
-/** The GitHub repositories a project deploys after each merge. */
+/** The GitHub repositories whose merges start a project's actions. */
 export const githubDeploysOf = (project: Project): ReadonlyArray<string> =>
-  project.deploy === "merge"
+  project.deploys === true
     ? project.repositories
         .filter((repo) => repositoryHost(repo) === "github")
         .map((repo) => repo.slug)

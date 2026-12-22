@@ -1,7 +1,7 @@
 import type { Pipeline } from "@farstep/contract/Checks";
 import { describe, expect, it } from "vitest";
 import { compile } from "../ci/CiFile.ts";
-import { deployPlan, wantsToken } from "./CloudflareAccount.ts";
+import { accountFor, wantsToken } from "./CloudflareAccount.ts";
 import {
   defaultSteps,
   deployedTo,
@@ -124,28 +124,21 @@ const deployOf = (packageJson: string | null, wrangler: boolean) =>
 describe("a deploy", () => {
   const repository = { slug: "shop", defaultBranch: "main" };
 
-  const plan = (over: Partial<Parameters<typeof deployPlan>[0]>) =>
-    deployPlan({
-      mode: "merge",
+  const account = (over: Partial<Parameters<typeof accountFor>[0]>) =>
+    accountFor({
+      deploys: true,
       accountId: "acc",
       repository,
       branch: "main",
       fork: null,
-      asked: false,
       ...over,
     });
 
-  it("happens on the default branch only, when the project is set to it or a person asks", () => {
-    const yes = { accountId: "acc", skipDeploy: false };
-    const no = { accountId: null, skipDeploy: true };
-
-    expect(plan({})).toEqual(yes);
-    expect(plan({ mode: "manual" })).toEqual(no);
-    expect(plan({ mode: "manual", asked: true })).toEqual(yes);
-    expect(plan({ asked: true, branch: "fix" })).toEqual(no);
-    expect(plan({ asked: true, fork: "thr_1" })).toEqual(no);
-    // A project that never chose keeps its CI file's own deploy steps.
-    expect(plan({ mode: undefined })).toEqual({ accountId: null, skipDeploy: false });
+  it("uses the account only on the default branch of a project that has deploys on", () => {
+    expect(account({})).toBe("acc");
+    expect(account({ branch: "fix" })).toBeNull();
+    expect(account({ fork: "thr_1" })).toBeNull();
+    expect(account({ deploys: undefined })).toBeNull();
   });
 
   it("without a CI file, uses the deploy script, else Wrangler, else nothing", () => {

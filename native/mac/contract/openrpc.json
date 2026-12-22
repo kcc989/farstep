@@ -342,15 +342,10 @@
                   }
                 ]
               },
-              "deploy": {
+              "deploys": {
                 "anyOf": [
                   {
-                    "type": "string",
-                    "enum": [
-                      "off",
-                      "manual",
-                      "merge"
-                    ]
+                    "type": "boolean"
                   },
                   {
                     "type": "null"
@@ -864,15 +859,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -1383,15 +1373,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -1777,16 +1762,11 @@
           "required": false
         },
         {
-          "name": "deploy",
+          "name": "deploys",
           "schema": {
             "anyOf": [
               {
-                "type": "string",
-                "enum": [
-                  "off",
-                  "manual",
-                  "merge"
-                ]
+                "type": "boolean"
               },
               {
                 "type": "null"
@@ -2127,15 +2107,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -2458,15 +2433,10 @@
               }
             ]
           },
-          "deploy": {
+          "deploys": {
             "anyOf": [
               {
-                "type": "string",
-                "enum": [
-                  "off",
-                  "manual",
-                  "merge"
-                ]
+                "type": "boolean"
               },
               {
                 "type": "null"
@@ -2882,15 +2852,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -3418,15 +3383,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -9946,15 +9906,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -10546,6 +10501,71 @@
       }
     },
     {
+      "name": "ListActions",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "repository",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "on": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "push",
+                    "merge"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "name",
+              "on"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "repository"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "ListPipelines",
       "paramStructure": "by-name",
       "params": [
@@ -10587,8 +10607,12 @@
                 "type": "string",
                 "enum": [
                   "push",
+                  "merge",
                   "manual"
                 ]
+              },
+              "action": {
+                "type": "string"
               },
               "state": {
                 "type": "string",
@@ -10845,8 +10869,12 @@
               "type": "string",
               "enum": [
                 "push",
+                "merge",
                 "manual"
               ]
+            },
+            "action": {
+              "type": "string"
             },
             "state": {
               "type": "string",
@@ -11193,11 +11221,11 @@
           "required": false
         },
         {
-          "name": "deploy",
+          "name": "action",
           "schema": {
             "anyOf": [
               {
-                "type": "boolean"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -11228,8 +11256,12 @@
               "type": "string",
               "enum": [
                 "push",
+                "merge",
                 "manual"
               ]
+            },
+            "action": {
+              "type": "string"
             },
             "state": {
               "type": "string",
@@ -11440,10 +11472,10 @@
               }
             ]
           },
-          "deploy": {
+          "action": {
             "anyOf": [
               {
-                "type": "boolean"
+                "type": "string"
               },
               {
                 "type": "null"
@@ -24039,15 +24071,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -24553,15 +24580,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -25028,15 +25050,10 @@
                 }
               ]
             },
-            "deploy": {
+            "deploys": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "enum": [
-                    "off",
-                    "manual",
-                    "merge"
-                  ]
+                  "type": "boolean"
                 },
                 {
                   "type": "null"

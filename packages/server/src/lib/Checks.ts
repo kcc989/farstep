@@ -1,5 +1,6 @@
 import { RepositoryHost } from "@farstep/contract/Project";
 import {
+  Action,
   CI_FILE,
   LOG_LIMIT,
   type Check,
@@ -7,6 +8,7 @@ import {
   type Pipeline,
   type PipelineState,
   type PipelineStep,
+  PipelineTrigger,
   StepKind,
 } from "@farstep/contract/Checks";
 import * as Option from "effect/Option";
@@ -70,18 +72,6 @@ export const RunRef = Schema.Struct({
 
 export type RunRef = typeof RunRef.Type;
 
-/** What a pipeline may deploy; see `deployPlan`. */
-export const DeployPlan = Schema.Struct({
-  /** The connected Cloudflare account it deploys to; null: none. */
-  accountId: Schema.NullOr(Schema.String),
-  /** Leave out the deploy steps of the CI file. */
-  skipDeploy: Schema.Boolean,
-});
-
-export type DeployPlan = typeof DeployPlan.Type;
-
-export const NO_DEPLOY: DeployPlan = { accountId: null, skipDeploy: false };
-
 /** What the Ci Worker needs to run a pipeline. */
 export const RunRequest = Schema.Struct({
   run: RunRef,
@@ -97,7 +87,12 @@ export const RunRequest = Schema.Struct({
   fork: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** Where the code is; missing: stored in Farstep. */
   host: Schema.optionalKey(RepositoryHost),
-  deploy: Schema.optionalKey(DeployPlan),
+  /** The connected Cloudflare account its deploy steps use; null or missing: none. */
+  accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Missing: a push. */
+  trigger: Schema.optionalKey(PipelineTrigger),
+  /** The one action to run; null or missing: those that listen to the trigger. */
+  action: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export type RunRequest = typeof RunRequest.Type;
@@ -115,6 +110,8 @@ export const Alive = Schema.Struct({ alive: Schema.Boolean });
 
 /** What the Ci Worker reports while it runs a pipeline. */
 export const Report = Schema.TaggedUnion({
+  /** The actions of the CI file; null: the repository has none. Only from the default branch. */
+  Listed: { actions: Schema.NullOr(Schema.Array(Action)) },
   StepStarted: { name: Schema.String, kind: StepKind, command: Schema.String },
   StepEnded: {
     name: Schema.String,

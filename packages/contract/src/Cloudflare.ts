@@ -41,11 +41,3 @@ const PERMISSIONS = [
 export const CLOUDFLARE_TOKEN_URL = `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodeURIComponent(
   JSON.stringify(PERMISSIONS),
 )}&name=${encodeURIComponent("Farstep deploys")}`;
-
-/**
- * When a project deploys: never, only when a person presses Deploy, or also after
- * each merge to the default branch.
- */
-export const DeployMode = Schema.Literals(["off", "manual", "merge"]);
-
-export type DeployMode = typeof DeployMode.Type;

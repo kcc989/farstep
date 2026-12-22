@@ -166,16 +166,6 @@ pub enum ProjectHue {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum DeployMode {
-    #[serde(rename = "off")]
-    Off,
-    #[serde(rename = "manual")]
-    Manual,
-    #[serde(rename = "merge")]
-    Merge,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProjectSharingAccess {
     #[serde(rename = "everyone")]
     Everyone,
@@ -256,7 +246,7 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub hue: Option<Option<ProjectHue>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
-    pub deploy: Option<Option<DeployMode>>,
+    pub deploys: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub sharing: Option<Option<ProjectSharing>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -319,7 +309,7 @@ pub struct UpdateProjectPayload {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub hue: Option<Option<ProjectHue>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
-    pub deploy: Option<Option<DeployMode>>,
+    pub deploys: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -869,16 +859,32 @@ pub struct ListChecksPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ListPipelinesPayload {
+pub struct ListActionsPayload {
     #[serde(rename = "projectId")]
     pub project_id: String,
     pub repository: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LifecycleEvent {
+    #[serde(rename = "push")]
+    Push,
+    #[serde(rename = "merge")]
+    Merge,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Action {
+    pub name: String,
+    pub on: Vec<LifecycleEvent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PipelineTrigger {
     #[serde(rename = "push")]
     Push,
+    #[serde(rename = "merge")]
+    Merge,
     #[serde(rename = "manual")]
     Manual,
 }
@@ -942,6 +948,8 @@ pub struct Pipeline {
     pub sha: String,
     pub branch: String,
     pub trigger: PipelineTrigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
     pub state: PipelineState,
     pub steps: Vec<PipelineStep>,
     #[serde(default)]
@@ -989,7 +997,7 @@ pub struct StartPipelinePayload {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub branch: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
-    pub deploy: Option<Option<bool>>,
+    pub action: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -3456,6 +3464,17 @@ impl Rpc for ListChecks {
     type Payload = ListChecksPayload;
     type Success = Vec<CheckSummary>;
 }
+
+/// The `ListActions` RPC.
+pub struct ListActions;
+
+impl Rpc for ListActions {
+    const TAG: &'static str = "ListActions";
+    type Payload = ListActionsPayload;
+    type Success = Vec<Action>;
+}
+
+pub type ListPipelinesPayload = ListActionsPayload;
 
 /// The `ListPipelines` RPC.
 pub struct ListPipelines;

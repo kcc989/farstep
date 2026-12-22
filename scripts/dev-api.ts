@@ -22,7 +22,13 @@ import {
   parseSettings,
 } from "@farstep/contract/Customization";
 import { Api } from "@farstep/contract/Api";
-import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
+import {
+  type Action,
+  CHECKS_ACTION,
+  DEPLOY_ACTION,
+  type Pipeline,
+  type PipelineStep,
+} from "@farstep/contract/Checks";
 import { CloudflareConnected, type CloudflareStatus } from "@farstep/contract/Cloudflare";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
@@ -2596,6 +2602,14 @@ const handlers = Api.toLayer({
   GetChecks: ({ repository, sha }) => Effect.succeed(devChecks(repository, sha)),
   ListChecks: ({ commits }) =>
     Effect.succeed(commits.map((commit) => devChecks(commit.repository, commit.sha))),
+  ListActions: (payload) =>
+    Effect.map(projectOf(payload.projectId), (project): ReadonlyArray<Action> =>
+      payload.repository === "field-notes"
+        ? [CHECKS_ACTION, DEPLOY_ACTION, { name: "seed", on: [] }]
+        : project.deploys === true
+          ? [CHECKS_ACTION, DEPLOY_ACTION]
+          : [CHECKS_ACTION],
+    ),
   ListPipelines: ({ repository }) => Effect.succeed(devPipelines(repository)),
   GetPipeline: ({ repository, pipelineId }) => {
     const found = devPipelines(repository).find((item) => item.id === pipelineId);
@@ -2619,7 +2633,7 @@ const handlers = Api.toLayer({
       truncated: false,
     });
   },
-  StartPipeline: ({ repository, branch }) => {
+  StartPipeline: ({ repository, branch, action }) => {
     const at = Date.now();
 
     const pipeline: Pipeline = {
@@ -2628,6 +2642,7 @@ const handlers = Api.toLayer({
       sha: "",
       branch: branch ?? "main",
       trigger: "manual",
+      ...(action === undefined ? undefined : { action }),
       state: "queued",
       steps: [],
       note: null,

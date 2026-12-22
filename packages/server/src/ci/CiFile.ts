@@ -10,14 +10,41 @@ import { transform } from "sucrase";
 const CPU_MS = 5000;
 
 const ENTRY = `import { WorkerEntrypoint } from "cloudflare:workers";
-import build from "./ci.js";
+import file from "./ci.js";
 
 const wrap = (remote) => Object.freeze({ runner: async (options) => wrap(await remote.runner(options)) });
 
+const actions = () => {
+  if (file === null || typeof file !== "object" || Object.keys(file).length === 0)
+    throw new Error("the file must export a default function, or an object of actions");
+
+  return Object.entries(file).map(([name, action]) => {
+    if (typeof action?.run !== "function") throw new Error(\`the action "\${name}" has no run function\`);
+
+    return { name, on: [action.on ?? []].flat(), run: action.run };
+  });
+};
+
 export default class extends WorkerEntrypoint {
-  async run(facts, remote) {
-    if (typeof build !== "function") throw new Error("the file must export a default function");
-    await build(Object.freeze({ ...facts, ...wrap(remote) }));
+  async run(facts, asked, pipeline) {
+    const call = async (run, name) => run(Object.freeze({ ...facts, ...wrap(await pipeline.begin(name)) }));
+
+    if (typeof file === "function") {
+      await pipeline.listed(null);
+      return void (await call(file, null));
+    }
+
+    const all = actions();
+    await pipeline.listed(all.map(({ name, on }) => ({ name, on })));
+
+    const events = facts.event === "merge" ? ["push", "merge"] : ["push"];
+    const picked = all.filter(({ name, on }) =>
+      asked === null ? on.some((event) => events.includes(event)) : name === asked);
+
+    if (asked !== null && picked.length === 0)
+      throw new Error(\`there is no action "\${asked}". It has: \${all.map(({ name }) => name).join(", ")}\`);
+
+    for (const { name, run } of picked) await call(run, name);
   }
 }
 `;

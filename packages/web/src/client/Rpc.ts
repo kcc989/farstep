@@ -253,6 +253,14 @@ export class ListChecks extends UiRpc.QueryService<ListChecks>()("farstep/ListCh
   refetchInterval: "10 seconds",
 }) {}
 
+export class ListActions extends UiRpc.QueryService<ListActions>()("farstep/ListActions", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListActions",
+  tags: [PipelinesTag, ProjectsTag],
+  staleTime: "10 seconds",
+}) {}
+
 export class ListPipelines extends UiRpc.QueryService<ListPipelines>()("farstep/ListPipelines", {
   group: Api,
   client: ApiClient,

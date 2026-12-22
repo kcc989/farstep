@@ -75,14 +75,33 @@ export const PipelineState = Schema.Literals([
 
 export type PipelineState = typeof PipelineState.Type;
 
-export const PipelineTrigger = Schema.Literals([
-  /** A push through Farstep: a thread's branch, or a merge. */
+/**
+ * What happens to a repository, as Farstep tells its actions. A merge also puts new
+ * commits on the default branch, so it runs what listens to `push` too.
+ */
+export const LifecycleEvent = Schema.Literals([
+  /** A branch has new commits. */
   "push",
-  /** The owner pressed Run checks. */
-  "manual",
+  /** A change was merged into the default branch. */
+  "merge",
 ]);
 
+export type LifecycleEvent = typeof LifecycleEvent.Type;
+
+/** What started a pipeline: an event, or a person or an agent by hand. */
+export const PipelineTrigger = Schema.Literals([...LifecycleEvent.literals, "manual"]);
+
 export type PipelineTrigger = typeof PipelineTrigger.Type;
+
+/** Something a repository can do, such as its checks or its deploy. By hand, always; else `on` events. */
+export const Action = Schema.Struct({ name: Schema.String, on: Schema.Array(LifecycleEvent) });
+
+export type Action = typeof Action.Type;
+
+/** What a repository with no list of actions has: also the names Farstep's own buttons use. */
+export const CHECKS_ACTION: Action = { name: "checks", on: ["push"] };
+
+export const DEPLOY_ACTION: Action = { name: "deploy", on: ["merge"] };
 
 export const Pipeline = Schema.Struct({
   id: Schema.String,
@@ -91,6 +110,8 @@ export const Pipeline = Schema.Struct({
   sha: Schema.String,
   branch: Schema.String,
   trigger: PipelineTrigger,
+  /** The one action a person asked for; missing: every action that listens to the trigger. */
+  action: Schema.optionalKey(Schema.String),
   state: PipelineState,
   /** In the order they started. A step is added when the pipeline's code asks for it. */
   steps: Schema.Array(PipelineStep),

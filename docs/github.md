@@ -58,5 +58,5 @@ address to find one that is not in the list, such as a public repository.
   refuse writes (the proxy cannot wait for an answer). The thread's own steps
   (clone, WIP push, open and merge its PR) carry a per-thread system key and pass.
 - Webhooks: installation events refresh the installation list. A merged pull
-  request starts a deploy when its project deploys after each merge (see
-  [checks.md](checks.md)). Other events are accepted and counted for now (issue and PR mentions to threads come later).
+  request starts the `merge` actions of its repository when the project has deploys on
+  (see [checks.md](checks.md)). Other events are accepted and counted for now (issue and PR mentions to threads come later).

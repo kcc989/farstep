@@ -20,25 +20,19 @@ The token can change Workers, KV, R2, D1, Queues and Workers routes. If a projec
 
 ## Turn on deploys for a project
 
-Open **Project settings > Deploys** and choose when it deploys:
+Open **Project settings > Deploys** and choose **On**. The project can now use the account. This works for code stored in Farstep and for code on [GitHub](/connect/github/).
 
-| Choice                  | What happens                                                  |
-| ----------------------- | ------------------------------------------------------------- |
-| **Off**                 | The project does not use the account.                         |
-| **When I press Deploy** | Nothing deploys until a person presses **Deploy**.            |
-| **After each merge**    | Each merge to the default branch runs the checks and deploys. |
-
-This works for code stored in Farstep and for code on [GitHub](/connect/github/).
+By default, each merge to the default branch runs the checks and then deploys. To choose other events, or to deploy only when you press **Deploy**, write the [actions](/agents/checks/) of the repository.
 
 The page shows the last deploy of each repository and its live address. Press **Logs** to see each step.
 
 ## What a deploy runs
 
-- If the repository has [`.farstep/ci.ts`](/agents/checks/), its deploy steps.
+- If the repository has [`.farstep/ci.ts`](/agents/checks/), its actions.
 - If not, the `deploy` script in `package.json`.
 - If there is no such script, Wrangler, when there is a `wrangler.jsonc`, `wrangler.json` or `wrangler.toml` file
 
-The checks run first. If one fails, the deploy does not start.
+With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy does not start.
 
 ## Who can use the token
 

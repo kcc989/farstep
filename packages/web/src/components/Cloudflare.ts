@@ -2,11 +2,10 @@ import {
   CLOUDFLARE_TOKEN_URL,
   CloudflareAccount,
   CloudflareConnected,
-  DeployMode,
 } from "@farstep/contract/Cloudflare";
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import { ProjectId } from "@farstep/contract/Ids";
-import { CI_FILE, type Pipeline } from "@farstep/contract/Checks";
+import { type Action, CI_FILE, DEPLOY_ACTION, type Pipeline } from "@farstep/contract/Checks";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
@@ -17,12 +16,14 @@ import {
   GetCloudflare,
   GetMe,
   GetProject,
+  ListActions,
   ListPipelines,
   StartPipeline,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
+import { whenOf } from "./Checks.ts";
 import { ago } from "../ui/View.ts";
 
 /**
@@ -309,6 +310,13 @@ const DeployRow = Html.component({
   model: Schema.Struct({ notice: Schema.NullOr(Schema.String) }),
   message: RowMessage,
   queries: {
+    actions: {
+      query: ListActions,
+      args: ({ props }) => ({
+        projectId: ProjectId.make(props.projectId),
+        repository: props.repository,
+      }),
+    },
     pipelines: {
       query: ListPipelines,
       args: ({ props }) => ({
@@ -326,7 +334,7 @@ const DeployRow = Html.component({
           StartPipeline.make({
             projectId: ProjectId.make($.props.projectId),
             repository: $.props.repository,
-            deploy: true,
+            action: DEPLOY_ACTION.name,
           }).pipe(
             Command.match({
               onSuccess: () => RowMessage.Done({ error: null }),
@@ -346,9 +354,11 @@ const DeployRow = Html.component({
       const deploys = all.filter(
         (item) =>
           item.branch === branch &&
-          (deployStep(item) !== undefined || (item.trigger === "manual" && isLive(item))),
+          (deployStep(item) !== undefined || (item.action === DEPLOY_ACTION.name && isLive(item))),
       );
 
+      const actions = AsyncResult.getOrElse(h.queries.actions, (): ReadonlyArray<Action> => []);
+      const action = actions.find((item) => item.name === DEPLOY_ACTION.name);
       const last = deploys[0];
       const failed = last !== undefined && !isLive(last) && last.state === "failure";
       const addresses = deploys.find((item) => item.addresses !== undefined)?.addresses ?? [];
@@ -359,6 +369,7 @@ const DeployRow = Html.component({
           h.span
             .class("deploy-state", failed && "danger")
             .children(AsyncResult.isInitial(h.queries.pipelines) ? "" : standing(last)),
+          action === undefined ? null : h.span.class("deploy-state").children(whenOf(action)),
           addresses.map((address) =>
             h.a
               .key(address)
@@ -386,21 +397,12 @@ const DeployRow = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ListPipelines.layer, StartPipeline.layer]));
+  .pipe(Component.provide([ListActions.layer, ListPipelines.layer, StartPipeline.layer]));
 
 const PageMessage = UiSchema.TaggedEnum({
-  PickedMode: { mode: DeployMode },
+  Picked: { on: Schema.Boolean },
   Saved: { ok: Schema.Boolean },
 });
-
-const MODES: Record<DeployMode, { readonly label: string; readonly note: string }> = {
-  off: { label: "Off", note: "This project does not use the Cloudflare account." },
-  manual: { label: "When I press Deploy", note: "Nothing deploys until a person presses Deploy." },
-  merge: {
-    label: "After each merge",
-    note: "Each merge to the default branch runs the checks, then deploys. You can also press Deploy.",
-  },
-};
 
 export const DeploysPage = Html.component({
   name: "DeploysPage",
@@ -419,9 +421,9 @@ export const DeploysPage = Html.component({
   .make({
     init: () => ({ failed: false }),
     update: {
-      PickedMode: ($, { mode }) =>
+      Picked: ($, { on }) =>
         $.evolve({ failed: false }).run(
-          UpdateProject.make({ projectId: ProjectId.make($.props.projectId), deploy: mode }).pipe(
+          UpdateProject.make({ projectId: ProjectId.make($.props.projectId), deploys: on }).pipe(
             Command.match({
               onSuccess: () => PageMessage.Saved({ ok: true }),
               onFailure: () => PageMessage.Saved({ ok: false }),
@@ -440,7 +442,7 @@ export const DeploysPage = Html.component({
           .class("page settings-page")
           .children(h.p.class("page-loading").children("Loading"));
 
-      const mode = project.deploy ?? "off";
+      const on = project.deploys === true;
       const { account } = cloudflare;
 
       return h.section.class("page settings-page").children(
@@ -481,32 +483,38 @@ export const DeploysPage = Html.component({
                   : null,
               )
           : null,
-        account === null && mode === "off"
+        account === null && !on
           ? null
           : h.div.class("setting").children(
-              h.h2.class("setting-title").children("When to deploy"),
+              h.h2.class("setting-title").children("Deploys for this project"),
               h.div
                 .class("segmented")
                 .attr("role", "radiogroup")
-                .attr("aria-label", "When to deploy")
+                .attr("aria-label", "Deploys for this project")
                 .children(
-                  DeployMode.literals.map((item) =>
+                  [false, true].map((item) =>
                     h.button
-                      .key(item)
-                      .class("segment", mode === item && "selected")
+                      .key(String(item))
+                      .class("segment", on === item && "selected")
                       .attr("type", "button")
                       .attr("role", "radio")
-                      .attr("aria-checked", mode === item ? "true" : "false")
-                      .on("click", PageMessage.PickedMode({ mode: item }))
-                      .children(MODES[item].label),
+                      .attr("aria-checked", on === item ? "true" : "false")
+                      .on("click", PageMessage.Picked({ on: item }))
+                      .children(item ? "On" : "Off"),
                   ),
                 ),
-              h.p.class("setting-sub").children(MODES[mode].note),
+              h.p
+                .class("setting-sub")
+                .children(
+                  on
+                    ? "Deploy steps of this project may use the Cloudflare account."
+                    : "This project does not use the Cloudflare account.",
+                ),
               model.failed
                 ? h.p.class("bad").attr("role", "alert").children("Not saved. Try again.")
                 : null,
             ),
-        mode === "off"
+        !on
           ? null
           : h.div.class("setting").children(
               h.h2.class("setting-title").children("Repositories"),
@@ -528,7 +536,7 @@ export const DeploysPage = Html.component({
               h.p
                 .class("setting-sub")
                 .children(
-                  `A deploy uses the deploy step of ${CI_FILE}. Without that file it runs the deploy script of package.json, or Wrangler when the repository has a Wrangler file.`,
+                  `A deploy is an action. ${CI_FILE} says what it does and which events start it. Without that file, each merge runs the deploy script of package.json, or Wrangler when the repository has a Wrangler file.`,
                 ),
             ),
       );

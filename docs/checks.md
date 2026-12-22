@@ -7,34 +7,52 @@ for each step.
 
 ## Set it up
 
-Add `.farstep/ci.ts` to the repository:
+Farstep emits an event when something happens to a repository. `.farstep/ci.ts` has the
+actions of the repository, and each one says which events start it. A deploy is an action
+like the checks:
 
 ```ts
-export default async function build(ci) {
-  const installed = await ci.runner({
+const install = (ci) =>
+  ci.runner({
     name: "install",
     command: "bun install --frozen-lockfile",
     cache: { inputs: ["bun.lock", "package.json"] },
   });
 
-  await Promise.all([
-    installed.runner({ name: "lint", command: "bun run lint" }),
-    installed.runner({ name: "test", command: "bun test" }),
-  ]);
+export default {
+  checks: {
+    on: "push",
+    run: async (ci) => {
+      const installed = await install(ci);
 
-  await installed.runner({
-    name: "deploy",
-    command: "bunx wrangler deploy",
-    deploy: true,
-  });
-}
+      await Promise.all([
+        installed.runner({ name: "lint", command: "bun run lint" }),
+        installed.runner({ name: "test", command: "bun test" }),
+      ]);
+    },
+  },
+  deploy: {
+    on: "merge",
+    run: async (ci) => {
+      const installed = await install(ci);
+
+      await installed.runner({ name: "ship", command: "bunx wrangler deploy", deploy: true });
+    },
+  },
+};
 ```
 
+- `on` is one event or a list. An action with no `on` runs only by hand.
+- One event starts one pipeline. Its actions run in the order of the file, and when one
+  fails, the later ones do not start.
+- Each action begins with a clean checkout. The log names its steps `<action> / <step>`.
+- The file can also export one function in place of the object. It then runs on each event,
+  and its deploy steps run after a merge.
 - `ci.runner` starts a step from a clean checkout and waits for it. `runner` on
   its result starts a step from the workspace that step left.
 - Steps in one `Promise.all` run side by side. A step that fails throws, so the
   code after it does not run.
-- `ci.branch`, `ci.defaultBranch`, `ci.sha` and `ci.repository` name the commit.
+- `ci.event` (`push`, `merge` or `manual`), `ci.branch`, `ci.defaultBranch`, `ci.sha` and `ci.repository` name the commit.
 
 The options of a step:
 
@@ -56,21 +74,29 @@ of the lockfile (bun, pnpm, yarn or npm), and the `lint`, `typecheck`, `test` an
 `build` scripts become checks. With no file and no such script, the commit has no
 checks.
 
-## When a pipeline starts
+## The events
 
-- A thread pushes its branch (the end of a worker turn).
-- A change is merged: the push to the default branch.
-- A pull request on GitHub is merged, in a project that deploys after each merge.
-- **Deploy** in Project settings > Deploys, or on the Checks page.
-- **Run checks** on the Checks page (Project settings > Repositories > Checks):
-  the tip of the default branch.
+| Event   | When                                                                                   |
+| ------- | -------------------------------------------------------------------------------------- |
+| `push`  | A branch has new commits: a thread pushed (the end of a worker turn), or a merge       |
+| `merge` | A change was merged into the default branch. Actions on `push` run too, in file order. |
+
+A repository on GitHub gives only merges (the App's `pull_request` webhook), and only when
+the project has deploys on. Its checks on pull requests stay on GitHub Actions.
+
+By hand, any action runs on the tip of the default branch: the **Run** buttons on the Checks
+page, or **Deploy** in Project settings > Deploys. Only that action runs. The buttons come
+from the CI file as the last pipeline of the default branch read it.
+
+To add an event: `LifecycleEvent` in the contract, the place that emits it (a `start` on the
+`Pipeline` object), and which `on` values it matches in `ci/CiFile.ts`.
 
 A push from your own machine with the Clone command goes to Cloudflare
-Artifacts directly, so Farstep does not see it. Use Run checks after it.
+Artifacts directly, so Farstep does not see it. Run an action by hand after it.
 
 A newer push to a branch cancels the older pipelines of that branch. On the
 default branch, pipelines take turns, so an older deploy never ends after a
-newer one.
+newer one. A queued merge or an action started by hand is not cancelled by a plain push.
 
 ## Deploy to Cloudflare
 
@@ -81,27 +107,14 @@ Cloudflare's form for an account token with the permissions filled in
 (`CLOUDFLARE_TOKEN_URL`). Farstep checks that the token works for Workers in the
 account, and keeps it sealed in the first space's `Owner` Durable Object.
 
-Then each project says when it deploys, in Project settings > Deploys:
+Then turn deploys on in Project settings > Deploys. That only says that the project may use
+the account. When it deploys is up to the actions. A step with `deploy: true` runs only on
+the default branch, never in a thread's copy.
 
-| Mode                | What deploys                                                   |
-| ------------------- | -------------------------------------------------------------- |
-| Off (the default)   | Nothing uses the account                                       |
-| When I press Deploy | The tip of the default branch, when a person presses Deploy    |
-| After each merge    | Also each merge to the default branch, after its checks passed |
-
-It works for repositories stored in Farstep and for repositories on GitHub. For
-GitHub, the App's `pull_request` webhook tells Farstep about a merge, and the
-sandbox clones through the egress proxy. Farstep runs no checks on GitHub pull
-requests: GitHub Actions does that. Other branches and a thread's copy never deploy.
-
-What a deploy runs:
-
-1. With `.farstep/ci.ts`: its steps with `deploy: true`, and nothing else.
-2. Without that file: The `deploy` script of `package.json`, after the install and the checks.
-3. Without that file and script: `npx wrangler deploy`, when the root has `wrangler.jsonc`, `wrangler.json` or
-   `wrangler.toml`.
-
-With no way to deploy, a pressed Deploy fails and says what to add.
+Without a CI file, a project with deploys on has a built-in action that runs on `merge`, after
+the checks: the `deploy` script of `package.json`, or else `npx wrangler deploy` when the root
+has `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`. A Deploy pressed by hand fails and
+says what to add when there is neither.
 
 The page shows how the last deploy went and where the project is live: the
 workers.dev, pages.dev and custom addresses are read from what the deploy command
@@ -113,7 +126,7 @@ token on a request only when all of these are true: the request comes from a dep
 step, it goes to `api.cloudflare.com`, the project has deploys on, and it carries the
 placeholder. Wrangler's own upload tokens for static assets pass as they are.
 
-The older way still works while a project's mode is Off: a network secret in the
+The older way still works while a project's deploys are off: a network secret in the
 environment for host `api.cloudflare.com` (header `authorization`, template
 `Bearer {secret}`). Use it when one project must deploy to a different account; set
 `CLOUDFLARE_ACCOUNT_ID` in the step's `env` if its token reaches several.
