@@ -1,9 +1,12 @@
-import {
-  hasRouteBlock,
-  parseMessageBlocks,
-  parseRouteBlocks,
-} from "../../packages/server/src/lib/Routing.ts";
+import { parseMessageBlocks } from "../../packages/server/src/lib/Routing.ts";
 import type { Case } from "./cases.ts";
+import type { Handoff } from "./tools.ts";
+
+/** What a model wrote in one turn, and the calls that started or continued a thread. */
+export interface Reply {
+  readonly text: string;
+  readonly handoffs: ReadonlyArray<Handoff>;
+}
 
 /** What one model reply did, as the server would act on it. */
 export interface Outcome {
@@ -12,15 +15,11 @@ export interface Outcome {
   readonly titles: ReadonlyArray<string>;
   /** Every text handed to another thread: worker tasks and messages. */
   readonly handoffs: ReadonlyArray<string>;
-  /** The reply had no routing block (orchestrator) or no report block (worker). */
-  readonly noBlock: boolean;
+  /** The project chat said nothing or wrote a route block, or a worker wrote no report block. */
+  readonly badForm: boolean;
 }
 
-export const outcomeOf = (
-  testCase: Case,
-  text: string,
-  threadIds: ReadonlySet<string>,
-): Outcome => {
+export const outcomeOf = (testCase: Case, { text, handoffs }: Reply): Outcome => {
   if (testCase.kind === "worker") {
     const messages = parseMessageBlocks(text);
 
@@ -28,27 +27,16 @@ export const outcomeOf = (
       routes: messages.map((message) => message.to),
       titles: [],
       handoffs: messages.map((message) => message.text),
-      noBlock: !/```farstep-report/.test(text),
+      badForm: !/```farstep-report/.test(text),
     };
   }
 
-  const routes = parseRouteBlocks(text);
-  const out: Array<string> = [];
-  const titles: Array<string> = [];
-  const handoffs: Array<string> = [];
-
-  for (const route of routes) {
-    // The server starts a new thread for a follow-up to an unknown thread.
-    const known =
-      route.action === "followup" && route.threadId !== null && threadIds.has(route.threadId);
-
-    out.push(known ? (route.threadId ?? "new") : "new");
-    handoffs.push(route.task ?? "");
-
-    if (!known) titles.push(route.title ?? "");
-  }
-
-  return { routes: out, titles, handoffs, noBlock: !hasRouteBlock(text) };
+  return {
+    routes: handoffs.map((handoff) => handoff.to ?? "new"),
+    titles: handoffs.flatMap((handoff) => (handoff.to === null ? [handoff.title] : [])),
+    handoffs: handoffs.map((handoff) => handoff.text),
+    badForm: text.trim() === "" || text.includes("```farstep-route"),
+  };
 };
 
 const key = (routes: ReadonlyArray<string>) => routes.toSorted().join(",");

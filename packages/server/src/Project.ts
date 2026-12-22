@@ -128,6 +128,11 @@ const RELAY_SAME_MS = 600_000;
 const START_LIMIT = 3;
 const PROJECT_START_LIMIT = 10;
 
+/** The threads that the project chat started or continued for one message, in order. */
+const TurnRoutes = Schema.Array(
+  Schema.Struct({ requestId: Schema.String, decision: Routing.RouteDecision }),
+);
+
 /** Issues that one thread's agent may create in an hour. */
 const AGENT_ISSUE_LIMIT = 20;
 
@@ -1529,7 +1534,7 @@ This project is shared, so it has no general memory: use only the project scope,
       eventRunner.run = (subscriptionId) => events.tick(subscriptionId).pipe(Effect.ignore);
 
       /** The thread whose agent asks to start one, or why it may not. */
-      const starterOf = (from: string, orchestratorToo = false) =>
+      const starterOf = (from: string) =>
         Effect.gen(function* () {
           const project = yield* info;
           const sender = (yield* summaries).find((summary) => summary.id === from);
@@ -1538,10 +1543,81 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (project.kind === "conversation") return refused("this chat belongs to no project");
 
-          if (sender.kind !== "worker" && !orchestratorToo)
-            return refused("the project chat starts threads with its reply's blocks");
-
           return { ok: true as const, sender };
+        });
+
+      /**
+       * The project chat hands work to a thread, for the message that it answers now: the
+       * thread gets that message's files and author. The same call twice is one call.
+       */
+      const routeFromChat = (decision: Routing.RouteDecision, task: string) =>
+        Effect.gen(function* () {
+          const project = yield* info;
+          const chat = threads.getByName(project.orchestratorId);
+          const asked = yield* chat.asked();
+
+          if (asked === null) return refused("no message is being answered now");
+
+          const target =
+            decision.threadId === null
+              ? undefined
+              : (yield* summaries).find(
+                  (summary) => summary.id === decision.threadId && summary.kind === "worker",
+                );
+
+          if (decision.threadId !== null && target === undefined)
+            return refused(`no worker thread has the id ${decision.threadId}`);
+
+          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${task}`)}`;
+          const key = `routes:${asked.requestId}`;
+          const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
+
+          // Counted before the work starts: calls of one reply run at the same time.
+          if (!routes.some((route) => route.requestId === requestId)) {
+            if (routes.length >= Routing.ROUTE_LIMIT)
+              return refused(
+                `one message may start or continue ${Routing.ROUTE_LIMIT} threads, which is the limit. Tell the owner what is left`,
+              );
+
+            yield* kv.put(TurnRoutes, key, [...routes, { requestId, decision }]);
+          }
+
+          if (target !== undefined) {
+            yield* notePerson(target.id, asked.author);
+            yield* threads
+              .getByName(target.id)
+              .send(
+                task,
+                requestId,
+                yield* contextFor("worker"),
+                undefined,
+                asked.attachments,
+                asked.author,
+              );
+          }
+
+          const thread =
+            target ??
+            (yield* startWorker(
+              decision.title ?? titleOf(task),
+              task,
+              requestId,
+              asked.attachments,
+              asked.author,
+            ));
+
+          yield* chat.note(
+            Entry.cases.Routed.make({
+              id: "",
+              at: 0,
+              threadId: thread.id,
+              title: thread.title,
+              action: target === undefined ? "started" : "followed-up",
+            }),
+            requestId,
+          );
+
+          return { ok: true as const, id: thread.id, title: thread.title };
         });
 
       /** The times under `key` within the last hour. */
@@ -1954,26 +2030,29 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /**
-         * The orchestrator's routes for one message, in order: new threads and follow-ups.
-         * System One shadows the first route only: it picks one action per message.
+         * The project chat finished with a message: compare its first route with System One's,
+         * which picks one action per message. It changes nothing.
          */
-        route: (
-          orchestratorThreadId: string,
-          turnRequestId: string,
-          message: string,
-          decisions: ReadonlyArray<Routing.RouteDecision>,
-          attachments: ReadonlyArray<Attachment> = [],
-          author?: Author,
-        ) =>
+        shadowRoute: (from: string, turnRequestId: string, message: string) =>
           Effect.gen(function* () {
             const project = yield* info;
 
-            if (orchestratorThreadId !== project.orchestratorId) return;
+            if (from !== project.orchestratorId || project.kind === "conversation") return;
 
-            const all = yield* summaries;
+            const key = `routes:${turnRequestId}`;
+            const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
 
-            const briefs = all
-              .filter((summary) => summary.kind === "worker")
+            yield* kv.remove(key);
+
+            // System One chooses among the threads there were before this message.
+            const started = yield* Effect.forEach(routes, (route) =>
+              kv
+                .get(ThreadId, `starting:${route.requestId}`)
+                .pipe(Effect.map(Option.getOrUndefined)),
+            );
+
+            const briefs = (yield* summaries)
+              .filter((summary) => summary.kind === "worker" && !started.includes(summary.id))
               .map((summary) => ({
                 id: summary.id,
                 title: summary.title,
@@ -1981,81 +2060,10 @@ This project is shared, so it has no general memory: use only the project scope,
                 summary: summary.report?.summary.slice(0, 300) ?? "",
               }));
 
-            const first = decisions[0] ?? Routing.ANSWER;
+            const first = routes[0]?.decision ?? Routing.ANSWER;
             const shadow = yield* SystemOne.shadowRoute(ai, message, briefs, first);
 
             yield* owner.recordShadow(shadow).pipe(Effect.ignore);
-
-            const orchestrator = threads.getByName(project.orchestratorId);
-
-            const routed = (
-              requestId: string,
-              threadId: ThreadId,
-              title: string,
-              action: "started" | "followed-up",
-            ) =>
-              orchestrator.note(
-                Entry.cases.Routed.make({ id: "", at: 0, threadId, title, action }),
-                requestId,
-              );
-
-            yield* Effect.forEach(
-              decisions,
-              (decision, index) =>
-                Effect.gen(function* () {
-                  // The first route keeps the old request id, so a retried turn is not routed twice.
-                  const requestId =
-                    index === 0 ? `route:${turnRequestId}` : `route:${turnRequestId}:${index}`;
-
-                  const target =
-                    decision.action === "followup"
-                      ? all.find(
-                          (summary) =>
-                            summary.id === decision.threadId && summary.kind === "worker",
-                        )
-                      : undefined;
-
-                  if (decision.action === "answer") return;
-
-                  // The thread sends a route again when it got no answer. A route this project
-                  // already took must not start a second thread for the same work.
-                  const taken = `routed:${requestId}`;
-
-                  if (Option.isSome(yield* kv.get(Schema.String, taken))) return;
-
-                  // A follow-up to a thread that does not exist starts a new thread.
-                  if (target === undefined) {
-                    const summary = yield* startWorker(
-                      decision.title ?? titleOf(message),
-                      decision.task ?? message,
-                      requestId,
-                      attachments,
-                      author,
-                    );
-
-                    yield* routed(requestId, summary.id, summary.title, "started");
-                    yield* kv.put(Schema.String, taken, summary.id);
-
-                    return;
-                  }
-
-                  yield* notePerson(target.id, author);
-                  yield* threads
-                    .getByName(target.id)
-                    .send(
-                      decision.task ?? message,
-                      requestId,
-                      yield* contextFor("worker"),
-                      undefined,
-                      attachments,
-                      author,
-                    );
-
-                  yield* routed(requestId, target.id, target.title, "followed-up");
-                  yield* kv.put(Schema.String, taken, target.id);
-                }),
-              { discard: true },
-            );
           }),
 
         /**
@@ -2072,6 +2080,17 @@ This project is shared, so it has no general memory: use only the project scope,
             const target = all.find((summary) => summary.id === targetId);
 
             if (sender === undefined) return "the sender is not a thread of this project";
+
+            if (sender.id === project.orchestratorId) {
+              const task = text.trim();
+
+              const sent = yield* routeFromChat(
+                { ...Routing.ANSWER, action: "followup", threadId: to, task },
+                task,
+              );
+
+              return sent.ok ? null : sent.reason;
+            }
 
             if (target === undefined || sender.id === target.id) {
               yield* threads.getByName(sender.id).note(
@@ -2160,9 +2179,9 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /**
-         * A worker's agent starts another worker thread (the `project` tool server). The
-         * same title and task from one thread is the same thread. Starts are limited by
-         * thread and by project, so agents that start each other stop.
+         * An agent starts a worker thread (the `project` tool server). The same title and
+         * task from one thread is the same thread. Starts by workers are limited by thread
+         * and by project, so agents that start each other stop.
          */
         agentStart: (from: string, title: string, task: string) =>
           Effect.gen(function* () {
@@ -2171,6 +2190,9 @@ This project is shared, so it has no general memory: use only the project scope,
             if (!caller.ok) return caller;
 
             const { sender } = caller;
+
+            if (sender.kind === "orchestrator")
+              return yield* routeFromChat({ ...Routing.ANSWER, action: "new", title, task }, task);
 
             const requestId = `agent:${sender.id}:${textKey(`${title}|${task}`)}`;
             const before = yield* kv.get(ThreadId, `starting:${requestId}`);
@@ -2209,7 +2231,7 @@ This project is shared, so it has no general memory: use only the project scope,
          */
         agentStartGithubIssue: (from: string, key: string, title: string, task: string) =>
           Effect.gen(function* () {
-            const caller = yield* starterOf(from, true);
+            const caller = yield* starterOf(from);
 
             if (!caller.ok) return caller;
 
@@ -2248,7 +2270,7 @@ This project is shared, so it has no general memory: use only the project scope,
         /** A thread's agent starts work on an issue, within the same limits as `agentStart`. */
         agentStartIssue: (from: string, number: number) =>
           Effect.gen(function* () {
-            const caller = yield* starterOf(from, true);
+            const caller = yield* starterOf(from);
 
             if (!caller.ok) return caller;
 

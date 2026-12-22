@@ -55,20 +55,26 @@ A review agent's thread ([review-agents.md](review-agents.md)) gets only `review
 
 ## Limits
 
-| What                                         | Limit                                                      |
-| -------------------------------------------- | ---------------------------------------------------------- |
-| Threads started by one worker's agent        | 3 an hour                                                  |
-| Threads started by all agents of a project   | 10 an hour (the project chat's routing blocks not counted) |
-| Messages from one thread                     | 6 an hour, with the `farstep-message` blocks               |
-| Issues created by one thread                 | 20 an hour                                                 |
-| Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                     |
-| Scheduled tasks                              | 10 in a project, each at most once an hour                 |
+| What                                         | Limit                                                       |
+| -------------------------------------------- | ----------------------------------------------------------- |
+| Threads started by one worker's agent        | 3 an hour                                                   |
+| Threads started by all agents of a project   | 10 an hour (`thread_start` by the project chat not counted) |
+| Threads the project chat starts or continues | 4 for one message                                           |
+| Messages from one worker                     | 6 an hour, with the `farstep-message` blocks                |
+| Issues created by one thread                 | 20 an hour                                                  |
+| Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                      |
+| Scheduled tasks                              | 10 in a project, each at most once an hour                  |
 
-## The project chat still routes with blocks
+## The project chat
 
-`thread_start` and `thread_message` are for workers. The project chat keeps its
-`farstep-route` blocks, which the routing eval measures (docs/routing-eval.md). Move it to the
-tools only when the eval shows they are at least as good.
+The project chat hands out work with the same `thread_start` and `thread_message`, with a
+description of its own (`FOR_PROJECT_CHAT` in `lib/ProjectMcp.ts`). `Project.routeFromChat` runs
+the call for the message that is answered now, so the thread gets that message's files and
+author. The chat learns in the same turn when a call fails. A call starts the work at once: a
+Stop after it does not take it back. The chat's controls apply, so a rule that turns
+`thread_start` off stops the project chat from starting threads.
+
+It wrote `farstep-route` blocks in its reply before. A task that quoted a code fence broke them.
 
 ## GitHub App permission
 

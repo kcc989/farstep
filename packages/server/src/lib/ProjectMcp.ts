@@ -20,16 +20,23 @@ import { threadLine } from "./Routing.ts";
 
 export const PROJECT_SERVER = "project";
 
+/** The project chat has no branch of its own. */
+const NOT_FOR_PROJECT_CHAT: ReadonlyArray<string> = ["change_open"];
+
 /**
- * The project chat routes work with its reply's blocks (lib/Routing.ts), which the routing
- * eval measures. It does not get these tools: two ways to start a thread would start two.
+ * How the project chat reads the tools that hand out work: it does no work itself, and it
+ * passes on what the owner wants. When to use them is in its role (lib/Routing.ts).
  */
-const NOT_FOR_PROJECT_CHAT: ReadonlyArray<string> = [
-  "thread_start",
-  "thread_message",
-  // It has no branch of its own.
-  "change_open",
-];
+const FOR_PROJECT_CHAT = new Map([
+  [
+    "thread_start",
+    "Start a new worker thread, with its own workspace, branch and pull request. The thread has not seen this chat: give a complete, self-contained task. It also gets the files of the message you answer. The result says whether the thread started.",
+  ],
+  [
+    "thread_message",
+    "Send a message to a worker thread that exists; it arrives as that thread's next task, with the files of the message you answer. The result says whether it was sent.",
+  ],
+]);
 
 /** Who calls: the thread, and whether it is the project chat. */
 export interface Caller {
@@ -204,7 +211,7 @@ const WORK_TOOLS = [
   {
     name: "issue_start",
     description:
-      "Start a worker thread that works on an issue. An issue that a thread works on already keeps that thread. The issue closes when the thread's change merges. This call starts the thread itself: do not also write a farstep-route block for it.",
+      "Start a worker thread that works on an issue. An issue that a thread works on already keeps that thread. The issue closes when the thread's change merges. This call starts the thread itself: do not also call thread_start for it.",
     inputSchema: {
       type: "object",
       properties: { number, repository },
@@ -240,7 +247,11 @@ export const toolsFor = (caller: Caller) => {
 
   return caller.kind === "worker"
     ? TOOLS
-    : TOOLS.filter((tool) => !NOT_FOR_PROJECT_CHAT.includes(tool.name));
+    : TOOLS.flatMap((tool) =>
+        NOT_FOR_PROJECT_CHAT.includes(tool.name)
+          ? []
+          : [{ ...tool, description: FOR_PROJECT_CHAT.get(tool.name) ?? tool.description }],
+      );
 };
 
 const isOneOf = (tools: ReadonlyArray<{ readonly name: string }>, name: string) =>

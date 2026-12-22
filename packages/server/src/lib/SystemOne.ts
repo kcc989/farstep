@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 /**
  * System One: Decide (Clef 2) and Extract (Clairic) on Workers AI, through
  * AI Gateway. Each has an LLM baseline on the thread's own credential:
- * the orchestrator's routing block and the worker's report block.
+ * the orchestrator's thread tool calls and the worker's report block.
  *
  * A backend is adopted only after it beats the baseline on at least 200
  * labeled real examples, on accuracy and latency, with zero false approvals
@@ -213,9 +213,7 @@ export {
   RouteAction,
   RouteDecision,
   parseMessageBlocks,
-  parseRouteBlocks,
   withoutMessageBlocks,
-  withoutRouteBlock,
 } from "./Routing.ts";
 
 export interface ThreadBrief {

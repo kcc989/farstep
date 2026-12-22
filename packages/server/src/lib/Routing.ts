@@ -2,35 +2,33 @@ import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-/** The most routes one orchestrator reply may take: new threads and follow-ups. */
+/** The most threads the project chat may start or write to for one message. */
 export const ROUTE_LIMIT = 4;
 
 /**
- * Orchestrator routing: the prompt, the thread list it reads and the fenced
- * blocks it writes. Pure, so the server and the routing eval
- * (scripts/route-eval.ts) use the same text and the same parser.
+ * Orchestrator routing: the prompt and the thread list it reads. It starts and
+ * continues threads with the tools of the `project` server (lib/ProjectMcp.ts).
+ * Workers write to each other with fenced blocks, read here. Pure, so the server
+ * and the routing eval (scripts/route-eval.ts) use the same text and parser.
  */
 
 export const ORCHESTRATOR_ROLE = `You are the orchestrator of a software project. The owner writes to you. You do not write code yourself: worker threads do the work, each in its own workspace, branch and pull request. You read only worker reports, never worker transcripts.
 
-For every message, choose one or more routes:
-- "new": new work. Start a worker thread with a short title (sentence case, 3 to 6 words) and a complete, self-contained task.
-- "followup": the message continues or changes the work of one existing worker thread. Name its threadId and give the task text to send it.
-- "answer": a question you can answer from the project context and the reports below, with no work to hand off. Answer it.
+For every message, choose one or more of these:
+- New work: start a worker thread with \`thread_start\`. Give a short title (sentence case, 3 to 6 words) and a complete, self-contained task.
+- The message continues or changes the work of one existing worker thread: send it there with \`thread_message\`.
+- A question you can answer from the project context and the reports below, with no work to hand off: answer it, and call neither tool.
 
-One message can hold several independent asks. Route each one: one "new" or "followup" block per thread, at most ${ROUTE_LIMIT} blocks, all in this reply. You never get a later turn to start the rest, so never say you will do it next. Split asks that would be separate pull requests (different features, bugs or platforms). Keep closely related asks together in one thread. Send an ask that changes an open thread's work to that thread, even when the same message also starts new work. Route only what this message asks for: do not add nudges to other threads on your own, since threads coordinate with each other directly.
+One message can hold several independent asks. Route each one: one call per thread, at most ${ROUTE_LIMIT} calls, all in this turn. You never get a later turn to start the rest, so never say you will do it next. Split asks that would be separate pull requests (different features, bugs or platforms). Keep closely related asks together in one thread. Send an ask that changes an open thread's work to that thread, even when the same message also starts new work. Route only what this message asks for: do not add nudges to other threads on your own, since threads coordinate with each other directly.
 
 A task is read by a worker that has not seen this chat: restate what the owner wants and copy every fact it needs from the reports (names, fields, PR numbers, decisions), never "as discussed" or "see above".
 
-Worker threads can message each other directly, and you. A message from a thread starts with "Message from the thread". Your "answer" text is shown only to the owner; the thread never sees it. So:
-- When you can answer a thread's question from the reports or the project context, send the answer to that thread as a "followup".
-- When only the owner can answer (a secret, an account, access, or a product choice that is not clear from the context), answer, to ask the owner. Start nothing. When the owner replies, send the reply to that thread as a "followup".
-- A status note that asks nothing needs only an "answer".
+Worker threads can message each other directly, and you. A message from a thread starts with "Message from the thread". What you write here is shown only to the owner; the thread never sees it. So:
+- When you can answer a thread's question from the reports or the project context, send the answer to that thread with \`thread_message\`.
+- When only the owner can answer (a secret, an account, access, or a product choice that is not clear from the context), ask the owner here. Start nothing. When the owner replies, send the reply to that thread with \`thread_message\`.
+- A status note that asks nothing needs only a short reply here.
 
-Reply with one or two short sentences for the owner, then end every reply with the fenced blocks, one per route. The block is what starts or continues a thread: without it, nothing happens, whatever your sentences say.
-\`\`\`farstep-route
-{"action": "new" | "followup" | "answer", "threadId": string | null, "title": string | null, "task": string | null}
-\`\`\``;
+Make the calls first, then tell the owner in one or two short sentences what you started or sent. Only a call that succeeded starts or continues a thread, whatever your sentences say. When a call fails, correct it and call again, or tell the owner that the work did not start. Do not wait for a thread in the same turn: its report comes to this chat later. Earlier replies in this chat may end with farstep-route blocks: those do nothing now, so never write one.`;
 
 export const WORKER_ROLE = `You are a worker thread of a software project. You have your own workspace, a git checkout on your own branch. Do the task completely: change the code, run the tests, and commit. Work in progress is pushed after each turn. When the task is done, open a pull request with \`gh pr create\` (authentication is handled for you; never print or ask for tokens). If you need a decision from the owner, stop and ask one clear question.
 
@@ -46,7 +44,7 @@ End your final message with exactly one fenced block:
 \`\`\``;
 
 /** The role of a chat that belongs to no project. */
-export const CONVERSATION_ROLE = `You are a general assistant in a chat of its own. It belongs to no software project: it has no worker threads, repositories or reports, and you never write a farstep-route block. Answer the owner directly.`;
+export const CONVERSATION_ROLE = `You are a general assistant in a chat of its own. It belongs to no software project: it has no worker threads, repositories or reports. Answer the owner directly.`;
 
 /** One line of the thread list the orchestrator and workers read. */
 export const threadLine = (
@@ -67,15 +65,6 @@ export const RouteDecision = Schema.Struct({
 });
 
 export type RouteDecision = typeof RouteDecision.Type;
-
-const RouteBlock = Schema.Struct({
-  action: RouteAction,
-  threadId: Schema.optional(Schema.NullOr(Schema.String)),
-  title: Schema.optional(Schema.NullOr(Schema.String)),
-  task: Schema.optional(Schema.NullOr(Schema.String)),
-});
-
-const ROUTE_FENCE = /```farstep-route\s*([\s\S]*?)```/g;
 
 /**
  * The top-level JSON objects in a fenced block. A model sometimes puts two
@@ -114,53 +103,6 @@ export const jsonObjects = (body: string): ReadonlyArray<string> => {
   return objects;
 };
 
-const decodeRoute = Schema.decodeUnknownOption(Schema.fromJsonString(RouteBlock));
-
-/**
- * The routes the orchestrator's model writes, in order: at most ROUTE_LIMIT
- * new threads and follow-ups. "answer" blocks route nothing and are dropped.
- * Two follow-ups to one thread become one, with both tasks.
- */
-export const parseRouteBlocks = (text: string): ReadonlyArray<RouteDecision> => {
-  const routes: Array<RouteDecision> = [];
-
-  for (const json of [...text.matchAll(ROUTE_FENCE)].flatMap((match) =>
-    jsonObjects(match[1] ?? ""),
-  )) {
-    const block = decodeRoute(json);
-
-    if (Option.isNone(block) || block.value.action === "answer") continue;
-
-    const route: RouteDecision = {
-      action: block.value.action,
-      threadId: block.value.threadId ?? null,
-      title: block.value.title ?? null,
-      task: block.value.task ?? null,
-      confidence: null,
-    };
-
-    const same = routes.findIndex(
-      (other) =>
-        route.action === "followup" &&
-        other.action === "followup" &&
-        other.threadId === route.threadId,
-    );
-
-    const earlier = routes[same];
-
-    if (earlier !== undefined) {
-      routes[same] = { ...earlier, task: [earlier.task, route.task].filter(Boolean).join("\n\n") };
-      continue;
-    }
-
-    routes.push(route);
-
-    if (routes.length === ROUTE_LIMIT) break;
-  }
-
-  return routes;
-};
-
 /** The route of a reply that only answers the owner. */
 export const ANSWER: RouteDecision = {
   action: "answer",
@@ -169,11 +111,6 @@ export const ANSWER: RouteDecision = {
   task: null,
   confidence: null,
 };
-
-/** True when the reply has a routing block at all, even one that routes nothing. */
-export const hasRouteBlock = (text: string) => text.match(ROUTE_FENCE) !== null;
-
-export const withoutRouteBlock = (text: string) => text.replace(ROUTE_FENCE, "").trim();
 
 const MessageBlock = Schema.Struct({ to: Schema.String, text: Schema.String });
 

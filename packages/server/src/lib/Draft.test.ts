@@ -9,7 +9,7 @@ test("a control block never shows, whole or in part", () => {
 });
 
 test("the pieces sent add up to the shown text", () => {
-  const pieces = ["Hel", "lo. ", "``", "`farstep-route\n[]", "\n```", " Bye"];
+  const pieces = ["Hel", "lo. ", "``", "`farstep-message\n[]", "\n```", " Bye"];
   let draft: Draft = { entryId: "7", raw: "", sent: "" };
   let out = "";
 

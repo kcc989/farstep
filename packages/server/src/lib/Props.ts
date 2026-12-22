@@ -1,8 +1,7 @@
 import { Run } from "@farstep/contract/Run";
-import { Attachment, Author, ThreadSummary } from "@farstep/contract/Thread";
+import { Author, ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { ArtifactBlock } from "./Artifacts.ts";
-import { RouteDecision } from "./Routing.ts";
 
 /**
  * Props a Durable Object puts on the stub it hands a container intercept.
@@ -78,17 +77,11 @@ export const vendorHosts = {
 /** What a thread sends its project through the Upcall loopback. */
 export const UpcallBody = Schema.TaggedUnion({
   Changed: { summary: ThreadSummary },
-  /** The orchestrator decided how to route an owner message. */
-  Route: {
+  /** The project chat finished with a message: its routes are compared with System One's. */
+  Routed: {
     threadId: Schema.String,
     requestId: Schema.String,
     message: Schema.String,
-    /** In order; one "answer" when the reply routes nothing. */
-    decisions: Schema.Array(RouteDecision),
-    /** Who wrote the message, in a shared project: the work is theirs. */
-    author: Schema.optionalKey(Author),
-    /** The owner message's attachments, passed on to the worker. */
-    attachments: Schema.optionalKey(Schema.Array(Attachment)),
   },
   /** A thread sent a message to another thread of its project. */
   Relay: {
