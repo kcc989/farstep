@@ -1,0 +1,263 @@
+//! Review agents (`ReviewAgents.ts`): what they found in the change of the thread on show, and
+//! the project's list of them in its settings.
+
+use rune::TextEdit;
+
+use crate::app::{Route, State, Update, now_ms, run_jobs};
+use crate::generated::contract::{
+    DeleteReviewAgent, DeleteReviewAgentPayload, Finding, FindingStatus, GetProjectPayload, ListReviewAgents,
+    ListReviews, ListReviewsPayload, ModelChoice, Review, ReviewAgent, ReviewComment, ReviewState, SaveReviewAgent,
+    SaveReviewAgentPayload, SendReview, SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus,
+    Severity, StartReview, StartReviewPayload,
+};
+use crate::integrations::error_text;
+use crate::rpc::Client;
+
+/// A review that runs longer than this was lost (`REVIEW_LOST_MS`).
+const LOST_MS: f64 = 3_600_000.0;
+
+/// Times the findings may go back to the thread (`MAX_REVIEW_ROUNDS`).
+pub const MAX_ROUNDS: u32 = 3;
+
+/// What the change's card has open.
+#[derive(Default)]
+pub struct Card {
+    /// The open finding: its review and its own id.
+    pub expanded: Option<(String, String)>,
+    pub show_closed: bool,
+    pub notice: Option<String>,
+    /// A change runs: the buttons wait.
+    pub busy: bool,
+}
+
+/// The form of a review agent.
+pub struct Form {
+    pub id: String,
+    pub is_new: bool,
+    pub name: TextEdit,
+    pub instructions: TextEdit,
+    pub paths: TextEdit,
+    pub model: Option<ModelChoice>,
+    pub enabled: bool,
+    pub fix: bool,
+}
+
+/// The section "Review agents" of the project's settings.
+#[derive(Default)]
+pub struct Agents {
+    pub form: Option<Form>,
+    pub notice: Option<String>,
+    pub busy: bool,
+}
+
+/// What a job brought back.
+pub enum News {
+    /// The reviews of the thread on show.
+    Listed(Vec<Review>),
+    /// A change to a finding ended, or a review started: why it failed, and the reviews now.
+    Changed(Result<(), String>, Option<Vec<Review>>),
+    /// The agents were saved.
+    Saved(Result<Vec<ReviewAgent>, String>),
+}
+
+pub fn is_running(review: &Review, now: f64) -> bool {
+    review.state == ReviewState::Running && now - review.started_at.0 < LOST_MS
+}
+
+/// The findings still open, worst first (`openFindings`).
+pub fn open_findings(review: &Review) -> Vec<&Finding> {
+    let mut open: Vec<&Finding> =
+        review.findings.iter().filter(|finding| finding.status == FindingStatus::Open).collect();
+    open.sort_by_key(|finding| match finding.severity {
+        Severity::High => 0,
+        Severity::Medium => 1,
+        Severity::Low => 2,
+    });
+    open
+}
+
+/// How a review stands (`reviewLabel`).
+pub fn state_text(review: &Review, now: f64) -> String {
+    if is_running(review, now) {
+        return if review.rounds.0 == 0.0 { "Reviewing" } else { "Checking the fix" }.into();
+    }
+    match (review.state, open_findings(review).len()) {
+        (ReviewState::Running | ReviewState::Failed, _) => "Did not finish".into(),
+        (ReviewState::Skipped, _) => "Skipped: no matching files".into(),
+        (ReviewState::Done, 0) => "Passed".into(),
+        (ReviewState::Done, 1) => "1 open finding".into(),
+        (ReviewState::Done, count) => format!("{count} open findings"),
+    }
+}
+
+pub fn list(client: &Client, project_id: &str, thread_id: &str) -> Option<Vec<Review>> {
+    let payload = ListReviewsPayload { project_id: project_id.to_owned(), thread_id: Some(thread_id.to_owned()) };
+    client.call::<ListReviews>(&payload).ok()
+}
+
+pub fn agents(client: &Client, project_id: &str) -> Vec<ReviewAgent> {
+    client.call::<ListReviewAgents>(&GetProjectPayload { project_id: project_id.to_owned() }).unwrap_or_default()
+}
+
+/// Applies what a job of the screen on show brought back.
+pub fn take(s: &mut State, news: News) {
+    match news {
+        News::Listed(now) => s.data.reviews = now,
+        News::Changed(result, now) => {
+            s.reviews.busy = false;
+            s.reviews.notice = result.err();
+            if let Some(now) = now {
+                s.data.reviews = now;
+            }
+        }
+        News::Saved(result) => {
+            s.review_agents.busy = false;
+            match result {
+                Ok(now) => {
+                    s.data.review_agents = now;
+                    s.review_agents.form = None;
+                }
+                // What the person wrote stays in its form.
+                Err(reason) => s.review_agents.notice = Some(reason),
+            }
+        }
+    }
+}
+
+/// Runs one change to the reviews of the thread on show, then reads them again.
+fn change(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<(), String> + Send + 'static) {
+    let Route::Thread(project_id, thread_id) = s.route.clone() else { return };
+    if s.reviews.busy {
+        return;
+    }
+    s.reviews.busy = true;
+    s.reviews.notice = None;
+    run_jobs(s, move |client, send| {
+        let result = job(client, &thread_id);
+        let now = list(client, &project_id, &thread_id);
+        send(Update::Reviews(News::Changed(result, now)));
+    });
+}
+
+/// Reviews the newest commit now, with each agent that is on.
+pub fn start(s: &mut State) {
+    change(s, |client, thread_id| {
+        let payload = StartReviewPayload { thread_id: thread_id.to_owned(), agent_id: None };
+        client
+            .call::<StartReview>(&payload)
+            .map(drop)
+            .map_err(|e| error_text(e, "The review did not start. Try again."))
+    });
+}
+
+pub fn set_finding(s: &mut State, review_id: String, finding_id: String, status: SetFindingPayloadStatus) {
+    change(s, move |client, thread_id| {
+        let payload = SetFindingPayload { thread_id: thread_id.to_owned(), review_id, finding_id, status };
+        client
+            .call::<SetFinding>(&payload)
+            .map(drop)
+            .map_err(|e| error_text(e, "The finding was not changed. Try again."))
+    });
+}
+
+/// Sends one finding to the thread's agent, as a comment on its line.
+pub fn ask_for_fix(s: &mut State, finding: &Finding) {
+    let text: String = format!("{}\n{}", finding.title, finding.explanation).chars().take(4000).collect();
+    let comment = ReviewComment {
+        path: finding.path.clone(),
+        side: finding.side,
+        line: finding.line,
+        code: finding.code.clone(),
+        text,
+    };
+    let request_id = format!("mac-review-{}-{}", finding.id, now_ms() as u64);
+    s.reviews.expanded = None;
+    change(s, move |client, thread_id| {
+        let payload = SendReviewPayload {
+            thread_id: thread_id.to_owned(),
+            request_id,
+            comments: vec![comment],
+            note: String::new(),
+        };
+        client.call::<SendReview>(&payload).map(drop).map_err(|e| error_text(e, "The finding was not sent. Try again."))
+    });
+}
+
+/// The patterns of the form's field, split at commas and lines.
+fn paths_of(text: &str) -> Vec<String> {
+    text.split(['\n', ',']).map(str::trim).filter(|item| !item.is_empty()).map(str::to_owned).collect()
+}
+
+pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
+    s.review_agents.notice = None;
+    s.review_agents.form = Some(match agent {
+        Some(agent) => Form {
+            id: agent.id.clone(),
+            is_new: false,
+            name: TextEdit::new(agent.name.clone()),
+            instructions: TextEdit::new(agent.instructions.clone()),
+            paths: TextEdit::new(agent.paths.join(", ")),
+            model: agent.model.clone(),
+            enabled: agent.enabled,
+            fix: agent.fix,
+        },
+        None => Form {
+            id: format!("agent-{:x}", now_ms() as u64),
+            is_new: true,
+            name: TextEdit::default(),
+            instructions: TextEdit::default(),
+            paths: TextEdit::default(),
+            model: None,
+            enabled: true,
+            fix: true,
+        },
+    });
+}
+
+fn save_agents(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<Vec<ReviewAgent>, String> + Send + 'static) {
+    let Route::ReviewAgents(project_id) = s.route.clone() else { return };
+    if s.review_agents.busy {
+        return;
+    }
+    s.review_agents.busy = true;
+    s.review_agents.notice = None;
+    run_jobs(s, move |client, send| {
+        send(Update::Reviews(News::Saved(job(client, &project_id))));
+    });
+}
+
+fn save_agent(s: &mut State, agent: ReviewAgent) {
+    save_agents(s, move |client, project_id| {
+        client
+            .call::<SaveReviewAgent>(&SaveReviewAgentPayload { project_id: project_id.to_owned(), agent })
+            .map_err(|e| error_text(e, "Could not save. Try again."))
+    });
+}
+
+pub fn save(s: &mut State) {
+    let Some(form) = &s.review_agents.form else { return };
+    // The server says what is wrong with a name or with the instructions.
+    let agent = ReviewAgent {
+        id: form.id.clone(),
+        name: form.name.text.trim().to_owned(),
+        instructions: form.instructions.text.clone(),
+        enabled: form.enabled,
+        fix: form.fix,
+        paths: paths_of(&form.paths.text),
+        model: form.model.clone(),
+    };
+    save_agent(s, agent);
+}
+
+pub fn toggle(s: &mut State, agent: &ReviewAgent) {
+    save_agent(s, ReviewAgent { enabled: !agent.enabled, ..agent.clone() });
+}
+
+pub fn delete(s: &mut State) {
+    let Some(agent_id) = s.review_agents.form.as_ref().map(|form| form.id.clone()) else { return };
+    save_agents(s, move |client, project_id| {
+        client
+            .call::<DeleteReviewAgent>(&DeleteReviewAgentPayload { project_id: project_id.to_owned(), agent_id })
+            .map_err(|e| error_text(e, "It was not deleted. Try again."))
+    });
+}

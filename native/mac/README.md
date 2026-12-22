@@ -173,6 +173,12 @@ Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs
 project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.
 
+Review agents: the card of a thread's change shows what they found, with Ask for a fix and
+Dismiss, and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
+`parity/flows/reviews.json` (on `--scene finding-open`) and `parity/flows/review-agents.json`
+(on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
+`--scene reviewer` and `--scene review-agents` render it.
+
 The widths of the sidebar, the side panel and a thread beside the page can be dragged
 (`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
 

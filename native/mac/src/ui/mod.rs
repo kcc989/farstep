@@ -23,6 +23,7 @@ mod preferences;
 mod projects;
 mod prose;
 mod repos;
+mod reviews;
 mod schedules;
 mod settings;
 mod share;
@@ -150,6 +151,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
         | Route::Mcp(_)
         | Route::Skills(_)
         | Route::ProjectControls(_)
+        | Route::ReviewAgents(_)
         | Route::Schedules(_) => col(),
     };
 

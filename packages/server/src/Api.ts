@@ -3434,6 +3434,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (upTo !== null && !(Number.isSafeInteger(upTo) && upTo > 0))
                 return yield* new Invalid({ message: "Pick a message to fork from." });
 
+              if (summary.kind === "reviewer")
+                return yield* new Invalid({ message: "A review can't be forked." });
+
               const source = projects.getByName(summary.projectId);
 
               if (summary.kind === "worker") {

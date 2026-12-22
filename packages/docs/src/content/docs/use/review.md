@@ -11,6 +11,20 @@ Press **Review changes** in the thread, or ⌘\\. The diff opens beside the conv
 
 Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
 
+## Review agents
+
+A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. **Code review** is on in every project. Turn on **Slop** (code that does not need to be there) and **Security**, or add your own, in **Project settings > Review agents**.
+
+The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
+
+Findings marked **High** go back to the thread by themselves. The thread fixes them or says why they are wrong, and the same reviewer looks again. After 3 rounds the thread waits for you. To only read the findings, turn off **Fix high findings** in the agent's settings.
+
+An agent cannot merge a change with an open high finding. You still can.
+
+Put rules for all review agents, such as what to ignore, in a file named `REVIEW.md` on the default branch.
+
+Reviews use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
+
 ## Let it fix the pull request
 
 Turn on **Auto-fix** on the pull request card. The thread then looks at its pull request every 2 minutes. It starts a turn when CI fails on the newest commit, or when someone leaves a review comment.

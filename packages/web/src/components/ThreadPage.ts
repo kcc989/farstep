@@ -1111,7 +1111,7 @@ const header = (
           .on("click", ThreadPageMessage.ClickedResolve({ resolved: summary.state !== "Resolved" }))
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
-    worker ? threadTools(h, true) : null,
+    worker ? threadTools(h, own) : null,
     own
       ? threadMenu(h, summary, edit)
       : worker
@@ -1284,6 +1284,7 @@ type TurnUi = {
   readonly detail: Detail;
   readonly copied: string | null;
   readonly editing: { readonly entryId: string; readonly text: string } | null;
+  readonly forkable: boolean;
 };
 
 /** Below a message: copy it, edit it (the owner's), try again (the last reply) or fork. */
@@ -1308,12 +1309,14 @@ const turnTools = (h: H, block: Block, ui: TurnUi, last: boolean): Content | nul
       .children(
         copyTool(h, ui, block.entry.id, block.entry.text),
         last ? turnTool(h, "reload", "Retry", ThreadPageMessage.ClickedRetry()) : null,
-        turnTool(
-          h,
-          "fork",
-          "Fork from here",
-          ThreadPageMessage.ClickedFork({ upTo: block.entry.id }),
-        ),
+        ui.forkable
+          ? turnTool(
+              h,
+              "fork",
+              "Fork from here",
+              ThreadPageMessage.ClickedFork({ upTo: block.entry.id }),
+            )
+          : null,
         h.span.class("turn-time").children(clockTime(block.entry.at)),
       );
 
@@ -4140,7 +4143,7 @@ export const ThreadPageNoDeps = Html.component({
                               threads,
                               credentials,
                               model.artifact,
-                              model,
+                              { ...model, forkable: summary?.kind !== "reviewer" },
                             )),
                         summary?.state === "Working"
                           ? activityLine(h, activityOf(value), turnStart(value.entries))
