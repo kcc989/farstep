@@ -73,6 +73,7 @@ import {
   Entry,
   type ThreadSummary,
   ATTACHMENTS_FOLDER,
+  type Attachment,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
   isEmoji,
@@ -100,6 +101,7 @@ import * as Stream from "effect/Stream";
 import Credential from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
+import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
@@ -1774,6 +1776,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
           approve,
           ask: (question, options) => stub.askOwner(question, options),
           react: (emoji, on) => stub.agentReact(emoji, on),
+          share: (paths, note) =>
+            Effect.gen(function* () {
+              const files: Array<Attachment> = [];
+
+              for (const path of paths) {
+                // A path that names no project file is one in the thread's workspace.
+                const known = path.startsWith("/") ? null : yield* project.file(path);
+
+                if (known !== null) {
+                  files.push(Share.attachmentOf(known, known.path));
+                  continue;
+                }
+
+                const stored = yield* stub.storeShared(path);
+
+                if (!stored.ok) return stored.reason;
+
+                const file = yield* project.file(stored.path);
+
+                if (file === null) return `${path} was not stored.`;
+
+                files.push(Share.attachmentOf(file, path));
+              }
+
+              return yield* stub.agentShare(files, note);
+            }),
         };
 
         const reply = yield* ProjectMcp.handle(
@@ -1784,6 +1812,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             refusal: (tool) => stub.refusalOf(tool),
             threads: project.threads(),
             start: (title, task) => project.agentStart(threadId, title, task),
+            conversation: (id, before) => threads.getByName(id).conversation(before),
             message: (to, message) =>
               project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
             issues: project.issues(),

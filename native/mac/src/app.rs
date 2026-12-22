@@ -1495,7 +1495,9 @@ fn ask_thumbs(s: &mut State, wait: bool) {
         .entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::User { attachments: Some(list), .. } => Some(list),
+            Entry::User { attachments: Some(list), .. }
+            | Entry::Assistant { attachments: Some(list), .. }
+            | Entry::Report { attachments: Some(list), .. } => Some(list),
             _ => None,
         })
         .flatten()
@@ -2327,7 +2329,13 @@ fn write_draft(entries: &mut Vec<Entry>, id: &str, delta: &str, offset: Num) {
         return;
     }
     entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
-    entries.push(Entry::Assistant { id: draft_id, at: Num(now_ms()), text: delta.to_string(), reactions: None });
+    entries.push(Entry::Assistant {
+        id: draft_id,
+        at: Num(now_ms()),
+        text: delta.to_string(),
+        attachments: None,
+        reactions: None,
+    });
 }
 
 /// The web app's `ago`: "now", "5m", "3h", "2d".

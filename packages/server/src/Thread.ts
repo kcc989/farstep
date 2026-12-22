@@ -24,6 +24,9 @@ import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { codeForkRemote, codeRemote, Repository, repositoryHost } from "@farstep/contract/Project";
 import {
   Attachment,
+  attachmentPath,
+  Forwarded,
+  MAX_ATTACHMENTS,
   Author,
   type ChangeRequest,
   Entry,
@@ -116,7 +119,10 @@ import {
 } from "./lib/Props.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import * as Prompt from "./lib/Prompt.ts";
+import * as Conversation from "./lib/Conversation.ts";
 import * as Draft from "./lib/Draft.ts";
+import * as Routing from "./lib/Routing.ts";
+import * as Share from "./lib/Share.ts";
 import * as Runs from "./lib/Runs.ts";
 import * as Team from "./lib/Team.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
@@ -224,6 +230,8 @@ const Queued = Schema.Struct({
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   /** In a shared project: who wrote it, or whose work it carries on. */
   author: Schema.optionalKey(Author),
+  /** `text` is a person's message to the project chat. */
+  forwarded: Schema.optionalKey(Forwarded),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
 });
@@ -235,6 +243,7 @@ const Turn = Schema.Struct({
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   author: Schema.optionalKey(Author),
+  forwarded: Schema.optionalKey(Forwarded),
   /** Deliveries of this turn so far; above zero means resume. */
   attempt: Schema.Number,
   /** Retryable adapter failures in a row. */
@@ -284,6 +293,8 @@ const Meta = Schema.Struct({
   heard: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Emoji that people put on the agent's messages since the last turn, for the next one. */
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
+  /** The forwarded part of the message that a rewind removed, for the one that replaces it. */
+  rewoundForward: Schema.optionalKey(Forwarded),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -355,6 +366,10 @@ const forkable = (entry: Entry) =>
 
 const CARRY_LIMIT = 60_000;
 
+/** Entries in one storage read, and the most reads, when another agent reads this thread. */
+const READ_PAGE = 200;
+const READ_PAGES = 10;
+
 /** The conversation as text, one item for each entry that says something. */
 const conversationLines = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry): ReadonlyArray<string> =>
@@ -365,7 +380,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
           : Team.withAuthor(value.text, value.author),
       ],
       Assistant: (value) => [
-        `You: ${value.text}`,
+        `You: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
         ...(value.reactions ?? []).map(
           (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
         ),
@@ -492,9 +507,17 @@ const askedIn = (turn: Turn) => ({
   attachments: [turn, ...(turn.joined ?? [])].flatMap((item) => item.attachments ?? []),
 });
 
+/** The forwarded part of a message, for a copy of it. */
+const passedOn = (forwarded: Forwarded | undefined) =>
+  forwarded === undefined ? {} : { forwarded };
+
 /** A message as the agent reads it. Only a person's own words carry their name. */
-const spoken = (item: Pick<Queued, "requestId" | "text" | "author">) =>
-  MACHINE_REQUEST.test(item.requestId) ? item.text : Team.withAuthor(item.text, item.author);
+const spoken = (item: Pick<Queued, "requestId" | "text" | "author" | "forwarded">) => {
+  if (item.forwarded !== undefined)
+    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded.note);
+
+  return MACHINE_REQUEST.test(item.requestId) ? item.text : Team.withAuthor(item.text, item.author);
+};
 
 /** The messages between people that a thread keeps for its next turn. */
 const HEARD_LIMIT = 100;
@@ -2163,6 +2186,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             text: item.text,
             attachments: [...(item.attachments ?? [])],
             ...Runs.authored(item.author),
+            ...passedOn(item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
@@ -2577,6 +2601,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             text: next.text,
             attachments: next.attachments ?? [],
             ...Runs.authored(next.author),
+            ...passedOn(next.forwarded),
             attempt: 0,
             failures: 0,
           };
@@ -3620,6 +3645,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           shown?: EntryDraft,
           attachments: ReadonlyArray<Attachment> = [],
           author?: Author,
+          forwarded?: Forwarded,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -3632,6 +3658,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (shown === undefined && !MACHINE_REQUEST.test(requestId)) yield* selfWake.ownerWrote;
 
             const before = yield* meta;
+
+            // An edited or repeated message keeps what the project chat added to it.
+            const passed = passedOn(
+              forwarded ??
+                (shown === undefined && !MACHINE_REQUEST.test(requestId)
+                  ? before.rewoundForward
+                  : undefined),
+            );
 
             // An owner message waits for the turn before it, and can be taken back until then.
             const waiting =
@@ -3646,6 +3680,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     text,
                     attachments: [...attachments],
                     ...Runs.authored(author),
+                    ...passed,
                   }),
               );
             }
@@ -3653,8 +3688,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const model = current.override ?? context.model;
 
+            const { rewoundForward: _used, ...rest } = current;
+
             yield* saveMeta({
-              ...current,
+              ...rest,
               context,
               queue: [
                 ...current.queue,
@@ -3664,6 +3701,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   attachments: [...attachments],
                   waiting,
                   ...Runs.authored(author),
+                  ...passed,
                 },
               ],
             });
@@ -4366,16 +4404,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* dropEntriesFrom(from);
 
-            const current = yield* meta;
+            const { rewoundForward: _older, ...current } = yield* meta;
+            const { forwarded } = target.value;
 
-            yield* saveMeta({
+            const rewound: Meta = {
               ...current,
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
               carry: carryOf(kept, "rewound"),
               reacted: (current.reacted ?? []).filter((item) => Number(item.entryId) < from),
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
-            });
+            };
+
+            yield* saveMeta(
+              forwarded === undefined ? rewound : { ...rewound, rewoundForward: forwarded },
+            );
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
             yield* append(
               Entry.cases.Notice.make({
@@ -4580,7 +4623,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           ),
 
-        /** What the running turn was asked, for the work it hands to a thread. Null between turns. */
+        /**
+         * What the running turn was asked, for the work it hands to a thread. `words` is what
+         * people wrote, empty when Farstep or a thread started the turn. Null between turns.
+         */
         asked: () =>
           meta.pipe(
             Effect.map(({ turn }) =>
@@ -4588,11 +4634,107 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ? null
                 : {
                     requestId: turn.requestId,
+                    words: [turn, ...(turn.joined ?? [])]
+                      .flatMap((item) => (MACHINE_REQUEST.test(item.requestId) ? [] : [item.text]))
+                      .join("\n\n"),
                     attachments: askedIn(turn).attachments,
                     author: turn.author,
                   },
             ),
           ),
+
+        /** The newest messages before entry `before`, for an agent of another thread. */
+        conversation: (before: number | null) =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            let end = Math.min(before ?? seq + 1, seq + 1);
+            const lines: Array<Conversation.Line> = [];
+
+            for (let page = 0; page < READ_PAGES && end > 1; page += 1) {
+              const start = Math.max(0, end - 1 - READ_PAGE);
+              const last = end;
+              const entries = yield* entriesAfter(start, READ_PAGE);
+
+              lines.unshift(
+                ...Conversation.linesOf(entries.filter((entry) => Number(entry.id) < last)),
+              );
+              end = start + 1;
+
+              if (Conversation.newest(lines).full) break;
+            }
+
+            const { kept, full } = Conversation.newest(lines);
+
+            return {
+              text: kept.map((line) => line.text).join("\n\n"),
+              /** Where the next read goes on, or null at the start of the thread. */
+              before: full ? (kept[0]?.id ?? null) : end > 1 ? end : null,
+            };
+          }),
+
+        /** Copy a file from the workspace to project storage, to show it. */
+        storeShared: (path: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const choice = choiceOf(current);
+
+            const info =
+              choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+            if (current.summary.kind !== "worker" && inThread(info?.provider))
+              return {
+                ok: false as const,
+                reason: "This chat has no workspace: give the path of a project file.",
+              };
+
+            const name = path.split("/").at(-1) ?? "file";
+            const id = crypto.randomUUID().slice(0, 8);
+            const stored = attachmentPath(current.summary.id, id, name);
+            const out = yield* shIn(Share.uploadScript(path, stored));
+
+            return out.exitCode === 0
+              ? { ok: true as const, path: stored }
+              : { ok: false as const, reason: Share.problemOf(path, out) };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({ ok: false as const, reason: `${path}: ${String(error)}` }),
+            ),
+          ),
+
+        /** The agent shows files in the chat. A string is why not. */
+        agentShare: (files: ReadonlyArray<Attachment>, note: string) =>
+          Effect.gen(function* () {
+            if ((yield* meta).turn === null) return "No turn runs.";
+
+            yield* append(
+              Entry.cases.Assistant.make({
+                id: "",
+                at: 0,
+                text: note,
+                attachments: [...files],
+              }),
+            );
+
+            return null;
+          }),
+
+        /** The files that the agent showed since the newest message to it. */
+        sharedLately: () =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+
+            const asked = recent.findLastIndex(
+              (entry) =>
+                Entry.guards.User(entry) ||
+                (Entry.guards.Message(entry) && entry.direction === "in"),
+            );
+
+            return recent
+              .slice(asked + 1)
+              .flatMap((entry) => (Entry.guards.Assistant(entry) ? (entry.attachments ?? []) : []))
+              .slice(-MAX_ATTACHMENTS);
+          }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
         approveCall: (tool: string, input: string) => approvals.approve(tool, input),

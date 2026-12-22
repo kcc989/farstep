@@ -487,6 +487,37 @@ pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachmen
     row().w_full().justify_end().child(body)
 }
 
+/// The files an agent shows (`share_files`): pictures whole and large enough to read, other files
+/// as chips. A press saves a copy.
+pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Option<El> {
+    const WIDE: f32 = 560.0;
+    const TALL: f32 = 240.0;
+    let save = |item: &Attachment| {
+        let path = item.path.clone();
+        move |s: &mut State, tx: &mut Tx| crate::context::save_copy(s, tx, path.clone())
+    };
+    let shown = attachments.iter().map(|item| {
+        let view = if !files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
+            file_chip(p, &item.name, item.size.0)
+        } else {
+            match s.thumbs.get(&item.path).map(|image| (image.pixels(), image.pixels().size())) {
+                Some((pixels, (across, down))) if across > 0 && down > 0 => {
+                    let ratio = across as f32 / down as f32;
+                    let width = (TALL * ratio).min(WIDE);
+                    el().size(width, width / ratio)
+                        .radius(tokens::RADIUS_CARD)
+                        .clip_rounded(tokens::RADIUS_CARD)
+                        .border(1.0, p.line.c())
+                        .pixels_fit(pixels, rune::SurfaceFit::Fit)
+                }
+                _ => thumb(p, None, 120.0),
+            }
+        };
+        view.key(item.path.clone()).on_press(save(item))
+    });
+    (!attachments.is_empty()).then(|| row().mt(10.0).gap(6.0).wrap().children(shown))
+}
+
 /// `.attach-thumb`: an image cropped to a square, or a file glyph while it loads.
 fn thumb(p: &Palette, image: Option<&rune::Image>, size: f32) -> El {
     let tile = el().size(size, size).center().radius(tokens::RADIUS_CARD).fill(p.sunken.c()).border(1.0, p.line.c());

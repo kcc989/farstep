@@ -1,4 +1,3 @@
-import { parseMessageBlocks } from "../../packages/server/src/lib/Routing.ts";
 import type { Case } from "./cases.ts";
 import type { Handoff } from "./tools.ts";
 
@@ -21,12 +20,10 @@ export interface Outcome {
 
 export const outcomeOf = (testCase: Case, { text, handoffs }: Reply): Outcome => {
   if (testCase.kind === "worker") {
-    const messages = parseMessageBlocks(text);
-
     return {
-      routes: messages.map((message) => message.to),
+      routes: handoffs.map((handoff) => handoff.to ?? "new"),
       titles: [],
-      handoffs: messages.map((message) => message.text),
+      handoffs: handoffs.map((handoff) => handoff.text),
       badForm: !/```farstep-report/.test(text),
     };
   }
