@@ -209,6 +209,8 @@ const empty = <A>() => Effect.orElseSucceed((): ReadonlyArray<A> => []);
 export interface Host<R> {
   readonly kv: Effect.Success<typeof Kv.make>;
   readonly fetcher: Effect.Effect<Mcp.GatewayFetcher, Mcp.McpError, R>;
+  /** The tools of a server that the project lets through, or null for all. The Api refuses the others. */
+  readonly allowed: (server: string) => Effect.Effect<ReadonlyArray<string> | null, never, R>;
   readonly append: (entry: Entry) => Effect.Effect<unknown, never, R>;
   /** Queue a turn for the agent with `text`, shown in the transcript as `shown`. */
   readonly enqueue: (
@@ -449,7 +451,11 @@ export const make = <R>(host: Host<R>) => {
   const listTools = (name: string) =>
     Effect.gen(function* () {
       const tools = yield* either(name, Modern.listTools, Legacy.listTools);
-      const own = tools.map((tool): ToolInfo => tool);
+      const allowed = yield* host.allowed(name);
+
+      const own = tools
+        .filter((tool) => allowed === null || allowed.includes(tool.name))
+        .map((tool): ToolInfo => tool);
 
       if (!skillServers.has(name) || own.some((tool) => tool.name === Skills.TOOL)) return own;
 

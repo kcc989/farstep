@@ -98,6 +98,24 @@ export const McpConnection = Schema.Struct({
 
 export type McpConnection = typeof McpConnection.Type;
 
+/** One connection that a project's gateway lets through. */
+export const McpGatewayServer = Schema.Struct({
+  connectionId: McpConnectionId,
+  /** What the project calls it, when that is not the connection's own name. */
+  name: Schema.optional(Schema.String),
+  /** The tools that agents may use. Null: every tool, also ones the server adds later. */
+  tools: Schema.NullOr(Schema.Array(Schema.String)),
+  /** In a shared project: the id of the person whose connection and sign-in it is. */
+  userId: Schema.optional(Schema.String),
+});
+
+export type McpGatewayServer = typeof McpGatewayServer.Type;
+
+/** What a project may use of the MCP connections of its people. Anything not listed is off. */
+export const McpGateway = Schema.Struct({ servers: Schema.Array(McpGatewayServer) });
+
+export type McpGateway = typeof McpGateway.Type;
+
 /** An event type from an MCP server (Events extension). */
 export const McpEventType = Schema.Struct({
   name: Schema.String,
@@ -224,7 +242,16 @@ export const Project = Schema.Struct({
   orchestratorEffort: Schema.optional(Schema.NullOr(Effort)),
   threadEffort: Schema.optional(Schema.NullOr(Effort)),
   orchestratorId: ThreadId,
+  /**
+   * The connections this project may use, by the names it knows them under. They belong to a
+   * person: this list is read with the project, never stored.
+   */
   mcp: Schema.Array(McpConnection),
+  /**
+   * Null: the project uses all connections of its owner. Missing: a project from before
+   * connections belonged to a person, which still has to hand them over.
+   */
+  gateway: Schema.optional(Schema.NullOr(McpGateway)),
   createdAt: Schema.Number,
   /** Missing on projects made before conversations existed: those are projects. */
   kind: Schema.optional(ProjectKind),

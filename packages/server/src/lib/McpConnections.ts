@@ -1,6 +1,5 @@
 import { McpConnectionId } from "@farstep/contract/Ids";
-import type { McpConnection, Project } from "@farstep/contract/Project";
-import type { Notification } from "@farstep/contract/Thread";
+import { McpConnection } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -17,9 +16,10 @@ import * as Modern from "./McpModern.ts";
 import * as McpAuth from "./McpAuth.ts";
 
 /**
- * A project's MCP connections and their tokens. The Project DO is the one
- * component that reads, refreshes or replaces a connection's token: the
- * gateway asks it for a fresh one per request, and threads never see one.
+ * A person's MCP connections and their tokens. The person's Owner DO is the one
+ * component that reads, refreshes or replaces a connection's token. A project asks it for
+ * a fresh one per request, after its own gateway let the request through
+ * (lib/McpGateway.ts), and threads never see one.
  */
 
 /** Legacy shape for a bearer token: the plain token, sealed. */
@@ -57,7 +57,7 @@ const newId = (prefix: string) =>
 const authOf = (connection: McpConnection) => connection.auth ?? "token";
 
 /** A client to a server with this token. */
-const serverWith = (url: string, token: string | null) =>
+export const serverWith = (url: string, token: string | null) =>
   HttpClient.HttpClient.pipe(
     Effect.provide(FetchHttpClient.layer),
     Effect.map((client): Modern.Server => ({
@@ -91,15 +91,55 @@ const inspect = (url: string, token: string | null) =>
     );
   });
 
-export interface Host<R> {
-  readonly kv: Effect.Success<typeof Kv.make>;
+/** The kinds of keys that hold what is secret or private of one connection. */
+const KEPT = ["mcptoken", "mcpoauth", "mcpclient", "mcpscope", "mcpabout"] as const;
+
+/** A connection with all that is kept of it, still sealed: how a project hands it over. */
+export const Handover = Schema.Struct({
+  connection: McpConnection,
+  /** Raw stored values by kind of key. */
+  kept: Schema.Record(Schema.String, Schema.String),
+});
+
+export type Handover = typeof Handover.Type;
+
+type KvStore = Effect.Success<typeof Kv.make>;
+
+const Connections = Schema.Array(McpConnection);
+const LIST = "mcp-connections";
+
+/** What a project from before connections belonged to a person still holds of one. */
+export const pack = (kv: KvStore, connection: McpConnection) =>
+  Effect.gen(function* () {
+    const kept: Record<string, string> = {};
+
+    for (const kind of KEPT) {
+      const raw = yield* kv.state.storage
+        .get<string>(`${kind}:${connection.id}`)
+        .pipe(Effect.orDie);
+
+      if (raw !== undefined) kept[kind] = raw;
+    }
+
+    return { connection, kept } satisfies Handover;
+  });
+
+/** Drops what `pack` read, once the person's Owner has it. */
+export const unpack = (kv: KvStore, id: string) =>
+  Effect.forEach(KEPT, (kind) => kv.remove(`${kind}:${id}`), { discard: true });
+
+export interface Host {
+  readonly kv: KvStore;
   readonly dataKey: () => Redacted.Redacted<string>;
-  readonly info: Effect.Effect<Project, never, R>;
-  readonly saveInfo: (next: Project) => Effect.Effect<Project, never, R>;
-  readonly notify: (notification: Notification) => Effect.Effect<void, never, R>;
 }
 
-export const make = <R>(host: Host<R>) =>
+/** Something the person has to know, for the project whose agent ran into it. */
+export interface Trouble {
+  readonly title: string;
+  readonly body: string;
+}
+
+export const make = (host: Host) =>
   Effect.gen(function* () {
     const { kv } = host;
 
@@ -168,20 +208,22 @@ export const make = <R>(host: Host<R>) =>
         Effect.flatMap((sealed) => kv.put(SealedToken, `mcpoauth:${id}`, { sealed })),
       );
 
-    const update = (id: string, patch: Partial<McpConnection>) =>
-      Effect.gen(function* () {
-        const project = yield* host.info;
+    const list = kv
+      .get(Connections, LIST)
+      .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<McpConnection> => [])));
 
-        return yield* host.saveInfo({
-          ...project,
-          mcp: project.mcp.map((item) => (item.id === id ? { ...item, ...patch } : item)),
-        });
-      });
+    const save = (next: ReadonlyArray<McpConnection>) =>
+      kv.put(Connections, LIST, next).pipe(Effect.as(next));
+
+    const update = (id: string, patch: Partial<McpConnection>) =>
+      Effect.flatMap(list, (all) =>
+        save(all.map((item) => (item.id === id ? { ...item, ...patch } : item))),
+      );
 
     const byId = (id: string) =>
-      host.info.pipe(
-        Effect.flatMap((project) => {
-          const connection = project.mcp.find((item) => item.id === id);
+      list.pipe(
+        Effect.flatMap((all) => {
+          const connection = all.find((item) => item.id === id);
 
           return connection === undefined
             ? Effect.fail(new McpConnectionError({ message: "no such connection" }))
@@ -233,26 +275,19 @@ export const make = <R>(host: Host<R>) =>
         );
       });
 
-    /** The server rejected the token: pause the connection and tell the owner once. */
+    /** The server rejected the token: pause the connection. What to tell, or null when it was paused already. */
     const markExpired = (connection: McpConnection, reason: string) =>
       Effect.gen(function* () {
-        if (connection.status === "expired") return;
+        if (connection.status === "expired") return null;
 
-        const project = yield* update(connection.id, {
-          status: "expired",
-          error: reason,
-          checkedAt: Date.now(),
-        });
+        yield* update(connection.id, { status: "expired", error: reason, checkedAt: Date.now() });
 
-        yield* host.notify({
-          id: newId("ntf"),
-          kind: "WaitingOnYou",
-          projectId: project.id,
-          threadId: project.orchestratorId,
+        const trouble: Trouble = {
           title: `${connection.name} needs sign-in`,
-          body: `The ${connection.name} MCP server rejected its token. Threads skip its tools until you sign in again in MCP settings.`,
-          at: Date.now(),
-        });
+          body: `The ${connection.name} MCP server rejected its token. Threads skip its tools until you sign in again on the Plugins page.`,
+        };
+
+        return trouble;
       });
 
     /** Sign in as the app itself, for a connection whose own client does that. */
@@ -306,7 +341,7 @@ export const make = <R>(host: Host<R>) =>
 
           yield* markExpired(connection, `rejected the token (${probed.success.status})`);
 
-          return yield* host.info;
+          return yield* list;
         }
 
         const about = yield* inspect(connection.url, token).pipe(
@@ -339,11 +374,31 @@ export const make = <R>(host: Host<R>) =>
       );
 
     return {
+      list,
+
+      /** Take over a connection of a project, with its sign-in. Safe to repeat. */
+      adopt: ({ connection, kept }: Handover) =>
+        Effect.gen(function* () {
+          const all = yield* list;
+
+          if (all.some((item) => item.id === connection.id)) return;
+
+          let { name } = connection;
+
+          for (let n = 2; all.some((item) => item.name === name); n++)
+            name = `${connection.name}-${n}`;
+
+          for (const [kind, raw] of Object.entries(kept))
+            yield* kv.state.storage.put(`${kind}:${connection.id}`, raw).pipe(Effect.orDie);
+
+          // Last: a connection on the list has its sign-in.
+          yield* save([...all, { ...connection, name }]);
+        }),
+
       /** Add or replace a connection. An empty token means no token or an OAuth sign-in. */
       add: (name: string, url: string, token: string, own: McpAuth.OwnClient | null) =>
         Effect.gen(function* () {
-          const project = yield* host.info;
-          const previous = project.mcp.find((item) => item.name === name);
+          const previous = (yield* list).find((item) => item.name === name);
           const id = previous?.id ?? McpConnectionId.make(newId("mcp"));
 
           const connection: McpConnection = {
@@ -364,35 +419,27 @@ export const make = <R>(host: Host<R>) =>
           if (token === "") yield* kv.remove(`mcptoken:${id}`);
           else yield* kv.put(SealedToken, `mcptoken:${id}`, { sealed: yield* seal(token) });
 
-          yield* host.saveInfo({
-            ...project,
-            mcp: [...project.mcp.filter((item) => item.name !== name), connection],
-          });
+          yield* save([...(yield* list).filter((item) => item.id !== id), connection]);
 
           return yield* check(id);
         }),
 
       remove: (id: McpConnectionId) =>
         Effect.gen(function* () {
-          const project = yield* host.info;
-
           yield* kv.remove(`mcptoken:${id}`);
           yield* forget(id);
 
-          return yield* host.saveInfo({
-            ...project,
-            mcp: project.mcp.filter((item) => item.id !== id),
-          });
+          return yield* save((yield* list).filter((item) => item.id !== id));
         }),
 
       check,
 
       /** Begin an OAuth sign-in. Returns the authorize URL; `state` names the pending record. */
-      startSignIn: (id: string, redirectUri: string, documentUrl: string) =>
+      startSignIn: (space: string, id: string, redirectUri: string, documentUrl: string) =>
         Effect.gen(function* () {
           const connection = yield* byId(id);
           const nonce = newId("st");
-          const state = `${(yield* host.info).id}~${nonce}`;
+          const state = `${space}~${nonce}`;
 
           const own = yield* loadOwn(id);
           const wanted = yield* wantedScopes(id);
@@ -464,102 +511,73 @@ export const make = <R>(host: Host<R>) =>
           yield* kv.remove(`mcptoken:${id}`);
           yield* update(id, { auth: "oauth", status: "pending" });
 
-          const project = yield* check(id);
-
-          return project.mcp.find((item) => item.id === id)?.name ?? "MCP server";
+          return (yield* check(id)).find((item) => item.id === id)?.name ?? "MCP server";
         }),
 
-      /** For the gateway: where to send a request and the token to sign it with. */
-      target: (name: string) =>
+      /** Where to send a request and the token to sign it with. Null: nobody signed in. */
+      target: (id: string) =>
         Effect.gen(function* () {
-          const project = yield* host.info;
-          const connection = project.mcp.find((item) => item.name === name);
+          const connection = (yield* list).find((item) => item.id === id);
 
           if (connection === undefined || connection.status !== "active") return null;
 
           return { url: connection.url, token: yield* accessToken(connection) };
         }),
 
-      /** A signed client to one connection, for the Project DO's own calls (events). */
-      signed: (id: string) =>
+      /** What these servers say about how to use them, for the prompt. */
+      about: (ids: ReadonlyArray<string>) =>
         Effect.gen(function* () {
-          const connection = yield* byId(id);
-
-          if (connection.status !== "active") {
-            return yield* new McpConnectionError({ message: `${connection.name} needs sign-in` });
-          }
-
-          const token = yield* accessToken(connection);
-
-          const server = yield* serverWith(connection.url, token);
-
-          return { connection, server };
-        }),
-
-      /** What the active servers say about how to use them, for the prompt. */
-      about: Effect.gen(function* () {
-        const project = yield* host.info;
-
-        const all = yield* Effect.forEach(
-          project.mcp.filter((item) => item.status === "active"),
-          (item) =>
-            kv.get(About, `mcpabout:${item.id}`).pipe(
+          const all = yield* Effect.forEach(ids, (id) =>
+            kv.get(About, `mcpabout:${id}`).pipe(
               Effect.map((found) => ({
-                name: item.name,
-                instructions: Option.getOrNull(found)?.instructions ?? null,
+                id,
+                instructions: (Option.getOrNull(found)?.instructions ?? "").trim(),
               })),
             ),
-        );
+          );
 
-        return all.flatMap(({ instructions, name }) =>
-          instructions === null || instructions.trim() === ""
-            ? []
-            : [{ name, instructions: instructions.trim() }],
-        );
-      }),
+          return all.filter((item) => item.instructions !== "");
+        }),
 
       /**
        * A tool wanted scopes that the token lacks. The connection stays on for its other
-       * tools; the owner hears once per new scope, and the next sign-in asks for it.
+       * tools; the person hears once per new scope, and the next sign-in asks for it.
        */
-      wantsMore: (name: string, scopes: ReadonlyArray<string>) =>
+      wantsMore: (id: string, scopes: ReadonlyArray<string>) =>
         Effect.gen(function* () {
-          const project = yield* host.info;
-          const connection = project.mcp.find((item) => item.name === name);
+          const connection = (yield* list).find((item) => item.id === id);
 
-          if (connection === undefined || authOf(connection) !== "oauth") return;
+          if (connection === undefined || authOf(connection) !== "oauth") return null;
 
           const known = yield* wantedScopes(connection.id);
           const all = [...new Set([...known, ...scopes])];
 
-          if (known.length > 0 && all.length === known.length) return;
+          if (known.length > 0 && all.length === known.length) return null;
 
           yield* kv.put(WantedScopes, `mcpscope:${connection.id}`, { scopes: all });
 
-          const list = scopes.length === 0 ? "more access" : `more access (${scopes.join(", ")})`;
+          const wants = scopes.length === 0 ? "more access" : `more access (${scopes.join(", ")})`;
 
           yield* update(connection.id, {
-            error: `A tool needs ${list}. Sign in again to give it.`,
+            error: `A tool needs ${wants}. Sign in again to give it.`,
           });
 
-          yield* host.notify({
-            id: newId("ntf"),
-            kind: "WaitingOnYou",
-            projectId: project.id,
-            threadId: project.orchestratorId,
+          const trouble: Trouble = {
             title: `${connection.name} needs more access`,
-            body: `A tool of the ${connection.name} MCP server needs ${list}. Sign in again in MCP settings to give it. The other tools still work.`,
-            at: Date.now(),
-          });
+            body: `A tool of the ${connection.name} MCP server needs ${wants}. Sign in again on the Plugins page to give it. The other tools still work.`,
+          };
+
+          return trouble;
         }),
 
-      /** The gateway saw the server answer 401 to a signed request. */
-      rejected: (name: string) =>
+      /** The server answered 401 to a signed request. */
+      rejected: (id: string) =>
         Effect.gen(function* () {
-          const project = yield* host.info;
-          const connection = project.mcp.find((item) => item.name === name);
+          const connection = (yield* list).find((item) => item.id === id);
 
-          if (connection !== undefined) yield* markExpired(connection, "rejected the token (401)");
+          return connection === undefined
+            ? null
+            : yield* markExpired(connection, "rejected the token (401)");
         }),
     };
   });
