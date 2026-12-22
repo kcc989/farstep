@@ -9,10 +9,10 @@ use crate::app::{State, copy};
 use crate::code::{Kind, pieces};
 use crate::generated::color::Rgba;
 use crate::generated::icons;
-use crate::generated::tokens::Palette;
+use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 
-/// 15.5px / 1.65 for prose; paragraphs and lists are 0.75em of the font size apart.
+/// 15.5px / 1.5 for prose; paragraphs and lists are 0.75em of the font size apart.
 const SIZE: f32 = 15.5;
 /// `.prose pre` is 12.5px, so its bottom margin is 0.75 × 12.5.
 const CODE_GAP: f32 = 12.5 * 0.75;
@@ -23,7 +23,7 @@ const WORD_FADE: f32 = 0.22;
 #[derive(Clone, Copy)]
 struct Look<'a> {
     p: &'a Palette,
-    /// The font size; the line is 1.65 of it.
+    /// The font size; the line is `TYPE_PROSE_LEADING` of it.
     size: f32,
     /// The text is being written: new words fade in.
     live: bool,
@@ -200,7 +200,7 @@ fn stack(blocks: Vec<Block>) -> El {
 fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -> (Vec<Block>, bool) {
     let Look { p, size, .. } = look;
     let gap = size * 0.75;
-    let body = sans(size, size * 1.65, 400.0);
+    let body = sans(size, size * tokens::TYPE_PROSE_LEADING, 400.0);
     let heading = sans(15.0, 21.0, 600.0);
     let mut blocks: Vec<Block> = Vec::new();
     let mut inline = Inline::default();
@@ -272,11 +272,11 @@ fn list<'e>(events: &mut impl Iterator<Item = Event<'e>>, first: Option<u64>, lo
     // Two digits do not fit in 1.3em.
     let indent = (size * 1.3).max(last as f32 * size * 0.62 + 11.0);
     let mark = |index: usize| {
-        let place = el().w(indent).h(size * 1.65).items_center();
+        let place = el().w(indent).h(size * tokens::TYPE_PROSE_LEADING).items_center();
         match first {
             Some(first) => {
                 let number = format!("{}.", first + index as u64);
-                place.child(label(number, sans(size, size * 1.65, 400.0), p.prose.c()))
+                place.child(label(number, sans(size, size * tokens::TYPE_PROSE_LEADING, 400.0), p.prose.c()))
             }
             None => place.pl(7.0).child(el().size(5.0, 5.0).radius(999.0).fill(p.prose.c())),
         }

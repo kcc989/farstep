@@ -302,8 +302,12 @@ export const NewProjectDialog = Html.component({
                       defaultModel: null,
                       note: "The project's threads start on this model. Each can use another.",
                       ariaLabel: "Model for this project",
+                      effort: null,
                     },
-                    onEmit: { Picked: ({ value }) => Message.PickedModel({ value }) },
+                    onEmit: {
+                      Picked: ({ value }) => Message.PickedModel({ value }),
+                      PickedEffort: () => undefined,
+                    },
                   }),
               h.span.class("spacer"),
               h.button

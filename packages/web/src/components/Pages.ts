@@ -342,8 +342,12 @@ export const NewChatPage = Html.component({
                       defaultModel: null,
                       note: "New chats start on this model. Change the list in Settings > Models.",
                       ariaLabel: "Model for this chat",
+                      effort: null,
                     },
-                    onEmit: { Picked: ({ value }) => NewChatMessage.PickedModel({ value }) },
+                    onEmit: {
+                      Picked: ({ value }) => NewChatMessage.PickedModel({ value }),
+                      PickedEffort: () => undefined,
+                    },
                   }),
             ),
           ),

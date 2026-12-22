@@ -4,7 +4,7 @@
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::cards;
-use super::composer::composer;
+use super::composer::{almost_full, composer};
 use super::look::project_icon;
 use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button, tool_button,
@@ -360,6 +360,28 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         .child(foot)
 }
 
+/// What a block is in its turn, for the space above it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    User,
+    /// Text between two steps, and the text that ends a turn.
+    Text,
+    Answer,
+    Steps,
+    Other,
+}
+
+/// The space between two blocks: one turn reads as one piece, and an owner message stands off
+/// the turn before it, with its tools in the space below it.
+fn gap(above: Turn, below: Turn) -> f32 {
+    match (above, below) {
+        (Turn::Steps, Turn::Text | Turn::Answer) | (Turn::Text, Turn::Steps) => 10.0,
+        (Turn::Answer, _) => 16.0,
+        (Turn::User, _) | (_, Turn::User) => 28.0,
+        _ => 16.0,
+    }
+}
+
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
 fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let right = s.right;
@@ -367,35 +389,59 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let entries = shown(&s.answer, &s.data.entries);
     let live = writing(&s.answer, &s.data.entries);
     let results = results_of(&entries);
-    let blocks = blocks_of(&entries);
+    let mut blocks = blocks_of(&entries);
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let last = blocks.len().saturating_sub(1);
     let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(_)));
     let times: std::collections::HashMap<&str, f64> =
         entries.iter().map(|entry| (steady_id(entry), entry_at(entry))).collect();
     let at_of = |id: &str| times.get(id).copied().unwrap_or_default();
-    // Null while the answer is written or a block of steps is last: each says it itself.
-    let silent = live.is_some() || matches!(blocks.last(), Some((_, Block::Steps(_))));
+    // What the line under the transcript says, for the whole turn (`activityOf`).
+    let activity = match blocks.last() {
+        _ if live.is_some() => "Writing",
+        Some((_, Block::Steps(calls))) => {
+            steps_live(calls.iter().rev().find(|call| !results.contains_key(call.call_id)).map(|call| call.name))
+        }
+        _ => steps_live(None),
+    };
+    // That line says that the agent thinks: a block with no step yet adds nothing.
+    if working && matches!(blocks.last(), Some((_, Block::Steps(calls))) if calls.is_empty()) {
+        blocks.pop();
+    }
+    let kinds: Vec<Turn> = (blocks.iter().enumerate())
+        .map(|(index, (_, block))| match block {
+            Block::User(..) => Turn::User,
+            Block::Steps(_) => Turn::Steps,
+            // Text between two steps of one turn: its tools float, so they take no room in the turn.
+            Block::Agent(_) => match blocks.get(index + 1) {
+                Some((_, Block::User(..))) => Turn::Answer,
+                _ if last_reply == Some(index) && !working => Turn::Answer,
+                _ => Turn::Text,
+            },
+            _ => Turn::Other,
+        })
+        .collect();
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
-            Block::User(text, attachments) => match s.editing.as_ref().filter(|(edited, _)| edited == id) {
-                Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
-                None => {
-                    let edit = tool_button(p, &icons::PEN, "Edit").key(format!("edit-{id}")).on_press({
-                        let (id, text) = (id.to_owned(), text.to_owned());
-                        move |s: &mut State, tx: &mut Tx| {
-                            s.editing = Some((id.clone(), rune::TextEdit::new(text.clone())));
-                            tx.focus(s.at("turn-edit"), false);
-                        }
-                    });
-                    col()
-                        .w_full()
-                        .items_end()
-                        .hover_group()
-                        .child(user_message(s, p, text, attachments))
-                        .child(turn_tools(false, [turn_time(p, at_of(id)), copy_button(s, p, id, text), edit]))
+            Block::User(text, attachments) => {
+                match s.editing.as_ref().filter(|(edited, _)| edited == id) {
+                    Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
+                    None => {
+                        let edit = tool_button(p, &icons::PEN, "Edit").key(format!("edit-{id}")).on_press({
+                            let (id, text) = (id.to_owned(), text.to_owned());
+                            move |s: &mut State, tx: &mut Tx| {
+                                s.editing = Some((id.clone(), rune::TextEdit::new(text.clone())));
+                                tx.focus(s.at("turn-edit"), false);
+                            }
+                        });
+                        col().w_full().items_end().hover_group().child(user_message(s, p, text, attachments)).child(
+                            // In the space below the bubble, out of the flow.
+                            turn_tools(false, [turn_time(p, at_of(id)), copy_button(s, p, id, text), edit])
+                                .mt(0.0)
+                                .pin(None, None, Some(0.0), Some(-28.0)),
+                        )
+                    }
                 }
-            },
+            }
             Block::Agent(text) => {
                 let newest = last_reply == Some(index) && !working;
                 let again = newest.then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
@@ -405,13 +451,20 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 });
                 let writing = live == Some(id);
                 let tools = [Some(copy_button(s, p, id, text)), again, Some(branch), Some(turn_time(p, at_of(id)))];
+                let tools = turn_tools(newest, tools.into_iter().flatten());
+                let tools = if kinds[index] == Turn::Text {
+                    elevate(tools.h(32.0).mt(0.0).px(2.0).radius(tokens::RADIUS_CONTROL).fill(p.raised.c()), p.control)
+                        .pin(None, Some(-30.0), Some(0.0), None)
+                } else {
+                    tools.ml(-6.0)
+                };
                 col()
                     .w_full()
                     .hover_group()
                     .child(if writing { live_prose(text, p) } else { message_prose(s, text, p) })
-                    .child(turn_tools(newest, tools.into_iter().flatten()).ml(-6.0))
+                    .child(tools)
             }
-            Block::Steps(calls) => steps::view(s, p, id, &calls, &results, working && index == last),
+            Block::Steps(calls) => steps::view(s, p, id, &calls, &results),
             Block::Card { card, at, input } => cards::view(s, p, id, &card, at, input),
             Block::Message { incoming, thread_id, title, text } => {
                 let meta = sans(12.5, 18.75, 400.0);
@@ -491,10 +544,12 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         (id.to_owned(), view.key(id.to_owned()))
     });
 
-    let activity = working.then(|| activity_line(p, (!silent).then(|| steps_live(None))));
-    // `.transcript` has a gap of 24px. Here each row has it in its own height: the stack glides
+    let activity = working.then(|| activity_line(s, p, activity));
+    let banner = waiting_banner(s, p);
+    let kinds: Vec<Turn> = banner.iter().map(|_| Turn::Other).chain(kinds.iter().copied()).collect();
+    // The gaps of `.transcript`. Here each row has its gap in its own height: the stack glides
     // heights as rows grow, come and go, and a gap would jump.
-    let rows = waiting_banner(s, p)
+    let rows = banner
         .map(|banner| ("banner".to_owned(), banner))
         .into_iter()
         .chain(transcript)
@@ -502,7 +557,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .chain(waiting_messages(s, p))
         .enumerate()
         .map(|(index, (id, row))| {
-            let above = if index == 0 { 0.0 } else { 24.0 };
+            let kind = |index: usize| kinds.get(index).copied().unwrap_or(Turn::Other);
+            let above = if index == 0 { 0.0 } else { gap(kind(index - 1), kind(index)) };
             col().key(format!("row-{id}")).w_full().pt(above).child(row)
         });
     let column = col()
@@ -521,7 +577,11 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .items_center()
         .pt(36.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(190.0)
+        .pb(if s.data.thread.as_ref().is_some_and(|t| t.pr_url.is_some()) && almost_full(s, p).is_some() {
+            220.0
+        } else {
+            190.0
+        })
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);

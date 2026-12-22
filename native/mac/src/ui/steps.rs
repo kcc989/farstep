@@ -6,14 +6,14 @@ use std::collections::HashMap;
 
 use rune::{El, Tx, col, el, row};
 
-use super::parts::{icon, label, spinner};
+use super::parts::{icon, label};
 use crate::app::{State, ask_favicons};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 use crate::web::{
     Source, StepKind, group_steps, host_of, is_diff, is_search_tool, result_of, sources_of, step_group_label,
-    steps_live, steps_summary, target_of, url_of, verb_of,
+    steps_summary, target_of, url_of, verb_of,
 };
 
 /// One tool call of a block.
@@ -345,20 +345,13 @@ fn group(s: &State, p: &Palette, kind: StepKind, steps: &[Call<'_>], results: &R
 }
 
 /// `.steps`: the summary line, and under it the list of steps when it is open.
-pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], results: &Results<'_>, live: bool) -> El {
+pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], results: &Results<'_>) -> El {
     let open = s.step_open(block_id);
-    let text = if live {
-        // Between two steps the model thinks: a step that is over does not run any more.
-        let running = calls.iter().any(|call| !results.contains_key(call.call_id));
-        steps_live(calls.last().filter(|_| running).map(|call| call.name)).to_owned()
-    } else {
-        steps_summary(calls.iter().map(|call| call.name))
-    };
-    let mut summary = row().min_h(28.0).gap(6.0).items_center();
-    if live {
-        summary = summary.child(spinner(13.0, p, p.ink3.c()));
-    }
-    summary = summary
+    let text = steps_summary(calls.iter().map(|call| call.name));
+    let summary = row()
+        .min_h(28.0)
+        .gap(6.0)
+        .items_center()
         .child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()))
         .children(source_strip(s, p, &block_sources(calls, results)))
         .child(chevron(p, open))

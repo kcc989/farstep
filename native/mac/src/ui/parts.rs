@@ -3,18 +3,22 @@
 use rune::tok::TextStyle;
 use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text};
 
-use crate::app::{Route, State, model_name, navigate, picker_models, provider_name, set_thread_model};
+use crate::app::{
+    Route, State, effort_label, entry_at, model_name, navigate, picker_models, provider_name, set_thread_model,
+};
 use crate::app::{inherited_model, new_chat_current, new_chat_options, pick_new_chat_model};
 use crate::beside::{go, on_side};
 use crate::files;
 use crate::generated::color::Shadow;
-use crate::generated::contract::Attachment;
+use crate::generated::contract::{Attachment, Effort, Entry, EntryMessageDirection};
 use crate::generated::contract::{ModelChoice, ModelEntry, Provider, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{self, sans};
 use crate::ui::context::format_bytes;
+use crate::ui::controls::{chat_effort, effort_menu, pick_chat_effort};
 use crate::ui::look;
+use crate::web::duration;
 
 /// Adds a shadow token's layers to an element.
 pub fn elevate(mut element: El, layers: &[Shadow]) -> El {
@@ -117,14 +121,32 @@ pub fn copy_button(s: &State, p: &Palette, id: &str, text: &str) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| crate::app::copy(s, tx, id.clone(), text.clone()))
 }
 
-/// `.working-line`: what the agent does now. It keeps its place while it has nothing to say, so
-/// the text above it does not move when it comes and goes.
-pub fn activity_line(p: &Palette, text: Option<&str>) -> El {
-    let line = row().key("working-line").h(20.0).gap(8.0).items_center();
-    match text {
-        Some(text) => line.child(spinner(13.0, p, p.ink3.c())).child(label(text, sans(13.0, 19.5, 400.0), p.ink3.c())),
-        None => line,
-    }
+/// When the turn that runs now started: the last thing that sets a thread to work (`turnStart`).
+fn turn_start(entries: &[Entry]) -> Option<f64> {
+    let starts = |entry: &&Entry| {
+        matches!(
+            entry,
+            Entry::User { .. }
+                | Entry::Report { .. }
+                | Entry::Message { direction: EntryMessageDirection::In, .. }
+                | Entry::StateChanged { state: ThreadState::Working, .. }
+        )
+    };
+    entries.iter().rev().find(starts).map(entry_at)
+}
+
+/// `.working-line`: what the agent does now, and how long it has worked.
+pub fn activity_line(s: &State, p: &Palette, text: &str) -> El {
+    let style = sans(14.0, 21.0, 400.0);
+    let time = turn_start(&s.data.entries).map(|since| label(duration(s.now - since), style, p.ink3.c()));
+    row()
+        .key("working-line")
+        .h(24.0)
+        .gap(8.0)
+        .items_center()
+        .child(spinner(13.0, p, p.primary.c()))
+        .child(label(text, style, p.ink3.c()))
+        .children(time)
 }
 
 /// The state glyph every view uses (`stateGlyph` in Icons.ts), 15px.
@@ -208,6 +230,7 @@ fn model_menu(
     favorites: &[ModelEntry],
     current: &str,
     default_label: Option<String>,
+    effort: Option<PopupMenu>,
     note: &str,
 ) -> PopupMenu {
     let head = options.iter().find(|option| option.value == current).or(options.first());
@@ -281,6 +304,9 @@ fn model_menu(
         }
         menu = menu.separator().submenu("More models", more);
     }
+    if let Some(effort) = effort {
+        menu = menu.separator().submenu("Effort", effort);
+    }
     menu.separator().item(PopupItem::new("note", note).enabled(false))
 }
 
@@ -289,9 +315,9 @@ fn menu_id(value: &str) -> String {
     if value.is_empty() { "default".to_owned() } else { value.to_owned() }
 }
 
-/// The picker below the message box: the model's name, and the provider's short name only when
-/// the same name is on two providers (`.composer-foot .model-picker`).
-fn picker_button(s: &State, p: &Palette, shown: String, clash: Option<&'static str>) -> El {
+/// The picker below the message box: the model's name, and after it one quiet word, such as the
+/// effort (`.composer-foot .model-picker`).
+fn picker_button(s: &State, p: &Palette, shown: String, after: Option<&'static str>) -> El {
     let style = sans(13.0, 16.0, 400.0);
     let mut picker = row()
         .key(s.at("model-picker"))
@@ -301,9 +327,9 @@ fn picker_button(s: &State, p: &Palette, shown: String, clash: Option<&'static s
         .items_center()
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(theme::mix(p.ink, p.sheet, 0.07))
-        .child(label(shown, style, p.ink2.c()));
-    if let Some(short) = clash {
-        picker = picker.child(label(short, style, p.ink3.c()));
+        .child(label(shown, style, p.ink.c()));
+    if let Some(after) = after {
+        picker = picker.child(label(after, style, p.ink3.c()));
     }
     picker
 }
@@ -326,7 +352,7 @@ fn thread_options(s: &State) -> Vec<ModelOption> {
 pub fn settings_model_menu(s: &State, own: Option<&ModelChoice>) -> PopupMenu {
     let current = own.map(|choice| format!("{}|{}", choice.credential_id, choice.model)).unwrap_or_default();
     let note = "Change the list in Settings > Models.";
-    model_menu(&options_with(s, own), favorites(s), &current, None, note)
+    model_menu(&options_with(s, own), favorites(s), &current, None, None, note)
 }
 
 /// Each credential's picker models, with `own` kept when the pickers do not offer it.
@@ -361,17 +387,23 @@ fn thread_current(s: &State) -> String {
         .unwrap_or_default()
 }
 
-/// The model picker in the composer: "Opus 5.5".
+/// The model picker in the composer, with the chat's effort: "Opus 5.6 Low".
 pub fn model_picker(s: &State, p: &Palette) -> El {
     let options = thread_options(s);
     let current = thread_current(s);
     let inherited = inherited_model(s);
-    let shown = match options.iter().find(|option| option.value == current) {
+    let own = options.iter().find(|option| option.value == current);
+    let shown = match own {
         Some(option) => model_name(&option.model),
         None => inherited.map_or_else(|| "Choose a model".to_owned(), |choice| model_name(&choice.model)),
     };
-    let picker = picker_button(s, p, shown, clash(&options, &current));
-    picker.on_press(pick_thread_model)
+    // The provider would be a third word: the tooltip and the menu say it.
+    let help = own.map_or_else(
+        || "Model and effort".to_owned(),
+        |option| format!("{} · {}", model_name(&option.model), provider_name(option.provider)),
+    );
+    let effort: Option<Effort> = chat_effort(s);
+    picker_button(s, p, shown, effort.map(effort_label)).help(&help).on_press(pick_thread_model)
 }
 
 /// Home's `.model-picker`: the model a new chat starts on, or Connect a model.
@@ -385,7 +417,7 @@ pub fn home_model_picker(s: &State, p: &Palette) -> El {
         let selected = new_chat_current(s).map(|option| option.0).unwrap_or_default();
         let note = "New chats start on this model. Change the list in Settings > Models.";
         tx.popup_menu(
-            model_menu(&home_options(s), favorites(s), &selected, None, note),
+            model_menu(&home_options(s), favorites(s), &selected, None, None, note),
             "model-picker",
             |s: &mut State, picked, _| {
                 if let Some(value) = picked.filter(|value| value.contains('|')) {
@@ -418,7 +450,7 @@ pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form
     let chevron = icon(&icons::CHEVRON_DOWN_W22, 12.0, p.ink2.c());
     picker.children(clash).child(chevron).on_press(move |s: &mut State, tx: &mut Tx| {
         let note = "The project's threads start on this model. Each can use another.";
-        let menu = model_menu(&home_options(s), favorites(s), &selected, None, note);
+        let menu = model_menu(&home_options(s), favorites(s), &selected, None, None, note);
         tx.popup_menu(menu, "new-project-model", |s: &mut State, picked, _| {
             let picked = picked.filter(|value| value.contains('|')).map(str::to_owned);
             if let (Some(form), Some(value)) = (crate::projects::form(s), picked) {
@@ -448,10 +480,13 @@ pub fn pick_thread_model(s: &mut State, tx: &mut Tx) {
         None => "Default".to_owned(),
     };
     let note = "Applies to this thread. Change the list in Settings > Models.";
-    let menu = model_menu(&thread_options(s), favorites(s), &thread_current(s), Some(default), note);
+    let menu = model_menu(&thread_options(s), favorites(s), &thread_current(s), Some(default), effort_menu(s), note);
     let right = s.right;
     tx.popup_menu(menu, s.at("model-picker"), move |s: &mut State, picked, _| {
         let Some(value) = picked else { return };
+        if on_side(s, right, |s| pick_chat_effort(s, value)) {
+            return;
+        }
         let model = match value {
             "default" => None,
             _ => match value.split_once('|') {

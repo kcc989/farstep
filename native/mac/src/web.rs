@@ -223,6 +223,16 @@ pub fn steps_live(running: Option<&str>) -> &'static str {
     }
 }
 
+/// "40s", "6m 19s", "1h 5m" (`duration`).
+pub fn duration(ms: f64) -> String {
+    let seconds = (ms / 1000.0).max(0.0) as u64;
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, seconds) => format!("{seconds}s"),
+        (0, minutes, seconds) => format!("{minutes}m {seconds}s"),
+        (hours, minutes, _) => format!("{hours}h {minutes}m"),
+    }
+}
+
 /// Steps as the open block lists them: each web step is its own row, and a run of other
 /// steps of one kind (commands, file reads, edits) is one row that opens to the single steps.
 pub fn group_steps<T: Copy>(steps: &[T], name: impl Fn(T) -> String) -> Vec<(StepKind, Vec<T>)> {
@@ -317,6 +327,7 @@ mod tests {
         assert_eq!(step_group_label(StepKind::Edit, 3), "Made 3 edits");
         assert_eq!(step_group_label(StepKind::Page, 2), "Read 2 pages");
         assert_eq!(steps_live(Some("web_fetch")), "Reading a page");
+        assert_eq!([40e3, 379e3, 3_900e3].map(duration), ["40s", "6m 19s", "1h 5m"]);
     }
 
     #[test]

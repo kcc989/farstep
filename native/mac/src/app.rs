@@ -1835,9 +1835,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     // Asked first: a sooner wake below takes its place, and each poll asks again.
     track_cards(s, tx);
-    // The time beside the task list goes on by itself.
+    // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let ticks = working && thread_on_show(s).is_some() && !crate::tasks::tasks_of(&s.data.entries).is_empty();
+    let ticks = working && thread_on_show(s).is_some();
     if ticks {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;

@@ -1,14 +1,14 @@
 //! The message box (`Composer.ts`): the plus menu, the text and Send or Stop on one line, and
-//! below it, as small plain text, the model, the effort, the permission mode and a ring for
-//! how full the context is.
+//! below it, as small plain text, the permission mode, the model with its effort, and a ring
+//! for how full the context is.
 
 use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, col, el, row, text_input};
 
-use super::controls::{pick_chat_effort, pick_chat_mode};
+use super::controls::pick_chat_mode;
 use super::parts::{button, elevate, home_model_picker, icon, label, model_picker, ring, spinner, staged_files};
 use crate::app::{
-    METER_BARS, Route, State, Voice, cancel_voice, effort_label, finish_voice, hears, mode_label, pick_files,
-    read_plan_usage, resolve_controls, send, send_text, stage_files, start_voice, stop_thread,
+    METER_BARS, Route, State, Voice, cancel_voice, finish_voice, hears, mode_label, pick_files, read_plan_usage,
+    resolve_controls, send, send_text, stage_files, start_voice, stop_thread,
 };
 use crate::beside::on_side;
 use crate::generated::contract::{ContextUsage, ThreadState};
@@ -206,7 +206,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
 }
 
 /// `.composer-almost-full`: the one time the context asks for attention by itself.
-fn almost_full(s: &State, p: &Palette) -> Option<El> {
+pub fn almost_full(s: &State, p: &Palette) -> Option<El> {
     context_of(s).and_then(share_of).filter(|share| *share >= CONTEXT_WARN)?;
     let style = sans(13.0, 19.5, 400.0);
     Some(
@@ -220,7 +220,7 @@ fn almost_full(s: &State, p: &Palette) -> Option<El> {
 
 /// `.composer-foot`: a problem at the left, the chat's settings at the right.
 fn foot(s: &State, p: &Palette) -> El {
-    let word = |text: String| label(text, sans(13.0, 16.0, 400.0), p.ink2.c());
+    let word = |text: &str| label(text, sans(13.0, 16.0, 400.0), p.ink3.c());
     let mut foot = row().w_full().h(28.0).mt(6.0).px(8.0).gap(2.0).items_center();
     if let Some(reason) = &s.send_error {
         foot = foot.child(label(reason.as_str(), sans(12.5, 18.75, 400.0), p.danger.c()).pl(8.0).shrink().truncate());
@@ -232,14 +232,11 @@ fn foot(s: &State, p: &Palette) -> El {
     if s.data.thread.is_none() {
         return foot;
     }
-    foot = foot.child(model_picker(s, p));
     if let Some(controls) = s.data.controls.as_ref().map(resolve_controls) {
-        let effort = controls.effort.map_or("Default effort", effort_label).to_owned();
-        foot = foot.child(foot_button(p, word(effort)).key(s.at("foot-effort")).on_press(pick_chat_effort)).child(
-            foot_button(p, word(mode_label(controls.mode).to_owned())).key(s.at("foot-mode")).on_press(pick_chat_mode),
-        );
+        let mode = foot_button(p, word(mode_label(controls.mode)));
+        foot = foot.child(mode.key(s.at("foot-mode")).on_press(pick_chat_mode));
     }
-    foot.child(usage_ring(s, p))
+    foot.child(model_picker(s, p)).child(usage_ring(s, p))
 }
 
 /// `.dictate-button`: starts voice input.

@@ -137,7 +137,7 @@ export const type = {
   titleOverview: "28px",
   cardTitle: "20px",
   prose: "15.5px",
-  proseLeading: "1.65",
+  proseLeading: "1.5",
   ui: "14px",
   uiLeading: "1.5",
   meta: "12.5px",

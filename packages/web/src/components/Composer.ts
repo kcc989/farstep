@@ -1,10 +1,4 @@
-import {
-  type ControlsPatch,
-  Effort,
-  EFFORT_LABELS,
-  PermissionMode,
-  resolveControls,
-} from "@farstep/contract/Controls";
+import { type ControlsPatch, PermissionMode, resolveControls } from "@farstep/contract/Controls";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { ContextUsage, ThreadSpend } from "@farstep/contract/Thread";
 import type { PlanUsage } from "@farstep/contract/Usage";
@@ -27,7 +21,7 @@ import { ControlsEditor, modeHint, modeLabel, skillNames } from "./Controls.ts";
 
 /**
  * What goes with a message box: the plus menu in it, and below it, as small plain text,
- * the effort, the permission mode and a ring for how full the context is.
+ * the permission mode, the model with its effort, and a ring for how full the context is.
  */
 
 /** A chat that opens is ready to type in. On a touch screen that would open the keyboard. */
@@ -187,11 +181,10 @@ const ChoiceMenu = Html.component({
     ),
 });
 
-/* ---------- Effort and permission mode ---------- */
+/* ---------- Permission mode ---------- */
 
 const ModesMessage = UiSchema.TaggedEnum({
   PickedMode: { value: Schema.String },
-  PickedEffort: { value: Schema.String },
   Saved: { ok: Schema.Boolean },
 });
 
@@ -202,11 +195,6 @@ const MODE_CHOICES = PermissionMode.literals.map((mode) => ({
   label: modeLabel[mode],
   hint: modeHint[mode],
 }));
-
-const EFFORT_CHOICES = [
-  { value: "", label: "Default", hint: "" },
-  ...Effort.literals.map((effort) => ({ value: effort, label: EFFORT_LABELS[effort], hint: "" })),
-];
 
 const saveControls = (
   chat: { readonly projectId: string; readonly threadId: string },
@@ -224,7 +212,7 @@ const saveControls = (
     }),
   );
 
-/** This chat's effort and permission mode, each a word that opens its choices. */
+/** This chat's permission mode, a word that opens its choices. */
 export const ChatModes = Html.component({
   name: "ChatModes",
   props: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
@@ -250,12 +238,6 @@ export const ChatModes = Html.component({
             mode: Option.getOrNull(Schema.decodeUnknownOption(PermissionMode)(value)),
           }),
         ),
-      PickedEffort: ($, { value }) =>
-        $.run(
-          saveControls($.props, {
-            effort: Option.getOrNull(Schema.decodeUnknownOption(Effort)(value)),
-          }),
-        ),
       Saved: ($, { ok }) =>
         ok ? $.model : $.emit(ModesEvents.Failed({ reason: "Could not save. Try again." })),
     },
@@ -264,22 +246,9 @@ export const ChatModes = Html.component({
         onInitial: () => h.span,
         onFailure: () => h.span,
         onSuccess: ({ value }) => {
-          const { mode, effort } = resolveControls(value.general, value.project, value.chat);
+          const { mode } = resolveControls(value.general, value.project, value.chat);
 
           return h.div.class("foot-modes").children(
-            ChoiceMenu(h, {
-              key: "effort",
-              props: {
-                id: "effort",
-                choices: EFFORT_CHOICES,
-                current: effort ?? "",
-                shown: effort === null ? "Default effort" : EFFORT_LABELS[effort],
-                ariaLabel: "Effort",
-              },
-              onEmit: {
-                Picked: ({ value: picked }) => ModesMessage.PickedEffort({ value: picked }),
-              },
-            }),
             ChoiceMenu(h, {
               key: "mode",
               props: {

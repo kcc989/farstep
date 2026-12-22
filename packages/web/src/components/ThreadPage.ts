@@ -8,7 +8,7 @@ import {
   pickerModels,
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { resolveControls } from "@farstep/contract/Controls";
+import { Effort, resolveControls } from "@farstep/contract/Controls";
 import { hueOf, iconOf, modelOf, type Project, repositoryHost } from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
@@ -70,7 +70,6 @@ import { steadyMarkdown } from "../ui/LiveText.ts";
 import { messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
   activityLine,
-  workingTime,
   chatTitle,
   PendingMessage,
   pendingBlock,
@@ -213,6 +212,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedLand: {},
   ToggledAutoFix: { on: Schema.Boolean },
   PickedModel: { value: Schema.String },
+  PickedEffort: { effort: Schema.NullOr(Effort) },
   FinishedAction: {},
   ClickedSignIn: {},
   ClosedSignIn: {},
@@ -495,19 +495,21 @@ const liveProse = (h: H, id: string, text: string) => {
 };
 
 /**
- * What the agent does now, for the line under the transcript. Null while its answer is being
- * written, or while a block of steps is last: each of them says it itself.
+ * What the agent does now, for the line under the transcript. The line stays for the whole
+ * turn, so the working time next to it is always in the same place.
  */
-const activityOf = (view: ThreadView, stepsShown: boolean): string | null => {
-  if (view.live !== null && !view.live.quiet) return null;
+const activityOf = (view: ThreadView): string => {
+  if (view.live !== null && !view.live.quiet) return "Writing";
 
-  const last = view.entries.at(-1);
+  const last = blocksOf(view.entries).at(-1);
 
-  if (last === undefined) return stepsLive([], false);
+  if (last === undefined || last.kind !== "steps") return stepsLive([], false);
 
-  if (stepsShown && blocksOf(view.entries).at(-1)?.kind === "steps") return null;
+  const over = new Set(view.entries.filter(Entry.guards.ToolResult).map((result) => result.callId));
 
-  return Entry.guards.ToolCall(last) ? stepsLive([stepNameOf(last)], true) : stepsLive([], false);
+  const running = last.calls.findLast((call) => !over.has(call.callId));
+
+  return running === undefined ? stepsLive([], false) : stepsLive([stepNameOf(running)], true);
 };
 
 /** When the turn that runs now started: the last thing that sets a thread to work. */
@@ -798,9 +800,7 @@ const stepsView = (
   h: H,
   block: Extract<Block, { kind: "steps" }>,
   results: ReadonlyMap<string, ToolResult>,
-  live: boolean,
   level: Detail,
-  since: number | null,
 ) => {
   const names = block.calls.map(stepNameOf);
 
@@ -813,20 +813,13 @@ const stepsView = (
     .class("steps")
     .attr("open", level === "verbose" ? "" : undefined)
     .children(
-      h.summary.class("steps-summary").children(
-        live ? workingDots(h) : null,
-        live
-          ? h.span.class("shimmer").children(
-              stepsLive(
-                names,
-                block.calls.some((call) => !results.has(call.callId)),
-              ),
-            )
-          : stepsSummary(names),
-        live && since !== null ? workingTime(h, since) : null,
-        sourceStrip(h, blockSources(block, results)),
-        icon(h, "chevronRight", 12, 2.4),
-      ),
+      h.summary
+        .class("steps-summary")
+        .children(
+          stepsSummary(names),
+          sourceStrip(h, blockSources(block, results)),
+          icon(h, "chevronRight", 12, 2.4),
+        ),
       h.div.class("steps-list").children(
         groupSteps(block.calls).map((group) => {
           const [first] = group.steps;
@@ -1785,6 +1778,45 @@ const prCard = (
     );
 };
 
+/** The thread's pull request, or its change to a stored repository, always in view over the message box. */
+const prChip = (h: H, summary: ThreadSummary) => {
+  const { change, prUrl } = summary;
+
+  if (prUrl === null && change === undefined) return null;
+
+  const status = change?.state === "merged" ? "Merged" : prStatus[summary.state];
+
+  const look = (name: string) => [
+    icon(h, "pullRequest", 15, 2),
+    h.span.children(name),
+    status === "Open" ? null : h.span.class("pr-chip-status").children(status),
+  ];
+
+  const tone = status === "Merged" ? "pr-chip" : "pr-chip pr-chip-open";
+
+  if (prUrl !== null)
+    return h.a
+      .key("pr-chip")
+      .class(tone)
+      .attr("href", prUrl)
+      .attr("target", "_blank")
+      .attr("rel", "noreferrer")
+      .attr("title", "View on GitHub")
+      .attr("aria-label", `Pull request #${prNumber(prUrl)}, ${status.toLowerCase()}`)
+      .children(look(`#${prNumber(prUrl)}`));
+
+  return change === undefined
+    ? null
+    : h.button
+        .key("pr-chip")
+        .class(tone)
+        .attr("type", "button")
+        .attr("title", "Review changes")
+        .attr("aria-label", `Change to ${change.repository}, ${status.toLowerCase()}`)
+        .on("click", ThreadPageMessage.OpenedReview())
+        .children(look(`+${change.insertions} −${change.deletions}`));
+};
+
 const workerRail = (
   h: H,
   summary: ThreadSummary,
@@ -2154,6 +2186,7 @@ const modelPicker = (
   project: Project | null,
   credentials: ReadonlyArray<Credential>,
   modelSettings: ModelSettings,
+  effort: Effort | null | undefined,
 ) => {
   const inherited = project === null ? null : modelOf(project, summary.kind);
   const effective = summary.model ?? inherited;
@@ -2184,8 +2217,12 @@ const modelPicker = (
       defaultModel: inherited?.model ?? null,
       note: "Applies to this thread. Change the list in Settings > Models.",
       ariaLabel: "Model for this thread",
+      effort: effort === undefined ? null : { current: effort },
     },
-    onEmit: { Picked: ({ value }) => ThreadPageMessage.PickedModel({ value }) },
+    onEmit: {
+      Picked: ({ value }) => ThreadPageMessage.PickedModel({ value }),
+      PickedEffort: ({ effort: picked }) => ThreadPageMessage.PickedEffort({ effort: picked }),
+    },
   });
 };
 
@@ -2332,12 +2369,28 @@ const transcript = (
   const working = view.summary?.state === "Working";
 
   // The newest reply keeps its tools in view, once the agent is done.
-  const lastReply = working ? -1 : blocks.findLastIndex((block) => block.kind === "agent");
+  const lastReply = working ? undefined : blocks.findLast((block) => block.kind === "agent");
 
   const titleOf = (threadId: string) => threads.find((thread) => thread.id === threadId)?.title;
 
-  return blocks.map((block, index) => {
-    const live = working && index === blocks.length - 1;
+  // The line under the transcript says that the agent thinks: a block with no step yet adds nothing.
+  const shown = blocks.filter(
+    (block, index) =>
+      !working ||
+      ui.detail !== "normal" ||
+      index < blocks.length - 1 ||
+      block.kind !== "steps" ||
+      block.calls.length > 0,
+  );
+
+  return shown.map((block, index) => {
+    const next = shown[index + 1];
+
+    // Text between two steps of one turn: its tools float, so they take no room in the turn.
+    const middle =
+      block.kind === "agent" &&
+      block !== lastReply &&
+      (next === undefined ? working : next.kind !== "user");
 
     const body: TranscriptContent = (() => {
       switch (block.kind) {
@@ -2363,7 +2416,7 @@ const transcript = (
             ? liveProse(h, block.entry.id, block.entry.text)
             : prose(h, block.entry.id, block.entry.text);
         case "steps":
-          return stepsView(h, block, results, live, ui.detail, turnStart(view.entries));
+          return stepsView(h, block, results, ui.detail);
         case "started":
           return h.div.class("worker-cards").children(
             block.routes.map((route) =>
@@ -2455,12 +2508,12 @@ const transcript = (
 
     return h.div
       .key(blockKey(block))
-      .class("block", `block-${block.kind}`)
+      .class("block", `block-${block.kind}`, middle && "block-middle")
       .children(
         body,
         view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
           ? null
-          : turnTools(h, block, ui, index === lastReply),
+          : turnTools(h, block, ui, block === lastReply),
       );
   });
 };
@@ -3502,6 +3555,20 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
+    PickedEffort: ($, { effort }) =>
+      $.run(
+        SetControls.make({
+          scope: "chat",
+          projectId: ProjectId.make($.props.projectId),
+          threadId: $.props.threadId,
+          patch: { effort },
+        }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: failed("Could not change the effort"),
+          }),
+        ),
+      ),
     PickedModel: ($, { value }) => {
       const [credentialId = "", model = ""] = value.split("|");
 
@@ -3728,12 +3795,14 @@ export const ThreadPageNoDeps = Html.component({
             ? AsyncResult.getOrElse(h.queries.suggestion, () => null)
             : null;
 
-        const mode = AsyncResult.match(h.queries.controls, {
+        const controls = AsyncResult.match(h.queries.controls, {
           onInitial: () => null,
           onFailure: () => null,
           onSuccess: ({ value: layers }) =>
-            resolveControls(layers.general, layers.project, layers.chat).mode,
+            resolveControls(layers.general, layers.project, layers.chat),
         });
+
+        const mode = controls?.mode ?? null;
 
         // The last word in plan mode is the plan, whichever way the agent gave it.
         const planWaits =
@@ -3843,11 +3912,7 @@ export const ThreadPageNoDeps = Html.component({
                               model,
                             )),
                         summary?.state === "Working"
-                          ? activityLine(
-                              h,
-                              activityOf(value, !orchestrator),
-                              turnStart(value.entries),
-                            )
+                          ? activityLine(h, activityOf(value), turnStart(value.entries))
                           : null,
                         ...waitingMessages(h, summary?.waiting ?? []),
                         summary === null || orchestrator || conversation
@@ -3875,13 +3940,14 @@ export const ThreadPageNoDeps = Html.component({
                           icon(h, "arrowDown", 16, 2),
                           h.span.class("jump-label").children("New messages"),
                         ),
-                      summary?.state === "Working" && tasks.length > 0
-                        ? taskList(
-                            h,
-                            tasks,
-                            value.entries.findLast((entry) => Entry.guards.User(entry))?.at ?? now,
-                          )
-                        : null,
+                      h.div
+                        .class("dock-status")
+                        .children(
+                          summary?.state === "Working" && tasks.length > 0
+                            ? taskList(h, tasks)
+                            : null,
+                          summary === null ? null : prChip(h, summary),
+                        ),
                       planWaits ? planRow(h) : null,
                       isAlmostFull(summary?.context)
                         ? h.div
@@ -4033,14 +4099,21 @@ export const ThreadPageNoDeps = Html.component({
                               .attr("role", "alert")
                               .children(model.notice),
                         h.span.class("spacer"),
-                        summary === null
-                          ? null
-                          : modelPicker(h, summary, project, credentials, modelSettings),
                         ChatModes(h, {
                           key: `modes-${h.props.threadId}`,
                           props: { projectId: h.props.projectId, threadId: h.props.threadId },
                           onEmit: { Failed: ({ reason }) => ThreadPageMessage.Failed({ reason }) },
                         }),
+                        summary === null
+                          ? null
+                          : modelPicker(
+                              h,
+                              summary,
+                              project,
+                              credentials,
+                              modelSettings,
+                              controls?.effort,
+                            ),
                         summary === null
                           ? null
                           : UsageRing(h, {
