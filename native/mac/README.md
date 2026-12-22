@@ -161,6 +161,9 @@ Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs
 project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.
 
+The widths of the sidebar, the side panel and a thread beside the page can be dragged
+(`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
+
 `parity/flows/reply.json` is a scripted check of that path against the dev Api: it
 opens a thread from the sidebar, types a reply and sends it.
 `parity/flows/settings.json` types half a message, opens Project settings, changes the section

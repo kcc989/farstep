@@ -79,8 +79,14 @@ pub fn handle(p: &Palette, part: Part, now: f32, room: f32) -> El {
         Part::Beside => "resize-beside",
     };
     let grows = if part == Part::Sidebar { 1.0 } else { -1.0 };
-    el().key(key).label("Resize").w(8.0).cursor(Cursor::ResizeColumn).no_window_drag().hover_fill(p.line.c()).on_drag(
-        move |s: &mut State, drag: &mut Drag, _: &mut Tx| {
+    el().key(key)
+        .label("Resize")
+        .w(8.0)
+        .cursor(Cursor::ResizeColumn)
+        .no_window_drag()
+        .hover_group()
+        .child(el().w(2.0).h_full().fill(p.line.c()).group_opacity(0.0, 1.0).pin(Some(3.0), Some(0.0), None, Some(0.0)))
+        .on_drag(move |s: &mut State, drag: &mut Drag, _: &mut Tx| {
             if drag.phase == Phase::Down {
                 drag.data = now;
                 return;
@@ -103,8 +109,7 @@ pub fn handle(p: &Palette, part: Part, now: f32, room: f32) -> El {
             if drag.phase == Phase::Up {
                 save(s);
             }
-        },
-    )
+        })
 }
 
 #[cfg(test)]
@@ -113,8 +118,8 @@ mod tests {
 
     #[test]
     fn a_side_part_leaves_room_for_the_chat() {
-        let mut s = State::default();
-        s.widths = Widths { sidebar: Some(900.0), panel: Some(900.0), beside: Some(10.0) };
+        let widths = Widths { sidebar: Some(900.0), panel: Some(900.0), beside: Some(10.0) };
+        let mut s = State { widths, ..State::default() };
         assert_eq!(sidebar(&s), 420.0);
         assert_eq!(panel(&s, 1280.0, 1000.0), 640.0);
         assert_eq!(beside(&s, 1000.0), 360.0);
