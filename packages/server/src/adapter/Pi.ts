@@ -20,6 +20,7 @@ import {
   GenerationTask,
   Harness,
   hook,
+  section,
   type AgentChange,
   type Conversation,
   type ConversationView,
@@ -29,6 +30,7 @@ import {
   type Submission,
 } from "@earendil-works/pi-durable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
+import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import { arr, obj, opt, str, unsafe, type Schema as PiSchema } from "@earendil-works/pi-schema";
 import { decide, mcpToolKey, type EffectiveControls } from "@farstep/contract/Controls";
 import { frontmatter } from "@farstep/contract/Customization";
@@ -54,6 +56,7 @@ import type { Verdict } from "../lib/Approvals.ts";
 import { WORK_RULES } from "../lib/Prompt.ts";
 import { isReadOnly, type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
+import * as ToolSearch from "../lib/ToolSearch.ts";
 import {
   AdapterError,
   AgentEvent,
@@ -618,42 +621,64 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
     ].filter((tool) => offered(controls, tool.name, false)),
   });
 
-/** The project's MCP tools as Pi tools. A server that can't list its tools is left out. */
-const mcpTools = (host: PiHost, controls: EffectiveControls) =>
+/** The tools of each MCP server that the controls allow. A server that can't list its tools is left out. */
+const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
   Effect.forEach(host.mcp.servers, (server) =>
     host.mcp.list(server).pipe(
-      Effect.map((tools) =>
-        tools
-          .filter((tool) => offered(controls, mcpToolKey(server, tool.name), isReadOnly(tool)))
-          .map((tool) =>
-            defineTool({
-              name: toolName(server, tool.name),
-              description: `${server}: ${tool.description ?? tool.name}`.slice(0, 1000),
-              // SAFETY: the server's inputSchema is a JSON Schema; the server validates arguments itself.
-              parameters: unsafe<Mcp.ToolArguments>(
-                (tool.inputSchema ?? { type: "object" }) as PiSchema,
-              ),
-              execute: async (args) =>
-                guarded(
-                  host,
-                  mcpToolKey(server, tool.name),
-                  isReadOnly(tool),
-                  JSON.stringify(args),
-                  async () => text(await host.runPromise(host.mcp.call(server, tool, args))),
-                ),
-            }),
-          ),
-      ),
-      Effect.orElseSucceed(() => []),
-    ),
-  ).pipe(
-    Effect.map((groups) =>
-      defineExtension({
-        name: "farstep.mcp",
-        tools: [...groups.flat(), ...(host.mcp.servers.length === 0 ? [] : resourceTools(host))],
-      }),
+      Effect.map((tools) => ({
+        server,
+        tools: tools.filter((tool) =>
+          offered(controls, mcpToolKey(server, tool.name), isReadOnly(tool)),
+        ),
+      })),
+      Effect.orElseSucceed((): ToolSearch.ServerTools => ({ server, tools: [] })),
     ),
   );
+
+/** The project's MCP tools as Pi tools. Those of a `deferred` server load through `tool_search`. */
+const mcpTools = (
+  host: PiHost,
+  groups: ReadonlyArray<ToolSearch.ServerTools>,
+  deferred: ReadonlySet<string>,
+) =>
+  defineExtension({
+    name: "farstep.mcp",
+    sections:
+      deferred.size === 0
+        ? []
+        : [
+            section(
+              "searchable-tools",
+              () =>
+                `These connected servers have tools that are not loaded yet. When one fits the task, load it with tool_search first, then call it:\n${ToolSearch.deferredPrompt(groups, deferred)}`,
+            ),
+          ],
+    tools: [
+      ...groups.flatMap(({ server, tools }) =>
+        tools.map((tool) => {
+          const definition = defineTool({
+            name: toolName(server, tool.name),
+            description: `${server}: ${tool.description ?? tool.name}`.slice(0, 1000),
+            // SAFETY: the server's inputSchema is a JSON Schema; the server validates arguments itself.
+            parameters: unsafe<Mcp.ToolArguments>(
+              (tool.inputSchema ?? { type: "object" }) as PiSchema,
+            ),
+            execute: async (args) =>
+              guarded(
+                host,
+                mcpToolKey(server, tool.name),
+                isReadOnly(tool),
+                JSON.stringify(args),
+                async () => text(await host.runPromise(host.mcp.call(server, tool, args))),
+              ),
+          });
+
+          return deferred.has(server) ? { ...definition, deferred: true as const } : definition;
+        }),
+      ),
+      ...(host.mcp.servers.length === 0 ? [] : resourceTools(host)),
+    ],
+  });
 
 /** MCP resources for the model, as Claude Code offers them: list, then read by URI. */
 const resourceTools = (host: PiHost) => [
@@ -811,10 +836,18 @@ const subagentExtension = (
                 ownership: { kind: "task", taskId: api.taskId },
               });
 
+              // A named tool is there from the start, also one the main agent has to search for.
+              const named = tools.flatMap(({ extension: source }) =>
+                (source.tools ?? []).filter(
+                  (tool) => list !== null && tool.deferred === true && !removed.includes(tool),
+                ),
+              );
+
               const change: AgentChange = {
                 instructions: `You are the subagent "${agent.name}", started by another agent for one task. Work on it alone, then end with a final answer that reports what you found or did; only that answer goes back.\n\n${WORK_RULES}\n\n${file.replace(FRONTMATTER, "").trim()}`,
                 extensions: { remove: [extension, ...keepOut] },
                 tools: { remove: removed },
+                modelTools: { add: named },
               };
 
               // Claude aliases (sonnet, inherit) mean nothing here; a provider model id does.
@@ -983,7 +1016,12 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       const registry = createRegistry();
       const workspace = codingTools(host, context.controls);
-      const mcp = yield* mcpTools(host, context.controls);
+      const model = models.getModel(providerId, context.model);
+      const window = model?.contextWindow ?? null;
+      const groups = yield* mcpGroups(host, context.controls);
+      const deferred = ToolSearch.deferredServers(groups, window);
+      const mcp = mcpTools(host, groups, deferred);
+      const search = deferred.size === 0 ? null : createToolSearchExtension();
       const web = webTools(host, context.controls);
 
       // Hooks beyond tool events, and subagents, need the workspace: worker threads only.
@@ -1000,6 +1038,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
                 { extension: workspace, mcp: false },
                 { extension: mcp, mcp: true },
                 { extension: web, mcp: false },
+                ...(search === null ? [] : [{ extension: search, mcp: false }]),
               ],
               [hooks],
             )
@@ -1008,6 +1047,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const extensions = [
         ...(worker ? [workspace, planTools] : []),
         mcp,
+        ...(search === null ? [] : [search]),
         web,
         ...(worker && host.hooks.includes("Stop") ? [hooks] : []),
         ...(subagents === null ? [] : [subagents]),
@@ -1055,15 +1095,16 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       if (context.generation > 0 && known !== conversation.id)
         yield* host.conversations.put(context.generation, conversation.id);
 
-      const model = models.getModel(providerId, context.model);
-      const window = model?.contextWindow ?? null;
       const effort = context.controls.effort;
 
       // The chat's effort, as the model's nearest thinking level; unset follows the model default.
+      // The extensions too: a conversation keeps the list it was made with, and tool search
+      // comes and goes with the connected servers.
       yield* Effect.tryPromise({
         try: () =>
           conversation.configure(
             {
+              extensions,
               thinkingLevel:
                 effort === null || model === undefined ? effort : clampThinkingLevel(model, effort),
             },

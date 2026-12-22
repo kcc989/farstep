@@ -84,6 +84,7 @@ import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
+import * as ToolSearch from "./lib/ToolSearch.ts";
 import * as Mcp from "./lib/Mcp.ts";
 import * as Linear from "./lib/Linear.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
@@ -997,7 +998,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const servers = Object.fromEntries(
             [...serversOf(current), PermitMcp.SERVER].map((name) => [
               name,
-              { type: "http", url: `http://${Box.MCP_HOST}/${encodeURIComponent(name)}` },
+              {
+                type: "http",
+                url: `http://${Box.MCP_HOST}/${encodeURIComponent(name)}`,
+                // Claude Code searches for MCP tools on demand; Farstep's own need no search.
+                alwaysLoad: ToolSearch.alwaysLoaded(name),
+              },
             ]),
           );
 

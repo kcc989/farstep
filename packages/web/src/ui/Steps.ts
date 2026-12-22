@@ -15,6 +15,7 @@ export type StepKind =
   | "code"
   | "plan"
   | "card"
+  | "find"
   | "tool";
 
 const KINDS: ReadonlyMap<string, StepKind> = new Map([
@@ -40,6 +41,9 @@ const KINDS: ReadonlyMap<string, StepKind> = new Map([
   ["update_plan", "plan"],
   ["exitplanmode", "plan"],
   ["browser", "browser"],
+  // Pi's name and Claude Code's.
+  ["tool_search", "find"],
+  ["toolsearch", "find"],
 ]);
 
 /**
@@ -87,6 +91,7 @@ const PHRASES: Record<StepKind, { done: (count: number) => string; live: string 
   },
   code: { done: () => "searched the code", live: "Searching the code" },
   plan: { done: () => "updated the task list", live: "Planning" },
+  find: { done: () => "looked for tools", live: "Looking for tools" },
   card: { done: () => "looked up live facts", live: "Looking up live facts" },
   tool: {
     done: (count) => (count === 1 ? "used a tool" : `used ${count} tools`),

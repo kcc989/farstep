@@ -147,6 +147,21 @@ Connections belong to the project. Tokens live in the `Project` DO, encrypted.
 - Mode B: the CLI gets `http://mcp.farstep.internal/<connection-id>` with no token.
   `McpGateway` adds the token.
 
+### Tool search
+
+Each model call reads every loaded tool definition, so many connected servers cost context
+and time. Farstep's own servers (`memory`, `cards`, `files`) are always loaded; the tools of
+connected servers can wait until the agent looks for them (`lib/ToolSearch.ts`).
+
+- Mode A: when the connected servers' definitions take more than 10% of the context window, or
+  more than 10,000 tokens, the agent gets their names and Pi's `tool_search`. A tool that it
+  loads stays loaded for the rest of the conversation. Below that size, all are loaded.
+- Claude Code has its own tool search, on by default. `mcp.json` sets `alwaysLoad` on
+  Farstep's servers, so a quick question needs no search step.
+- Antigravity: no known setting.
+- Controls do not change: a tool that is off is not in the search, and a loaded tool passes
+  the same gate on each call.
+
 ## Web search and fetch
 
 Agents search and read the web in every run mode, and the thread shows each search with its

@@ -1,0 +1,67 @@
+import { CARDS_SERVER } from "@farstep/contract/Card";
+import { FILES_SERVER } from "./FilesMcp.ts";
+import type { McpTool } from "./McpThread.ts";
+import { MEMORY_SERVER } from "./Memory.ts";
+
+/**
+ * Tool search: the definitions of many connected tools stay out of the context until the
+ * agent looks for them. Claude Code does this itself; Mode A threads use Pi's `tool_search`.
+ */
+
+/** Farstep's own servers. Their tools are always loaded, so a quick question needs no search. */
+const CORE: ReadonlySet<string> = new Set([MEMORY_SERVER, CARDS_SERVER, FILES_SERVER]);
+
+export const alwaysLoaded = (server: string) => CORE.has(server);
+
+/** Connected tools may take this share of the context window before they are deferred. */
+const WINDOW_SHARE = 0.1;
+
+/** And never more than this many tokens, however large the window: each model call reads them. */
+const MOST_TOKENS = 10_000;
+
+/** The window assumed for a model that Pi does not describe. */
+const UNKNOWN_WINDOW = 128_000;
+
+export interface ServerTools {
+  readonly server: string;
+  readonly tools: ReadonlyArray<McpTool>;
+}
+
+/** About four characters a token. */
+const tokensOf = (tool: McpTool) =>
+  (tool.name.length +
+    (tool.description ?? "").length +
+    JSON.stringify(tool.inputSchema ?? {}).length) /
+  4;
+
+/** The connected servers whose tools wait for a search: all of them, or none when they are small. */
+export const deferredServers = (
+  groups: ReadonlyArray<ServerTools>,
+  window: number | null,
+): ReadonlySet<string> => {
+  const connected = groups.filter((group) => !alwaysLoaded(group.server) && group.tools.length > 0);
+
+  const tokens = connected
+    .flatMap((group) => group.tools)
+    .reduce((sum, tool) => sum + tokensOf(tool), 0);
+
+  return tokens > Math.min((window ?? UNKNOWN_WINDOW) * WINDOW_SHARE, MOST_TOKENS)
+    ? new Set(connected.map((group) => group.server))
+    : new Set();
+};
+
+/** Names listed for one server; the search finds the others. */
+const NAMES_SHOWN = 40;
+
+/** What the agent reads about the tools it can load: servers and tool names, no definitions. */
+export const deferredPrompt = (groups: ReadonlyArray<ServerTools>, deferred: ReadonlySet<string>) =>
+  groups
+    .flatMap(({ server, tools }) => {
+      if (!deferred.has(server)) return [];
+
+      const names = tools.slice(0, NAMES_SHOWN).map((tool) => tool.name);
+      const more = tools.length - names.length;
+
+      return [`- ${server}: ${names.join(", ")}${more > 0 ? `, and ${more} more` : ""}`];
+    })
+    .join("\n");
