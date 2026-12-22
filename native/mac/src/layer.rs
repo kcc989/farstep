@@ -92,7 +92,7 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
         route: Some(Route::Project(project.id.clone())),
     });
     let credentials =
-        Found { label: "Credentials".into(), meta: "Settings", mark: Mark::Key, route: Some(Route::Settings) };
+        Found { label: "Model accounts".into(), meta: "Settings", mark: Mark::Key, route: Some(Route::Models) };
     let new_project = Found { label: "New project".into(), meta: "Action", mark: Mark::Plus, route: None };
     threads
         .chain(pages.into_iter().flatten())
@@ -252,18 +252,16 @@ pub fn user_menu(tx: &mut Tx, anchor: &str) {
     let menu = PopupMenu::new()
         .item(keyed("settings", "Settings", "mod+,"))
         .item(PopupItem::new("usage", "Usage"))
-        .item(PopupItem::new("device", "This device"))
         .item(keyed("keys", "Keyboard shortcuts", "mod+/"))
         .separator()
         .item(PopupItem::new("sign-out", "Sign out"));
     tx.popup_menu(menu, anchor, |s: &mut State, picked, _| match picked {
-        Some("settings") => go(s, Route::Settings),
+        Some("settings") => crate::window::open_settings(s),
         Some("usage") => go(s, Route::Usage),
-        Some("device") => go(s, Route::Device),
         Some("keys") => s.layer = Some(Layer::Keys),
         Some("sign-out") => {
-            // This device says that it is signed out, and how to sign in again.
-            go(s, Route::Device);
+            // Account says that it is signed out, and how to sign in again.
+            go(s, Route::Account);
             crate::app::sign_out(s);
         }
         _ => {}

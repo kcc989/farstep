@@ -1,4 +1,4 @@
-//! Settings > Account > Usage (`Usage.ts`): how much is left on each plan, then tokens and cost
+//! Usage (`Usage.ts`): how much is left on each plan, then tokens and cost
 //! over the last `USAGE_DAYS` days by day, project and model.
 
 use rune::{El, col, el, row};
@@ -208,7 +208,7 @@ fn plans_section(s: &State, p: &Palette) -> El {
     let body = match plans {
         None if s.data.loaded => note("Your plans could not be read."),
         None => note("Checking your plans…"),
-        Some([]) => note("Sign in to a plan in Settings > Credentials to see how much is left."),
+        Some([]) => note("Sign in to a plan in Settings > Models to see how much is left."),
         Some(plans) => col().w_full().gap(12.0).mt(12.0).children(plans.chunks(2).map(|pair| {
             let mut line = row().w_full().gap(12.0).children(pair.iter().map(|plan| plan_card(p, plan, s.now)));
             if pair.len() == 1 {

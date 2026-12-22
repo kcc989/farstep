@@ -4,6 +4,7 @@
 //! design tokens and speaks the same Effect RPC contract, both generated into
 //! `src/generated` from the TypeScript sources by `scripts/native-gen.ts`.
 
+mod account;
 mod app;
 mod audio;
 mod beside;
@@ -70,6 +71,13 @@ fn open_window(s: &mut State, route: Route) {
     open(s, route);
 }
 
+/// Opens a page of the account's settings over Home.
+fn open_settings(s: &mut State, route: Route) {
+    open(s, Route::Home);
+    window::make_way(s, &route);
+    open(s, route);
+}
+
 /// A named state the headless renderer can open (`--scene`).
 type Scene = (&'static str, fn(&mut State));
 
@@ -101,8 +109,8 @@ const SCENES: &[Scene] = &[
         open(s, Route::Home);
         s.layer = Some(layer::Layer::Look("proj_farstep".into()));
     }),
-    ("memory", |s| open(s, Route::Memory)),
-    ("device", |s| open(s, Route::Device)),
+    ("memory", |s| open_settings(s, Route::Memory)),
+    ("app-general", |s| open_settings(s, Route::General)),
     ("schedules", |s| open_window(s, Route::Schedules("proj_farstep".into()))),
     ("review-agents", |s| open_window(s, Route::ReviewAgents("proj_farstep".into()))),
     // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
@@ -121,12 +129,14 @@ const SCENES: &[Scene] = &[
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
-    ("models", |s| open(s, Route::Models)),
+    ("models", |s| open_settings(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),
-    ("preferences", |s| open(s, Route::Preferences)),
-    ("integrations", |s| open(s, Route::Integrations)),
+    ("preferences", |s| open_settings(s, Route::Preferences)),
+    ("tools", |s| open_settings(s, Route::Tools)),
+    ("general-skills", |s| open_settings(s, Route::GeneralSkills)),
+    ("account", |s| open_settings(s, Route::Account)),
+    ("team", |s| open_settings(s, Route::Team)),
     ("controls", |s| open_window(s, Route::ProjectControls("proj_farstep".into()))),
-    ("general-controls", |s| open(s, Route::Controls)),
     // The project chat with its Context tab, and with a file open in it.
     ("context", |s| {
         open(s, Route::Project("proj_farstep".into()));
@@ -145,7 +155,6 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
     }),
-    ("settings", |s| open(s, Route::Settings)),
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A thread in the middle of a long turn, with a task list and an open pull request.
     ("working", |s| open(s, Route::Thread("proj_farstep".into(), "thr_kill".into()))),
@@ -247,7 +256,7 @@ fn main() -> std::process::ExitCode {
     .on_open_url(app::open_url)
     .on_placement(update::moved)
     .menu_item(MenuItem::new("Check for Updates…", |s: &mut State, _| {
-        beside::go(s, Route::Device);
+        beside::go(s, Route::General);
         update::check_now(s);
     }))
     .on_quit(|s: &mut State, _| {

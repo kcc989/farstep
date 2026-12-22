@@ -1,5 +1,5 @@
 //! Memory (`Memory.ts`): the browser of one scope's topics (list, reader, editor, history,
-//! activity), the review of worker changes, and the Settings, Account, Memory page.
+//! activity), the review of worker changes, and the Memory page of Settings.
 
 use rune::{El, col, el, row, text_input};
 
@@ -503,7 +503,7 @@ fn browser(s: &State, p: &Palette) -> El {
 }
 
 /// `PendingChanges`: worker threads' changes to general memory, which wait for the owner.
-fn review(s: &State, p: &Palette) -> El {
+pub fn review(s: &State, p: &Palette) -> El {
     let count = s.data.pending.len();
     let title = if count == 1 { "1 change to review".to_owned() } else { format!("{count} changes to review") };
     let head = row()
@@ -626,29 +626,11 @@ pub fn project_view(s: &State, p: &Palette) -> El {
     window_page([window_head(p, "Memory", sub, None), browser(s, p)])
 }
 
-/// Settings, Account, Memory: the owner's general memory (`.page-wide`).
+/// Settings, Preferences, Memory: the owner's general memory.
 pub fn view(s: &State, p: &Palette) -> El {
-    let head =
-        col().w_full().child(label("Memory", sans(tokens::TYPE_TITLE, 28.6, 600.0).tracking(-0.52), p.ink.c())).child(
-            label(
-                "What agents know about you, in every project and chat. They look it up when a task needs it and save \
-             what they learn. Every change is kept, so you can undo any of it. Each project also has its own memory \
-             in its settings.",
-                sans(13.5, 20.25, 400.0),
-                p.ink3.c(),
-            )
-            .wrap()
-            .mt(6.0),
-        );
-    let mut page = col().w_full().max_w(992.0).pt(32.0).px(56.0).pb(72.0).gap(28.0).child(head);
-    if !s.data.pending.is_empty() {
-        page = page.child(review(s, p));
-    }
-    page = page.child(browser(s, p));
-    col()
-        .key("memory-page")
-        .w_full()
-        .h_full()
-        .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(col().w_full().items_center().child(page))
+    let sub = "What agents know about you, in every project and chat. They look it up when a task needs it and save \
+               what they learn. Every change is kept, so you can undo any of it. Each project also has its own memory \
+               in its settings.";
+    let review = (!s.data.pending.is_empty()).then(|| review(s, p));
+    window_page([window_head(p, "Memory", sub, None)].into_iter().chain(review).chain([browser(s, p)]))
 }

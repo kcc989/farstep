@@ -1,12 +1,12 @@
-//! Project settings: one window over the page, with a route for each of its sections
-//! (`SettingsWindow.ts`).
+//! Settings: one window over the page, with a route for each of its sections. A project's
+//! (`SettingsWindow.ts`) or the account's (`AccountSettings.ts`).
 //!
 //! The window is a `State` of its own. The page under it is kept whole in `State::under`, so its
 //! chat goes on and nothing on it is lost when the window closes.
 
 use std::sync::atomic::Ordering;
 
-use crate::app::{Route, State, navigate};
+use crate::app::{Route, State, navigate, save_preferences};
 use crate::beside::trade;
 
 /// Puts the window's state in use and keeps the page under it.
@@ -14,6 +14,8 @@ fn open(s: &mut State, route: &Route) {
     let mut other = State { route: route.clone(), ..State::default() };
     other.data.projects = s.data.projects.clone();
     other.data.credentials = s.data.credentials.clone();
+    other.data.me = s.data.me.clone();
+    other.data.person = s.data.person.clone();
     if s.route.project_id() == route.project_id() {
         // What the page knows of the project shows until the window's own data comes.
         other.data.project = s.data.project.clone();
@@ -35,7 +37,7 @@ fn leave(s: &mut State) -> bool {
     window.page_is_old
 }
 
-/// Before the app goes to `route`: opens the window for a project's settings, or closes it.
+/// Before the app goes to `route`: opens the window for settings, or closes it.
 pub fn make_way(s: &mut State, route: &Route) {
     if !route.is_window() {
         leave(s);
@@ -44,7 +46,16 @@ pub fn make_way(s: &mut State, route: &Route) {
     }
 }
 
+/// Opens Settings: on Models when a sign-in needs the person, else on General.
+pub fn open_settings(s: &mut State) {
+    let renew = crate::ui::sidebar::renewals(s) > 0;
+    crate::beside::go(s, if renew { Route::Models } else { Route::General });
+}
+
 pub fn close(s: &mut State) {
+    if s.route == Route::Preferences {
+        save_preferences(s);
+    }
     if leave(s) {
         navigate(s, s.route.clone());
     }
@@ -67,6 +78,9 @@ pub fn tell_page(s: &mut State) {
     let Some(page) = &mut s.under else { return };
     page.data.projects = s.data.projects.clone();
     page.data.credentials = s.data.credentials.clone();
+    page.data.pending_memory = s.data.pending_memory;
+    page.data.person = s.data.person.clone();
+    page.data.me = s.data.me.clone();
     if s.data.project.is_some() && page.route.project_id() == s.route.project_id() {
         page.data.project = s.data.project.clone();
     }

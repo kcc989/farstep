@@ -67,7 +67,7 @@ client.stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| { … })
 Actions > Native Mac app > Run workflow on `main`, with "Also build the macOS app" on
 (macOS minutes bill at 10x, so it never runs on its own). The run's `farstep-mac`
 artifact holds `mac.zip`; unzip it and move `Farstep.app` to Applications.
-On first launch, This device takes the server URL, the owner token and, behind
+On first launch, Settings > Account (Connection details) takes the server URL, the owner token and, behind
 Cloudflare Access, the service token's client ID and secret. They live in
 `~/Library/Application Support/farstep/config.json`, so the app reads no Keychain item
 and asks for no permission.
@@ -101,8 +101,8 @@ says. The build then installs by itself (`src/update.rs`):
 Opened from its disk image, the app can't replace itself. The sidebar then shows **Install**: it
 puts the app in Applications (never over a newer build), ejects the image and opens the app there.
 
-**Check for Updates…** in the Farstep menu, or the button on This device, looks at once.
-This device shows the build, the progress, and why a check or an install failed.
+**Check for Updates…** in the Farstep menu, or the button on Settings > General, looks at once.
+General shows the build, the progress, and why a check or an install failed.
 
 The workflow makes each build update a copy of itself (`--try-update`) before it publishes
 the build. A local `cargo build` has no build number and never updates.
@@ -114,7 +114,7 @@ makes the app update from that feed instead.
 
 Connect link: `farstep://connect?api=<url>&token=<owner token>&accessId=<id>&accessSecret=<secret>`
 (values URL-encoded; all but `api` optional; `api` must be https, or http on localhost). The app
-opens This device and asks before it saves anything.
+opens Settings > Account and asks before it saves anything.
 
 ## MCP Apps
 
@@ -140,7 +140,7 @@ cargo run -- --snap out.png --size 1280x820          # render headless to PNG
 ```
 
 For a local Api with sample data: `FARSTEP_DEV_TOKEN=devtoken bun scripts/dev-api.ts`.
-The app reads `FARSTEP_API_URL` and `FARSTEP_TOKEN`, then what Settings > This device saved
+The app reads `FARSTEP_API_URL` and `FARSTEP_TOKEN`, then what Settings > Account saved
 (`~/Library/Application Support/farstep/config.json`; `~/.config/farstep` on Linux). With
 none, it uses the local Api and its `devtoken`.
 
@@ -203,27 +203,22 @@ rules. `parity/run.sh` renders every main screen of the web app (Chromium, via
 Playwright) and of this app (headless, `--scene`) at 1280x820 in light and dark,
 from the dev Api's sample data, and diffs each pair into `parity/out`.
 
-Last run (share of pixels whose channels differ by more than 16):
+Last run, before the account's settings became one window (share of pixels whose channels
+differ by more than 16):
 
-| Screen                | Light | Dark |
-| --------------------- | ----- | ---- |
-| Home                  | 0.4%  | 0.4% |
-| Project chat          | 3.2%  | 2.7% |
-| Thread                | 2.8%  | 2.7% |
-| Memory                | 1.4%  | 1.3% |
-| Settings, credentials | 1.0%  | 1.0% |
-| Scheduled tasks       | 0.9%  | 0.9% |
-| This device           | 1.3%  | 1.2% |
-| Project settings      | 2.1%  | 1.8% |
-| Environment           | 1.8%  | 1.6% |
-| MCP connections       | 0.8%  | 0.7% |
-| Skills and plugins    | 1.5%  | 1.4% |
-| Agent controls        | 1.3%  | 1.1% |
-| Agent controls (all)  | 1.3%  | 1.1% |
-| Thread with approval  | 1.5%  | 1.3% |
-| Models                | 1.3%  | 1.1% |
-| Usage                 | 1.6%  | 1.5% |
-| Preferences           | 1.2%  | 0.9% |
+| Screen               | Light | Dark |
+| -------------------- | ----- | ---- |
+| Home                 | 0.4%  | 0.4% |
+| Project chat         | 3.2%  | 2.7% |
+| Thread               | 2.8%  | 2.7% |
+| Scheduled tasks      | 0.9%  | 0.9% |
+| Project settings     | 2.1%  | 1.8% |
+| Environment          | 1.8%  | 1.6% |
+| MCP connections      | 0.8%  | 0.7% |
+| Skills and plugins   | 1.5%  | 1.4% |
+| Agent controls       | 1.3%  | 1.1% |
+| Thread with approval | 1.5%  | 1.3% |
+| Usage                | 1.6%  | 1.5% |
 
 What still differs:
 
@@ -237,7 +232,7 @@ What still differs:
 - Threads: the More menu stars, renames (the title turns into a field; Return saves) and
   deletes (it asks again first). The composer's context meter shows how full the model's
   context is (blue from 80%); pressing it puts `/compact ` in the composer.
-- This device has the Cloudflare Access fields (web PR 79): client ID and secret, kept
+- Settings > Account has the Cloudflare Access fields (web PR 79): client ID and secret, kept
   in config.json; an empty ID clears both.
 - Layout follows web PR 82: the sheet sits flush beside the sidebar past a hairline, the
   composer has the lighter `composer` shadow, and Home's model picker follows Settings >
@@ -258,8 +253,8 @@ What still differs:
   project's Agent controls. Rule and effort menus use the system pop-up menu; Escape does not
   close the pop-over yet (press Tools or its close button).
 - "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
-- The push switch stays off: the Mac app does not send pushes yet. This device says
-  "Not in the Mac app yet" where the browser says it is blocked.
+- Settings: the Mac app does not send notifications yet, so General has no switch for them.
+  A new passkey, the sign-in methods and the web addresses open or stay in the web app.
 - Scheduled tasks: New task and Edit work; Repeat and Day open the system pop-up menu, and
   the Time field takes 24-hour `HH:MM` where the browser shows a time picker. Project settings: the default model and
   credential pick from the system pop-up menu and save with Save; New file, Add repository and

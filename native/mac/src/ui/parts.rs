@@ -276,7 +276,7 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
 pub fn home_model_picker(s: &State, p: &Palette) -> El {
     let Some(current) = new_chat_current(s) else {
         return picker_button(s, p, "Connect a model".to_owned(), None)
-            .on_press(|s: &mut State| navigate(s, Route::Settings));
+            .on_press(|s: &mut State| navigate(s, Route::Models));
     };
     picker_button(s, p, model_name(&current.model), None).on_press(|s: &mut State, tx: &mut Tx| {
         let selected = new_chat_current(s).map(|offer| offer.value).unwrap_or_default();
@@ -309,7 +309,7 @@ pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form
         .radius(999.0)
         .hover_fill(theme::mix(p.ink, p.sheet, 0.07))
         .child(label(shown, style, p.ink.c()));
-    let Some(option) = option else { return link(picker, Route::Settings) };
+    let Some(option) = option else { return link(picker, Route::Models) };
     let selected = option.value.clone();
     let chevron = icon(&icons::CHEVRON_DOWN_W22, 12.0, p.ink2.c());
     picker.child(chevron).on_press(move |s: &mut State, tx: &mut Tx| {

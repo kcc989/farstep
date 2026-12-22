@@ -102,7 +102,7 @@ An outer gate in front of the app's own sign-in (see [people.md](people.md)), on
 
 The browser reaches the Api through the web Worker at `/api` (a service
 binding), so one Access cookie on the web origin covers both. The Mac app signs in
-with the browser (This device > Sign in with browser): it listens on a one-time
+with the browser (Settings > Account > Connection details): it listens on a one-time
 127.0.0.1 port and opens the web Worker's `/connect` page behind Access; after
 the owner presses Connect, the page sends the Access JWT (from the
 `Cf-Access-Jwt-Assertion` header) and the owner token to that port with the

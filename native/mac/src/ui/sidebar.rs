@@ -1,4 +1,4 @@
-//! The sidebar (`Sidebar.ts`): top row, navigation, pinned and recent projects and chats or settings, account.
+//! The sidebar (`Sidebar.ts`): top row, navigation, pinned and recent projects and chats, account.
 
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
@@ -21,14 +21,12 @@ pub const TOP_ROW: f32 = 56.0;
 /// `app` is the side in use, which holds the drafts, the open rename field and the update; `s` is
 /// the page.
 pub fn view(app: &State, s: &State, p: &Palette) -> El {
-    let (nav, scroll) = if s.route.is_account() { settings(s, p) } else { (navigation(s, p), lists(app, s, p)) };
-
     col()
         .w(crate::sizes::sidebar(app))
         .h_full()
         .fill(p.side.c())
         .child(top().child(toggle(p, "Hide sidebar")))
-        .child(col().px(12.0).gap(1.0).children(nav))
+        .child(col().px(12.0).gap(1.0).children(navigation(s, p)))
         .child(
             col()
                 .grow(1.0)
@@ -38,7 +36,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
                 .pb(12.0)
                 .key("sidebar-scroll")
                 .scroll(ScrollSpec { stick_bottom: false })
-                .children(scroll),
+                .children(lists(app, s, p)),
         )
         .child(account(app, s, p))
 }
@@ -137,7 +135,7 @@ fn needs_renewal(credential: &Credential, now: f64) -> bool {
         || credential.expires_at.is_some_and(|at| at.0 - now < RENEW_WITHIN_MS)
 }
 
-fn renewals(s: &State) -> usize {
+pub fn renewals(s: &State) -> usize {
     s.data.credentials.iter().filter(|credential| needs_renewal(credential, s.now)).count()
 }
 
@@ -213,34 +211,6 @@ fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {
     [group(p, "Pinned", rows(pinned(s))), group(p, "Recents", rows(recents(s)))].into_iter().flatten().collect()
 }
 
-/// The account's settings. A project's are in a window over the page (`window.rs`).
-fn settings(s: &State, p: &Palette) -> (Vec<El>, Vec<El>) {
-    let back = s.before.clone().unwrap_or(Route::Home);
-    let nav = vec![link(nav_row(p, &icons::BACK, "Back to app", false, None), back)];
-    let plain = |text: &str, selected: bool, trailing: Option<El>| side_row(p, None, text, selected, trailing);
-    let mut scroll = Vec::new();
-    let pending =
-        (s.data.pending_memory > 0).then(|| meta(&format!("{} to review", s.data.pending_memory), p.signal.c()));
-    let renewals = renewals(s);
-    let renew = (renewals > 0).then(|| meta(&format!("{renewals} to renew"), p.signal.c()));
-    scroll.extend(group(
-        p,
-        "Account",
-        vec![
-            link(plain("Credentials", s.route == Route::Settings, renew), Route::Settings),
-            link(plain("Models", s.route == Route::Models, None), Route::Models),
-            link(plain("Preferences", s.route == Route::Preferences, None), Route::Preferences),
-            link(plain("Memory", s.route == Route::Memory, pending), Route::Memory),
-            link(plain("Agent controls", s.route == Route::Controls, None), Route::Controls),
-            link(plain("Skills and plugins", s.route == Route::GeneralSkills, None), Route::GeneralSkills),
-            link(plain("Integrations", s.route == Route::Integrations, None), Route::Integrations),
-            link(plain("Usage", s.route == Route::Usage, None), Route::Usage),
-            link(plain("This device", s.route == Route::Device, None), Route::Device),
-        ],
-    ));
-    (nav, scroll)
-}
-
 /// `.side-account`: avatar and name, which open the menu of the person who uses the app.
 /// While a newer build is ready, Update stands beside them (Mac only, builds from CI).
 fn account(app: &State, s: &State, p: &Palette) -> El {
@@ -251,7 +221,7 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
         sans(12.5, 18.75, 600.0),
         p.ink.c(),
     ));
-    let mark = if renewals(s) > 0 {
+    let mark = if renewals(s) > 0 || s.data.pending_memory > 0 {
         el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())
     } else {
         icon(&icons::UPDOWN, 14.0, p.side_ink3.c())
