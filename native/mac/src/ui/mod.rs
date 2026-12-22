@@ -99,7 +99,6 @@ fn side(s: &State, p: &Palette, split: bool, room: bool) -> El {
         Route::Projects => projects::list(s, p),
         Route::Project(_) => chat::view(s, p, split, room),
         Route::Thread(..) => thread::view(s, p, split),
-        Route::Context(_) => chat::context_tab(s, p),
         Route::Memory => memory::view(s, p),
         Route::Device => device::view(s, p),
         Route::ProjectSettings(_) => general::view(s, p),

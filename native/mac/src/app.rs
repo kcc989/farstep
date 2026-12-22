@@ -23,11 +23,11 @@ use crate::generated::contract::{
     RewindThreadPayload, SaveScheduledTask, SaveScheduledTaskPayload, SetThreadModel, SetThreadModelPayload, ToolRule,
 };
 use crate::generated::contract::{
-    CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListFiles,
-    ListMemory, ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks,
-    ListPullRequestChecksPayload, ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project,
-    ProjectKind, ProjectStorage, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload,
-    SendMessage, SendMessagePayload, ThreadEvent, ThreadSummary, WatchThread, WatchThreadPayload,
+    CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory,
+    ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload,
+    ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider,
+    PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent,
+    ThreadSummary, WatchThread, WatchThreadPayload,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{
@@ -60,8 +60,6 @@ pub enum Route {
     Project(String),
     /// `/p/:projectId/t/:threadId`: one worker thread.
     Thread(String, String),
-    /// The project chat's Context tab: instructions, repositories and files.
-    Context(String),
     /// `/settings`: credentials.
     Settings,
     /// `/settings/memory`: general memory and changes waiting for approval.
@@ -99,7 +97,6 @@ impl Route {
         match self {
             Route::Project(id)
             | Route::Thread(id, _)
-            | Route::Context(id)
             | Route::Schedules(id)
             | Route::ProjectSettings(id)
             | Route::Environment(id)
@@ -137,8 +134,6 @@ pub struct Data {
     pub credentials: Vec<Credential>,
     /// CI checks on the thread's pull request.
     pub checks: Vec<PullRequestCheck>,
-    /// The project's files and quota, on the Context screen.
-    pub storage: Option<ProjectStorage>,
     pub pending_memory: usize,
     /// Worker changes to general memory, on the Memory screen.
     pub pending: Vec<PendingMemory>,
@@ -349,6 +344,8 @@ pub struct State {
     pub integrations: crate::integrations::Forms,
     /// The memory browser on Settings, Memory and on a project's settings.
     pub memory: crate::memory::Browser,
+    /// The Context tab of the project chat.
+    pub context: crate::context::Panel,
 }
 
 /// What a `farstep://connect?api=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -588,6 +585,7 @@ impl Default for State {
             far_up: false,
             integrations: crate::integrations::Forms::default(),
             memory: crate::memory::Browser::default(),
+            context: crate::context::Panel::default(),
             task_form: None,
             repo_picker: None,
             branches: HashMap::new(),
@@ -648,6 +646,8 @@ pub enum Update {
     Unsent(Route, String, String, Vec<Staged>),
     /// An attachment's bytes arrived, for the thumbnail with this key.
     Thumb(String, Vec<u8>),
+    /// What a job of this project's Context tab brought back.
+    Context(String, crate::context::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
     /// A change on Skills and plugins finished: the form closes, or says why it failed.
@@ -797,6 +797,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
         s.memory = crate::memory::Browser::default();
+        s.context = crate::context::Panel::default();
         s.task_form = None;
         s.renaming = None;
         s.tools_open = false;
@@ -1361,6 +1362,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             changed = true;
             continue;
         }
+        // An upload can outlast a reload of the chat.
+        if let Update::Context(id, news) = update {
+            changed = true;
+            crate::context::take(s, &id, news);
+            continue;
+        }
         if let Update::Favicon(host, bytes) = update {
             let image = image_cache(s).load(bytes);
             s.favicons.insert(host, image);
@@ -1450,7 +1457,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
-            Update::Thumb(..) | Update::Favicon(..) => {}
+            Update::Thumb(..) | Update::Favicon(..) | Update::Context(..) => {}
             Update::GitHubStarted(started) => {
                 s.integrations.github_busy = None;
                 match started {
@@ -1812,10 +1819,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.checks = client
             .call::<ListPullRequestChecks>(&ListPullRequestChecksPayload { thread_id: thread_id.clone() })
             .unwrap_or_default();
-    }
-
-    if let Route::Context(project_id) = route {
-        data_out.storage = client.call::<ListFiles>(&GetProjectPayload { project_id: project_id.clone() }).ok();
     }
 
     if let Route::Environment(_) = route {
