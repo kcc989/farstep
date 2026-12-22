@@ -26,6 +26,8 @@ export const InterceptProps = Schema.TaggedUnion({
      * hosts, and the secrets of Cloudflare's API go to a deploy step alone.
      */
     ci: Schema.optional(Schema.Literals(["check", "deploy"])),
+    /** Set for a review agent: it reads code hosts, and gets no secret of the project. */
+    reviewer: Schema.optional(Schema.Boolean),
   },
   /**
    * threadId names the caller for the built-in memory server; missing on older stubs.

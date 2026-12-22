@@ -134,6 +134,7 @@ const setup = (caller: Caller, planning = false) => {
     });
 
   const deps: Deps = {
+    submitReview: () => Effect.succeed(null),
     refusal: (tool) =>
       Effect.succeed(tool === "mcp__project__issue_start" && planning ? "Plan mode." : null),
     change: {
@@ -156,6 +157,7 @@ const setup = (caller: Caller, planning = false) => {
 
           return null;
         }),
+      reviews: () => Effect.succeed([]),
       checks: () => unused,
       pipeline: () => unused,
       pipelineLog: () => unused,
@@ -334,4 +336,10 @@ it("holds the chat's controls for an agent that asks no one, and gives a plain c
 
   expect(names).toContain("ask_owner");
   expect(names).not.toContain("settings_update");
+});
+
+it("a reviewer can only read checks and give its result", () => {
+  const names = toolsFor({ threadId: "thr_r", kind: "reviewer" }).map((tool) => tool.name);
+
+  expect(names).toEqual(["review_submit", "ci_status", "ci_log"]);
 });

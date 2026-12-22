@@ -55,6 +55,7 @@ import {
   Repository,
 } from "./Project.ts";
 import { MAX_REVIEW_COMMENTS, MAX_REVIEW_TEXT, ReviewComment, ThreadDiff } from "./Review.ts";
+import { Review, ReviewAgent } from "./ReviewAgent.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Issue } from "./Issue.ts";
 import { AuthSettings, Device, Invite, Me, Member, OAuthProvider, Passkey, Role } from "./User.ts";
@@ -466,6 +467,51 @@ const SendReview = Rpc.make("SendReview", {
     note: Schema.String.check(Schema.isMaxLength(MAX_REVIEW_TEXT)),
   },
   success: Schema.Void,
+  error: ApiError,
+});
+
+/** The reviews of the project's changes, or those of one thread's change. */
+const ListReviews = Rpc.make("ListReviews", {
+  payload: { projectId: ProjectId, threadId: Schema.NullOr(ThreadId) },
+  success: Schema.Array(Review),
+  error: ApiError,
+});
+
+/** Review a thread's change now: with one agent, or with all that are on. */
+const StartReview = Rpc.make("StartReview", {
+  payload: { threadId: ThreadId, agentId: Schema.NullOr(Schema.String) },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** The owner dismisses a finding, or opens it again. */
+const SetFinding = Rpc.make("SetFinding", {
+  payload: {
+    threadId: ThreadId,
+    reviewId: Schema.String,
+    findingId: Schema.String,
+    status: Schema.Literals(["open", "dismissed"]),
+  },
+  success: Review,
+  error: ApiError,
+});
+
+const ListReviewAgents = Rpc.make("ListReviewAgents", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(ReviewAgent),
+  error: ApiError,
+});
+
+/** Add a review agent, or change the one with this id. */
+const SaveReviewAgent = Rpc.make("SaveReviewAgent", {
+  payload: { projectId: ProjectId, agent: ReviewAgent },
+  success: Schema.Array(ReviewAgent),
+  error: ApiError,
+});
+
+const DeleteReviewAgent = Rpc.make("DeleteReviewAgent", {
+  payload: { projectId: ProjectId, agentId: Schema.String },
+  success: Schema.Array(ReviewAgent),
   error: ApiError,
 });
 
@@ -1464,6 +1510,12 @@ export class Api extends RpcGroup.make(
   ListRepoFiles,
   GetThreadDiff,
   SendReview,
+  ListReviews,
+  StartReview,
+  SetFinding,
+  ListReviewAgents,
+  SaveReviewAgent,
+  DeleteReviewAgent,
   SetAutoFix,
   SetThreadModel,
   ShareThread,

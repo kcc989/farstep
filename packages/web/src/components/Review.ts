@@ -1,4 +1,4 @@
-import { ThreadId } from "@farstep/contract/Ids";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   anchorOf,
   type BranchDiff,
@@ -10,16 +10,18 @@ import {
   ReviewComment,
   rowsOf,
 } from "@farstep/contract/Review";
+import { type Finding, openFindings, type Review } from "@farstep/contract/ReviewAgent";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { DiffTag, GetThreadDiff, SendReview } from "../client/Rpc.ts";
+import { DiffTag, GetThreadDiff, ListReviews, SendReview } from "../client/Rpc.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { codeSpans } from "./Code.ts";
 import { icon, spinner } from "../ui/Icons.ts";
+import { severityMark } from "./ReviewAgents.ts";
 
 /**
  * The review pane: the diff of a thread's branch beside the chat. The owner
@@ -179,7 +181,30 @@ const savedComment = (h: H, comment: ReviewComment) =>
     ),
   );
 
+/** An open finding, as the pane shows it under its line. */
+interface Found {
+  readonly agent: string;
+  readonly finding: Finding;
+}
+
+const foundBox = (h: H, { agent, finding }: Found) =>
+  h.div
+    .key(`${agent}-${finding.id}`)
+    .class("review-comment review-found")
+    .children(
+      h.div
+        .class("review-found-head")
+        .children(
+          severityMark(h, finding.severity),
+          h.span.class("finding-title").children(finding.title),
+          h.span.class("spacer"),
+          h.span.class("review-hint").children(agent),
+        ),
+      h.div.class("review-comment-text").children(finding.explanation),
+    );
+
 type Drafts = {
+  readonly found: ReadonlyArray<Found>;
   readonly comments: ReadonlyArray<ReviewComment>;
   readonly editing: ReviewComment | null;
 };
@@ -202,6 +227,7 @@ const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts
   const key = commentKey({ path, ...anchor });
   const saved = drafts.comments.find((item) => commentKey(item) === key);
   const editing = drafts.editing !== null && commentKey(drafts.editing) === key;
+  const found = drafts.found.filter((item) => commentKey(item.finding) === key);
   const sign = SIGN[row.kind];
 
   return [
@@ -211,7 +237,7 @@ const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts
         "review-row",
         row.kind === "add" && "review-add",
         row.kind === "del" && "review-del",
-        (saved !== undefined || editing) && "review-row-noted",
+        (saved !== undefined || editing || found.length > 0) && "review-row-noted",
       )
       .attr("type", "button")
       .attr("title", "Comment on this line")
@@ -235,6 +261,12 @@ const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts
           .attr("aria-hidden", "true")
           .children(icon(h, "plus", 12, 2.4)),
       ),
+    found.length === 0
+      ? null
+      : h.div
+          .key(`f${index}`)
+          .class("review-thread")
+          .children(found.map((item) => foundBox(h, item))),
     editing && drafts.editing !== null
       ? h.div.key(`e${index}`).class("review-thread").children(commentBox(h, drafts.editing.text))
       : saved === undefined
@@ -311,7 +343,7 @@ const summaryLine = (diff: BranchDiff) => {
 
 export const ReviewPanel = Html.component({
   name: "ReviewPanel",
-  props: Schema.Struct({ threadId: Schema.String }),
+  props: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
   model: Schema.Struct({
     /** Comments added and not sent yet. */
     comments: Schema.Array(ReviewComment),
@@ -329,6 +361,13 @@ export const ReviewPanel = Html.component({
     diff: {
       query: GetThreadDiff,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+    },
+    reviews: {
+      query: ListReviews,
+      args: ({ props }) => ({
+        projectId: ProjectId.make(props.projectId),
+        threadId: ThreadId.make(props.threadId),
+      }),
     },
   },
 })
@@ -424,7 +463,15 @@ export const ReviewPanel = Html.component({
     view: (h, model) => {
       const result = AsyncResult.getOrElse(h.queries.diff, () => null);
       const diff = result?.diff ?? null;
-      const drafts = { comments: model.comments, editing: model.editing };
+
+      const found = AsyncResult.getOrElse(
+        h.queries.reviews,
+        (): ReadonlyArray<Review> => [],
+      ).flatMap((review) =>
+        openFindings(review).map((finding): Found => ({ agent: review.agentName, finding })),
+      );
+
+      const drafts = { comments: model.comments, editing: model.editing, found };
       const pending = model.comments.length;
       const sending = h.isRunning(SendReview);
       const total = diff === null ? null : summaryLine(diff);
@@ -565,4 +612,11 @@ export const ReviewPanel = Html.component({
       );
     },
   })
-  .pipe(Component.provide([GetThreadDiff.layer, SendReview.layer, RefreshDiff.layer]));
+  .pipe(
+    Component.provide([
+      GetThreadDiff.layer,
+      ListReviews.layer,
+      SendReview.layer,
+      RefreshDiff.layer,
+    ]),
+  );
