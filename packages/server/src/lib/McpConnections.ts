@@ -12,8 +12,8 @@ import type * as Kv from "./Kv.ts";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { listToolNamesDirect } from "./Mcp.ts";
-import type * as Modern from "./McpModern.ts";
+import * as Legacy from "./McpLegacy.ts";
+import * as Modern from "./McpModern.ts";
 import * as McpAuth from "./McpAuth.ts";
 
 /**
@@ -25,7 +25,21 @@ import * as McpAuth from "./McpAuth.ts";
 /** Legacy shape for a bearer token: the plain token, sealed. */
 const SealedToken = Schema.Struct({ sealed: Schema.String });
 
-const OAuthSecret = Schema.Struct({ client: McpAuth.OAuthClient, tokens: McpAuth.OAuthTokens });
+const OAuthSecret = Schema.Struct({
+  client: McpAuth.OAuthClient,
+  tokens: McpAuth.OAuthTokens,
+  /** The client signs in as itself: a new token needs no owner and no refresh token. */
+  app: Schema.optionalKey(Schema.Boolean),
+});
+
+/** Scopes that a server said were missing, for the next sign-in. */
+const WantedScopes = Schema.Struct({ scopes: Schema.Array(Schema.String) });
+
+/** What a server says about how to use it, for the prompt of each thread. */
+const About = Schema.Struct({ instructions: Schema.NullOr(Schema.String) });
+
+/** Characters of one server's instructions that go in the prompt. */
+const INSTRUCTIONS_LIMIT = 2_000;
 
 type OAuthSecret = typeof OAuthSecret.Type;
 
@@ -41,6 +55,41 @@ const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
 
 const authOf = (connection: McpConnection) => connection.auth ?? "token";
+
+/** A client to a server with this token. */
+const serverWith = (url: string, token: string | null) =>
+  HttpClient.HttpClient.pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.map((client): Modern.Server => ({
+      url,
+      client:
+        token === null || token === ""
+          ? client
+          : client.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken(token))),
+    })),
+  );
+
+/** A server's tool names and instructions, by whichever protocol it speaks. */
+const inspect = (url: string, token: string | null) =>
+  Effect.gen(function* () {
+    const server = yield* serverWith(url, token);
+    const modern = yield* Modern.discover(server);
+
+    if (modern !== null) {
+      const tools = yield* Modern.listTools(server);
+
+      return { tools: tools.map((tool) => tool.name), instructions: modern.instructions };
+    }
+
+    return yield* Legacy.withSession(server, (session) =>
+      Legacy.listTools(session).pipe(
+        Effect.map((tools) => ({
+          tools: tools.map((tool) => tool.name),
+          instructions: session.instructions,
+        })),
+      ),
+    );
+  });
 
 export interface Host<R> {
   readonly kv: Effect.Success<typeof Kv.make>;
@@ -79,6 +128,38 @@ export const make = <R>(host: Host<R>) =>
           Schema.decodeUnknownOption(Schema.fromJsonString(OAuthSecret))(plain),
         );
       });
+
+    const loadOwn = (id: string) =>
+      Effect.gen(function* () {
+        const stored = yield* kv.get(SealedToken, `mcpclient:${id}`);
+
+        if (Option.isNone(stored)) return null;
+
+        const plain = yield* unseal(stored.value.sealed);
+
+        return plain === null
+          ? null
+          : Option.getOrNull(
+              Schema.decodeUnknownOption(Schema.fromJsonString(McpAuth.OwnClient))(plain),
+            );
+      });
+
+    const saveOwn = (id: string, own: McpAuth.OwnClient) =>
+      Schema.encodeEffect(Schema.fromJsonString(McpAuth.OwnClient))(own).pipe(
+        Effect.orDie,
+        Effect.flatMap(seal),
+        Effect.flatMap((sealed) => kv.put(SealedToken, `mcpclient:${id}`, { sealed })),
+      );
+
+    const wantedScopes = (id: string) =>
+      kv.get(WantedScopes, `mcpscope:${id}`).pipe(
+        Effect.map(
+          Option.match({
+            onNone: (): ReadonlyArray<string> => [],
+            onSome: (value) => value.scopes,
+          }),
+        ),
+      );
 
     const saveOAuth = (id: string, secret: OAuthSecret) =>
       Schema.encodeEffect(Schema.fromJsonString(OAuthSecret))(secret).pipe(
@@ -132,13 +213,20 @@ export const make = <R>(host: Host<R>) =>
             if (tokens.expires === null || tokens.expires - Date.now() > REFRESH_MARGIN)
               return tokens.access;
 
-            if (tokens.refresh === null) return null;
+            const renew =
+              secret.app === true
+                ? McpAuth.appTokens(secret.client)
+                : tokens.refresh === null
+                  ? null
+                  : McpAuth.refresh(secret.client, tokens.refresh);
 
-            const next = yield* McpAuth.refresh(secret.client, tokens.refresh).pipe(Effect.option);
+            if (renew === null) return null;
+
+            const next = yield* renew.pipe(Effect.option);
 
             if (Option.isNone(next)) return null;
 
-            yield* saveOAuth(connection.id, { client: secret.client, tokens: next.value });
+            yield* saveOAuth(connection.id, { ...secret, tokens: next.value });
 
             return next.value.access;
           }),
@@ -167,10 +255,33 @@ export const make = <R>(host: Host<R>) =>
         });
       });
 
+    /** Sign in as the app itself, for a connection whose own client does that. */
+    const appSignIn = (connection: McpConnection, own: McpAuth.OwnClient) =>
+      Effect.gen(function* () {
+        const { client, tokens } = yield* McpAuth.signInAsApp(
+          connection.url,
+          own,
+          yield* wantedScopes(connection.id),
+        );
+
+        yield* saveOwn(connection.id, { ...own, issuer: client.issuer ?? null });
+        yield* saveOAuth(connection.id, { client, tokens, app: true });
+      });
+
     /** Probe the server, then list its tools. Leaves status, tools and error up to date. */
     const check = (id: string) =>
       Effect.gen(function* () {
         const connection = yield* byId(id);
+        const own = yield* loadOwn(id);
+
+        // An app needs nobody to sign in: a check is also a new sign-in when there is no good token.
+        if (own?.signIn === "app" && connection.status !== "active") {
+          const signedIn = yield* appSignIn(connection, own).pipe(Effect.result);
+
+          if (Result.isFailure(signedIn))
+            return yield* update(id, { error: signedIn.failure.message, checkedAt: Date.now() });
+        }
+
         const token = yield* accessToken(connection);
 
         const probed = yield* McpAuth.probe(connection.url, token).pipe(
@@ -198,26 +309,38 @@ export const make = <R>(host: Host<R>) =>
           return yield* host.info;
         }
 
-        const tools = yield* listToolNamesDirect(connection.url, token).pipe(
+        const about = yield* inspect(connection.url, token).pipe(
           Effect.mapError((cause) => cause.message),
           Effect.result,
         );
 
-        if (Result.isFailure(tools)) {
-          return yield* update(id, { error: tools.failure.slice(0, 300), checkedAt: Date.now() });
+        if (Result.isFailure(about)) {
+          return yield* update(id, { error: about.failure.slice(0, 300), checkedAt: Date.now() });
         }
+
+        yield* kv.put(About, `mcpabout:${id}`, {
+          instructions: about.success.instructions?.slice(0, INSTRUCTIONS_LIMIT) ?? null,
+        });
 
         return yield* update(id, {
           status: "active",
-          tools: tools.success,
+          tools: about.success.tools,
           error: null,
           checkedAt: Date.now(),
         });
       });
 
+    /** Drop what is kept of a connection besides its token. */
+    const forget = (id: string) =>
+      Effect.forEach(
+        ["mcpoauth", "mcpclient", "mcpscope", "mcpabout"],
+        (kind) => kv.remove(`${kind}:${id}`),
+        { discard: true },
+      );
+
     return {
       /** Add or replace a connection. An empty token means no token or an OAuth sign-in. */
-      add: (name: string, url: string, token: string) =>
+      add: (name: string, url: string, token: string, own: McpAuth.OwnClient | null) =>
         Effect.gen(function* () {
           const project = yield* host.info;
           const previous = project.mcp.find((item) => item.name === name);
@@ -228,12 +351,15 @@ export const make = <R>(host: Host<R>) =>
             name,
             url,
             status: "pending",
-            auth: token === "" ? "none" : "token",
+            auth: own !== null ? "oauth" : token === "" ? "none" : "token",
+            app: own?.signIn === "app",
             tools: [],
             error: null,
           };
 
-          yield* kv.remove(`mcpoauth:${id}`);
+          yield* forget(id);
+
+          if (own !== null) yield* saveOwn(id, own);
 
           if (token === "") yield* kv.remove(`mcptoken:${id}`);
           else yield* kv.put(SealedToken, `mcptoken:${id}`, { sealed: yield* seal(token) });
@@ -251,7 +377,7 @@ export const make = <R>(host: Host<R>) =>
           const project = yield* host.info;
 
           yield* kv.remove(`mcptoken:${id}`);
-          yield* kv.remove(`mcpoauth:${id}`);
+          yield* forget(id);
 
           return yield* host.saveInfo({
             ...project,
@@ -262,21 +388,31 @@ export const make = <R>(host: Host<R>) =>
       check,
 
       /** Begin an OAuth sign-in. Returns the authorize URL; `state` names the pending record. */
-      startSignIn: (id: string, redirectUri: string) =>
+      startSignIn: (id: string, redirectUri: string, documentUrl: string) =>
         Effect.gen(function* () {
           const connection = yield* byId(id);
           const nonce = newId("st");
           const state = `${(yield* host.info).id}~${nonce}`;
 
-          const begun = yield* McpAuth.begin(connection.url, redirectUri, state).pipe(
-            Effect.mapError((cause) => new McpConnectionError({ message: cause.message })),
-          );
+          const own = yield* loadOwn(id);
+          const wanted = yield* wantedScopes(id);
+          const before = wanted.length === 0 ? null : yield* loadOAuth(id);
+
+          const begun = yield* McpAuth.begin(connection.url, {
+            redirectUri,
+            documentUrl,
+            state,
+            own,
+            // More access keeps what the owner gave before.
+            extraScopes: [...(before?.client.scopes ?? []), ...wanted],
+          }).pipe(Effect.mapError((cause) => new McpConnectionError({ message: cause.message })));
 
           yield* kv.put(McpAuth.PendingSignIn, `mcppending:${nonce}`, {
             connectionId: id,
             client: begun.client,
             verifier: begun.verifier,
             redirectUri,
+            issRequired: begun.issRequired,
             at: Date.now(),
           });
 
@@ -284,7 +420,10 @@ export const make = <R>(host: Host<R>) =>
         }),
 
       /** The authorization server redirected back. Single use: the record goes either way. */
-      finishSignIn: (nonce: string, code: string) =>
+      finishSignIn: (
+        nonce: string,
+        answer: { code: string | null; iss: string | null; error: string | null },
+      ) =>
         Effect.gen(function* () {
           const key = `mcppending:${nonce}`;
           const pending = yield* kv.get(McpAuth.PendingSignIn, key);
@@ -295,13 +434,33 @@ export const make = <R>(host: Host<R>) =>
             return yield* new McpConnectionError({ message: "This sign-in link expired." });
           }
 
-          const tokens = yield* McpAuth.exchange(pending.value, code).pipe(
+          // Before anything of the redirect is used, its error text included.
+          if (!McpAuth.fromIssuer(pending.value, answer.iss)) {
+            return yield* new McpConnectionError({
+              message: "The answer did not come from the provider that this sign-in began with.",
+            });
+          }
+
+          if (answer.code === null) {
+            return yield* new McpConnectionError({
+              message: answer.error ?? "The provider sent no code.",
+            });
+          }
+
+          const tokens = yield* McpAuth.exchange(pending.value, answer.code).pipe(
             Effect.mapError((cause) => new McpConnectionError({ message: cause.message })),
           );
 
           const id = pending.value.connectionId;
 
           yield* saveOAuth(id, { client: pending.value.client, tokens });
+
+          const own = yield* loadOwn(id);
+
+          if (own !== null)
+            yield* saveOwn(id, { ...own, issuer: pending.value.client.issuer ?? null });
+
+          yield* kv.remove(`mcpscope:${id}`);
           yield* kv.remove(`mcptoken:${id}`);
           yield* update(id, { auth: "oauth", status: "pending" });
 
@@ -332,17 +491,66 @@ export const make = <R>(host: Host<R>) =>
 
           const token = yield* accessToken(connection);
 
-          const client = yield* HttpClient.HttpClient.pipe(Effect.provide(FetchHttpClient.layer));
-
-          const server: Modern.Server = {
-            url: connection.url,
-            client:
-              token === null
-                ? client
-                : client.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken(token))),
-          };
+          const server = yield* serverWith(connection.url, token);
 
           return { connection, server };
+        }),
+
+      /** What the active servers say about how to use them, for the prompt. */
+      about: Effect.gen(function* () {
+        const project = yield* host.info;
+
+        const all = yield* Effect.forEach(
+          project.mcp.filter((item) => item.status === "active"),
+          (item) =>
+            kv.get(About, `mcpabout:${item.id}`).pipe(
+              Effect.map((found) => ({
+                name: item.name,
+                instructions: Option.getOrNull(found)?.instructions ?? null,
+              })),
+            ),
+        );
+
+        return all.flatMap(({ instructions, name }) =>
+          instructions === null || instructions.trim() === ""
+            ? []
+            : [{ name, instructions: instructions.trim() }],
+        );
+      }),
+
+      /**
+       * A tool wanted scopes that the token lacks. The connection stays on for its other
+       * tools; the owner hears once per new scope, and the next sign-in asks for it.
+       */
+      wantsMore: (name: string, scopes: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const project = yield* host.info;
+          const connection = project.mcp.find((item) => item.name === name);
+
+          if (connection === undefined || authOf(connection) !== "oauth") return;
+
+          const known = yield* wantedScopes(connection.id);
+          const all = [...new Set([...known, ...scopes])];
+
+          if (known.length > 0 && all.length === known.length) return;
+
+          yield* kv.put(WantedScopes, `mcpscope:${connection.id}`, { scopes: all });
+
+          const list = scopes.length === 0 ? "more access" : `more access (${scopes.join(", ")})`;
+
+          yield* update(connection.id, {
+            error: `A tool needs ${list}. Sign in again to give it.`,
+          });
+
+          yield* host.notify({
+            id: newId("ntf"),
+            kind: "WaitingOnYou",
+            projectId: project.id,
+            threadId: project.orchestratorId,
+            title: `${connection.name} needs more access`,
+            body: `A tool of the ${connection.name} MCP server needs ${list}. Sign in again in MCP settings to give it. The other tools still work.`,
+            at: Date.now(),
+          });
         }),
 
       /** The gateway saw the server answer 401 to a signed request. */

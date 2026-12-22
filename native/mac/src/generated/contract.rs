@@ -94,6 +94,8 @@ pub struct McpConnection {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub auth: Option<Option<McpConnectionAuth>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub app: Option<Option<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub tools: Option<Option<Vec<String>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub error: Option<Option<String>>,
@@ -2285,6 +2287,22 @@ pub struct SetupCache {
     pub bytes: Num,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AddMcpConnectionPayloadClientSignIn {
+    #[serde(rename = "person")]
+    Person,
+    #[serde(rename = "app")]
+    App,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AddMcpConnectionPayloadClient {
+    pub id: String,
+    pub secret: String,
+    #[serde(rename = "signIn")]
+    pub sign_in: AddMcpConnectionPayloadClientSignIn,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AddMcpConnectionPayload {
     #[serde(rename = "projectId")]
@@ -2292,6 +2310,8 @@ pub struct AddMcpConnectionPayload {
     pub name: String,
     pub url: String,
     pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub client: Option<Option<AddMcpConnectionPayloadClient>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

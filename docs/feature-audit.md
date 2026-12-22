@@ -45,21 +45,21 @@ has to put the right files in the container.
 
 ### MCP
 
-| Feature                                          | Farstep                                                                              | Status |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------ | ------ |
-| Streamable HTTP, OAuth (PRM, DCR, PKCE)          | `lib/McpAuth.ts`, tokens in the Project DO, gateway adds them (PR 24)                | Have   |
-| Tools                                            | Mode A via `farstep.mcp` Pi extension; Mode B via `--mcp-config`                     | Have   |
-| Elicitation (form)                               | `lib/McpThread.ts` input forms (Mode A)                                              | Part   |
-| Tasks extension                                  | `tasks/get/update/cancel`, polling (Mode A)                                          | Part   |
-| Events extension                                 | project subscriptions, webhook or polling (PR 34)                                    | Have   |
-| MCP Apps (ui resources)                          | sandboxed App pages (Mode A)                                                         | Part   |
-| Resources: list, templates, read, subscribe      | `resources/read` for Apps only; no list, no attach, no subscribe                     | Gap    |
-| Prompts                                          | none (Mode B CLI shows them as `/mcp__server__prompt` but Farstep has no slash menu) | Gap    |
-| Completion, logging                              | none                                                                                 | Gap    |
-| Roots                                            | none; should expose `/workspace/<repo>` per thread                                   | Gap    |
-| Sampling                                         | none; should run on the thread's own credential, owner approves                      | Gap    |
-| `notifications/*/list_changed`, progress, cancel | none (tool list read once per turn)                                                  | Gap    |
-| Elicitation (URL mode)                           | not checked                                                                          | Gap    |
+| Feature                          | Farstep                                                                                   | Status |
+| -------------------------------- | ----------------------------------------------------------------------------------------- | ------ |
+| Protocol revisions               | 2026-07-28 and 2024-11-05 to 2025-11-25 over Streamable HTTP; no HTTP+SSE transport       | Have   |
+| OAuth                            | PRM, PKCE, client metadata document, own client, dynamic registration, client credentials | Have   |
+| Enterprise-managed authorization | needs a company identity provider                                                         | Gap    |
+| Tools                            | every run mode; CLIs through `lib/McpBridge.ts`                                           | Have   |
+| Elicitation (form, URL)          | `lib/McpThread.ts`, every run mode                                                        | Have   |
+| Tasks extension                  | `tasks/get/update/cancel`, polling, every run mode; not the 2025-11-25 experiment         | Have   |
+| Events extension                 | project subscriptions, webhook or polling (PR 34)                                         | Have   |
+| MCP Apps (ui resources)          | sandboxed App pages, every run mode                                                       | Have   |
+| Skills extension                 | `load_skill`, owner approval per chat, files checked by digest                            | Have   |
+| Resources, prompts, completion   | every run mode; a prompt or resource that asks for input gives an error                   | Have   |
+| Logging, roots                   | warnings and errors as notices; `/workspace/<repo>` as roots                              | Have   |
+| Sampling                         | after owner approval, on an API key or Codex credential only                              | Part   |
+| `list_changed`, progress, cancel | tools read again on the next turn; no stream held open for changes                        | Part   |
 
 ### Cloud environments
 

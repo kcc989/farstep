@@ -5,6 +5,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { Skill } from "./McpSkills.ts";
 
 /**
  * A small MCP client for protocol revision 2026-07-28 (stateless), with the
@@ -22,6 +23,7 @@ export const PROTOCOL = "2026-07-28";
 
 export const TASKS = "io.modelcontextprotocol/tasks";
 export const EVENTS = "io.modelcontextprotocol/events";
+export const SKILLS = "io.modelcontextprotocol/skills";
 export const APPS = "io.modelcontextprotocol/ui";
 export const APP_MIME = "text/html;profile=mcp-app";
 
@@ -112,9 +114,9 @@ export const Tool = Schema.Struct({
   title: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   inputSchema: Schema.optionalKey(Json),
-  _meta: Schema.optionalKey(Json),
   /** Hints such as readOnlyHint. */
   annotations: Schema.optionalKey(Json),
+  _meta: Schema.optionalKey(Json),
 });
 
 export type Tool = typeof Tool.Type;
@@ -158,16 +160,19 @@ const DiscoverResult = Schema.Struct({
   capabilities: Schema.optionalKey(
     Schema.Struct({ extensions: Schema.optionalKey(Schema.JsonObject) }),
   ),
+  instructions: Schema.optionalKey(Schema.String),
 });
 
 const clientMeta = {
   "io.modelcontextprotocol/protocolVersion": PROTOCOL,
   "io.modelcontextprotocol/clientInfo": { name: "Farstep", version: "0.1.0" },
+  // A server sends its log lines only to a request that names a level.
+  "io.modelcontextprotocol/logLevel": "warning",
   "io.modelcontextprotocol/clientCapabilities": {
     elicitation: { form: {}, url: {} },
     sampling: {},
     roots: {},
-    extensions: { [TASKS]: {}, [EVENTS]: {}, [APPS]: { mimeTypes: [APP_MIME] } },
+    extensions: { [TASKS]: {}, [EVENTS]: {}, [SKILLS]: {}, [APPS]: { mimeTypes: [APP_MIME] } },
   },
 };
 
@@ -281,6 +286,8 @@ export interface Server {
   readonly url: string;
   /** Called with each log line or list_changed the server streams. */
   readonly onNotice?: (notice: Notice) => Effect.Effect<void>;
+  /** Called with a result's `ttlMs`: how long the server says it stays fresh. */
+  readonly onTtl?: (ttlMs: number) => void;
 }
 
 let nextId = 1;
@@ -338,7 +345,11 @@ export const request = (
     if (rpc.value.error !== undefined)
       return yield* fail(rpc.value.error.message, rpc.value.error.code);
 
-    return rpc.value.result ?? {};
+    const result = rpc.value.result ?? {};
+
+    if (Predicate.isNumber(result["ttlMs"])) server.onTtl?.(Math.max(0, result["ttlMs"]));
+
+    return result;
   }).pipe(Effect.scoped);
 
 const decode = <S extends Schema.Codec<unknown, unknown>>(
@@ -355,7 +366,10 @@ export const discover = (server: Server) =>
     Effect.flatMap((result) => decode(DiscoverResult, result)),
     Effect.map((result) =>
       result.supportedVersions.includes(PROTOCOL)
-        ? { extensions: Object.keys(result.capabilities?.extensions ?? {}) }
+        ? {
+            extensions: Object.keys(result.capabilities?.extensions ?? {}),
+            instructions: result.instructions ?? null,
+          }
         : null,
     ),
     Effect.orElseSucceed(() => null),
@@ -391,7 +405,11 @@ const listAll = <S extends Schema.Codec<unknown, unknown>>(
     return items;
   });
 
-export const listTools = (server: Server) => listAll(server, "tools/list", "tools", Tool);
+/** The server's tools, without those whose `x-mcp-header` marks break the rules. */
+export const listTools = (server: Server) =>
+  listAll(server, "tools/list", "tools", Tool).pipe(
+    Effect.map((tools) => tools.filter((tool) => headerParams(tool.inputSchema) !== null)),
+  );
 
 export const Resource = Schema.Struct({
   uri: Schema.String,
@@ -438,6 +456,12 @@ export const listResourceTemplates = (server: Server) =>
 
 export const listPrompts = (server: Server) => listAll(server, "prompts/list", "prompts", Prompt);
 
+/** A prompt or resource that asks for input: only a tool call can carry a form to the owner. */
+const noInput = (result: JsonObject) =>
+  result["resultType"] === "input_required"
+    ? Effect.fail(fail("the server asks for input here, which works for tool calls only"))
+    : Effect.succeed(result);
+
 const PromptResult = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   messages: Schema.Array(
@@ -475,6 +499,7 @@ export const decodePromptResult = (result: JsonObject) => decode(PromptResult, r
 
 export const getPrompt = (server: Server, name: string, args: Readonly<Record<string, string>>) =>
   request(server, "prompts/get", { name, arguments: { ...args } }).pipe(
+    Effect.flatMap(noInput),
     Effect.flatMap(decodePromptResult),
   );
 
@@ -503,26 +528,86 @@ export const complete = (
     Effect.map((result) => result.completion.values.slice(0, 100)),
   );
 
-/** Mcp-Param headers for arguments whose schema names an `x-mcp-header`. */
+const HeaderSpec = Schema.Struct({
+  "x-mcp-header": Schema.optionalKey(Schema.Json),
+  type: Schema.optionalKey(Schema.Json),
+  properties: Schema.optionalKey(Json),
+});
+
+/**
+ * The `x-mcp-header` parameters of a tool: each one's path of property names and its
+ * header. Null when the schema breaks a rule for them: such a tool must not be used.
+ */
+export const headerParams = (inputSchema: JsonObject | undefined) => {
+  const found: Array<{ readonly path: ReadonlyArray<string>; readonly header: string }> = [];
+  let marks = 0;
+
+  const walk = (schema: Schema.Json | undefined, path: ReadonlyArray<string>): boolean => {
+    const spec = Schema.decodeUnknownOption(HeaderSpec)(schema);
+
+    if (Option.isNone(spec)) return true;
+
+    const header = spec.value["x-mcp-header"];
+
+    if (header !== undefined) {
+      if (
+        path.length === 0 ||
+        !Predicate.isString(header) ||
+        !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(header) ||
+        !["string", "integer", "boolean"].includes(String(spec.value.type)) ||
+        found.some((item) => item.header.toLowerCase() === header.toLowerCase())
+      )
+        return false;
+
+      found.push({ path, header });
+    }
+
+    return Object.entries(spec.value.properties ?? {}).every(([key, child]) =>
+      walk(child, [...path, key]),
+    );
+  };
+
+  // A mark anywhere but on a property reached through `properties` alone is not valid.
+  const count = (value: Schema.Json | undefined, named: boolean): void => {
+    if (Array.isArray(value)) {
+      for (const item of value) count(item, false);
+
+      return;
+    }
+
+    const object = Schema.decodeUnknownOption(Json)(value);
+
+    if (Option.isNone(object)) return;
+
+    for (const [key, child] of Object.entries(object.value)) {
+      // Under `properties` the keys are parameter names, not schema keywords.
+      if (key === "x-mcp-header" && !named) marks++;
+      else if (key !== "default" && key !== "const" && key !== "enum" && key !== "examples")
+        count(child, key === "properties" && !named);
+    }
+  };
+
+  count(inputSchema, false);
+
+  return walk(inputSchema, []) && marks === found.length ? found : null;
+};
+
+/** Mcp-Param headers for the arguments that the tool's schema marks. */
 const paramHeaders = (tool: Tool, args: JsonObject) => {
   const headers: Record<string, string> = {};
 
-  const properties = Schema.decodeUnknownOption(Schema.Struct({ properties: Json }))(
-    tool.inputSchema,
-  );
+  for (const { path, header } of headerParams(tool.inputSchema) ?? []) {
+    let value: Schema.Json | undefined = args;
 
-  if (Option.isNone(properties)) return headers;
+    for (const key of path) {
+      const object: Option.Option<JsonObject> = Schema.decodeUnknownOption(Json)(value);
 
-  for (const [key, spec] of Object.entries(properties.value.properties)) {
-    const header = Schema.decodeUnknownOption(Schema.Struct({ "x-mcp-header": Schema.String }))(
-      spec,
-    );
+      value = Option.isSome(object) ? object.value[key] : undefined;
+    }
 
-    const value = args[key];
+    if (value === undefined || value === null) continue;
 
-    if (Option.isNone(header) || value === undefined || value === null) continue;
-
-    headers[`mcp-param-${header.value["x-mcp-header"]}`] = headerValue(
+    headers[`mcp-param-${header}`] = headerValue(
       Predicate.isString(value) ? value : JSON.stringify(value),
     );
   }
@@ -600,6 +685,20 @@ export const updateTask = (server: Server, taskId: string, inputResponses: JsonO
 export const cancelTask = (server: Server, taskId: string) =>
   request(server, "tasks/cancel", { taskId }).pipe(Effect.asVoid);
 
+/** The skills that a server lists. Entries that break the format are left out. */
+export const listSkills = (server: Server) =>
+  listAll(server, "skills/list", "skills", Json).pipe(
+    Effect.map((items) =>
+      items.flatMap((item) => Option.toArray(Schema.decodeUnknownOption(Skill)(item))),
+    ),
+  );
+
+/** One skill as the server has it now, also one that it does not list. */
+export const getSkill = (server: Server, uri: string) =>
+  request(server, "skills/get", { uri }).pipe(
+    Effect.flatMap((result) => decode(Skill, result["skill"])),
+  );
+
 const ReadResult = Schema.Struct({
   contents: Schema.Array(
     Schema.Struct({
@@ -617,7 +716,10 @@ export const decodeReadResult = (result: JsonObject) => decode(ReadResult, resul
 
 /** Read a resource; for an MCP App, the HTML and its `_meta.ui`. */
 export const readResource = (server: Server, uri: string) =>
-  request(server, "resources/read", { uri }).pipe(Effect.flatMap(decodeReadResult));
+  request(server, "resources/read", { uri }).pipe(
+    Effect.flatMap(noInput),
+    Effect.flatMap(decodeReadResult),
+  );
 
 export const listEvents = (server: Server) =>
   request(server, "events/list", {}).pipe(

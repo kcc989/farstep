@@ -4,6 +4,7 @@ import {
   Controls,
   type ControlsPatch,
   decide,
+  mcpToolKey,
   patchControls,
   githubAccess,
   linearAccess,
@@ -59,6 +60,7 @@ import {
   type SessionContext,
 } from "./adapter/Adapter.ts";
 import {
+  AGY_MCP_FILE,
   antigravityAdapter,
   claudeAdapter,
   turnLines,
@@ -85,6 +87,8 @@ import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
+import * as McpBridge from "./lib/McpBridge.ts";
+import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
@@ -1195,7 +1199,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // The CLI gets gateway URLs only; tokens stay outside the container.
           // Variables are read again on each call, so an edit reaches the next command.
-          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(exports)} > ${ENV_FILE}`;
+          // Antigravity reads the same servers from its own file, with its own key for the
+          // URL. It has no permission tool, so it gets no `farstep` server: the gateway
+          // applies the controls to its calls.
+          const agyServers = Object.fromEntries(
+            serversOf(current).map((name) => [
+              name,
+              {
+                serverUrl: `http://${Box.MCP_HOST}/${McpBridge.GATED.includes(name) ? McpBridge.GATE_PREFIX : ""}${encodeURIComponent(name)}`,
+              },
+            ]),
+          );
+
+          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(JSON.stringify({ mcpServers: agyServers }))} > ${AGY_MCP_FILE} && printf %s ${quote(exports)} > ${ENV_FILE}`;
 
           // The project's .claude folder: skills, agents, commands, hooks and plugins.
           const sync =
@@ -3501,6 +3517,83 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           method: "tools/call" | "resources/read",
           params: Schema.JsonObject,
         ) => mcp.appRequest(appId, method, params),
+
+        /**
+         * One connected server as this thread's CLI agent sees it (lib/McpBridge.ts). The
+         * thread is the server's client, so forms, tasks and Apps work as in other chats.
+         * Null: nothing to answer. A body that is not JSON-RPC gets `invalidRequest`.
+         */
+        mcpBridge: (server: string, body: string) =>
+          Effect.gen(function* () {
+            const parsed = Schema.decodeUnknownOption(McpBridge.BodyText)(body);
+
+            if (Option.isNone(parsed)) return MemoryMcp.invalidRequest;
+
+            const current = yield* meta;
+
+            if (!serversOf(current).includes(server))
+              return yield* new McpThread.McpThreadError({
+                message: `no MCP connection named ${server}`,
+              });
+
+            const choice = choiceOf(current);
+
+            const info =
+              choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+            // Claude Code asks `permit` before each call. Antigravity has no such step, so
+            // the controls are applied here: a tool that is off is not listed, and each call
+            // passes the gate.
+            const gated = info?.provider === "antigravity-subscription";
+            const controls = controlsOf(current);
+
+            return yield* McpBridge.handle(
+              {
+                server,
+                tools: mcp
+                  .listTools(server)
+                  .pipe(
+                    Effect.map((tools) =>
+                      gated
+                        ? tools.filter(
+                            (tool) =>
+                              decide(
+                                controls,
+                                mcpToolKey(server, tool.name),
+                                McpThread.isReadOnly(tool),
+                              ) !== "deny",
+                          )
+                        : tools,
+                    ),
+                  ),
+                call: (tool, args) =>
+                  Effect.gen(function* () {
+                    if (gated) {
+                      const verdict = yield* approvals.gate(
+                        mcpToolKey(server, tool.name),
+                        JSON.stringify(args),
+                        McpThread.isReadOnly(tool),
+                      );
+
+                      if (!verdict.ok) return { text: `error: ${verdict.message}`, result: null };
+                    }
+
+                    const whole: Array<Schema.JsonObject> = [];
+
+                    const text = yield* mcp.callSoon(server, tool, args, (result) => {
+                      whole.push(result);
+                    });
+
+                    return { text, result: whole[0] ?? null };
+                  }),
+                catalog: mcp.serverCatalog(server),
+                prompt: (name, args) => mcp.prompt(server, name, args),
+                contents: (uri) => mcp.contents(server, uri),
+                complete: (ref, argument, context) => mcp.complete(server, ref, argument, context),
+              },
+              parsed.value,
+            );
+          }),
 
         /**
          * Add a system entry (routing, reports, notices) without running a turn. A caller that

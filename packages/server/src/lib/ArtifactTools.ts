@@ -12,11 +12,10 @@ import {
   serverOn,
 } from "@farstep/contract/Controls";
 import * as Effect from "effect/Effect";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Kv from "./Kv.ts";
-import * as Mcp from "./Mcp.ts";
+import * as Legacy from "./McpLegacy.ts";
 import * as Modern from "./McpModern.ts";
 
 /**
@@ -114,20 +113,16 @@ export interface Host<R> {
   readonly controls: Effect.Effect<EffectiveControls, never, R>;
 }
 
-/** One server's tools, in the shape its protocol's client wants back. */
-type Listed =
-  | { readonly modern: true; readonly tools: ReadonlyArray<Modern.Tool> }
-  | { readonly modern: false; readonly tools: ReadonlyArray<Mcp.McpTool> };
+/** One server's tools, and which protocol it speaks. */
+interface Listed {
+  readonly modern: boolean;
+  readonly tools: ReadonlyArray<Modern.Tool>;
+}
 
 const reply = (status: ArtifactToolReply["status"], message: string, resultJson = "") => ({
   status,
   message,
   resultJson,
-});
-
-/** The legacy client speaks to the gateway's address: send it to the server itself. */
-const fetcherOf = (server: Modern.Server): Mcp.GatewayFetcher => ({
-  fetch: (request) => server.client.execute(HttpClientRequest.setUrl(request, server.url)),
 });
 
 export const make = <R>(host: Host<R>) => {
@@ -154,7 +149,7 @@ export const make = <R>(host: Host<R>) => {
 
       const value: Listed =
         (yield* Modern.discover(server)) === null
-          ? { modern: false, tools: yield* Mcp.listTools(fetcherOf(server), connection.name) }
+          ? { modern: false, tools: yield* Legacy.withSession(server, Legacy.listTools) }
           : { modern: true, tools: yield* Modern.listTools(server) };
 
       lists.set(connection.id, { at: Date.now(), value });
@@ -213,11 +208,7 @@ export const make = <R>(host: Host<R>) => {
       let result: Schema.JsonObject;
 
       if (list.modern) {
-        const found = list.tools.find((item) => item.name === wanted.tool);
-
-        if (found === undefined) return reply("refused", "The tool is gone.");
-
-        const outcome = yield* Modern.callTool(server, found, args);
+        const outcome = yield* Modern.callTool(server, tool, args);
 
         if (outcome.kind !== "complete")
           return reply(
@@ -227,11 +218,9 @@ export const make = <R>(host: Host<R>) => {
 
         result = outcome.result;
       } else {
-        const found = list.tools.find((item) => item.name === wanted.tool);
-
-        if (found === undefined) return reply("refused", "The tool is gone.");
-
-        result = yield* Mcp.callToolRaw(fetcherOf(server), connection.name, found, args);
+        result = yield* Legacy.withSession(server, (session) =>
+          Legacy.callTool(session, tool.name, args),
+        );
       }
 
       const resultJson = JSON.stringify(result);

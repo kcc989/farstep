@@ -1,8 +1,8 @@
 # Farstep's own tools for agents
 
-Every thread has a built-in MCP server, `project`, with Farstep's own actions. Pi threads and
-Claude Code threads get the same tools. Antigravity threads have no MCP servers yet, so they do
-not have them. A chat that belongs to no project gets the last group only.
+Every thread has a built-in MCP server, `project`, with Farstep's own actions. Pi,
+Claude Code and Antigravity threads get the same tools. Antigravity asks no one before a call,
+so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A chat that belongs to no project gets the last group only.
 
 | Tools                                                                         | What they do                                                                           |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |

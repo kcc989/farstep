@@ -13,13 +13,50 @@ import {
   StartMcpSignIn,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import * as Session from "../client/Session.ts";
 import { McpEvents } from "./McpEvents.ts";
+
+/** auto: open servers, and sign-in in the browser. client and app: an OAuth client the owner made. */
+const Access = Schema.Literals(["auto", "token", "client", "app"]);
+
+type Access = typeof Access.Type;
+
+const ACCESS: ReadonlyArray<{
+  readonly value: Access;
+  readonly label: string;
+  readonly hint: string;
+}> = [
+  {
+    value: "auto",
+    label: "Sign in with the browser, or none",
+    hint: "Farstep checks what the server needs and offers a sign-in.",
+  },
+  {
+    value: "token",
+    label: "Token",
+    hint: "The gateway sends it as a bearer token. It never reaches a thread.",
+  },
+  {
+    value: "client",
+    label: "Sign in with my own OAuth app",
+    hint: "For a provider that lets no new apps register. Give it this redirect address:",
+  },
+  {
+    value: "app",
+    label: "App credentials, no person",
+    hint: "The app signs in as itself (client credentials). Nobody has to sign in.",
+  },
+];
 
 const Message = UiSchema.TaggedEnum({
   ClickedAdd: {},
-  ClickedReplace: { name: Schema.String, url: Schema.String },
+  ClickedReplace: { name: Schema.String, url: Schema.String, access: Access },
   ClosedForm: {},
-  ChangedField: { field: Schema.Literals(["name", "url", "token"]), value: Schema.String },
+  ChangedField: {
+    field: Schema.Literals(["name", "url", "token", "clientId", "clientSecret"]),
+    value: Schema.String,
+  },
+  ChangedAccess: { value: Schema.String },
   Submitted: {},
   ClickedRemove: { id: Schema.String },
   ClickedCheck: { id: Schema.String },
@@ -38,10 +75,21 @@ const Form = Schema.Struct({
   name: Schema.String,
   url: Schema.String,
   token: Schema.String,
+  access: Access,
+  clientId: Schema.String,
+  clientSecret: Schema.String,
   replacing: Schema.Boolean,
 });
 
-const emptyForm: typeof Form.Type = { name: "", url: "", token: "", replacing: false };
+const emptyForm: typeof Form.Type = {
+  name: "",
+  url: "",
+  token: "",
+  access: "auto",
+  clientId: "",
+  clientSecret: "",
+  replacing: false,
+};
 
 /** Mono caps monogram from the connection name: never a logo. */
 const monogram = (name: string) =>
@@ -77,7 +125,8 @@ const row = (
   signIn: typeof SignIn.Type | null,
 ) => {
   const needsYou = connection.status !== "active";
-  const oauth = connection.auth === "oauth";
+  const app = connection.app === true;
+  const oauth = connection.auth === "oauth" && !app;
   const tools = connection.tools ?? [];
   const signingIn = signIn !== null && signIn.id === connection.id;
 
@@ -91,8 +140,15 @@ const row = (
           .children(connection.status === "pending" ? "Sign in" : "Sign in again")
       : h.button
           .class("button button-primary")
-          .on("click", Message.ClickedReplace({ name: connection.name, url: connection.url }))
-          .children("Replace token");
+          .on(
+            "click",
+            Message.ClickedReplace({
+              name: connection.name,
+              url: connection.url,
+              access: app ? "app" : "token",
+            }),
+          )
+          .children(app ? "Replace credentials" : "Replace token");
 
   return h.div
     .key(connection.id)
@@ -115,12 +171,25 @@ const row = (
           .disabled(h.isRunning(CheckMcpConnection))
           .on("click", Message.ClickedCheck({ id: connection.id }))
           .children("Check"),
-        oauth || needsYou
+        needsYou
           ? null
-          : h.button
-              .class("button")
-              .on("click", Message.ClickedReplace({ name: connection.name, url: connection.url }))
-              .children("Change token"),
+          : oauth
+            ? h.button
+                .class("button")
+                .disabled(h.isRunning(StartMcpSignIn))
+                .on("click", Message.ClickedSignIn({ id: connection.id }))
+                .children("Sign in again")
+            : h.button
+                .class("button")
+                .on(
+                  "click",
+                  Message.ClickedReplace({
+                    name: connection.name,
+                    url: connection.url,
+                    access: app ? "app" : "token",
+                  }),
+                )
+                .children(app ? "Change credentials" : "Change token"),
         h.button
           .class("button button-quiet")
           .on("click", Message.ClickedRemove({ id: connection.id }))
@@ -171,6 +240,23 @@ const row = (
     );
 };
 
+const secretField = (
+  h: H,
+  label: string,
+  field: "token" | "clientSecret",
+  value: string,
+  placeholder: string,
+) =>
+  h.label.class("field").children(
+    h.span.class("field-label").children(label),
+    h.input
+      .attr("type", "password")
+      .attr("autocomplete", "off")
+      .attr("placeholder", placeholder)
+      .value(value)
+      .on("input", (event) => Message.ChangedField({ field, value: event.value })),
+  );
+
 const form = (h: H, draft: typeof Form.Type, notice: string | null) =>
   h.form
     .class("mcp-form")
@@ -196,17 +282,45 @@ const form = (h: H, draft: typeof Form.Type, notice: string | null) =>
         ),
       ),
       h.label.class("field").children(
-        h.span.class("field-label").children("Token"),
-        h.input
-          .attr("type", "password")
-          .attr("autocomplete", "off")
-          .attr("placeholder", "Leave empty to sign in with OAuth, or for an open server")
-          .value(draft.token)
-          .on("input", ({ value }) => Message.ChangedField({ field: "token", value })),
+        h.span.class("field-label").children("Access"),
+        h.select
+          .on("change", ({ value }) => Message.ChangedAccess({ value }))
+          .children(
+            ACCESS.map((item) =>
+              h.option
+                .key(item.value)
+                .attr("value", item.value)
+                .selected(item.value === draft.access)
+                .children(item.label),
+            ),
+          ),
         h.span
           .class("field-hint")
-          .children("The gateway sends it as a bearer token. It never reaches a thread."),
+          .children(ACCESS.find((item) => item.value === draft.access)?.hint ?? ""),
+        draft.access === "client"
+          ? h.span.class("field-hint mono").children(`${Session.sandboxUrl()}/mcp/callback`)
+          : null,
       ),
+      draft.access !== "token" ? null : secretField(h, "Token", "token", draft.token, ""),
+      draft.access !== "client" && draft.access !== "app"
+        ? null
+        : h.div.class("field-pair").children(
+            h.label.class("field").children(
+              h.span.class("field-label").children("Client ID"),
+              h.input
+                .class("mono")
+                .attr("autocomplete", "off")
+                .value(draft.clientId)
+                .on("input", ({ value }) => Message.ChangedField({ field: "clientId", value })),
+            ),
+            secretField(
+              h,
+              "Client secret",
+              "clientSecret",
+              draft.clientSecret,
+              draft.access === "client" ? "Empty if the app has none" : "",
+            ),
+          ),
       h.div.class("button-row end").children(
         notice === null ? null : h.span.class("save-notice").children(notice),
         h.button
@@ -218,7 +332,7 @@ const form = (h: H, draft: typeof Form.Type, notice: string | null) =>
           .class("button button-primary")
           .attr("type", "submit")
           .disabled(h.isRunning(AddMcpConnection))
-          .children(draft.replacing ? "Save token" : "Add connection"),
+          .children(draft.replacing ? "Save" : "Add connection"),
       ),
     );
 
@@ -244,8 +358,19 @@ export const McpPage = Html.component({
     init: () => ({ open: false, form: emptyForm, notice: null, signIn: null, error: null }),
     update: {
       ClickedAdd: ($) => $.evolve({ open: true, form: emptyForm, notice: null }),
-      ClickedReplace: ($, { name, url }) =>
-        $.evolve({ open: true, form: { name, url, token: "", replacing: true }, notice: null }),
+      ClickedReplace: ($, { name, url, access }) =>
+        $.evolve({
+          open: true,
+          form: { ...emptyForm, name, url, access, replacing: true },
+          notice: null,
+        }),
+      ChangedAccess: ($, { value }) =>
+        $.evolve({
+          form: (draft) => ({
+            ...draft,
+            access: ACCESS.find((item) => item.value === value)?.value ?? "auto",
+          }),
+        }),
       ClosedForm: ($) => $.evolve({ open: false, notice: null }),
       ChangedField: ($, { field, value }) =>
         $.evolve({ form: (draft) => ({ ...draft, [field]: value }) }),
@@ -256,12 +381,29 @@ export const McpPage = Html.component({
         if (!/^[a-z0-9-]+$/.test(name) || !url.startsWith("https://"))
           return $.evolve({ notice: "Use a lowercase name and an https URL." });
 
+        const { access } = $.model.form;
+        const token = $.model.form.token.trim();
+        const id = $.model.form.clientId.trim();
+        const secret = $.model.form.clientSecret.trim();
+
+        if (access === "token" && token === "") return $.evolve({ notice: "Enter the token." });
+
+        if ((access === "client" || access === "app") && id === "")
+          return $.evolve({ notice: "Enter the client ID." });
+
+        if (access === "app" && secret === "")
+          return $.evolve({ notice: "Enter the client secret." });
+
         return $.evolve({ notice: null }).run(
           AddMcpConnection.make({
             projectId: ProjectId.make($.props.projectId),
             name,
             url,
-            token: $.model.form.token.trim(),
+            token: access === "token" ? token : "",
+            client:
+              access === "client" || access === "app"
+                ? { id, secret, signIn: access === "app" ? "app" : "person" }
+                : undefined,
           }).pipe(
             Command.match({
               onSuccess: () => Message.Saved({ ok: true }),
