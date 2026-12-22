@@ -27,3 +27,7 @@ export type AuthSessionId = typeof AuthSessionId.Type;
 export const ScheduledTaskId = Schema.String.pipe(Schema.brand("ScheduledTaskId"));
 
 export type ScheduledTaskId = typeof ScheduledTaskId.Type;
+
+export const IssueId = Schema.String.pipe(Schema.brand("IssueId"));
+
+export type IssueId = typeof IssueId.Type;

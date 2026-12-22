@@ -40,7 +40,7 @@ token that reads and pushes for one hour. You can push to the default branch.
 
 - Cloudflare Artifacts: 1 GB for each repository, 32 MiB for each file, 64 MiB
   for each push. Import takes public https remotes only.
-- Checks and deploys: see `checks.md`. No issues or reviews for stored
+- Checks and deploys: see `checks.md`. Issues: see `issues.md`. No reviews for stored
   repositories yet. Auto-fix needs a GitHub pull request.
 - The saved diff is cut at 300 kB.
 - No repository browser in the app yet.

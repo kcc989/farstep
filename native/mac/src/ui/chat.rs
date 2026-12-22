@@ -108,7 +108,9 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     let room = window >= crate::beside::ROOM;
     col().w_full().h_full().child(header(s, p, split, title_at)).child(
         row().grow(1.0).min_h(0.0).child(main(s, p, name, split, room)).children((!split).then(|| {
-            if s.context.open {
+            if s.issues.open {
+                super::issues::panel(s, p, super::context::width_in(window), room)
+            } else if s.context.open {
                 super::context::panel(s, p, super::context::width_in(window))
             } else {
                 threads_panel(s, p, room)
@@ -124,7 +126,8 @@ fn project_name(s: &State) -> &str {
 /// `.thread-head`: title, subtitle and the panel's tabs, over a hairline. With a thread in the
 /// panel's place, only the title, Share and Project settings.
 fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
-    let context = s.context.open;
+    let issues = s.issues.open;
+    let context = s.context.open && !issues;
     let waiting = s.data.threads.iter().filter(|thread| is_waiting(thread)).count();
     let settings = Route::ProjectSettings(s.route.project_id().unwrap_or_default().to_owned());
     let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
@@ -154,10 +157,11 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
             .ml(6.0)
             .gap(5.0)
             .child(
-                tab(&icons::ORCHESTRATOR, "Threads", !context, (waiting > 0).then_some(waiting))
+                tab(&icons::ORCHESTRATOR, "Threads", !context && !issues, (waiting > 0).then_some(waiting))
                     .key("tab-threads")
                     .on_press(crate::context::show_threads),
             )
+            .child(tab(&icons::REPORT, "Issues", issues, None).key("tab-issues").on_press(crate::issues::show))
             .child(tab(&icons::BOOK, "Context", context, None).key("tab-context").on_press(crate::context::show))
     });
     row()
