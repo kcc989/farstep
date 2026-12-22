@@ -1,4 +1,4 @@
-//! The sidebar (`Sidebar.ts`): brand, navigation, pinned and recent projects and chats or settings, account.
+//! The sidebar (`Sidebar.ts`): top row, navigation, pinned and recent projects and chats or settings, account.
 
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
@@ -15,6 +15,9 @@ const ROW_H: f32 = 34.0;
 const RECENT_LIMIT: usize = 30;
 const RENEW_WITHIN_MS: f64 = 30.0 * 86_400_000.0;
 
+/// The height of the top row, the same as a chat's header beside it.
+pub const TOP_ROW: f32 = 56.0;
+
 /// `app` is the side in use, which holds the drafts, the open rename field and the update; `s` is
 /// the page.
 pub fn view(app: &State, s: &State, p: &Palette) -> El {
@@ -24,7 +27,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
         .w(tokens::SIDEBAR_WIDTH)
         .h_full()
         .fill(p.canvas.c())
-        .child(brand(p))
+        .child(top().child(toggle(p, "Hide sidebar")))
         .child(col().px(12.0).gap(1.0).children(nav))
         .child(
             col()
@@ -40,23 +43,23 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
         .child(account(app, s, p))
 }
 
-/// `.side-brand`: the mark, which goes Home, and the collapse button.
-fn brand(p: &Palette) -> El {
-    let mark = icon(&icons::MARK, 26.0, p.primary.c());
-    let button = row()
-        .key("brand")
-        .h(40.0)
-        .grow(1.0)
-        .px(8.0)
-        .gap(10.0)
-        .items_center()
-        .radius(tokens::RADIUS_BUTTON)
-        .child(mark)
+/// The row of the window's own buttons: it moves the window, and has the button that hides the
+/// sidebar at its far end. The web app has the logo here; on the Mac it would crowd the buttons.
+fn top() -> El {
+    row().w_full().h(TOP_ROW).px(12.0).items_center().justify_end().window_drag()
+}
+
+/// The button that hides the sidebar, or shows it again.
+pub fn toggle(p: &Palette, help: &'static str) -> El {
+    el().size(36.0, 36.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .center()
         .hover_fill(p.side_hover.c())
-        .child(label("Farstep", sans(17.0, 17.0, 600.0).tracking(-0.17), p.ink.c()).grow(1.0));
-    let collapse =
-        el().size(36.0, 36.0).radius(tokens::RADIUS_CONTROL).center().child(icon(&icons::PANEL, 17.0, p.side_ink3.c()));
-    row().pt(14.0).px(12.0).pb(10.0).gap(6.0).items_center().child(link(button, Route::Home)).child(collapse)
+        .child(icon(&icons::PANEL, 17.0, p.side_ink3.c()))
+        .help(help)
+        .label(help)
+        .key("toggle-sidebar")
+        .on_press(|s: &mut State| s.sidebar_hidden = !s.sidebar_hidden)
 }
 
 /// `.side-row`: 34px, an optional 17px icon, a label, and trailing text.

@@ -100,13 +100,13 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
     items
 }
 
-pub fn view(s: &State, p: &Palette, split: bool, window: f32) -> El {
+pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
     if crate::app::conversation_on_show(s).is_some() {
-        return super::thread::conversation(s, p, split);
+        return super::thread::conversation(s, p, split, title_at);
     }
     let name = project_name(s);
     let room = window >= crate::beside::ROOM;
-    col().w_full().h_full().child(header(s, p, split)).child(
+    col().w_full().h_full().child(header(s, p, split, title_at)).child(
         row().grow(1.0).min_h(0.0).child(main(s, p, name, split, room)).children((!split).then(|| {
             if s.context.open {
                 super::context::panel(s, p, super::context::width_in(window))
@@ -123,7 +123,7 @@ fn project_name(s: &State) -> &str {
 
 /// `.thread-head`: title, subtitle and the panel's tabs, over a hairline. With a thread in the
 /// panel's place, only the title, Share and Project settings.
-fn header(s: &State, p: &Palette, split: bool) -> El {
+fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
     let context = s.context.open;
     let waiting = s.data.threads.iter().filter(|thread| is_waiting(thread)).count();
     let settings = Route::ProjectSettings(s.route.project_id().unwrap_or_default().to_owned());
@@ -162,7 +162,7 @@ fn header(s: &State, p: &Palette, split: bool) -> El {
     });
     row()
         .h(56.0)
-        .pl(24.0)
+        .pl(title_at)
         .pr(16.0)
         .gap(10.0)
         .items_center()

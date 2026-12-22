@@ -402,7 +402,7 @@ mod tests {
         s.data.entries = vec![entry("1", &"Old text here. ".repeat(200))];
         let view = |s: &crate::app::State, _: &mut rune::Cx<crate::app::State>| {
             let palette = &crate::generated::tokens::LIGHT;
-            rune::col().w_full().h_full().child(crate::ui::thread::conversation(s, palette, false))
+            rune::col().w_full().h_full().child(crate::ui::thread::conversation(s, palette, false, 24.0))
         };
         let mut app = rune::Runtime::new(s, view, (900.0, 600.0), rune::Env::new(true, 1.0));
         for _ in 0..10 {

@@ -64,31 +64,42 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let popover = (s.tools_open && crate::app::thread_on_show(s).is_some()).then(|| controls::tools_popover(s, &p));
     let share = share::sheet(s, &p);
     let usage = composer::usage_panel(s, &p);
+    // With the sidebar hidden, its button stands past the window's own buttons, and a chat's
+    // title past both. In full screen the window has no buttons.
+    let lead = cx.titlebar_inset() + 10.0;
+    let hidden = s.sidebar_hidden;
+    let show = hidden.then(|| {
+        sidebar::toggle(&p, "Show sidebar").pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None)
+    });
+    let title_at = if hidden { lead + 46.0 } else { 24.0 };
     row()
         .w_full()
         .h_full()
         .fill(p.canvas.c())
-        .child(sidebar::view(s, page, &p).on_hover_change(|s: &mut State, inside, _| {
-            if inside {
-                point(s, false);
-            }
+        .children((!hidden).then(|| {
+            sidebar::view(s, page, &p).on_hover_change(|s: &mut State, inside, _| {
+                if inside {
+                    point(s, false);
+                }
+            })
         }))
         .child(
             col()
                 .grow(1.0)
                 .min_w(0.0)
                 .fill(p.sheet.c())
-                .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+                .border_sides([0.0, 0.0, 0.0, if hidden { 0.0 } else { 1.0 }], p.line.c())
                 .border_layout()
                 .clip_rounded(0.0)
                 .child(
                     row()
                         .w_full()
                         .h_full()
-                        .child(side(page, &p, split, window))
+                        .child(side(page, &p, split, window, title_at))
                         .children(second.map(|second| beside(second, &p))),
                 ),
         )
+        .children(show)
         .children(popover)
         .children(usage)
         .children(share)
@@ -96,14 +107,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(layer::view(s, &p, cx.window_height()))
 }
 
-/// One side: its screen, and the pointer over it puts it in use.
-fn side(s: &State, p: &Palette, split: bool, window: f32) -> El {
+/// One side: its screen, with a chat's title `title_at` from the left, and the pointer over it puts it in use.
+fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
     let right = s.right;
     let sheet = match &s.route {
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
-        Route::Project(_) => chat::view(s, p, split, window),
-        Route::Thread(..) => thread::view(s, p, split),
+        Route::Project(_) => chat::view(s, p, split, window, title_at),
+        Route::Thread(..) => thread::view(s, p, split, title_at),
         Route::Memory => memory::view(s, p),
         Route::Device => device::view(s, p),
         Route::GeneralSkills => skills::view(s, p, true),
@@ -144,5 +155,8 @@ fn beside(s: &State, p: &Palette) -> El {
         .key("beside-close")
         .on_press(crate::beside::close)
         .pin(Some(14.0), Some(10.0), None, None);
-    side(s, p, true, crate::beside::ROOM).border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(close)
+    side(s, p, true, crate::beside::ROOM, 54.0)
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+        .border_layout()
+        .child(close)
 }
