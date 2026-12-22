@@ -22,12 +22,11 @@ fn turn(s: &mut State, right: bool) {
     // These belong to the app and not to a side.
     std::mem::swap(&mut s.drafts, &mut other.drafts);
     std::mem::swap(&mut s.new_chat_model, &mut other.new_chat_model);
-    std::mem::swap(&mut s.notifications_seen, &mut other.notifications_seen);
     std::mem::swap(&mut s.connect, &mut other.connect);
     std::mem::swap(&mut s.update, &mut other.update);
     std::mem::swap(&mut s.layer, &mut other.layer);
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);
-    (s.appearance, s.inbox_filter, s.pointer) = (other.appearance, other.inbox_filter, other.pointer);
+    (s.appearance, s.pointer) = (other.appearance, other.pointer);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
     s.beside = Some(other);
 }
@@ -77,7 +76,7 @@ pub fn open(s: &mut State, project_id: String, thread_id: String) {
         if s.beside.is_none() {
             let mut other = State { right: true, ..State::default() };
             // What the page knows of the project shows until the thread's own data comes.
-            other.route = Route::Overview(project_id.clone());
+            other.route = Route::Project(project_id.clone());
             other.data.project = s.data.project.clone();
             other.data.projects = s.data.projects.clone();
             other.data.threads = s.data.threads.clone();
@@ -86,6 +85,22 @@ pub fn open(s: &mut State, project_id: String, thread_id: String) {
         }
         on_side(s, true, |s| navigate(s, Route::Thread(project_id, thread_id)));
     });
+}
+
+/// A press on a thread in the project chat: it opens in the panel, or as the page with no room.
+pub fn open_thread(s: &mut State, room: bool, project_id: String, thread_id: String) {
+    if room {
+        open(s, project_id, thread_id);
+    } else {
+        go(s, Route::Thread(project_id, thread_id));
+    }
+}
+
+/// Shows the thread on the right side as the whole page.
+pub fn expand(s: &mut State) {
+    let route = s.side(true).route.clone();
+    close(s);
+    navigate(s, route);
 }
 
 /// Closes the right side; what is typed there stays with its thread.

@@ -467,15 +467,6 @@ pub fn button(p: &Palette, text: &str, primary: bool, height: f32) -> El {
     body.child(label(text, sans(13.0, 16.0, 500.0), if primary { p.on_ink.c() } else { p.ink.c() }))
 }
 
-/// `.rail-progress`: a 2px track with the ink bar where the web app's paused animation leaves it.
-pub fn progress(p: &Palette, width: f32) -> El {
-    el().w(width)
-        .h(2.0)
-        .radius(999.0)
-        .fill(p.line.c())
-        .child(el().w(width * 0.3).h(2.0).radius(999.0).fill(p.ink.c()).absolute(width * 0.114, 0.0))
-}
-
 /// Opens `route` when the element is pressed, as a link in the web app does.
 pub fn link(element: El, route: Route) -> El {
     element.on_press(move |s: &mut State| go(s, route.clone()))

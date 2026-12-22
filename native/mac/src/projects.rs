@@ -179,6 +179,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
             repositories: Some(Some(form.repos.clone())),
             environment_id: None,
             model: Some(model),
+            pinned: None,
         })
         .map_err(|e| error_text(e, NOT_CREATED))?;
     for file in &form.files {
