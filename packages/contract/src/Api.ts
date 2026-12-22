@@ -1526,6 +1526,15 @@ const ListNotifications = Rpc.make("ListNotifications", {
 
 // System One eval set
 
+const GetShadow = Rpc.make("GetShadow", { success: Schema.Boolean, error: ApiError });
+
+/** Turn the caller's System One trial on or off. Off deletes its records. */
+const SetShadow = Rpc.make("SetShadow", {
+  payload: { on: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 const ListShadow = Rpc.make("ListShadow", {
   payload: { kind: Schema.Literals(["extract", "decide"]), limit: Schema.Number },
   success: Schema.Array(ShadowEntry),
@@ -1785,6 +1794,8 @@ export class Api extends RpcGroup.make(
   ListMcpEventSubscriptions,
   WatchNotifications,
   ListNotifications,
+  GetShadow,
+  SetShadow,
   ListShadow,
   LabelShadow,
   GetMe,
