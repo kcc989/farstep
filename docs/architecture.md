@@ -141,7 +141,7 @@ Comments are not posted to the pull request on GitHub.
 
 ## MCP
 
-Connections belong to the project. Tokens live in the `Project` DO, encrypted.
+Connections belong to a person. Tokens live in the `Owner` DO, encrypted.
 
 - **Who owns what.** A connection and its sign-in belong to a person: `Owner` DO,
   `lib/McpConnections.ts`. A project has `gateway`: null uses all connections of its owner,
