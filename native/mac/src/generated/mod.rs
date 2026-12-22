@@ -1,5 +1,7 @@
 //! Rust mirrors of the TypeScript sources of truth, written by `scripts/native-gen.ts`.
 
+#[cfg(target_os = "macos")]
+pub mod artifact;
 pub mod color;
 pub mod contract;
 pub mod icons;

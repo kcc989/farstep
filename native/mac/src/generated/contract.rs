@@ -165,6 +165,14 @@ pub enum ProjectHue {
     Gray,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectTab {
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub name: String,
+    pub icon: ProjectIcon,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProjectSharingAccess {
     #[serde(rename = "everyone")]
@@ -247,6 +255,8 @@ pub struct Project {
     pub hue: Option<Option<ProjectHue>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub deploys: Option<Option<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub tabs: Option<Option<Vec<ProjectTab>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub sharing: Option<Option<ProjectSharing>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -528,6 +538,21 @@ pub enum EntryMessageDirection {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactTabChangeChange {
+    #[serde(rename = "added")]
+    Added,
+    #[serde(rename = "removed")]
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactTabChange {
+    pub change: ArtifactTabChangeChange,
+    pub name: String,
+    pub icon: ProjectIcon,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum McpInputRequestMode {
     #[serde(rename = "form")]
     Form,
@@ -655,6 +680,8 @@ pub enum Entry {
         artifact_id: String,
         title: String,
         version: Num,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tab: Option<ArtifactTabChange>,
     },
     #[serde(rename = "Notice")]
     Notice { id: String, at: Num, text: String },
@@ -2075,6 +2102,22 @@ pub struct DeleteArtifactPayload {
     pub artifact_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetArtifactTabPayloadTab {
+    pub name: String,
+    pub icon: ProjectIcon,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetArtifactTabPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    #[serde(default)]
+    pub tab: Option<SetArtifactTabPayloadTab>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ArtifactDataRequestV0Op {
     #[serde(rename = "get")]
@@ -2126,6 +2169,17 @@ pub struct ArtifactDataRequestV3 {
     pub limit: Num,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ArtifactDataRequestV4Op {
+    #[serde(rename = "project")]
+    Project,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactDataRequestV4 {
+    pub op: ArtifactDataRequestV4Op,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ArtifactDataRequest {
@@ -2133,6 +2187,7 @@ pub enum ArtifactDataRequest {
     V1(ArtifactDataRequestV1),
     V2(ArtifactDataRequestV2),
     V3(ArtifactDataRequestV3),
+    V4(ArtifactDataRequestV4),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4066,6 +4121,15 @@ impl Rpc for DeleteArtifact {
     const TAG: &'static str = "DeleteArtifact";
     type Payload = DeleteArtifactPayload;
     type Success = ();
+}
+
+/// The `SetArtifactTab` RPC.
+pub struct SetArtifactTab;
+
+impl Rpc for SetArtifactTab {
+    const TAG: &'static str = "SetArtifactTab";
+    type Payload = SetArtifactTabPayload;
+    type Success = Project;
 }
 
 /// The `ArtifactData` RPC.

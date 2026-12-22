@@ -28,6 +28,7 @@ mod mcp_app;
 mod mcp_input;
 mod memory;
 mod models;
+mod page;
 mod projects;
 mod repos;
 mod reveal;
@@ -41,6 +42,7 @@ mod transcripts;
 mod ui;
 mod update;
 mod web;
+mod web_view;
 mod window;
 
 use app::{Route, State};
@@ -141,6 +143,11 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         issues::show_now(s, &app::client(), Some("iss_dark"));
     }),
+    // The project chat with a page of an agent in the side panel.
+    ("page", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        page::show_now(s, &app::client(), "release");
+    }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));
         context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
@@ -219,6 +226,11 @@ fn main() -> std::process::ExitCode {
     #[cfg(target_os = "macos")]
     if args.get(1).is_some_and(|flag| flag == "--try-app") {
         mcp_app::try_app();
+        return std::process::ExitCode::FAILURE;
+    }
+    #[cfg(target_os = "macos")]
+    if args.get(1).is_some_and(|flag| flag == "--try-page") {
+        page::try_page();
         return std::process::ExitCode::FAILURE;
     }
     if let [_, flag, zip, build] = args.as_slice()

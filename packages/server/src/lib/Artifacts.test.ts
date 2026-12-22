@@ -5,6 +5,8 @@ import { parseArtifactBlocks, refusal, tabRefusal, withoutArtifactBlocks } from 
 
 const page = "<!DOCTYPE html>\n<p>Hi</p>\n<script>const a = `x`;</script>";
 
+const tab = (artifactId: string) => ({ artifactId, name: artifactId, icon: "book" as const });
+
 describe("artifacts", () => {
   it("reads artifact blocks and strips them from the reply", () => {
     const text = [
@@ -47,7 +49,6 @@ describe("artifacts", () => {
   });
 
   it("keeps a tab's place when it changes, and stops at the limit", () => {
-    const tab = (artifactId: string) => ({ artifactId, name: artifactId, icon: "book" as const });
     const full = ["a", "b", "c", "d", "e"].map(tab);
 
     expect(withTab(full, "b", { name: "New", icon: "star" })[1]).toEqual({

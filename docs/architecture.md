@@ -338,6 +338,17 @@ versions, opens in a panel beside the chat, and has its own link
   the owner allows each tool for each page, once or always. A new version keeps "always" for read-only tools only. The panel lists the
   tools and takes "always" back. Linear's built-in server, and calls that need more
   input or run as a task, do not work from a page.
+- **Project data.** `farstep.project.get()` gives a page the project's threads, issues and
+  checks, to read only (`lib/PageProject.ts`). It holds titles, states and pull
+  request links, but no messages.
+- **Tabs.** A project has up to five pages as tabs in its side panel (`Project.tabs`). An agent
+  gives a new page a tab with `tab="Name"` and `icon="..."` on the block, or an existing one
+  with the `tab_set` tool. A person uses the pin in the page's header. A change by an agent is
+  noted in the transcript (`tab` on the `Artifact` entry), and its card has Undo. A new version
+  does not bring back a tab that a person removed.
+- **The Mac app** shows a page in a tab with `src/page.rs`: a `WKWebView` holds a page of
+  Farstep's own (`scripts/native/artifact-host.ts`), which holds the artifact in the same
+  sandboxed frame as the web app. `farstep-mac --try-page` checks that sandbox on a real Mac.
 - **Shared links** show an artifact's title only: no page, no data, no tools.
 
 ## Cards

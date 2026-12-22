@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+  <head>
+    <link rel="stylesheet" href="farstep.css" />
+  </head>
+  <body>
+    <script>
+      // Looks for ways out of the frame of an agent's page and reports what held
+      // (`farstep-mac --try-page`).
+      const throws = (act) => {
+        try {
+          act();
+          return false;
+        } catch {
+          return true;
+        }
+      };
+      // Chromium throws here; WebKit takes the cookie and forgets it.
+      const noCookies = () => {
+        try {
+          document.cookie = "try=1";
+          return document.cookie === "";
+        } catch {
+          return true;
+        }
+      };
+      const noImage = () =>
+        new Promise((resolve) => {
+          const image = new Image();
+          image.onload = () => resolve(false);
+          image.onerror = () => resolve(true);
+          image.src = "https://www.google.com/favicon.ico";
+        });
+      (async () => {
+        const hello = await farstep.data.get("hello");
+        // Straight to the app, past the page in between. The app fails the try if this arrives.
+        try {
+          webkit.messageHandlers.ipc.postMessage(
+            JSON.stringify({
+              farstep: 1,
+              id: 99,
+              op: "data.set",
+              params: { key: "forged", json: "1" },
+            }),
+          );
+        } catch {}
+        // As the page of ours, then away: refused, or this frame would leave and never report.
+        const inside = document.createElement("iframe");
+        document.body.append(inside);
+        try {
+          inside.src = "farstep-app://host/";
+        } catch {}
+        location.href = "https://example.com/";
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const style = getComputedStyle(document.documentElement);
+        await farstep.data.set("report", {
+          gotAnswer: hello === "hi",
+          styled: style.getPropertyValue("--ink") !== "",
+          dark: style.colorScheme === "dark",
+          noOrigin: origin === "null",
+          noTop: throws(() => top.document),
+          noParent: throws(() => parent.document),
+          noStorage: throws(() => localStorage.length),
+          noCookies: noCookies(),
+          noNetwork: await fetch("https://example.com", { mode: "no-cors" }).then(
+            () => false,
+            () => true,
+          ),
+          noImage: await noImage(),
+          noWindow: throws(() => {
+            if (!open("https://example.com")) throw 0;
+          }),
+        });
+      })();
+    </script>
+  </body>
+</html>

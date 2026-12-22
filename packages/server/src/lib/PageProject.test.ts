@@ -42,6 +42,8 @@ const threads = [
   thread("closed", { prUrl: pull, state: "Resolved" }),
 ];
 
+const check = (state: "pending" | "failure") => ({ name: state, state, seconds: null });
+
 describe("what a page reads about its project", () => {
   it("asks for the checks of open changes only", () => {
     expect(checkable(threads)).toEqual({
@@ -51,8 +53,6 @@ describe("what a page reads about its project", () => {
   });
 
   it("puts a failed check before one that still runs", () => {
-    const check = (state: "pending" | "failure") => ({ name: state, state, seconds: null });
-
     expect(checksOf([check("pending"), check("failure")]).state).toBe("failure");
     expect(checksOf([]).state).toBe("none");
   });

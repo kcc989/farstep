@@ -1,0 +1,770 @@
+//! Pages that agents made and put in the project's side panel as tabs (`ArtifactPanel` in the
+//! web app's `Artifact.ts`, and `ArtifactBridge.ts`).
+//!
+//! A page is an artifact: HTML that nobody checked. The web view (`web_view.rs`) loads a page of
+//! ours, which frames the artifact with the web app's own sandbox and policy. The artifact can
+//! only send messages. This file answers them through the Api, which knows the project and the
+//! artifact from here and never from the page. Before the page calls an MCP tool for the first
+//! time, the person is asked under the page.
+
+use std::cell::Cell;
+use std::collections::{HashMap, VecDeque};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
+
+use rune::{NativeView, Tx, Waker};
+use serde_json::{Value, json};
+
+use crate::app::{Route, State, Update, client, now_ms, run_job};
+use crate::generated::contract::{
+    ArtifactData, ArtifactDataPayload, ArtifactDataReply, ArtifactDataRequest, ArtifactDataRequestV0,
+    ArtifactDataRequestV0Op, ArtifactDataRequestV1, ArtifactDataRequestV1Op, ArtifactDataRequestV2,
+    ArtifactDataRequestV2Op, ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4,
+    ArtifactDataRequestV4Op, ArtifactToolGrant, ArtifactToolReplyStatus, ArtifactView, CallArtifactTool,
+    CallArtifactToolPayload, Entry, GetArtifact, GetArtifactPayload, GetProject, GetProjectPayload, Project,
+    ProjectIcon, ProjectTab, SetArtifactTab, SetArtifactTabPayload, SetArtifactTabPayloadTab,
+};
+use crate::generated::num::Num;
+use crate::rpc::Client;
+
+/// The most tabs one project may add (`PROJECT_TAB_LIMIT`).
+const TAB_LIMIT: usize = 5;
+/// The longest arguments one call may have: the person has to be able to read them.
+const ARGS_LIMIT: usize = 100_000;
+/// After this many denials of one tool, the page gets no more questions until it is opened again.
+const DENIAL_LIMIT: u32 = 3;
+/// Requests of one page that run at once, and the most that wait.
+const AT_ONCE: usize = 6;
+const WAITING_LIMIT: usize = 1000;
+/// Threads save new versions while the page is open.
+const READ_AGAIN_MS: f64 = 60_000.0;
+
+/// The pages of the side panel.
+#[derive(Default)]
+pub struct Panel {
+    /// The artifact whose tab is on show, or none: then a tab of the app itself is.
+    pub open: Option<String>,
+    pub frame: Option<Frame>,
+    /// The newest artifact card of the chat, once the chat was read.
+    seen: Option<Option<String>>,
+}
+
+/// An MCP tool call of the page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    id: Value,
+    pub server: String,
+    pub tool: String,
+    pub args_json: String,
+}
+
+/// What the page asks for.
+#[derive(Debug, Clone, PartialEq)]
+enum Job {
+    Data { id: Value, request: ArtifactDataRequest },
+    Tools { id: Value },
+    Call { call: Call, grant: ArtifactToolGrant },
+}
+
+impl Job {
+    /// Changes go one after the other, so the last one the page made is the one that stays.
+    fn writes(&self) -> bool {
+        matches!(self, Job::Data { request: ArtifactDataRequest::V1(_) | ArtifactDataRequest::V2(_), .. })
+    }
+
+    fn id(&self) -> &Value {
+        match self {
+            Job::Data { id, .. } | Job::Tools { id } => id,
+            Job::Call { call, .. } => &call.id,
+        }
+    }
+}
+
+/// Why a request failed, as the page's `error.code` and `error.message`.
+#[derive(Debug, Clone, PartialEq)]
+struct Failure(&'static str, String);
+
+enum Outcome {
+    Value(Value),
+    Failed(Failure),
+    /// The person has not allowed this page to call the tool.
+    Ask,
+}
+
+/// What reaches a frame from its web view and from the threads that call the Api. The number is
+/// the loading of the page it belongs to.
+enum News {
+    View(Option<Box<ArtifactView>>),
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only a web view sends some"))]
+    Page(u64, Value),
+    Done(u64, Job, Outcome),
+    /// The process that drew the page ended.
+    #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only a web view sends some"))]
+    Gone(u64),
+}
+
+/// The page on show.
+pub struct Frame {
+    project_id: String,
+    artifact_id: String,
+    pub slot: NativeView,
+    /// The page as the Api has it. The inner `None`: it could not load.
+    pub view: Option<Option<Box<ArtifactView>>>,
+    asked_at: f64,
+    /// The theme the panel was drawn in last.
+    pub dark: Cell<bool>,
+    #[cfg(target_os = "macos")]
+    page: Option<(wry::WebView, crate::web_view::Outbox)>,
+    /// The version and the theme in the web view, and how many times one was loaded.
+    loaded: Option<(f64, bool)>,
+    epoch: u64,
+    work: Work,
+    sender: Sender<News>,
+    inbox: Receiver<News>,
+    waker: Option<Waker>,
+}
+
+/// The requests of one loading of the page.
+#[derive(Default)]
+struct Work {
+    waiting: VecDeque<Job>,
+    running: usize,
+    writing: bool,
+    /// The call the person is asked about.
+    question: Option<Call>,
+    /// The person said yes, and that call runs now.
+    granted: bool,
+    /// Calls that need a question too, after this one.
+    unasked: VecDeque<Call>,
+    denials: HashMap<String, u32>,
+}
+
+impl Work {
+    /// The next job that may start now.
+    fn next(&mut self) -> Option<Job> {
+        if self.running >= AT_ONCE {
+            return None;
+        }
+        let at = self.waiting.iter().position(|job| !(self.writing && job.writes()))?;
+        let job = self.waiting.remove(at)?;
+        self.running += 1;
+        self.writing |= job.writes();
+        Some(job)
+    }
+
+    /// Takes the outcome of `job`. The message is the answer for the page, unless the person is
+    /// asked first.
+    fn done(&mut self, job: Job, outcome: Outcome) -> Option<Value> {
+        self.running = self.running.saturating_sub(1);
+        if job.writes() {
+            self.writing = false;
+        }
+        if matches!(&job, Job::Call { grant, .. } if *grant != ArtifactToolGrant::None) {
+            self.granted = false;
+            self.ask_next();
+        }
+        match (outcome, job) {
+            (Outcome::Value(value), job) => Some(reply(job.id(), &value)),
+            (Outcome::Failed(failure), job) => Some(refusal(job.id(), &failure)),
+            (Outcome::Ask, Job::Call { call, .. }) => {
+                if self.denials.get(&name(&call)).is_some_and(|count| *count >= DENIAL_LIMIT) {
+                    return Some(refusal(&call.id, &denied(&call)));
+                }
+                if self.question.is_some() || self.granted {
+                    self.unasked.push_back(call);
+                } else {
+                    self.question = Some(call);
+                }
+                None
+            }
+            (Outcome::Ask, job) => Some(refusal(job.id(), &Failure("failed", "The request failed.".into()))),
+        }
+    }
+
+    /// The person's answer to the question on show.
+    fn answer(&mut self, grant: ArtifactToolGrant) -> Option<Value> {
+        let call = self.question.take()?;
+        if grant != ArtifactToolGrant::None {
+            self.granted = true;
+            self.waiting.push_front(Job::Call { call, grant });
+            return None;
+        }
+        *self.denials.entry(name(&call)).or_default() += 1;
+        self.ask_next();
+        Some(refusal(&call.id, &denied(&call)))
+    }
+
+    /// The last answer can cover the next call too, so that call is tried again first.
+    fn ask_next(&mut self) {
+        if let Some(call) = self.unasked.pop_front() {
+            self.waiting.push_front(Job::Call { call, grant: ArtifactToolGrant::None });
+        }
+    }
+}
+
+fn name(call: &Call) -> String {
+    format!("{}/{}", call.server, call.tool)
+}
+
+fn denied(call: &Call) -> Failure {
+    Failure("denied", format!("The owner did not allow {}.", name(call)))
+}
+
+fn reply(id: &Value, value: &Value) -> Value {
+    json!({ "farstep": 1, "id": id, "ok": true, "value": value })
+}
+
+fn refusal(id: &Value, Failure(code, message): &Failure) -> Value {
+    json!({ "farstep": 1, "id": id, "ok": false, "code": code, "message": message })
+}
+
+/// Reads one message of the page (`answerTo`). Nothing in it is trusted. `None`: it is no request.
+fn job_of(message: &Value) -> Option<Result<Job, (Value, Failure)>> {
+    let id = message.get("id").filter(|id| id.is_number())?.clone();
+    let op = message.get("op")?.as_str()?;
+    if message.get("farstep") != Some(&json!(1)) {
+        return None;
+    }
+    let params = message.get("params").cloned().unwrap_or_default();
+    let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_owned);
+    let request = match op {
+        "data.get" => text("key")
+            .map(|key| ArtifactDataRequest::V0(ArtifactDataRequestV0 { op: ArtifactDataRequestV0Op::Get, key })),
+        "data.set" => text("key").zip(text("json")).map(|(key, json)| {
+            ArtifactDataRequest::V1(ArtifactDataRequestV1 { op: ArtifactDataRequestV1Op::Set, key, json })
+        }),
+        "data.delete" => text("key")
+            .map(|key| ArtifactDataRequest::V2(ArtifactDataRequestV2 { op: ArtifactDataRequestV2Op::Delete, key })),
+        "data.list" => Some(ArtifactDataRequest::V3(ArtifactDataRequestV3 {
+            op: ArtifactDataRequestV3Op::List,
+            prefix: text("prefix").unwrap_or_default(),
+            after: text("after").unwrap_or_default(),
+            limit: Num(params.get("limit").and_then(Value::as_f64).unwrap_or_default()),
+        })),
+        "project.get" => Some(ArtifactDataRequest::V4(ArtifactDataRequestV4 { op: ArtifactDataRequestV4Op::Project })),
+        "tools.list" => return Some(Ok(Job::Tools { id })),
+        "tools.call" => {
+            let (Some(server), Some(tool), Some(args_json)) = (text("server"), text("tool"), text("argsJson")) else {
+                return Some(Err((id, Failure("invalid", "The arguments are not right.".into()))));
+            };
+            if args_json.len() > ARGS_LIMIT {
+                let long = format!("The arguments are longer than {ARGS_LIMIT} characters.");
+                return Some(Err((id, Failure("invalid", long))));
+            }
+            let call = Call { id, server, tool, args_json };
+            return Some(Ok(Job::Call { call, grant: ArtifactToolGrant::None }));
+        }
+        _ => return Some(Err((id, Failure("invalid", format!("Farstep has no {op}."))))),
+    };
+    Some(match request {
+        Some(request) => Ok(Job::Data { id, request }),
+        None => Err((id, Failure("invalid", "The arguments are not right.".into()))),
+    })
+}
+
+/// Asks the Api. Blocking: runs off the UI thread.
+fn run(client: &Client, project_id: String, artifact_id: String, job: &Job) -> Outcome {
+    let unreachable = || Outcome::Failed(Failure("failed", "Farstep could not be reached.".into()));
+    let read = |json: &str| match serde_json::from_str(json) {
+        Ok(value) => Outcome::Value(value),
+        Err(_) => Outcome::Failed(Failure("failed", "The answer could not be read.".into())),
+    };
+    match job {
+        Job::Data { request, .. } => {
+            let payload = ArtifactDataPayload { project_id, artifact_id, request: request.clone() };
+            match client.call::<ArtifactData>(&payload) {
+                Ok(ArtifactDataReply::V0(done)) => read(&done.json),
+                Ok(ArtifactDataReply::V1(refused)) => Outcome::Failed(Failure("refused", refused.message)),
+                Err(_) => unreachable(),
+            }
+        }
+        Job::Tools { .. } => {
+            match client.call::<GetArtifact>(&GetArtifactPayload { project_id, artifact_id, version: None }) {
+                Ok(view) => Outcome::Value(
+                    view.tools
+                        .iter()
+                        .map(|tool| json!({ "server": tool.server, "tool": tool.tool, "state": tool.state }))
+                        .collect(),
+                ),
+                Err(_) => unreachable(),
+            }
+        }
+        Job::Call { call, grant } => {
+            let payload = CallArtifactToolPayload {
+                project_id,
+                artifact_id,
+                server: call.server.clone(),
+                tool: call.tool.clone(),
+                args_json: call.args_json.clone(),
+                grant: *grant,
+            };
+            match client.call::<CallArtifactTool>(&payload) {
+                Ok(done) => match done.status {
+                    ArtifactToolReplyStatus::Done => read(&done.result_json),
+                    ArtifactToolReplyStatus::Ask if *grant == ArtifactToolGrant::None => Outcome::Ask,
+                    _ => Outcome::Failed(Failure("refused", done.message)),
+                },
+                Err(_) => unreachable(),
+            }
+        }
+    }
+}
+
+fn tell(sender: &Sender<News>, waker: Option<&Waker>, news: News) {
+    if sender.send(news).is_ok()
+        && let Some(wake) = waker
+    {
+        wake();
+    }
+}
+
+fn read_page(client: &Client, project_id: &str, artifact_id: &str) -> Option<Box<ArtifactView>> {
+    let payload =
+        GetArtifactPayload { project_id: project_id.to_owned(), artifact_id: artifact_id.to_owned(), version: None };
+    client.call::<GetArtifact>(&payload).ok().map(Box::new)
+}
+
+impl Frame {
+    fn new(project_id: String, artifact_id: String, waker: Option<Waker>) -> Self {
+        let (sender, inbox) = channel();
+        Self {
+            project_id,
+            artifact_id,
+            slot: NativeView::new(),
+            view: None,
+            asked_at: 0.0,
+            dark: Cell::new(false),
+            #[cfg(target_os = "macos")]
+            page: None,
+            loaded: None,
+            epoch: 0,
+            work: Work::default(),
+            sender,
+            inbox,
+            waker,
+        }
+    }
+
+    /// The call the person is asked about.
+    pub fn question(&self) -> Option<&Call> {
+        self.work.question.as_ref()
+    }
+
+    fn load(&mut self) {
+        self.asked_at = now_ms();
+        let (sender, waker) = (self.sender.clone(), self.waker.clone());
+        let (project_id, artifact_id) = (self.project_id.clone(), self.artifact_id.clone());
+        std::thread::spawn(move || {
+            tell(&sender, waker.as_ref(), News::View(read_page(&client(), &project_id, &artifact_id)));
+        });
+    }
+
+    fn post(&self, message: &Value) {
+        #[cfg(target_os = "macos")]
+        if let Some((_, outbox)) = &self.page {
+            outbox.put(message);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = message;
+    }
+
+    /// Reads what arrived, and starts what waits. `true`: the panel changed.
+    fn read(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(news) = self.inbox.try_recv() {
+            match news {
+                // A page that is on show stays when the Api can't be reached.
+                News::View(None) if matches!(self.view, Some(Some(_))) => {}
+                News::View(view) => {
+                    self.view = Some(view);
+                    changed = true;
+                }
+                News::Page(epoch, message) if epoch == self.epoch => match job_of(&message) {
+                    Some(Ok(job)) if self.work.waiting.len() < WAITING_LIMIT => self.work.waiting.push_back(job),
+                    Some(Ok(job)) => {
+                        self.post(&refusal(job.id(), &Failure("refused", "Too many requests at once.".into())));
+                    }
+                    Some(Err((id, failure))) => self.post(&refusal(&id, &failure)),
+                    None => {}
+                },
+                News::Done(epoch, job, outcome) if epoch == self.epoch => {
+                    let had = self.work.question.is_some();
+                    if let Some(message) = self.work.done(job, outcome) {
+                        self.post(&message);
+                    }
+                    changed |= had != self.work.question.is_some();
+                }
+                News::Gone(epoch) if epoch == self.epoch => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.page = None;
+                    }
+                    self.view = Some(None);
+                    changed = true;
+                }
+                News::Page(..) | News::Done(..) | News::Gone(_) => {}
+            }
+        }
+        while let Some(job) = self.work.next() {
+            let (sender, waker, epoch) = (self.sender.clone(), self.waker.clone(), self.epoch);
+            let (project_id, artifact_id) = (self.project_id.clone(), self.artifact_id.clone());
+            std::thread::spawn(move || {
+                let outcome = run(&client(), project_id, artifact_id, &job);
+                tell(&sender, waker.as_ref(), News::Done(epoch, job, outcome));
+            });
+        }
+        changed
+    }
+
+    /// Makes the web view once the page has loaded and its place is in a window, and again for a
+    /// new version or another theme.
+    fn mount(&mut self, tx: &mut Tx) {
+        let Some(Some(view)) = &self.view else { return };
+        let wanted = (view.current.version.0, self.dark.get());
+        if self.loaded == Some(wanted) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if !self.slot.in_window() {
+                tx.wake_after(Duration::from_millis(50));
+                return;
+            }
+            self.page = None;
+            self.epoch += 1;
+            self.work = Work::default();
+            let theme = if wanted.1 { "dark" } else { "light" };
+            let site = crate::web_view::Site {
+                host: HOST_HTML.into(),
+                files: vec![
+                    ("/page", "application/json", json!({ "html": view.current.html, "theme": theme }).to_string()),
+                    ("/host.js", "text/javascript", crate::generated::artifact::ARTIFACT_HOST_JS.into()),
+                ],
+                proxy: None,
+                frames: Vec::new(),
+            };
+            let (sender, waker, epoch) = (self.sender.clone(), self.waker.clone(), self.epoch);
+            let heard = move |text: &str| {
+                if let Ok(message) = serde_json::from_str(text) {
+                    tell(&sender, waker.as_ref(), News::Page(epoch, message));
+                }
+            };
+            let (sender, waker) = (self.sender.clone(), self.waker.clone());
+            let gone = move || tell(&sender, waker.as_ref(), News::Gone(epoch));
+            match crate::web_view::open(&self.slot, site, heard, gone) {
+                Ok(page) => self.page = Some(page),
+                Err(error) => {
+                    eprintln!("Farstep: no web view for a page: {error}");
+                    self.view = Some(None);
+                    tx.wake_after(Duration::ZERO);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (&tx, Duration::ZERO, self.epoch);
+        self.loaded = Some(wanted);
+    }
+}
+
+/// The page of ours at the top of the web view. Its script (`scripts/native/artifact-host.ts`)
+/// frames the artifact.
+#[cfg(target_os = "macos")]
+const HOST_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{border:0;width:100%;height:100%;display:block}</style>
+</head><body><script src="/host.js"></script></body></html>"#;
+
+/* ---------- The tabs ---------- */
+
+/// The project on show, as the sidebar's list has it: that list is read again all the time.
+fn project(s: &State) -> Option<&Project> {
+    let project = s.data.project.as_ref()?;
+    Some(s.data.projects.iter().find(|known| known.id == project.id).unwrap_or(project))
+}
+
+/// The pages that have a tab, in their order.
+pub fn tabs(s: &State) -> &[ProjectTab] {
+    project(s).and_then(|project| project.tabs.as_ref()?.as_deref()).unwrap_or(&[])
+}
+
+pub fn tab_of<'a>(s: &'a State, artifact_id: &str) -> Option<&'a ProjectTab> {
+    tabs(s).iter().find(|tab| tab.artifact_id == artifact_id)
+}
+
+/// The page tab on show. A page whose tab is gone gives its place to the app's own tabs.
+pub fn on_show(s: &State) -> Option<&ProjectTab> {
+    s.page.open.as_deref().and_then(|id| tab_of(s, id))
+}
+
+/// Shows a page's tab.
+pub fn show(s: &mut State, artifact_id: String) {
+    s.panel_hidden = false;
+    s.context.open = false;
+    s.issues.open = false;
+    s.page.open = Some(artifact_id);
+}
+
+/// `show` for a headless scene, which draws once.
+pub fn show_now(s: &mut State, client: &Client, artifact_id: &str) {
+    show(s, artifact_id.to_owned());
+    let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
+    let mut frame = Frame::new(project_id.clone(), artifact_id.to_owned(), None);
+    frame.view = Some(read_page(client, &project_id, artifact_id));
+    s.page.frame = Some(frame);
+}
+
+/// Gives a page a tab, or takes it away (`SetArtifactTab`).
+pub fn set_tab(s: &mut State, artifact_id: String, tab: Option<(String, ProjectIcon)>) {
+    let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
+    if tab.is_some() && tabs(s).len() >= TAB_LIMIT && tab_of(s, &artifact_id).is_none() {
+        s.send_error = Some(format!("The side panel already has {TAB_LIMIT} added tabs. Remove one first."));
+        return;
+    }
+    s.send_error = None;
+    let payload = SetArtifactTabPayload {
+        project_id,
+        artifact_id,
+        tab: tab.map(|(name, icon)| SetArtifactTabPayloadTab { name, icon }),
+    };
+    run_job(s, move |client| Update::Tabs(client.call::<SetArtifactTab>(&payload).map(Box::new).map_err(|_| ())));
+}
+
+/// Applies the project after a change of its tabs.
+pub fn take(s: &mut State, result: Result<Box<Project>, ()>) {
+    let Ok(now) = result else {
+        s.send_error = Some("Could not change the tab. Try again.".into());
+        return;
+    };
+    let shown = s.data.project.as_mut().into_iter().chain(s.data.projects.iter_mut());
+    for project in shown.filter(|project| project.id == now.id) {
+        project.tabs = now.tabs.clone();
+    }
+}
+
+/// The person's answer to the question under the page.
+pub fn answer(s: &mut State, grant: ArtifactToolGrant) {
+    let Some(frame) = &mut s.page.frame else { return };
+    if let Some(message) = frame.work.answer(grant) {
+        frame.post(&message);
+    }
+}
+
+/// Keeps the frame of the page on show, and moves it on.
+pub fn track(s: &mut State, tx: &mut Tx) -> bool {
+    // The chat beside another one has no side panel, and a headless run has no window.
+    let Some(waker) = s.live.waker().filter(|_| !s.right) else { return false };
+    if s.read && matches!(s.route, Route::Project(_)) {
+        see_cards(s);
+    }
+    let there = matches!(s.route, Route::Project(_)) && !s.panel_hidden && s.beside.is_none();
+    let wanted = on_show(s).filter(|_| there).map(|tab| tab.artifact_id.clone()).zip(s.route.project_id());
+    let Some((artifact_id, project_id)) = wanted else {
+        s.page.frame = None;
+        return false;
+    };
+    let project_id = project_id.to_owned();
+    if s.page.frame.as_ref().is_none_or(|on| on.artifact_id != artifact_id || on.project_id != project_id) {
+        s.page.frame = Some(Frame::new(project_id, artifact_id, Some(waker)));
+    }
+    let Some(frame) = &mut s.page.frame else { return false };
+    if now_ms() - frame.asked_at > READ_AGAIN_MS {
+        frame.load();
+    }
+    let changed = frame.read();
+    frame.mount(tx);
+    changed
+}
+
+/// A new card says that a thread just saved a page or changed a tab: read both again.
+fn see_cards(s: &mut State) {
+    let newest = s.data.entries.iter().rev().find_map(|entry| match entry {
+        Entry::Artifact { id, .. } => Some(id.clone()),
+        _ => None,
+    });
+    let first = s.page.seen.is_none();
+    if s.page.seen.as_ref() == Some(&newest) {
+        return;
+    }
+    s.page.seen = Some(newest);
+    if first {
+        return;
+    }
+    if let Some(frame) = &mut s.page.frame {
+        frame.load();
+    }
+    if let Some(project_id) = s.route.project_id().map(str::to_owned) {
+        run_job(s, move |client| {
+            Update::Tabs(client.call::<GetProject>(&GetProjectPayload { project_id }).map(Box::new).map_err(|_| ()))
+        });
+    }
+}
+
+/// `farstep-mac --try-page`: opens a window with a page that looks for ways out of its frame, and
+/// ends well when it gets its answers and there are none. The macOS job runs it on each build, as
+/// nothing on Linux has this web view.
+#[cfg(target_os = "macos")]
+pub fn try_page() {
+    use rune::{AppSpec, El, el};
+
+    use crate::generated::contract::{ArtifactSummary, ArtifactVersion};
+
+    struct Try {
+        frame: Option<Frame>,
+        waker: Option<Waker>,
+        until: std::time::Instant,
+    }
+
+    fn probe() -> ArtifactView {
+        let (artifact_id, title, thread_id) = ("try".to_owned(), "Try".to_owned(), "thread".to_owned());
+        ArtifactView {
+            summary: ArtifactSummary {
+                id: artifact_id.clone(),
+                project_id: "project".into(),
+                title: title.clone(),
+                tools: None,
+                version: Num(1.0),
+                thread_id: thread_id.clone(),
+                created_at: Num(0.0),
+                updated_at: Num(0.0),
+            },
+            current: ArtifactVersion {
+                artifact_id,
+                version: Num(1.0),
+                title,
+                html: include_str!("../assets/try-page.html").into(),
+                thread_id,
+                at: Num(0.0),
+            },
+            versions: vec![Num(1.0)],
+            tools: Vec::new(),
+        }
+    }
+
+    fn view(s: &Try, _: &mut rune::Cx<Try>) -> El {
+        let slot = s.frame.as_ref().map(|frame| el().size(480.0, 400.0).native_view(&frame.slot));
+        el().w_full().children(slot)
+    }
+
+    fn poll(s: &mut Try, _: f64, tx: &mut Tx) -> bool {
+        if s.until < std::time::Instant::now() {
+            eprintln!("The page did not report in time.");
+            std::process::exit(1);
+        }
+        tx.wake_after(Duration::from_millis(100));
+        let waker = s.waker.clone();
+        let frame = s.frame.get_or_insert_with(|| {
+            let mut frame = Frame::new("project".into(), "try".into(), waker);
+            frame.view = Some(Some(Box::new(probe())));
+            frame.dark.set(true);
+            frame
+        });
+        frame.mount(tx);
+        // Stands in for the Api: one value to read, and the report.
+        while let Ok(news) = frame.inbox.try_recv() {
+            match news {
+                News::Page(_, message) => match job_of(&message) {
+                    Some(Ok(Job::Data { id, request: ArtifactDataRequest::V0(get) })) if get.key == "hello" => {
+                        frame.post(&reply(&id, &json!("hi")));
+                    }
+                    Some(Ok(Job::Data { request: ArtifactDataRequest::V1(set), .. })) if set.key == "report" => {
+                        println!("{}", set.json);
+                        let held = serde_json::from_str::<serde_json::Map<String, Value>>(&set.json)
+                            .is_ok_and(|found| !found.is_empty() && found.values().all(|value| value == &json!(true)));
+                        std::process::exit(if held { 0 } else { 1 });
+                    }
+                    other => {
+                        eprintln!("The page got through: {other:?}");
+                        std::process::exit(1);
+                    }
+                },
+                _ => {
+                    eprintln!("The page's process ended.");
+                    std::process::exit(1);
+                }
+            }
+        }
+        false
+    }
+
+    fn start() -> Try {
+        Try { frame: None, waker: None, until: std::time::Instant::now() + Duration::from_secs(60) }
+    }
+
+    rune::App::new(AppSpec {
+        setup: Some(|s: &mut Try, waker| s.waker = Some(waker)),
+        poll: Some(poll),
+        ..AppSpec::new("Farstep", (640.0, 480.0), start, view)
+    })
+    .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask(op: &str, params: &Value) -> Option<Result<Job, (Value, Failure)>> {
+        job_of(&json!({ "farstep": 1, "id": 7, "op": op, "params": params }))
+    }
+
+    fn call(id: u32) -> Job {
+        match ask("tools.call", &json!({ "server": "crm", "tool": "add", "argsJson": "{}" })) {
+            Some(Ok(Job::Call { call, grant })) => Job::Call { call: Call { id: json!(id), ..call }, grant },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_message_becomes_the_same_request_as_on_the_web() {
+        let sent = |op: &str, params: Value| match ask(op, &params) {
+            Some(Ok(Job::Data { request, .. })) => serde_json::to_value(request).unwrap(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(sent("project.get", json!({})), json!({ "op": "project" }));
+        assert_eq!(
+            sent("data.set", json!({ "key": "a", "json": "1", "projectId": "other" })),
+            json!({ "op": "set", "key": "a", "json": "1" })
+        );
+        assert_eq!(sent("data.list", json!({ "after": null }))["after"], "");
+        assert!(matches!(ask("data.get", &json!({})), Some(Err((_, Failure("invalid", _))))));
+        assert!(matches!(ask("files.read", &json!({})), Some(Err((_, Failure("invalid", _))))));
+        assert_eq!(job_of(&json!({ "id": 1, "op": "data.get", "params": {} })), None);
+        assert_eq!(job_of(&json!("hello")), None);
+    }
+
+    #[test]
+    fn changes_wait_for_each_other_and_reads_do_not() {
+        let mut work = Work::default();
+        for op in ["data.set", "data.set", "data.get"] {
+            work.waiting.push_back(ask(op, &json!({ "key": "a", "json": "1" })).unwrap().unwrap());
+        }
+        let first = work.next().unwrap();
+        assert!(first.writes() && !work.next().unwrap().writes());
+        assert_eq!(work.next(), None);
+        assert_eq!(work.done(first, Outcome::Value(Value::Null)).unwrap()["ok"], true);
+        assert!(work.next().unwrap().writes());
+    }
+
+    #[test]
+    fn the_person_is_asked_one_question_at_a_time() {
+        let mut work = Work::default();
+        assert_eq!(work.done(call(1), Outcome::Ask), None);
+        assert_eq!(work.done(call(2), Outcome::Ask), None);
+        assert_eq!(work.question.as_ref().unwrap().id, 1);
+        assert_eq!(work.next(), None);
+
+        // Yes runs the call with the grant. Then the second call is tried again.
+        assert_eq!(work.answer(ArtifactToolGrant::Always), None);
+        let granted = work.next().unwrap();
+        assert!(matches!(&granted, Job::Call { grant: ArtifactToolGrant::Always, .. }));
+        assert_eq!(work.next(), None);
+        assert_eq!(work.done(granted, Outcome::Value(json!({}))).unwrap()["id"], 1);
+        assert_eq!(work.next().unwrap(), call(2));
+
+        // After three denials the page can't ask for this tool again.
+        for id in 3..6 {
+            assert_eq!(work.done(call(id), Outcome::Ask), None);
+            assert_eq!(work.answer(ArtifactToolGrant::None).unwrap()["code"], "denied");
+        }
+        assert_eq!(work.done(call(6), Outcome::Ask).unwrap()["code"], "denied");
+        assert_eq!(work.question, None);
+    }
+}

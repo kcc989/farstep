@@ -4437,6 +4437,11 @@ input.search-input:focus {
 .artifact-in-tab .artifact-head {
   min-height: 40px;
   padding: 4px 10px 4px 12px;
+  flex-wrap: nowrap;
+}
+
+.artifact-in-tab .artifact-head > .spacer {
+  display: block;
 }
 
 .artifact-in-tab .artifact-sub {

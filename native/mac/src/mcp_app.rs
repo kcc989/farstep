@@ -5,8 +5,7 @@
 //! web. A web view of its own loads a small page of ours, which frames the sandbox proxy (the
 //! page the Api serves to the web app), which frames the App with no origin and the Content
 //! Security Policy its server declared. The App can only send JSON-RPC messages, which `answer`
-//! reads here. In place of the browser around the web app, the web view itself refuses windows,
-//! downloads, devices and navigation (`Doors`), and keeps nothing on disk.
+//! reads here. The web view itself (`web_view.rs`) refuses windows, downloads and navigation.
 
 use std::cell::Cell;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -67,7 +66,7 @@ pub struct Frame {
     /// The theme the card was drawn in last.
     pub dark: Cell<bool>,
     #[cfg(target_os = "macos")]
-    page: Option<(wry::WebView, Outbox)>,
+    page: Option<(wry::WebView, crate::web_view::Outbox)>,
     sender: Sender<News>,
     inbox: Receiver<News>,
     waker: Option<Waker>,
@@ -159,7 +158,21 @@ impl Frame {
                 tx.wake_after(Duration::from_millis(50));
                 return;
             }
-            match page(&self.slot, &view.csp.frame_domains, self.sender.clone(), self.waker.clone()) {
+            let site = crate::web_view::Site {
+                host: HOST_HTML.into(),
+                files: Vec::new(),
+                proxy: Some(crate::generated::sandbox::MCP_SANDBOX_HTML),
+                frames: view.csp.frame_domains.clone(),
+            };
+            let (sender, waker) = (self.sender.clone(), self.waker.clone());
+            let heard = move |text: &str| {
+                if let Ok(envelope) = serde_json::from_str(text) {
+                    tell(&sender, waker.as_ref(), News::Page(envelope));
+                }
+            };
+            let (sender, waker) = (self.sender.clone(), self.waker.clone());
+            let gone = move || tell(&sender, waker.as_ref(), News::Gone);
+            match crate::web_view::open(&self.slot, site, heard, gone) {
                 Ok(page) => self.page = Some(page),
                 Err(error) => {
                     eprintln!("Farstep: no web view for an MCP App: {error}");
@@ -371,144 +384,6 @@ const HOST_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8">
 })();
 </script></body></html>"#;
 
-#[cfg(any(test, target_os = "macos"))]
-const HOST_URL: &str = "farstep-app://host/";
-#[cfg(any(test, target_os = "macos"))]
-const PROXY_URL: &str = "farstep-app://proxy/?host=farstep-app%3A%2F%2Fhost";
-
-/// Messages on their way to the page of ours, which asks for the next ones and waits. Running a
-/// script in the web view would be shorter, but WebKit counts each such script as a click of the
-/// person, and then any App could open links.
-#[cfg(target_os = "macos")]
-#[derive(Clone, Default)]
-struct Outbox(std::sync::Arc<std::sync::Mutex<(Vec<Value>, Option<wry::RequestAsyncResponder>)>>);
-
-#[cfg(target_os = "macos")]
-impl Outbox {
-    fn put(&self, message: &Value) {
-        if let Ok(mut state) = self.0.lock() {
-            state.0.push(message.clone());
-            Self::flush(&mut state);
-        }
-    }
-
-    fn wait(&self, page: wry::RequestAsyncResponder) {
-        if let Ok(mut state) = self.0.lock() {
-            state.1 = Some(page);
-            Self::flush(&mut state);
-        }
-    }
-
-    fn flush((messages, page): &mut (Vec<Value>, Option<wry::RequestAsyncResponder>)) {
-        if !messages.is_empty()
-            && let Some(page) = page.take()
-        {
-            page.respond(response("application/json", Value::Array(std::mem::take(messages)).to_string()));
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn response(kind: &'static str, body: String) -> wry::http::Response<Vec<u8>> {
-    let mut response = wry::http::Response::new(body.into_bytes());
-    response.headers_mut().insert(wry::http::header::CONTENT_TYPE, wry::http::HeaderValue::from_static(kind));
-    response
-}
-
-/// Where the frames of one web view may go. Each page of ours loads once, so an App can't put
-/// it in its own frame and speak as it. After that come only the App itself (`srcdoc`) and the
-/// sites its server declared for frames.
-#[cfg(any(test, target_os = "macos"))]
-struct Doors {
-    host: Cell<bool>,
-    proxy: Cell<bool>,
-    frames: Vec<String>,
-}
-
-#[cfg(any(test, target_os = "macos"))]
-impl Doors {
-    fn new(frames: &[String]) -> Self {
-        Self { host: Cell::new(true), proxy: Cell::new(true), frames: frames.to_vec() }
-    }
-
-    fn open(&self, url: &str) -> bool {
-        match url {
-            HOST_URL => self.host.replace(false),
-            PROXY_URL => self.proxy.replace(false),
-            "about:srcdoc" | "about:blank" => true,
-            _ => self.frames.iter().any(|source| covers(source, url)),
-        }
-    }
-}
-
-/// Whether a source of a Content Security Policy (`https://a.example`, `*.a.example`) covers an
-/// https address. A source of another kind covers nothing.
-#[cfg(any(test, target_os = "macos"))]
-fn covers(source: &str, url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://") else { return false };
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
-    let source = source.strip_prefix("https://").unwrap_or(source);
-    let source = source.split('/').next().unwrap_or_default().to_ascii_lowercase();
-    match source.strip_prefix("*.") {
-        Some(parent) => {
-            !parent.is_empty() && host.strip_suffix(parent).is_some_and(|sub| sub.len() > 1 && sub.ends_with('.'))
-        }
-        None => !source.is_empty() && host == source,
-    }
-}
-
-/// The web view of one App, in `slot`.
-#[cfg(target_os = "macos")]
-fn page(
-    slot: &NativeView,
-    frames: &[String],
-    sender: Sender<News>,
-    waker: Option<Waker>,
-) -> Result<(wry::WebView, Outbox), wry::Error> {
-    use wry::http::Request;
-    use wry::{NewWindowResponse, PermissionResponse, WebViewBuilder, WebViewBuilderExtDarwin};
-
-    let doors = Doors::new(frames);
-    let outbox = Outbox::default();
-    let next = outbox.clone();
-    let (gone, wake_gone) = (sender.clone(), waker.clone());
-    let page = WebViewBuilder::new()
-        .with_asynchronous_custom_protocol("farstep-app".into(), move |_, request, answer| {
-            const HTML: &str = "text/html; charset=utf-8";
-            match (request.uri().host(), request.uri().path()) {
-                (Some("host"), "/next") => next.wait(answer),
-                (Some("host"), _) => answer.respond(response(HTML, HOST_HTML.into())),
-                (Some("proxy"), _) => {
-                    answer.respond(response(HTML, crate::generated::sandbox::MCP_SANDBOX_HTML.into()))
-                }
-                _ => answer.respond(response(HTML, String::new())),
-            }
-        })
-        // Every frame can reach this handler, but only the page of ours may use it.
-        .with_ipc_handler(move |request: Request<String>| {
-            if request.uri().scheme_str() == Some("farstep-app")
-                && request.uri().host() == Some("host")
-                && let Ok(envelope) = serde_json::from_str(request.body())
-            {
-                tell(&sender, waker.as_ref(), News::Page(envelope));
-            }
-        })
-        .with_navigation_handler(move |url| doors.open(&url))
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-        .with_download_started_handler(|_, _| false)
-        .with_permission_handler(|_| PermissionResponse::Deny)
-        .with_on_web_content_process_terminate_handler(move || tell(&gone, wake_gone.as_ref(), News::Gone))
-        .with_allow_link_preview(false)
-        .with_incognito(true)
-        .with_autoplay(false)
-        .with_devtools(false)
-        .with_focused(false)
-        .with_transparent(true)
-        .with_url(HOST_URL)
-        .build_as_child(slot)?;
-    Ok((page, outbox))
-}
-
 /// `farstep-mac --try-app`: opens a window with an App that looks for ways out of its frame, and
 /// ends well when the bridge works and there are none. The macOS job runs it on each build, as
 /// nothing on Linux has this web view.
@@ -647,24 +522,7 @@ mod tests {
     }
 
     #[test]
-    fn a_web_view_goes_only_where_the_app_may() {
-        let doors = Doors::new(&["https://maps.example".into(), "*.cdn.example".into()]);
-        assert!(doors.open(HOST_URL) && doors.open(PROXY_URL) && doors.open("about:srcdoc"));
-        assert!(!doors.open(HOST_URL) && !doors.open(PROXY_URL));
-        assert!(doors.open("https://maps.example/a?b") && doors.open("https://a.cdn.example/"));
-        for url in [
-            "https://evil.example/",
-            "https://cdn.example/",
-            "https://evilcdn.example/",
-            "https://maps.example.evil.example/",
-            "https://maps.example@evil.example/",
-            "http://maps.example/",
-            "file:///etc/passwd",
-            "farstep://connect",
-            "data:text/html,x",
-        ] {
-            assert!(!doors.open(url), "{url}");
-        }
+    fn the_page_of_ours_talks_to_the_proxy() {
         assert!(HOST_HTML.contains(r#"const proxy = "farstep-app://proxy""#));
     }
 }

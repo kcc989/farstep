@@ -113,6 +113,7 @@ pub fn show(s: &mut State) {
     s.panel_hidden = false;
     s.context.open = false;
     s.issues.open = true;
+    s.page.open = None;
     let Some(id) = project(s) else { return };
     run_jobs(s, move |client, send| {
         let now = list(client, &id);

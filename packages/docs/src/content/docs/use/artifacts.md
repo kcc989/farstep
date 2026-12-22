@@ -15,6 +15,12 @@ It opens in a panel beside the chat and has its own link in your deployment. Ask
 
 **Artifacts can use your tools.** A page can call tools from the project's [MCP connections](/connect/mcp/), for example to show live issues. The panel lists each tool the page can call, and the page asks you before it uses one. Choose **Allow once** or **Always for this page**.
 
+**Artifacts can be a tab in the project.** Ask for something that you want to see all the time:
+
+> I want to see what is left for the release. Put it in the side panel.
+
+The page becomes a tab beside Threads, Issues and Context, on the web and in the Mac app. It can show the project's own threads, issues and checks, and it reads them again while it is open. The chat shows a card with **Undo**. On the web, the pin above a page also adds or removes its tab.
+
 A page runs in a sandbox. It cannot read your session or your other pages.
 
 A [shared chat link](/use/chats/#share-and-export) shows only an artifact's title.
@@ -24,6 +30,7 @@ A [shared chat link](/use/chats/#share-and-export) shows only an artifact's titl
 | Artifacts in a project | 200                                             |
 | Versions kept          | 50                                              |
 | Size of a page         | 100,000 characters                              |
+| Tabs in a project      | 5                                               |
 | Saved values           | 1,000 for each artifact, 32,000 characters each |
 
 ## Cards

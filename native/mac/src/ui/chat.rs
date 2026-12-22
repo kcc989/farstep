@@ -4,7 +4,7 @@
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::composer::composer;
-use super::look::project_icon;
+use super::look::{glyph, project_icon};
 use super::parts::{
     activity_line, copy_button, elevate, icon, icon_button, label, link, state_glyph, tool_button, underlined,
     user_message, waiting_messages, working_dots,
@@ -16,13 +16,14 @@ use super::thread::dock;
 use crate::app::{Filter, Route, State, ago, entry_at};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, Reaction, ThreadKind, ThreadState,
-    ThreadSummary, WorkerReport,
+    ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, Reaction, ThreadKind,
+    ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::issues::has_open_change;
 use crate::layer::{is_chat, is_pinned, pin};
+use crate::page;
 use crate::reveal::{shown, steady_id, writing};
 use crate::sizes::{self, Part};
 use crate::theme::sans;
@@ -38,9 +39,17 @@ struct Link {
 enum Item {
     User(At, String, Vec<Attachment>),
     Agent(At, String, Vec<Link>),
-    FromThread { at: At, thread_id: String, title: String, text: String, report: Option<WorkerReport> },
+    FromThread {
+        at: At,
+        thread_id: String,
+        title: String,
+        text: String,
+        report: Option<WorkerReport>,
+    },
     Threads(Vec<Link>),
     Notice(String),
+    /// A page got a tab in the side panel or lost it: the entry, the artifact and the change.
+    Tab(String, String, ArtifactTabChange),
 }
 
 /// The entry an item shows, and its time.
@@ -98,6 +107,9 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                 }
             },
             Entry::Notice { text, .. } => items.push(Item::Notice(text.clone())),
+            Entry::Artifact { id, artifact_id, tab: Some(change), .. } => {
+                items.push(Item::Tab(id.clone(), artifact_id.clone(), change.clone()));
+            }
             _ => {}
         }
     }
@@ -121,7 +133,9 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     let width = sizes::panel(s, window, space);
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
-        let body = if s.issues.open {
+        let body = if let Some(tab) = page::on_show(s) {
+            super::page::panel(s, p, width, tab)
+        } else if s.issues.open {
             super::issues::panel(s, p, width, room)
         } else if s.context.open {
             super::context::panel(s, p, width)
@@ -167,8 +181,12 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
 
 /// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel.
 fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
-    let issues = s.issues.open;
-    let context = s.context.open && !issues;
+    let page = page::on_show(s).map(|tab| tab.artifact_id.as_str());
+    let issues = s.issues.open && page.is_none();
+    let context = s.context.open && !issues && page.is_none();
+    let pages = page::tabs(s);
+    // Pages make the row long: on a narrow panel only the tab on show keeps its name.
+    let short = !pages.is_empty() && width < 580.0;
     let waiting = s.data.threads.iter().filter(|thread| is_waiting(thread)).count();
     let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
         let mut t = row()
@@ -178,7 +196,9 @@ fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
             .items_center()
             .radius(tokens::RADIUS_CONTROL)
             .child(icon(glyph, 15.0, if on { p.ink.c() } else { p.ink3.c() }))
-            .child(label(text, sans(13.5, 20.25, 500.0), if on { p.ink.c() } else { p.ink3.c() }))
+            .children(
+                (on || !short).then(|| label(text, sans(13.5, 20.25, 500.0), if on { p.ink.c() } else { p.ink3.c() })),
+            )
             .children(count.map(|count| {
                 row().h(17.0).min_w(17.0).px(5.0).center().radius(999.0).fill(p.signal.c()).child(label(
                     count.to_string(),
@@ -189,7 +209,7 @@ fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
         if on {
             t = t.fill(p.bubble.c());
         }
-        t
+        if short { t.help(text) } else { t }
     };
     row()
         .w(width)
@@ -202,12 +222,18 @@ fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
         .border_sides([0.0, 0.0, 1.0, 1.0], p.line.c())
         .border_layout()
         .child(
-            tab(&icons::THREADS, "Threads", !context && !issues, (waiting > 0).then_some(waiting))
+            tab(&icons::THREADS, "Threads", !context && !issues && page.is_none(), (waiting > 0).then_some(waiting))
                 .key("tab-threads")
                 .on_press(crate::context::show_threads),
         )
         .child(tab(&icons::REPORT, "Issues", issues, None).key("tab-issues").on_press(crate::issues::show))
         .child(tab(&icons::BOOK, "Context", context, None).key("tab-context").on_press(crate::context::show))
+        .children(pages.iter().map(|known| {
+            let id = known.artifact_id.clone();
+            tab(glyph(known.icon), &known.name, page == Some(id.as_str()), None)
+                .key(format!("tab-page-{id}"))
+                .on_press(move |s: &mut State| page::show(s, id.clone()))
+        }))
         .child(el().grow(1.0))
         .child(
             icon_button(p, if s.panel_full { &icons::SHRINK } else { &icons::EXPAND })
@@ -309,6 +335,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
             message(s, p, &at, reactions_of(&at.id), &text, false, body)
         }
         Item::Threads(links) => col().children(links.iter().map(row_of)),
+        Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, &id, &artifact_id, &change, true),
         Item::Notice(text) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
     });
 
