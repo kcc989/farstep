@@ -3145,6 +3145,11 @@ pub struct Notification {
     pub at: Num,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetShadowPayload {
+    pub on: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ListShadowPayloadKind {
     #[serde(rename = "extract")]
@@ -4828,6 +4833,24 @@ impl Rpc for ListNotifications {
     const TAG: &'static str = "ListNotifications";
     type Payload = ();
     type Success = Vec<Notification>;
+}
+
+/// The `GetShadow` RPC.
+pub struct GetShadow;
+
+impl Rpc for GetShadow {
+    const TAG: &'static str = "GetShadow";
+    type Payload = ();
+    type Success = bool;
+}
+
+/// The `SetShadow` RPC.
+pub struct SetShadow;
+
+impl Rpc for SetShadow {
+    const TAG: &'static str = "SetShadow";
+    type Payload = SetShadowPayload;
+    type Success = ();
 }
 
 /// The `ListShadow` RPC.

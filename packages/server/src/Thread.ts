@@ -213,6 +213,8 @@ export const TurnContext = Schema.Struct({
   ),
   /** Settings and project layers of agent controls; the chat's own layer goes on top. */
   controls: Schema.optionalKey(Schema.Array(Controls)),
+  /** The space that keeps the System One trial's records. Null: the trial is off. */
+  trial: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   /** Only for a reviewer: the commit that its workspace shows. */
   review: Schema.optionalKey(ReviewAgents.Target),
 });
@@ -2169,6 +2171,48 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* showWaited(next);
         });
 
+      /** The System One trial, for a person who turned it on: record what Clairic would report. */
+      const tryExtract = (current: Meta, summary: string, baseline: WorkerReport) =>
+        Effect.gen(function* () {
+          const space = current.context?.trial ?? null;
+
+          if (space === null || !(yield* owners.getByName(space).trial())) return;
+
+          const shadow = yield* SystemOne.shadowReport(
+            ai,
+            {
+              summary,
+              tail: (yield* entriesAfter(Math.max(0, current.seq - 40), 40))
+                .map((entry) =>
+                  Entry.match(entry, {
+                    User: (value) => `user: ${value.text}`,
+                    Assistant: (value) => `assistant: ${value.text}`,
+                    Thinking: () => "",
+                    ToolCall: (value) => `tool ${value.name}: ${value.input.slice(0, 400)}`,
+                    ToolResult: (value) => `result: ${value.output.slice(0, 800)}`,
+                    Routed: () => "",
+                    Message: (value) =>
+                      `${value.direction === "in" ? "from" : "to"} thread ${value.title}: ${value.text.slice(0, 400)}`,
+                    Report: () => "",
+                    StateChanged: () => "",
+                    Artifact: (value) => `saved artifact ${value.artifactId}: ${value.title}`,
+                    Notice: (value) => `notice: ${value.text}`,
+                    McpInput: (value) => `${value.server} asked the owner for input`,
+                    McpInputDone: (value) => `owner input: ${value.action}`,
+                    Approval: (value) => `asked the owner to approve ${value.tool}`,
+                    ApprovalDone: (value) => `owner approval: ${value.decision}`,
+                    McpApp: (value) => `${value.server} app shown for ${value.tool}`,
+                  }),
+                )
+                .filter((line) => line !== "")
+                .join("\n"),
+            },
+            baseline,
+          );
+
+          yield* owners.getByName(space).recordShadow(shadow);
+        }).pipe(Effect.ignore);
+
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
@@ -2176,35 +2220,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
           const pushedPr = yield* pushWork(current);
 
-          const { report: extracted, shadow } = yield* SystemOne.extractReport(ai, {
-            summary: raw?.summary ?? "",
-            tail: (yield* entriesAfter(Math.max(0, current.seq - 40), 40))
-              .map((entry) =>
-                Entry.match(entry, {
-                  User: (value) => `user: ${value.text}`,
-                  Assistant: (value) => `assistant: ${value.text}`,
-                  Thinking: () => "",
-                  ToolCall: (value) => `tool ${value.name}: ${value.input.slice(0, 400)}`,
-                  ToolResult: (value) => `result: ${value.output.slice(0, 800)}`,
-                  Routed: () => "",
-                  Message: (value) =>
-                    `${value.direction === "in" ? "from" : "to"} thread ${value.title}: ${value.text.slice(0, 400)}`,
-                  Report: () => "",
-                  StateChanged: () => "",
-                  Artifact: (value) => `saved artifact ${value.artifactId}: ${value.title}`,
-                  Notice: (value) => `notice: ${value.text}`,
-                  McpInput: (value) => `${value.server} asked the owner for input`,
-                  McpInputDone: (value) => `owner input: ${value.action}`,
-                  Approval: (value) => `asked the owner to approve ${value.tool}`,
-                  ApprovalDone: (value) => `owner approval: ${value.decision}`,
-                  McpApp: (value) => `${value.server} app shown for ${value.tool}`,
-                }),
-              )
-              .filter((line) => line !== "")
-              .join("\n"),
-          });
-
-          yield* owners.getByName("owner").recordShadow(shadow).pipe(Effect.ignore);
+          const extracted = SystemOne.baselineReport(raw?.summary ?? "");
 
           let report: WorkerReport = {
             ...extracted,
@@ -2245,6 +2261,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* relayMessages(current, raw?.summary ?? "", turn);
           yield* learnTurn(current, turn, raw?.summary ?? "");
+          yield* tryExtract(current, raw?.summary ?? "", extracted);
         });
 
       /** After an orchestrator turn. Its tool calls started and continued threads already. */
