@@ -96,7 +96,10 @@ says. The build then installs by itself (`src/update.rs`):
 - when the app quits;
 - when nobody has touched the Mac for 15 minutes and nothing is open that a restart would
   lose. The app opens again behind the other windows, on the same chat;
-- at once, with Restart in the sidebar ("Build N is ready").
+- at once, with **Update** at the bottom of the sidebar, which shows while a build is ready.
+
+**Check for Updates…** in the Farstep menu, or the button on This device, looks at once.
+This device shows the build, the progress, and why a check or an install failed.
 
 The workflow makes each build update a copy of itself (`--try-update`) before it publishes
 the build. A local `cargo build` has no build number and never updates.

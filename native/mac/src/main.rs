@@ -35,7 +35,7 @@ mod web;
 
 use app::{Route, State};
 use generated::tokens;
-use rune::AppSpec;
+use rune::{AppSpec, MenuItem};
 
 /// Geist and Geist Mono, as the web app loads them (sans serif only).
 const FONTS: &[&[u8]] = &[
@@ -103,6 +103,11 @@ const SCENES: &[Scene] = &[
         let levels = (0..60).map(|bar| 0.12 + 0.5 * ((bar as f32 * 0.7).sin().abs() * (bar as f32 * 0.13).cos().abs()));
         s.voice = app::Voice::Recording(audio::Recording::silent(), levels.collect(), f64::MAX);
     }),
+    // The sidebar while a new build is ready.
+    ("update", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        update::pretend(s);
+    }),
     ("conversation-steps", |s| {
         open(s, Route::Project("chat_safari".into()));
         s.open_steps.extend(["cs2", "step-cs2"].map(String::from));
@@ -161,6 +166,10 @@ fn main() -> std::process::ExitCode {
     .on_key_capture(keys::first)
     .on_open_url(app::open_url)
     .on_placement(update::moved)
+    .menu_item(MenuItem::new("Check for Updates…", |s: &mut State, _| {
+        beside::go(s, Route::Device);
+        update::check_now(s);
+    }))
     .on_quit(|s: &mut State, _| {
         drafts::save(s);
         update::install(s);

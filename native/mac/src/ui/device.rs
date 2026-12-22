@@ -11,6 +11,7 @@ use crate::app::{
 use crate::config;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
+use crate::update::Offer;
 
 pub fn view(s: &State, p: &Palette) -> El {
     let head = page_head(
@@ -40,7 +41,17 @@ pub fn view(s: &State, p: &Palette) -> El {
         )
         .child(super::controls::switch(p, s.suggests).key("suggests").on_press(flip_suggests));
 
-    let updates = setting_head(p, "Updates", &crate::update::status(s));
+    let (status, offer) = crate::update::status(s);
+    let updates = row().w_full().gap(12.0).items_center().child(setting_head(p, "Updates", &status)).children(
+        offer.map(|offer| match offer {
+            Offer::Check => {
+                button(p, "Check for updates", false, 36.0).key("update-check").on_press(crate::update::check_now)
+            }
+            Offer::Restart => {
+                button(p, "Restart to update", true, 36.0).key("update-install").on_press(crate::update::restart_now)
+            }
+        }),
+    );
 
     let push = col()
         .w_full()
