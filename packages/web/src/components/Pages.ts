@@ -648,13 +648,21 @@ export const ProjectsPage = Html.component({
 
 /* ---------- Project: its orchestrator thread ---------- */
 
-const ProjectMessage = UiSchema.TaggedEnum({});
+const ProjectMessage = UiSchema.TaggedEnum({
+  OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
+});
+
+const ProjectEvents = UiSchema.TaggedEnum({
+  /** Show this thread beside the chat. */
+  Beside: { projectId: Schema.String, threadId: Schema.String },
+});
 
 export const ProjectPage = Html.component({
   name: "ProjectPage",
   props: Schema.Struct({ projectId: Schema.String }),
   model: Schema.Struct({}),
   message: ProjectMessage,
+  events: ProjectEvents,
   queries: {
     project: {
       query: GetProject,
@@ -664,7 +672,10 @@ export const ProjectPage = Html.component({
 })
   .make({
     init: () => ({}),
-    update: {},
+    update: {
+      OpenedBeside: ($, { projectId, threadId }) =>
+        $.emit(ProjectEvents.Beside({ projectId, threadId })),
+    },
     view: (h) =>
       AsyncResult.match(h.queries.project, {
         onInitial: () => h.div.class("thread-loading").children("Loading project"),
@@ -674,6 +685,10 @@ export const ProjectPage = Html.component({
           ThreadPage(h, {
             key: value.orchestratorId,
             props: { projectId: value.id, threadId: ThreadId.make(value.orchestratorId) },
+            onEmit: {
+              Beside: ({ projectId, threadId }) =>
+                ProjectMessage.OpenedBeside({ projectId, threadId }),
+            },
           }),
       }),
   })

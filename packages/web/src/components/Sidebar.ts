@@ -1,6 +1,6 @@
 import { ProjectId } from "@farstep/contract/Ids";
-import type { PendingMemory, Project } from "@farstep/contract/Project";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import type { Credential } from "@farstep/contract/Credential";
+import { isPinned, type PendingMemory, type Project } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema, type View } from "effect/ui";
@@ -9,27 +9,24 @@ import { readDraft } from "../client/Drafts.ts";
 import {
   DeleteProject,
   GetMe,
+  ListCredentials,
   ListPendingMemory,
   ListProjects,
-  ListThreads,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { FocusField } from "./Focus.ts";
 import { AppRoute, Section } from "../routes.ts";
-import { seenAt } from "./Notifications.ts";
 import { MOD, NEW_KEYS } from "../client/Shortcuts.ts";
 import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
-import { ago } from "../ui/View.ts";
 
 export const SidebarMessage = UiSchema.TaggedEnum({
-  ToggledMenu: {},
   ClickedLink: {},
   ClickedCollapse: {},
   ClickedSearch: {},
-  ClickedBeside: { projectId: Schema.String, threadId: Schema.String },
-  /** A chat's own menu: rename it or delete it. */
+  /** A row's own menu: pin it, rename it, and more. */
   ToggledChatMenu: { id: Schema.String },
   ClosedChatMenu: {},
+  ClickedPin: { id: Schema.String, pinned: Schema.Boolean },
   ClickedRename: { id: Schema.String, name: Schema.String },
   ChangedName: { name: Schema.String },
   SubmittedName: {},
@@ -45,8 +42,6 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   Navigated: {},
   Collapsed: {},
   Searched: {},
-  /** Show this thread beside the page. */
-  Beside: { projectId: Schema.String, threadId: Schema.String },
 });
 
 const Navigation = Router.navigable(AppRoute);
@@ -55,10 +50,19 @@ type Msg = typeof SidebarMessage.Type;
 
 type H = Html.H<Msg>;
 
-const RECENT_LIMIT = 8;
+/** Chats and projects listed under Recents. */
+const RECENT_LIMIT = 30;
 
-/** Chats listed under Recents on the home sidebar. */
-const CHAT_LIMIT = 30;
+const DAY = 86_400_000;
+
+/** A credential that stopped, or that the owner must renew within 30 days. */
+const needsRenewal = (credential: Credential, now: number) =>
+  credential.status === "failed" ||
+  credential.status === "expiring" ||
+  (credential.expiresAt !== null && credential.expiresAt - now < 30 * DAY);
+
+/** The newest work first. */
+const activeAt = (project: Project) => project.activeAt ?? project.createdAt;
 
 const navRow = (
   h: H,
@@ -67,7 +71,7 @@ const navRow = (
     readonly label: string;
     readonly glyph: IconName;
     readonly active: boolean;
-    /** Starts a new chat or thread: the shortcut presses this row. */
+    /** Starts a new chat: the shortcut presses this row. */
     readonly fresh?: boolean;
     readonly count?: number;
   },
@@ -87,61 +91,29 @@ const navRow = (
         : h.span.class("side-count").children(h.span.class("dot-signal"), String(options.count)),
     );
 
-const threadRow = (h: H, thread: ThreadSummary, selected: boolean, now: number) => {
-  const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
-
-  const row = h.a
-    .class("side-row", selected && "selected")
-    .attr(
-      "href",
-      AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } }),
-    )
-    .attr("aria-current", selected ? "page" : undefined)
-    .on("click", SidebarMessage.ClickedLink())
-    .children(
-      h.span.class("side-icon").children(stateGlyph(h, thread.state, signIn)),
-      h.span.class("side-label").children(thread.title),
-      !selected && readDraft(thread.id).trim() !== ""
-        ? h.span.class("side-meta").children("Draft")
-        : null,
-      signIn
-        ? h.span.class("side-meta signal").children("Sign in")
-        : h.span.class("side-meta").children(ago(thread.updatedAt, now)),
-    );
-
-  // The page itself cannot stand beside itself.
-  if (selected) return h.div.key(thread.id).class("side-chat").children(row);
-
-  return h.div
-    .key(thread.id)
-    .class("side-chat side-thread")
-    .children(
-      row,
-      h.button
-        .class("side-more")
-        .attr("type", "button")
-        .attr("aria-label", `Open ${thread.title} beside this page`)
-        .attr("title", "Open beside")
-        .on(
-          "click",
-          SidebarMessage.ClickedBeside({ projectId: thread.projectId, threadId: thread.id }),
-        )
-        .children(icon(h, "columns", 15)),
-    );
-};
-
-/** The mark on a chat that works or needs the owner; one that is at rest has none. */
-const chatMark = (h: H, chat: Project) => {
-  if (chat.state === "WaitingOnYou")
+/** The mark on a project or chat that works, needs the owner or has work to review. */
+const rowMark = (h: H, project: Project) => {
+  if (project.state === "WaitingOnYou")
     return h.span.class("dot-signal").attr("role", "img").attr("aria-label", "Needs you");
 
-  if (chat.state === "Working")
-    return h.span.class("side-working").children(stateGlyph(h, "Working"));
+  if (project.state === "Working" || project.state === "Landing")
+    return h.span
+      .class("side-working")
+      .attr("role", "img")
+      .attr("aria-label", "Working")
+      .children(stateGlyph(h, "Working"));
+
+  if (project.state === "ReadyForReview")
+    return h.span
+      .class("side-working")
+      .attr("role", "img")
+      .attr("aria-label", "Ready for review")
+      .children(stateGlyph(h, "ReadyForReview"));
 
   return null;
 };
 
-type ChatRowUi = {
+type RowUi = {
   readonly chatMenu: string | null;
   readonly confirmDelete: boolean;
   readonly renaming: { readonly id: string; readonly name: string } | null;
@@ -156,18 +128,66 @@ const menuItem = (h: H, glyph: IconName, label: string, message: Msg, danger = f
     .on("click", message)
     .children(icon(h, glyph, 15), label);
 
-/** One chat: its name, what it does now, and on hover a menu to rename or delete it. */
-const chatRow = (h: H, chat: Project, selected: boolean, ui: ChatRowUi) => {
-  if (ui.renaming?.id === chat.id)
+/** The menu of a row. A chat can be deleted here; a project has more to lose, so its settings do that. */
+const rowMenu = (h: H, project: Project, ui: RowUi) => {
+  const pinned = isPinned(project);
+
+  if (ui.confirmDelete)
+    return [
+      h.p
+        .class("thread-menu-warn")
+        .children("Delete this chat and its files? This cannot be undone."),
+      menuItem(h, "trash", "Delete chat", SidebarMessage.ClickedDelete({ id: project.id }), true),
+    ];
+
+  return [
+    menuItem(
+      h,
+      "pin",
+      pinned ? "Unpin" : "Pin",
+      SidebarMessage.ClickedPin({ id: project.id, pinned: !pinned }),
+    ),
+    menuItem(
+      h,
+      "pen",
+      "Rename",
+      SidebarMessage.ClickedRename({ id: project.id, name: project.name }),
+    ),
+    project.kind === "conversation"
+      ? menuItem(h, "trash", "Delete", SidebarMessage.AskedDelete(), true)
+      : h.a
+          .key("settings")
+          .class("msg-menu-item")
+          .attr("role", "menuitem")
+          .attr("href", AppRoute.ProjectSettings.href({ params: { projectId: project.id } }))
+          .on("click", SidebarMessage.ClickedLink())
+          .children(icon(h, "sliders", 15), "Project settings"),
+  ];
+};
+
+/**
+ * One project or chat: its name, what it does now, and on hover a menu. A
+ * project's row stays selected on every page of that project.
+ */
+const projectRow = (
+  h: H,
+  project: Project,
+  at: { readonly projectId: string | null; readonly section: Section },
+  ui: RowUi,
+) => {
+  const chat = project.kind === "conversation";
+  const selected = project.id === at.projectId;
+
+  if (ui.renaming?.id === project.id)
     return h.form
-      .key(chat.id)
+      .key(project.id)
       .class("side-rename")
       .on("submit", SidebarMessage.SubmittedName(), { preventDefault: true })
       .children(
         h.input
           .class("input side-rename-input")
           .onMount(FocusField())
-          .attr("aria-label", "Chat name")
+          .attr("aria-label", chat ? "Chat name" : "Project name")
           .attr("maxlength", "200")
           .value(ui.renaming.name)
           .on("input", ({ value }) => SidebarMessage.ChangedName({ name: value }))
@@ -177,30 +197,33 @@ const chatRow = (h: H, chat: Project, selected: boolean, ui: ChatRowUi) => {
           ),
       );
 
-  const open = ui.chatMenu === chat.id;
-  const draft = !selected && readDraft(chat.orchestratorId).trim() !== "";
+  const open = ui.chatMenu === project.id;
+  const draft = !selected && readDraft(project.orchestratorId).trim() !== "";
+  const here = at.section === "chat" || at.section === "project" ? "page" : "true";
+  const params = { projectId: project.id };
 
   return h.div
-    .key(chat.id)
+    .key(project.id)
     .class("side-chat", open && "side-chat-open")
     .children(
       h.a
         .class("side-row", selected && "selected")
-        .attr("href", AppRoute.Chat.href({ params: { projectId: chat.id } }))
-        .attr("aria-current", selected ? "page" : undefined)
+        .attr("href", chat ? AppRoute.Chat.href({ params }) : AppRoute.Project.href({ params }))
+        .attr("aria-current", selected ? here : undefined)
         .on("click", SidebarMessage.ClickedLink())
         .children(
-          h.span.class("side-label").children(chat.name),
+          h.span.class("side-icon").children(icon(h, chat ? "chat" : "folder")),
+          h.span.class("side-label").children(project.name),
           draft ? h.span.class("side-meta").children("Draft") : null,
-          chatMark(h, chat),
+          rowMark(h, project),
         ),
       h.button
         .class("side-more")
         .attr("type", "button")
-        .attr("aria-label", `More for ${chat.name}`)
+        .attr("aria-label", `More for ${project.name}`)
         .attr("aria-haspopup", "menu")
         .attr("aria-expanded", open ? "true" : "false")
-        .on("click", SidebarMessage.ToggledChatMenu({ id: chat.id }))
+        .on("click", SidebarMessage.ToggledChatMenu({ id: project.id }))
         .children(icon(h, "more", 16)),
       open
         ? h.button
@@ -214,30 +237,7 @@ const chatRow = (h: H, chat: Project, selected: boolean, ui: ChatRowUi) => {
         ? h.div
             .class("msg-menu side-chat-menu")
             .attr("role", "menu")
-            .children(
-              ui.confirmDelete
-                ? [
-                    h.p
-                      .class("thread-menu-warn")
-                      .children("Delete this chat and its files? This cannot be undone."),
-                    menuItem(
-                      h,
-                      "trash",
-                      "Delete chat",
-                      SidebarMessage.ClickedDelete({ id: chat.id }),
-                      true,
-                    ),
-                  ]
-                : [
-                    menuItem(
-                      h,
-                      "pen",
-                      "Rename",
-                      SidebarMessage.ClickedRename({ id: chat.id, name: chat.name }),
-                    ),
-                    menuItem(h, "trash", "Delete", SidebarMessage.AskedDelete(), true),
-                  ],
-            )
+            .children(rowMenu(h, project, ui))
         : null,
     );
 };
@@ -296,14 +296,12 @@ export const SidebarNoDeps = Html.component({
     projectId: Schema.NullOr(Schema.String),
     threadId: Schema.NullOr(Schema.String),
     section: Section,
-    unread: Schema.Number,
   }),
   model: Schema.Struct({
-    menu: Schema.Boolean,
-    /** The chat whose menu is open, and if it asks to confirm a delete. */
+    /** The chat or project whose menu is open, and if it asks to confirm a delete. */
     chatMenu: Schema.NullOr(Schema.String),
     confirmDelete: Schema.Boolean,
-    /** The chat being renamed, with the name typed so far. */
+    /** The chat or project being renamed, with the name typed so far. */
     renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
     error: Schema.NullOr(Schema.String),
   }),
@@ -313,15 +311,10 @@ export const SidebarNoDeps = Html.component({
     projects: { query: ListProjects, args: () => ({}) },
     pendingMemory: { query: ListPendingMemory, args: () => ({}) },
     me: { query: GetMe, args: () => ({}) },
-    threads: {
-      query: ListThreads,
-      args: ({ props }) =>
-        props.projectId === null ? undefined : { projectId: ProjectId.make(props.projectId) },
-    },
+    credentials: { query: ListCredentials, args: () => ({}) },
   },
 }).make({
   init: () => ({
-    menu: false,
     chatMenu: null,
     confirmDelete: false,
     renaming: null,
@@ -335,6 +328,18 @@ export const SidebarNoDeps = Html.component({
         error: null,
       }),
     ClosedChatMenu: ($) => $.evolve({ chatMenu: null, confirmDelete: false }),
+    ClickedPin: ($, { id, pinned }) =>
+      $.evolve({ chatMenu: null, error: null }).run(
+        UpdateProject.make({ projectId: ProjectId.make(id), pinned }).pipe(
+          Command.match({
+            onSuccess: () => SidebarMessage.Saved(),
+            onFailure: () =>
+              SidebarMessage.Failed({
+                reason: pinned ? "Could not pin it." : "Could not unpin it.",
+              }),
+          }),
+        ),
+      ),
     ClickedRename: ($, { id, name }) => $.evolve({ chatMenu: null, renaming: { id, name } }),
     ChangedName: ($, { name }) =>
       $.model.renaming === null
@@ -354,7 +359,7 @@ export const SidebarNoDeps = Html.component({
         }).pipe(
           Command.match({
             onSuccess: () => SidebarMessage.Saved(),
-            onFailure: () => SidebarMessage.Failed({ reason: "Could not rename the chat." }),
+            onFailure: () => SidebarMessage.Failed({ reason: "Could not save the name." }),
           }),
         ),
       );
@@ -376,12 +381,9 @@ export const SidebarNoDeps = Html.component({
         : $.model,
     Saved: ($) => $.model,
     Failed: ($, { reason }) => $.evolve({ error: reason }),
-    ToggledMenu: ($) => $.evolve({ menu: (open) => !open }),
-    ClickedLink: ($) => $.evolve({ menu: false }).emit(SidebarEvents.Navigated()),
+    ClickedLink: ($) => $.evolve({ chatMenu: null }).emit(SidebarEvents.Navigated()),
     ClickedCollapse: ($) => $.emit(SidebarEvents.Collapsed()),
-    ClickedBeside: ($, { projectId, threadId }) =>
-      $.emit(SidebarEvents.Beside({ projectId, threadId })),
-    ClickedSearch: ($) => $.evolve({ menu: false }).emit(SidebarEvents.Searched()),
+    ClickedSearch: ($) => $.emit(SidebarEvents.Searched()),
   },
   view: (h, model) => {
     const projects = AsyncResult.getOrElse(h.queries.projects, (): ReadonlyArray<Project> => []);
@@ -395,10 +397,13 @@ export const SidebarNoDeps = Html.component({
 
     const workProjects = projects.filter((project) => project.kind !== "conversation");
 
-    const chats = projects
-      .filter((project) => project.kind === "conversation")
-      .toSorted((a, b) => b.createdAt - a.createdAt)
-      .slice(0, CHAT_LIMIT);
+    const pinned = projects.filter(isPinned).toSorted((a, b) => b.createdAt - a.createdAt);
+
+    /* The page on show keeps its row, however old it is. */
+    const recents = projects
+      .filter((project) => !isPinned(project))
+      .toSorted((a, b) => activeAt(b) - activeAt(a))
+      .filter((project, index) => index < RECENT_LIMIT || project.id === h.props.projectId);
 
     /* Account settings have no project in the URL: keep the first project in reach. */
     const current =
@@ -407,88 +412,25 @@ export const SidebarNoDeps = Html.component({
 
     const now = Date.now();
 
-    const threads = AsyncResult.getOrElse(
-      h.queries.threads,
-      (): ReadonlyArray<ThreadSummary> => [],
-    );
-
-    const workers = threads.filter((thread) => thread.kind === "worker");
-    const needsYou = workers.filter((thread) => thread.state === "WaitingOnYou");
-
-    /* Unread: threads that changed to need the owner since the inbox was last read. */
-    const seen = seenAt();
-
-    const unread = Math.max(
-      h.props.unread,
-      threads.filter(
-        (thread) =>
-          (thread.state === "WaitingOnYou" || thread.state === "ReadyForReview") &&
-          thread.updatedAt > seen,
-      ).length,
-    );
-
-    const starred = workers
-      .filter((thread) => thread.starred === true && thread.state !== "WaitingOnYou")
-      .toSorted((a, b) => b.updatedAt - a.updatedAt);
-
-    const recent = workers
-      .filter(
-        (thread) =>
-          thread.state !== "WaitingOnYou" && thread.state !== "Resolved" && thread.starred !== true,
-      )
-      .toSorted((a, b) => b.updatedAt - a.updatedAt)
-      .slice(0, RECENT_LIMIT);
+    const renewals = AsyncResult.getOrElse(
+      h.queries.credentials,
+      (): ReadonlyArray<Credential> => [],
+    ).filter((credential) => needsRenewal(credential, now)).length;
 
     const brand = h.div.class("side-brand").children(
-      h.button
-        .class("brand-button")
-        .attr("aria-expanded", model.menu ? "true" : "false")
-        .attr("aria-label", "Switch project")
-        .on("click", SidebarMessage.ToggledMenu())
+      h.a
+        .class("brand-link")
+        .attr("href", AppRoute.Home.href())
+        .on("click", SidebarMessage.ClickedLink())
         .children(
           h.span.class("brand-tile").attr("aria-hidden", "true").children(mark(h)),
           h.span.class("brand-name").children("Farstep"),
-          h.span.class("brand-updown").children(icon(h, "updown", 14, 2)),
         ),
       h.button
         .class("icon-button side-collapse")
         .attr("aria-label", "Collapse sidebar")
         .on("click", SidebarMessage.ClickedCollapse())
         .children(icon(h, "panel")),
-      model.menu
-        ? h.div.class("menu project-menu").children(
-            h.a
-              .class("menu-item")
-              .attr("href", AppRoute.Home.href())
-              .on("click", SidebarMessage.ClickedLink())
-              .children(
-                icon(h, "pen", 14, 2),
-                h.span.class("menu-item-label").children("New chat"),
-              ),
-            h.div.class("menu-divider"),
-            h.div.class("menu-label").children("Projects"),
-            ...workProjects.map((project) =>
-              h.a
-                .key(project.id)
-                .class("menu-item", project.id === h.props.projectId && "selected")
-                .attr("href", AppRoute.Project.href({ params: { projectId: project.id } }))
-                .on("click", SidebarMessage.ClickedLink())
-                .children(
-                  h.span.class("menu-item-label").children(project.name),
-                  project.id === h.props.projectId ? icon(h, "check", 14, 2) : null,
-                ),
-            ),
-            h.div.class("menu-divider"),
-            h.a
-              .class("menu-item")
-              .attr("href", AppRoute.NewProject.href())
-              .on("click", SidebarMessage.ClickedLink())
-              .children(
-                icon(h, "plus", 14, 2),
-                h.span.class("menu-item-label").children("New project"),
-              ),
-          )
-        : null,
     );
 
     const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
@@ -515,7 +457,7 @@ export const SidebarNoDeps = Html.component({
               current === null
                 ? AppRoute.Home.href()
                 : AppRoute.Project.href({ params: { projectId: current.id } }),
-            label: "Back to threads",
+            label: "Back to app",
             glyph: "back",
             active: false,
           }),
@@ -569,7 +511,13 @@ export const SidebarNoDeps = Html.component({
                 ]),
             group(h, "Account", [
               settingsRow(h, AppRoute.Account.href(), "Profile and sign-in", section === "account"),
-              settingsRow(h, AppRoute.Settings.href(), "Credentials", section === "credentials"),
+              settingsRow(
+                h,
+                AppRoute.Settings.href(),
+                "Credentials",
+                section === "credentials",
+                renewals === 0 ? undefined : { text: `${renewals} to renew`, signal: true },
+              ),
               settingsRow(h, AppRoute.Models.href(), "Models", section === "models"),
               settingsRow(h, AppRoute.Preferences.href(), "Preferences", section === "preferences"),
               settingsRow(
@@ -608,80 +556,14 @@ export const SidebarNoDeps = Html.component({
       );
     }
 
-    if (current === null) {
-      return h.div.class("sidebar-inner").children(
-        brand,
-        h.div.class("side-nav").children(
-          navRow(h, {
-            href: AppRoute.Home.href(),
-            label: "New chat",
-            glyph: "pen",
-            active: section === "home",
-            fresh: true,
-          }),
-          h.button
-            .class("side-row")
-            .on("click", SidebarMessage.ClickedSearch())
-            .children(
-              h.span.class("side-icon").children(icon(h, "search")),
-              h.span.class("side-label").children("Search"),
-              h.span.class("side-hint").children(`${MOD}K`),
-            ),
-          navRow(h, {
-            href: AppRoute.Projects.href(),
-            label: "Projects",
-            glyph: "overview",
-            active: section === "projects" || section === "newProject",
-          }),
-          navRow(h, {
-            href: AppRoute.Settings.href(),
-            label: "Settings",
-            glyph: "sliders",
-            active: false,
-          }),
-        ),
-        h.nav
-          .class("side-scroll")
-          .attr("aria-label", "Chats and projects")
-          .children(
-            group(
-              h,
-              "Projects",
-              workProjects.map((project) =>
-                h.a
-                  .key(project.id)
-                  .class("side-row")
-                  .attr("href", AppRoute.Project.href({ params: { projectId: project.id } }))
-                  .on("click", SidebarMessage.ClickedLink())
-                  .children(
-                    h.span.class("side-icon").children(icon(h, "chat")),
-                    h.span.class("side-label").children(project.name),
-                  ),
-              ),
-            ),
-            group(
-              h,
-              "Recents",
-              chats.map((chat) => chatRow(h, chat, chat.id === h.props.projectId, model)),
-            ),
-            model.error === null
-              ? null
-              : h.div.class("side-error").attr("role", "alert").children(model.error),
-          ),
-        account,
-      );
-    }
-
-    const projectId = current.id;
-
     return h.div.class("sidebar-inner").children(
       brand,
       h.div.class("side-nav").children(
         navRow(h, {
-          href: AppRoute.Project.href({ params: { projectId } }),
-          label: "New thread",
+          href: AppRoute.Home.href(),
+          label: "New chat",
           glyph: "pen",
-          active: false,
+          active: section === "home",
           fresh: true,
         }),
         h.button
@@ -693,64 +575,39 @@ export const SidebarNoDeps = Html.component({
             h.span.class("side-hint").children(`${MOD}K`),
           ),
         navRow(h, {
-          href: AppRoute.Overview.href({ params: { projectId } }),
-          label: "Overview",
+          href: AppRoute.Projects.href(),
+          label: "Projects",
           glyph: "overview",
-          active: section === "overview",
+          active: section === "projects" || section === "newProject",
         }),
         navRow(h, {
-          href: AppRoute.Notifications.href({ params: { projectId } }),
-          label: "Notifications",
-          glyph: "bell",
-          active: section === "notifications",
-          count: unread,
-        }),
-        navRow(h, {
-          href: AppRoute.ProjectContext.href({ params: { projectId } }),
-          label: "Context",
-          glyph: "book",
-          active: section === "context",
-        }),
-        navRow(h, {
-          href: AppRoute.ProjectSettings.href({ params: { projectId } }),
+          href:
+            current === null
+              ? AppRoute.Settings.href()
+              : AppRoute.ProjectSettings.href({ params: { projectId: current.id } }),
           label: "Settings",
           glyph: "sliders",
           active: false,
+          count: renewals,
         }),
       ),
       h.nav
         .class("side-scroll")
-        .attr("aria-label", "Threads")
+        .attr("aria-label", "Projects and chats")
         .children(
-          h.a
-            .class("side-row side-project", section === "project" && "selected")
-            .attr("href", AppRoute.Project.href({ params: { projectId } }))
-            .attr("aria-current", section === "project" ? "page" : undefined)
-            .on("click", SidebarMessage.ClickedLink())
-            .children(
-              h.span.class("side-icon").children(icon(h, "chat")),
-              h.span.class("side-label").children(current.name),
-            ),
           group(
             h,
-            "Needs you",
-            needsYou.map((thread) => threadRow(h, thread, thread.id === h.props.threadId, now)),
+            "Pinned",
+            pinned.map((project) => projectRow(h, project, h.props, model)),
           ),
           group(
             h,
-            "Starred",
-            starred.map((thread) => threadRow(h, thread, thread.id === h.props.threadId, now)),
+            "Recents",
+            recents.map((project) => projectRow(h, project, h.props, model)),
           ),
-          group(
-            h,
-            "Recent",
-            recent.map((thread) => threadRow(h, thread, thread.id === h.props.threadId, now)),
-          ),
-          h.a
-            .class("side-row side-all")
-            .attr("href", AppRoute.Overview.href({ params: { projectId } }))
-            .on("click", SidebarMessage.ClickedLink())
-            .children("All threads in Overview"),
+          model.error === null
+            ? null
+            : h.div.class("side-error").attr("role", "alert").children(model.error),
         ),
       account,
     );
@@ -762,7 +619,7 @@ export const Sidebar = SidebarNoDeps.pipe(
     UpdateProject.layer,
     DeleteProject.layer,
     ListProjects.layer,
-    ListThreads.layer,
+    ListCredentials.layer,
     ListPendingMemory.layer,
     GetMe.layer,
   ]),

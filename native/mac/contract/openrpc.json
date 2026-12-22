@@ -207,6 +207,16 @@
                   }
                 ]
               },
+              "pinned": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "state": {
                 "anyOf": [
                   {
@@ -218,6 +228,24 @@
                       "Landing",
                       "Idle",
                       "Resolved"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "activeAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
                     ]
                   },
                   {
@@ -519,6 +547,16 @@
                 }
               ]
             },
+            "pinned": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -530,6 +568,24 @@
                     "Landing",
                     "Idle",
                     "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "activeAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
                   ]
                 },
                 {
@@ -828,6 +884,16 @@
                 }
               ]
             },
+            "pinned": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -839,6 +905,24 @@
                     "Landing",
                     "Idle",
                     "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "activeAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
                   ]
                 },
                 {
@@ -989,6 +1073,20 @@
               },
               {
                 "type": "null"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "pinned",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
               },
               {
                 "type": "null"
@@ -1194,6 +1292,16 @@
                 }
               ]
             },
+            "pinned": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -1205,6 +1313,24 @@
                     "Landing",
                     "Idle",
                     "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "activeAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
                   ]
                 },
                 {
@@ -1319,6 +1445,16 @@
               },
               {
                 "type": "null"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
               },
               {
                 "type": "null"
@@ -7356,6 +7492,16 @@
                 }
               ]
             },
+            "pinned": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -7367,6 +7513,24 @@
                     "Landing",
                     "Idle",
                     "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "activeAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
                   ]
                 },
                 {
@@ -16993,6 +17157,16 @@
                 }
               ]
             },
+            "pinned": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -17004,6 +17178,24 @@
                     "Landing",
                     "Idle",
                     "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "activeAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
                   ]
                 },
                 {
@@ -17266,6 +17458,16 @@
                 }
               ]
             },
+            "pinned": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -17277,6 +17479,24 @@
                     "Landing",
                     "Idle",
                     "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "activeAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
                   ]
                 },
                 {
@@ -17531,6 +17751,16 @@
                 }
               ]
             },
+            "pinned": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "state": {
               "anyOf": [
                 {
@@ -17542,6 +17772,24 @@
                     "Landing",
                     "Idle",
                     "Resolved"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "activeAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
                   ]
                 },
                 {
