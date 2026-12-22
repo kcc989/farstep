@@ -155,6 +155,8 @@ impl Route {
 /// What the Api last answered for the screen on show.
 #[derive(Debug, Default, Clone)]
 pub struct Data {
+    /// The Api was asked for all of it. Until then a list with nothing in it may still load.
+    pub loaded: bool,
     pub projects: Vec<Project>,
     /// Whether `projects` could be read: `None` while it loads.
     pub projects_read: Option<bool>,
@@ -197,10 +199,10 @@ pub struct Data {
     pub model_efforts: Vec<ModelEfforts>,
     /// The tool and permission controls that apply to the thread or chat on show.
     pub controls: Option<ControlsView>,
-    /// Each plan's limits on the Usage screen; `None` while they load.
+    /// Each plan's limits on the Usage screen; `None` while they load, or when they could not be read.
     pub plan_usage: Option<Vec<PlanUsage>>,
-    /// Token and cost rows for the last `USAGE_DAYS` days.
-    pub usage: Vec<UsageRow>,
+    /// Token and cost rows for the last `USAGE_DAYS` days; `None` like `plan_usage`.
+    pub usage: Option<Vec<UsageRow>>,
     /// The owner's saved preferences, on the Preferences screen.
     pub preferences: Option<Preferences>,
     /// The GitHub App and its installations, on Integrations: `None` while it loads, `Err` when it could not.
@@ -920,6 +922,11 @@ pub fn navigate(s: &mut State, route: Route) {
     s.read = false;
     s.repo_picker = None;
     s.data.checks.clear();
+    // A load of the same screen again has newer rows on show than the kept ones.
+    if route != s.route || !s.data.loaded {
+        s.data.loaded = false;
+        show_kept(&mut s.data, load(&client().kept(), &route, false));
+    }
     // The thread's summary from the list shows its header and rail before the load lands.
     s.data.thread = match &route {
         Route::Thread(_, id) => s.data.threads.iter().find(|thread| &thread.id == id).cloned(),
@@ -941,7 +948,8 @@ pub fn navigate(s: &mut State, route: Route) {
     follow_rows(route.project_id().map(str::to_owned), send.clone());
     std::thread::spawn(move || {
         let client = client();
-        let data = load(&client, &route, false);
+        let data = load(&client.clone().or_kept(), &route, false);
+        crate::cache::save();
         let thread_id = match &route {
             Route::Project(_) => data.project.as_ref().map(|project| project.orchestrator_id.clone()),
             Route::Thread(_, thread_id) => Some(thread_id.clone()),
@@ -955,6 +963,26 @@ pub fn navigate(s: &mut State, route: Route) {
                 .stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| send(Update::Event(Box::new(event))));
         }
     });
+}
+
+/// Puts the last answers where there is nothing on show, until the Api answers.
+fn show_kept(data: &mut Data, kept: Data) {
+    fn fill<T>(now: &mut Vec<T>, kept: Vec<T>) {
+        if now.is_empty() {
+            *now = kept;
+        }
+    }
+    fill(&mut data.projects, kept.projects);
+    fill(&mut data.threads, kept.threads);
+    fill(&mut data.credentials, kept.credentials);
+    if data.pending_memory == 0 {
+        data.pending_memory = kept.pending_memory;
+    }
+    data.project = data.project.take().or(kept.project);
+    data.person = data.person.take().or(kept.person);
+    data.model_settings = data.model_settings.take().or(kept.model_settings);
+    data.plan_usage = data.plan_usage.take().or(kept.plan_usage);
+    data.usage = data.usage.take().or(kept.usage);
 }
 
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show.
@@ -971,6 +999,7 @@ fn follow_rows(project_id: Option<String>, send: impl Fn(Update) -> bool + Send 
                 let checks = crate::issues::change_checks(&client, project_id, &threads);
                 Some((threads, checks))
             });
+            crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
             }
@@ -1308,6 +1337,8 @@ pub fn sign_out(s: &mut State) {
         Err(e) => format!("Could not save: {e}"),
     });
     s.token_edit = rune::TextEdit::default();
+    crate::cache::clear();
+    s.data = Data::default();
     navigate(s, s.route.clone());
 }
 
@@ -2035,7 +2066,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     let projects_read = Some(projects.is_ok());
     let projects = projects.unwrap_or_default();
     let pending = client.call::<ListPendingMemory>(&Default::default()).map(|items| items.len()).unwrap_or(0);
-    let mut data_out = Data { projects, projects_read, pending_memory: pending, ..Data::default() };
+    let mut data_out = Data { projects, projects_read, pending_memory: pending, loaded: true, ..Data::default() };
 
     if let Some(project_id) = route.project_id().map(str::to_owned) {
         data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
@@ -2158,9 +2189,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();
     }
     if *route == Route::Usage {
-        data_out.plan_usage =
-            Some(client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).unwrap_or_default());
-        data_out.usage = client.call::<ListUsage>(&EmptyPayload {}).unwrap_or_default();
+        data_out.plan_usage = client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).ok();
+        data_out.usage = client.call::<ListUsage>(&EmptyPayload {}).ok();
     }
     if matches!(route, Route::Models | Route::Home | Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_))
     {

@@ -515,6 +515,7 @@ fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
     let body = if threads.is_empty() {
         let any = s.data.threads.iter().any(|thread| thread.kind == ThreadKind::Worker);
         let text = match s.thread_filter {
+            _ if !any && !s.data.loaded => "Loading",
             _ if !any => "No threads yet. Ask for some work and it shows up here.",
             _ if !s.thread_query.text.trim().is_empty() => "No thread has that in its title.",
             Filter::Open => "No open threads.",

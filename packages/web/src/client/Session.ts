@@ -143,6 +143,29 @@ export const setToken = (value: string) => globalThis.localStorage.setItem(TOKEN
 
 export const clearToken = () => globalThis.localStorage.removeItem(TOKEN_KEY);
 
+/** What the keys of the kept answers have in them (Kept.ts). */
+export const KEPT = "farstep.kept.";
+
+export const keptKeys = () =>
+  Object.keys(globalThis.localStorage).filter((key) => key.includes(KEPT));
+
+/**
+ * Sign in with a new token. In place of another one the page starts again: it
+ * still holds what the other token could read.
+ */
+export const adoptToken = (value: string) =>
+  Effect.suspend(() => {
+    const before = token();
+
+    setToken(value);
+
+    if (before === null || before === token()) return Effect.void;
+
+    globalThis.location.reload();
+
+    return Effect.never;
+  });
+
 export const SessionState = Schema.Literals(["ready", "unclaimed", "needs-token", "offline"]);
 
 export type SessionState = typeof SessionState.Type;
@@ -235,11 +258,8 @@ export const useClaimCode = (code: string) =>
 /** Use a token from another device. True when the deployment accepts it. */
 export const useToken = (value: string) =>
   post("/claim", value.trim()).pipe(
-    Effect.map((response) => {
-      if (response.ok) setToken(value);
-
-      return response.ok;
-    }),
+    Effect.tap((response) => (response.ok ? adoptToken(value) : Effect.void)),
+    Effect.map((response) => response.ok),
     Effect.orElseSucceed(() => false),
   );
 
@@ -266,6 +286,9 @@ export class UseToken extends Command.Service<UseToken>()("farstep/UseToken", {
 export const SignOut = Command.make("farstep/SignOut", {}, () =>
   Effect.sync(() => {
     clearToken();
+
+    for (const key of keptKeys()) globalThis.localStorage.removeItem(key);
+
     globalThis.location.assign("/");
   }),
 );

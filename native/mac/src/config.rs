@@ -99,6 +99,32 @@ pub fn write_drafts(drafts: &BTreeMap<String, String>) -> std::io::Result<()> {
     std::fs::write(path, serde_json::to_vec_pretty(drafts).map_err(std::io::Error::other)?)
 }
 
+/// `cache.json` beside the config (`cache.rs`).
+fn cache_path() -> Option<PathBuf> {
+    Some(path()?.with_file_name("cache.json"))
+}
+
+pub fn read_cache() -> Option<Vec<u8>> {
+    std::fs::read(cache_path()?).ok()
+}
+
+/// Puts the new file in place at once, so that a quit in the middle leaves the old one whole.
+pub fn write_cache(bytes: &[u8]) -> std::io::Result<()> {
+    let path = cache_path().ok_or_else(|| std::io::Error::other("no home folder"))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let new = path.with_extension("json.new");
+    std::fs::write(&new, bytes)?;
+    std::fs::rename(new, path)
+}
+
+pub fn remove_cache() {
+    if let Some(path) = cache_path() {
+        let _gone = std::fs::remove_file(path);
+    }
+}
+
 /// The Api's base URL.
 pub fn api_url() -> String {
     env("API_URL").or_else(|| read().api_url).unwrap_or_else(|| DEFAULT_API.into())

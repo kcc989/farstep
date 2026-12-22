@@ -15,7 +15,10 @@ export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 export const PipelinesTag = Query.Tag("pipelines");
 
-/* Queries and stream queries: fetched and cached by the runtime, never copied into a Model. */
+/*
+ * Queries and stream queries: fetched and cached by the runtime, never copied into a Model.
+ * A `persist` query shows its last answer after a reload, while it is asked again (Kept.ts).
+ */
 
 export class ListProjects extends UiRpc.QueryService<ListProjects>()("farstep/ListProjects", {
   group: Api,
@@ -23,6 +26,7 @@ export class ListProjects extends UiRpc.QueryService<ListProjects>()("farstep/Li
   tag: "ListProjects",
   tags: [ProjectsTag],
   staleTime: "10 seconds",
+  persist: true,
   // The sidebar shows which chats work or need the owner.
   refetchInterval: "20 seconds",
 }) {}
@@ -33,6 +37,7 @@ export class GetProject extends UiRpc.QueryService<GetProject>()("farstep/GetPro
   tag: "GetProject",
   tags: [ProjectsTag],
   staleTime: "10 seconds",
+  persist: true,
 }) {}
 
 export class ListThreads extends UiRpc.QueryService<ListThreads>()("farstep/ListThreads", {
@@ -41,6 +46,7 @@ export class ListThreads extends UiRpc.QueryService<ListThreads>()("farstep/List
   tag: "ListThreads",
   tags: [ThreadsTag],
   staleTime: "3 seconds",
+  persist: true,
   refetchInterval: "4 seconds",
 }) {}
 
@@ -58,6 +64,7 @@ export class ListCredentials extends UiRpc.QueryService<ListCredentials>()(
     tag: "ListCredentials",
     tags: [CredentialsTag],
     staleTime: "10 seconds",
+    persist: true,
   },
 ) {}
 
@@ -418,6 +425,7 @@ export class ListPendingMemory extends UiRpc.QueryService<ListPendingMemory>()(
     tag: "ListPendingMemory",
     tags: [MemoryTag],
     staleTime: "30 seconds",
+    persist: true,
   },
 ) {}
 
@@ -583,6 +591,7 @@ export class ListPlanUsage extends UiRpc.QueryService<ListPlanUsage>()("farstep/
   tag: "ListPlanUsage",
   tags: [PlanUsageTag],
   staleTime: "1 minute",
+  persist: true,
   refetchInterval: "5 minutes",
 }) {}
 
@@ -604,6 +613,7 @@ export class GetModelSettings extends UiRpc.QueryService<GetModelSettings>()(
     tag: "GetModelSettings",
     tags: [ModelSettingsTag],
     staleTime: "1 minute",
+    persist: true,
   },
 ) {}
 
@@ -666,6 +676,7 @@ export class ListUsage extends UiRpc.QueryService<ListUsage>()("farstep/ListUsag
   tag: "ListUsage",
   tags: [],
   staleTime: "1 minute",
+  persist: true,
 }) {}
 
 export class ListRuns extends UiRpc.QueryService<ListRuns>()("farstep/ListRuns", {
@@ -685,6 +696,7 @@ export class ListThreadSpend extends UiRpc.QueryService<ListThreadSpend>()(
     tag: "ListThreadSpend",
     tags: [],
     staleTime: "30 seconds",
+    persist: true,
   },
 ) {}
 
@@ -957,6 +969,7 @@ export class GetMe extends UiRpc.QueryService<GetMe>()("farstep/GetMe", {
   tag: "GetMe",
   tags: [MeTag, MembersTag],
   staleTime: "60 seconds",
+  persist: true,
 }) {}
 
 export class UpdateMe extends UiRpc.CommandService<UpdateMe>()("farstep/UpdateMe", {

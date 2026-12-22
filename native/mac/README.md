@@ -173,6 +173,10 @@ Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs
 project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.
 
+The lists of projects, chats and threads, and usage, are kept in `cache.json` beside the config
+(`src/cache.rs`): a screen shows the last answer at once, then the Api's new one. Sign out deletes
+the file.
+
 The widths of the sidebar, the side panel and a thread beside the page can be dragged
 (`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
 
