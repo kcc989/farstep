@@ -3,11 +3,12 @@
  * for every client. The web app, the desktop shell and the mobile shell all
  * render the web build, which reads these as CSS custom properties.
  *
- * Design language v2 (accepted by Casey, 2026-12-20): a warm `side` surface holds the
+ * Design language v2 (accepted by Casey, 2026-12-20): a `side` surface holds the
  * sidebar, lighter than the chat in dark (Casey, 2026-12-22); the sheet sits flush beside it, split by a hairline (Casey,
  * 21:13 UTC: less depth, closer to Claude). Everything is set in Geist (Casey: no serif
  * anywhere), code in Geist Mono. Change a value here; no other file holds a color.
  *
+ * The grays hold a hint of the Forest green (hue 155, OKLCH chroma .0035; Casey, 2026-12-22).
  * Color has three jobs (Casey, 2026-12-22), and all else stays gray:
  * `primary` is the send button and the logo; `signal` and `notice` are
  * notifications and links; a `hue` is a project's icon and the owner's messages in it.
@@ -15,20 +16,20 @@
 
 export const color = {
   light: {
-    canvas: "#F4F4F1",
+    canvas: "#F3F5F3",
     sheet: "#FFFFFF",
     sheetClear: "rgba(255,255,255,0)",
     raised: "#FFFFFF",
-    sunken: "#F8F8F6",
-    bubble: "#F0F0EC",
-    line: "#ECECE8",
-    lineSoft: "#F0F0EC",
+    sunken: "#F7FAF8",
+    bubble: "#EFF1EF",
+    line: "#E6E8E7",
+    lineSoft: "#EFF1EF",
     ink: "#171716",
     prose: "#25251F",
     ink2: "#55554F",
     ink3: "#73736E",
     onInk: "#FFFFFF",
-    track: "#E6E6E1",
+    track: "#E1E4E2",
     primary: "#2F8A57",
     onPrimary: "#FFFFFF",
     signal: "#2350E6",
@@ -45,13 +46,13 @@ export const color = {
     diffAdd: "rgba(23,23,22,.045)",
     diffDel: "rgba(201,58,39,.07)",
     diffDelInk: "#9E2F20",
-    side: "#F7F5F0",
-    sideHover: "#EFECE5",
-    sideSelected: "#E9E6DF",
+    side: "#F3F5F3",
+    sideHover: "#EBEDEC",
+    sideSelected: "#E0E3E1",
     sideInk2: "#4F4F4A",
     sideInk3: "#6E6E69",
-    sideTrack: "#DADAD5",
-    avatar: "#E8E8E4",
+    sideTrack: "#D6D9D7",
+    avatar: "#DEE0DE",
     scrim: "rgba(23,23,22,.32)",
     e1: "0 0 0 1px rgba(23,23,22,.07), 0 1px 3px rgba(23,23,22,.06), 0 12px 32px -12px rgba(23,23,22,.16)",
     e2: "0 0 0 1px rgba(23,23,22,.08), 0 4px 10px rgba(23,23,22,.06), 0 24px 56px -16px rgba(23,23,22,.30)",
@@ -62,20 +63,20 @@ export const color = {
       "0 0 0 1px rgba(23,23,22,.10), 0 1px 2px rgba(23,23,22,.04), 0 4px 14px -6px rgba(23,23,22,.08)",
   },
   dark: {
-    canvas: "#141413",
-    sheet: "#1C1C1B",
-    sheetClear: "rgba(28,28,27,0)",
-    raised: "#262625",
-    sunken: "#151514",
-    bubble: "#2C2C2A",
-    line: "#2A2A28",
-    lineSoft: "#252523",
+    canvas: "#131413",
+    sheet: "#181918",
+    sheetClear: "rgba(24,25,24,0)",
+    raised: "#222423",
+    sunken: "#121312",
+    bubble: "#2A2C2A",
+    line: "#292B2A",
+    lineSoft: "#232524",
     ink: "#EDEDEA",
     prose: "#E2E2DD",
     ink2: "#B0B0AA",
     ink3: "#86867F",
     onInk: "#171716",
-    track: "#33332F",
+    track: "#323432",
     primary: "#2F8A57",
     onPrimary: "#FFFFFF",
     signal: "#7C9BFF",
@@ -92,13 +93,13 @@ export const color = {
     diffAdd: "rgba(255,255,255,.05)",
     diffDel: "rgba(240,112,94,.10)",
     diffDelInk: "#F0907F",
-    side: "#282624",
-    sideHover: "#32312E",
-    sideSelected: "#3F3D3A",
+    side: "#232524",
+    sideHover: "#2D2F2D",
+    sideSelected: "#393B3A",
     sideInk2: "#C4C2BB",
     sideInk3: "#A09D96",
-    sideTrack: "#33332F",
-    avatar: "#45433F",
+    sideTrack: "#323432",
+    avatar: "#444644",
     scrim: "rgba(0,0,0,.55)",
     e1: "inset 0 1px 0 rgba(255,255,255,.07), 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px -12px rgba(0,0,0,.6)",
     e2: "inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 1px rgba(255,255,255,.08), 0 18px 48px -12px rgba(0,0,0,.75)",
