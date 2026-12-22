@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 /**
  * The docs site: static files on a Worker of their own. It is a stack apart from the
  * app's (`alchemy.run.ts` at the root), so someone who deploys Farstep does not deploy
- * a copy of its docs. Run by hand: `bun run --cwd packages/docs deploy`.
+ * a copy of its docs. CI deploys it on main when FARSTEP_DOCS_DOMAIN is set.
  */
 export default Alchemy.Stack(
   "FarstepDocs",

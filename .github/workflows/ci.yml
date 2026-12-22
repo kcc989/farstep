@@ -26,6 +26,7 @@ jobs:
       # Only whether the secret is set, never its value.
       HAS_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
       HAS_CHECK_TOKEN: ${{ secrets.FARSTEP_TOKEN != '' }}
+      FARSTEP_DOCS_DOMAIN: ${{ vars.FARSTEP_DOCS_DOMAIN || (github.repository_owner == 'kcc989' && 'docs.farstep.dev' || '') }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -110,3 +111,14 @@ jobs:
       - name: Deploy check is not set up
         if: steps.deploy.outcome == 'success' && env.HAS_CHECK_TOKEN != 'true'
         run: echo "::notice::The deployment was not checked. Add the FARSTEP_TOKEN secret to check each deploy (docs/deploy-check.md)."
+
+      # The docs site is a stack of its own (packages/docs/alchemy.run.ts). It goes out only
+      # when it has an address: a fork sets the repo variable FARSTEP_DOCS_DOMAIN to publish one.
+      # Last, so a failure here never hides the check of the app.
+      - name: Publish the docs site
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' && env.FARSTEP_DOCS_DOMAIN != '' }}
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
+        run: bun run --cwd packages/docs deploy --stage prod --yes
