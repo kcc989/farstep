@@ -4,6 +4,7 @@ import {
   type ArtifactDataRequest,
   isArtifactId,
 } from "@farstep/contract/Artifact";
+import { PROJECT_TAB_NAME_LIMIT, ProjectIcon, tabNameOf } from "@farstep/contract/Project";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -13,8 +14,8 @@ import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 
 /**
- * The built-in `artifacts` MCP server: an artifact's saved data, for every
- * thread of its project. The page reads and writes the same data through the
+ * The built-in `artifacts` MCP server: an artifact's saved data and its tab in
+ * the side panel, for every thread of its project. The page reads and writes the same data through the
  * app, so an agent can fill a tracker, read what the owner entered, or fix a
  * value, in a chat with or without a workspace.
  */
@@ -24,6 +25,9 @@ export const READ_TOOLS: ReadonlyArray<string> = [
   `mcp__${ARTIFACTS_SERVER}__data_list`,
   `mcp__${ARTIFACTS_SERVER}__data_get`,
 ];
+
+/** What an agent asks for a page's tab: its new name and icon, or null to take it away. */
+export type TabRequest = { readonly name: string; readonly icon: string | undefined } | null;
 
 /** Characters of one answer the model reads. */
 const RESULT_LIMIT = 60_000;
@@ -38,6 +42,11 @@ export interface Deps {
     never,
     RuntimeContext
   >;
+  /** Give a page a tab in the side panel, or take it away. The text says what happened. */
+  readonly tab: (
+    artifactId: string,
+    tab: TabRequest,
+  ) => Effect.Effect<{ readonly ok: boolean; readonly text: string }, never, RuntimeContext>;
 }
 
 const artifact = { type: "string", description: "The artifact's id, such as sales-report." };
@@ -93,6 +102,26 @@ export const TOOLS = [
     },
     annotations: { readOnlyHint: false, destructiveHint: true },
   },
+  {
+    name: "tab_set",
+    description:
+      "Show an artifact as a tab in the project's side panel, rename its tab, or take the tab away. Everyone in the project sees it, and the chat shows a card with Undo. Use it when the owner asks for it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        artifact,
+        name: {
+          type: "string",
+          description: `One or two words, at most ${PROJECT_TAB_NAME_LIMIT} characters.`,
+        },
+        icon: { type: "string", enum: ProjectIcon.literals },
+        remove: { type: "boolean", description: "true takes the tab away. The page stays." },
+      },
+      required: ["artifact"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
 ];
 
 const Args = Schema.Struct({
@@ -101,6 +130,9 @@ const Args = Schema.Struct({
   prefix: Schema.optional(Schema.String),
   after: Schema.optional(Schema.String),
   value: Schema.optional(Schema.Unknown),
+  name: Schema.optional(Schema.String),
+  icon: Schema.optional(Schema.String),
+  remove: Schema.optional(Schema.Boolean),
 });
 
 const ok = (text: string) => ({ text, isError: false });
@@ -141,6 +173,16 @@ export const callTool = (deps: Deps, call: ToolCall) =>
     const id = args.artifact ?? "";
 
     if (!isArtifactId(id)) return fail("Give the artifact's id.");
+
+    if (call.name === "tab_set") {
+      const name = tabNameOf(args.name ?? "");
+
+      if (args.remove !== true && name === "") return fail("Give the tab a name.");
+
+      const done = yield* deps.tab(id, args.remove === true ? null : { name, icon: args.icon });
+
+      return done.ok ? ok(done.text) : fail(done.text);
+    }
 
     const request = requestOf(call.name, args);
 

@@ -27,7 +27,12 @@ import { DEFAULT_POLICY, hostAllowed, hostMatches } from "@farstep/contract/Netw
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem, slugIn } from "@farstep/contract/GitHub";
 import { CARDS_SERVER } from "@farstep/contract/Card";
-import { CHECKS_ACTION, type CheckSummary, DEPLOY_ACTION } from "@farstep/contract/Checks";
+import {
+  CHECKS_ACTION,
+  type CheckSummary,
+  type CommitRef,
+  DEPLOY_ACTION,
+} from "@farstep/contract/Checks";
 import { type CloudflareStatus, CloudflareConnected } from "@farstep/contract/Cloudflare";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
@@ -53,6 +58,7 @@ import {
   normalizeFilePath,
   type ProjectFile,
   repositoryHost,
+  tabNameOf,
 } from "@farstep/contract/Project";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { MAX_REVIEW_AGENTS, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
@@ -97,10 +103,11 @@ import * as Keys from "./lib/Keys.ts";
 import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
-import { ArtifactId, isArtifactId } from "@farstep/contract/Artifact";
+import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
+import * as PageProjects from "./lib/PageProject.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as McpAuth from "./lib/McpAuth.ts";
@@ -1504,8 +1511,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
-    /** The saved data of the project's artifacts, for its threads. */
-    const artifactsServer = (projectId: string, request: Request) =>
+    /** The saved data and the tabs of the project's artifacts, for its threads. */
+    const artifactsServer = (
+      {
+        projectId,
+        threadId,
+      }: { readonly projectId: string; readonly threadId?: string | undefined },
+      request: Request,
+    ) =>
       Effect.gen(function* () {
         if (request.method !== "POST")
           return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
@@ -1519,7 +1532,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
 
         const reply = yield* ArtifactsMcp.handle(
-          { run: (id, data) => projects.getByName(projectId).artifactData(id, data) },
+          {
+            run: (id, data) => projects.getByName(projectId).artifactData(id, data),
+            tab: (id, tab) =>
+              threadId === undefined
+                ? Effect.succeed({ ok: false, text: "Only a thread can change a tab." })
+                : projects.getByName(projectId).agentTab(threadId, id, tab),
+          },
           body.value,
         );
 
@@ -1806,8 +1825,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (name === ProjectMcp.PROJECT_SERVER) return yield* projectServer(props, request);
 
-        if (name === Artifacts.ARTIFACTS_SERVER)
-          return yield* artifactsServer(props.projectId, request);
+        if (name === Artifacts.ARTIFACTS_SERVER) return yield* artifactsServer(props, request);
 
         if (name === LINEAR_SERVER) return yield* linearServer(props, request, rest, url.search);
 
@@ -2522,6 +2540,83 @@ export default class Api extends Cloudflare.Worker<Api>()(
             : yield* projects.getByName(projectId).codeStore(name);
 
         return { project, repo, store, stub: pipelines.getByName(store) };
+      });
+
+    /** The checks of these commits, in the order asked. */
+    const checksOf = (projectId: ProjectId, commits: ReadonlyArray<CommitRef>) =>
+      Effect.gen(function* () {
+        // One call for each repository, then back into the order asked.
+        const names = [...new Set(commits.map((commit) => commit.repository))];
+        const found = new Map<string, CheckSummary>();
+
+        yield* Effect.forEach(
+          names,
+          (name) =>
+            Effect.gen(function* () {
+              const shas = commits.flatMap((commit) =>
+                commit.repository === name ? [commit.sha] : [],
+              );
+
+              // A repository that is not in the project has no checks to show.
+              const list = yield* pipelineOf(projectId, name).pipe(
+                Effect.flatMap(({ stub }) => stub.checks(name, shas)),
+                Effect.catchTag("NotFound", () => Effect.succeed([])),
+              );
+
+              for (const item of list) found.set(`${name}\n${item.sha}`, item);
+            }),
+          { concurrency: 4 },
+        );
+
+        return commits.map(
+          (commit) =>
+            found.get(`${commit.repository}\n${commit.sha}`) ??
+            Checks.noChecks(commit.repository, commit.sha),
+        );
+      });
+
+    /** What an artifact's page reads about its project (see lib/PageProject.ts). */
+    const pageProjectOf = (projectId: ProjectId) =>
+      Effect.gen(function* () {
+        const project = yield* projectOf(projectId);
+
+        const [{ name }, all, issues] = yield* Effect.all(
+          [project.get(), project.threads(), project.issues()],
+          { concurrency: 3 },
+        );
+
+        const { stored, pulls } = PageProjects.checkable(all);
+        const checks = new Map<string, PageChecks>();
+
+        const [commits] = yield* Effect.all(
+          [
+            checksOf(
+              projectId,
+              stored.map((item) => item.commit),
+            ),
+            Effect.forEach(
+              pulls,
+              (id) =>
+                Effect.map(threads.getByName(id).checks(), (list) =>
+                  checks.set(id, PageProjects.checksOf(list)),
+                ),
+              { concurrency: 4 },
+            ),
+          ],
+          { concurrency: 2 },
+        );
+
+        stored.forEach((item, index) => {
+          const found = commits[index];
+
+          if (found !== undefined)
+            checks.set(item.threadId, {
+              state: found.state,
+              checks: PageProjects.checksOf(found.checks).checks,
+            });
+        });
+
+        return PageProjects.pageProject(name, all, issues, checks);
       });
 
     /** One memory repository: general for null, else the project's. Older memory seeds it. */
@@ -3600,37 +3695,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               asApiError,
             ),
 
-          ListChecks: (payload) =>
-            Effect.gen(function* () {
-              // One call for each repository, then back into the order asked.
-              const names = [...new Set(payload.commits.map((commit) => commit.repository))];
-              const found = new Map<string, CheckSummary>();
-
-              yield* Effect.forEach(
-                names,
-                (name) =>
-                  Effect.gen(function* () {
-                    const shas = payload.commits
-                      .filter((commit) => commit.repository === name)
-                      .map((commit) => commit.sha);
-
-                    // A repository that is not in the project has no checks to show.
-                    const list = yield* pipelineOf(payload.projectId, name).pipe(
-                      Effect.flatMap(({ stub }) => stub.checks(name, shas)),
-                      Effect.catchTag("NotFound", () => Effect.succeed([])),
-                    );
-
-                    for (const item of list) found.set(`${name}\n${item.sha}`, item);
-                  }),
-                { concurrency: 4 },
-              );
-
-              return payload.commits.map(
-                (commit) =>
-                  found.get(`${commit.repository}\n${commit.sha}`) ??
-                  Checks.noChecks(commit.repository, commit.sha),
-              );
-            }).pipe(asApiError),
+          ListChecks: (payload) => checksOf(payload.projectId, payload.commits).pipe(asApiError),
 
           ListActions: (payload) =>
             Effect.gen(function* () {
@@ -4108,6 +4173,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const project = yield* projectOf(payload.projectId);
 
+              if (payload.request.op === "project") {
+                const pages = yield* project.artifacts();
+
+                if (!pages.some((page) => page.id === payload.artifactId))
+                  return yield* notFound("artifact", payload.artifactId);
+
+                return {
+                  ok: true as const,
+                  json: JSON.stringify(yield* pageProjectOf(payload.projectId)),
+                };
+              }
+
               const { known, reply } = yield* project.artifactData(
                 payload.artifactId,
                 payload.request,
@@ -4116,6 +4193,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (!known) return yield* notFound("artifact", payload.artifactId);
 
               return reply;
+            }).pipe(asApiError),
+
+          SetArtifactTab: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+              const name = tabNameOf(payload.tab?.name ?? "");
+
+              if (payload.tab !== null) {
+                const pages = yield* project.artifacts();
+
+                if (!pages.some((page) => page.id === payload.artifactId))
+                  return yield* notFound("artifact", payload.artifactId);
+
+                if (name === "") return yield* new Invalid({ message: "Give the tab a name." });
+              }
+
+              const { refused, project: saved } = yield* project.setTab(
+                payload.artifactId,
+                payload.tab === null ? null : { name, icon: payload.tab.icon },
+              );
+
+              return saved === null ? yield* new Invalid({ message: refused }) : saved;
             }),
 
           CallArtifactTool: (payload) =>

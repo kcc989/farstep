@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
-import { ThreadState } from "./Project.ts";
+import { ProjectIcon, ThreadState } from "./Project.ts";
 
 export { ThreadState };
 
@@ -320,6 +320,15 @@ export const attachmentPath = (threadId: string, id: string, name: string) =>
   `${ATTACHMENTS_FOLDER}/${threadId}/${id}-${safeFileName(name)}`;
 
 /** Emoji on a message; missing when there are none. */
+/** What a thread did to the tab of an artifact; `name` and `icon` can put the tab back. */
+export const ArtifactTabChange = Schema.Struct({
+  change: Schema.Literals(["added", "removed"]),
+  name: Schema.String,
+  icon: ProjectIcon,
+});
+
+export type ArtifactTabChange = typeof ArtifactTabChange.Type;
+
 const reactions = Schema.optionalKey(Schema.Array(Reaction));
 
 /** One transcript entry. The transcript is the thread's source of truth for clients. */
@@ -385,6 +394,8 @@ export const Entry = Schema.TaggedUnion({
     artifactId: Schema.String,
     title: Schema.String,
     version: Schema.Number,
+    /** The thread also put the page in the side panel as a tab, or took its tab away. */
+    tab: Schema.optionalKey(ArtifactTabChange),
   },
   Notice: { id: Schema.String, at: Schema.Number, text: Schema.String },
   /** An MCP server asked the owner for input (elicitation) before a tool call can finish. */

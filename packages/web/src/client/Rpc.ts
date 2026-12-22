@@ -1,5 +1,7 @@
 import { Api } from "@farstep/contract/Api";
-import { Query, UiRpc } from "effect/ui";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
 
 /** Invalidation tags: a Command invalidates a tag and every query carrying it refetches. */
@@ -39,6 +41,8 @@ export class GetProject extends UiRpc.QueryService<GetProject>()("farstep/GetPro
   tags: [ProjectsTag],
   staleTime: "10 seconds",
   persist: true,
+  // An agent or another person can add a tab to it.
+  refetchInterval: "20 seconds",
 }) {}
 
 export class ListThreads extends UiRpc.QueryService<ListThreads>()("farstep/ListThreads", {
@@ -125,6 +129,8 @@ export class GetArtifact extends UiRpc.QueryService<GetArtifact>()("farstep/GetA
   tag: "GetArtifact",
   tags: [ArtifactsTag],
   staleTime: "10 seconds",
+  // A page in the side panel stays open while threads save new versions of it.
+  refetchInterval: "60 seconds",
 }) {}
 
 export class ListNotifications extends UiRpc.QueryService<ListNotifications>()(
@@ -496,6 +502,20 @@ export class DeleteArtifact extends UiRpc.CommandService<DeleteArtifact>()(
   "farstep/DeleteArtifact",
   { group: Api, client: ApiClient, tag: "DeleteArtifact", invalidates: () => [ArtifactsTag] },
 ) {}
+
+export class SetArtifactTab extends UiRpc.CommandService<SetArtifactTab>()(
+  "farstep/SetArtifactTab",
+  { group: Api, client: ApiClient, tag: "SetArtifactTab", invalidates: () => [ProjectsTag] },
+) {}
+
+/** A thread just saved a page: read the project's tabs and its pages again. */
+export class ReadPagesAgain extends Command.Service<ReadPagesAgain>()("farstep/ReadPagesAgain", {
+  args: {},
+  success: Schema.Void,
+  invalidates: () => [ProjectsTag, ArtifactsTag],
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
 
 export class ForgetArtifactTool extends UiRpc.CommandService<ForgetArtifactTool>()(
   "farstep/ForgetArtifactTool",

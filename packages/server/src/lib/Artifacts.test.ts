@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sandboxDocument } from "@farstep/contract/Artifact";
-import { parseArtifactBlocks, refusal, withoutArtifactBlocks } from "./Artifacts.ts";
+import { withTab } from "@farstep/contract/Project";
+import { parseArtifactBlocks, refusal, tabRefusal, withoutArtifactBlocks } from "./Artifacts.ts";
 
 const page = "<!DOCTYPE html>\n<p>Hi</p>\n<script>const a = `x`;</script>";
 
@@ -31,6 +32,32 @@ describe("artifacts", () => {
       { server: "linear-2", tool: "list_issues" },
       { server: "sentry", tool: "get" },
     ]);
+  });
+
+  it("reads the tab of a page, with a chart for an icon it does not have", () => {
+    const [plain, odd] = parseArtifactBlocks(
+      [
+        '```farstep-artifact id="a" title="A" tab="  Release " icon="rocket"\n<p>x</p>\n```',
+        '```farstep-artifact id="b" title="B" tab="Release" icon="sparkle"\n<p>x</p>\n```',
+      ].join("\n"),
+    );
+
+    expect(plain?.tab).toEqual({ name: "Release", icon: "rocket" });
+    expect(odd?.tab?.icon).toBe("chart");
+  });
+
+  it("keeps a tab's place when it changes, and stops at the limit", () => {
+    const tab = (artifactId: string) => ({ artifactId, name: artifactId, icon: "book" as const });
+    const full = ["a", "b", "c", "d", "e"].map(tab);
+
+    expect(withTab(full, "b", { name: "New", icon: "star" })[1]).toEqual({
+      artifactId: "b",
+      name: "New",
+      icon: "star",
+    });
+    expect(withTab(full, "b", null)).toHaveLength(4);
+    expect(tabRefusal(full, "b")).toBeNull();
+    expect(tabRefusal(full, "f")).toContain("Remove one first");
   });
 
   it("gives the bridge only to a page that loads from no other host", () => {

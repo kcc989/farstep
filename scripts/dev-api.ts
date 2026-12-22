@@ -38,6 +38,7 @@ import {
   type ArtifactSummary,
   type ArtifactTool,
   type ArtifactVersion,
+  type PageChecks,
 } from "@farstep/contract/Artifact";
 import {
   AuthStep,
@@ -81,7 +82,11 @@ import {
   type PendingMemory,
   type Project,
   type ProjectFile,
+  tabNameOf,
+  withTab,
 } from "@farstep/contract/Project";
+import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
+import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
 import type { Run } from "@farstep/contract/Run";
 import { type ScheduledTask, scheduleProblem } from "@farstep/contract/Schedule";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
@@ -261,6 +266,7 @@ const projects: Array<Project> = [
       },
     ],
     createdAt: now - 2 * 24 * 60 * MINUTE,
+    tabs: [{ artifactId: "release", name: "Release", icon: "rocket" }],
   },
   ...[
     { key: "proj_notes", name: "Field notes", icon: "book" as const, hue: "teal" as const },
@@ -535,6 +541,9 @@ saveArtifact(
   now - 2 * MINUTE,
   [{ server: "sentry", tool: "list_issues" }],
 );
+
+/* A page an agent put in the side panel. It reads the project's threads, issues and checks. */
+saveArtifact("release", "Release board", sampleArtifact("board"), "thr_orch", now - 1 * MINUTE);
 
 const sampleData = (values: ReadonlyArray<Schema.Json>, prefix: string) =>
   new Map(values.map((value, at) => [`${prefix}/${at}`, { json: JSON.stringify(value), at: now }]));
@@ -962,6 +971,24 @@ addThread(
         testsFailed: 0,
         failureCause: null,
       },
+    }),
+    Entry.cases.User.make({
+      id: "e7",
+      at: now - 2 * MINUTE,
+      text: "I want to see what is left for release 2.4 all the time. Can you put that in the app?",
+    }),
+    Entry.cases.Artifact.make({
+      id: "e8",
+      at: now - 1 * MINUTE,
+      artifactId: "release",
+      title: "Release board",
+      version: 1,
+      tab: { change: "added", name: "Release", icon: "rocket" },
+    }),
+    Entry.cases.Assistant.make({
+      id: "e9",
+      at: now - 1 * MINUTE,
+      text: "The side panel now has a Release tab: the threads and issues that are open, and whether their checks passed.",
     }),
   ],
 );
@@ -1985,6 +2012,37 @@ const projectOf = (key: string) => {
   return project === undefined ? missing("project", key) : Effect.succeed(project);
 };
 
+const DEV_PULL_CHECKS = [
+  { name: "Lint and format", state: "success" as const, seconds: 18 },
+  { name: "Type check", state: "success" as const, seconds: 41 },
+  { name: "Tests", state: "pending" as const, seconds: null },
+];
+
+/** What a page reads about its project, from the sample threads and checks. */
+const devPageProject = (key: string) => {
+  const all = [...threads.values()].flatMap(({ summary: item }) =>
+    item.projectId === key ? [item] : [],
+  );
+
+  const { stored, pulls } = checkable(all);
+
+  const checks = new Map<string, PageChecks>([
+    ...stored.map(({ threadId, commit }) => {
+      const found = devChecks(commit.repository, commit.sha);
+
+      return [threadId, { ...checksOf(found.checks), state: found.state }] as const;
+    }),
+    ...pulls.map((pull) => [pull, checksOf(DEV_PULL_CHECKS)] as const),
+  ]);
+
+  return pageProject(
+    projects.find((item) => item.id === key)?.name ?? "",
+    all.toSorted((a, b) => b.updatedAt - a.updatedAt),
+    issues,
+    checks,
+  );
+};
+
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
     const next = { ...project, ...patch };
@@ -2763,13 +2821,7 @@ const handlers = Api.toLayer({
     }),
   ListPullRequestChecks: ({ threadId }) =>
     Effect.map(threadOf(threadId), (thread) =>
-      thread.summary.prUrl === null
-        ? []
-        : [
-            { name: "Lint and format", state: "success" as const, seconds: 18 },
-            { name: "Type check", state: "success" as const, seconds: 41 },
-            { name: "Tests", state: "pending" as const, seconds: null },
-          ],
+      thread.summary.prUrl === null ? [] : DEV_PULL_CHECKS,
     ),
   AskAside: ({ question }) =>
     Effect.succeed({
@@ -2984,7 +3036,7 @@ const handlers = Api.toLayer({
         })),
       };
     }),
-  ArtifactData: ({ artifactId, request }) =>
+  ArtifactData: ({ projectId: project, artifactId, request }) =>
     Effect.sync(() => {
       const data = artifactData.get(artifactId) ?? new Map();
 
@@ -2996,6 +3048,9 @@ const handlers = Api.toLayer({
 
       if (request.op === "get")
         return { ok: true as const, json: data.get(request.key)?.json ?? "null" };
+
+      if (request.op === "project")
+        return { ok: true as const, json: JSON.stringify(devPageProject(project)) };
 
       if (request.op !== "list") return { ok: true as const, json: "null" };
 
@@ -3035,10 +3090,28 @@ const handlers = Api.toLayer({
     Effect.sync(() => {
       artifactGrants.delete(`${artifactId}:${server}/${tool}`);
     }),
-  DeleteArtifact: ({ artifactId }) =>
-    Effect.sync(() => {
+  DeleteArtifact: ({ projectId: key, artifactId }) =>
+    Effect.gen(function* () {
+      const project = yield* projectOf(key);
+
       artifactSummaries.delete(artifactId);
       artifactVersions.delete(artifactId);
+      yield* patchProject(key, { tabs: withTab(project.tabs ?? [], artifactId, null) });
+    }),
+  SetArtifactTab: ({ projectId: key, artifactId, tab }) =>
+    Effect.gen(function* () {
+      const project = yield* projectOf(key);
+      const why = tab === null ? null : tabRefusal(project.tabs ?? [], artifactId);
+
+      if (why !== null) return yield* new Invalid({ message: why });
+
+      return yield* patchProject(key, {
+        tabs: withTab(
+          project.tabs ?? [],
+          artifactId,
+          tab === null ? null : { ...tab, name: tabNameOf(tab.name) },
+        ),
+      });
     }),
   ListMemory: ({ projectId: key }) => Effect.succeed(memory.get(key ?? GENERAL) ?? []),
   WriteMemory: ({ projectId: scope, file }) =>

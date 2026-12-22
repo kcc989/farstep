@@ -7,6 +7,13 @@ import {
   isArtifactId,
   parseArtifactTools,
 } from "@farstep/contract/Artifact";
+import {
+  PROJECT_TAB_LIMIT,
+  PROJECT_TAB_NAME_LIMIT,
+  ProjectIcon,
+  type ProjectTab,
+  tabNameOf,
+} from "@farstep/contract/Project";
 import { ARTIFACT_STYLE_LINK } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -34,6 +41,8 @@ export const ArtifactBlock = Schema.Struct({
   html: Schema.String,
   /** The MCP tools the page says it calls. */
   tools: Schema.Array(ArtifactTool).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+  /** The tab a new page gets in the project's side panel. */
+  tab: Schema.optionalKey(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
 });
 
 export type ArtifactBlock = typeof ArtifactBlock.Type;
@@ -49,6 +58,12 @@ const attributesOf = (line: string) => {
   return out;
 };
 
+const isTabIcon = Schema.is(ProjectIcon);
+
+/** The icon an agent asked for; a chart when Farstep has none of that name. */
+export const tabIconOf = (name: string | undefined): ProjectIcon =>
+  isTabIcon(name) ? name : "chart";
+
 /** The artifact blocks in one message, at most ARTIFACT_BLOCK_LIMIT. A block with no id is skipped. */
 export const parseArtifactBlocks = (text: string) => {
   const blocks: Array<ArtifactBlock> = [];
@@ -59,12 +74,20 @@ export const parseArtifactBlocks = (text: string) => {
 
     if (id === "") continue;
 
-    blocks.push({
+    const tab = tabNameOf(attributes.get("tab") ?? "");
+
+    const block = {
       id,
       title: attributes.get("title") ?? id,
       html: match[2] ?? "",
       tools: parseArtifactTools(attributes.get("tools") ?? ""),
-    });
+    };
+
+    blocks.push(
+      tab === ""
+        ? block
+        : { ...block, tab: { name: tab, icon: tabIconOf(attributes.get("icon")) } },
+    );
 
     if (blocks.length === ARTIFACT_BLOCK_LIMIT) break;
   }
@@ -94,16 +117,20 @@ export const refusal = (existing: ReadonlyArray<ArtifactSummary>, block: Artifac
 };
 
 /** The project's artifacts as a prompt section. */
-export const renderArtifacts = (list: ReadonlyArray<ArtifactSummary>) =>
+export const renderArtifacts = (
+  list: ReadonlyArray<ArtifactSummary>,
+  tabs: ReadonlyArray<ProjectTab> = [],
+) =>
   list.length === 0
     ? ""
     : `# Artifacts in this project\n${list
         .toSorted((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 40)
-        .map(
-          (item) =>
-            `- ${item.id} "${item.title}" (version ${item.version}${item.tools.length === 0 ? "" : `, calls ${item.tools.map((tool) => `${tool.server}/${tool.tool}`).join(" ")}`})`,
-        )
+        .map((item) => {
+          const tab = tabs.find((known) => known.artifactId === item.id);
+
+          return `- ${item.id} "${item.title}" (version ${item.version}${tab === undefined ? "" : `, tab "${tab.name}"`}${item.tools.length === 0 ? "" : `, calls ${item.tools.map((tool) => `${tool.server}/${tool.tool}`).join(" ")}`})`;
+        })
         .join("\n")}`;
 
 /** How an agent makes and updates artifacts. Every role gets it. */
@@ -123,6 +150,22 @@ To save one, put the whole page in a fenced block in your message, at most ${ART
 - Design it like a finished product. The content comes first: the list, the number or the chart that the owner opens the page for is the largest thing on the first screen, and a form to add something is one short row above it or opens from a button. One primary button per view; a repeated row action is quiet. Separate with space and hairlines, and use a card only for a thing that stands alone. No gradients, emoji, uppercase labels, explanatory subtitles or messages that say that loading worked. Write an empty state that says what to do first. It must work at 400 pixels wide.
 - A page that has its own look, such as a game, a poster or one in the owner's brand, leaves the stylesheet out and supports light and dark itself. Keep the look of an existing page when you change it.
 - Close the block with \`\`\` on a line of its own. Outside the block, say in one line what the page is.`;
+
+/** Why a page gets no tab, or null when it can have one. */
+export const tabRefusal = (tabs: ReadonlyArray<ProjectTab>, artifactId: string) =>
+  tabs.length >= PROJECT_TAB_LIMIT && !tabs.some((tab) => tab.artifactId === artifactId)
+    ? `The side panel already has ${PROJECT_TAB_LIMIT} added tabs. Remove one first.`
+    : null;
+
+/** How a page reads the project, and how it becomes a tab. Only for a project, not a plain chat. */
+export const ARTIFACT_TAB_GUIDE = `# Artifacts as tabs
+The project's side panel has the tabs Threads, Issues and Context. An artifact can stand there as one more tab, for everyone in the project. Do this when the owner asks for a tab, or asks to change Farstep itself so that something is always in view, such as a release board. Do not add a tab nobody asked for: offer it.
+- New page: add tab="Release" icon="rocket" to the block's first line. The tab is one or two words, at most ${PROJECT_TAB_NAME_LIMIT} characters. Icons: ${ProjectIcon.literals.join(", ")}.
+- Page that exists: call the tab_set tool of the "${ARTIFACTS_SERVER}" MCP server, which also renames a tab or takes it away. A new version of the page keeps its tab. If the owner took a tab away, do not add it again unless they ask.
+- Your message gets a card with Undo by itself, so do not explain how to undo it.
+- The panel is about 400 pixels wide. Design the page for that width first.
+- A page can read this project: await farstep.project.get() gives { name, threads, issues }. threads: [{ id, title, state, waitingReason, updatedAt, change }], state is Working, WaitingOnYou, ReadyForReview, Landing, Idle or Resolved, and change is null or { repository, url, state: "open" | "merged" | null, checks: { state: "none" | "pending" | "success" | "failure", checks: [{ name, state }] } }. issues: [{ number, title, status, threadId, createdAt, updatedAt }], status is Open, In progress, Ready for review or Closed. Times are in milliseconds. It never changes anything.
+- Read it each time instead of a copy that goes out of date: when the page opens, when the window gets focus, and every 60 seconds. Keep what people enter, such as a target date, in farstep.data.`;
 
 /** How a page calls MCP tools. Only for a project with a connected server. */
 export const artifactToolsGuide = (servers: ReadonlyArray<string>) =>

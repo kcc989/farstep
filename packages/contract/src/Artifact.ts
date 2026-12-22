@@ -2,6 +2,8 @@ import { usesArtifactStyle, withArtifactStyle } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ProjectId, ThreadId } from "./Ids.ts";
+import { IssueStatus } from "./Issue.ts";
+import { ThreadState } from "./Project.ts";
 
 /**
  * Artifacts: self-contained HTML pages that agents make and update. Each one
@@ -135,6 +137,8 @@ export const ArtifactDataRequest = Schema.Union([
     after: Schema.String,
     limit: Schema.Number,
   }),
+  /** The threads, issues and checks of the artifact's project: a PageProject. */
+  Schema.Struct({ op: Schema.Literal("project") }),
 ]);
 
 export type ArtifactDataRequest = typeof ArtifactDataRequest.Type;
@@ -142,7 +146,7 @@ export type ArtifactDataRequest = typeof ArtifactDataRequest.Type;
 /**
  * The answer as JSON text. get: the value, or null. set and delete: null.
  * list: `{ items: [{ key, value, at }], next }`, where `next` is the key to pass
- * as `after` for more, or null.
+ * as `after` for more, or null. project: a PageProject.
  */
 export const ArtifactDataReply = Schema.Union([
   Schema.Struct({ ok: Schema.Literal(true), json: Schema.String }),
@@ -150,6 +154,58 @@ export const ArtifactDataReply = Schema.Union([
 ]);
 
 export type ArtifactDataReply = typeof ArtifactDataReply.Type;
+
+/** The checks of a change, as a page sees them. */
+export const PageChecks = Schema.Struct({
+  state: Schema.Literals(["none", "pending", "success", "failure"]),
+  checks: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      state: Schema.Literals(["pending", "success", "failure", "neutral"]),
+    }),
+  ),
+});
+
+export type PageChecks = typeof PageChecks.Type;
+
+/** A project as its artifact pages read it, with `farstep.project.get()`. Never the messages. */
+export const PageProject = Schema.Struct({
+  name: Schema.String,
+  /** The newest first. */
+  threads: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      title: Schema.String,
+      state: ThreadState,
+      /** What it waits for, when it waits on a person. */
+      waitingReason: Schema.NullOr(Schema.String),
+      updatedAt: Schema.Number,
+      change: Schema.NullOr(
+        Schema.Struct({
+          repository: Schema.NullOr(Schema.String),
+          /** The pull request on GitHub; null for a change stored in Farstep. */
+          url: Schema.NullOr(Schema.String),
+          /** null: a pull request, whose state only GitHub knows. */
+          state: Schema.NullOr(Schema.Literals(["open", "merged"])),
+          checks: PageChecks,
+        }),
+      ),
+    }),
+  ),
+  /** Open ones first. */
+  issues: Schema.Array(
+    Schema.Struct({
+      number: Schema.Number,
+      title: Schema.String,
+      status: IssueStatus,
+      threadId: Schema.NullOr(Schema.String),
+      createdAt: Schema.Number,
+      updatedAt: Schema.Number,
+    }),
+  ),
+});
+
+export type PageProject = typeof PageProject.Type;
 
 /**
  * What a page's tool call came to. `ask`: the owner has not allowed this page
@@ -213,7 +269,8 @@ export const ARTIFACT_BRIDGE = `(() => {
     call: async (server, tool, args) =>
       ask("tools.call", { server, tool, argsJson: jsonOf(args || {}) }),
   });
-  Object.defineProperty(window, "farstep", { value: Object.freeze({ data, tools }) });
+  const project = Object.freeze({ get: () => ask("project.get", {}) });
+  Object.defineProperty(window, "farstep", { value: Object.freeze({ data, project, tools }) });
 })();`;
 
 /**

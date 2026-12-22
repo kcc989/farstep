@@ -1062,7 +1062,21 @@ const DeleteArtifact = Rpc.make("DeleteArtifact", {
   error: ApiError,
 });
 
-/** Read or change an artifact's saved data, for its open page. */
+/**
+ * Give an artifact a tab in the project's side panel, or take it away (null).
+ * A page that has a tab keeps its place and gets the new name and icon.
+ */
+const SetArtifactTab = Rpc.make("SetArtifactTab", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    tab: Schema.NullOr(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
+  },
+  success: Project,
+  error: ApiError,
+});
+
+/** Read or change an artifact's saved data, or read its project, for its open page. */
 const ArtifactData = Rpc.make("ArtifactData", {
   payload: { projectId: ProjectId, artifactId: ArtifactId, request: ArtifactDataRequest },
   success: ArtifactDataReply,
@@ -1668,6 +1682,7 @@ export class Api extends RpcGroup.make(
   ListArtifacts,
   GetArtifact,
   DeleteArtifact,
+  SetArtifactTab,
   ArtifactData,
   CallArtifactTool,
   ForgetArtifactTool,

@@ -167,6 +167,24 @@ export const ProjectIcon = Schema.Literals([
 
 export type ProjectIcon = typeof ProjectIcon.Type;
 
+/** An artifact that stands as a tab in the project's side panel, for everyone in the project. */
+export const ProjectTab = Schema.Struct({
+  artifactId: Schema.String,
+  name: Schema.String,
+  icon: ProjectIcon,
+});
+
+export type ProjectTab = typeof ProjectTab.Type;
+
+/** The most tabs one project may add to its side panel. */
+export const PROJECT_TAB_LIMIT = 5;
+
+export const PROJECT_TAB_NAME_LIMIT = 24;
+
+/** A tab's name on one line, cut to fit. "" when nothing is left. */
+export const tabNameOf = (text: string) =>
+  text.replace(/\s+/g, " ").trim().slice(0, PROJECT_TAB_NAME_LIMIT).trim();
+
 /** When Farstep answers in a shared project's chat: when a message is for it, or only on @Farstep. */
 export const SharedReplies = Schema.Literals(["auto", "mention"]);
 
@@ -217,6 +235,8 @@ export const Project = Schema.Struct({
   hue: Schema.optional(ProjectHue),
   /** Its deploy steps use the Cloudflare account connected to this Farstep. Missing: no. */
   deploys: Schema.optional(Schema.Boolean),
+  /** Artifacts in the side panel, after the built-in tabs, in this order. Missing: none. */
+  tabs: Schema.optional(Schema.Array(ProjectTab)),
   /** Missing on a project of one person. */
   sharing: Schema.optional(ProjectSharing),
   /** What its agents do now, a thread that needs the owner first. Read with the project, never stored. */
@@ -254,6 +274,25 @@ export const hueOf = (project: Pick<Project, "id" | "hue">): ProjectHue =>
     [...project.id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % STARTING_HUES.length
   ] ??
   "gray";
+
+/** The tab an artifact has in the project's side panel, or undefined. */
+export const tabOf = (project: Pick<Project, "tabs">, artifactId: string) =>
+  project.tabs?.find((tab) => tab.artifactId === artifactId);
+
+/**
+ * The project's tabs after one artifact gets a tab, or loses it (null). A tab
+ * that is there already keeps its place.
+ */
+export const withTab = (
+  tabs: ReadonlyArray<ProjectTab>,
+  artifactId: string,
+  tab: Omit<ProjectTab, "artifactId"> | null,
+): ReadonlyArray<ProjectTab> =>
+  tab === null
+    ? tabs.filter((item) => item.artifactId !== artifactId)
+    : tabs.some((item) => item.artifactId === artifactId)
+      ? tabs.map((item) => (item.artifactId === artifactId ? { artifactId, ...tab } : item))
+      : [...tabs, { artifactId, ...tab }];
 
 export const iconOf = (project: Pick<Project, "icon">): ProjectIcon => project.icon ?? "folder";
 

@@ -7,13 +7,14 @@ import {
   usesArtifactBridge,
 } from "@farstep/contract/Artifact";
 import { ProjectId } from "@farstep/contract/Ids";
+import { type Project, PROJECT_TAB_LIMIT, tabNameOf, tabOf } from "@farstep/contract/Project";
 import { withArtifactStyle } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { ForgetArtifactTool, GetArtifact } from "../client/Rpc.ts";
+import { ForgetArtifactTool, GetArtifact, GetProject, SetArtifactTab } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
@@ -33,6 +34,10 @@ const Message = UiSchema.TaggedEnum({
   ClickedCopy: {},
   Copied: {},
   ClickedClose: {},
+  /** Show the page as a tab in the project's side panel, or take the tab away. */
+  ClickedTab: { on: Schema.Boolean, title: Schema.String },
+  ChangedTab: {},
+  FailedTab: {},
   ToggledTools: {},
   Asked: { question: ToolQuestion },
   Allowed: { name: Schema.String },
@@ -190,6 +195,32 @@ const eventMessage = (event: BridgeEvent) =>
     Allowed: ({ server, tool }) => Message.Allowed({ name: nameOf({ server, tool }) }),
   });
 
+/** Puts the page in the project's side panel as a tab, or takes it out. A plain chat has no panel. */
+const tabButton = (h: H, project: Project | null, view: ArtifactView, failed: boolean) => {
+  if (project === null || project.kind === "conversation") return null;
+
+  const on = tabOf(project, view.summary.id) !== undefined;
+  const full = !on && (project.tabs?.length ?? 0) >= PROJECT_TAB_LIMIT;
+
+  const label = failed
+    ? "The tab could not be changed. Try again."
+    : full
+      ? `The side panel has ${PROJECT_TAB_LIMIT} added tabs. Remove one first.`
+      : on
+        ? "Remove the tab"
+        : "Show as a tab";
+
+  return h.button
+    .class("icon-button", on && "artifact-tab-on")
+    .attr("type", "button")
+    .attr("aria-label", label)
+    .attr("title", label)
+    .attr("aria-pressed", on ? "true" : "false")
+    .disabled(full)
+    .on("click", Message.ClickedTab({ on: !on, title: view.summary.title }))
+    .children(icon(h, "pin", 16));
+};
+
 /** Light or dark when the owner picked one for the app; null follows the system. */
 const pickedTheme = () => {
   const picked = globalThis.document.documentElement.dataset["theme"];
@@ -231,8 +262,11 @@ export const ArtifactPanel = Html.component({
     version: Schema.NullOr(Schema.Number),
     /** Alone on its own page instead of beside the chat. */
     standalone: Schema.Boolean,
+    /** In the side panel as a tab: the tab names it, so its own bar is short. */
+    tab: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
+    tabFailed: Schema.Boolean,
     version: Schema.NullOr(Schema.Number),
     mode: Schema.Literals(["preview", "code"]),
     copied: Schema.Boolean,
@@ -260,6 +294,10 @@ export const ArtifactPanel = Html.component({
         version: model.version,
       }),
     },
+    project: {
+      query: GetProject,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
   },
 })
   .make({
@@ -271,6 +309,7 @@ export const ArtifactPanel = Html.component({
       question: null,
       answer: null,
       allowed: [],
+      tabFailed: false,
     }),
     update: {
       PickedVersion: ($, { version }) => $.evolve({ version, question: null, answer: null }),
@@ -283,6 +322,21 @@ export const ArtifactPanel = Html.component({
         ),
       Copied: ($) => $.evolve({ copied: true }),
       ClickedClose: ($) => $.emit(Events.Closed()),
+      ClickedTab: ($, { on, title }) =>
+        $.evolve({ tabFailed: false }).run(
+          SetArtifactTab.make({
+            projectId: ProjectId.make($.props.projectId),
+            artifactId: ArtifactId.make($.props.artifactId),
+            tab: on ? { name: tabNameOf(title), icon: "chart" } : null,
+          }).pipe(
+            Command.match({
+              onSuccess: () => Message.ChangedTab(),
+              onFailure: () => Message.FailedTab(),
+            }),
+          ),
+        ),
+      ChangedTab: ($) => $.model,
+      FailedTab: ($) => $.evolve({ tabFailed: true }),
       ToggledTools: ($) => $.evolve({ tools: !$.model.tools }),
       Asked: ($, { question }) => $.evolve({ question }),
       Allowed: ($, { name }) => $.evolve({ allowed: [...$.model.allowed, name] }),
@@ -308,93 +362,117 @@ export const ArtifactPanel = Html.component({
         $.evolve({ allowed: $.model.allowed.filter((item) => item !== name) }),
     },
     view: (h, model) =>
-      h.section.class("artifact", h.props.standalone && "artifact-standalone").children(
-        AsyncResult.match(h.queries.artifact, {
-          onInitial: () => h.div.class("artifact-loading").children("Loading artifact"),
-          onFailure: () =>
-            h.div.class("artifact-loading").children("This artifact could not be loaded."),
-          onSuccess: ({ value: view }) => [
-            h.header.class("artifact-head").children(
-              h.props.standalone
-                ? h.a
-                    .class("icon-button")
-                    .attr(
-                      "href",
-                      AppRoute.Project.href({ params: { projectId: h.props.projectId } }),
-                    )
-                    .attr("aria-label", "Back to the project")
-                    .children(icon(h, "back", 18))
-                : icon(h, "artifact", 16),
-              h.div
-                .class("artifact-title-block")
-                .children(
-                  h.h2.class("artifact-title").children(view.current.title),
-                  h.span
-                    .class("artifact-sub")
-                    .children(`Updated ${ago(view.current.at, Date.now())} ago`),
+      h.section
+        .class(
+          "artifact",
+          h.props.standalone && "artifact-standalone",
+          h.props.tab === true && "artifact-in-tab",
+        )
+        .children(
+          AsyncResult.match(h.queries.artifact, {
+            onInitial: () => h.div.class("artifact-loading").children("Loading artifact"),
+            onFailure: () =>
+              h.div.class("artifact-loading").children("This artifact could not be loaded."),
+            onSuccess: ({ value: view }) => [
+              h.header.class("artifact-head").children(
+                h.props.tab === true
+                  ? null
+                  : h.props.standalone
+                    ? h.a
+                        .class("icon-button")
+                        .attr(
+                          "href",
+                          AppRoute.Project.href({ params: { projectId: h.props.projectId } }),
+                        )
+                        .attr("aria-label", "Back to the project")
+                        .children(icon(h, "back", 18))
+                    : icon(h, "artifact", 16),
+                h.div
+                  .class("artifact-title-block")
+                  .children(
+                    h.props.tab === true
+                      ? null
+                      : h.h2.class("artifact-title").children(view.current.title),
+                    h.span
+                      .class("artifact-sub")
+                      .children(`Updated ${ago(view.current.at, Date.now())} ago`),
+                  ),
+                h.span.class("spacer"),
+                view.tools.length === 0
+                  ? null
+                  : h.button
+                      .class("button button-quiet artifact-tools-button")
+                      .attr("type", "button")
+                      .attr("aria-expanded", model.tools ? "true" : "false")
+                      .on("click", Message.ToggledTools())
+                      .children(
+                        icon(h, "lock", 13),
+                        view.tools.length === 1 ? "1 tool" : `${view.tools.length} tools`,
+                      ),
+                view.versions.length > 1 && h.props.tab !== true ? versionStepper(h, view) : null,
+                h.props.tab === true ? null : modeSwitch(h, model.mode),
+                tabButton(
+                  h,
+                  AsyncResult.getOrElse(h.queries.project, () => null),
+                  view,
+                  model.tabFailed,
                 ),
-              h.span.class("spacer"),
-              view.tools.length === 0
-                ? null
-                : h.button
-                    .class("button button-quiet artifact-tools-button")
-                    .attr("type", "button")
-                    .attr("aria-expanded", model.tools ? "true" : "false")
-                    .on("click", Message.ToggledTools())
-                    .children(
-                      icon(h, "lock", 13),
-                      view.tools.length === 1 ? "1 tool" : `${view.tools.length} tools`,
-                    ),
-              view.versions.length > 1 ? versionStepper(h, view) : null,
-              modeSwitch(h, model.mode),
-              h.button
-                .class("icon-button")
-                .attr("aria-label", model.copied ? "Link copied" : "Copy link")
-                .attr("title", model.copied ? "Link copied" : "Copy link")
-                .on("click", Message.ClickedCopy())
-                .children(icon(h, model.copied ? "check" : "link", 16)),
-              h.a
-                .class("icon-button")
-                .attr(
-                  "href",
-                  `data:text/html;charset=utf-8,${encodeURIComponent(withArtifactStyle(view.current.html))}`,
-                )
-                .attr("download", fileName(view))
-                .attr("aria-label", "Download")
-                .attr("title", "Download")
-                .children(icon(h, "download", 16)),
-              h.props.standalone
-                ? null
-                : h.a
-                    .class("icon-button artifact-external")
-                    .attr(
-                      "href",
-                      AppRoute.Artifact.href({
-                        params: { projectId: h.props.projectId, artifactId: h.props.artifactId },
-                      }),
-                    )
-                    .attr("target", "_blank")
-                    .attr("aria-label", "Open in a new tab")
-                    .attr("title", "Open in a new tab")
-                    .children(icon(h, "external", 16)),
-              h.props.standalone
-                ? null
-                : h.button
-                    .class("icon-button")
-                    .attr("aria-label", "Close")
-                    .on("click", Message.ClickedClose())
-                    .children(icon(h, "close", 16)),
-            ),
-            model.tools && view.tools.length > 0 ? toolList(h, view, model.allowed) : null,
-            model.mode === "preview"
-              ? frame(h, view, model.answer)
-              : h.pre.class("code artifact-code").children(view.current.html),
-            model.question === null ? null : questionCard(h, model.question),
-          ],
-        }),
-      ),
+                h.button
+                  .class("icon-button")
+                  .attr("aria-label", model.copied ? "Link copied" : "Copy link")
+                  .attr("title", model.copied ? "Link copied" : "Copy link")
+                  .on("click", Message.ClickedCopy())
+                  .children(icon(h, model.copied ? "check" : "link", 16)),
+                h.a
+                  .class("icon-button")
+                  .attr(
+                    "href",
+                    `data:text/html;charset=utf-8,${encodeURIComponent(withArtifactStyle(view.current.html))}`,
+                  )
+                  .attr("download", fileName(view))
+                  .attr("aria-label", "Download")
+                  .attr("title", "Download")
+                  .children(icon(h, "download", 16)),
+                h.props.standalone
+                  ? null
+                  : h.a
+                      .class("icon-button artifact-external")
+                      .attr(
+                        "href",
+                        AppRoute.Artifact.href({
+                          params: { projectId: h.props.projectId, artifactId: h.props.artifactId },
+                        }),
+                      )
+                      .attr("target", "_blank")
+                      .attr("aria-label", "Open in a new tab")
+                      .attr("title", "Open in a new tab")
+                      .children(icon(h, "external", 16)),
+                h.props.standalone || h.props.tab === true
+                  ? null
+                  : h.button
+                      .class("icon-button")
+                      .attr("aria-label", "Close")
+                      .on("click", Message.ClickedClose())
+                      .children(icon(h, "close", 16)),
+              ),
+              model.tools && view.tools.length > 0 ? toolList(h, view, model.allowed) : null,
+              model.mode === "preview"
+                ? frame(h, view, model.answer)
+                : h.pre.class("code artifact-code").children(view.current.html),
+              model.question === null ? null : questionCard(h, model.question),
+            ],
+          }),
+        ),
   })
-  .pipe(Component.provide([GetArtifact.layer, ForgetArtifactTool.layer, ArtifactHost.layer]));
+  .pipe(
+    Component.provide([
+      GetArtifact.layer,
+      GetProject.layer,
+      SetArtifactTab.layer,
+      ForgetArtifactTool.layer,
+      ArtifactHost.layer,
+    ]),
+  );
 
 /** An artifact's own page: the link the panel copies. */
 export const ArtifactPage = Html.component({
