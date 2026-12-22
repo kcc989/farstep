@@ -592,7 +592,7 @@ const tokensRs = [
   ...palette(Tokens.color.dark),
   "};",
   "",
-  `pub const FONT_SANS: &str = "Geist";`,
+  `pub const FONT_SANS: &str = "Figtree";`,
   `pub const FONT_MONO: &str = "Geist Mono";`,
   "",
   ...Object.entries(Tokens.type).map(([token, value]) =>

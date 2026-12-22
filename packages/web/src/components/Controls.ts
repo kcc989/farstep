@@ -1,4 +1,6 @@
 import {
+  ALWAYS_ASKED,
+  ALWAYS_ASKED_LABELS,
   type Controls,
   type ControlsPatch,
   ControlsScope,
@@ -763,7 +765,9 @@ export const ApprovalCard = Html.component({
       const words = plan ? PLAN_WORDS : CALL_WORDS;
 
       const label =
-        Object.entries(TOOL_KEYS).find(([key]) => key === props.tool)?.[1] ?? props.tool;
+        ALWAYS_ASKED_LABELS.get(props.tool) ??
+        Object.entries(TOOL_KEYS).find(([key]) => key === props.tool)?.[1] ??
+        props.tool;
 
       const card = h.div.class("mcp-input approval", done !== null && "closed");
 
@@ -773,9 +777,17 @@ export const ApprovalCard = Html.component({
           : card
               .attr("tabindex", "-1")
               .onMount(FocusQuestion())
-              .on("keydown", ({ key }) => (model.reason === null ? answerOf(key) : undefined), {
-                preventDefault: true,
-              });
+              .on(
+                "keydown",
+                ({ key }) => {
+                  // A tool that is always asked about has no "allow in this chat" for 2 to press.
+                  if (model.reason !== null || (key === "2" && ALWAYS_ASKED.includes(props.tool)))
+                    return undefined;
+
+                  return answerOf(key);
+                },
+                { preventDefault: true },
+              );
 
       return asking.children(
         h.div
@@ -801,13 +813,15 @@ export const ApprovalCard = Html.component({
               ...(model.reason === null
                 ? [
                     choice(h, words.deny, 3, "button-quiet", ApprovalMessage.ClickedDeny()),
-                    choice(
-                      h,
-                      words.always,
-                      2,
-                      null,
-                      ApprovalMessage.Answered({ decision: "always" }),
-                    ),
+                    ALWAYS_ASKED.includes(props.tool)
+                      ? null
+                      : choice(
+                          h,
+                          words.always,
+                          2,
+                          null,
+                          ApprovalMessage.Answered({ decision: "always" }),
+                        ),
                     choice(
                       h,
                       words.once,

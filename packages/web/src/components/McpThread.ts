@@ -13,6 +13,7 @@ import { MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import { ApiClient } from "../client/ApiClient.ts";
 import { AnswerMcpInput, GetMcpApp } from "../client/Rpc.ts";
 import * as Session from "../client/Session.ts";
+import { icon } from "../ui/Icons.ts";
 
 /* ---------- Elicitation form ---------- */
 
@@ -141,6 +142,7 @@ const InputMessage = UiSchema.TaggedEnum({
   OpenedUrl: { key: Schema.String },
   Submitted: {},
   Declined: {},
+  Picked: { option: Schema.String },
   Answered: { ok: Schema.Boolean, error: Schema.NullOr(Schema.String) },
 });
 
@@ -220,7 +222,16 @@ const fieldView = (
   );
 };
 
+/** A question of the agent's own (`ask_owner`), not of an MCP server. */
+const isQuestion = (tool: string) => tool === "ask_owner";
+
 const headline = (server: string, tool: string, done: string | null) => {
+  if (isQuestion(tool)) {
+    if (done === null) return "A question for you";
+
+    return done === "accept" ? "You answered the question" : "Question closed";
+  }
+
   if (done === null) return `${server} needs your input to finish ${tool}`;
 
   if (done === "accept") return `You answered ${server}`;
@@ -304,6 +315,20 @@ export const McpInputCard = Html.component({
           ),
         );
       },
+      Picked: ($, { option }) =>
+        $.evolve({ sent: true, error: null }).run(
+          AnswerMcpInput.make({
+            threadId: ThreadId.make($.props.threadId),
+            inputId: $.props.inputId,
+            answers: { answer: { action: "accept", content: { answer: option } } },
+          }).pipe(
+            Command.match({
+              onSuccess: () => InputMessage.Answered({ ok: true, error: null }),
+              onFailure: () =>
+                InputMessage.Answered({ ok: false, error: "Could not send the answer." }),
+            }),
+          ),
+        ),
       Declined: ($) => {
         const answers: Record<string, McpInputAnswer> = {};
 
@@ -328,6 +353,36 @@ export const McpInputCard = Html.component({
     view: (h, model) => {
       const props = h.props;
       const closed = props.done !== null || model.sent;
+      const question = props.requests[0];
+      const choices = fieldsOf(question?.schema ?? null)[0]?.options ?? [];
+
+      // Choices are buttons: one press answers. The message box takes any other answer.
+      if (isQuestion(props.tool) && question !== undefined && choices.length > 0)
+        return h.div.class("mcp-input", closed && "closed").children(
+          h.div
+            .class("mcp-input-head")
+            .children(
+              icon(h, "chat", 15),
+              h.span.children(headline(props.server, props.tool, props.done)),
+            ),
+          h.p.class("mcp-input-message").children(question.message),
+          props.done !== null
+            ? null
+            : h.div.class("question-choices").children(
+                ...choices.map((item) =>
+                  h.button
+                    .key(item.value)
+                    .class("button")
+                    .attr("type", "button")
+                    .disabled(closed)
+                    .on("click", InputMessage.Picked({ option: item.value }))
+                    .children(item.label),
+                ),
+                h.p
+                  .class("field-hint")
+                  .children(model.error ?? "Or write your answer in the message box."),
+              ),
+        );
 
       return h.div.class("mcp-input", closed && "closed").children(
         h.div

@@ -1,0 +1,256 @@
+import { Entry, type McpInputAnswer } from "@farstep/contract/Thread";
+import type { RuntimeContext } from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Kv from "./Kv.ts";
+
+/**
+ * How a thread's agent waits without a running turn: reminders, the end of CI, and
+ * questions to the owner. Each comes back as the thread's next message.
+ *
+ * A thread that wakes itself could go on forever, so it may do so WAKES_LIMIT times;
+ * a message from the owner sets the count back.
+ */
+
+const WAKES_LIMIT = 20;
+const REMINDERS_LIMIT = 5;
+const WATCH_LIMIT = 5;
+const QUESTIONS_LIMIT = 3;
+
+const MINUTE_MS = 60_000;
+const SHORTEST_MIN = 5;
+const LONGEST_MIN = 30 * 24 * 60;
+
+/** CI that has not ended by then is told as it is. */
+const WATCH_MS = 3 * 60 * MINUTE_MS;
+
+/** A commit with no checks this long after the wait began has none. */
+const NO_CHECKS_MS = 5 * MINUTE_MS;
+
+const Reminder = Schema.Struct({ id: Schema.String, note: Schema.String });
+
+const Watch = Schema.Struct({ change: Schema.String, since: Schema.Number });
+
+const Question = Schema.Struct({ inputId: Schema.String, question: Schema.String });
+
+/** What `ci_status` says about a change now. Null: it could not be read. */
+export interface CiNow {
+  readonly state: "none" | "pending" | "success" | "failure";
+  readonly text: string;
+}
+
+export interface Deps {
+  readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
+  readonly now: () => number;
+  readonly append: (entry: Entry) => Effect.Effect<unknown, never, RuntimeContext>;
+  readonly enqueue: (
+    requestId: string,
+    text: string,
+    shown: Entry,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  readonly scheduleReminder: (
+    id: string,
+    afterMs: number,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  /** Call `lookAtCi` each minute, until `stopCi`. */
+  readonly startCi: Effect.Effect<void, never, RuntimeContext>;
+  readonly stopCi: Effect.Effect<void, never, RuntimeContext>;
+  readonly ciNow: (change: string) => Effect.Effect<CiNow | null, never, RuntimeContext>;
+  /** Auto-fix looks at this change too, and wakes the thread itself when CI fails. */
+  readonly autoFixes: (change: string) => Effect.Effect<boolean, never, RuntimeContext>;
+}
+
+const QUESTION = "ask:";
+
+/** Whether an McpInput entry is a question of Farstep's own. */
+export const isQuestion = (inputId: string) => inputId.startsWith(QUESTION);
+
+const notice = (text: string) => Entry.cases.Notice.make({ id: "", at: 0, text });
+
+export const make = (deps: Deps) => {
+  const { kv } = deps;
+
+  const wakes = kv.get(Schema.Number, "self-wakes").pipe(Effect.map(Option.getOrElse(() => 0)));
+
+  /** Count one wake. A string is why the thread may not wake itself now. */
+  const count = Effect.gen(function* () {
+    const used = yield* wakes;
+
+    if (used >= WAKES_LIMIT)
+      return `This thread woke itself ${WAKES_LIMIT} times since the owner last wrote, which is the limit. Tell the owner what you wait for, and end your turn.`;
+
+    yield* kv.put(Schema.Number, "self-wakes", used + 1);
+
+    return null;
+  });
+
+  const remind = (minutes: number, note: string) =>
+    Effect.gen(function* () {
+      if (minutes < SHORTEST_MIN || minutes > LONGEST_MIN)
+        return `Give ${SHORTEST_MIN} to ${LONGEST_MIN} minutes.`;
+
+      if ((yield* kv.list(Reminder, "wake:")).length >= REMINDERS_LIMIT)
+        return `This thread has ${REMINDERS_LIMIT} reminders already.`;
+
+      const full = yield* count;
+
+      if (full !== null) return full;
+
+      const id = crypto.randomUUID();
+
+      yield* kv.put(Reminder, `wake:${id}`, { id, note });
+      yield* deps.scheduleReminder(id, Math.round(minutes * MINUTE_MS));
+
+      return null;
+    }).pipe(Effect.orDie);
+
+  /** A reminder's time came. */
+  const ring = (id: string) =>
+    Effect.gen(function* () {
+      const stored = yield* kv.get(Reminder, `wake:${id}`);
+
+      if (Option.isNone(stored)) return;
+
+      yield* deps.enqueue(
+        `wake:${id}`,
+        `The reminder you set in this thread is due. Your note:\n\n${stored.value.note}`,
+        notice(`Reminder: ${stored.value.note.slice(0, 300)}`),
+      );
+      yield* kv.remove(`wake:${id}`);
+    }).pipe(Effect.orDie);
+
+  const watch = (change: string) =>
+    Effect.gen(function* () {
+      const key = `ci:${change}`;
+
+      if (Option.isSome(yield* kv.get(Watch, key))) return null;
+
+      if ((yield* kv.list(Watch, "ci:")).length >= WATCH_LIMIT)
+        return `This thread waits for ${WATCH_LIMIT} changes already.`;
+
+      const full = yield* count;
+
+      if (full !== null) return full;
+
+      yield* kv.put(Watch, key, { change, since: deps.now() });
+      yield* deps.startCi;
+
+      return null;
+    }).pipe(Effect.orDie);
+
+  /** Look at each change this thread waits for; the ones that ended wake it. */
+  const lookAtCi = Effect.gen(function* () {
+    for (const [key, item] of yield* kv.list(Watch, "ci:")) {
+      const ci = yield* deps.ciNow(item.change);
+      const waited = deps.now() - item.since;
+      const late = waited > WATCH_MS;
+
+      const ended =
+        ci !== null &&
+        (ci.state === "success" ||
+          ci.state === "failure" ||
+          (ci.state === "none" && waited > NO_CHECKS_MS));
+
+      if (!ended && !late) continue;
+
+      // One failure must not run two turns.
+      if (ci?.state === "failure" && (yield* deps.autoFixes(item.change))) {
+        yield* kv.remove(key);
+        continue;
+      }
+
+      yield* deps.enqueue(
+        `ci:${item.change}:${item.since}`,
+        `${ended ? "The CI you waited for ended." : "The CI you waited for has not ended after three hours."}\n\n${ci?.text ?? `The checks of ${item.change} could not be read.`}${ci?.state === "failure" ? "\n\nRead the failed check with ci_log." : ""}`,
+        notice(
+          `CI of ${item.change}: ${ended ? (ci.state === "none" ? "no checks" : ci.state === "success" ? "passed" : "failed") : "no result after three hours"}.`,
+        ),
+      );
+      yield* kv.remove(key);
+    }
+
+    if ((yield* kv.list(Watch, "ci:")).length === 0) yield* deps.stopCi;
+  }).pipe(Effect.orDie);
+
+  const questions = kv.list(Question, QUESTION).pipe(
+    Effect.map((rows) => rows.map(([, item]) => item)),
+    Effect.orDie,
+  );
+
+  /** Show the owner a card: choices to press, or a field to fill in. */
+  const ask = (question: string, options: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      if ((yield* questions).length >= QUESTIONS_LIMIT)
+        return "The owner has three questions of yours already. End your turn and wait.";
+
+      const inputId = `${QUESTION}${crypto.randomUUID()}`;
+
+      yield* kv.put(Question, inputId, { inputId, question });
+      yield* deps.append(
+        Entry.cases.McpInput.make({
+          id: "",
+          at: 0,
+          inputId,
+          server: "Farstep",
+          tool: "ask_owner",
+          requests: [
+            {
+              key: "answer",
+              mode: "form",
+              message: question,
+              url: null,
+              schema: JSON.stringify({
+                type: "object",
+                properties: {
+                  answer:
+                    options.length === 0
+                      ? { type: "string", title: "Your answer" }
+                      : { type: "string", title: "Your answer", enum: options },
+                },
+                required: ["answer"],
+              }),
+            },
+          ],
+        }),
+      );
+
+      return null;
+    }).pipe(Effect.orDie);
+
+  const close = (inputId: string, action: "accept" | "decline" | "cancel") =>
+    kv
+      .remove(inputId)
+      .pipe(Effect.as(Entry.cases.McpInputDone.make({ id: "", at: 0, inputId, action })));
+
+  /** The owner answered a card. */
+  const answer = (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
+    Effect.gen(function* () {
+      const stored = yield* kv.get(Question, inputId);
+
+      if (Option.isNone(stored)) return;
+
+      const given = answers["answer"] ?? { action: "cancel" as const };
+      const said = given.action === "accept" ? String(given.content?.["answer"] ?? "") : "";
+      const done = yield* close(inputId, given.action);
+
+      if (said !== "") yield* deps.append(notice(`Your answer: ${said}`));
+
+      yield* deps.enqueue(
+        inputId,
+        said === ""
+          ? `The owner did not answer your question "${stored.value.question}". Go on with your best judgment, or stop if you cannot.`
+          : `The owner answered your question "${stored.value.question}":\n\n${said}`,
+        done,
+      );
+    }).pipe(Effect.orDie);
+
+  /** The owner wrote: open cards are answered by that message, and the wake count starts again. */
+  const ownerWrote = Effect.gen(function* () {
+    yield* kv.put(Schema.Number, "self-wakes", 0);
+
+    for (const item of yield* questions) yield* deps.append(yield* close(item.inputId, "cancel"));
+  }).pipe(Effect.orDie);
+
+  return { remind, ring, watch, lookAtCi, ask, answer, ownerWrote, questions };
+};

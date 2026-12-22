@@ -387,7 +387,7 @@ const generalSeed: ReadonlyArray<MemoryFile> = [
   {
     path: "design-taste.md",
     content:
-      "# Design taste\n\n- Sans-serif only. Geist for everything; never a serif face.\n- Close to Claude: flat, little depth, one accent color for things that need attention.\n- Real provider logos instead of monograms.\n- Do not run design iterations without being asked.\n",
+      "# Design taste\n\n- Sans-serif only. Figtree for everything; never a serif face.\n- Close to Claude: flat, little depth, one accent color for things that need attention.\n- Real provider logos instead of monograms.\n- Do not run design iterations without being asked.\n",
   },
   {
     path: "git-workflow.md",
@@ -1140,6 +1140,52 @@ addThread(
       approvalId: "appr_demo",
       tool: "bash",
       input: JSON.stringify({ command: "rm -rf packages/*/dist" }),
+    }),
+  ],
+);
+
+addThread(
+  summary("thr_ask", "Move the export job", "WaitingOnYou", 3, {
+    waitingReason: "Where should finished exports be stored?",
+  }),
+  [
+    Entry.cases.User.make({
+      id: "q1",
+      at: now - 6 * MINUTE,
+      text: "Move the export job out of the web server.",
+    }),
+    Entry.cases.McpInput.make({
+      id: "q2",
+      at: now - 5 * MINUTE,
+      inputId: "ask:demo",
+      server: "Farstep",
+      tool: "ask_owner",
+      requests: [
+        {
+          key: "answer",
+          mode: "form",
+          message: "Where should finished exports be stored?",
+          url: null,
+          schema: JSON.stringify({
+            type: "object",
+            properties: {
+              answer: {
+                type: "string",
+                title: "Your answer",
+                enum: ["In R2, deleted after 30 days", "In R2, kept forever", "Only sent by email"],
+              },
+            },
+            required: ["answer"],
+          }),
+        },
+      ],
+    }),
+    Entry.cases.Approval.make({
+      id: "q3",
+      at: now - 4 * MINUTE,
+      approvalId: "appr_merge",
+      tool: "mcp__project__change_merge",
+      input: JSON.stringify({ change: "acme/app#9", title: "Add search", commit: "4a436bc" }),
     }),
   ],
 );

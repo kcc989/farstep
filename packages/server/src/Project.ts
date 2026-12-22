@@ -66,6 +66,7 @@ import * as Crypto from "./lib/Crypto.ts";
 import * as Linear from "./lib/Linear.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
+import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
 import * as AgentMemory from "./lib/AgentMemory.ts";
@@ -94,6 +95,29 @@ const RelayLog = Schema.Struct({ at: Schema.Array(Schema.Number) });
 const RELAY_LIMIT = 6;
 const RELAY_WINDOW_MS = 3_600_000;
 const RELAY_TEXT_LIMIT = 8000;
+
+/** The same message from one thread within this time is one message (a tool call and a block). */
+const RELAY_SAME_MS = 600_000;
+
+/** Threads that one thread's agent may start in an hour, and all agents of a project together. */
+const START_LIMIT = 3;
+const PROJECT_START_LIMIT = 10;
+
+/** Issues that one thread's agent may create in an hour. */
+const AGENT_ISSUE_LIMIT = 20;
+
+/** An agent's request that this project does not take, and why. */
+const refused = (reason: string) => ({ ok: false as const, reason });
+
+/** A short key for a text: FNV-1a. It names a repeat, it protects nothing. */
+const textKey = (text: string) => {
+  let hash = 0x811c9dc5;
+
+  for (let index = 0; index < text.length; index += 1)
+    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
+
+  return (hash >>> 0).toString(36);
+};
 
 const sameChoice = (a: ModelChoice | null, b: ModelChoice | null) =>
   a?.credentialId === b?.credentialId && a?.model === b?.model;
@@ -601,7 +625,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           const linear = linearToken === null ? [] : [LINEAR_SERVER];
 
           const connected = project.mcp
-            .filter((connection) => connection.status === "active")
+            .filter(
+              // Its name was free before the built-in server took it.
+              (connection) => connection.status === "active" && connection.name !== PROJECT_SERVER,
+            )
             .map((connection) => connection.name);
 
           const servers = [...connected, ...linear];
@@ -641,7 +668,13 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               model,
               repositories: [],
               setupScript: environment?.setupScript ?? "",
-              mcp: [Memory.MEMORY_SERVER, CARDS_SERVER, Artifacts.ARTIFACTS_SERVER, ...servers],
+              mcp: [
+                Memory.MEMORY_SERVER,
+                CARDS_SERVER,
+                Artifacts.ARTIFACTS_SERVER,
+                PROJECT_SERVER,
+                ...servers,
+              ],
               ...environmentContext,
               claude,
               controls: layers,
@@ -690,6 +723,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               CARDS_SERVER,
               FILES_SERVER,
               Artifacts.ARTIFACTS_SERVER,
+              PROJECT_SERVER,
               ...servers,
             ],
             ...environmentContext,
@@ -1022,6 +1056,73 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
       eventRunner.run = (subscriptionId) => events.tick(subscriptionId).pipe(Effect.ignore);
 
+      /** The thread whose agent asks to start one, or why it may not. */
+      const starterOf = (from: string, orchestratorToo = false) =>
+        Effect.gen(function* () {
+          const project = yield* info;
+          const sender = (yield* summaries).find((summary) => summary.id === from);
+
+          if (sender === undefined) return refused("the caller is not a thread of this project");
+
+          if (project.kind === "conversation") return refused("this chat belongs to no project");
+
+          if (sender.kind !== "worker" && !orchestratorToo)
+            return refused("the project chat starts threads with its reply's blocks");
+
+          return { ok: true as const, sender };
+        });
+
+      /** The times under `key` within the last hour. */
+      const lastHour = (key: string, now: number) =>
+        kv.get(RelayLog, key).pipe(
+          Effect.map(
+            Option.match({
+              onNone: (): ReadonlyArray<number> => [],
+              onSome: (log) => log.at.filter((at) => now - at < RELAY_WINDOW_MS),
+            }),
+          ),
+        );
+
+      /** Count one start by an agent. A string says which limit is reached; nothing is counted then. */
+      const countStart = (sender: ThreadSummary) =>
+        Effect.gen(function* () {
+          const now = Date.now();
+          const own = yield* lastHour(`starts:${sender.id}`, now);
+          const all = yield* lastHour("starts:all", now);
+
+          // The project chat acts for the owner: only the project's limit holds it.
+          if (sender.kind === "worker" && own.length >= START_LIMIT)
+            return `this thread started ${START_LIMIT} threads in the last hour, which is the limit. Do the work yourself, or ask the owner.`;
+
+          if (all.length >= PROJECT_START_LIMIT)
+            return `the agents of this project started ${PROJECT_START_LIMIT} threads in the last hour, which is the limit. Do the work yourself, or ask the owner.`;
+
+          yield* kv.put(RelayLog, `starts:${sender.id}`, { at: [...own, now] });
+          yield* kv.put(RelayLog, "starts:all", { at: [...all, now] });
+
+          return null;
+        });
+
+      /** A new worker thread for an issue, saved on the issue. */
+      const startIssueThread = (issue: Issue) =>
+        Effect.gen(function* () {
+          // The old thread's id is in the request id: a second press starts no second thread.
+          const summary = yield* startWorker(
+            `#${issue.number} ${issue.title}`.slice(0, 200),
+            issueTask(issue),
+            `issue:${issue.id}:${issue.threadId ?? "first"}`,
+          );
+
+          const saved = yield* saveIssue({
+            ...issue,
+            state: "open",
+            threadId: summary.id,
+            updatedAt: Date.now(),
+          });
+
+          return { summary, issue: saved };
+        });
+
       return {
         init: (args: ProjectInit) =>
           Effect.gen(function* () {
@@ -1292,7 +1393,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
             const targetId = to === "project" ? project.orchestratorId : to;
             const target = all.find((summary) => summary.id === targetId);
 
-            if (sender === undefined) return;
+            if (sender === undefined) return "the sender is not a thread of this project";
 
             if (target === undefined || sender.id === target.id) {
               yield* threads.getByName(sender.id).note(
@@ -1304,7 +1405,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                 requestId,
               );
 
-              return;
+              return `no other thread has the id ${to}`;
             }
 
             const now = Date.now();
@@ -1331,15 +1432,21 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                 requestId,
               );
 
-              return;
+              return `at most ${RELAY_LIMIT} messages an hour`;
             }
+
+            const body = text.trim().slice(0, RELAY_TEXT_LIMIT);
+            const same = `relay-same:${sender.id}:${textKey(`${target.id}|${body}`)}`;
+            const sameAt = Option.getOrElse(yield* kv.get(Schema.Number, same), () => 0);
+
+            // A tool call and a block with the same words: the message goes once.
+            if (!again && now - sameAt < RELAY_SAME_MS) return null;
 
             if (!again) {
               yield* kv.put(RelayLog, `relay:${sender.id}`, { at: [...window, now] });
               yield* kv.put(Schema.Number, counted, now);
+              yield* kv.put(Schema.Number, same, now);
             }
-
-            const body = text.trim().slice(0, RELAY_TEXT_LIMIT);
 
             yield* senderThread.note(
               Entry.cases.Message.make({
@@ -1368,6 +1475,121 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
                 text: body,
               }),
             );
+
+            return null;
+          }),
+
+        /**
+         * A worker's agent starts another worker thread (the `project` tool server). The
+         * same title and task from one thread is the same thread. Starts are limited by
+         * thread and by project, so agents that start each other stop.
+         */
+        agentStart: (from: string, title: string, task: string) =>
+          Effect.gen(function* () {
+            const caller = yield* starterOf(from);
+
+            if (!caller.ok) return caller;
+
+            const { sender } = caller;
+
+            const requestId = `agent:${sender.id}:${textKey(`${title}|${task}`)}`;
+            const before = yield* kv.get(ThreadId, `starting:${requestId}`);
+
+            if (Option.isNone(before)) {
+              const full = yield* countStart(sender);
+
+              if (full !== null) return { ok: false as const, reason: full };
+            }
+
+            const summary = yield* startWorker(
+              title,
+              `Task from the thread "${sender.title}" (id ${sender.id}):\n\n${task}`,
+              requestId,
+            );
+
+            yield* threads.getByName(sender.id).note(
+              Entry.cases.Routed.make({
+                id: "",
+                at: 0,
+                threadId: summary.id,
+                title: summary.title,
+                action: "started",
+              }),
+              requestId,
+            );
+
+            return { ok: true as const, id: summary.id, title: summary.title };
+          }),
+
+        /**
+         * A thread's agent starts work on a GitHub issue. `key` is the issue; the thread it
+         * has already is kept while that thread is not resolved.
+         */
+        agentStartGithubIssue: (from: string, key: string, title: string, task: string) =>
+          Effect.gen(function* () {
+            const caller = yield* starterOf(from, true);
+
+            if (!caller.ok) return caller;
+
+            const kept = `github-issue:${key}`;
+            const last = Option.getOrNull(yield* kv.get(ThreadId, kept));
+            const current = (yield* summaries).find((thread) => thread.id === last);
+
+            if (current !== undefined && current.state !== "Resolved")
+              return { ok: true as const, id: current.id, title: current.title };
+
+            const full = yield* countStart(caller.sender);
+
+            if (full !== null) return { ok: false as const, reason: full };
+
+            const summary = yield* startWorker(title, task, `${kept}:${last ?? "first"}`);
+
+            yield* kv.put(ThreadId, kept, summary.id);
+
+            return { ok: true as const, id: summary.id, title: summary.title };
+          }),
+
+        /** Count one issue by a thread's agent. A string is why it may not create one now. */
+        countAgentIssue: (from: string) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const own = yield* lastHour(`agent-issues:${from}`, now);
+
+            if (own.length >= AGENT_ISSUE_LIMIT)
+              return `at most ${AGENT_ISSUE_LIMIT} issues an hour from one thread`;
+
+            yield* kv.put(RelayLog, `agent-issues:${from}`, { at: [...own, now] });
+
+            return null;
+          }),
+
+        /** A thread's agent starts work on an issue, within the same limits as `agentStart`. */
+        agentStartIssue: (from: string, number: number) =>
+          Effect.gen(function* () {
+            const caller = yield* starterOf(from, true);
+
+            if (!caller.ok) return caller;
+
+            const { sender } = caller;
+
+            const issue = (yield* issues).find((item) => item.number === number);
+
+            if (issue === undefined)
+              return { ok: false as const, reason: `no issue has the number ${number}` };
+
+            const all = yield* summaries;
+            const current = all.find((thread) => thread.id === issue.threadId);
+
+            if (current !== undefined && current.state !== "Resolved")
+              return { ok: true as const, id: current.id, title: current.title };
+
+            const full = yield* countStart(sender);
+
+            if (full !== null) return { ok: false as const, reason: full };
+
+            const { summary } = yield* startIssueThread(issue);
+
+            return { ok: true as const, id: summary.id, title: summary.title };
           }),
 
         /**
@@ -1560,19 +1782,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
             if (current !== undefined && current.state !== "Resolved") return issue;
 
-            // The old thread's id is in the request id: a second press starts no second thread.
-            const summary = yield* startWorker(
-              `#${issue.number} ${issue.title}`.slice(0, 200),
-              issueTask(issue),
-              `issue:${issue.id}:${issue.threadId ?? "first"}`,
-            );
-
-            return yield* saveIssue({
-              ...issue,
-              state: "open",
-              threadId: summary.id,
-              updatedAt: Date.now(),
-            });
+            return (yield* startIssueThread(issue)).issue;
           }),
 
         /** Memory stored here before it moved to git: the seed of the project's repository. */

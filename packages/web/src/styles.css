@@ -151,7 +151,7 @@ button {
 .sidebar {
   overflow: hidden;
   min-height: 0;
-  background: var(--canvas);
+  background: var(--side);
 }
 
 .sheet {
@@ -269,6 +269,7 @@ button {
 }
 
 .side-row {
+  position: relative;
   display: flex;
   height: 34px;
   flex: none;
@@ -276,7 +277,7 @@ button {
   padding: 0 10px;
   border-radius: var(--radius-button);
   color: var(--ink);
-  gap: 10px;
+  gap: 11px;
   text-decoration: none;
   transition: background-color var(--duration) var(--easing);
 }
@@ -295,15 +296,14 @@ button.side-row {
 
 .side-row.selected {
   background: var(--side-selected);
-  font-weight: 500;
 }
 
 .side-icon {
   display: grid;
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   flex: none;
-  color: var(--side-ink-2);
+  color: var(--ink);
   place-items: center;
 }
 
@@ -324,6 +324,8 @@ button.side-row {
 }
 
 .side-hint {
+  position: absolute;
+  right: 10px;
   color: var(--side-ink-3);
   font-size: 13px;
   opacity: 0;
@@ -348,21 +350,20 @@ button.side-row {
 .side-scroll {
   overflow: auto;
   flex: 1;
-  padding: 8px 12px 12px;
+  padding: 2px 12px 12px;
   scrollbar-width: thin;
 }
 
 .side-group {
   display: flex;
   flex-direction: column;
-  margin-top: 14px;
+  margin-top: 22px;
 }
 
 .side-group-label {
   padding: 0 10px 6px;
   color: var(--side-ink-3);
   font-size: var(--text-meta);
-  font-weight: 500;
 }
 
 .side-account {
@@ -429,8 +430,11 @@ button.side-row {
 }
 
 .side-account-name {
+  overflow: hidden;
+  min-width: 0;
   flex: 1;
-  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .side-account-meta {
@@ -4181,18 +4185,18 @@ input.search-input:focus {
 /* ---------- Project context: the Context tab of the project rail, and its page ---------- */
 
 .shell {
-  --side: var(--sidebar-width);
+  --side-space: var(--sidebar-width);
 }
 
 .shell.collapsed {
-  --side: 0px;
+  --side-space: 0px;
 }
 
 /* The person's own width (client/Sizes.ts), or a third of the page. 360px stay for the chat. */
 .thread {
   --panel-width: max(
     360px,
-    min(var(--panel-size, clamp(360px, 34vw, 480px)), 100vw - var(--side, 0px) - 360px)
+    min(var(--panel-size, clamp(360px, 34vw, 480px)), 100vw - var(--side-space, 0px) - 360px)
   );
 
   position: relative;
@@ -6329,6 +6333,26 @@ input.search-input:focus {
 .mcp-input-message {
   margin: 0;
   color: var(--ink-2);
+}
+
+.question-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.question-choices .button {
+  height: auto;
+  min-height: 36px;
+  justify-content: flex-start;
+  padding-block: 8px;
+  text-align: left;
+  white-space: normal;
+}
+
+.question-choices .field-hint {
+  margin: 0;
 }
 
 .mcp-input fieldset {

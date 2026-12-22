@@ -43,11 +43,13 @@ use app::{Route, State};
 use generated::tokens;
 use rune::{AppSpec, MenuItem};
 
-/// Geist and Geist Mono, as the web app loads them (sans serif only).
+/// Figtree and Geist Mono, as the web app loads them (sans serif only).
 const FONTS: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
-    include_bytes!("../assets/fonts/Geist-Medium.ttf"),
-    include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Regular.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Medium.ttf"),
+    include_bytes!("../assets/fonts/Figtree-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Figtree-Italic.ttf"),
+    include_bytes!("../assets/fonts/Figtree-SemiBoldItalic.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
     include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
 ];
@@ -104,6 +106,7 @@ const SCENES: &[Scene] = &[
     ("mcp", |s| open_window(s, Route::Mcp("proj_farstep".into()))),
     ("skills", |s| open_window(s, Route::Skills("proj_farstep".into()))),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
+    ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("models", |s| open(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),
@@ -225,6 +228,8 @@ fn main() -> std::process::ExitCode {
     })
     // The window's buttons stand in the middle of the sidebar's top row (`TOP_ROW`).
     .chrome(rune::Chrome { traffic_lights: Some((18.0, 21.0)), ..rune::Chrome::DEFAULT })
+    // The weight the web app draws: macOS smoothing makes light text on dark look bold.
+    .font_smoothing(rune::FontSmoothing::Off)
     .on_key_capture(keys::first)
     .on_open_url(app::open_url)
     .on_placement(update::moved)

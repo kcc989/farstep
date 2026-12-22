@@ -131,7 +131,12 @@ pub fn rest(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Key::Text(text) = &ev.key else { return false };
     let free = s.denying.is_none() && s.layer.is_none();
     let Some(id) = open_approval(s).filter(|_| free) else { return false };
+    // A tool that is always asked about has no "allow in this chat".
+    let always_asked = s.data.entries.iter().any(|entry| {
+        matches!(entry, Entry::Approval { approval_id, tool, .. } if *approval_id == id && crate::ui::thread::ALWAYS_ASKED.contains(&tool.as_str()))
+    });
     match text.as_str() {
+        "2" if always_asked => return false,
         "1" => answer_approval(s, &id, EntryApprovalDoneDecision::Once),
         "2" => answer_approval(s, &id, EntryApprovalDoneDecision::Always),
         "3" => start_deny(s, tx, &id),

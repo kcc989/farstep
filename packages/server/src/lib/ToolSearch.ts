@@ -1,6 +1,7 @@
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import { FILES_SERVER } from "./FilesMcp.ts";
+import { PROJECT_SERVER } from "./ProjectMcp.ts";
 import type { McpTool } from "./McpThread.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
 
@@ -14,6 +15,7 @@ const CORE: ReadonlySet<string> = new Set([
   MEMORY_SERVER,
   CARDS_SERVER,
   FILES_SERVER,
+  PROJECT_SERVER,
   ARTIFACTS_SERVER,
 ]);
 
