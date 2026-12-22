@@ -1,0 +1,38 @@
+---
+title: Start your first project
+description: Connect a model, add a repository and get your first change from an agent.
+---
+
+A new deployment opens a short welcome flow. This page follows the same order, then takes you to your first change.
+
+1. **Connect a model.** Sign in to Claude, ChatGPT or Antigravity, or add an API key. This is the only step that agents need. [Models and sign-ins](/agents/models/) says what each one can do.
+
+2. **Connect GitHub, if your code is there.** Farstep makes a GitHub App for your deployment and asks which repositories agents may use. See [GitHub](/connect/github/). You can also keep the code [in Farstep](/use/review/#code-stored-in-farstep), with no GitHub account.
+
+3. **Press New project.** Give it a name. Under **Where should the code live?**, choose a repository on GitHub or start new code in Farstep. You can add files that every thread can read.
+
+4. **Say what you want to work on.** Your words become the first message in the project's chat:
+
+   > The search page takes four seconds to load. Find out why and fix it.
+
+5. **Watch the thread.** The project chat starts a thread, and it shows in the **Threads** tab. Open it to see each step, or leave it to work.
+
+6. **Review the change.** When the thread shows **Ready for review**, open it and press **Review changes**. Comment on lines that need work, or merge.
+
+## Good first messages
+
+Tell the agent the result you want and how you will know it is done. You do not need to name files.
+
+- "Read through the repository. Tell me how it is organized and what looks unfinished."
+- "Our CI takes 14 minutes. Get it under 5 without removing tests."
+- "Add dark mode to the settings page. It must follow the system setting."
+
+Put several tasks in one message if they are independent. The project chat starts a thread for each one.
+
+## Give the project its context
+
+The more a project knows, the less you repeat. These three help most:
+
+- **Instructions**: rules for every thread, such as "Use pnpm. Run the tests before you open a pull request."
+- **[An environment](/agents/environments/)**: a setup script that installs what your code needs, so tests run.
+- **[Files](/use/context/)**: designs, specs or data that threads can read.

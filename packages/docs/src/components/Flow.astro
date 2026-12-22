@@ -1,0 +1,99 @@
+---
+/** How work moves through a project: you, the project chat, its threads, and what they give back. */
+const threads = [
+  { title: "Fix the slow search page", result: "Pull request ready" },
+  { title: "Update the dependencies", result: "Working" },
+  { title: "Why do sign-ins fail on Safari?", result: "Has a question" },
+];
+---
+
+<figure class="flow not-content">
+  <div class="stop">
+    <span class="name">You</span>
+    <p class="bubble">Speed up search, update our packages, and find the Safari bug.</p>
+  </div>
+  <div class="link" aria-hidden="true"></div>
+  <div class="stop">
+    <span class="name">Project chat</span>
+    <p class="text">Splits the work, starts threads and tells you what they report.</p>
+  </div>
+  <div class="link" aria-hidden="true"></div>
+  <div class="stop">
+    <span class="name">Threads, each in its own workspace</span>
+    <ul>
+      {threads.map(({ title, result }) => (
+        <li>
+          <span>{title}</span>
+          <span class="result">{result}</span>
+        </li>
+      ))}
+    </ul>
+  </div>
+</figure>
+
+<style>
+  .flow {
+    margin: 2rem 0;
+    padding: 1.5rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sheet);
+    background: var(--canvas);
+  }
+
+  .name {
+    display: block;
+    margin-bottom: 0.5rem;
+    color: var(--ink-3);
+    font-size: 0.8125rem;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .bubble {
+    width: fit-content;
+    padding: 0.625rem 0.875rem;
+    border-radius: var(--radius-composer);
+    background: var(--primary);
+    color: var(--on-primary);
+  }
+
+  .text {
+    color: var(--ink);
+  }
+
+  .link {
+    width: 1px;
+    height: 1.25rem;
+    margin: 0.75rem 0 0.75rem 1rem;
+    background: var(--ink-3);
+  }
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-radius: var(--radius-card);
+    background: var(--raised);
+    box-shadow: var(--shadow-group);
+  }
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.125rem 1rem;
+    padding: 0.625rem 0.875rem;
+    color: var(--ink);
+    font-size: 0.9375rem;
+  }
+
+  li + li {
+    border-top: 1px solid var(--line);
+  }
+
+  .result {
+    color: var(--ink-3);
+  }
+</style>

@@ -1,0 +1,161 @@
+/* Starlight in Farstep's look. Every color, font and corner is a token from
+   packages/design/src/Tokens.ts, which astro.config.ts puts in the page. */
+
+:root,
+:root[data-theme="light"],
+:root[data-theme="dark"] {
+  --sl-font: var(--font-sans);
+  --sl-font-mono: var(--font-mono);
+
+  --sl-color-white: var(--ink);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: var(--prose);
+  --sl-color-gray-3: var(--ink-2);
+  --sl-color-gray-4: var(--ink-3);
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: var(--sunken);
+  --sl-color-gray-7: var(--sunken);
+  --sl-color-black: var(--sheet);
+
+  --sl-color-text: var(--prose);
+  --sl-color-text-accent: var(--signal);
+  --sl-color-accent: var(--signal);
+  --sl-color-accent-low: var(--bubble);
+  --sl-color-accent-high: var(--ink);
+  --sl-color-bg: var(--sheet);
+  --sl-color-bg-nav: var(--sheet);
+  --sl-color-bg-sidebar: var(--canvas);
+  --sl-color-bg-inline-code: var(--bubble);
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline-shade: var(--line);
+
+  --sl-text-h1: 2rem;
+  --sl-text-h2: 1.375rem;
+  --sl-text-h3: 1.125rem;
+  --sl-text-h4: 1rem;
+  --sl-line-height: 1.65;
+  --sl-line-height-headings: 1.25;
+  --sl-content-width: 44rem;
+  --sl-sidebar-width: 17rem;
+}
+
+h1,
+h2,
+h3,
+h4,
+.site-title {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.site-title {
+  color: var(--ink);
+  font-size: 1.0625rem;
+  gap: 0.5rem;
+}
+
+.site-title img {
+  height: 1.375rem;
+}
+
+/* One quiet column: no rule under the title, and small headings around the text. */
+.main-pane .content-panel + .content-panel {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.main-pane .content-panel:first-child {
+  padding-bottom: 1rem;
+}
+
+.right-sidebar h2 {
+  color: var(--ink-3);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.social-icons a {
+  color: var(--ink-2);
+}
+
+/* The sidebar's rows, as in the app: gray only, a soft fill for the open page. */
+.sidebar-content .large {
+  color: var(--side-ink-3);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.sidebar-content a {
+  border-radius: var(--radius-control);
+  color: var(--side-ink-2);
+  font-size: 0.875rem;
+}
+
+.sidebar-content a:hover {
+  background: var(--side-hover);
+  color: var(--ink);
+}
+
+.sidebar-content a[aria-current="page"],
+.sidebar-content a[aria-current="page"]:hover {
+  background: var(--side-selected);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.sl-markdown-content a:not(:where(.not-content *)) {
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+.sl-markdown-content code:not(:where(.not-content *)) {
+  border-radius: 5px;
+}
+
+.sl-markdown-content table:not(:where(.not-content *)) {
+  font-size: 0.9375rem;
+}
+
+.sl-markdown-content :is(th, td):not(:where(.not-content *)) {
+  vertical-align: top;
+}
+
+.sl-markdown-content :is(th, td):first-child:not(:where(.not-content *)) {
+  min-width: 9rem;
+}
+
+.starlight-aside {
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  color: var(--prose);
+}
+
+.starlight-aside__title {
+  color: var(--ink);
+  font-size: 0.9375rem;
+}
+
+.starlight-aside--caution .starlight-aside__title,
+.starlight-aside--danger .starlight-aside__title {
+  color: var(--danger);
+}
+
+.pagination-links a,
+.sl-link-card {
+  border-radius: var(--radius-card);
+  box-shadow: none;
+}
+
+site-search button {
+  border-radius: var(--radius-button);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-content a {
+    transition:
+      background-color var(--duration) var(--easing),
+      color var(--duration) var(--easing);
+  }
+}

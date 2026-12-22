@@ -1,0 +1,60 @@
+---
+title: Chats
+description: Use a chat for questions and one-off work, with files, voice, commands and side questions.
+---
+
+A chat is one conversation with an agent, with no project around it. Use it to ask a question, search the web, write a script or make a page. Press **New chat**, or ⇧⌘O.
+
+For work on a codebase, make a [project](/start/first-project/) instead. It can run many threads and remembers more about the work.
+
+## The message box
+
+| To do this                          | Use                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------ |
+| Add files or images                 | **+**, or paste or drop them. Up to 10 files, 30 MB each.                |
+| Run a skill or command              | Type `/`                                                                 |
+| Name a file, thread or connection   | Type `@`                                                                 |
+| Speak your message                  | The microphone. Farstep writes your words in the box, and you send them. |
+| Change model, effort or permissions | The controls below the box                                               |
+
+Voice input uses your OpenRouter key. Without one, the microphone uses your browser's own dictation, where the browser has it.
+
+These commands work in every chat:
+
+| Command                   | What it does                                                             |
+| ------------------------- | ------------------------------------------------------------------------ |
+| `/stop`                   | Stops the current turn                                                   |
+| `/resolve`                | Marks the thread resolved                                                |
+| `/context`                | Opens the project's context panel                                        |
+| `/land`                   | Merges the thread's pull request or change (threads only)                |
+| `/compact [instructions]` | Summarizes the earlier conversation to free context (not on Antigravity) |
+
+Your own [skills and commands](/agents/skills/) are in the same list.
+
+## Write while the agent works
+
+A message you send while the agent works waits for the end of its turn. You can edit it, remove it, or press **Send now** to stop the current turn and run your message next.
+
+Press Esc to stop the agent.
+
+## Ask on the side
+
+Press ⌘; to ask a side question, such as "Why did it change that file?" The answer comes from the chat, and nothing is added to it. Side questions need a ChatGPT sign-in, an OpenRouter key or an Anthropic key.
+
+## Change what you said
+
+Point at a message to copy or edit it. **Edit** removes the messages after it and sends your new text. Files and branches do not change.
+
+**Fork from here** starts a new thread with a copy of the conversation to that point. The first thread stays as it is.
+
+## Share and export
+
+**Share or export**, in the chat's menu, makes a read-only link. People with the link see the messages up to that moment and the names of the tools. They do not see tool output, thinking or files. Press **Update to now** to include newer messages, or **Turn off link** to end access.
+
+If your deployment is behind [Cloudflare Access](/deploy/access/), people must pass Access to open the link.
+
+You can also export the conversation as Markdown (with or without tool calls) or JSON.
+
+## How much context is left
+
+The ring below the message box shows how full the model's context is. Press it for the numbers, and press **Compact** to summarize the earlier conversation.

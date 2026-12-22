@@ -1,0 +1,33 @@
+---
+title: Keyboard shortcuts
+description: Every key in the Farstep app.
+---
+
+Press ⌘/ in the app to see this list. On Windows and Linux, use Ctrl for ⌘ and Alt for ⌥.
+
+## Anywhere
+
+| Keys      | What it does                            |
+| --------- | --------------------------------------- |
+| ⌘K        | Search                                  |
+| ⇧⌘O       | New chat                                |
+| ⌥↑ and ⌥↓ | Previous or next chat or project        |
+| ⌘/        | This list                               |
+| Esc       | Close what is on top, or stop the agent |
+
+## In a chat
+
+| Keys    | What it does                                   |
+| ------- | ---------------------------------------------- |
+| Enter   | Send. While the agent works, the message waits |
+| ⇧Enter  | New line                                       |
+| ↑       | Edit the last message, in an empty box         |
+| /       | Skills and commands                            |
+| @       | Files, threads and connections                 |
+| ⌘.      | Model                                          |
+| ⇧⌘.     | Permission mode                                |
+| ⌘\\     | Review changes                                 |
+| ⌘;      | Side question, which adds nothing to the chat  |
+| ⌘'      | More or less detail of the agent's work        |
+| Tab     | Use the suggested message, in an empty box     |
+| 1, 2, 3 | Answer a permission question                   |

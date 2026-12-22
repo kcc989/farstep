@@ -1,0 +1,36 @@
+---
+title: Security
+description: What each part of Farstep can read, and how it keeps keys away from agents.
+---
+
+Agents run commands and read text from the internet. Farstep assumes that an agent can be tricked, and keeps your keys where the agent cannot reach them.
+
+## Where your keys are
+
+| Secret                                    | Who can read it                                                                  |
+| ----------------------------------------- | -------------------------------------------------------------------------------- |
+| Network secrets, GitHub and Linear tokens | The proxy, which adds them after a request leaves the container                  |
+| MCP tokens                                | The gateway that calls the MCP server                                            |
+| ChatGPT, OpenRouter and Anthropic API     | The server. They never enter a container.                                        |
+| Claude and Antigravity sign-ins           | The container that runs that provider's own CLI. The CLI cannot work without it. |
+
+Farstep encrypts credentials and secrets where it stores them. The app shows only their names, never their values.
+
+:::caution
+With Claude and Antigravity, the sign-in is in the thread's container, so an agent in that thread could read it. If this matters for your work, use ChatGPT or an API key for those projects.
+:::
+
+## What a container can do
+
+- It has no direct internet. Every request goes through the proxy, which checks the host against the [network access](/agents/environments/#network-access) you set.
+- A thread works on its own branch. Agents cannot push to the default branch of code stored in Farstep. On GitHub, use branch protection to be sure of the same.
+- An [artifact](/use/artifacts/) runs in a sandbox with no network and no access to your session.
+
+## What you can do
+
+- Install the GitHub App only on the repositories that agents need.
+- Keep network access at **Limited**, and add hosts one at a time.
+- Set tools that change things outside the workspace to **Ask** or **Off** in [Agent controls](/agents/controls/).
+- Do not use Antigravity for work that needs strict [Agent controls](/agents/controls/), because its CLI does not enforce them.
+- Read a change before you merge it.
+- Remove devices you do not use in **Settings > Profile and sign-in**.

@@ -47,6 +47,8 @@ jobs:
         run: bun run stack:check
       - name: Tests
         run: bun run test
+      - name: Docs site (fails on a broken link)
+        run: bun run --cwd packages/docs build
 
       # Deploy stage prod on a push to main, in the same job. Alchemy builds the
       # workspace image during the deploy, so a broken image fails it here too.

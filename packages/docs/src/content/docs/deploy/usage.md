@@ -1,0 +1,25 @@
+---
+title: Usage and cost
+description: See what is left on each plan, what each thread cost, and what Cloudflare bills.
+---
+
+## Usage
+
+**Settings > Usage** shows two things:
+
+- **What is left on each plan**, such as Claude's 5-hour and weekly limits, or the balance of an API key.
+- **Tokens and cost for the last 30 days**, by day, model, project and thread.
+
+For a subscription, the cost is what the same calls would cost on the API. It is not what you pay. Some providers report no cost, and those runs show none.
+
+The ring below a message box shows the current chat's context. Press it to see what is left on the plan too.
+
+## Run history
+
+**Settings > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which scheduled task costs the most. Each project keeps its newest 2,000 runs.
+
+## What Cloudflare bills
+
+Farstep needs the Workers Paid plan, which costs $5 a month. Above the plan's allowance you pay for what you use. The largest part is usually container time while threads work. Storage and requests are smaller. With light use by one person, the bill stays near the base price.
+
+See Cloudflare's prices for [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [Containers](https://developers.cloudflare.com/containers/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/) and [Artifacts](https://developers.cloudflare.com/artifacts/platform/pricing/).

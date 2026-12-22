@@ -1,0 +1,36 @@
+---
+title: Limits
+description: Sizes, counts and times that Farstep sets.
+---
+
+| Item                                  | Limit                             |
+| ------------------------------------- | --------------------------------- |
+| **Messages**                          |                                   |
+| Files on one message                  | 10 files, 30 MB each              |
+| Preferences text                      | 4,000 characters                  |
+| Comments in one review                | 100                               |
+| **Projects**                          |                                   |
+| Project storage                       | 10 GB, with files up to 100 MB    |
+| Pinned text file                      | 100 KB                            |
+| Time between runs of a scheduled task | 15 minutes or more                |
+| Run history                           | 2,000 runs for each project       |
+| **Memory**                            |                                   |
+| Files in each memory                  | 100, up to 16,000 characters each |
+| **Artifacts**                         |                                   |
+| Artifacts in a project                | 200, with 50 versions each        |
+| Size of a page                        | 100,000 characters                |
+| **Environments**                      |                                   |
+| Setup script, to be cached            | 5 minutes and 4 GB                |
+| Life of the setup cache               | 2 days                            |
+| **Code stored in Farstep**            |                                   |
+| Repository                            | 1 GB                              |
+| One file                              | 32 MiB                            |
+| One push                              | 64 MiB                            |
+| **Checks**                            |                                   |
+| One step                              | 15 minutes by default, 30 at most |
+| One pipeline                          | 60 minutes and 40 steps           |
+| **Sign-in**                           |                                   |
+| Invite link                           | 7 days, one use                   |
+| Email sign-in link                    | 15 minutes                        |
+
+Your model provider and [Cloudflare](https://developers.cloudflare.com/workers/platform/limits/) have limits of their own.

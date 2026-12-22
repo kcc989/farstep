@@ -1,0 +1,98 @@
+---
+title: Deploy Farstep
+description: Deploy your own copy of Farstep to your Cloudflare account, from your machine or from a GitHub fork.
+---
+
+import { Tabs, TabItem } from "@astrojs/starlight/components";
+
+You run your own copy of Farstep on your own Cloudflare account. The first deploy takes about 5 to 10 minutes.
+
+## What you need
+
+- **A Cloudflare account on the Workers Paid plan** ($5 a month). The free plan does not have the containers that agents work in. Cloudflare bills use above the plan's allowance. See [what it costs](/deploy/usage/#what-cloudflare-bills).
+- **R2 turned on.** Open R2 in the Cloudflare dashboard and press **Get started**. R2 has a free tier, but Cloudflare asks for a payment method.
+- **A model for your agents**: a Claude, ChatGPT or Google Antigravity plan, or an OpenRouter or Anthropic API key. You connect it after the deploy.
+
+Use one deployment for each Cloudflare account. A second copy in the same account shares its storage names with the first.
+
+## Deploy
+
+<Tabs syncKey="deploy">
+<TabItem label="From your machine">
+
+You need [Bun](https://bun.sh) 1.4.4 or later, and Docker running.
+
+1. Get the code and run the setup:
+
+   ```sh
+   git clone https://github.com/kcc989/farstep && cd farstep
+   bun install
+   bun run setup
+   ```
+
+2. Choose the browser sign-in. Select **OAuth**, then **All Scopes**, and approve it on Cloudflare. If you prefer a token, paste an [API token](#api-token-permissions) instead.
+
+3. Answer the questions about [Cloudflare Access](/deploy/access/) and [your own domain](/deploy/domain/). You can skip both and add them later.
+
+4. Open the claim link that the setup prints at the end:
+
+   ```txt
+   https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
+   ```
+
+The setup saves your answers in `.env`, which git ignores. `bun run setup --check` runs every check and does not deploy.
+
+</TabItem>
+<TabItem label="From a GitHub fork">
+
+You need only a browser. GitHub Actions builds and deploys for you.
+
+1. [Fork the repository](https://github.com/kcc989/farstep/fork). In your fork, open **Actions** and turn workflows on.
+
+2. Create an [API token](#api-token-permissions) in the Cloudflare dashboard.
+
+3. In the fork, open **Settings > Secrets and variables > Actions** and add these:
+
+   | Name                    | Kind     | Value                                                                 |
+   | ----------------------- | -------- | --------------------------------------------------------------------- |
+   | `CLOUDFLARE_API_TOKEN`  | Secret   | The token from step 2                                                 |
+   | `FARSTEP_CLAIM_CODE`    | Secret   | A long random string, such as the output of `openssl rand -hex 12`    |
+   | `CLOUDFLARE_ACCOUNT_ID` | Variable | Your account ID, on the right of **Workers & Pages** in the dashboard |
+
+4. Open **Actions > CI** and run the workflow on `main`.
+
+5. The deploy log ends with the web address. Open `<web address>/#claim=<your claim code>`.
+
+Each later push to `main` deploys again, so **Sync fork** updates your copy.
+
+</TabItem>
+</Tabs>
+
+## Claim it
+
+Open the claim link on the device you want as the first admin. The link signs that device in. Nobody can claim the deployment without the code.
+
+After that, open **Settings > Profile and sign-in** and add a passkey, so you can sign in on your other devices.
+
+Next: [start your first project](/start/first-project/).
+
+## API token permissions
+
+You need a token only for the GitHub path, or if you do not want the browser sign-in. In the dashboard, open [API tokens](https://dash.cloudflare.com/profile/api-tokens), then **Create Token > Create Custom Token**.
+
+| Permission                                                              | Used for                                      |
+| ----------------------------------------------------------------------- | --------------------------------------------- |
+| Account / Workers Scripts / Edit                                        | The app and its server                        |
+| Account / Containers / Edit                                             | The workspaces that agents work in            |
+| Account / Workers R2 Storage / Edit                                     | Project files and the setup cache             |
+| Account / Artifacts / Edit                                              | Memory, and code stored in Farstep            |
+| Account / AI Gateway / Edit                                             | The log of model calls                        |
+| Account / Account Settings / Read                                       | Reading your account during the deploy        |
+| Account / Access: Apps and Policies / Edit                              | Only for [Cloudflare Access](/deploy/access/) |
+| Zone / Zone / Read, Zone / DNS / Edit, and Zone / Workers Routes / Edit | Only for [your own domain](/deploy/domain/)   |
+
+:::caution
+Keep the token private. It can change everything in this table.
+:::
+
+If the deploy fails, see [Troubleshooting](/deploy/troubleshooting/).
