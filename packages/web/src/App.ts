@@ -25,6 +25,7 @@ import { CredentialsPage } from "./components/Credentials.ts";
 import { DevicePage } from "./components/Device.ts";
 import { SkillsPage } from "./components/Skills.ts";
 import { PreferencesPage } from "./components/Preferences.ts";
+import { ChecksPage } from "./components/Checks.ts";
 import { RunsPage } from "./components/Runs.ts";
 import { UsagePage } from "./components/Usage.ts";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
@@ -506,6 +507,11 @@ export const App = Html.component({
           RunsPage(h, {
             key: `runs-${params.threadId}`,
             props: { projectId: params.projectId, threadId: params.threadId },
+          }),
+        Checks: ({ params }) =>
+          ChecksPage(h, {
+            key: `checks-${params.projectId}-${params.repository}`,
+            props: { projectId: params.projectId, repository: params.repository },
           }),
         Integrations: () => IntegrationsPage(h, { key: "integrations" }),
         GeneralSkills: () =>

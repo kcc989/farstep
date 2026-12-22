@@ -1,0 +1,365 @@
+import {
+  CI_FILE,
+  LOG_LIMIT,
+  type Check,
+  type CheckSummary,
+  type Pipeline,
+  type PipelineState,
+  type PipelineStep,
+  StepKind,
+} from "@farstep/contract/Checks";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { quote } from "./Box.ts";
+
+/**
+ * The plain logic of pipelines, shared by the Api Worker (the Pipeline Durable
+ * Object, which keeps them) and the Ci Worker (which runs them on Cloudflare's
+ * CI SDK): what a step is, what the two Workers tell each other, and how a
+ * commit's checks read.
+ */
+
+/** A pipeline may take this long from its start; then it is stopped and fails. */
+export const PIPELINE_MS = 60 * 60 * 1000;
+
+/** The longest time one step may ask for, and what it gets when it asks for nothing. */
+export const STEP_LIMIT_MS = 30 * 60 * 1000;
+export const STEP_MS = 15 * 60 * 1000;
+
+/** Steps one pipeline may start. */
+export const STEPS_LIMIT = 40;
+
+/** What a deploy command sends as its Cloudflare token; the egress proxy puts the real one in its place. */
+export const TOKEN_PLACEHOLDER = "farstep-egress";
+
+/** The host whose secrets only a deploy step gets. */
+export const DEPLOY_HOST = "api.cloudflare.com";
+
+/** Scripts of package.json that become checks when the repository has no CI file. */
+const KNOWN_SCRIPTS = ["lint", "typecheck", "test", "build"];
+
+export const LOCKFILES = [
+  "bun.lock",
+  "bun.lockb",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "package-lock.json",
+] as const;
+
+const SHA = /^[0-9a-f]{40,64}$/;
+
+export const isSha = (text: string) => SHA.test(text);
+
+/** A branch name that is safe to put in a ref. */
+export const isBranch = (text: string) =>
+  /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(text) && !text.includes("..");
+
+/* ---------- what the two Workers tell each other ---------- */
+
+/** Names a live pipeline to the Api. `key` is a random secret of this one pipeline. */
+export const RunRef = Schema.Struct({
+  /** The Pipeline Durable Object: the name the repository is stored under. */
+  store: Schema.String,
+  id: Schema.String,
+  key: Schema.String,
+});
+
+export type RunRef = typeof RunRef.Type;
+
+/** What the Ci Worker needs to run a pipeline. */
+export const RunRequest = Schema.Struct({
+  run: RunRef,
+  /** The id the Workflow gets. */
+  instance: Schema.String,
+  /** The name the project knows the repository by. */
+  repository: Schema.String,
+  branch: Schema.String,
+  defaultBranch: Schema.String,
+  /** Empty: the tip of the branch. */
+  sha: Schema.String,
+});
+
+export type RunRequest = typeof RunRequest.Type;
+
+/** The answer to a start: the commit the pipeline runs on, or why it did not start. */
+export const Started = Schema.TaggedUnion({
+  Running: { sha: Schema.String },
+  Refused: { message: Schema.String },
+});
+
+export type Started = typeof Started.Type;
+
+/** Whether a pipeline's Workflow still works on it. */
+export const Alive = Schema.Struct({ alive: Schema.Boolean });
+
+/** What the Ci Worker reports while it runs a pipeline. */
+export const Report = Schema.TaggedUnion({
+  StepStarted: { name: Schema.String, kind: StepKind, command: Schema.String },
+  StepEnded: {
+    name: Schema.String,
+    success: Schema.Boolean,
+    exitCode: Schema.NullOr(Schema.Number),
+    log: Schema.String,
+  },
+  /** `error`: why the pipeline's own code failed; null when only a step did, or nothing. */
+  Ended: { error: Schema.NullOr(Schema.String) },
+});
+
+export type Report = typeof Report.Type;
+
+/** The header that names the pipeline on a call from the Ci Worker, as JSON of a RunRef. */
+export const RUN_HEADER = "x-farstep-ci-run";
+
+/** Set on a request that a step's container made: "check" or "deploy". Absent on a report. */
+export const STEP_HEADER = "x-farstep-ci-step";
+
+/* ---------- steps ---------- */
+
+/** The options `ci.runner` takes in the CI file: those of Cloudflare's CI SDK, and `deploy`. */
+export const StepOptions = Schema.Struct({
+  name: Schema.String,
+  command: Schema.String,
+  cwd: Schema.optionalKey(Schema.String),
+  env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  cache: Schema.optionalKey(Schema.Struct({ inputs: Schema.Array(Schema.String) })),
+  config: Schema.optionalKey(Schema.Struct({ timeout: Schema.optionalKey(Schema.Number) })),
+  /** Runs only on the default branch, and is the only step that can use the Cloudflare token. */
+  deploy: Schema.optionalKey(Schema.Boolean),
+});
+
+export type StepOptions = typeof StepOptions.Type;
+
+/**
+ * The name a step has in the SDK. The kind leads, so the name of the step's
+ * sandbox says whether it may deploy.
+ */
+export const stepLabel = (kind: StepKind, name: string) => `${kind}: ${name}`;
+
+export const readLabel = (
+  label: string,
+): { readonly kind: StepKind; readonly name: string } | null => {
+  const at = label.indexOf(": ");
+  const kind = Schema.decodeUnknownOption(StepKind)(label.slice(0, at));
+
+  return at === -1 || Option.isNone(kind) ? null : { kind: kind.value, name: label.slice(at + 2) };
+};
+
+/** Where the plain values end and the step's own command starts. */
+const COMMAND_MARK = "\n# step\n";
+
+/** The command as the CI file has it, without the values in front of it. */
+export const shownCommand = (command: string) => {
+  const at = command.indexOf(COMMAND_MARK);
+
+  return at === -1 ? command : command.slice(at + COMMAND_MARK.length).trim();
+};
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The command the sandbox runs. Plain values go in front of it, not in the SDK's
+ * `env`: the SDK treats those as secrets and blanks each one out in the log. A
+ * cached step gets no facts of the commit, because its command is part of its key.
+ */
+export const stepCommand = (
+  options: StepOptions,
+  facts: { readonly repository: string; readonly branch: string; readonly sha: string },
+) => {
+  const values: Record<string, string> = {};
+
+  if (options.cache === undefined) {
+    values["FARSTEP_REPOSITORY"] = facts.repository;
+    values["FARSTEP_BRANCH"] = facts.branch;
+    values["FARSTEP_SHA"] = facts.sha;
+  }
+
+  if (options.deploy === true) values["CLOUDFLARE_API_TOKEN"] = TOKEN_PLACEHOLDER;
+
+  for (const [name, value] of Object.entries(options.env ?? {})) {
+    if (ENV_NAME.test(name)) values[name] = value;
+  }
+
+  // One log, in the order the lines were written.
+  const before = [
+    "exec 2>&1",
+    ...Object.entries(values).map(([name, value]) => `export ${name}=${quote(value)}`),
+  ].join("\n");
+
+  return `${before}${COMMAND_MARK}${options.command}\n`;
+};
+
+const PackageJson = Schema.Struct({
+  scripts: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+});
+
+/** The install command and the script runner of the repository's package manager. */
+const packageManager = (lockfile: string | null) => {
+  if (lockfile === "bun.lock" || lockfile === "bun.lockb")
+    return { install: "bun install --frozen-lockfile", run: "bun run" };
+
+  if (lockfile === "pnpm-lock.yaml")
+    return {
+      install: "npm install -g pnpm && pnpm install --frozen-lockfile",
+      run: "npx --yes pnpm run",
+    };
+
+  if (lockfile === "yarn.lock")
+    return {
+      install: "npm install -g corepack && corepack enable && yarn install --immutable",
+      run: "npx --yes corepack yarn run",
+    };
+
+  return { install: lockfile === null ? "npm install" : "npm ci", run: "npm run" };
+};
+
+/** What a repository without a CI file gets: install, then its known package.json scripts. */
+export const defaultSteps = (packageJson: string | null, lockfile: string | null) => {
+  const manifest =
+    packageJson === null
+      ? Option.none()
+      : Schema.decodeUnknownOption(Schema.fromJsonString(PackageJson))(packageJson);
+
+  const scripts = Option.isSome(manifest) ? (manifest.value.scripts ?? {}) : {};
+  const manager = packageManager(lockfile);
+
+  const checks = KNOWN_SCRIPTS.flatMap((name): ReadonlyArray<StepOptions> =>
+    scripts[name] === undefined ? [] : [{ name, command: `${manager.run} ${name}` }],
+  );
+
+  if (checks.length === 0) return null;
+
+  const install: StepOptions =
+    lockfile === null
+      ? { name: "install", command: manager.install }
+      : {
+          name: "install",
+          command: manager.install,
+          cache: { inputs: [lockfile, "package.json", "**/package.json"] },
+        };
+
+  return { install, checks };
+};
+
+export const NO_CHECKS_NOTE = `No checks are set up. Add ${CI_FILE}, or lint, typecheck, test or build scripts in package.json.`;
+
+// oxlint-disable-next-line no-control-regex -- terminal color and cursor codes start with ESC.
+const ANSI = /\u001B\[[0-9;?]*[A-Za-z]/g;
+
+/** A step's output as it is kept: no terminal codes, and only its end. */
+export const keepLog = (text: string) => {
+  const plain = text.replace(ANSI, "");
+
+  return { text: plain.slice(-LOG_LIMIT), truncated: plain.length > LOG_LIMIT };
+};
+
+/* ---------- a pipeline as it runs ---------- */
+
+/** A step started. The same name again is another try of the same step. */
+export const startStep = (
+  steps: ReadonlyArray<PipelineStep>,
+  started: { readonly name: string; readonly kind: StepKind; readonly command: string },
+  at: number,
+): ReadonlyArray<PipelineStep> => {
+  const step: PipelineStep = {
+    ...started,
+    state: "running",
+    startedAt: at,
+    endedAt: null,
+    exitCode: null,
+  };
+
+  return steps.some((item) => item.name === started.name)
+    ? steps.map((item) => (item.name === started.name ? step : item))
+    : [...steps, step];
+};
+
+export const endStep = (
+  steps: ReadonlyArray<PipelineStep>,
+  ended: { readonly name: string; readonly success: boolean; readonly exitCode: number | null },
+  at: number,
+): ReadonlyArray<PipelineStep> =>
+  steps.map((item) =>
+    item.name === ended.name
+      ? {
+          ...item,
+          state: ended.success ? "success" : "failure",
+          endedAt: at,
+          exitCode: ended.exitCode,
+        }
+      : item,
+  );
+
+/** Steps that did not end are closed: a running one failed, a queued one was not run. */
+export const closeSteps = (
+  steps: ReadonlyArray<PipelineStep>,
+  at: number,
+): ReadonlyArray<PipelineStep> =>
+  steps.map((item) => {
+    if (item.state === "running") return { ...item, state: "failure" as const, endedAt: at };
+
+    if (item.state === "queued") return { ...item, state: "skipped" as const };
+
+    return item;
+  });
+
+/** A failed step fails the pipeline, also when the CI file caught the error. */
+export const endState = (
+  steps: ReadonlyArray<PipelineStep>,
+  error: string | null,
+): "success" | "failure" =>
+  error !== null || steps.some((item) => item.state === "failure") ? "failure" : "success";
+
+const checkOf = (item: PipelineStep, live: boolean): Check => ({
+  name: item.name,
+  state:
+    item.state === "success"
+      ? "success"
+      : item.state === "failure"
+        ? "failure"
+        : item.state === "skipped" || !live
+          ? "neutral"
+          : "pending",
+  seconds:
+    item.startedAt !== null && item.endedAt !== null
+      ? Math.max(0, Math.round((item.endedAt - item.startedAt) / 1000))
+      : null,
+});
+
+/** No pipeline ran on the commit. */
+export const noChecks = (repository: string, sha: string): CheckSummary => ({
+  repository,
+  sha,
+  state: "none",
+  checks: [],
+  pipelineId: null,
+  updatedAt: 0,
+});
+
+const SUMMARY_STATE: Record<PipelineState, CheckSummary["state"]> = {
+  queued: "pending",
+  running: "pending",
+  success: "success",
+  failure: "failure",
+  cancelled: "none",
+};
+
+/** What a change request shows for the commit a pipeline ran on. */
+export const summaryOf = (pipeline: Pipeline): CheckSummary => {
+  const live = pipeline.state === "queued" || pipeline.state === "running";
+
+  return {
+    repository: pipeline.repository,
+    sha: pipeline.sha,
+    state:
+      pipeline.state === "success" && pipeline.steps.length === 0
+        ? "none"
+        : SUMMARY_STATE[pipeline.state],
+    checks: pipeline.steps.map((item) => checkOf(item, live)),
+    pipelineId: pipeline.id,
+    updatedAt: pipeline.endedAt ?? pipeline.startedAt ?? pipeline.createdAt,
+  };
+};
+
+/** Ids sort by time, so a list of a repository's keys is in the order of its pushes. */
+export const pipelineId = (at: number, sha: string, salt: string) =>
+  `${at.toString(36).padStart(9, "0")}-${(sha === "" ? salt : sha).slice(0, 7)}`;

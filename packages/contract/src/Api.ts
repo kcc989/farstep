@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { Rpc, RpcGroup } from "effect/rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import { ArtifactId, ArtifactSummary, ArtifactView } from "./Artifact.ts";
+import { CheckSummary, CommitRef, Pipeline, PipelineLog } from "./Checks.ts";
 import {
   AuthStep,
   Credential,
@@ -252,6 +253,65 @@ const GetCodeRepoAccess = Rpc.make("GetCodeRepoAccess", {
 const GetChangeDiff = Rpc.make("GetChangeDiff", {
   payload: { threadId: ThreadId },
   success: ChangeDiff,
+  error: ApiError,
+});
+
+/* ---------- checks and deploys of repositories stored in Farstep ---------- */
+
+/** The checks of one commit of a stored repository. State "none": no pipeline ran on it. */
+const GetChecks = Rpc.make("GetChecks", {
+  payload: { projectId: ProjectId, repository: Schema.String, sha: Schema.String },
+  success: CheckSummary,
+  error: ApiError,
+});
+
+/** The checks of several commits, in the order asked. */
+const ListChecks = Rpc.make("ListChecks", {
+  payload: { projectId: ProjectId, commits: Schema.Array(CommitRef) },
+  success: Schema.Array(CheckSummary),
+  error: ApiError,
+});
+
+/** The pipelines of a stored repository, newest first. */
+const ListPipelines = Rpc.make("ListPipelines", {
+  payload: { projectId: ProjectId, repository: Schema.String },
+  success: Schema.Array(Pipeline),
+  error: ApiError,
+});
+
+const GetPipeline = Rpc.make("GetPipeline", {
+  payload: { projectId: ProjectId, repository: Schema.String, pipelineId: Schema.String },
+  success: Pipeline,
+  error: ApiError,
+});
+
+/** The output of one step of a pipeline, by the step's index. */
+const GetPipelineLog = Rpc.make("GetPipelineLog", {
+  payload: {
+    projectId: ProjectId,
+    repository: Schema.String,
+    pipelineId: Schema.String,
+    step: Schema.Number,
+  },
+  success: PipelineLog,
+  error: ApiError,
+});
+
+/** Run the checks on the tip of a branch now (the default branch when none is given). */
+const StartPipeline = Rpc.make("StartPipeline", {
+  payload: {
+    projectId: ProjectId,
+    repository: Schema.String,
+    branch: Schema.optional(Schema.String),
+  },
+  success: Pipeline,
+  error: ApiError,
+});
+
+/** End a queued or running pipeline. */
+const CancelPipeline = Rpc.make("CancelPipeline", {
+  payload: { projectId: ProjectId, repository: Schema.String, pipelineId: Schema.String },
+  success: Schema.Void,
   error: ApiError,
 });
 
@@ -1293,6 +1353,13 @@ export class Api extends RpcGroup.make(
   CreateCodeRepo,
   GetCodeRepoAccess,
   GetChangeDiff,
+  GetChecks,
+  ListChecks,
+  ListPipelines,
+  GetPipeline,
+  GetPipelineLog,
+  StartPipeline,
+  CancelPipeline,
   KillContainer,
   GetBrowser,
   StartBrowser,

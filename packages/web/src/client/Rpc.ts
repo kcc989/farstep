@@ -13,6 +13,7 @@ export const SchedulesTag = Query.Tag("schedules");
 export const IssuesTag = Query.Tag("issues");
 export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
+export const PipelinesTag = Query.Tag("pipelines");
 
 /* Queries and stream queries: fetched and cached by the runtime, never copied into a Model. */
 
@@ -192,6 +193,63 @@ export class GetChangeDiff extends UiRpc.QueryService<GetChangeDiff>()("farstep/
   tags: [ThreadsTag],
   staleTime: "15 seconds",
 }) {}
+
+/* ---------- checks and deploys of repositories stored in Farstep ---------- */
+
+/** The checks of one commit, for a change request's card. */
+export class GetChecks extends UiRpc.QueryService<GetChecks>()("farstep/GetChecks", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetChecks",
+  tags: [PipelinesTag],
+  staleTime: "3 seconds",
+  refetchInterval: "6 seconds",
+}) {}
+
+/** The checks of several commits, for a list of change requests. */
+export class ListChecks extends UiRpc.QueryService<ListChecks>()("farstep/ListChecks", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListChecks",
+  tags: [PipelinesTag],
+  staleTime: "5 seconds",
+  refetchInterval: "10 seconds",
+}) {}
+
+export class ListPipelines extends UiRpc.QueryService<ListPipelines>()("farstep/ListPipelines", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListPipelines",
+  tags: [PipelinesTag],
+  staleTime: "2 seconds",
+  refetchInterval: "4 seconds",
+}) {}
+
+export class GetPipelineLog extends UiRpc.QueryService<GetPipelineLog>()("farstep/GetPipelineLog", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetPipelineLog",
+  tags: [PipelinesTag],
+  staleTime: "2 seconds",
+  refetchInterval: "4 seconds",
+}) {}
+
+export class StartPipeline extends UiRpc.CommandService<StartPipeline>()("farstep/StartPipeline", {
+  group: Api,
+  client: ApiClient,
+  tag: "StartPipeline",
+  invalidates: () => [PipelinesTag],
+}) {}
+
+export class CancelPipeline extends UiRpc.CommandService<CancelPipeline>()(
+  "farstep/CancelPipeline",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "CancelPipeline",
+    invalidates: () => [PipelinesTag],
+  },
+) {}
 
 export class StopThread extends UiRpc.CommandService<StopThread>()("farstep/StopThread", {
   group: Api,

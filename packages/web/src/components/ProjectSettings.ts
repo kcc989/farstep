@@ -39,6 +39,7 @@ import {
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
+import { AppRoute } from "../routes.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { modelName, providerName } from "../ui/View.ts";
 
@@ -611,6 +612,19 @@ const ProjectEditor = Html.component({
                         ? h.span.class("repo-host").children("Farstep")
                         : null,
                       h.span.class("set-row-meta mono").children(repo.defaultBranch),
+                      repositoryHost(repo) === "farstep" &&
+                        h.props.project.repositories.some((saved) => saved.slug === repo.slug)
+                        ? h.a
+                            .class("button button-quiet button-small")
+                            .attr("title", "Checks and deploys of this repository")
+                            .attr(
+                              "href",
+                              AppRoute.Checks.href({
+                                params: { projectId: h.props.project.id, repository: repo.slug },
+                              }),
+                            )
+                            .children("Checks")
+                        : null,
                       repositoryHost(repo) === "farstep" &&
                         h.props.project.repositories.some((saved) => saved.slug === repo.slug)
                         ? h.button

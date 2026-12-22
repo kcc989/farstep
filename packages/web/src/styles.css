@@ -10006,3 +10006,103 @@ a.game:hover .game-logo-image img {
     opacity: 0.45;
   }
 }
+
+/* ---------- checks and pipelines of a stored repository ---------- */
+
+.checks-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checks-head {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  gap: 6px;
+  text-decoration: none;
+}
+
+.checks-head:hover {
+  color: var(--ink);
+}
+
+.checks-failure .checks-head {
+  color: var(--danger);
+}
+
+.pipe-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+}
+
+.pipe-open > .pipe-row > svg {
+  transform: rotate(90deg);
+}
+
+.pipe-steps {
+  gap: 2px;
+}
+
+.pipe-step {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  gap: 8px;
+  text-align: left;
+}
+
+.pipe-step:hover,
+.pipe-step.selected {
+  background: var(--sunken);
+}
+
+.pipe-step svg {
+  flex-shrink: 0;
+  color: var(--ink-2);
+}
+
+.pipe-step.pr-check-failure svg {
+  color: var(--danger);
+}
+
+.pipe-log-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pipe-log {
+  overflow: auto;
+  max-height: 420px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (width <= 720px) {
+  .run-detail:has(.pipe-steps) {
+    padding-left: 14px;
+  }
+}

@@ -1,0 +1,539 @@
+import { ContainerProxy, Sandbox, type DirectoryBackup } from "@cloudflare/sandbox";
+import { CI_FILE } from "@farstep/contract/Checks";
+import { codeRemote } from "@farstep/contract/Project";
+import {
+  RpcTarget,
+  type WorkflowEvent,
+  type WorkflowStep,
+  type WorkflowStepConfig,
+  type WorkflowStepContext,
+} from "cloudflare:workers";
+import { NonRetryableError } from "cloudflare:workflows";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { EGRESS_CA } from "../lib/Box.ts";
+import * as Checks from "../lib/Checks.ts";
+import { workerName, workerOf } from "./CiFile.ts";
+import {
+  CIWorkflow,
+  cloudflareArtifacts,
+  type CiContext,
+  type CiParams,
+  type CiRunnerResult,
+  type SourceControlAdapter,
+} from "./sdk.js";
+
+/**
+ * The Ci Worker: runs pipelines on Cloudflare's CI SDK. The SDK has the Workflow,
+ * the retries, one fresh sandbox for each step, the workspace each step leaves for
+ * the next, and the cache. This file adds what Farstep needs around it:
+ *
+ * - the steps come from the repository's own `.farstep/ci.ts` (see CiFile.ts);
+ * - a sandbox has no direct internet: its requests go to the Api's egress proxy,
+ *   so the project's network rules hold and no token is in a sandbox;
+ * - workspaces are saved through the R2 binding, so no R2 keys are needed;
+ * - each step's start, end and log go to the pipeline's record in the Api.
+ *
+ * Plain async code, because the SDK's classes are.
+ */
+
+export { ContainerProxy };
+
+/** The one owner in the SDK's cache keys: the ARTIFACTS binding has a single namespace. */
+const OWNER = "farstep";
+
+/** How long the SDK may use a saved workspace. */
+const WORKSPACE_SECONDS = 7 * 24 * 60 * 60;
+
+interface Env {
+  readonly API: Fetcher;
+  readonly ARTIFACTS: Artifacts;
+  readonly BACKUP_BUCKET: R2Bucket;
+  readonly CI_WORKFLOW: Workflow<Params>;
+  readonly LOADER: WorkerLoader;
+  readonly SANDBOX: DurableObjectNamespace<CiSandbox>;
+}
+
+/** A step's sandbox: which pipeline it belongs to, and whether the step may deploy. */
+const Assignment = Schema.Struct({
+  run: Schema.String,
+  step: Schema.Literals(["check", "deploy"]),
+});
+
+type Assignment = typeof Assignment.Type;
+
+type Params = CiParams<Checks.RunRequest>;
+
+const runHeader = Schema.encodeSync(Schema.fromJsonString(Checks.RunRef));
+
+const reportBody = Schema.encodeSync(Schema.fromJsonString(Checks.Report));
+
+const requestOf = Schema.decodeUnknownSync(Checks.RunRequest);
+
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+
+/* ---------- the sandbox ---------- */
+
+export class CiSandbox extends Sandbox<Env> {
+  override enableInternet = false;
+  override interceptHttps = true;
+  override envVars = { NODE_EXTRA_CA_CERTS: EGRESS_CA };
+
+  /** Called before the first command. Without it every request of the sandbox is refused. */
+  async assign(assignment: Assignment) {
+    await this.setOutboundHandler("farstep", assignment);
+  }
+
+  /** Through the R2 binding. The SDK's other way needs R2 keys in the Worker. */
+  override createBackup(options: Parameters<Sandbox["createBackup"]>[0]) {
+    return super.createBackup({ ...options, localBucket: true });
+  }
+
+  /** A workspace from the cache does not say how it was saved: always as above. */
+  override restoreBackup(backup: DirectoryBackup) {
+    return super.restoreBackup({ ...backup, localBucket: true });
+  }
+}
+
+// Set here, not as a static field: the setter of the base class registers it.
+CiSandbox.outboundHandlers = {
+  farstep: (request: Request, env: Env, context: { readonly params?: unknown }) => {
+    const assignment = Schema.decodeUnknownOption(Assignment)(context.params);
+
+    if (Option.isNone(assignment)) return new Response("no pipeline\n", { status: 403 });
+
+    const headers = new Headers(request.headers);
+
+    // Always set, so a value the command sent itself never counts.
+    headers.set(Checks.RUN_HEADER, assignment.value.run);
+    headers.set(Checks.STEP_HEADER, assignment.value.step);
+
+    return env.API.fetch(new Request(request, { headers, redirect: "manual" }));
+  },
+};
+
+/**
+ * The SANDBOX binding of one pipeline: each sandbox it opens is told its pipeline
+ * before the SDK's first call. The SDK names a sandbox after its step, and a step's
+ * name starts with its kind.
+ */
+const assigned = (namespace: Env["SANDBOX"], run: string) => {
+  const kinds = new Map<string, Assignment["step"]>();
+
+  // The SDK opens a sandbox with these two and uses nothing else of the binding.
+  const wrapped: Env["SANDBOX"] = Object.create(namespace, {
+    idFromName: {
+      value: (name: string) => {
+        const id = namespace.idFromName(name);
+
+        kinds.set(id.toString(), name.startsWith("deploy-") ? "deploy" : "check");
+
+        return id;
+      },
+    },
+    get: {
+      value: (id: DurableObjectId) => {
+        const stub = namespace.get(id);
+
+        // Calls on one stub arrive in order. If this one fails, the sandbox has no network.
+        stub.assign({ run, step: kinds.get(id.toString()) ?? "check" }).catch(() => undefined);
+
+        return stub;
+      },
+    },
+  });
+
+  return wrapped;
+};
+
+/* ---------- reports ---------- */
+
+/** Tell the pipeline's record what happened. A pipeline that ended meanwhile refuses it. */
+const report = async (env: Env, request: Checks.RunRequest, message: Checks.Report) => {
+  let status = 0;
+
+  for (let turn = 0; turn < 4; turn++) {
+    if (turn > 0) await scheduler.wait(500 * 2 ** turn);
+
+    const response = await env.API.fetch("https://ci.farstep.internal/report", {
+      method: "POST",
+      headers: { "content-type": "application/json", [Checks.RUN_HEADER]: runHeader(request.run) },
+      body: reportBody(message),
+    });
+
+    await response.body?.cancel();
+
+    if (response.status < 500) return;
+
+    status = response.status;
+  }
+
+  throw new Error(`the pipeline's record answered ${status}`);
+};
+
+const EXIT = /failed with exit code (\d+)/;
+
+const exitCode = (error: string | undefined) => {
+  const code = EXIT.exec(error ?? "")?.[1];
+
+  return code === undefined ? null : Number(code);
+};
+
+/** The SDK's view of a repository stored in Farstep. */
+const farstepSource: SourceControlAdapter<Env> = {
+  id: "farstep",
+  repository: { owner: OWNER },
+  accepts: (source) => source.provider === "farstep" && source.owner === OWNER,
+  assertSource: (source) => {
+    if (source.provider !== "farstep" || source.owner !== OWNER)
+      throw new Error(`Not a repository of Farstep: ${source.provider}`);
+  },
+  create: (env) => {
+    const artifacts = cloudflareArtifacts().create(env);
+
+    return {
+      receiveEvent: () => Promise.resolve(null),
+      // The egress proxy puts the token on, so the sandbox gets none.
+      getSourceCheckout: (source) =>
+        Promise.resolve({
+          kind: "git",
+          remote: codeRemote(requestOf(source.providerData).repository),
+          token: Checks.TOKEN_PLACEHOLDER,
+          sha: source.sha,
+        }),
+      listTreeBlobs: (source, paths) =>
+        artifacts.listTreeBlobs({ ...source, providerData: { namespace: OWNER } }, paths),
+      getStepCredentialEnv: () => Promise.resolve({}),
+      startStepNotification: async (input) => {
+        const request = requestOf(input.source.providerData);
+        const step = Checks.readLabel(input.label);
+
+        if (step === null) return null;
+
+        await report(
+          env,
+          request,
+          Checks.Report.cases.StepStarted.make({
+            ...step,
+            command: Checks.shownCommand(input.command),
+          }),
+        );
+
+        return {
+          succeed: (outcome) =>
+            report(
+              env,
+              request,
+              Checks.Report.cases.StepEnded.make({
+                name: step.name,
+                success: true,
+                exitCode: 0,
+                log: outcome.cacheHit
+                  ? "Nothing this step reads has changed. The workspace of an earlier pipeline was used."
+                  : outcome.logs.stdout,
+              }),
+            ),
+          fail: (outcome) => {
+            const code = exitCode(outcome.error);
+
+            return report(
+              env,
+              request,
+              Checks.Report.cases.StepEnded.make({
+                name: step.name,
+                success: false,
+                exitCode: code,
+                // With an exit code the error only repeats the output.
+                log:
+                  code === null
+                    ? [outcome.logs.stdout, outcome.error ?? ""].join("\n").trim()
+                    : outcome.logs.stdout,
+              }),
+            );
+          },
+        };
+      },
+    };
+  },
+};
+
+/* ---------- the pipeline ---------- */
+
+type Runner = CiContext["runner"];
+
+/** What the CI file holds: a workspace it can start a step from. */
+class RemoteRunner extends RpcTarget {
+  readonly #start: (options: Checks.StepOptions) => Promise<RemoteRunner>;
+
+  constructor(start: (options: Checks.StepOptions) => Promise<RemoteRunner>) {
+    super();
+    this.#start = start;
+  }
+
+  runner(options: Checks.StepOptions) {
+    return this.#start(options);
+  }
+}
+
+interface CiFileEntry extends Rpc.WorkerEntrypointBranded {
+  run(facts: Facts, remote: RemoteRunner): Promise<void>;
+}
+
+/** What the CI file is told about the commit. */
+interface Facts {
+  readonly repository: string;
+  readonly branch: string;
+  readonly defaultBranch: string;
+  readonly sha: string;
+}
+
+/** The steps one pipeline started. */
+const makeSteps = (facts: Facts) => {
+  const names = new Set<string>();
+  const running: Array<Promise<CiRunnerResult>> = [];
+
+  const start = (from: Runner, options: Checks.StepOptions, setup = false) => {
+    const name = options.name.trim();
+
+    if (name === "" || name.length > 60) throw new Error("a step needs a name of 1 to 60 letters");
+
+    if (names.has(name)) throw new Error(`two steps have the name "${name}"`);
+
+    if (names.size >= Checks.STEPS_LIMIT)
+      throw new Error(`a pipeline can have ${Checks.STEPS_LIMIT} steps`);
+
+    names.add(name);
+
+    const kind = setup ? "setup" : options.deploy === true ? "deploy" : "check";
+    const asked = options.config?.timeout ?? Checks.STEP_MS;
+
+    const step = from({
+      name: Checks.stepLabel(kind, name),
+      command: Checks.stepCommand(options, facts),
+      ...(options.cwd === undefined ? undefined : { cwd: options.cwd }),
+      ...(options.cache === undefined
+        ? undefined
+        : { cache: { inputs: [...options.cache.inputs] } }),
+      config: {
+        timeout: Math.min(Math.max(asked, 30_000), Checks.STEP_LIMIT_MS),
+        // For a sandbox that did not start. A command that failed is not run again.
+        retries: { limit: 2, delay: 10_000, backoff: "linear" },
+        snapshotRetentionSeconds: WORKSPACE_SECONDS,
+      },
+    });
+
+    running.push(step);
+    // Also counted when the CI file does not wait for it.
+    step.catch(() => undefined);
+
+    return step;
+  };
+
+  return {
+    start,
+    /** Wait for every step; true when one failed. */
+    settle: async () =>
+      (await Promise.allSettled(running)).some((result) => result.status === "rejected"),
+  };
+};
+
+type Steps = ReturnType<typeof makeSteps>;
+
+const decodeOptions = Schema.decodeUnknownSync(Checks.StepOptions);
+
+const remoteRunner = (steps: Steps, from: Runner, facts: Facts): RemoteRunner =>
+  new RemoteRunner(async (raw) => {
+    const options = decodeOptions(raw);
+
+    // Only the default branch deploys, whatever the file of another branch says.
+    if (options.deploy === true && facts.branch !== facts.defaultBranch)
+      return remoteRunner(steps, from, facts);
+
+    const result = await steps.start(from, options);
+
+    return remoteRunner(steps, (next) => result.runner(next), facts);
+  });
+
+const textOf = async (repo: ArtifactsRepo, ref: string, path: string) =>
+  (await (await repo.readFile({ ref, path }))?.text()) ?? null;
+
+export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
+  /** The SDK asks the class for this. */
+  static getProvider() {
+    return farstepSource;
+  }
+
+  override run(event: WorkflowEvent<Params>, step: WorkflowStep) {
+    const env = this.env;
+    const request = requestOf(event.payload.providerData);
+
+    Object.defineProperty(this, "env", {
+      value: { ...env, SANDBOX: assigned(env.SANDBOX, runHeader(request.run)) },
+    });
+
+    // The SDK runs a failed step again. For a command that failed, that only costs time.
+    const once: WorkflowStep = Object.create(step, {
+      do: {
+        value: (
+          name: string,
+          config: WorkflowStepConfig,
+          callback: (context: WorkflowStepContext) => Promise<Rpc.Serializable<unknown>>,
+        ) =>
+          step.do(name, config, async (context) => {
+            try {
+              return await callback(context);
+            } catch (cause) {
+              if (EXIT.test(messageOf(cause))) throw new NonRetryableError(messageOf(cause));
+
+              throw cause;
+            }
+          }),
+      },
+    });
+
+    return super.run(event, once);
+  }
+
+  protected override async pipeline(
+    event: WorkflowEvent<Params>,
+    step: WorkflowStep,
+    ci: CiContext,
+  ) {
+    const env = this.env;
+    const request = requestOf(event.payload.providerData);
+
+    const facts: Facts = {
+      repository: request.repository,
+      branch: request.branch,
+      defaultBranch: request.defaultBranch,
+      sha: event.payload.sha,
+    };
+
+    const steps = makeSteps(facts);
+    let error: string | null = null;
+
+    try {
+      const file = await step.do("read the CI file", {}, async () => {
+        const repo = await env.ARTIFACTS.get(event.payload.repo);
+
+        return textOf(repo, facts.sha, CI_FILE);
+      });
+
+      await (file === null
+        ? this.#byDefault(event, step, steps, ci.runner)
+        : this.#byFile(file, steps, ci.runner, facts));
+    } catch (cause) {
+      error = messageOf(cause);
+    }
+
+    const failed = await steps.settle();
+
+    // A failed step tells its own story in its log.
+    const note = failed || error === null ? null : `${CI_FILE}: ${error}`;
+
+    await step.do("report the end", {}, async () => {
+      await report(env, request, Checks.Report.cases.Ended.make({ error: note }));
+
+      return true;
+    });
+  }
+
+  /** Run the repository's own CI file, in a Worker with nothing but `runner`. */
+  async #byFile(file: string, steps: Steps, runner: Runner, facts: Facts) {
+    const code = workerOf(file);
+    const worker = this.env.LOADER.get(await workerName(file), () => code);
+
+    await worker.getEntrypoint<CiFileEntry>().run(facts, remoteRunner(steps, runner, facts));
+  }
+
+  /** No CI file: install, then the known scripts of package.json side by side. */
+  async #byDefault(event: WorkflowEvent<Params>, step: WorkflowStep, steps: Steps, runner: Runner) {
+    const found = await step.do("read package.json", {}, async () => {
+      const repo = await this.env.ARTIFACTS.get(event.payload.repo);
+      const ref = event.payload.sha;
+      let lockfile: string | null = null;
+
+      for (const path of Checks.LOCKFILES) {
+        if ((await repo.readFile({ ref, path })) !== null) {
+          lockfile = path;
+          break;
+        }
+      }
+
+      return { packageJson: await textOf(repo, ref, "package.json"), lockfile };
+    });
+
+    const plan = Checks.defaultSteps(found.packageJson, found.lockfile);
+
+    if (plan === null) return;
+
+    const installed = await steps.start(runner, plan.install, true);
+
+    await Promise.allSettled(
+      plan.checks.map((check) => steps.start((next) => installed.runner(next), check)),
+    );
+  }
+}
+
+/* ---------- calls from the Api ---------- */
+
+const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Started> => {
+  const repo = await env.ARTIFACTS.get(request.run.store);
+  const [commit] = await repo.log({ ref: request.sha || request.branch, limit: 1 });
+
+  if (commit === undefined)
+    return Checks.Started.cases.Refused.make({
+      message: `The commit is not in the repository${request.sha === "" ? ` (branch ${request.branch})` : ""}.`,
+    });
+
+  const params: Params = {
+    provider: "farstep",
+    providerData: request,
+    event: { type: "push" },
+    owner: OWNER,
+    repo: request.run.store,
+    sha: commit.hash,
+    trigger: "push",
+    ref: `refs/heads/${request.branch}`,
+    branch: request.branch,
+  };
+
+  await env.CI_WORKFLOW.create({ id: request.instance, params });
+
+  return Checks.Started.cases.Running.make({ sha: commit.hash });
+};
+
+const ENDED = new Set<InstanceStatus["status"]>(["complete", "errored", "terminated", "unknown"]);
+
+const alive = async (env: Env, instance: string) => {
+  const status = await env.CI_WORKFLOW.get(instance)
+    .then((found) => found.status())
+    .catch(() => null);
+
+  return status !== null && !ENDED.has(status.status);
+};
+
+const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(Checks.RunRequest));
+
+export default {
+  /** Reached only through the Api's binding: this Worker has no address. */
+  async fetch(request: Request, env: Env) {
+    const url = new URL(request.url);
+    const instance = url.searchParams.get("instance") ?? "";
+
+    if (request.method !== "POST") return new Response("Not found\n", { status: 404 });
+
+    if (url.pathname === "/start")
+      return Response.json(await start(env, decodeRequest(await request.text())));
+
+    if (url.pathname === "/alive") return Response.json({ alive: await alive(env, instance) });
+
+    if (url.pathname === "/stop") {
+      if (await alive(env, instance)) await (await env.CI_WORKFLOW.get(instance)).terminate();
+
+      return new Response(null, { status: 204 });
+    }
+
+    return new Response("Not found\n", { status: 404 });
+  },
+};

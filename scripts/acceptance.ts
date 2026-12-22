@@ -1050,9 +1050,174 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "pipeline": {
+      // Pipelines on real sandboxes: a stored repository with a CI file, pushed from here, then
+      // Run checks. The steps must clone and install through the proxy, hand their workspace on,
+      // and keep their logs. The second pipeline must take the install from the cache. The third
+      // has a CI file that never ends, which must fail alone.
+      const project = yield* newProject(`acceptance-pipeline-${Date.now()}`);
+      const name = `acceptance-${Date.now().toString(36)}`;
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+      const remote = access.remote.replace(/^https:\/\//, `https://x:${secret}@`);
+
+      const file = `interface Options { name: string; command: string }
+
+export default async function build(ci: any): Promise<void> {
+  const check = (name: string, command: string): Options => ({ name, command });
+  const installed = await ci.runner({
+    ...check("install", "npm install --no-audit --no-fund && bun install && echo install-ran"),
+    cache: { inputs: ["package.json"] },
+  });
+  await Promise.all([
+    installed.runner(check("node", 'node -e "console.log(require(process.argv[1])(3))" is-odd && test -z "$CLOUDFLARE_API_TOKEN"')),
+    installed.runner({ ...check("env", 'echo "mark $MARK on $FARSTEP_BRANCH"'), env: { MARK: "from-env" } }),
+  ]);
+  await installed.runner({
+    ...check("ship", 'test "$CLOUDFLARE_API_TOKEN" = farstep-egress && echo deploy-ran'),
+    deploy: true,
+  });
+}
+`;
+
+      const manifest = JSON.stringify({ name: "acceptance", dependencies: { "is-odd": "3.0.1" } });
+
+      const pushed = yield* Effect.promise(async () => {
+        const dir = `/tmp/acceptance-pipeline-${Date.now()}`;
+
+        const child = Bun.spawn(
+          [
+            "sh",
+            "-c",
+            `set -e
+git clone -q "$REMOTE" ${dir}
+cd ${dir}
+git config user.name acceptance
+git config user.email acceptance@farstep.internal
+mkdir -p .farstep
+printf %s "$CI_FILE" > .farstep/ci.ts
+printf %s "$MANIFEST" > package.json
+git add -A
+git commit -q -m "Add checks"
+git push -q origin HEAD:main
+echo "export default async function build() { for (;;) {} }" > .farstep/ci.ts
+git commit -q -a -m "Never end"
+git push -q origin HEAD:endless`,
+          ],
+          {
+            env: { ...process.env, REMOTE: remote, CI_FILE: file, MANIFEST: manifest },
+            stderr: "pipe",
+          },
+        );
+
+        const code = await child.exited;
+
+        // The token is in the remote: never print git's own words with it.
+        return code === 0
+          ? null
+          : (await new Response(child.stderr).text()).replaceAll(secret, "***").slice(-400);
+      });
+
+      if (pushed !== null) {
+        console.log(JSON.stringify({ pass: false, step: "push", error: pushed }));
+        process.exitCode = 1;
+
+        return;
+      }
+
+      const runPipeline = (branch: string) =>
+        Effect.gen(function* () {
+          const t0 = Date.now();
+
+          const started = yield* client.StartPipeline({
+            projectId: project.id,
+            repository: name,
+            branch,
+          });
+
+          let pipeline = started;
+
+          while (
+            (pipeline.state === "queued" || pipeline.state === "running") &&
+            Date.now() - t0 < 6 * MINUTE
+          ) {
+            yield* Effect.sleep("3 seconds");
+            pipeline = yield* client.GetPipeline({
+              projectId: project.id,
+              repository: name,
+              pipelineId: started.id,
+            });
+          }
+
+          const logs = new Map<string, string>();
+
+          for (const [step, item] of pipeline.steps.entries()) {
+            const log = yield* client.GetPipelineLog({
+              projectId: project.id,
+              repository: name,
+              pipelineId: started.id,
+              step,
+            });
+
+            logs.set(item.name, log.text);
+          }
+
+          console.log(
+            JSON.stringify({
+              branch,
+              state: pipeline.state,
+              note: pipeline.note,
+              seconds: Math.round((Date.now() - t0) / 1000),
+              steps: pipeline.steps.map((step) => `${step.name}:${step.state}:${step.exitCode}`),
+              logs: [...logs].map(([step, text]) => `${step}: ${text.slice(-400)}`),
+            }),
+          );
+
+          return { pipeline, log: (step: string) => logs.get(step) ?? "" };
+        });
+
+      const first = yield* runPipeline("main");
+      const second = yield* runPipeline("main");
+      const endless = yield* runPipeline("endless");
+
+      const summary = yield* client.GetChecks({
+        projectId: project.id,
+        repository: name,
+        sha: first.pipeline.sha,
+      });
+
+      const checks = {
+        ended: first.pipeline.state === "success",
+        fourSteps:
+          first.pipeline.steps.length === 4 &&
+          first.pipeline.steps.every((step) => step.state === "success"),
+        installLog: first.log("install").includes("install-ran"),
+        workspaceHandedOn: first.log("node").includes("true"),
+        envLog: first.log("env").includes("mark from-env on main"),
+        deployLog: first.log("ship").includes("deploy-ran"),
+        summary: summary.state === "success" && summary.checks.length === 4,
+        cached:
+          second.pipeline.state === "success" && !second.log("install").includes("install-ran"),
+        endlessFails: endless.pipeline.state === "failure" && endless.pipeline.note !== null,
+      };
+
+      const pass = Object.values(checks).every(Boolean);
+
+      console.log(JSON.stringify({ ...checks, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, signin, signin-agy",
+        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

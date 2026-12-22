@@ -21,6 +21,11 @@ export const InterceptProps = Schema.TaggedUnion({
     credentialId: Schema.optional(Schema.NullOr(Schema.String)),
     /** The thread's key for its own GitHub steps, which pass the chat's GitHub controls. */
     systemKey: Schema.optional(Schema.String),
+    /**
+     * Set for a pipeline's step. Any branch can hold any code, so a step only reads code
+     * hosts, and the secrets of Cloudflare's API go to a deploy step alone.
+     */
+    ci: Schema.optional(Schema.Literals(["check", "deploy"])),
   },
   /** threadId names the caller for the built-in memory server; missing on older stubs. */
   Mcp: { projectId: Schema.String, threadId: Schema.optional(Schema.String) },
