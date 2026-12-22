@@ -1,6 +1,6 @@
 import { ContainerProxy, Sandbox, type DirectoryBackup } from "@cloudflare/sandbox";
 import { CI_FILE } from "@farstep/contract/Checks";
-import { codeRemote } from "@farstep/contract/Project";
+import { codeForkRemote, codeForkStore, codeRemote } from "@farstep/contract/Project";
 import {
   RpcTarget,
   type WorkflowEvent,
@@ -69,6 +69,22 @@ const runHeader = Schema.encodeSync(Schema.fromJsonString(Checks.RunRef));
 const reportBody = Schema.encodeSync(Schema.fromJsonString(Checks.Report));
 
 const requestOf = Schema.decodeUnknownSync(Checks.RunRequest);
+
+const forkOf = (request: Checks.RunRequest) => request.fork ?? null;
+
+/** The Artifacts repository that holds the pipeline's commit: the repository, or a thread's copy. */
+const sourceOf = (request: Checks.RunRequest) => {
+  const fork = forkOf(request);
+
+  return fork === null ? request.run.store : codeForkStore(request.run.store, fork);
+};
+
+/** The remote a step's sandbox clones, through the egress proxy. */
+const remoteOf = (request: Checks.RunRequest) => {
+  const fork = forkOf(request);
+
+  return fork === null ? codeRemote(request.repository) : codeForkRemote(request.repository, fork);
+};
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
@@ -197,7 +213,7 @@ const farstepSource: SourceControlAdapter<Env> = {
       getSourceCheckout: (source) =>
         Promise.resolve({
           kind: "git",
-          remote: codeRemote(requestOf(source.providerData).repository),
+          remote: remoteOf(requestOf(source.providerData)),
           token: Checks.TOKEN_PLACEHOLDER,
           sha: source.sha,
         }),
@@ -285,6 +301,8 @@ interface Facts {
   readonly branch: string;
   readonly defaultBranch: string;
   readonly sha: string;
+  /** The commit is in a thread's copy of the repository, which never deploys. */
+  readonly fork: boolean;
 }
 
 /** The steps one pipeline started. */
@@ -346,7 +364,7 @@ const remoteRunner = (steps: Steps, from: Runner, facts: Facts): RemoteRunner =>
     const options = decodeOptions(raw);
 
     // Only the default branch deploys, whatever the file of another branch says.
-    if (options.deploy === true && facts.branch !== facts.defaultBranch)
+    if (options.deploy === true && (facts.fork || facts.branch !== facts.defaultBranch))
       return remoteRunner(steps, from, facts);
 
     const result = await steps.start(from, options);
@@ -407,6 +425,7 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       branch: request.branch,
       defaultBranch: request.defaultBranch,
       sha: event.payload.sha,
+      fork: forkOf(request) !== null,
     };
 
     const steps = makeSteps(facts);
@@ -478,7 +497,7 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
 /* ---------- calls from the Api ---------- */
 
 const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Started> => {
-  const repo = await env.ARTIFACTS.get(request.run.store);
+  const repo = await env.ARTIFACTS.get(sourceOf(request));
   const [commit] = await repo.log({ ref: request.sha || request.branch, limit: 1 });
 
   if (commit === undefined)
@@ -491,7 +510,7 @@ const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Start
     providerData: request,
     event: { type: "push" },
     owner: OWNER,
-    repo: request.run.store,
+    repo: sourceOf(request),
     sha: commit.hash,
     trigger: "push",
     ref: `refs/heads/${request.branch}`,

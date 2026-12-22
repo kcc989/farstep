@@ -46,6 +46,18 @@ export const isCodeRepoName = (name: string) =>
 /** The remote a workspace uses for a Farstep-stored repository. */
 export const codeRemote = (name: string) => `http://${CODE_HOST}/${name}.git`;
 
+/**
+ * The remote of a thread's own copy (an Artifacts fork) of a Farstep-stored
+ * repository. A worker thread commits and pushes there; the project's repository
+ * changes only when the owner merges the thread's change.
+ */
+export const codeForkRemote = (name: string, threadId: string) =>
+  `http://${CODE_HOST}/fork/${threadId}/${name}.git`;
+
+/** The name a thread's copy is stored under, from the stored name of the repository. */
+export const codeForkStore = (store: string, threadId: string) =>
+  `${store}--${threadId.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-")}`;
+
 /** Short-lived access to a Farstep-stored repository from the owner's own machine. */
 export const CodeRepoAccess = Schema.Struct({
   /** The HTTPS remote, without credentials. */

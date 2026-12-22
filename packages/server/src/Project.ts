@@ -1333,7 +1333,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               title: `${from.title} (fork)`,
             });
 
-            yield* thread.importFork(entries, from.branch);
+            yield* thread.importFork(entries, from.branch, from.id);
             yield* kv.put(ThreadSummary, `thread:${id}`, summary);
 
             return summary;

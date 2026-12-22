@@ -22,6 +22,8 @@ const Stored = Schema.Struct({
   defaultBranch: Schema.String,
   /** The name this Durable Object has: the repository's stored name. */
   store: Schema.String,
+  /** The thread whose copy of the repository holds the commit; missing: the repository itself. */
+  fork: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The Workflow that runs it. */
   instance: Schema.String,
   /** The secret the Ci Worker shows on each call for this pipeline. */
@@ -40,6 +42,8 @@ export interface StartInput {
   /** Empty: the tip of the branch when the pipeline starts. */
   readonly sha: string;
   readonly trigger: PipelineTrigger;
+  /** The thread whose copy of the repository holds the commit. */
+  readonly fork?: string | null;
 }
 
 /** How often a live pipeline's Workflow is looked at, in case it ended without a word. */
@@ -156,6 +160,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               branch: pipeline.branch,
               defaultBranch: stored.defaultBranch,
               sha: pipeline.sha,
+              fork: stored.fork ?? null,
             })
             .pipe(
               Effect.catchCause((cause) =>
@@ -276,6 +281,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               projectId: input.projectId,
               defaultBranch: input.defaultBranch,
               store: input.store,
+              fork: input.fork ?? null,
               instance: crypto.randomUUID(),
               key: randomKey(),
             });

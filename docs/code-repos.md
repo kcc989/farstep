@@ -16,20 +16,42 @@ repository. Remove takes the repository off the project; the code stays.
 
 ## How threads use it
 
-- Workspaces clone `http://code.farstep.internal/<name>.git`. The egress proxy
-  answers that host: it checks that the repository is in the thread's project,
+Each worker thread works in **its own copy** of the repository: an Artifacts
+fork. This is Cloudflare's practice for Artifacts (one repository for each unit
+of agent work, forked from a baseline; branches only for people who share one
+lifecycle). The project's repository changes only when you merge.
+
+- The copy is made on the thread's first git request and is stored as
+  `<name>--<thread id>`. It takes a few seconds.
+- In the workspace, `origin` is the copy
+  (`http://code.farstep.internal/fork/<thread>/<name>.git`) and `base` is the
+  project's repository (`http://code.farstep.internal/<name>.git`). The egress
+  proxy answers both: it checks that the repository is in the thread's project,
   puts a short-lived Artifacts token on the request and sends it on. No token
   enters a container.
-- An agent can push any branch but the default one. The proxy reads the ref
-  updates at the start of each push and refuses one that names the default
-  branch. Only the thread's own steps (with its system key) move it.
-- At the end of a worker turn the thread pushes its branch and records a
-  **change request**: commits, files, lines and the diff against the default
-  branch. It takes the place of a pull request.
+- Only the thread itself can push to its copy. Other threads and pipelines of
+  the project can read it. Nothing an agent does reaches the project's
+  repository: only the thread's own merge step (with its system key) writes it.
+- A copy does not follow the repository. The workspace fetches `base` when it
+  starts, and the agent merges or rebases on it when it needs newer work.
+- At the end of a worker turn the thread pushes its branch to its copy and
+  records a **change request**: commits, files, lines and the diff against the
+  default branch of the repository. It takes the place of a pull request.
 - The thread shows a change card. **View changes** opens the diff. **Merge**
-  (or `/land`) squashes the branch into the default branch from a fresh clone,
-  pushes it, deletes the branch and resolves the thread. A change that does not
-  merge cleanly goes back to you with the reason.
+  (or `/land`) makes a fresh clone of the repository, fetches the branch from
+  the copy, squashes it into the default branch, pushes, removes the copy and
+  resolves the thread. A change that does not merge cleanly goes back to you
+  with the reason.
+- A push to a copy starts a pipeline that reads the commit from the copy. It
+  never deploys; only the default branch of the repository deploys.
+- A thread forked from another thread starts from that thread's branch, read
+  from that thread's copy.
+- Deleting a thread removes its copies.
+
+Threads made before the copies pushed branches to the repository itself. They
+keep working: a checkout that exists goes on as it was (an agent's push to the
+default branch is still refused there), a new checkout finds the old branch in
+the repository, and the merge takes the branch from wherever it is.
 
 ## Use it from your machine
 

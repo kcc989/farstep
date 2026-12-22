@@ -20,7 +20,7 @@ import {
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { codeRemote, Repository, repositoryHost } from "@farstep/contract/Project";
+import { codeForkRemote, codeRemote, Repository, repositoryHost } from "@farstep/contract/Project";
 import {
   Attachment,
   type ChangeRequest,
@@ -218,6 +218,8 @@ const Meta = Schema.Struct({
   carry: Schema.optionalKey(Schema.String),
   /** A fork's branch starts from this branch (the source thread's) when it is new. */
   baseBranch: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The thread this one was forked from: its copy of a stored repository holds `baseBranch`. */
+  baseThread: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The lowest entry id a rewind dropped; a new watcher drops what it had from there. */
   rewoundFrom: Schema.optionalKey(Schema.Number),
   /** This chat's layer of agent controls. */
@@ -560,7 +562,7 @@ const codePrompt = (repos: ReadonlyArray<Repository>) => {
   return [
     "# Repositories stored in Farstep",
     `These repositories are not on GitHub: ${stored.map((repo) => `${repo.slug} (default branch ${repo.defaultBranch})`).join(", ")}. Their git remote goes through the network proxy, which signs in for you. Never use \`gh\` for them: they have no pull requests, issues or CI.`,
-    "Commit on your branch. Your work is pushed for you at the end of each turn, and the owner reads and merges the change in the app. A push to the default branch is refused.",
+    "Your checkout of the repository you work in is your thread's own copy: the remote `origin` is that copy, and the remote `base` is the project's repository, which you can read but not change. Commit on your branch. Your work is pushed to your copy for you at the end of each turn, and the owner reads and merges the change in the app. To take in newer work, run `git fetch base` and merge or rebase on the default branch of `base`.",
   ].join("\n");
 };
 
@@ -984,12 +986,39 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const branch = current.summary.branch;
         const base = current.baseBranch ?? "";
 
+        const writes =
+          primary !== undefined && branch !== null && current.summary.kind === "worker";
+
+        const stored = writes ? storedPrimary(current) : null;
+
+        // A worker clones its own copy of the stored repository it works in; all else is read.
         const clones = repos
           .map(
             (repo) =>
-              `[ -d /workspace/${quote(repoDir(repo))}/.git ] || git clone -q ${quote(repoRemote(repo))} /workspace/${quote(repoDir(repo))}`,
+              `[ -d /workspace/${quote(repoDir(repo))}/.git ] || git clone -q ${quote(repo === stored ? codeForkRemote(repo.slug, current.summary.id) : repoRemote(repo))} /workspace/${quote(repoDir(repo))}`,
           )
           .join("\n");
+
+        const from = current.baseThread ?? "";
+
+        /**
+         * The branch to start on, in a stored repository. `origin` is the thread's copy (the
+         * repository itself in a checkout from before the copies), `base` the repository.
+         * In order: the thread's own branch, the same branch in the repository (pushed before
+         * the copies), the branch of the thread this one was forked from, the default branch.
+         */
+        const storedCheckout =
+          stored === null || branch === null
+            ? ""
+            : [
+                `git remote get-url base >/dev/null 2>&1 || git remote add base ${quote(codeRemote(stored.slug))}`,
+                "git fetch -q base",
+                `if git ls-remote --exit-code --heads origin ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(branch)}`,
+                `elif git ls-remote --exit-code --heads base ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} base/${quote(branch)}`,
+                `elif [ -n ${quote(base)} ] && [ -n ${quote(from)} ] && git fetch -q ${quote(codeForkRemote(stored.slug, from === "" ? "none" : from))} ${quote(base)} 2>/dev/null; then git checkout -q -B ${quote(branch)} FETCH_HEAD`,
+                `elif [ -n ${quote(base)} ] && git ls-remote --exit-code --heads base ${quote(base)} >/dev/null; then git checkout -q -B ${quote(branch)} base/${quote(base)}`,
+                `else git checkout -q -B ${quote(branch)} base/${quote(stored.defaultBranch)}; fi`,
+              ].join("\n");
 
         // Threads that do not write code still get the project's repositories to read.
         if (primary === undefined || branch === null || current.summary.kind !== "worker") {
@@ -1021,7 +1050,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               'git config --global user.name "Farstep"',
               'git config --global user.email "farstep@users.noreply.github.com"',
               "git fetch -q origin",
-              `if git ls-remote --exit-code --heads origin ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(branch)}; elif [ -n ${quote(base)} ] && git ls-remote --exit-code --heads origin ${quote(base)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(base)}; else git checkout -q -B ${quote(branch)} "origin/$(${baseOf(primary.defaultBranch)})"; fi`,
+              storedCheckout !== ""
+                ? storedCheckout
+                : `if git ls-remote --exit-code --heads origin ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(branch)}; elif [ -n ${quote(base)} ] && git ls-remote --exit-code --heads origin ${quote(base)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(base)}; else git checkout -q -B ${quote(branch)} "origin/$(${baseOf(primary.defaultBranch)})"; fi`,
               ...SetupCache.setupLines({
                 environmentId: current.context?.environmentId ?? null,
                 script: current.context?.setupScript ?? "",
@@ -1681,11 +1712,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (primary === null || branch === null) return null;
 
-          const base = quote(`origin/${primary.defaultBranch}`);
+          // The change is against the project's repository: `base`, or `origin` in a
+          // checkout from before threads had their own copies.
+          const base = `"$B/"${quote(primary.defaultBranch)}`;
 
           const out = yield* shIn(
             [
-              `git fetch -q origin ${quote(primary.defaultBranch)}`,
+              "B=origin; git remote get-url base >/dev/null 2>&1 && B=base",
+              `git fetch -q "$B" ${quote(primary.defaultBranch)}`,
               `git rev-list --count ${base}..HEAD`,
               `git rev-parse HEAD`,
               `git diff --shortstat ${base}...HEAD`,
@@ -2505,12 +2539,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        */
       /**
        * Merge the thread's change into the default branch of a repository stored
-       * in Farstep: one squashed commit from a fresh clone, pushed with the
-       * thread's own key. A change that does not merge cleanly goes back to the owner.
+       * in Farstep: one squashed commit from a fresh clone of the repository, pushed
+       * with the thread's own key. The branch comes from the thread's own copy (or
+       * from the repository itself, for a thread from before the copies), and the
+       * copy is removed after the merge. A change that does not merge cleanly goes
+       * back to the owner.
        */
       const landChange = (current: Meta, change: ChangeRequest, env: Record<string, string>) =>
         Effect.gen(function* () {
           const message = `${current.summary.title}\n\n${current.summary.report?.summary.slice(0, 4000) ?? ""}`;
+          const copy = codeForkRemote(change.repository, current.summary.id);
 
           const out = yield* Box.sh(
             box,
@@ -2519,10 +2557,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `git clone -q ${quote(codeRemote(change.repository))} /tmp/farstep-land 2>&1 || exit 3`,
               "cd /tmp/farstep-land",
               `git checkout -q -B ${quote(change.base)} ${quote(`origin/${change.base}`)} 2>&1 || exit 3`,
-              `git merge -q --squash ${quote(`origin/${change.branch}`)} >/dev/null 2>&1 || exit 4`,
+              `git fetch -q ${quote(copy)} ${quote(change.branch)} 2>/dev/null || git fetch -q origin ${quote(change.branch)} 2>&1 || exit 3`,
+              "git merge -q --squash FETCH_HEAD >/dev/null 2>&1 || exit 4",
               `git diff --cached --quiet || git -c user.name=Farstep -c user.email=farstep@farstep.internal commit -q -m ${quote(message)} 2>&1 || exit 3`,
               `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
               `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
+              `curl -s -o /dev/null -X DELETE -H "$GIT_CONFIG_VALUE_0" ${quote(copy)} || true`,
               "cd / && rm -rf /tmp/farstep-land",
             ].join("\n"),
             env,
@@ -3309,7 +3349,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          * Fill a new thread with a copy of another thread's entries. Call once, right after
          * init and before any message. The first turn gets the copied conversation.
          */
-        importFork: (entries: ReadonlyArray<Entry>, baseBranch: string | null) =>
+        importFork: (
+          entries: ReadonlyArray<Entry>,
+          baseBranch: string | null,
+          baseThread: string | null = null,
+        ) =>
           Effect.gen(function* () {
             const current = yield* meta;
 
@@ -3329,6 +3373,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               generation: 1,
               carry: carryOf(copied, "forked"),
               baseBranch,
+              baseThread,
             });
           }),
 

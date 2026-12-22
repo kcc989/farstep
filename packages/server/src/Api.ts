@@ -37,6 +37,7 @@ import {
 } from "@farstep/contract/Ids";
 import {
   CODE_HOST,
+  codeForkStore,
   fallbackChatTitle,
   isCodeRepoName,
   PINNED_TEXT_LIMIT,
@@ -514,8 +515,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /**
      * git for a workspace at CODE_HOST: clone, fetch and push of the project's own
-     * Farstep-stored repositories. The token is put on here. An agent's push may
-     * not move the default branch; the thread's own steps (with its key) may.
+     * Farstep-stored repositories. The token is put on here.
+     *
+     * `/fork/<thread>/<name>.git` is a thread's own copy (an Artifacts fork, made
+     * on its first request). Only that thread pushes to it; the project's threads
+     * and pipelines may read it. `/<name>.git` is the repository itself: every
+     * thread reads it, the thread's own steps (with its key) merge into it, and an
+     * agent's push may not move its default branch.
      */
     const codeHost = (
       props: Extract<InterceptProps, { _tag: "Egress" }>,
@@ -530,27 +536,66 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (props.ci !== undefined && target.write) return denied("a pipeline cannot push");
 
+        const own = target.fork !== null && target.fork === props.threadId;
+
+        if (target.fork !== null && target.write && !own)
+          return denied("only the thread itself changes its copy of a repository");
+
         const project = yield* projects.getByName(props.projectId).get();
 
-        const listed = project.repositories.some(
+        const listed = project.repositories.find(
           (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
         );
 
-        if (!listed) return denied(`the repository ${target.name} is not in this project`);
+        if (listed === undefined)
+          return denied(`the repository ${target.name} is not in this project`);
 
-        const stored = codeName(yield* spaceOfProject(props.projectId), target.name);
+        const source = codeName(yield* spaceOfProject(props.projectId), target.name);
+        const stored = target.fork === null ? source : codeForkStore(source, target.fork);
         const key = props.systemKey ?? null;
         const system = key !== null && request.headers.get(GITHUB_SYSTEM_HEADER) === key;
 
-        const result = yield* Effect.gen(function* () {
-          const access = yield* codeAccess(stored, target.write);
+        // The thread's own step removes its copy once the change is merged.
+        if (target.path === "") {
+          if (request.method !== "DELETE" || !system) return denied("not a git request");
+
+          codeAccess.forget(stored);
+          yield* CodeRepo.dropFork(codeRepos, stored);
+
+          return HttpServerResponse.empty({ status: 204 });
+        }
+
+        const send = Effect.gen(function* () {
+          if (own && !(yield* CodeRepo.ensureFork(codeRepos, source, stored)))
+            return { refused: `no repository ${target.name}` };
+
+          const access = yield* codeAccess.get(stored, target.write);
 
           if (access === null) return { refused: `no repository ${target.name}` };
 
-          return yield* CodeRepo.proxy(access, request, url, target, system);
-        }).pipe(
+          // In its own copy a thread may push any branch: the copy is nobody else's.
+          return yield* CodeRepo.proxy(access, request, url, target, system || own);
+        });
+
+        const sent = yield* send.pipe(
           Effect.catchTag("CodeRepoError", (error) => Effect.succeed({ refused: error.message })),
         );
+
+        // A copy that was removed (after a merge) leaves a token that no longer works: start again.
+        const stale =
+          request.method === "GET" &&
+          sent.refused === undefined &&
+          [401, 403, 404].includes(sent.response.status);
+
+        if (stale) codeAccess.forget(stored);
+
+        const result = stale
+          ? yield* send.pipe(
+              Effect.catchTag("CodeRepoError", (error) =>
+                Effect.succeed({ refused: error.message }),
+              ),
+            )
+          : sent;
 
         if (result.refused !== undefined) {
           yield* Effect.logInfo(`code: refused for ${props.threadId}: ${result.refused}`);
@@ -559,22 +604,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
         }
 
         // Every branch a push moved gets its checks. A failure here must not fail the push.
-        const defaultBranch =
-          project.repositories.find(
-            (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
-          )?.defaultBranch ?? CodeRepo.DEFAULT_BRANCH;
-
         for (const moved of CodeRepo.pushedBranches(result.pushed)) {
+          // In a copy the default branch is only the base: it never deploys, so it gets no pipeline.
+          if (target.fork !== null && moved.branch === listed.defaultBranch) continue;
+
           yield* pipelines
-            .getByName(stored)
+            .getByName(source)
             .start({
               projectId: props.projectId,
-              store: stored,
+              store: source,
               repository: target.name,
-              defaultBranch,
+              defaultBranch: listed.defaultBranch,
               branch: moved.branch,
               sha: moved.sha,
               trigger: "push",
+              fork: target.fork,
             })
             .pipe(
               Effect.catchCause((cause) => Effect.logWarning("code: no pipeline started", cause)),
@@ -2620,6 +2664,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A project chat cannot be deleted." });
 
               yield* stub.erase();
+
+              // The thread's copies of stored repositories go with it.
+              const space = yield* Spaces.space;
+              const project = yield* (yield* projectOf(summary.projectId)).get();
+
+              for (const repo of project.repositories) {
+                if (repositoryHost(repo) !== "farstep") continue;
+
+                const copy = codeForkStore(codeName(space, repo.slug), summary.id);
+
+                codeAccess.forget(copy);
+                yield* CodeRepo.dropFork(codeRepos, copy);
+              }
+
               yield* owner().removeShare(summary.id);
               yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
             }),
