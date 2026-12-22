@@ -37,6 +37,14 @@ A message you send while the agent works waits for the end of its turn. You can 
 
 Press Esc to stop the agent.
 
+## React with an emoji
+
+Point at a message and press the smiley to put an emoji on it. Press the emoji under the message to take it off.
+
+- When the agent's newest message asks a question, 👍 or ✅ means yes and 👎 or ❌ means no. The agent goes on at once.
+- The agent sees every other reaction to its messages with your next message. It does not start work for them.
+- The agent can react to your messages too. 👀 means that it has seen your message and the answer takes a while. The 👀 goes away when the answer is there. When no words are needed, an emoji can be the whole answer.
+
 ## Ask on the side
 
 Press ⌘; to ask a side question, such as "Why did it change that file?" The answer comes from the chat, and nothing is added to it. Side questions need a ChatGPT sign-in, an OpenRouter key or an Anthropic key.

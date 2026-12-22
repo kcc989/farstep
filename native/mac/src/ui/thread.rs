@@ -12,6 +12,7 @@ use super::parts::{
     user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose};
+use super::reactions;
 use super::reviews;
 use super::steps::{self, Call, Results};
 use super::tasks::over_composer;
@@ -478,6 +479,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let entries = shown(&s.answer, &s.data.entries);
     let live = writing(&s.answer, &s.data.entries);
     let results = results_of(&entries);
+    let reacted = reactions::by_id(&entries);
+    let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let mut blocks = blocks_of(&entries);
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(_)));
@@ -522,12 +525,26 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                                 tx.focus(s.at("turn-edit"), false);
                             }
                         });
-                        col().w_full().items_end().hover_group().child(user_message(s, p, text, attachments)).child(
-                            // In the space below the bubble, out of the flow.
-                            turn_tools(false, [turn_time(p, at_of(id)), copy_button(s, p, id, text), edit])
+                        col()
+                            .w_full()
+                            .items_end()
+                            .hover_group()
+                            .child(user_message(s, p, text, attachments))
+                            .children(reactions::chips(s, p, id, reactions_of(id)))
+                            .child(
+                                // In the space below the bubble, out of the flow.
+                                turn_tools(
+                                    false,
+                                    [
+                                        turn_time(p, at_of(id)),
+                                        reactions::button(s, p, id, reactions_of(id)),
+                                        copy_button(s, p, id, text),
+                                        edit,
+                                    ],
+                                )
                                 .mt(0.0)
                                 .pin(None, None, Some(0.0), Some(-28.0)),
-                        )
+                            )
                     }
                 }
             }
@@ -540,8 +557,13 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     move |s: &mut State| fork(s, Some(id.clone()))
                 });
                 let writing = live == Some(id);
-                let tools =
-                    [Some(copy_button(s, p, id, text)), again, own.then_some(branch), Some(turn_time(p, at_of(id)))];
+                let tools = [
+                    Some(reactions::button(s, p, id, reactions_of(id))),
+                    Some(copy_button(s, p, id, text)),
+                    again,
+                    own.then_some(branch),
+                    Some(turn_time(p, at_of(id))),
+                ];
                 let tools = turn_tools(newest, tools.into_iter().flatten());
                 let tools = if kinds[index] == Turn::Text {
                     elevate(tools.h(32.0).mt(0.0).px(2.0).radius(tokens::RADIUS_CONTROL).fill(p.raised.c()), p.control)
@@ -553,6 +575,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .w_full()
                     .hover_group()
                     .child(if writing { live_prose(text, p) } else { message_prose(s, text, p) })
+                    .children(reactions::chips(s, p, id, reactions_of(id)))
                     .child(tools)
             }
             Block::Steps(calls) => steps::view(s, p, id, &calls, &results),

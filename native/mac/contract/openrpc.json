@@ -4149,6 +4149,45 @@
                         },
                         "unanswered": {
                           "type": "boolean"
+                        },
+                        "reactions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "emoji": {
+                                "type": "string"
+                              },
+                              "by": {
+                                "type": "string",
+                                "enum": [
+                                  "person",
+                                  "agent"
+                                ]
+                              },
+                              "author": {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "emoji",
+                              "by"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -4188,6 +4227,45 @@
                         },
                         "text": {
                           "type": "string"
+                        },
+                        "reactions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "emoji": {
+                                "type": "string"
+                              },
+                              "by": {
+                                "type": "string",
+                                "enum": [
+                                  "person",
+                                  "agent"
+                                ]
+                              },
+                              "author": {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "emoji",
+                              "by"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -4503,6 +4581,45 @@
                             "failureCause"
                           ],
                           "additionalProperties": false
+                        },
+                        "reactions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "emoji": {
+                                "type": "string"
+                              },
+                              "by": {
+                                "type": "string",
+                                "enum": [
+                                  "person",
+                                  "agent"
+                                ]
+                              },
+                              "author": {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "emoji",
+                              "by"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -4556,6 +4673,45 @@
                         },
                         "text": {
                           "type": "string"
+                        },
+                        "reactions": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "emoji": {
+                                "type": "string"
+                              },
+                              "by": {
+                                "type": "string",
+                                "enum": [
+                                  "person",
+                                  "agent"
+                                ]
+                              },
+                              "author": {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": [
+                              "emoji",
+                              "by"
+                            ],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -5721,6 +5877,45 @@
                             },
                             "unanswered": {
                               "type": "boolean"
+                            },
+                            "reactions": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "emoji": {
+                                    "type": "string"
+                                  },
+                                  "by": {
+                                    "type": "string",
+                                    "enum": [
+                                      "person",
+                                      "agent"
+                                    ]
+                                  },
+                                  "author": {
+                                    "type": "object",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "userId",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "emoji",
+                                  "by"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -5760,6 +5955,45 @@
                             },
                             "text": {
                               "type": "string"
+                            },
+                            "reactions": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "emoji": {
+                                    "type": "string"
+                                  },
+                                  "by": {
+                                    "type": "string",
+                                    "enum": [
+                                      "person",
+                                      "agent"
+                                    ]
+                                  },
+                                  "author": {
+                                    "type": "object",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "userId",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "emoji",
+                                  "by"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -6075,6 +6309,45 @@
                                 "failureCause"
                               ],
                               "additionalProperties": false
+                            },
+                            "reactions": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "emoji": {
+                                    "type": "string"
+                                  },
+                                  "by": {
+                                    "type": "string",
+                                    "enum": [
+                                      "person",
+                                      "agent"
+                                    ]
+                                  },
+                                  "author": {
+                                    "type": "object",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "userId",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "emoji",
+                                  "by"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -6128,6 +6401,45 @@
                             },
                             "text": {
                               "type": "string"
+                            },
+                            "reactions": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "emoji": {
+                                    "type": "string"
+                                  },
+                                  "by": {
+                                    "type": "string",
+                                    "enum": [
+                                      "person",
+                                      "agent"
+                                    ]
+                                  },
+                                  "author": {
+                                    "type": "object",
+                                    "properties": {
+                                      "userId": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "userId",
+                                      "name"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "emoji",
+                                  "by"
+                                ],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -7290,6 +7602,45 @@
                           },
                           "unanswered": {
                             "type": "boolean"
+                          },
+                          "reactions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "emoji": {
+                                  "type": "string"
+                                },
+                                "by": {
+                                  "type": "string",
+                                  "enum": [
+                                    "person",
+                                    "agent"
+                                  ]
+                                },
+                                "author": {
+                                  "type": "object",
+                                  "properties": {
+                                    "userId": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "userId",
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "emoji",
+                                "by"
+                              ],
+                              "additionalProperties": false
+                            }
                           }
                         },
                         "required": [
@@ -7329,6 +7680,45 @@
                           },
                           "text": {
                             "type": "string"
+                          },
+                          "reactions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "emoji": {
+                                  "type": "string"
+                                },
+                                "by": {
+                                  "type": "string",
+                                  "enum": [
+                                    "person",
+                                    "agent"
+                                  ]
+                                },
+                                "author": {
+                                  "type": "object",
+                                  "properties": {
+                                    "userId": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "userId",
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "emoji",
+                                "by"
+                              ],
+                              "additionalProperties": false
+                            }
                           }
                         },
                         "required": [
@@ -7644,6 +8034,45 @@
                               "failureCause"
                             ],
                             "additionalProperties": false
+                          },
+                          "reactions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "emoji": {
+                                  "type": "string"
+                                },
+                                "by": {
+                                  "type": "string",
+                                  "enum": [
+                                    "person",
+                                    "agent"
+                                  ]
+                                },
+                                "author": {
+                                  "type": "object",
+                                  "properties": {
+                                    "userId": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "userId",
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "emoji",
+                                "by"
+                              ],
+                              "additionalProperties": false
+                            }
                           }
                         },
                         "required": [
@@ -7697,6 +8126,45 @@
                           },
                           "text": {
                             "type": "string"
+                          },
+                          "reactions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "emoji": {
+                                  "type": "string"
+                                },
+                                "by": {
+                                  "type": "string",
+                                  "enum": [
+                                    "person",
+                                    "agent"
+                                  ]
+                                },
+                                "author": {
+                                  "type": "object",
+                                  "properties": {
+                                    "userId": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "userId",
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "emoji",
+                                "by"
+                              ],
+                              "additionalProperties": false
+                            }
                           }
                         },
                         "required": [
@@ -9252,6 +9720,70 @@
         "required": [
           "threadId",
           "requestId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "React",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "entryId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "emoji",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "on",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "entryId": {
+            "type": "string"
+          },
+          "emoji": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "threadId",
+          "entryId",
+          "emoji",
+          "on"
         ],
         "additionalProperties": false
       }

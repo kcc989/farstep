@@ -29,6 +29,8 @@ import {
   type ThreadSummary,
   type WorkerReport,
   type Author,
+  QUICK_REACTIONS,
+  type Reaction,
   WaitingMessage,
 } from "@farstep/contract/Thread";
 import {
@@ -135,10 +137,12 @@ import {
   WarmThread,
   SendNow,
   RemoveWaiting,
+  React,
   UnshareThread,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
+import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
 import {
   type MenuRow,
@@ -235,7 +239,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedPin: { pinned: Schema.Boolean },
   ToggledMenu: { id: Schema.String },
   ClosedMenu: {},
-  PickedReaction: { entryId: Schema.String, emoji: Schema.String },
+  PickedReaction: { entryId: Schema.String, emoji: Schema.String, on: Schema.Boolean },
   ClickedReply: { text: Schema.String },
   ClickedCopy: { id: Schema.String, text: Schema.String },
   ClickedCopyLink: { id: Schema.String },
@@ -1284,6 +1288,74 @@ const turnTool = (h: H, glyph: IconName, label: string, onClick: Msg) =>
     .on("click", onClick)
     .children(icon(h, glyph, 15));
 
+/** What the reaction menu and the chips need. */
+type ReactUi = { readonly menu: string | null; readonly me: string | null };
+
+/** The emoji to pick from, under the React button. */
+const reactionMenu = (
+  h: H,
+  ui: ReactUi,
+  id: string,
+  reactions: ReadonlyArray<Reaction> | undefined,
+) =>
+  ui.menu === `react:${id}`
+    ? h.div
+        .class("msg-menu msg-reactions")
+        .attr("role", "menu")
+        .children(
+          QUICK_REACTIONS.map((emoji) => {
+            const mine = (reactions ?? []).some(
+              (item) => item.emoji === emoji && isMine(item, ui.me),
+            );
+
+            return h.button
+              .key(emoji)
+              .class("msg-reaction-pick", mine && "msg-reaction-mine")
+              .attr("type", "button")
+              .attr("role", "menuitemcheckbox")
+              .attr("aria-checked", mine ? "true" : "false")
+              .on("click", ThreadPageMessage.PickedReaction({ entryId: id, emoji, on: !mine }))
+              .children(emoji);
+          }),
+        )
+    : null;
+
+/** The emoji on a message. A press adds one's own, or takes it off. */
+const reactionChips = (
+  h: H,
+  id: string,
+  reactions: ReadonlyArray<Reaction> | undefined,
+  me: string | null,
+) =>
+  reactions === undefined || reactions.length === 0
+    ? null
+    : h.div.class("msg-reacted").children(
+        groupsOf(reactions, me).map(({ emoji, count, mine, names }) =>
+          h.button
+            .key(emoji)
+            .class("msg-reacted-chip", mine && "msg-reacted-mine")
+            .attr("type", "button")
+            .attr("title", names)
+            .attr("aria-pressed", mine ? "true" : "false")
+            .attr("aria-label", `${emoji} from ${names}`)
+            .on("click", ThreadPageMessage.PickedReaction({ entryId: id, emoji, on: !mine }))
+            .children(
+              emoji,
+              count > 1 ? h.span.class("msg-reacted-count").children(String(count)) : null,
+            ),
+        ),
+      );
+
+/** The React button under a message of a thread. */
+const reactTool = (h: H, ui: ReactUi, id: string, reactions: ReadonlyArray<Reaction> | undefined) =>
+  h.span
+    .key("react")
+    .class("turn-react")
+    .children(
+      turnTool(h, "smile", "React", ThreadPageMessage.ToggledMenu({ id: `react:${id}` })),
+      reactionMenu(h, ui, id, reactions),
+    );
+
 const copyTool = (h: H, ui: TurnUi, id: string, text: string) =>
   ui.copied === id
     ? turnTool(h, "check", "Copied", ThreadPageMessage.CopiedPassed({ id }))
@@ -1299,6 +1371,8 @@ const answered = (entries: ReadonlyArray<Entry>) =>
 type TurnUi = {
   readonly detail: Detail;
   readonly copied: string | null;
+  /** The open menu, as in the page's model. */
+  readonly menu: string | null;
   readonly editing: { readonly entryId: string; readonly text: string } | null;
   /** The id of the person signed in: in a shared project, others' messages are not theirs to edit. */
   readonly me: string | null;
@@ -1341,6 +1415,7 @@ const turnTools = (
       .class("turn-tools")
       .children(
         h.span.class("turn-time").children(clockTime(block.entry.at)),
+        reactTool(h, ui, block.entry.id, block.entry.reactions),
         copyTool(h, ui, block.entry.id, block.entry.text),
         isOwn(block.entry.author, ui.me)
           ? turnTool(
@@ -1356,6 +1431,7 @@ const turnTools = (
     return h.div
       .class("turn-tools", last && "turn-tools-shown")
       .children(
+        reactTool(h, ui, block.entry.id, block.entry.reactions),
         copyTool(h, ui, block.entry.id, block.entry.text),
         last && again ? turnTool(h, "reload", "Retry", ThreadPageMessage.ClickedRetry()) : null,
         ui.forkable
@@ -2734,9 +2810,17 @@ const transcript = (
 
     return h.div
       .key(blockKey(block))
-      .class("block", `block-${block.kind}`, middle && "block-middle")
+      .class(
+        "block",
+        `block-${block.kind}`,
+        middle && "block-middle",
+        ui.menu === `react:${blockKey(block)}` && "block-menu-open",
+      )
       .children(
         body,
+        block.kind === "user" || block.kind === "agent"
+          ? reactionChips(h, block.entry.id, block.entry.reactions, ui.me)
+          : null,
         view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
           ? null
           : turnTools(h, block, ui, block === lastReply, again),
@@ -2798,31 +2882,6 @@ const threadHeader = (h: H, projectId: string, threadId: string, title: string) 
       icon(h, "thread", 14, 1.7),
       h.span.children(title),
     );
-
-/** Quick reactions. They stay on this device. */
-const REACTIONS = ["👍", "❤️", "🎉", "👀", "✅", "🙏"] as const;
-
-const REACTIONS_KEY = "farstep.reactions";
-
-const Reactions = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.String)));
-
-export const loadReactions = (): Record<string, ReadonlyArray<string>> =>
-  Option.getOrElse(Schema.decodeUnknownOption(Reactions)(readReactions()), () => ({}));
-
-const readReactions = () => {
-  try {
-    return globalThis.localStorage.getItem(REACTIONS_KEY) ?? "{}";
-  } catch {
-    return "{}";
-  }
-};
-
-const SaveReactions = Command.make(
-  "farstep/SaveReactions",
-  { args: { reactions: Schema.Record(Schema.String, Schema.Array(Schema.String)) } },
-  ({ reactions }) =>
-    Effect.sync(() => globalThis.localStorage.setItem(REACTIONS_KEY, JSON.stringify(reactions))),
-);
 
 /** Copy text; the mark on what was copied goes after a moment. */
 const copied = (id: string, text: string) =>
@@ -2902,7 +2961,6 @@ const timeTitle = (at: number) =>
 type ChatUi = {
   readonly menu: string | null;
   readonly copied: string | null;
-  readonly reactions: Readonly<Record<string, ReadonlyArray<string>>>;
   /** The id of the person signed in. */
   readonly me: string | null;
 };
@@ -2911,7 +2969,12 @@ type ChatUi = {
 const messageActions = (
   h: H,
   ui: ChatUi,
-  item: { readonly id: string; readonly at: number; readonly text: string },
+  item: {
+    readonly id: string;
+    readonly at: number;
+    readonly text: string;
+    readonly reactions: ReadonlyArray<Reaction>;
+  },
   /** The owner's own message can be edited and sent again. */
   own: boolean,
   thread: { readonly href: string } | null,
@@ -2962,22 +3025,7 @@ const messageActions = (
       .attr("aria-expanded", moreOpen ? "true" : "false")
       .on("click", ThreadPageMessage.ToggledMenu({ id: `more:${item.id}` }))
       .children(icon(h, "more", 16)),
-    reactOpen
-      ? h.div
-          .class("msg-menu msg-reactions")
-          .attr("role", "menu")
-          .children(
-            REACTIONS.map((emoji) =>
-              h.button
-                .key(emoji)
-                .class("msg-reaction-pick")
-                .attr("type", "button")
-                .attr("role", "menuitem")
-                .on("click", ThreadPageMessage.PickedReaction({ entryId: item.id, emoji }))
-                .children(emoji),
-            ),
-          )
-      : null,
+    reactionMenu(h, ui, item.id, item.reactions),
     moreOpen
       ? h.div
           .class("msg-menu")
@@ -3000,21 +3048,6 @@ const messageActions = (
       : null,
   );
 };
-
-const reactionChips = (h: H, id: string, reactions: ReadonlyArray<string> | undefined) =>
-  reactions === undefined || reactions.length === 0
-    ? null
-    : h.div.class("msg-reacted").children(
-        reactions.map((emoji) =>
-          h.button
-            .key(emoji)
-            .class("msg-reacted-chip")
-            .attr("type", "button")
-            .attr("aria-label", `Remove ${emoji}`)
-            .on("click", ThreadPageMessage.PickedReaction({ entryId: id, emoji }))
-            .children(emoji),
-        ),
-      );
 
 const reportMeta = (h: H, report: WorkerReport) => {
   const parts: Array<Content> = [];
@@ -3071,7 +3104,7 @@ const chatTranscript = (
             messageAttachments(h, projectId, item.attachments),
             item.text.trim() === "" ? null : h.div.class("bubble").children(item.text),
             item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
-            reactionChips(h, item.id, ui.reactions[item.id]),
+            reactionChips(h, item.id, item.reactions, ui.me),
           );
       case "agent":
         return h.div
@@ -3081,7 +3114,7 @@ const chatTranscript = (
           .children(
             messageActions(h, ui, item, false, null, now),
             live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
-            reactionChips(h, item.id, ui.reactions[item.id]),
+            reactionChips(h, item.id, item.reactions, ui.me),
             item.threads.length === 0
               ? null
               : h.div
@@ -3107,7 +3140,7 @@ const chatTranscript = (
             ),
             prose(h, item.id, item.text),
             item.report === null ? null : reportMeta(h, item.report),
-            reactionChips(h, item.id, ui.reactions[item.id]),
+            reactionChips(h, item.id, item.reactions, ui.me),
           );
       case "threads":
         return h.div
@@ -3261,7 +3294,6 @@ export const ThreadPageNoDeps = Html.component({
     /** The open message menu, as `react:<entry id>` or `more:<entry id>`. */
     menu: Schema.NullOr(Schema.String),
     copied: Schema.NullOr(Schema.String),
-    reactions: Schema.Record(Schema.String, Schema.Array(Schema.String)),
     /** The artifact open in the panel beside the chat, or null. */
     artifact: Schema.NullOr(Schema.Struct({ artifactId: Schema.String, version: Schema.Number })),
     /** The review pane (the branch's diff) is open beside the chat. */
@@ -3399,7 +3431,6 @@ export const ThreadPageNoDeps = Html.component({
     panelFull: false,
     menu: null,
     copied: null,
-    reactions: loadReactions(),
     artifact: null,
     review: false,
     browser: false,
@@ -3623,21 +3654,15 @@ export const ThreadPageNoDeps = Html.component({
           Command.map(() => ThreadPageMessage.FinishedAction()),
         ),
       ),
-    PickedReaction: ($, { entryId, emoji }) => {
-      const current = $.model.reactions[entryId] ?? [];
-
-      const next = current.includes(emoji)
-        ? current.filter((item) => item !== emoji)
-        : [...current, emoji];
-
-      const { [entryId]: _dropped, ...rest } = $.model.reactions;
-
-      const reactions = next.length === 0 ? rest : { ...rest, [entryId]: next };
-
-      return $.evolve({ reactions, menu: null }).run(
-        SaveReactions.make({ reactions }).pipe(Command.asNoop),
-      );
-    },
+    PickedReaction: ($, { entryId, emoji, on }) =>
+      $.evolve({ menu: null, notice: null }).run(
+        React.make({ threadId: $.props.threadId, entryId, emoji, on }).pipe(
+          Command.match({
+            onSuccess: done,
+            onFailure: failed("Could not save the reaction. Try again."),
+          }),
+        ),
+      ),
     ClickedReply: ($, { text }) =>
       $.evolve({ draft: quoteOf(text, $.model.draft), menu: null }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
@@ -4550,6 +4575,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     WarmThread.layer,
     SendNow.layer,
     RemoveWaiting.layer,
+    React.layer,
     ResolveThread.layer,
     RenameThread.layer,
     StarThread.layer,

@@ -118,6 +118,25 @@ export const Author = Schema.Struct({ userId: Schema.String, name: Schema.String
 
 export type Author = typeof Author.Type;
 
+/** An emoji on a message, from a person or from the agent. */
+export const Reaction = Schema.Struct({
+  emoji: Schema.String,
+  by: Schema.Literals(["person", "agent"]),
+  /** Which person; missing outside shared projects. */
+  author: Schema.optionalKey(Author),
+});
+
+export type Reaction = typeof Reaction.Type;
+
+/** The emoji that clients offer first. */
+export const QUICK_REACTIONS = ["👍", "👎", "❤️", "🎉", "👀", "✅"] as const;
+
+const EMOJI = /\p{Extended_Pictographic}|\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3/u;
+
+/** Whether a text is exactly one emoji. */
+export const isEmoji = (text: string) =>
+  text.length <= 32 && EMOJI.test(text) && [...new Intl.Segmenter().segment(text)].length === 1;
+
 /** An owner message that waits for the running turn. It is not in the transcript yet. */
 export const WaitingMessage = Schema.Struct({
   requestId: Schema.String,
@@ -290,6 +309,9 @@ export const safeFileName = (name: string) => {
 export const attachmentPath = (threadId: string, id: string, name: string) =>
   `${ATTACHMENTS_FOLDER}/${threadId}/${id}-${safeFileName(name)}`;
 
+/** Emoji on a message; missing when there are none. */
+const reactions = Schema.optionalKey(Schema.Array(Reaction));
+
 /** One transcript entry. The transcript is the thread's source of truth for clients. */
 export const Entry = Schema.TaggedUnion({
   User: {
@@ -301,8 +323,9 @@ export const Entry = Schema.TaggedUnion({
     author: Schema.optionalKey(Author),
     /** People wrote to each other: the agent read it and did not reply. */
     unanswered: Schema.optionalKey(Schema.Boolean),
+    reactions,
   },
-  Assistant: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  Assistant: { id: Schema.String, at: Schema.Number, text: Schema.String, reactions },
   Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },
   ToolCall: {
     id: Schema.String,
@@ -327,7 +350,13 @@ export const Entry = Schema.TaggedUnion({
     action: Schema.Literals(["started", "followed-up"]),
   },
   /** A worker report delivered to the orchestrator. */
-  Report: { id: Schema.String, at: Schema.Number, threadId: ThreadId, report: WorkerReport },
+  Report: {
+    id: Schema.String,
+    at: Schema.Number,
+    threadId: ThreadId,
+    report: WorkerReport,
+    reactions,
+  },
   /** A message between two threads of one project: "out" on the sender, "in" on the receiver. */
   Message: {
     id: Schema.String,
@@ -336,6 +365,7 @@ export const Entry = Schema.TaggedUnion({
     threadId: ThreadId,
     title: Schema.String,
     text: Schema.String,
+    reactions,
   },
   StateChanged: { id: Schema.String, at: Schema.Number, state: ThreadState },
   /** The thread made or updated an artifact; opens it in the panel. */
@@ -393,6 +423,10 @@ export type Entry = typeof Entry.Type;
 
 /** Live events on a thread stream: whole entries, partial text, and state. */
 export const ThreadEvent = Schema.TaggedUnion({
+  /**
+   * A new entry, or one that clients have already, sent again because its reactions changed:
+   * the newer one takes its place. An older client skips an id that it knows.
+   */
   Appended: { entry: Entry },
   /**
    * Text of an answer that is still being written. `entryId` is the id its entry will most

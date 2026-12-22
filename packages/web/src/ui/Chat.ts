@@ -1,5 +1,11 @@
 import { type Card, cardOf } from "@farstep/contract/Card";
-import { type Author, Entry, type Attachment, type WorkerReport } from "@farstep/contract/Thread";
+import {
+  type Author,
+  Entry,
+  type Attachment,
+  type Reaction,
+  type WorkerReport,
+} from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 
 /** A thread row under a message: one the project started, or one it wrote to. */
@@ -21,6 +27,7 @@ export type ChatItem =
       readonly author: Author | null;
       /** The agent read it and did not reply. */
       readonly unanswered: boolean;
+      readonly reactions: ReadonlyArray<Reaction>;
     }
   | {
       readonly kind: "agent";
@@ -28,6 +35,7 @@ export type ChatItem =
       readonly at: number;
       readonly text: string;
       readonly threads: ReadonlyArray<ThreadLink>;
+      readonly reactions: ReadonlyArray<Reaction>;
     }
   | {
       readonly kind: "from-thread";
@@ -37,6 +45,7 @@ export type ChatItem =
       readonly title: string;
       readonly text: string;
       readonly report: WorkerReport | null;
+      readonly reactions: ReadonlyArray<Reaction>;
     }
   | { readonly kind: "threads"; readonly id: string; readonly threads: ReadonlyArray<ThreadLink> }
   | { readonly kind: "notice"; readonly id: string; readonly text: string }
@@ -112,6 +121,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           attachments: item.attachments ?? [],
           author: item.author ?? null,
           unanswered: item.unanswered === true,
+          reactions: item.reactions ?? [],
         }),
       Assistant: (item) => {
         const last = items.at(-1);
@@ -125,6 +135,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           at: item.at,
           text: item.text,
           threads: held?.kind === "threads" ? held.threads : [],
+          reactions: item.reactions ?? [],
         });
       },
       Thinking: () => undefined,
@@ -153,6 +164,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           title: "",
           text: item.report.failureCause ?? item.report.summary,
           report: item.report,
+          reactions: item.reactions ?? [],
         }),
       Message: (item) =>
         item.direction === "in"
@@ -164,6 +176,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
               title: item.title,
               text: item.text,
               report: null,
+              reactions: item.reactions ?? [],
             })
           : hang({ id: item.id, threadId: item.threadId, title: item.title }),
       StateChanged: () => undefined,

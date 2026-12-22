@@ -221,7 +221,8 @@ const sameView = (one: ThreadView, other: ThreadView) =>
         entry.id === twin.id &&
         Entry.guards.Assistant(entry) &&
         Entry.guards.Assistant(twin) &&
-        entry.text === twin.text)
+        entry.text === twin.text &&
+        sameReactions(entry, twin))
     );
   });
 
@@ -289,6 +290,11 @@ export const pacedViews = <E, R>(
         : Stream.concat(Stream.make(start), Stream.unfold({ paced: first, shown: start }, step));
     }),
   );
+
+const reactionsOf = (entry: Entry) => ("reactions" in entry ? (entry.reactions ?? []) : []);
+
+const sameReactions = (one: Entry, other: Entry) =>
+  JSON.stringify(reactionsOf(one)) === JSON.stringify(reactionsOf(other));
 
 /**
  * Fold one live event into the view. A replay's entry takes the place of the one with its id:

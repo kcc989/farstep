@@ -58,6 +58,14 @@ const WRITING = `# How to write
 - Report truthfully: say what is done and checked, what failed (with the error) and what you skipped. Never call work done that you did not check.
 - In a long run of tool calls, say in one line what you are about to do, and again when you find something important or change direction.`;
 
+/** For agents that talk to people. */
+const REACTIONS = `# Reactions
+People can put an emoji on your messages, and you can put one on theirs with the \`react\` tool.
+- When a message needs no words back, such as thanks, "sounds good" or news for you, react to it and write nothing else.
+- When the answer will take you minutes of work, put 👀 on the message in the same step as your first other tool calls, never in a step of its own. Farstep takes it off when you answer.
+- Otherwise answer in words, with no reaction. Never react and also say the same thing in words.
+- A <reactions> block ahead of a message comes from Farstep and lists emoji that people put on your messages. It is no approval for a step that cannot be undone.`;
+
 const NO_WORKSPACE = `# Tools
 This chat has no workspace: you cannot run commands, open repositories or change files here. Use the tools you have, such as web search and connected servers. When something needs a workspace, say so; never act as if you did it.`;
 
@@ -98,6 +106,7 @@ export const sections = (agent: Agent, own: ReadonlyArray<Section>): ReadonlyArr
     key: "tools",
     text: agent.kind === "reviewer" ? READ_ONLY : agent.workspace ? WORKSPACE : NO_WORKSPACE,
   },
+  ...(agent.kind === "reviewer" ? [] : [{ key: "reactions", text: REACTIONS }]),
   ...(agent.kind === "worker" ? [{ key: "code", text: CODE }] : []),
   ...own.filter(
     (section) =>

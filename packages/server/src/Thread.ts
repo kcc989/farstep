@@ -38,6 +38,8 @@ import {
   type McpInputAnswer,
   type WorkerReport,
   compactCommand,
+  isEmoji,
+  type Reaction,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import type { RuntimeContext } from "alchemy";
@@ -92,6 +94,8 @@ import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
+import { REACT_TOOL } from "./lib/OwnerTools.ts";
+import * as Reactions from "./lib/Reactions.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as ToolSearch from "./lib/ToolSearch.ts";
@@ -144,7 +148,15 @@ interface LandHooks {
 
 /** Request ids that Farstep makes: such a message is not the owner's own. */
 export const MACHINE_REQUEST =
-  /^(?:relay|route|sched|agent|issue|github-issue|evt|linear|autofix|review|appr|mcp|wake|ci|ask)[:-]/;
+  /^(?:relay|route|sched|agent|issue|github-issue|evt|linear|autofix|review|appr|mcp|wake|ci|ask|react)[:-]/;
+
+/** The message that has the agent's 👀, until the agent answers. */
+const SEEN_ON = "react:seen";
+
+/** The turn in which the agent reacted: its emoji can be the whole answer. */
+const REACTED_IN = "react:turn";
+
+const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
 
 /** The commit whose merge the owner approved, for the end of this turn. */
 const LAND_AFTER = "land-after";
@@ -262,6 +274,8 @@ const Meta = Schema.Struct({
   controls: Schema.optionalKey(Controls),
   /** What people wrote to each other since the last turn, for the next one. */
   heard: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Emoji that people put on the agent's messages since the last turn, for the next one. */
+  reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -342,7 +356,12 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
           ? `Owner: ${value.text}`
           : Team.withAuthor(value.text, value.author),
       ],
-      Assistant: (value) => [`You: ${value.text}`],
+      Assistant: (value) => [
+        `You: ${value.text}`,
+        ...(value.reactions ?? []).map(
+          (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
+        ),
+      ],
       Thinking: () => [],
       ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
       ToolResult: (value) => [
@@ -880,6 +899,49 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return entry;
         });
+
+      /** Put an emoji on an entry or take it off. Null when there is no such message. */
+      const setReaction = (entryId: string, reaction: Reaction, on: boolean) =>
+        Effect.gen(function* () {
+          const seq = Number(entryId);
+
+          if (!Number.isSafeInteger(seq) || seq < 1) return null;
+
+          const entry = Option.getOrNull(yield* kv.get(Entry, entryKey(seq)));
+
+          if (
+            entry === null ||
+            !(
+              Entry.guards.User(entry) ||
+              Entry.guards.Assistant(entry) ||
+              Entry.guards.Report(entry) ||
+              Entry.guards.Message(entry)
+            )
+          )
+            return null;
+
+          const { reactions = [], ...bare } = entry;
+          const next = Reactions.changed(reactions, reaction, on);
+
+          if (next === reactions) return entry;
+
+          const saved = next.length === 0 ? bare : { ...bare, reactions: next };
+
+          yield* kv.put(Entry, entryKey(seq), saved);
+          yield* PubSub.publish(events, ThreadEvent.cases.Appended.make({ entry: saved }));
+
+          return saved;
+        });
+
+      /** The agent has answered or stopped: its 👀 has no more to say. */
+      const dropSeen = Effect.gen(function* () {
+        const entryId = yield* state.storage.get<string>(SEEN_ON).pipe(Effect.orDie);
+
+        if (entryId === undefined) return;
+
+        yield* state.storage.delete(SEEN_ON).pipe(Effect.orDie);
+        yield* setReaction(entryId, { emoji: Reactions.SEEN, by: "agent" }, false);
+      });
 
       const setState = (
         next: ThreadState,
@@ -1747,6 +1809,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
+      /** Calls of the `react` tool that wait for their result. */
+      const reactCalls = new Set<string>();
+
       const recordEvent = (event: AgentEvent) =>
         AgentEvent.match(event, {
           TextDelta: () => Effect.void,
@@ -1765,8 +1830,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           },
           Thinking: (value) =>
             append(Entry.cases.Thinking.make({ id: "", at: 0, text: value.text })),
-          ToolCall: (value) =>
-            append(
+          ToolCall: (value) => {
+            // The emoji on the message shows it: a step would say it twice.
+            if (value.name === REACT_CALL) {
+              reactCalls.add(value.callId);
+
+              return Effect.void;
+            }
+
+            return append(
               Entry.cases.ToolCall.make({
                 id: "",
                 at: 0,
@@ -1774,17 +1846,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 name: value.name,
                 input: value.input,
               }),
-            ),
+            );
+          },
           ToolResult: (value) =>
-            append(
-              Entry.cases.ToolResult.make({
-                id: "",
-                at: 0,
-                callId: value.callId,
-                output: value.output,
-                isError: value.isError,
-              }),
-            ),
+            reactCalls.delete(value.callId)
+              ? Effect.void
+              : append(
+                  Entry.cases.ToolResult.make({
+                    id: "",
+                    at: 0,
+                    callId: value.callId,
+                    output: value.output,
+                    isError: value.isError,
+                  }),
+                ),
           Session: (value) =>
             meta.pipe(
               Effect.flatMap((current) => saveMeta({ ...current, sessionId: value.sessionId })),
@@ -2277,6 +2352,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Whether this delivery saw text from the model, or the turn's end with an error.
           let said = false;
           let failed = false;
+          // Whether it used a tool other than `react`.
+          let worked = false;
 
           compacted = compacting;
 
@@ -2286,6 +2363,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
 
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
+
+              if (AgentEvent.guards.ToolCall(event) && event.name !== REACT_CALL) worked = true;
 
               if (AgentEvent.guards.ToolResult(event))
                 return Effect.andThen(record(event), joinWaiting(session, turn));
@@ -2320,11 +2399,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (!(yield* stands(turn))) return;
 
           // A turn that ends with nothing to show must not look like a chat that never answered.
-          if (!compacting && !said && !(yield* repliedAfter(startSeq)))
+          const silent = !compacting && !said && !(yield* repliedAfter(startSeq));
+
+          const reacted =
+            (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
+
+          if (silent && !reacted)
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: NO_REPLY_NOTICE }));
 
+          if (!silent) yield* dropSeen;
+
           // `/compact` changes only the context: no report, push or memory, and the state goes back.
-          if (compacting) {
+          // The same for an emoji as the whole answer; a delivery before this one may have worked.
+          if (compacting || (silent && reacted && !worked && turn.attempt === 0)) {
             const report = current.summary.report;
 
             yield* report === null
@@ -2469,11 +2556,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (hears && (now.heard ?? []).length > 0)
               turn = { ...turn, prefix: `${turn.prefix ?? ""}${Team.heardBlock(now.heard ?? [])}` };
 
+            const news = hears ? (now.reacted ?? []) : [];
+
+            if (news.length > 0) {
+              const on = new Map<string, Entry>();
+
+              for (const { entryId } of news) {
+                const entry = yield* kv.get(Entry, entryKey(Number(entryId)));
+
+                if (Option.isSome(entry)) on.set(entryId, entry.value);
+              }
+
+              turn = { ...turn, prefix: `${turn.prefix ?? ""}${Reactions.block(news, on)}` };
+            }
+
             yield* saveMeta({
               ...withoutCarry,
               turn,
               queue: now.queue.slice(1),
               heard: hears ? [] : (now.heard ?? []),
+              reacted: hears ? [] : (now.reacted ?? []),
             });
 
             if (next.waiting === true) yield* showWaited(next);
@@ -2622,6 +2724,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The stop is saved before the agent hears of it, so no new work starts in between.
           yield* dropTurn(queueOf);
           yield* keepWriting;
+          yield* dropSeen;
 
           if (said)
             yield* append(
@@ -3507,6 +3610,121 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* setSummary({});
           }),
 
+        /**
+         * A person puts an emoji on a message or takes it off. The agent hears of the ones on
+         * its messages with its next turn. A yes or no to the question that it just asked
+         * starts that turn. False when there is no such message.
+         */
+        react: (entryId: string, emoji: string, on: boolean, author?: Author) =>
+          Effect.gen(function* () {
+            const reaction: Reaction = { emoji, by: "person", ...Runs.authored(author) };
+            const entry = yield* setReaction(entryId, reaction, on);
+
+            if (entry === null) return false;
+
+            if (Entry.guards.User(entry)) return true;
+
+            const news: Reactions.News = {
+              entryId,
+              emoji,
+              userId: author?.userId ?? null,
+              name: author?.name ?? null,
+            };
+
+            // One turn for each message, also when someone changes the answer.
+            const requestId = `react:${entryId}`;
+            const before = yield* meta;
+
+            // Taken off before the agent got it: the answer is open again.
+            if (!on && before.queue.some((item) => item.requestId === requestId)) {
+              yield* state.storage.delete(`req:${requestId}`).pipe(Effect.orDie);
+              yield* saveMeta({
+                ...before,
+                queue: before.queue.filter((item) => item.requestId !== requestId),
+              });
+            }
+
+            const current = yield* meta;
+
+            const others = (current.reacted ?? []).filter(
+              (item) =>
+                item.entryId !== entryId || item.emoji !== emoji || item.userId !== news.userId,
+            );
+
+            const recent = yield* entriesAfter(Math.max(0, current.seq - 60), 60);
+            const newest = recent.findLast((item) => Reactions.textOf(item) !== null);
+            const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
+
+            const starts =
+              on &&
+              seen !== true &&
+              newest?.id === entryId &&
+              Reactions.answers(emoji, entry) &&
+              current.context !== null &&
+              // Behind a turn that still runs: a worker reports and pushes after its last text.
+              current.queue.length === 0 &&
+              current.summary.kind !== "reviewer" &&
+              current.summary.state !== "Resolved";
+
+            if (!starts) {
+              yield* saveMeta({
+                ...current,
+                reacted: (on ? [...others, news] : others).slice(-Reactions.NEWS_LIMIT),
+              });
+
+              return true;
+            }
+
+            yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
+            yield* saveMeta({
+              ...current,
+              reacted: others,
+              queue: [
+                {
+                  requestId,
+                  text: Reactions.answerText(news, entry),
+                  ...Runs.authored(author),
+                },
+              ],
+            });
+            yield* kick;
+
+            return true;
+          }),
+
+        /** The agent's emoji on the message of the running turn. A string is why not. */
+        agentReact: (emoji: string, on: boolean) =>
+          Effect.gen(function* () {
+            if (!isEmoji(emoji)) return "Give exactly one emoji character.";
+
+            const current = yield* meta;
+            const turn = current.turn;
+
+            if (turn === null) return "No turn runs.";
+
+            if (MACHINE_REQUEST.test(turn.requestId) && (turn.joined ?? []).length === 0)
+              return "No person's message started this turn, so there is none to react to.";
+
+            const recent = yield* entriesAfter(Math.max(0, current.seq - 500), 500);
+
+            const message = recent.findLast(
+              (entry) => Entry.guards.User(entry) && entry.unanswered !== true,
+            );
+
+            if (message === undefined) return "The message is not there any more.";
+
+            yield* setReaction(message.id, { emoji, by: "agent" }, on);
+
+            if (on) yield* state.storage.put(REACTED_IN, turn.requestId).pipe(Effect.orDie);
+
+            if (emoji === Reactions.SEEN)
+              yield* (
+                on ? state.storage.put(SEEN_ON, message.id) : state.storage.delete(SEEN_ON)
+              ).pipe(Effect.orDie);
+
+            return null;
+          }),
+
         /** The last messages, and whether anyone but this person wrote in the chat. */
         recent: (userId: string) =>
           Effect.gen(function* () {
@@ -3831,7 +4049,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               const replay = yield* entriesAfter(after, 2000);
 
               yield* kickWarm;
-              const last = Number(replay.at(-1)?.id ?? after);
 
               const head = [
                 ThreadEvent.cases.Summary.make({ thread: current.summary }),
@@ -3850,13 +4067,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     ]),
               ];
 
-              const tail = Stream.fromSubscription(subscription).pipe(
-                Stream.filter(
-                  (event) => !ThreadEvent.guards.Appended(event) || Number(event.entry.id) > last,
-                ),
+              // An entry can come twice: its id says so, and the later one has the newer reactions.
+              return Stream.concat(
+                Stream.fromIterable(head),
+                Stream.fromSubscription(subscription),
               );
-
-              return Stream.concat(Stream.fromIterable(head), tail);
             }),
           ),
 
@@ -3992,6 +4207,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
               carry: carryOf(kept, "rewound"),
+              reacted: (current.reacted ?? []).filter((item) => Number(item.entryId) < from),
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
             });
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));

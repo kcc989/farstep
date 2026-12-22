@@ -251,6 +251,21 @@ const RemoveWaiting = Rpc.make("RemoveWaiting", {
   error: ApiError,
 });
 
+/**
+ * Put an emoji on a message, or take one's own off. The agent hears of a reaction to its
+ * messages with the next turn; a yes or no to the question it just asked starts that turn.
+ */
+const React = Rpc.make("React", {
+  payload: {
+    threadId: ThreadId,
+    entryId: Schema.String,
+    emoji: Schema.String,
+    on: Schema.Boolean,
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 const ResolveThread = Rpc.make("ResolveThread", {
   payload: { threadId: ThreadId, resolved: Schema.Boolean },
   success: Schema.Void,
@@ -1550,6 +1565,7 @@ export class Api extends RpcGroup.make(
   WarmThread,
   SendNow,
   RemoveWaiting,
+  React,
   ResolveThread,
   RenameThread,
   StarThread,

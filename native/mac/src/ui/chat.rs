@@ -10,13 +10,14 @@ use super::parts::{
     user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
+use super::reactions;
 use super::tasks::over_composer;
 use super::thread::dock;
 use crate::app::{Filter, Route, State, ago, entry_at};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, ThreadKind, ThreadState, ThreadSummary,
-    WorkerReport,
+    Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, Reaction, ThreadKind, ThreadState,
+    ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -260,6 +261,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let row_of = |link_to: &Link| opens(thread_row(p, link_to, by_id(&link_to.thread_id)), &link_to.thread_id);
     let entries = shown(&s.answer, &s.data.entries);
     let live = writing(&s.answer, &s.data.entries);
+    let reacted = reactions::by_id(&entries);
+    let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let last = entries.iter().rposition(|entry| matches!(entry, Entry::Assistant { .. }));
     // The answer that is being written is the last one there is.
     let live = live.is_some_and(|id| last.is_some_and(|index| steady_id(&entries[index]) == id));
@@ -275,7 +278,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let empty = entries.is_empty() && s.opening.is_done() && !waits;
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
-        Item::User(at, text, attachments) => message(s, p, &at, &text, true, user_message(s, p, &text, &attachments)),
+        Item::User(at, text, attachments) => {
+            message(s, p, &at, reactions_of(&at.id), &text, true, user_message(s, p, &text, &attachments))
+        }
         Item::Agent(at, text, links) => {
             let mut body = col().w_full().child(if live && newest == Some(index) {
                 live_prose(&text, p)
@@ -285,7 +290,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
             if !links.is_empty() {
                 body = body.child(col().mt(10.0).children(links.iter().map(row_of)));
             }
-            message(s, p, &at, &text, false, body)
+            message(s, p, &at, reactions_of(&at.id), &text, false, body)
         }
         Item::FromThread { at, thread_id, title, text, report } => {
             let title = by_id(&thread_id).map(|thread| thread.title.clone()).unwrap_or(if title.is_empty() {
@@ -301,7 +306,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
             if let Some(report) = report {
                 body = body.child(report_meta(p, &report));
             }
-            message(s, p, &at, &text, false, body)
+            message(s, p, &at, reactions_of(&at.id), &text, false, body)
         }
         Item::Threads(links) => col().children(links.iter().map(row_of)),
         Item::Notice(text) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
@@ -334,10 +339,11 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
-/// A message with its toolbar over it while it is hovered (`msgActions`): the time, Reply,
-/// Copy, and for an own message Edit and send again.
-fn message(s: &State, p: &Palette, at: &At, text: &str, own: bool, body: El) -> El {
+/// A message with its toolbar over it while it is hovered (`msgActions`): the time, React,
+/// Reply, Copy, and for an own message Edit and send again.
+fn message(s: &State, p: &Palette, at: &At, reactions: &[Reaction], text: &str, own: bool, body: El) -> El {
     let when = ago(at.ms, s.now);
+    let chips = reactions::chips(s, p, &at.id, reactions).map(|chips| if own { chips.self_end() } else { chips });
     let when = if when == "now" { when } else { format!("{when} ago") };
     let quote: String = text.lines().map(|line| format!("> {line}\n")).collect();
     let reply = move |s: &mut State, tx: &mut Tx| write(s, tx, format!("{quote}\n"));
@@ -352,12 +358,13 @@ fn message(s: &State, p: &Palette, at: &At, text: &str, own: bool, body: El) -> 
         p.control,
     )
     .child(label(when, sans(12.5, 18.75, 400.0), p.ink3.c()).pl(6.0).pr(8.0))
+    .child(reactions::button(s, p, &at.id, reactions))
     .child(tool_button(p, &icons::REPLY, "Reply").key(format!("reply-{}", at.id)).on_press(reply))
     .child(copy_button(s, p, &at.id, text))
     .children(again)
     .group_opacity(0.0, 1.0)
     .pin(None, Some(-33.0), Some(0.0), None);
-    col().key(format!("msg-{}", at.id)).w_full().hover_group().child(body).child(bar)
+    col().key(format!("msg-{}", at.id)).w_full().hover_group().child(body).children(chips).child(bar)
 }
 
 /// Puts text in the message box before what is typed there.
