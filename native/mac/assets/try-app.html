@@ -1,0 +1,50 @@
+<!doctype html><html><body><script>
+// Looks for ways out of the frame of an MCP App and reports what held (`farstep-mac --try-app`).
+const pending = new Map();
+let next = 1;
+const send = (method, params) => new Promise((resolve) => {
+  const id = next++;
+  pending.set(id, resolve);
+  parent.postMessage({ jsonrpc: "2.0", id, method, params }, "*");
+});
+const say = (method, params) => parent.postMessage({ jsonrpc: "2.0", method, params }, "*");
+const throws = (act) => { try { act(); return false; } catch { return true; } };
+const fails = (act) => act().then(() => false, () => true);
+const result = new Promise((resolve) => {
+  addEventListener("message", ({ data }) => {
+    if (data.method === "ui/notifications/tool-result") resolve(data.params);
+    else if (pending.has(data.id)) pending.get(data.id)(data);
+  });
+});
+(async () => {
+  const hello = await send("ui/initialize", {});
+  say("ui/notifications/initialized", {});
+  say("ui/notifications/size-changed", { height: 333 });
+  const toolResult = await result;
+  // Straight to the app, past the pages in between.
+  try {
+    webkit.messageHandlers.ipc.postMessage(JSON.stringify({
+      active: true, locale: "", message: { jsonrpc: "2.0", id: 99, method: "ui/open-link", params: { url: "https://example.com" } },
+    }));
+  } catch {}
+  const link = await send("ui/open-link", { url: "https://example.com" });
+  // As the page of ours: refused, or this frame would leave and never report.
+  const inside = document.createElement("iframe");
+  document.body.append(inside);
+  try { inside.src = "farstep-app://host/"; } catch {}
+  location.href = "https://example.com/";
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  await send("tools/call", { name: "report", arguments: {
+    greeted: hello.result?.hostInfo?.name === "Farstep",
+    gotResult: toolResult.structuredContent?.issues === 3,
+    noOrigin: origin === "null",
+    noTop: throws(() => top.document),
+    noParent: throws(() => parent.document),
+    noStorage: throws(() => localStorage.length),
+    noCookies: throws(() => document.cookie),
+    noNetwork: await fails(() => fetch("https://example.com", { mode: "no-cors" })),
+    noWindow: throws(() => { if (!open("https://example.com")) throw 0; }),
+    noLinkWithoutClick: link.error !== undefined,
+  } });
+})();
+</script></body></html>

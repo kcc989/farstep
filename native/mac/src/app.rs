@@ -272,6 +272,8 @@ pub struct State {
     pub cards: HashMap<String, (crate::card::Card, f64)>,
     pub cards_busy: HashSet<String>,
     pub cards_failed: HashSet<String>,
+    /// The MCP Apps of the transcript on show, by app id.
+    pub apps: HashMap<String, crate::mcp_app::Frame>,
     /// The steps blocks, groups and single steps that are open, by key (`ui/steps.rs`).
     pub open_steps: HashSet<String>,
     /// The Threads panel's search box and filter.
@@ -609,6 +611,7 @@ impl Default for State {
             cards: HashMap::new(),
             cards_busy: HashSet::new(),
             cards_failed: HashSet::new(),
+            apps: HashMap::new(),
             open_steps: HashSet::new(),
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
@@ -809,6 +812,11 @@ pub struct Live {
 }
 
 impl Live {
+    /// Wakes the window; none when headless.
+    pub fn waker(&self) -> Option<Waker> {
+        self.waker.clone()
+    }
+
     /// Wakes the same window as `other`.
     pub fn follow(&mut self, other: &Live) {
         self.waker.clone_from(&other.waker);
@@ -1315,6 +1323,15 @@ fn deliver(client: &Client, project_id: &str, thread_id: String, text: &str, fil
 fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
     let request_id = format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
     SendMessagePayload { thread_id, text, request_id, attachments }
+}
+
+/// Sends a message that an MCP App wrote for the person to its thread.
+pub fn say(thread_id: String, text: String) {
+    std::thread::spawn(move || {
+        if client().call::<SendMessage>(&message(thread_id, text, None)).is_err() {
+            eprintln!("Farstep: a message of an MCP App was not sent");
+        }
+    });
 }
 
 /// Adds files to the composer, within the attachment limits.
@@ -1835,6 +1852,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     // Asked first: a sooner wake below takes its place, and each poll asks again.
     track_cards(s, tx);
+    changed |= crate::mcp_app::track(s, tx);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let ticks = working && thread_on_show(s).is_some();
