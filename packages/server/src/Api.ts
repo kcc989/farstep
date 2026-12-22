@@ -3003,8 +3003,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "GetCloudflareCost",
       "ConnectCloudflareCost",
       "DisconnectCloudflareCost",
-      "ListShadow",
-      "LabelShadow",
       "ListMembers",
       "GetTeamSpend",
       "SetTeamLimit",
@@ -5352,6 +5350,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           WatchNotifications: () => owner().watchNotifications(),
 
           ListNotifications: () => owner().recentNotifications(),
+
+          GetShadow: () => owner().trial(),
+
+          SetShadow: (payload) => owner().setTrial(payload.on),
 
           ListShadow: (payload) =>
             owner().shadowRecords(payload.kind, Math.min(1000, Math.max(1, payload.limit))),

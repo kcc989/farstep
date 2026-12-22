@@ -7,6 +7,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
+import * as GitHubCi from "./GitHubCi.ts";
+import type { Check, CiState } from "./GitHubCi.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 
@@ -300,96 +302,24 @@ const LineComment = Schema.Struct({
   line: Schema.NullOr(Schema.Number),
 });
 
-const CheckRuns = Schema.Struct({
-  check_runs: Schema.Array(
-    Schema.Struct({
-      name: Schema.String,
-      status: Schema.String,
-      conclusion: Schema.NullOr(Schema.String),
-      details_url: Schema.NullOr(Schema.String),
-    }),
-  ),
-});
-
-/** Checks that other services report the old way, one row for each service. */
-const Statuses = Schema.Struct({
-  statuses: Schema.Array(Schema.Struct({ context: Schema.String, state: Schema.String })),
-});
-
-export type CiState = CheckSummary["state"];
-
-interface CheckRow {
-  readonly name: string;
-  readonly state: "pending" | "success" | "failure" | "neutral";
-  /** GitHub Actions' run and job, when the check is one. */
-  readonly run: string | null;
-  readonly job: string | null;
-}
+type CheckRow = Pick<Check, "name" | "state" | "run" | "job">;
 
 export interface Ci {
   readonly state: CiState;
   readonly sha: string;
   readonly checks: ReadonlyArray<CheckRow>;
   readonly pipelineId: string | null;
+  /** Why a part of the checks could not be read, or null. */
+  readonly problem: string | null;
 }
-
-const GOOD = new Set(["success", "neutral", "skipped"]);
-const ACTIONS_JOB = /\/actions\/runs\/(\d+)(?:\/job\/(\d+))?/;
-
-/** One word for all checks of a commit. Something that runs still outranks a failure. */
-export const sumUp = (checks: ReadonlyArray<Pick<CheckRow, "state">>): CiState => {
-  if (checks.length === 0) return "none";
-
-  if (checks.some((check) => check.state === "pending")) return "pending";
-
-  return checks.some((check) => check.state === "failure") ? "failure" : "success";
-};
 
 const pullOf = (deps: Deps, slug: string, number: number) =>
   GitHubWork.ask(deps.github, Pull, "GET", `${GitHubWork.repoPath(slug)}/pulls/${number}`);
 
 const githubCi = (deps: Deps, slug: string, sha: string) =>
-  Effect.gen(function* () {
-    const commit = `${GitHubWork.repoPath(slug)}/commits/${sha}`;
-
-    const [runs, old] = yield* Effect.all(
-      [
-        GitHubWork.ask(deps.github, CheckRuns, "GET", `${commit}/check-runs?per_page=100`),
-        GitHubWork.ask(deps.github, Statuses, "GET", `${commit}/status?per_page=100`),
-      ],
-      { concurrency: 2 },
-    );
-
-    const checks: ReadonlyArray<CheckRow> = [
-      ...runs.check_runs.map((run): CheckRow => {
-        const place = ACTIONS_JOB.exec(run.details_url ?? "");
-
-        return {
-          name: run.name,
-          state:
-            run.status !== "completed"
-              ? "pending"
-              : GOOD.has(run.conclusion ?? "")
-                ? run.conclusion === "success"
-                  ? "success"
-                  : "neutral"
-                : "failure",
-          run: place?.[1] ?? null,
-          job: place?.[2] ?? null,
-        };
-      }),
-      ...old.statuses.map((status): CheckRow => ({
-        name: status.context,
-        state: status.state === "pending" || status.state === "success" ? status.state : "failure",
-        run: null,
-        job: null,
-      })),
-    ];
-
-    const ci: Ci = { state: sumUp(checks), sha, checks, pipelineId: null };
-
-    return ci;
-  });
+  GitHubCi.read(deps.github, slug, sha).pipe(
+    Effect.map((found): Ci => ({ ...found, sha, pipelineId: null })),
+  );
 
 /** The checks of a change's newest commit. */
 export const ciOf = (deps: Deps, target: Target) =>
@@ -408,6 +338,7 @@ export const ciOf = (deps: Deps, target: Target) =>
       sha,
       checks: found.checks.map((check) => ({ ...check, run: null, job: null })),
       pipelineId: found.pipelineId,
+      problem: null,
     };
 
     return ci;
@@ -424,6 +355,7 @@ export const describeCi = (target: Target, ci: Ci) =>
   [
     `Checks of ${refOf(target)} at ${ci.sha.slice(0, 7)}: ${STATE_WORDS[ci.state]}.`,
     ...ci.checks.map((check) => `- ${check.name}: ${check.state}`),
+    ...(ci.problem === null ? [] : [ci.problem]),
   ].join("\n");
 
 const list = (deps: Deps) =>
@@ -617,6 +549,8 @@ const merge = (deps: Deps, target: Target) =>
       return fail(
         `${describeCi(target, ci)}\n${ci.state === "pending" ? "Call ci_wait, end your turn, and merge when they pass." : "Fix them first. The owner can still merge in the app."}`,
       );
+
+    if (ci.problem !== null) return fail(`${ci.problem}\nThe owner can still merge in the app.`);
 
     const findings = mergeProblem(yield* reviewsOf(deps, target), Date.now());
 

@@ -11437,7 +11437,7 @@ a.game:hover .game-logo-image img {
 /* As tall as the longest answer, so nothing below it jumps. */
 .st-sample {
   display: flex;
-  min-height: 196px;
+  min-height: 244px;
   flex-direction: column;
   padding: 18px;
   border-radius: var(--radius-card);
@@ -11467,6 +11467,21 @@ a.game:hover .game-logo-image img {
   @starting-style {
     opacity: 0;
   }
+}
+
+.st-sample-used,
+.st-sample-use {
+  align-self: flex-start;
+}
+
+.st-sample .st-sample-used,
+.st-sample-use {
+  margin-top: auto;
+}
+
+.st-sample-used {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
 }
 
 .st-saved {

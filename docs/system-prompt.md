@@ -61,7 +61,7 @@ bun scripts/prompt-eval.ts --model anthropic/claude-haiku-5.5 --repeat 3
 bun scripts/prompt-eval.ts --bare     # the role alone, to compare
 ```
 
-Twelve short cases, for example: does not invent the output of a command, knows the date and
+Thirteen short cases, for example: does not invent the output of a command, knows the date and
 its model, treats a web page as data, reads an update, reports failed tests. The checks are
 simple rules, so read the failures. Run `scripts/route-eval.ts` too (docs/routing-eval.md).
 

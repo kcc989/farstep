@@ -7,7 +7,12 @@ import {
   ProviderModels,
 } from "@farstep/contract/Credential";
 import { ProjectCustomization } from "@farstep/contract/Customization";
-import { DEFAULT_PREFERENCES, Preferences } from "@farstep/contract/Preferences";
+import {
+  DEFAULT_PREFERENCES,
+  fromStored,
+  Preferences,
+  StoredPreferences,
+} from "@farstep/contract/Preferences";
 import { Environment } from "@farstep/contract/Environment";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
 import { CloudflareAccount, CloudflareCostReport } from "@farstep/contract/Cloudflare";
@@ -192,6 +197,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         return spend;
       });
 
+      const trial = kv.get(Schema.Boolean, "trial").pipe(Effect.map(Option.getOrElse(() => false)));
+
       return {
         /* ---------- this person's MCP connections: tokens live here and only here ---------- */
 
@@ -295,8 +302,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         preferences: () =>
           kv
-            .get(Preferences, "preferences")
-            .pipe(Effect.map(Option.getOrElse(() => DEFAULT_PREFERENCES))),
+            .get(StoredPreferences, "preferences")
+            .pipe(
+              Effect.map(Option.match({ onNone: () => DEFAULT_PREFERENCES, onSome: fromStored })),
+            ),
 
         savePreferences: (value: Preferences) => kv.put(Preferences, "preferences", value),
 
@@ -750,11 +759,31 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         watchNotifications: () => Stream.fromPubSub(notifications),
 
+        /** Whether this person takes part in the System One trial. Off until they turn it on. */
+        trial: () => trial,
+
+        /** Turning the trial off also deletes the records it kept. */
+        setTrial: (on: boolean) =>
+          Effect.gen(function* () {
+            yield* kv.put(Schema.Boolean, "trial", on);
+
+            if (on) return;
+
+            for (const [key] of yield* kv.list(ShadowRecord, "shadow:")) yield* kv.remove(key);
+          }),
+
+        /** A turn that ran while the person turned the trial off leaves no record. */
         recordShadow: (record: ShadowRecord) =>
-          kv.put(
-            ShadowRecord,
-            `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
-            record,
+          trial.pipe(
+            Effect.flatMap((on) =>
+              on
+                ? kv.put(
+                    ShadowRecord,
+                    `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
+                    record,
+                  )
+                : Effect.void,
+            ),
           ),
 
         shadowRecords: (kind: ShadowRecord["kind"], limit: number) =>

@@ -870,6 +870,7 @@ This project is shared, so it has no general memory: use only the project scope,
             environment,
             mem,
             preferences,
+            trial,
             art,
             linearToken,
             reports,
@@ -884,6 +885,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 : owner.environment(project.environmentId),
               memoryPrompt,
               owner.preferences(),
+              owner.trial(),
               artifactPrompt,
               linearAuth,
               reportsPrompt,
@@ -902,6 +904,7 @@ This project is shared, so it has no general memory: use only the project scope,
           const prefs = preferencesPrompt(preferences);
 
           const environmentContext = {
+            trial: trial ? spaceName : null,
             environmentId: environment?.id ?? null,
             envVars: parseEnv(environment?.envVars ?? "").vars,
             cacheInputs: JSON.stringify({
@@ -1274,6 +1277,7 @@ This project is shared, so it has no general memory: use only the project scope,
             mcp: [PROJECT_SERVER],
             environmentId: null,
             envVars: [],
+            trial: null,
             cacheInputs: "",
             controls: yield* controlLayers("worker"),
             review: target,
@@ -2050,8 +2054,8 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /**
-         * The project chat finished with a message: compare its first route with System One's,
-         * which picks one action per message. It changes nothing.
+         * The project chat finished with a message. With the System One trial on, compare its
+         * first route with System One's, which picks one action per message. It changes nothing.
          */
         shadowRoute: (from: string, turnRequestId: string, message: string) =>
           Effect.gen(function* () {
@@ -2063,6 +2067,8 @@ This project is shared, so it has no general memory: use only the project scope,
             const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
 
             yield* kv.remove(key);
+
+            if (!(yield* owner.trial())) return;
 
             // System One chooses among the threads there were before this message.
             const started = yield* Effect.forEach(routes, (route) =>

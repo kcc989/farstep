@@ -18833,8 +18833,7 @@
                 "normal",
                 "concise",
                 "explanatory",
-                "formal",
-                "learning"
+                "formal"
               ]
             }
           },
@@ -18869,8 +18868,7 @@
                   "normal",
                   "concise",
                   "explanatory",
-                  "formal",
-                  "learning"
+                  "formal"
                 ]
               }
             },
@@ -18904,8 +18902,7 @@
                   "normal",
                   "concise",
                   "explanatory",
-                  "formal",
-                  "learning"
+                  "formal"
                 ]
               }
             },
@@ -31184,6 +31181,48 @@
             "additionalProperties": false
           }
         }
+      }
+    },
+    {
+      "name": "GetShadow",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "boolean"
+        }
+      }
+    },
+    {
+      "name": "SetShadow",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "on",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "additionalProperties": false
       }
     },
     {

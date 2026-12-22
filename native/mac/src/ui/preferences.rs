@@ -1,9 +1,9 @@
 //! Settings > Preferences (`Preferences.ts`): what every agent should know about the owner, how
 //! agents answer, and the start of the general memory. It saves by itself.
 
-use rune::{El, TextEdit, col, row, text_input};
+use rune::{El, TextEdit, col, el, row, text_input};
 
-use super::flat::{bad, line, note, page, rows, section, segments, text_link};
+use super::flat::{bad, line, note, page, rows, section, segments, soft_button, text_link};
 use super::parts::{elevate, icon, label, link};
 use super::{look, memory};
 use crate::app::{PREFERENCES_LIMIT, Route, State};
@@ -14,13 +14,16 @@ use crate::memory::topic_of;
 use crate::theme::sans;
 
 /// `STYLE_LABEL`, in `ResponseStyle.literals` order.
-const STYLES: [(ResponseStyle, &str); 5] = [
+const STYLES: [(ResponseStyle, &str); 4] = [
     (ResponseStyle::Normal, "Normal"),
     (ResponseStyle::Concise, "Concise"),
     (ResponseStyle::Explanatory, "Explanatory"),
     (ResponseStyle::Formal, "Formal"),
-    (ResponseStyle::Learning, "Learning"),
 ];
+
+fn name_of(style: ResponseStyle) -> &'static str {
+    STYLES.iter().find(|(known, _)| *known == style).map_or("", |(_, name)| name)
+}
 
 /// `STARTERS`: lines to start from, for the person who does not know what to write.
 const STARTERS: [&str; 4] =
@@ -45,11 +48,6 @@ fn sample(style: ResponseStyle) -> &'static str {
         ResponseStyle::Formal => {
             "The deployment failed because the build exceeded its memory limit while bundling the documentation \
              site. I have increased the limit to 8 GB and repeated the deployment, which completed successfully."
-        }
-        ResponseStyle::Learning => {
-            "The build ran out of memory while it bundled the docs site. To find this yourself, look for “heap out \
-             of memory” near the end of the log. I raised the limit to 8 GB and the deploy passed. One part is left \
-             for you: set the same limit in the test job."
         }
     }
 }
@@ -89,23 +87,36 @@ fn about(s: &State, p: &Palette) -> El {
 }
 
 fn answers(s: &State, p: &Palette) -> El {
+    let shown = s.pref_preview.unwrap_or(s.pref_style);
+    let name = name_of(shown);
     let ask =
         row().w_full().justify_end().child(row().py(8.0).px(14.0).radius(16.0).fill(look::bubble(s, p)).child(label(
             "Why did the deploy fail?",
             sans(14.0, 21.0, 400.0),
             p.ink.c(),
         )));
-    let answer = row().w_full().max_w(560.0).child(
-        label(sample(s.pref_style), sans(15.0, 24.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0),
-    );
+    let answer = row()
+        .w_full()
+        .max_w(560.0)
+        .child(label(sample(shown), sans(15.0, 24.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0));
     // As tall as the longest answer, so nothing below it moves.
     let card = elevate(
-        col().w_full().min_h(196.0).mt(12.0).padding(18.0).gap(14.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()),
+        col().w_full().min_h(244.0).mt(12.0).padding(18.0).gap(14.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()),
         p.group,
     )
     .child(ask)
-    .child(answer);
-    let pick = segments(p, &STYLES, Some(s.pref_style), |s, style| s.pref_style = style);
+    .child(answer)
+    .child(el().grow(1.0))
+    .child(if shown == s.pref_style {
+        note(p, "Agents use this style.")
+    } else {
+        soft_button(p, &format!("Use {name}")).key("use-style").on_press(move |s: &mut State| {
+            s.pref_style = shown;
+            s.pref_preview = None;
+        })
+    });
+    // A click only shows the style's sample: a look at a style must not change how agents answer.
+    let pick = segments(p, &STYLES, Some(shown), |s, style| s.pref_preview = Some(style));
     section(p, "How agents answer", None, [row().w_full().child(pick), card])
 }
 
@@ -119,6 +130,9 @@ fn saved(s: &State, p: &Palette) -> El {
     }
     match &s.pref_notice {
         Some(Err(reason)) => bad(p, reason),
+        _ if s.pref_preview.is_some_and(|shown| shown != s.pref_style) => {
+            note(p, format!("This is a preview. Agents still use {}.", name_of(s.pref_style)))
+        }
         Some(Ok(())) => {
             row().gap(6.0).items_center().child(icon(&icons::CHECK_W2, 14.0, p.ink3.c())).child(note(p, "Saved"))
         }

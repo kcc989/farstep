@@ -366,6 +366,8 @@ pub struct State {
     /// Preferences' edits: about you, and the response style.
     pub pref_text: rune::TextEdit,
     pub pref_style: ResponseStyle,
+    /// The style whose sample is on show; it saves only when the person uses it.
+    pub pref_preview: Option<ResponseStyle>,
     /// "Saved", or why saving failed.
     /// Whether the last save worked, until the next edit.
     pub pref_notice: Option<Result<(), String>>,
@@ -726,6 +728,7 @@ impl Default for State {
             usage_refreshing: false,
             pref_text: rune::TextEdit::default(),
             pref_style: ResponseStyle::Normal,
+            pref_preview: None,
             pref_notice: None,
             pref_seen: None,
             skills_uploading: false,
@@ -1194,6 +1197,7 @@ pub fn fill_forms(s: &mut State) {
         let saved = s.data.preferences.as_ref();
         s.pref_text = rune::TextEdit::new(saved.map(|saved| saved.instructions.clone()).unwrap_or_default());
         s.pref_style = saved.map_or(ResponseStyle::Normal, |saved| saved.style);
+        s.pref_preview = None;
         s.pref_notice = None;
         s.pref_seen = None;
     }
@@ -2368,11 +2372,13 @@ pub fn provider_name(provider: Provider) -> &'static str {
 /// The models offered for each kind of credential (`suggestedModels`).
 pub fn suggested_models(provider: Provider) -> &'static [&'static str] {
     match provider {
-        Provider::ClaudeSubscription => &["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+        Provider::ClaudeSubscription => {
+            &["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
+        }
         Provider::CodexSubscription => &["gpt-5-codex"],
         Provider::AntigravitySubscription => &["gemini-3-pro"],
         Provider::OpenrouterKey => &["anthropic/claude-sonnet-5.5", "openai/gpt-5", "google/gemini-3-pro"],
-        Provider::AnthropicKey => &["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+        Provider::AnthropicKey => &["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     }
 }
 

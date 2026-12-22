@@ -825,6 +825,8 @@ const sampleRoutes = [
   },
 ];
 
+let trial = true;
+
 let shadow: ReadonlyArray<ShadowEntry> = sampleRoutes.map((sample, index) => ({
   key: `shadow:decide:${String(index).padStart(15, "0")}:dev`,
   record: {
@@ -4009,6 +4011,13 @@ const handlers = Api.toLayer({
     }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
+  GetShadow: () => Effect.sync(() => trial),
+  SetShadow: ({ on }) =>
+    Effect.sync(() => {
+      trial = on;
+
+      if (!on) shadow = [];
+    }),
   ListShadow: ({ kind, limit }) =>
     Effect.succeed(shadow.filter(({ record }) => record.kind === kind).slice(-limit)),
   LabelShadow: ({ key, label }) =>
