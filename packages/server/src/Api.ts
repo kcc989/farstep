@@ -1436,7 +1436,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
 
         const project = projects.getByName(props.projectId);
-        const threadId = props.threadId ?? "";
+        const threadId = props.threadId ?? props.clientId ?? "";
         const all = yield* project.threads();
         const self = all.find((thread) => thread.id === threadId);
 

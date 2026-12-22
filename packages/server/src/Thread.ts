@@ -2722,7 +2722,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return yield* loopback(
             InterceptProps.cases.Mcp.make({
               projectId: current.summary.projectId,
-              threadId: current.summary.id,
+              clientId: current.summary.id,
             }),
           );
         }).pipe(Effect.mapError((cause) => new Mcp.McpError({ message: String(cause) }))),
