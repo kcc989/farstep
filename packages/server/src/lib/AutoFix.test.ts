@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { decide, Decision, fresh, MARKER, MAX_CI_ROUNDS, type Input } from "./AutoFix.ts";
+import type { Check } from "./GitHubCi.ts";
 
 const tagOf = Decision.$match({
   Stop: () => "Stop",
@@ -13,17 +14,21 @@ const isFix = Decision.$is("Fix");
 const URL = "https://github.com/acme/app/pull/7";
 const seen = fresh(Date.parse("2026-12-20T10:00:00Z"));
 
-const run = (conclusion: string | null) => ({
+const run = (state: Check["state"]): Check => ({
   name: "ci",
-  status: conclusion === null ? "in_progress" : "completed",
-  conclusion,
-  html_url: null,
-  output: { title: null, summary: null },
+  state,
+  result: state,
+  title: "",
+  summary: "",
+  url: null,
+  seconds: null,
+  run: null,
+  job: null,
 });
 
 const input = (patch: Partial<Input> = {}): Input => ({
   pull: { state: "open", merged: false, head: { sha: "abc1234" } },
-  runs: [run("success")],
+  checks: [run("success")],
   reviewComments: [],
   issueComments: [],
   reviews: [],
@@ -34,16 +39,16 @@ const person = { login: "casey", type: "User" };
 
 describe("AutoFix.decide", () => {
   it("fixes a failed run once per commit and gives up after the limit", () => {
-    const first = decide(input({ runs: [run("failure")] }), seen, URL);
+    const first = decide(input({ checks: [run("failure")] }), seen, URL);
 
     expect(tagOf(first)).toBe("Fix");
 
     if (!isFix(first)) return;
 
-    expect(tagOf(decide(input({ runs: [run("failure")] }), first.seen, URL))).toBe("Wait");
-    expect(tagOf(decide(input({ runs: [run(null)] }), seen, URL))).toBe("Wait");
+    expect(tagOf(decide(input({ checks: [run("failure")] }), first.seen, URL))).toBe("Wait");
+    expect(tagOf(decide(input({ checks: [run("pending")] }), seen, URL))).toBe("Wait");
     expect(
-      tagOf(decide(input({ runs: [run("failure")] }), { ...seen, rounds: MAX_CI_ROUNDS }, URL)),
+      tagOf(decide(input({ checks: [run("failure")] }), { ...seen, rounds: MAX_CI_ROUNDS }, URL)),
     ).toBe("GiveUp");
   });
 

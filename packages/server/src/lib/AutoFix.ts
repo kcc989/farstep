@@ -6,6 +6,7 @@
  */
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
+import type { Check } from "./GitHubCi.ts";
 
 /** How often the thread looks at its PR while auto-fix is on. */
 export const INTERVAL = "2 minutes";
@@ -26,19 +27,6 @@ export const Pull = Schema.Struct({
   merged: Schema.Boolean,
   head: Schema.Struct({ sha: Schema.String }),
 });
-
-export const CheckRun = Schema.Struct({
-  name: Schema.String,
-  status: Schema.String,
-  conclusion: Schema.NullOr(Schema.String),
-  html_url: Schema.NullOr(Schema.String),
-  output: Schema.Struct({
-    title: Schema.NullOr(Schema.String),
-    summary: Schema.NullOr(Schema.String),
-  }),
-});
-
-export const CheckRuns = Schema.Struct({ check_runs: Schema.Array(CheckRun) });
 
 export const ReviewComment = Schema.Struct({
   user: Schema.NullOr(User),
@@ -79,11 +67,9 @@ export const fresh = (now: number): Seen => ({
   rounds: 0,
 });
 
-const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure"]);
-
 export type Input = {
   readonly pull: typeof Pull.Type;
-  readonly runs: ReadonlyArray<typeof CheckRun.Type>;
+  readonly checks: ReadonlyArray<Check>;
   readonly reviewComments: ReadonlyArray<typeof ReviewComment.Type>;
   readonly issueComments: ReadonlyArray<typeof IssueComment.Type>;
   readonly reviews: ReadonlyArray<typeof Review.Type>;
@@ -120,13 +106,9 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
 
   const sha = input.pull.head.sha;
 
-  const pending = input.runs.some((run) => run.status !== "completed");
-
-  const failed = input.runs.filter(
-    (run) => run.status === "completed" && FAILED.has(run.conclusion ?? ""),
-  );
-
-  const green = input.runs.length > 0 && !pending && failed.length === 0;
+  const pending = input.checks.some((check) => check.state === "pending");
+  const failed = input.checks.filter((check) => check.state === "failure");
+  const green = input.checks.length > 0 && !pending && failed.length === 0;
 
   let next: Seen = green ? { ...seen, rounds: 0, failedSha: null } : seen;
 
@@ -182,9 +164,12 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
   if (fixCi) {
     parts.push(
       `CI failed on the newest commit (${sha.slice(0, 7)}):`,
-      ...failed.map(
-        (run) =>
-          `- ${run.name}: ${run.conclusion}${run.output.title === null ? "" : `, ${clip(run.output.title, 200)}`}${run.output.summary === null ? "" : `\n  ${clip(run.output.summary, 1500).replaceAll("\n", "\n  ")}`}${run.html_url === null ? "" : `\n  ${run.html_url}`}`,
+      ...failed.map((check) =>
+        [
+          `- ${check.name}: ${check.result}${check.title === "" ? "" : `, ${clip(check.title, 200)}`}`,
+          ...(check.summary === "" ? [] : [clip(check.summary, 1500).replaceAll("\n", "\n  ")]),
+          ...(check.url === null ? [] : [check.url]),
+        ].join("\n  "),
       ),
       "Read the failing logs (for GitHub Actions: `gh run view <run id> --log-failed`), find the cause and fix it. Never skip, disable or weaken a test to make CI pass.",
     );
@@ -203,7 +188,7 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
   );
 
   const notice = [
-    fixCi ? `CI failed (${failed.map((run) => run.name).join(", ")})` : null,
+    fixCi ? `CI failed (${failed.map((check) => check.name).join(", ")})` : null,
     comments.length > 0
       ? `${comments.length} new review comment${comments.length === 1 ? "" : "s"}`
       : null,
