@@ -1647,6 +1647,8 @@ addThread(
       repository: "field-notes",
       branch: "farstep/add-csv-import",
       base: "main",
+      // The dev pipeline whose test step failed.
+      head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
       commits: 2,
       files: 2,
       insertions: 12,

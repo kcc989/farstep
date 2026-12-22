@@ -1,4 +1,7 @@
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import type { CheckSummary } from "@farstep/contract/Checks";
+import { hasOpenChange } from "@farstep/contract/Issue";
+import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
 import {
   type Credential,
@@ -9,7 +12,14 @@ import {
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { Effort, resolveControls } from "@farstep/contract/Controls";
-import { hueOf, iconOf, modelOf, type Project, repositoryHost } from "@farstep/contract/Project";
+import {
+  hueOf,
+  iconOf,
+  isPinned,
+  modelOf,
+  type Project,
+  repositoryHost,
+} from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
   type Attachment,
@@ -115,6 +125,7 @@ import {
   SuggestNext,
   ListCredentials,
   GetMe,
+  ListChecks,
   ListPullRequestChecks,
   ListThreads,
   ResolveThread,
@@ -128,6 +139,7 @@ import {
   SendNow,
   RemoveWaiting,
   UnshareThread,
+  UpdateProject,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
@@ -224,6 +236,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ToggledBrowser: {},
   ClosedBrowser: {},
   PickedRailTab: { tab: RailTab },
+  ToggledPanel: {},
+  ToggledPanelFull: {},
+  ClickedPin: { pinned: Schema.Boolean },
   ToggledMenu: { id: Schema.String },
   ClosedMenu: {},
   PickedReaction: { entryId: Schema.String, emoji: Schema.String },
@@ -1012,7 +1027,7 @@ const header = (
   project: Project | null,
   projectName: string,
   conversation: boolean,
-  tabs: Content | null,
+  panel: ReadonlyArray<Content | null> | null,
   edit: ThreadEdit,
   beside: boolean,
 ) => {
@@ -1080,15 +1095,12 @@ const header = (
                   .children(icon(h, "star", 14))
               : null,
           ),
-      worker
-        ? statePill(h, summary.state)
-        : h.span
-            .class("thread-sub")
-            .children("Project chat · starts threads and reads their reports"),
+      worker ? statePill(h, summary.state) : null,
       h.span
         .class("thread-mobile-sub")
         .children(worker ? stateLabel[summary.state] : "Project chat"),
     ),
+    worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
     worker
       ? h.button
@@ -1096,7 +1108,7 @@ const header = (
           .on("click", ThreadPageMessage.ClickedResolve({ resolved: summary.state !== "Resolved" }))
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
-    threadTools(h, worker),
+    worker ? threadTools(h, true) : null,
     worker
       ? threadMenu(h, summary, edit)
       : h.a
@@ -1113,7 +1125,7 @@ const header = (
           .attr("title", "Open as a full page")
           .children(icon(h, "expand", 16))
       : null,
-    tabs,
+    panel,
   );
 };
 
@@ -1181,7 +1193,42 @@ const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
 
 const THREAD_MENU = "thread";
 
-/** Fork (workers and chats) and Share (every thread) in the thread's header. */
+/** The menu beside the name of a project: what is not needed often enough for its own button. */
+const projectMenu = (h: H, project: Project, open: boolean) => {
+  const pinned = isPinned(project);
+
+  return h.div.class("thread-menu-anchor").children(
+    h.button
+      .class("icon-button")
+      .attr("type", "button")
+      .attr("aria-label", "More project actions")
+      .attr("aria-haspopup", "menu")
+      .attr("aria-expanded", open ? "true" : "false")
+      .on("click", ThreadPageMessage.ToggledMenu({ id: THREAD_MENU }))
+      .children(icon(h, "more", 17)),
+    open
+      ? h.div
+          .class("msg-menu thread-menu project-menu")
+          .attr("role", "menu")
+          .children(
+            h.button
+              .class("msg-menu-item")
+              .attr("type", "button")
+              .attr("role", "menuitem")
+              .on("click", ThreadPageMessage.ClickedPin({ pinned: !pinned }))
+              .children(icon(h, "pin", 15), pinned ? "Unpin" : "Pin"),
+            h.button
+              .class("msg-menu-item")
+              .attr("type", "button")
+              .attr("role", "menuitem")
+              .on("click", ThreadPageMessage.ClickedShare())
+              .children(icon(h, "share", 15), "Share or export"),
+          )
+      : null,
+  );
+};
+
+/** Fork and Share in the header of a thread or a chat. */
 const threadTools = (h: H, forkable: boolean) => [
   // Threads with a workspace (the forkable ones) have a browser.
   forkable
@@ -1988,11 +2035,13 @@ const inFilter = (thread: ThreadSummary, filter: ThreadFilter) => {
   return (thread.state === "Resolved") === (filter === "resolved");
 };
 
-/** What needs the owner goes first, then starred threads. */
+/** What needs the owner goes first, then changes that are ready to merge, then starred threads. */
 const threadRank = (thread: ThreadSummary) => {
   if (thread.state === "WaitingOnYou") return 0;
 
-  return thread.starred === true ? 1 : 2;
+  if (thread.state === "ReadyForReview" && hasOpenChange(thread)) return 1;
+
+  return thread.starred === true ? 2 : 3;
 };
 
 /** The threads the panel lists; a search looks through all of them. */
@@ -2019,8 +2068,60 @@ const opensBeside = (threadId: string) => (press: Html.PointerPayload) =>
     ? undefined
     : ThreadPageMessage.OpenedThread({ threadId });
 
-/** One thread in the panel: its state, title and age. */
-const railThread = (h: H, thread: ThreadSummary, now: number) => {
+/** The commits whose checks the Threads panel shows: the tips of the open change requests. */
+const changeCommits = (threads: ReadonlyArray<ThreadSummary>) =>
+  threads.flatMap(({ kind, state, change }) =>
+    kind === "worker" &&
+    state !== "Resolved" &&
+    change?.state === "open" &&
+    change.head !== undefined
+      ? [{ repository: change.repository, sha: change.head }]
+      : [],
+  );
+
+/** Checks that failed or still run say more than the thread's own state. */
+const changeStatus = (h: H, thread: ThreadSummary, checks: CheckSummary["state"]) => {
+  if (checks === "failure") return h.span.class("danger").children("Checks failed");
+
+  if (checks === "pending") return "Checks running";
+
+  if (thread.state === "ReadyForReview") return h.span.class("signal").children("Ready to merge");
+
+  return thread.state === "Landing" ? "Merging" : null;
+};
+
+/** The line under a thread's title: its open pull request or change request. */
+const railChange = (h: H, thread: ThreadSummary, summaries: ReadonlyArray<CheckSummary>) => {
+  const { change, prUrl } = thread;
+
+  const checks =
+    summaries.find((item) => item.repository === change?.repository && item.sha === change.head)
+      ?.state ?? "none";
+
+  const status = changeStatus(h, thread, checks);
+
+  return h.span
+    .class("rail-thread-change")
+    .children(
+      change === undefined
+        ? `Pull request #${prNumber(prUrl ?? "")}`
+        : [
+            "Change request ",
+            h.span.class("change-add").children(`+${change.insertions}`),
+            " ",
+            h.span.class("change-del").children(`−${change.deletions}`),
+          ],
+      status === null ? null : [" · ", status],
+    );
+};
+
+/** One thread in the panel: its state, title, open change and age. */
+const railThread = (
+  h: H,
+  thread: ThreadSummary,
+  checks: ReadonlyArray<CheckSummary>,
+  now: number,
+) => {
   const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
   const draft = readDraft(thread.id).trim() !== "";
 
@@ -2034,7 +2135,12 @@ const railThread = (h: H, thread: ThreadSummary, now: number) => {
     .on("click", opensBeside(thread.id), { preventDefault: true })
     .children(
       h.span.class("rail-thread-glyph").children(stateGlyph(h, thread.state, signIn)),
-      h.span.class("rail-thread-title").children(thread.title),
+      h.span
+        .class("rail-thread-text")
+        .children(
+          h.span.class("rail-thread-title").children(thread.title),
+          hasOpenChange(thread) ? railChange(h, thread, checks) : null,
+        ),
       thread.starred === true
         ? h.span
             .class("rail-thread-meta")
@@ -2053,6 +2159,7 @@ const FILTER_MENU = "thread-filter";
 const threadsPanel = (
   h: H,
   threads: ReadonlyArray<ThreadSummary>,
+  checks: ReadonlyArray<CheckSummary>,
   search: { readonly query: string; readonly filter: ThreadFilter; readonly menuOpen: boolean },
   picked: boolean,
   now: number,
@@ -2119,7 +2226,9 @@ const threadsPanel = (
       ),
       rows.length === 0
         ? h.p.class("rail-none").children(empty)
-        : h.div.class("rail-list").children(rows.map((thread) => railThread(h, thread, now))),
+        : h.div
+            .class("rail-list")
+            .children(rows.map((thread) => railThread(h, thread, checks, now))),
     );
 };
 
@@ -2130,7 +2239,7 @@ const contextRail = (h: H, projectId: string, picked: boolean, now: number) =>
     .attr("aria-label", "Context")
     .children(ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now } }));
 
-/** The project chat's Issues panel: open changes, then issues. */
+/** The project chat's Issues panel. */
 const issuesRail = (h: H, projectId: string, picked: boolean, now: number) =>
   h.aside
     .class("rail rail-context", picked && "rail-picked")
@@ -2149,10 +2258,48 @@ const railTabName: Record<RailTab, string> = {
   context: "Context",
 };
 
-const railTabIcon = { threads: "orchestrator", issues: "report", context: "book" } as const;
+const railTabIcon = { threads: "threads", issues: "report", context: "book" } as const;
 
-/** Threads, Issues and Context: the project chat's side panels, as tabs at the top right. */
-const railTabs = (h: H, tab: RailTab | null, waiting: number) =>
+/** Opens and closes the side panel. It stays in one place, at the right end of the bar. */
+const panelToggle = (h: H, open: boolean, waiting: number) =>
+  h.button
+    .class("icon-button panel-toggle", !open && "panel-toggle-open")
+    .attr("type", "button")
+    .attr("aria-label", open ? "Close the side panel" : "Open the side panel")
+    .attr("title", open ? "Close the side panel" : "Open the side panel")
+    .on("click", ThreadPageMessage.ToggledPanel())
+    .children(
+      icon(h, "panelRight", 17),
+      !open && waiting > 0
+        ? h.span.class("panel-toggle-dot").attr("aria-label", `${waiting} need you`)
+        : null,
+    );
+
+/**
+ * The bar of the side panel, over the panel and apart from the chat's own bar.
+ * With the panel closed, only the button that opens it.
+ */
+const panelHead = (h: H, tab: RailTab | null, picked: boolean, full: boolean, waiting: number) => [
+  tab === null
+    ? null
+    : h.div.class("panel-head", picked && "rail-picked").children(
+        railTabs(h, tab, waiting),
+        h.span.class("spacer"),
+        h.button
+          .class("icon-button panel-full-toggle")
+          .attr("type", "button")
+          .attr("aria-label", full ? "Show the chat again" : "Full screen")
+          .attr("title", full ? "Show the chat again" : "Full screen")
+          .on("click", ThreadPageMessage.ToggledPanelFull())
+          .children(icon(h, full ? "shrink" : "expand", 16)),
+        panelToggle(h, true, waiting),
+      ),
+  // Shown by the styles while the panel is not on show.
+  panelToggle(h, false, waiting),
+];
+
+/** Threads, Issues and Context: what the side panel can show. */
+const railTabs = (h: H, tab: RailTab, waiting: number) =>
   h.div
     .class("rail-tabs")
     .attr("role", "tablist")
@@ -3036,6 +3183,8 @@ export const ThreadPageNoDeps = Html.component({
     threadFilter: ThreadFilter,
     /** True once the person picked a tab: narrow screens then show the panel over the chat. */
     railPicked: Schema.Boolean,
+    /** The side panel has the whole page, in place of the chat. */
+    panelFull: Schema.Boolean,
     /** The open message menu, as `react:<entry id>` or `more:<entry id>`. */
     menu: Schema.NullOr(Schema.String),
     copied: Schema.NullOr(Schema.String),
@@ -3082,6 +3231,24 @@ export const ThreadPageNoDeps = Html.component({
     checks: {
       query: ListPullRequestChecks,
       args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+    },
+    // The checks of the project's open change requests, while the Threads panel shows them.
+    changeChecks: {
+      query: ListChecks,
+      args: ({ props, model, queries }) => {
+        const threads = AsyncResult.getOrElse(
+          queries.threads,
+          (): ReadonlyArray<ThreadSummary> => [],
+        );
+
+        const commits = changeCommits(threads);
+
+        return model.railTab === "threads" &&
+          commits.length > 0 &&
+          threads.some(({ id, kind }) => id === props.threadId && kind === "orchestrator")
+          ? { projectId: ProjectId.make(props.projectId), commits }
+          : undefined;
+      },
     },
     // Only read for the greeting of a project chat.
     me: { query: GetMe, args: () => ({}) },
@@ -3151,6 +3318,7 @@ export const ThreadPageNoDeps = Html.component({
     threadQuery: "",
     threadFilter: "open" as const,
     railPicked: false,
+    panelFull: false,
     menu: null,
     copied: null,
     reactions: loadReactions(),
@@ -3299,8 +3467,29 @@ export const ThreadPageNoDeps = Html.component({
         notice: reason,
       }),
     CancelledPrompt: ($) => $.evolve({ prompt: null, notice: null }),
-    PickedRailTab: ($, { tab }) =>
-      $.evolve({ railTab: $.model.railTab === tab ? null : tab, railPicked: true }),
+    PickedRailTab: ($, { tab }) => $.evolve({ railTab: tab, railPicked: true }),
+    ToggledPanel: ($) => {
+      // On a narrow page the panel lies over the chat, so it waits until it is asked for.
+      const shown =
+        $.model.railTab !== null &&
+        ($.model.railPicked || !globalThis.matchMedia("(max-width: 1180px)").matches);
+
+      return $.evolve({
+        railTab: shown ? null : ($.model.railTab ?? ("threads" as const)),
+        railPicked: !shown,
+        panelFull: false,
+      });
+    },
+    ToggledPanelFull: ($) => $.evolve({ panelFull: (full) => !full }),
+    ClickedPin: ($, { pinned }) =>
+      $.evolve({ menu: null }).run(
+        UpdateProject.make({ projectId: ProjectId.make($.props.projectId), pinned }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not save the pin." }),
+          }),
+        ),
+      ),
     ToggledMenu: ($, { id }) =>
       $.evolve({ menu: $.model.menu === id ? null : id, confirmDelete: false }),
     ClosedMenu: ($) => $.evolve({ menu: null, confirmDelete: false }),
@@ -3452,7 +3641,10 @@ export const ThreadPageNoDeps = Html.component({
     ChangedThreadQuery: ($, { query }) => $.evolve({ threadQuery: query }),
     PickedThreadFilter: ($, { filter }) => $.evolve({ threadFilter: filter, menu: null }),
     OpenedThread: ($, { threadId }) =>
-      $.emit(ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId })),
+      // The thread takes the panel's place, beside the chat.
+      $.evolve({ panelFull: false }).emit(
+        ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId }),
+      ),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
     StartedToken: ($, { text }) =>
       $.evolve({
@@ -3601,7 +3793,7 @@ export const ThreadPageNoDeps = Html.component({
     },
     FinishedAction: ($) => $.model,
     Failed: ($, { reason }) => $.evolve({ notice: reason }),
-    ClickedShare: ($) => $.evolve({ share: true, copied: null }),
+    ClickedShare: ($) => $.evolve({ share: true, copied: null, menu: null }),
     ClosedShare: ($) => $.evolve({ share: false }),
     ClickedViewChange: ($) => $.evolve({ change: true }),
     ClosedChange: ($) => $.evolve({ change: false }),
@@ -3831,9 +4023,12 @@ export const ThreadPageNoDeps = Html.component({
 
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
 
+        const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
+
         return h.section
           .class(
             "thread",
+            panelShown && model.panelFull && "panel-full",
             project !== null && !conversation && `project-tint hue-${hueOf(project)}`,
           )
           .attr("data-thread", h.props.threadId)
@@ -3847,10 +4042,13 @@ export const ThreadPageNoDeps = Html.component({
                   project,
                   projectName,
                   conversation,
-                  orchestrator
-                    ? railTabs(
+                  // An open artifact stands in the panel's place, with its own bar.
+                  orchestrator && model.artifact === null
+                    ? panelHead(
                         h,
                         model.railTab,
+                        model.railPicked,
+                        model.panelFull,
                         threads.filter(
                           (thread) => thread.kind === "worker" && thread.state === "WaitingOnYou",
                         ).length,
@@ -4183,6 +4381,7 @@ export const ThreadPageNoDeps = Html.component({
                                 : threadsPanel(
                                     h,
                                     threads,
+                                    AsyncResult.getOrElse(h.queries.changeChecks, () => []),
                                     {
                                       query: model.threadQuery,
                                       filter: model.threadFilter,
@@ -4200,6 +4399,7 @@ export const ThreadPageNoDeps = Html.component({
                               now,
                             ),
               ),
+            panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
             model.menu === null
               ? null
               : h.button
@@ -4294,6 +4494,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     SetThreadModel.layer,
     ShareThread.layer,
     UnshareThread.layer,
+    UpdateProject.layer,
     GetThreadShare.layer,
     ForkThread.layer,
     RewindThread.layer,
@@ -4303,6 +4504,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     GetModelSettings.layer,
     GetMe.layer,
     ListPullRequestChecks.layer,
+    ListChecks.layer,
     GetChangeDiff.layer,
     ListMcpCatalog.layer,
     GetControls.layer,

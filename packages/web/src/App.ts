@@ -38,6 +38,7 @@ import { SharedPage } from "./components/Shared.ts";
 import { ThreadPage } from "./components/ThreadPage.ts";
 import { WelcomePage } from "./components/Welcome.ts";
 import { AppRoute, focusOf, isAccountSettings, projectSettingsOf } from "./routes.ts";
+import { resizer } from "./ui/Resizer.ts";
 import { icon } from "./ui/Icons.ts";
 
 const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
@@ -588,6 +589,7 @@ export const App = Html.component({
                   .on("click", AppMessage.ToggledCollapsed())
                   .children(icon(h, "panel"))
               : null,
+            model.collapsed ? null : resizer(h, "sidebar", "Resize the sidebar"),
             page,
             model.beside === null
               ? null
@@ -595,6 +597,7 @@ export const App = Html.component({
                   .key("beside")
                   .class("beside")
                   .children(
+                    resizer(h, "beside", "Resize the thread"),
                     h.button
                       .class("icon-button beside-close")
                       .attr("type", "button")

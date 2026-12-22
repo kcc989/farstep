@@ -17,17 +17,17 @@ use crate::files::Staged;
 
 use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
 use crate::generated::contract::{Attachment, ResolveThread, ResolveThreadPayload, ThreadState};
+use crate::generated::contract::{
+    CheckSummary, CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload,
+    ListCredentials, ListMemory, ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks,
+    ListPullRequestChecksPayload, ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project,
+    ProjectKind, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage,
+    SendMessagePayload, ThreadEvent, ThreadSummary, WatchThread, WatchThreadPayload,
+};
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
     ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, PermissionMode, RewindThread,
     RewindThreadPayload, SaveScheduledTask, SaveScheduledTaskPayload, SetThreadModel, SetThreadModelPayload, ToolRule,
-};
-use crate::generated::contract::{
-    CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory,
-    ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload,
-    ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider,
-    PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent,
-    ThreadSummary, WatchThread, WatchThreadPayload,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{
@@ -162,6 +162,8 @@ pub struct Data {
     /// The owner's name, for the greeting of a project with no threads yet.
     pub person: Option<String>,
     pub threads: Vec<ThreadSummary>,
+    /// The checks of the project's open change requests.
+    pub change_checks: Vec<CheckSummary>,
     /// The transcript of the thread on show (the project chat on a project screen).
     pub entries: Vec<Entry>,
     pub thread: Option<ThreadSummary>,
@@ -385,6 +387,12 @@ pub struct State {
     pub all_steps: bool,
     /// The person hid the sidebar.
     pub sidebar_hidden: bool,
+    /// The side panel of a project chat is closed.
+    pub panel_hidden: bool,
+    /// The side panel has the whole page, in place of the chat.
+    pub panel_full: bool,
+    /// The widths of the sidebar, the side panel and a thread beside the page.
+    pub widths: crate::sizes::Widths,
     /// Takes the keys of a field whose layer closed in the same frame.
     pub unused_edit: rune::TextEdit,
     /// The task list over the message box is open.
@@ -650,6 +658,9 @@ impl Default for State {
             suggestion: None,
             suggests: crate::config::read().no_suggestions != Some(true),
             sidebar_hidden: false,
+            panel_hidden: false,
+            panel_full: false,
+            widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
             tasks_open: false,
@@ -708,7 +719,7 @@ pub enum Update {
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
     /// The sidebar's projects, and the threads of the project on show, read again.
-    Rows(Vec<Project>, Option<Vec<ThreadSummary>>),
+    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>)>),
     /// A new chat was created: open it.
     Open(Route),
     /// What the person said into the microphone, or why it could not be written out.
@@ -942,7 +953,10 @@ fn follow_rows(project_id: Option<String>, send: impl Fn(Update) -> bool + Send 
             // An Api that can't be reached leaves the rows as they are.
             let Ok(projects) = client.call::<ListProjects>(&()) else { continue };
             let threads = project_id.as_ref().and_then(|project_id| {
-                client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()
+                let threads =
+                    client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()?;
+                let checks = crate::issues::change_checks(&client, project_id, &threads);
+                Some((threads, checks))
             });
             if !send(Update::Rows(projects, threads)) {
                 return;
@@ -1656,8 +1670,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Rows(projects, threads) => {
                 s.data.projects = projects;
-                if let Some(threads) = threads {
+                if let Some((threads, checks)) = threads {
                     s.data.threads = threads;
+                    s.data.change_checks = checks;
                 }
             }
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
@@ -1994,6 +2009,9 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
         data_out.threads =
             client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).unwrap_or_default();
+        if let Route::Project(_) = route {
+            data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
+        }
         data_out.project_memory =
             client.call::<ListMemory>(&ListMemoryPayload { project_id: Some(project_id.clone()) }).unwrap_or_default();
         data_out.memory_files = data_out.project_memory.len();

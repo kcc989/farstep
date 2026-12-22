@@ -39,6 +39,9 @@ pub struct Config {
     /// The person wants every step of the agent's work open on this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_steps: Option<bool>,
+    /// The widths the person gave the sidebar and the side panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub widths: Option<crate::sizes::Widths>,
 }
 
 /// `FARSTEP_<name>` from the environment.
