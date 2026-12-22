@@ -38,7 +38,7 @@ fn about(provider: Provider) -> &'static str {
     }
 }
 
-fn logo(provider: Provider) -> &'static Icon {
+pub fn logo(provider: Provider) -> &'static Icon {
     match provider {
         Provider::ClaudeSubscription => &CLAUDE,
         Provider::CodexSubscription => &CHATGPT,

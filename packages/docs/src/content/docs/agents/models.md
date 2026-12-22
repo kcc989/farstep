@@ -23,7 +23,13 @@ All of them can chat, work on code, use [skills](/agents/skills/) and search the
 - **Chat titles, side questions and suggested messages** use ChatGPT, OpenRouter or Anthropic API. With only Claude or Antigravity, a chat keeps its first line as its title.
 - **Voice input** uses OpenRouter.
 
-If you connect both a Claude plan and an Anthropic API key, Farstep uses the key for chats and the plan for threads that work on code. A model you choose for one thread stays as you set it.
+## When more than one sign-in runs a model
+
+Each model shows once, and Farstep chooses the sign-in: first your subscriptions, then the Anthropic API key, then OpenRouter.
+
+If you connect both a Claude plan and an Anthropic API key, Farstep uses the key for chats and the plan for threads that work on code. The key answers faster and uses API credits. To use your plan for chats too, set **Settings > Models > Claude in chats** to **Subscription**. The change applies from your next message. A thread with a model that you chose for it changes when you choose a model again.
+
+The model menu of a thread says which sign-in the thread runs on.
 
 ## Sign in
 
@@ -37,9 +43,13 @@ You can also sign in from your own machine with the [command line](/reference/cl
 
 If a sign-in stops working, threads that use it wait for you. Sign in again and they continue. Your user menu shows how many sign-ins need you.
 
-## Choose what the pickers show
+## Make your list of models
 
-**Settings > Models** lists each provider's models. Turn models on or off, add a model by its id, and star the ones you use most to put them first.
+**Settings > Models** is one list of models for all your sign-ins. Every model menu shows it in your order. The first 8 models show at once, and the rest are under **More models**.
+
+- **Add**: press **Add model** and search all your providers. You can also type a model id.
+- **Sort**: drag a model, or use its arrows.
+- **Remove**: press the cross. Threads that use the model keep it.
 
 ## Choose a model
 

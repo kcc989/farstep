@@ -27,6 +27,7 @@ mod layer;
 mod mcp_app;
 mod mcp_input;
 mod memory;
+mod models;
 mod projects;
 mod repos;
 mod reveal;

@@ -4,6 +4,7 @@
 //! RPC answers for the screen on show, refreshed from the Api.
 
 use crate::generated::contract::{CredentialStatus, RefreshCard, TranscribeSpeech, TranscribeSpeechPayload};
+use crate::models::{Offer, offer_for};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,8 +32,7 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{
-    EmptyPayload, GetModelSettings, ListModelEfforts, ModelEfforts, ModelSettings, SaveModelSettings,
-    SaveModelSettingsPayload,
+    EmptyPayload, GetModelSettings, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels,
 };
 use crate::generated::contract::{
     Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpEventSubscriptions,
@@ -346,10 +346,8 @@ pub struct State {
     pub approvals_sent: BTreeMap<String, EntryApprovalDoneDecision>,
     /// The approval whose answer did not send, and why.
     pub approval_error: Option<(String, String)>,
-    /// The provider whose Add model field is open on Settings > Models, and its text.
-    pub models_adding: Option<(Provider, rune::TextEdit)>,
-    /// Why the last change on Settings > Models did not save.
-    pub models_notice: Option<String>,
+    /// Settings > Models: its search, and the saves on their way.
+    pub models: crate::models::Page,
     /// The sign-ins on this Mac, by card (`connect_card`), while they run or after they failed.
     /// One a card: a sign-in with one provider leaves the others running.
     pub connect: BTreeMap<String, Connect>,
@@ -705,8 +703,7 @@ impl Default for State {
             usage_open: false,
             new_chat_model: crate::config::read().new_chat_model,
             share: None,
-            models_adding: None,
-            models_notice: None,
+            models: crate::models::Page::default(),
             connect: BTreeMap::new(),
             usage_refreshing: false,
             pref_text: rune::TextEdit::default(),
@@ -794,6 +791,8 @@ pub enum Update {
     SettingsText(Result<String, String>),
     /// Settings > Models saved (reload), or why not.
     ModelsSaved(Option<String>),
+    /// A provider's own list of models was read, or not.
+    ProviderModels(Provider, Option<Box<ProviderModels>>),
     /// An approval answer did not send: the card asks again.
     ApprovalFailed(String),
     /// An answer to an MCP server did not send: its form opens again.
@@ -932,8 +931,8 @@ pub fn navigate(s: &mut State, route: Route) {
         s.tools_open = false;
         s.usage_open = false;
         s.share = None;
-        s.models_adding = None;
-        s.models_notice = None;
+        s.models.adding = None;
+        s.models.notice = None;
         s.controls_expanded = None;
         s.controls_error = None;
     }
@@ -1882,11 +1881,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.controls_error = None;
                 s.page_is_old = true;
             }
-            Update::ModelsSaved(None) => {
-                let route = s.route.clone();
-                navigate(s, route);
-            }
-            Update::ModelsSaved(Some(reason)) => s.models_notice = Some(reason),
+            Update::ModelsSaved(failed) => crate::models::saved(s, failed),
+            Update::ProviderModels(provider, read) => crate::models::lists_read(s, provider, read.map(|read| *read)),
             Update::PreferencesSaved(Ok(saved)) => {
                 s.data.preferences = Some(saved);
                 s.pref_notice = Some("Saved".into());
@@ -2985,25 +2981,6 @@ fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDeci
     });
 }
 
-/// The models the Models page lists for a provider: defaults first, then added ones (`knownModels`).
-pub fn known_models(settings: Option<&ModelSettings>, provider: Provider) -> Vec<String> {
-    let mut models: Vec<String> = suggested_models(provider).iter().map(|m| (*m).to_owned()).collect();
-    for entry in settings.map(|s| s.added.as_slice()).unwrap_or_default() {
-        if entry.provider == provider && !models.contains(&entry.model) {
-            models.push(entry.model.clone());
-        }
-    }
-    models
-}
-
-/// The models the pickers offer for a provider: known models less the turned-off ones (`pickerModels`).
-pub fn picker_models(settings: Option<&ModelSettings>, provider: Provider) -> Vec<String> {
-    let hidden = |model: &String| {
-        settings.is_some_and(|s| s.hidden.iter().any(|entry| entry.provider == provider && &entry.model == model))
-    };
-    known_models(settings, provider).into_iter().filter(|model| !hidden(model)).collect()
-}
-
 /// Saves Preferences; `Update::PreferencesSaved` keeps them or says why not.
 pub fn save_preferences(s: &mut State) {
     let preferences = Preferences { instructions: s.pref_text.text.clone(), style: s.pref_style };
@@ -3046,45 +3023,16 @@ pub fn read_plan_usage(s: &mut State) {
     run_job(s, |client| Update::PlanUsage(client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).ok()));
 }
 
-/// Saves the whole model list; `Update::ModelsSaved` reloads or says why it failed.
-pub fn save_model_settings(s: &mut State, settings: ModelSettings) {
-    s.models_notice = None;
-    s.data.model_settings = Some(settings.clone());
-    let generation = s.live.generation.load(Ordering::SeqCst);
-    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
-        let failed = client()
-            .call::<SaveModelSettings>(&SaveModelSettingsPayload { settings })
-            .err()
-            .map(|_| "Could not save.".to_owned());
-        if sender.send((generation, Update::ModelsSaved(failed))).is_ok()
-            && let Some(wake) = &waker
-        {
-            wake();
-        }
-    });
+/// Every model Home's picker offers.
+pub fn new_chat_options(s: &State) -> Vec<Offer> {
+    crate::models::offers(s.data.model_settings.as_ref(), &s.data.credentials)
 }
 
-/// Every model Home's picker offers: each usable credential with its picker models, as
-/// (`credentialId|model`, model, credential).
-pub fn new_chat_options(s: &State) -> Vec<(String, String, &Credential)> {
-    s.data
-        .credentials
-        .iter()
-        .filter(|credential| credential.status != CredentialStatus::Failed)
-        .flat_map(|credential| {
-            picker_models(s.data.model_settings.as_ref(), credential.provider)
-                .into_iter()
-                .map(move |model| (format!("{}|{model}", credential.id), model, credential))
-        })
-        .collect()
-}
-
-/// Home's current pick: the saved one while it is offered, else the first.
-pub fn new_chat_current(s: &State) -> Option<(String, String, &Credential)> {
+/// Home's current pick: the saved one while its model is offered, else the first.
+pub fn new_chat_current(s: &State) -> Option<Offer> {
     let options = new_chat_options(s);
-    let saved = options.iter().position(|option| Some(&option.0) == s.new_chat_model.as_ref());
-    options.into_iter().nth(saved.unwrap_or(0))
+    let saved = s.new_chat_model.as_deref().and_then(|value| offer_for(&options, value)).cloned();
+    saved.or_else(|| options.into_iter().next())
 }
 
 /// The model a chat started from Home runs on.
@@ -3092,8 +3040,9 @@ fn new_chat_choice(s: &State) -> Option<ModelChoice> {
     if s.route != Route::Home {
         return None;
     }
-    let (_, model, credential) = new_chat_current(s)?;
-    Some(ModelChoice { credential_id: credential.id.clone(), model })
+    let offer = new_chat_current(s)?;
+    let (credential_id, model) = offer.value.split_once('|')?;
+    Some(ModelChoice { credential_id: credential_id.to_owned(), model: model.to_owned() })
 }
 
 /// Keeps Home's pick, here and in config.json.

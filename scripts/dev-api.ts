@@ -30,6 +30,7 @@ import {
   type PipelineStep,
 } from "@farstep/contract/Checks";
 import { CloudflareConnected, type CloudflareStatus } from "@farstep/contract/Cloudflare";
+import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
 import {
@@ -41,7 +42,6 @@ import {
 import {
   AuthStep,
   type Credential,
-  DEFAULT_MODELS,
   EMPTY_MODEL_SETTINGS,
   knownModels,
   type ModelSettings,
@@ -194,6 +194,15 @@ const credentials: Array<Credential> = [
     status: "expiring",
     expiresAt: now + 12 * 24 * 60 * MINUTE,
     createdAt: now - 3 * 24 * 60 * MINUTE,
+  },
+  // The same models as the subscription: the pickers must still show each one once.
+  {
+    id: CredentialId.make("cred_key"),
+    provider: "anthropic-key",
+    label: "Anthropic API key",
+    status: "active",
+    expiresAt: null,
+    createdAt: now - 2 * 24 * 60 * MINUTE,
   },
 ];
 
@@ -3137,10 +3146,7 @@ const handlers = Api.toLayer({
             checkedAt: Date.now() - 3_600_000,
           }
         : {
-            models: [
-              ...DEFAULT_MODELS[provider],
-              ...["alpha", "beta", "gamma"].map((name) => `${provider}-${name}`),
-            ].map((model) => ({ id: model, name: null })),
+            models: catalog(provider),
             source: "provider" as const,
             note: null,
             checkedAt: Date.now(),

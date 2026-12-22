@@ -1,21 +1,28 @@
-import type { ModelChoice, Provider } from "@farstep/contract/Credential";
+import type { ClaudeChats, ModelChoice, Provider } from "@farstep/contract/Credential";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 
 /** What a thread does: `chat` answers the owner directly, `code` works in a workspace. */
 export type Use = "chat" | "code";
 
+/** Farstep's own agent runs only the models it knows; Claude Code runs any the plan has. */
+const keyRuns = (model: string) =>
+  anthropicProvider()
+    .getModels()
+    .some((item) => item.id === model);
+
 /**
  * With both an Anthropic API key and a Claude subscription, each does what it is best at:
  * the key answers chats directly (no workspace to start), and the subscription runs
- * Claude Code for the threads that work on code. `from` is swapped for `to`.
+ * Claude Code for the threads that work on code. The owner can give chats to the
+ * subscription too, which costs no API credits.
  */
-const SWAP: Record<Use, { readonly from: Provider; readonly to: Provider }> = {
-  chat: { from: "claude-subscription", to: "anthropic-key" },
-  code: { from: "anthropic-key", to: "claude-subscription" },
-};
+const claudeFor = (use: Use, chats: ClaudeChats, model: string): Provider =>
+  use === "chat" && chats === "key" && keyRuns(model) ? "anthropic-key" : "claude-subscription";
 
 /**
- * The credential and model a thread runs on, from the project's choice. Only a choice of
- * one of the two Anthropic credentials is ever swapped, and only for the other one.
+ * The credential and model a thread runs on, from the owner's choice. Only a choice of
+ * one of the two Anthropic credentials is ever moved, and only to the other one while
+ * both work: a credential that needs a new sign-in never moves work to a paid key.
  */
 export const route = <
   C extends { readonly id: ModelChoice["credentialId"]; readonly provider: Provider },
@@ -23,15 +30,19 @@ export const route = <
   chosen: ModelChoice | null,
   working: ReadonlyArray<C>,
   use: Use,
+  chats: ClaudeChats = "key",
 ): ModelChoice | null => {
   if (chosen === null) return null;
 
-  const swap = SWAP[use];
   const own = working.find((item) => item.id === chosen.credentialId);
 
-  if (own === undefined || own.provider !== swap.from) return chosen;
+  if (own?.provider !== "claude-subscription" && own?.provider !== "anthropic-key") return chosen;
 
-  const other = working.find((item) => item.provider === swap.to);
+  const wanted = claudeFor(use, chats, chosen.model);
+
+  if (own.provider === wanted) return chosen;
+
+  const other = working.find((item) => item.provider === wanted);
 
   return other === undefined ? chosen : { credentialId: other.id, model: chosen.model };
 };

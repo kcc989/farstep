@@ -653,6 +653,16 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.catchCause(() => Effect.succeed([])),
       );
 
+      /** A chosen model on the credential that runs it best for what the thread does. */
+      const runsOn = (chosen: ModelChoice | null, use: ModelRoute.Use) =>
+        chosen === null
+          ? Effect.succeed(null)
+          : Effect.all([workingCredentials, owner.modelSettings()], { concurrency: 2 }).pipe(
+              Effect.map(([working, settings]) =>
+                ModelRoute.route(chosen, working, use, settings.claudeChats),
+              ),
+            );
+
       const contextNow = (kind: "orchestrator" | "worker") =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -671,7 +681,7 @@ This project is shared, so it has no general memory: use only the project scope,
             fileContext,
             custom,
             layers,
-            working,
+            model,
           ] = yield* Effect.all(
             [
               project.environmentId === null
@@ -685,19 +695,16 @@ This project is shared, so it has no general memory: use only the project scope,
               filesPrompt,
               effectiveCustomization,
               controlLayers(kind),
-              chosen === null ? Effect.succeed([]) : workingCredentials,
+              // A chat (no project) and a project's orchestrator answer the owner; workers work on code.
+              runsOn(
+                chosen,
+                project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
+              ),
             ],
             { concurrency: "unbounded" },
           );
 
           const prefs = preferencesPrompt(preferences);
-
-          // A chat (no project) and a project's orchestrator answer the owner; workers work on code.
-          const model = ModelRoute.route(
-            chosen,
-            working,
-            project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
-          );
 
           const environmentContext = {
             environmentId: environment?.id ?? null,
@@ -1032,11 +1039,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 text: `# Project: ${project.name}${project.instructions === "" ? "" : `\nThe owner's instructions for this project, which the author has too:\n${project.instructions}`}`,
               },
             ],
-            model: ModelRoute.route(
-              chosen,
-              chosen === null ? [] : yield* workingCredentials,
-              "code",
-            ),
+            model: yield* runsOn(chosen, "code"),
             repositories: [target.repository],
             setupScript: "",
             mcp: [PROJECT_SERVER],
@@ -2572,8 +2575,18 @@ This project is shared, so it has no general memory: use only the project scope,
             return next;
           }),
 
+        // Routed when it is picked: a pick from before stays on the credential it had.
         setThreadModel: (threadId: ThreadId, choice: ModelChoice | null) =>
-          threads.getByName(threadId).setModel(choice),
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            const use =
+              project.kind === "conversation" || project.orchestratorId === threadId
+                ? "chat"
+                : "code";
+
+            return yield* threads.getByName(threadId).setModel(yield* runsOn(choice, use));
+          }),
 
         repositories: () =>
           info.pipe(Effect.map((project): ReadonlyArray<Repository> => project.repositories)),

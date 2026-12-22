@@ -6,9 +6,7 @@ import { LiveCard } from "./LiveCard.ts";
 import {
   type Credential,
   EMPTY_MODEL_SETTINGS,
-  type ModelChoice,
   type ModelSettings,
-  pickerModels,
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { Effort, resolveControls } from "@farstep/contract/Controls";
@@ -153,7 +151,7 @@ import {
   SlashItem,
   tokenOf,
 } from "../ui/Slash.ts";
-import { ModelMenu } from "./ModelMenu.ts";
+import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { type IconName, icon, stateGlyph, workingDots } from "../ui/Icons.ts";
 import {
@@ -2462,9 +2460,6 @@ const railTabs = (h: H, tab: RailTab, waiting: number) =>
 
 /* ---------- Composer ---------- */
 
-const choiceValue = (choice: ModelChoice | null) =>
-  choice === null ? "" : `${choice.credentialId}|${choice.model}`;
-
 const approvalCard = (
   h: H,
   threadId: string,
@@ -2487,31 +2482,22 @@ const modelPicker = (
   const inherited = project === null ? null : modelOf(project, summary.kind);
   const effective = summary.model ?? inherited;
 
-  const options = credentials.flatMap((item) => {
-    const models = pickerModels(modelSettings, item.provider);
+  const { options, current } = modelOptions(modelSettings, credentials, effective);
 
-    const withCurrent =
-      effective !== null && effective.credentialId === item.id && !models.includes(effective.model)
-        ? [effective.model, ...models]
-        : models;
-
-    return withCurrent.map((model) => ({
-      value: `${item.id}|${model}`,
-      model,
-      provider: item.provider,
-      label: item.label,
-    }));
-  });
+  // Known from the first message on: the server picks the sign-in for the project's model.
+  const runsOn = credentials.find((item) => item.id === summary.model?.credentialId);
 
   return ModelMenu(h, {
     key: `model-${summary.id}`,
     props: {
       options,
-      favorites: modelSettings.favorites ?? [],
-      current: choiceValue(summary.model),
+      current: summary.model === null ? "" : current,
       defaultLabel: inherited === null ? "Default" : `Default (${modelName(inherited.model)})`,
       defaultModel: inherited?.model ?? null,
-      note: "Applies to this thread. Change the list in Settings > Models.",
+      note:
+        runsOn === undefined
+          ? "Change the list in Settings > Models."
+          : `Runs on ${providerName[runsOn.provider]}. Change the list in Settings > Models.`,
       ariaLabel: "Model for this thread",
       effort: effort === undefined ? null : { current: effort },
     },

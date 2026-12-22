@@ -26,4 +26,14 @@ describe("routing between the Anthropic key and the Claude subscription", () => 
     });
     expect(route(null, [sub, key], "chat")).toBeNull();
   });
+
+  it("runs chats on the subscription when the owner says so, or when the key lacks the model", () => {
+    expect(route(onKey, [sub, key], "chat", "subscription")).toEqual(onSub);
+    expect(route(onSub, [sub, key], "chat", "subscription")).toEqual(onSub);
+
+    const unknown = { credentialId: key.id, model: "claude-not-in-the-catalog" };
+
+    expect(route(unknown, [sub, key], "chat")).toEqual({ ...unknown, credentialId: sub.id });
+    expect(route(unknown, [key], "chat")).toEqual(unknown);
+  });
 });

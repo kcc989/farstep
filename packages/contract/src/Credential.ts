@@ -49,7 +49,7 @@ export const ModelChoice = Schema.Struct({
 
 export type ModelChoice = typeof ModelChoice.Type;
 
-/** Models the pickers offer per provider when the owner has changed nothing. */
+/** Each provider's part of the model list when the owner has changed nothing. */
 export const DEFAULT_MODELS: Record<Provider, ReadonlyArray<string>> = {
   "claude-subscription": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
   "codex-subscription": ["gpt-5-codex"],
@@ -71,15 +71,24 @@ export const ModelEfforts = Schema.Struct({
 
 export type ModelEfforts = typeof ModelEfforts.Type;
 
+/** Which credential answers Claude chats when the owner has both an API key and a subscription. */
+export const ClaudeChats = Schema.Literals(["key", "subscription"]);
+
+export type ClaudeChats = typeof ClaudeChats.Type;
+
 /**
- * The owner's changes to the model pickers: models they added to a provider, and
- * models (default or added) they turned off. `favorites` are the models the pickers
- * show first, in the owner's order; clients older than favorites leave it out.
+ * The owner's one list of models, as changes to the default one: models they added, and
+ * models (default or added) they took out. `favorites` holds the order: these models come
+ * first, in this order. Read the list with `modelList` and change it with `withList`.
+ *
+ * Clients older than an optional field save without it; the server then keeps the saved value.
  */
 export const ModelSettings = Schema.Struct({
   added: Schema.Array(ModelEntry),
   hidden: Schema.Array(ModelEntry),
   favorites: Schema.optional(Schema.Array(ModelEntry)),
+  /** Missing is "key": it starts at once, and the subscription is left for work on code. */
+  claudeChats: Schema.optional(ClaudeChats),
 });
 
 export type ModelSettings = typeof ModelSettings.Type;
@@ -111,20 +120,175 @@ export type ProviderModels = typeof ProviderModels.Type;
 /** Most models the owner can add or turn off, in all. */
 export const MODEL_SETTINGS_LIMIT = 200;
 
-/** Every model the Models page lists for a provider: defaults first, then added ones. */
-export const knownModels = (settings: ModelSettings, provider: Provider): ReadonlyArray<string> => [
+/** The Claude subscription and the Anthropic API key take the same model ids. */
+const CLAUDE: ReadonlyArray<Provider> = ["claude-subscription", "anthropic-key"];
+
+/** The providers that take a provider's model ids: itself, and its twin when it has one. */
+const twins = (provider: Provider): ReadonlyArray<Provider> =>
+  CLAUDE.includes(provider) ? CLAUDE : [provider];
+
+const sameEntry = (a: ModelEntry) => (b: ModelEntry) =>
+  a.provider === b.provider && a.model === b.model;
+
+const ownModels = (settings: ModelSettings, provider: Provider): ReadonlyArray<string> => [
   ...new Set([
     ...DEFAULT_MODELS[provider],
     ...settings.added.filter((entry) => entry.provider === provider).map((entry) => entry.model),
   ]),
 ];
 
-/** The models the pickers offer for a provider: known models less the turned-off ones. */
-export const pickerModels = (settings: ModelSettings, provider: Provider): ReadonlyArray<string> =>
-  knownModels(settings, provider).filter(
-    (model) =>
-      !settings.hidden.some((entry) => entry.provider === provider && entry.model === model),
+/** Every model a provider runs that the settings name, in the list or not. */
+export const knownModels = (settings: ModelSettings, provider: Provider): ReadonlyArray<string> => [
+  ...new Set(twins(provider).flatMap((twin) => ownModels(settings, twin))),
+];
+
+/** The models of the owner's list that a provider runs. One twin that shows a model is enough. */
+export const pickerModels = (
+  settings: ModelSettings,
+  provider: Provider,
+): ReadonlyArray<string> => [
+  ...new Set(
+    twins(provider).flatMap((twin) =>
+      ownModels(settings, twin).filter(
+        (model) => !settings.hidden.some(sameEntry({ provider: twin, model })),
+      ),
+    ),
+  ),
+];
+
+/**
+ * What makes two providers' ids the same model: OpenRouter's "anthropic/claude-sonnet-5.5"
+ * is Anthropic's "claude-sonnet-5-5".
+ */
+export const modelKey = (model: string): string =>
+  (model.split("/").at(-1) ?? model).toLowerCase().replaceAll(".", "-");
+
+/** Which provider runs a model that several can: plans already paid for, then keys. */
+export const RUN_ORDER: ReadonlyArray<Provider> = [
+  "claude-subscription",
+  "codex-subscription",
+  "antigravity-subscription",
+  "anthropic-key",
+  "openrouter-key",
+];
+
+/** The models a menu shows at once, each with a number key; the rest are under More models. */
+export const FRONT_MODELS = 8;
+
+/** One model of the list, with each provider that runs it and its id there, best first. */
+export interface ListedModel {
+  readonly key: string;
+  readonly runs: ReadonlyArray<ModelEntry>;
+}
+
+/** Entries as models: one per key, in the order they first come. */
+export const groupModels = (entries: ReadonlyArray<ModelEntry>): ReadonlyArray<ListedModel> => {
+  const groups = new Map<string, Array<ModelEntry>>();
+
+  for (const entry of entries) {
+    const key = modelKey(entry.model);
+    const group = groups.get(key) ?? [];
+
+    if (!group.some(sameEntry(entry))) group.push(entry);
+
+    groups.set(key, group);
+  }
+
+  return [...groups].map(([key, runs]) => ({
+    key,
+    runs: runs.toSorted((a, b) => RUN_ORDER.indexOf(a.provider) - RUN_ORDER.indexOf(b.provider)),
+  }));
+};
+
+/** The owner's list: each model once, in their order. */
+export const modelList = (settings: ModelSettings): ReadonlyArray<ListedModel> => {
+  const shown = Provider.literals.flatMap((provider) =>
+    pickerModels(settings, provider).map((model): ModelEntry => ({ provider, model })),
   );
+
+  const first = (settings.favorites ?? []).filter((entry) => shown.some(sameEntry(entry)));
+
+  return groupModels([...first, ...shown]);
+};
+
+/** The settings that make `list` the owner's list. */
+export const withList = (
+  settings: ModelSettings,
+  list: ReadonlyArray<ListedModel>,
+): ModelSettings => {
+  const entries = list.flatMap((item) => item.runs);
+
+  return {
+    ...settings,
+    added: entries.filter((entry) => !DEFAULT_MODELS[entry.provider].includes(entry.model)),
+    hidden: Provider.literals.flatMap((provider) =>
+      DEFAULT_MODELS[provider]
+        .map((model): ModelEntry => ({ provider, model }))
+        .filter((entry) => !list.some((item) => item.key === modelKey(entry.model))),
+    ),
+    favorites: entries,
+  };
+};
+
+/** The provider an id most likely belongs to, for an id that no provider's list has. */
+export const guessProvider = (model: string): Provider =>
+  model.includes("/")
+    ? "openrouter-key"
+    : /^claude/i.test(model)
+      ? "claude-subscription"
+      : /^gemini/i.test(model)
+        ? "antigravity-subscription"
+        : /^(gpt|o\d|codex)/i.test(model)
+          ? "codex-subscription"
+          : "openrouter-key";
+
+/** A model a picker offers: the credential and id to save for it. */
+export interface Offer {
+  readonly key: string;
+  readonly choice: ModelChoice;
+  readonly provider: Provider;
+  /** The account's label, only when two accounts of one provider run the model; else "". */
+  readonly account: string;
+}
+
+/**
+ * What the pickers offer: each model of the list that a working credential runs, once, on the
+ * first provider in RUN_ORDER. Two accounts of that provider are two offers. The server can
+ * still move a Claude model between the subscription and the key (`ModelRoute`).
+ */
+export const offersOf = (
+  settings: ModelSettings,
+  credentials: ReadonlyArray<Pick<Credential, "id" | "provider" | "label" | "status">>,
+): ReadonlyArray<Offer> => {
+  const working = credentials.filter((credential) => credential.status !== "failed");
+
+  return modelList(settings).flatMap(({ key, runs }) => {
+    const run = runs.find((entry) => working.some((item) => item.provider === entry.provider));
+
+    if (run === undefined) return [];
+
+    const accounts = working.filter((item) => item.provider === run.provider);
+
+    return accounts.map((item) => ({
+      key,
+      choice: { credentialId: item.id, model: run.model },
+      provider: run.provider,
+      account: accounts.length > 1 ? item.label : "",
+    }));
+  });
+};
+
+/** The offer that stands for a saved choice: the same one, else the same model elsewhere. */
+export const offerFor = (
+  offers: ReadonlyArray<Offer>,
+  choice: ModelChoice | null,
+): Offer | undefined =>
+  choice === null
+    ? undefined
+    : (offers.find(
+        (offer) =>
+          offer.choice.credentialId === choice.credentialId && offer.choice.model === choice.model,
+      ) ?? offers.find((offer) => offer.key === modelKey(choice.model)));
 
 /** One step of an in-app sign-in. */
 export const AuthStep = Schema.TaggedUnion({
