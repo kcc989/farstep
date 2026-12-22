@@ -142,6 +142,7 @@ const setup = (caller: Caller, off = false) => {
       threads,
       githubRepos: ["acme/app"],
       github,
+      mergeMethod: "auto",
       githubLog: () => Effect.succeed("log"),
       open: () => unused,
       storedDiff: () => unused,

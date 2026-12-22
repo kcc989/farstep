@@ -1222,6 +1222,7 @@ pub fn save_project(s: &mut State) {
     }
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id,
         name: Some(Some(name)),
         instructions: Some(Some(s.project_instructions.text.clone())),
@@ -1263,6 +1264,7 @@ pub fn save_environment(s: &mut State) {
         }
         let link = UpdateProjectPayload {
             deploys: None,
+            merge_method: None,
             project_id,
             name: None,
             instructions: None,
@@ -1637,6 +1639,7 @@ fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<Model
     if let Some(model) = model {
         let payload = UpdateProjectPayload {
             deploys: None,
+            merge_method: None,
             project_id: project.id.clone(),
             name: None,
             instructions: None,

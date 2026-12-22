@@ -2,6 +2,7 @@ import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Chec
 import { type ChangeDiff, type ChangeRequest, type ThreadSummary } from "@farstep/contract/Thread";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { mergeProblem, type Review as AgentReview } from "@farstep/contract/ReviewAgent";
+import type { MergeMethod } from "@farstep/contract/Project";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -10,6 +11,7 @@ import { MARKER } from "./AutoFix.ts";
 import * as GitHubCi from "./GitHubCi.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
 import * as GitHubWork from "./GitHubWork.ts";
+import { forGitHub } from "./MergeMethod.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 
 /**
@@ -48,6 +50,8 @@ export interface Deps {
     threadId: string,
     head: string,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** How the project prefers to merge. */
+  readonly mergeMethod: MergeMethod;
   /** What the project's review agents found in a thread's change. */
   readonly reviews: (
     threadId: string,
@@ -590,7 +594,15 @@ const merge = (deps: Deps, target: Target) =>
       Merged,
       "PUT",
       `${GitHubWork.repoPath(target.slug)}/pulls/${target.number}/merge`,
-      { merge_method: "squash", sha: ci.sha },
+      {
+        merge_method: yield* forGitHub(
+          deps.github,
+          target.slug,
+          pull?.base.ref ?? "",
+          deps.mergeMethod,
+        ),
+        sha: ci.sha,
+      },
     );
 
     return merged.merged ? ok(`Merged ${refOf(target)}.`) : fail("GitHub did not merge it.");

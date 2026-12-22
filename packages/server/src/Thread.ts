@@ -21,7 +21,13 @@ import {
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { codeForkRemote, codeRemote, Repository, repositoryHost } from "@farstep/contract/Project";
+import {
+  MergeMethod as MergeMethodSetting,
+  codeForkRemote,
+  codeRemote,
+  Repository,
+  repositoryHost,
+} from "@farstep/contract/Project";
 import {
   Attachment,
   Author,
@@ -116,6 +122,7 @@ import {
   vendorHosts,
 } from "./lib/Props.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import * as MergeMethod from "./lib/MergeMethod.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import * as Draft from "./lib/Draft.ts";
 import * as Runs from "./lib/Runs.ts";
@@ -170,6 +177,9 @@ const LAND_AFTER = "land-after";
 
 /** The commit that the running merge may take; none when the owner pressed Merge. */
 const LAND_HEAD = "land-head";
+
+/** How the project wants the merge done (`MergeMethod`), as it was when it was asked for. */
+const LAND_METHOD = "land-method";
 
 /** Standing context the project hands a thread with each message. */
 export const TurnContext = Schema.Struct({
@@ -3071,13 +3081,63 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       polling.run = mcp.pollTasks.pipe(Effect.ignore);
 
       /**
+       * One GitHub API request through this chat's Egress, which adds the token. The answer
+       * comes back whatever its status. As the agent, the chat's controls apply; as the
+       * system (a step the owner asked for), they do not.
+       */
+      const callAs =
+        (who: "agent" | "system"): GitHubWork.Call =>
+        (method, path, body) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            const props = {
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            };
+
+            const plain = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
+              headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
+            });
+
+            const key = who === "system" ? yield* systemKey : null;
+
+            const proxy = yield* loopback(
+              InterceptProps.cases.Egress.make(key === null ? props : { ...props, systemKey: key }),
+            );
+
+            const request =
+              key === null ? plain : HttpClientRequest.setHeader(plain, GITHUB_SYSTEM_HEADER, key);
+
+            const response = yield* proxy.fetch(
+              body === null
+                ? request
+                : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
+            );
+
+            return { status: response.status, text: yield* response.text };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
+            ),
+          );
+
+      const githubCall = callAs("agent");
+      const systemCall = callAs("system");
+
+      const landMethod = kv
+        .get(MergeMethodSetting, LAND_METHOD)
+        .pipe(Effect.map(Option.getOrElse(() => "auto" as const)));
+
+      /**
        * Land the thread's pull request: merge it when GitHub allows, else turn on
        * auto-merge and check again each minute. Merged → Resolved; refused →
        * Waiting on you with GitHub's reason.
        */
       /**
        * Merge the thread's change into the default branch of a repository stored
-       * in Farstep: one squashed commit from a fresh clone of the repository, pushed
+       * in Farstep, the way the project prefers, from a fresh clone of the repository, pushed
        * with the thread's own key. The branch comes from the thread's own copy (or
        * from the repository itself, for a thread from before the copies), and the
        * copy is removed after the merge. A change that does not merge cleanly goes
@@ -3104,8 +3164,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               head === null
                 ? "true"
                 : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
-              "git merge -q --squash FETCH_HEAD >/dev/null 2>&1 || exit 4",
-              `git diff --cached --quiet || git -c user.name=Farstep -c user.email=farstep@farstep.internal commit -q -m ${quote(message)} 2>&1 || exit 3`,
+              ...MergeMethod.gitSteps(
+                MergeMethod.localWay(yield* landMethod),
+                quote(change.base),
+                quote(message),
+              ),
               `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
               `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
               `curl -s -o /dev/null -X DELETE -H "$GIT_CONFIG_VALUE_0" ${quote(copy)} || true`,
@@ -3207,11 +3270,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const status = yield* Box.sh(
           box,
-          `gh pr view ${quote(url)} --json state -q .state`,
+          `gh pr view ${quote(url)} --json state,baseRefName -q '.state + " " + .baseRefName'`,
           github,
         );
 
-        const prState = status.stdout.trim();
+        const [prState, base = ""] = status.stdout.trim().split(" ");
 
         if (prState === "MERGED") {
           yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Merged." }));
@@ -3229,9 +3292,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const only = head === null ? "" : ` --match-head-commit ${quote(head)}`;
 
+        const [, repo = ""] = PR_URL.exec(url) ?? [];
+
+        const way = yield* MergeMethod.forGitHub(systemCall, repo, base, yield* landMethod);
+
         const merged = yield* Box.sh(
           box,
-          `gh pr merge ${quote(url)} --squash --delete-branch${only} 2>&1 || gh pr merge ${quote(url)} --squash --auto${only} 2>&1`,
+          `gh pr merge ${quote(url)} --${way} --delete-branch${only} 2>&1 || gh pr merge ${quote(url)} --${way} --auto${only} 2>&1`,
           github,
         );
 
@@ -3262,43 +3329,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* setState("WaitingOnYou", "The pull request did not merge within two hours.");
         }, Effect.orDie),
       );
-
-      /**
-       * One GitHub API request for the agent, through this chat's Egress: its controls,
-       * network access and token apply. The answer comes back whatever its status.
-       */
-      const githubCall = (
-        method: "GET" | "POST" | "PATCH" | "PUT",
-        path: string,
-        body: Schema.JsonObject | null,
-      ) =>
-        Effect.gen(function* () {
-          const current = yield* meta;
-
-          const proxy = yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-            }),
-          );
-
-          const request = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
-            headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
-          });
-
-          const response = yield* proxy.fetch(
-            body === null
-              ? request
-              : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
-          );
-
-          return { status: response.status, text: yield* response.text };
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
-          ),
-        );
 
       /** A GitHub API reader for one repository, through Egress so the token stays there. */
       const githubRepo = (current: Meta, repo: string) =>
@@ -4456,14 +4486,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Merge the thread's pull request (the owner's Land action). */
-        land: () => landNow(null),
+        land: (method: MergeMethodSetting) =>
+          kv.put(MergeMethodSetting, LAND_METHOD, method).pipe(Effect.andThen(landNow(null))),
 
         /**
          * A merge that an agent asked for and the owner approved, of exactly the commit
          * `head`. This thread's own merge waits for the end of its turn. A string is why not.
          */
-        landApproved: (head: string, own: boolean) =>
+        landApproved: (head: string, own: boolean, method: MergeMethodSetting) =>
           Effect.gen(function* () {
+            yield* kv.put(MergeMethodSetting, LAND_METHOD, method);
+
             const current = yield* meta;
 
             if (own) {

@@ -1721,7 +1721,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           open: (title, content) => stub.openChange(title, content),
           storedDiff: (id) => threads.getByName(id).changeDiff(),
           approve,
-          land: (id, head) => threads.getByName(id).landApproved(head, id === threadId),
+          land: (id, head) =>
+            threads.getByName(id).landApproved(head, id === threadId, info.mergeMethod ?? "auto"),
+          mergeMethod: info.mergeMethod ?? "auto",
           reviews: (id) => project.reviews(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
@@ -3385,6 +3387,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.deploys !== undefined) patch.deploys = payload.deploys;
 
+              if (payload.mergeMethod !== undefined) patch.mergeMethod = payload.mergeMethod;
+
               yield* onlyTeamThings(
                 [payload.model, payload.orchestratorModel],
                 payload.environmentId,
@@ -3695,7 +3699,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           LandThread: (payload) =>
             threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) => stub.land()),
+              Effect.flatMap(({ stub, summary }) =>
+                projectOf(summary.projectId).pipe(
+                  Effect.flatMap((project) => project.get()),
+                  Effect.flatMap((project) => stub.land(project.mergeMethod ?? "auto")),
+                ),
+              ),
               Effect.flatMap((ok) =>
                 ok
                   ? Effect.void
