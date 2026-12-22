@@ -10,6 +10,7 @@ import { ProjectCustomization } from "@farstep/contract/Customization";
 import { DEFAULT_PREFERENCES, Preferences } from "@farstep/contract/Preferences";
 import { Environment } from "@farstep/contract/Environment";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
+import { CloudflareAccount } from "@farstep/contract/Cloudflare";
 import { LinearWorkspace } from "@farstep/contract/Linear";
 import { CredentialId, EnvironmentId, ProjectId, type ThreadId } from "@farstep/contract/Ids";
 import { MemoryFile, PendingMemory } from "@farstep/contract/Project";
@@ -93,6 +94,15 @@ export const LinearAuthRecord = Schema.Struct({
 });
 
 export type LinearAuthRecord = typeof LinearAuthRecord.Type;
+
+/** The Cloudflare account projects deploy to; the token sealed by the data key. */
+export const CloudflareRecord = Schema.Struct({
+  account: CloudflareAccount,
+  token: Schema.String,
+  connectedAt: Schema.Number,
+});
+
+export type CloudflareRecord = typeof CloudflareRecord.Type;
 
 /** Which thread works on a Linear agent session. */
 export const LinearSessionLink = Schema.Struct({
@@ -349,6 +359,32 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               Effect.map(Option.filter((value) => Date.now() - value.at < GITHUB_START_MS)),
               Effect.map(Option.getOrNull),
             ),
+
+        /* ---------- Cloudflare: where projects deploy ---------- */
+
+        cloudflare: () => kv.get(CloudflareRecord, "cloudflare").pipe(Effect.map(Option.getOrNull)),
+
+        saveCloudflare: (record: CloudflareRecord) =>
+          kv.put(CloudflareRecord, "cloudflare", record),
+
+        forgetCloudflare: () => kv.remove("cloudflare"),
+
+        /** The projects that deploy a GitHub repository after each merge. */
+        githubDeploys: (slug: string) => ids(`github:deploys:${slug.toLowerCase()}`),
+
+        /** Keep which GitHub repositories a project deploys after each merge. */
+        noteGithubDeploys: (
+          projectId: string,
+          before: ReadonlyArray<string>,
+          after: ReadonlyArray<string>,
+        ) =>
+          Effect.gen(function* () {
+            for (const slug of before)
+              yield* removeId(`github:deploys:${slug.toLowerCase()}`, projectId);
+
+            for (const slug of after)
+              yield* addId(`github:deploys:${slug.toLowerCase()}`, projectId);
+          }),
 
         /* ---------- Linear ---------- */
 

@@ -1,22 +1,33 @@
 import {
+  type Action,
   type Check,
   type CheckSummary,
   CI_FILE,
+  type LifecycleEvent,
   type Pipeline,
   type PipelineStep,
 } from "@farstep/contract/Checks";
 import { ProjectId } from "@farstep/contract/Ids";
+import { repositoryHost } from "@farstep/contract/Project";
+import { Invalid } from "@farstep/contract/Errors";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { CancelPipeline, GetPipelineLog, ListPipelines, StartPipeline } from "../client/Rpc.ts";
+import {
+  CancelPipeline,
+  GetPipelineLog,
+  GetProject,
+  ListActions,
+  ListPipelines,
+  StartPipeline,
+} from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { duration } from "../ui/View.ts";
 
 /**
- * Checks and deploys of a repository stored in Farstep. `checksBlock` draws the
+ * Checks and deploys of a repository. `checksBlock` draws the
  * checks of one commit (for a change request); `ChecksPage` lists a
  * repository's pipelines with their steps and logs.
  */
@@ -113,6 +124,12 @@ const STEP_NOTE: Record<PipelineStep["state"], string> = {
   skipped: "Not run",
 };
 
+const STARTED: Record<Pipeline["trigger"], string> = {
+  push: "Push",
+  merge: "Merge",
+  manual: "Started by hand",
+};
+
 const exactTime = (at: number) =>
   new Date(at).toLocaleString(undefined, {
     month: "short",
@@ -200,7 +217,7 @@ const StepLog = Html.component({
 const Message = UiSchema.TaggedEnum({
   ClickedPipeline: { id: Schema.String },
   ClickedStep: { id: Schema.String, step: Schema.Number },
-  ClickedRun: {},
+  ClickedRun: { action: Schema.String },
   ClickedCancel: { id: Schema.String },
   Started: { id: Schema.String },
   Cancelled: {},
@@ -275,7 +292,8 @@ const pipelineRow = (
                 .children(
                   [
                     exactTime(pipeline.createdAt),
-                    pipeline.trigger === "manual" ? "Started by you" : "Push",
+                    STARTED[pipeline.trigger],
+                    pipeline.action ?? null,
                     pipeline.startedAt !== null && pipeline.endedAt !== null
                       ? duration(pipeline.endedAt - pipeline.startedAt)
                       : null,
@@ -293,6 +311,20 @@ const pipelineRow = (
             pipeline.note === null
               ? null
               : h.p.class(bad ? "run-error" : "plan-note").children(pipeline.note),
+            pipeline.addresses === undefined
+              ? null
+              : h.p.class("deploy-live").children(
+                  "Live at ",
+                  pipeline.addresses.map((address) =>
+                    h.a
+                      .key(address)
+                      .class("deploy-address")
+                      .attr("href", address)
+                      .attr("target", "_blank")
+                      .attr("rel", "noreferrer")
+                      .children(address.replace("https://", ""), icon(h, "external", 12)),
+                  ),
+                ),
             pipeline.steps.length === 0
               ? null
               : h.ul
@@ -328,7 +360,18 @@ const pipelineRow = (
     );
 };
 
-/** The pipelines of one stored repository, newest first, with steps and logs. */
+const EVENT_LABEL: Record<LifecycleEvent, string> = {
+  push: "each push",
+  merge: "each merge",
+};
+
+/** When an action runs by itself, as a sentence. */
+export const whenOf = (action: Action) =>
+  action.on.length === 0
+    ? "Runs only by hand."
+    : `Runs after ${action.on.map((event) => EVENT_LABEL[event]).join(" and ")}.`;
+
+/** The pipelines of one repository, newest first, with steps and logs. */
 export const ChecksPage = Html.component({
   name: "ChecksPage",
   props: Schema.Struct({ projectId: Schema.String, repository: Schema.String }),
@@ -341,6 +384,17 @@ export const ChecksPage = Html.component({
   }),
   message: Message,
   queries: {
+    project: {
+      query: GetProject,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+    actions: {
+      query: ListActions,
+      args: ({ props }) => ({
+        projectId: ProjectId.make(props.projectId),
+        repository: props.repository,
+      }),
+    },
     pipelines: {
       query: ListPipelines,
       args: ({ props }) => ({
@@ -356,15 +410,20 @@ export const ChecksPage = Html.component({
       ClickedPipeline: ($, { id }) =>
         $.evolve({ open: (open) => (open === id ? "" : id), step: null }),
       ClickedStep: ($, { id, step }) => $.evolve({ open: id, step }),
-      ClickedRun: ($) =>
+      ClickedRun: ($, { action }) =>
         $.evolve({ notice: null }).run(
           StartPipeline.make({
             projectId: ProjectId.make($.props.projectId),
             repository: $.props.repository,
+            action,
           }).pipe(
             Command.match({
               onSuccess: (pipeline) => Message.Started({ id: pipeline.id }),
-              onFailure: () => Message.Failed({ error: "The checks could not be started." }),
+              onFailure: (error) =>
+                Message.Failed({
+                  error:
+                    error instanceof Invalid ? error.message : "The action could not be started.",
+                }),
             }),
           ),
         ),
@@ -393,6 +452,10 @@ export const ChecksPage = Html.component({
 
       const loading = AsyncResult.isInitial(h.queries.pipelines);
       const open = model.open ?? pipelines[0]?.id ?? "";
+      const project = AsyncResult.getOrElse(h.queries.project, () => null);
+      const repo = project?.repositories.find((item) => item.slug === h.props.repository);
+      const onGithub = repo !== undefined && repositoryHost(repo) === "github";
+      const actions = AsyncResult.getOrElse(h.queries.actions, (): ReadonlyArray<Action> => []);
 
       return h.section.class("page settings-page").children(
         h.div.class("page-head").children(
@@ -405,20 +468,23 @@ export const ChecksPage = Html.component({
             h.p
               .class("page-sub")
               .children(
-                `Every push that goes through Farstep runs this repository's checks: a thread's branch, and each merge. The steps come from ${CI_FILE}, or from the lint, typecheck, test and build scripts in package.json. A deploy step runs after a merge when every check passed.`,
+                onGithub
+                  ? `The actions of ${CI_FILE}, or else the scripts in package.json. They run after each merge on GitHub when deploys are on for this project. Checks on pull requests stay on GitHub.`
+                  : `The actions of ${CI_FILE} run on the events they listen to: each push of a thread's branch, and each merge. Without that file, the lint, typecheck, test and build scripts in package.json run on each push.`,
               ),
           ),
-          h.div
-            .class("page-head-actions")
-            .children(
+          h.div.class("page-head-actions").children(
+            actions.map((action) =>
               h.button
+                .key(action.name)
                 .class("button")
                 .attr("type", "button")
-                .attr("title", "Run the checks on the tip of the default branch")
+                .attr("title", `${whenOf(action)} Press to run it now on the default branch.`)
                 .disabled(h.isRunning(StartPipeline))
-                .on("click", Message.ClickedRun())
-                .children("Run checks"),
+                .on("click", Message.ClickedRun({ action: action.name }))
+                .children(`Run ${action.name}`),
             ),
+          ),
         ),
         model.notice === null ? null : h.p.class("run-error").children(model.notice),
         loading
@@ -429,7 +495,9 @@ export const ChecksPage = Html.component({
                 .children(
                   h.h2.children("No pipelines yet"),
                   h.p.children(
-                    "A pipeline starts when a thread pushes its branch or a change is merged. A push from your own machine does not start one yet: use Run checks.",
+                    onGithub
+                      ? "A pipeline starts when you run an action, or after a merge when deploys are on for this project."
+                      : "A pipeline starts when a thread pushes its branch or a change is merged. A push from your own machine does not start one yet: run an action by hand.",
                   ),
                 )
             : h.div
@@ -448,4 +516,12 @@ export const ChecksPage = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ListPipelines.layer, StartPipeline.layer, CancelPipeline.layer]));
+  .pipe(
+    Component.provide([
+      GetProject.layer,
+      ListActions.layer,
+      ListPipelines.layer,
+      StartPipeline.layer,
+      CancelPipeline.layer,
+    ]),
+  );

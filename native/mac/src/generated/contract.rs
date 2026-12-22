@@ -246,6 +246,8 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub hue: Option<Option<ProjectHue>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub deploys: Option<Option<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub sharing: Option<Option<ProjectSharing>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub state: Option<Option<ThreadState>>,
@@ -306,6 +308,8 @@ pub struct UpdateProjectPayload {
     pub icon: Option<Option<ProjectIcon>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub hue: Option<Option<ProjectHue>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub deploys: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -893,16 +897,32 @@ pub struct ListChecksPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ListPipelinesPayload {
+pub struct ListActionsPayload {
     #[serde(rename = "projectId")]
     pub project_id: String,
     pub repository: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum LifecycleEvent {
+    #[serde(rename = "push")]
+    Push,
+    #[serde(rename = "merge")]
+    Merge,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Action {
+    pub name: String,
+    pub on: Vec<LifecycleEvent>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PipelineTrigger {
     #[serde(rename = "push")]
     Push,
+    #[serde(rename = "merge")]
+    Merge,
     #[serde(rename = "manual")]
     Manual,
 }
@@ -966,10 +986,14 @@ pub struct Pipeline {
     pub sha: String,
     pub branch: String,
     pub trigger: PipelineTrigger,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
     pub state: PipelineState,
     pub steps: Vec<PipelineStep>,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub addresses: Option<Vec<String>>,
     #[serde(rename = "createdAt")]
     pub created_at: Num,
     #[serde(rename = "startedAt", default)]
@@ -1010,6 +1034,8 @@ pub struct StartPipelinePayload {
     pub repository: String,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub branch: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub action: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2703,6 +2729,36 @@ pub struct SaveLinearAppPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareAccount {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareStatus {
+    #[serde(default)]
+    pub account: Option<CloudflareAccount>,
+    #[serde(rename = "connectedAt", default)]
+    pub connected_at: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectCloudflarePayload {
+    pub token: String,
+    #[serde(rename = "accountId", default)]
+    pub account_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+pub enum CloudflareConnected {
+    #[serde(rename = "Connected")]
+    Connected { status: CloudflareStatus },
+    #[serde(rename = "PickAccount")]
+    PickAccount { accounts: Vec<CloudflareAccount> },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum McpInputAnswerContent {
     V0(String),
@@ -3439,6 +3495,17 @@ impl Rpc for ListChecks {
     type Payload = ListChecksPayload;
     type Success = Vec<CheckSummary>;
 }
+
+/// The `ListActions` RPC.
+pub struct ListActions;
+
+impl Rpc for ListActions {
+    const TAG: &'static str = "ListActions";
+    type Payload = ListActionsPayload;
+    type Success = Vec<Action>;
+}
+
+pub type ListPipelinesPayload = ListActionsPayload;
 
 /// The `ListPipelines` RPC.
 pub struct ListPipelines;
@@ -4425,6 +4492,37 @@ impl Rpc for ForgetLinear {
     const TAG: &'static str = "ForgetLinear";
     type Payload = ForgetLinearPayload;
     type Success = ();
+}
+
+pub type GetCloudflarePayload = EmptyPayload;
+
+/// The `GetCloudflare` RPC.
+pub struct GetCloudflare;
+
+impl Rpc for GetCloudflare {
+    const TAG: &'static str = "GetCloudflare";
+    type Payload = GetCloudflarePayload;
+    type Success = CloudflareStatus;
+}
+
+/// The `ConnectCloudflare` RPC.
+pub struct ConnectCloudflare;
+
+impl Rpc for ConnectCloudflare {
+    const TAG: &'static str = "ConnectCloudflare";
+    type Payload = ConnectCloudflarePayload;
+    type Success = CloudflareConnected;
+}
+
+pub type DisconnectCloudflarePayload = EmptyPayload;
+
+/// The `DisconnectCloudflare` RPC.
+pub struct DisconnectCloudflare;
+
+impl Rpc for DisconnectCloudflare {
+    const TAG: &'static str = "DisconnectCloudflare";
+    type Payload = DisconnectCloudflarePayload;
+    type Success = CloudflareStatus;
 }
 
 /// The `AnswerMcpInput` RPC.

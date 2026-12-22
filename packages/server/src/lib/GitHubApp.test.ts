@@ -1,7 +1,14 @@
 import { createHmac, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { appJwt, classify, findRepository, listRepositories, signatureValid } from "./GitHubApp.ts";
+import {
+  appJwt,
+  classify,
+  findRepository,
+  listRepositories,
+  mergeOf,
+  signatureValid,
+} from "./GitHubApp.ts";
 
 const at = (method: string, url: string, query: string | null = null) =>
   classify(method, new URL(url), query);
@@ -94,5 +101,23 @@ describe("repositories", () => {
     vi.stubGlobal("fetch", async () => new Response("{}", { status: 404 }));
 
     expect(await Effect.runPromise(findRepository(null, "acme/none"))).toBeNull();
+  });
+});
+
+const mergeBody = (merged: boolean) =>
+  JSON.stringify({
+    action: "closed",
+    pull_request: { merged, base: { ref: "main" } },
+    repository: { full_name: "acme/shop" },
+  });
+
+describe("mergeOf", () => {
+  it("names the repository and branch of a merged pull request only", () => {
+    expect(mergeOf("pull_request", mergeBody(true))).toEqual({
+      slug: "acme/shop",
+      branch: "main",
+    });
+    expect(mergeOf("pull_request", mergeBody(false))).toBeNull();
+    expect(mergeOf("issues", mergeBody(true))).toBeNull();
   });
 });

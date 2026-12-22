@@ -17,6 +17,7 @@ import { AwaitChatTitle } from "../client/ChatTitle.ts";
 import {
   CreateProject,
   GetGitHub,
+  GetCloudflare,
   GetLinear,
   GetModelSettings,
   GetPreferences,
@@ -148,6 +149,10 @@ export const NewChatPage = Html.component({
       query: GetLinear,
       args: ({ model }) => (model.onboarding === "seen" ? {} : undefined),
     },
+    cloudflare: {
+      query: GetCloudflare,
+      args: ({ model }) => (model.onboarding === "seen" ? {} : undefined),
+    },
     preferences: {
       query: GetPreferences,
       args: ({ model }) => (model.onboarding === "seen" ? {} : undefined),
@@ -209,6 +214,7 @@ export const NewChatPage = Html.component({
           projects: AsyncResult.getOrElse($.queries.projects, () => null),
           github: null,
           linear: null,
+          cloudflare: null,
           preferences: null,
         });
 
@@ -249,6 +255,7 @@ export const NewChatPage = Html.component({
                 projects: AsyncResult.getOrElse(h.queries.projects, () => null),
                 github: AsyncResult.getOrElse(h.queries.github, () => null),
                 linear: AsyncResult.getOrElse(h.queries.linear, () => null),
+                cloudflare: AsyncResult.getOrElse(h.queries.cloudflare, () => null),
                 preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
               },
             )
@@ -367,6 +374,7 @@ export const NewChatPage = Html.component({
       ListProjects.layer,
       GetGitHub.layer,
       GetLinear.layer,
+      GetCloudflare.layer,
       GetPreferences.layer,
       GetMe.layer,
     ]),

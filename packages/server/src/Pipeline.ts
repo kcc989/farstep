@@ -6,7 +6,9 @@ import {
   type PipelineState,
   PIPELINES_KEPT,
   type PipelineTrigger,
+  Action,
 } from "@farstep/contract/Checks";
+import { RepositoryHost } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -24,6 +26,10 @@ const Stored = Schema.Struct({
   store: Schema.String,
   /** The thread whose copy of the repository holds the commit; missing: the repository itself. */
   fork: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Where the code is; missing: stored in Farstep. */
+  host: Schema.optionalKey(RepositoryHost),
+  /** The connected Cloudflare account its deploy steps use. */
+  accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The Workflow that runs it. */
   instance: Schema.String,
   /** The secret the Ci Worker shows on each call for this pipeline. */
@@ -31,6 +37,8 @@ const Stored = Schema.Struct({
 });
 
 type Stored = typeof Stored.Type;
+
+const Actions = Schema.Array(Action);
 
 export interface StartInput {
   readonly projectId: string;
@@ -44,6 +52,10 @@ export interface StartInput {
   readonly trigger: PipelineTrigger;
   /** The thread whose copy of the repository holds the commit. */
   readonly fork?: string | null;
+  readonly host?: RepositoryHost;
+  readonly accountId?: string | null;
+  /** The one action a person asked for. */
+  readonly action?: string | null;
 }
 
 /** How often a live pipeline's Workflow is looked at, in case it ended without a word. */
@@ -54,6 +66,12 @@ const live = (state: PipelineState) => state === "queued" || state === "running"
 /** Two threads can have a branch of the same name, each in its own copy. */
 const sameLine = (item: Stored, input: StartInput) =>
   item.pipeline.branch === input.branch && (item.fork ?? null) === (input.fork ?? null);
+
+/** Whether a new pipeline does all that an older one had to do. What a person asked for is always done. */
+const replaces = (input: StartInput, older: PipelineInfo) =>
+  input.action == null &&
+  older.action === undefined &&
+  (older.trigger !== "merge" || input.trigger === "merge");
 
 const randomKey = () =>
   [...crypto.getRandomValues(new Uint8Array(32))]
@@ -165,6 +183,10 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               defaultBranch: stored.defaultBranch,
               sha: pipeline.sha,
               fork: stored.fork ?? null,
+              host: stored.host ?? "farstep",
+              accountId: stored.accountId ?? null,
+              trigger: pipeline.trigger,
+              action: pipeline.action ?? null,
             })
             .pipe(
               Effect.catchCause((cause) =>
@@ -252,6 +274,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                 live(item.pipeline.state) &&
                 input.sha !== "" &&
                 item.pipeline.sha === input.sha &&
+                (item.pipeline.action ?? null) === (input.action ?? null) &&
                 sameLine(item, input),
             );
 
@@ -265,6 +288,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               sha: input.sha,
               branch: input.branch,
               trigger: input.trigger,
+              ...(input.action == null ? undefined : { action: input.action }),
               state: "queued",
               steps: [],
               note: null,
@@ -276,6 +300,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             const older = (yield* all).filter(
               (item) =>
                 sameLine(item, input) &&
+                replaces(input, item.pipeline) &&
                 (item.pipeline.state === "queued" ||
                   (item.pipeline.state === "running" && input.branch !== input.defaultBranch)),
             );
@@ -286,6 +311,8 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               defaultBranch: input.defaultBranch,
               store: input.store,
               fork: input.fork ?? null,
+              host: input.host ?? "farstep",
+              accountId: input.accountId ?? null,
               instance: crypto.randomUUID(),
               key: randomKey(),
             });
@@ -299,6 +326,9 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
             return pipeline;
           }),
+
+        /** The actions of the CI file, as the last pipeline of the default branch read them; null: none known. */
+        actions: () => kv.get(Actions, "actions").pipe(Effect.map(Option.getOrNull)),
 
         /** The project whose network a sandbox of a live pipeline uses; null for a wrong key. */
         projectOf: (id: string, key: string) =>
@@ -315,6 +345,8 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             const now = Date.now();
 
             yield* Checks.Report.match(report, {
+              Listed: ({ actions }) =>
+                actions === null ? kv.remove("actions") : kv.put(Actions, "actions", actions),
               StepStarted: ({ name, kind, command }) =>
                 save({
                   ...stored,
@@ -331,10 +363,16 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
                   yield* kv.put(PipelineLog, `log:${id}:${index}`, Checks.keepLog(log));
 
+                  const addresses =
+                    success && pipeline.steps[index]?.kind === "deploy"
+                      ? [...new Set([...(pipeline.addresses ?? []), ...Checks.deployedTo(log)])]
+                      : (pipeline.addresses ?? []);
+
                   yield* save({
                     ...stored,
                     pipeline: {
                       ...pipeline,
+                      ...(addresses.length === 0 ? undefined : { addresses }),
                       steps: Checks.endStep(pipeline.steps, { name, success, exitCode }, now),
                     },
                   });

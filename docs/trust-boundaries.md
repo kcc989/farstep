@@ -67,6 +67,11 @@ flowchart LR
 9. An artifact's page is untrusted code. It holds no token and has no network API. The
    `Project` DO makes its MCP calls: only tools the page declares, that the controls do not
    deny, and that the owner allowed for that page.
+10. The Cloudflare token for deploys is sealed in the first space's `Owner` DO. `Egress`
+    adds it only to a request from a deploy step to `api.cloudflare.com`, in a project
+    that has deploys on. An agent's container and a check never get it. A deploy step runs
+    the code of the default branch, so who can merge can use what the token allows. Each person
+    on the deployment can turn deploys on in their own projects.
 
 ## Canary
 

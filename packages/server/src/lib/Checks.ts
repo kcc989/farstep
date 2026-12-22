@@ -1,4 +1,6 @@
+import { RepositoryHost } from "@farstep/contract/Project";
 import {
+  Action,
   CI_FILE,
   LOG_LIMIT,
   type Check,
@@ -6,6 +8,7 @@ import {
   type Pipeline,
   type PipelineState,
   type PipelineStep,
+  PipelineTrigger,
   StepKind,
 } from "@farstep/contract/Checks";
 import * as Option from "effect/Option";
@@ -37,6 +40,9 @@ export const DEPLOY_HOST = "api.cloudflare.com";
 
 /** Scripts of package.json that become checks when the repository has no CI file. */
 const KNOWN_SCRIPTS = ["lint", "typecheck", "test", "build"];
+
+/** The files that say how Wrangler deploys a repository. */
+export const WRANGLER_FILES = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"] as const;
 
 export const LOCKFILES = [
   "bun.lock",
@@ -79,6 +85,14 @@ export const RunRequest = Schema.Struct({
   sha: Schema.String,
   /** The thread whose copy of the repository holds the commit; missing: the repository itself. */
   fork: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Where the code is; missing: stored in Farstep. */
+  host: Schema.optionalKey(RepositoryHost),
+  /** The connected Cloudflare account its deploy steps use; null or missing: none. */
+  accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Missing: a push. */
+  trigger: Schema.optionalKey(PipelineTrigger),
+  /** The one action to run; null or missing: those that listen to the trigger. */
+  action: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export type RunRequest = typeof RunRequest.Type;
@@ -96,6 +110,8 @@ export const Alive = Schema.Struct({ alive: Schema.Boolean });
 
 /** What the Ci Worker reports while it runs a pipeline. */
 export const Report = Schema.TaggedUnion({
+  /** The actions of the CI file; null: the repository has none. Only from the default branch. */
+  Listed: { actions: Schema.NullOr(Schema.Array(Action)) },
   StepStarted: { name: Schema.String, kind: StepKind, command: Schema.String },
   StepEnded: {
     name: Schema.String,
@@ -165,7 +181,12 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
  */
 export const stepCommand = (
   options: StepOptions,
-  facts: { readonly repository: string; readonly branch: string; readonly sha: string },
+  facts: {
+    readonly repository: string;
+    readonly branch: string;
+    readonly sha: string;
+    readonly accountId?: string | null;
+  },
 ) => {
   const values: Record<string, string> = {};
 
@@ -175,7 +196,11 @@ export const stepCommand = (
     values["FARSTEP_SHA"] = facts.sha;
   }
 
-  if (options.deploy === true) values["CLOUDFLARE_API_TOKEN"] = TOKEN_PLACEHOLDER;
+  if (options.deploy === true) {
+    values["CLOUDFLARE_API_TOKEN"] = TOKEN_PLACEHOLDER;
+
+    if (facts.accountId != null) values["CLOUDFLARE_ACCOUNT_ID"] = facts.accountId;
+  }
 
   for (const [name, value] of Object.entries(options.env ?? {})) {
     if (ENV_NAME.test(name)) values[name] = value;
@@ -214,8 +239,15 @@ const packageManager = (lockfile: string | null) => {
   return { install: lockfile === null ? "npm install" : "npm ci", run: "npm run" };
 };
 
-/** What a repository without a CI file gets: install, then its known package.json scripts. */
-export const defaultSteps = (packageJson: string | null, lockfile: string | null) => {
+/**
+ * What a repository without a CI file gets: install, then its known package.json
+ * scripts. `deploys`: then its `deploy` script, or Wrangler when it has a Wrangler file.
+ */
+export const defaultSteps = (
+  packageJson: string | null,
+  lockfile: string | null,
+  deploys: { readonly wrangler: boolean } | null = null,
+) => {
   const manifest =
     packageJson === null
       ? Option.none()
@@ -228,10 +260,23 @@ export const defaultSteps = (packageJson: string | null, lockfile: string | null
     scripts[name] === undefined ? [] : [{ name, command: `${manager.run} ${name}` }],
   );
 
-  if (checks.length === 0) return null;
+  const deployCommand =
+    deploys === null
+      ? null
+      : scripts["deploy"] !== undefined
+        ? `${manager.run} deploy`
+        : deploys.wrangler
+          ? "npx --yes wrangler deploy"
+          : null;
 
-  const install: StepOptions =
-    lockfile === null
+  const deploy: StepOptions | null =
+    deployCommand === null ? null : { name: "deploy", command: deployCommand, deploy: true };
+
+  if (checks.length === 0 && deploy === null) return null;
+
+  const install: StepOptions | null = Option.isNone(manifest)
+    ? null
+    : lockfile === null
       ? { name: "install", command: manager.install }
       : {
           name: "install",
@@ -239,7 +284,7 @@ export const defaultSteps = (packageJson: string | null, lockfile: string | null
           cache: { inputs: [lockfile, "package.json", "**/package.json"] },
         };
 
-  return { install, checks };
+  return { install, checks, deploy };
 };
 
 export const NO_CHECKS_NOTE = `No checks are set up. Add ${CI_FILE}, or lint, typecheck, test or build scripts in package.json.`;
@@ -252,6 +297,35 @@ export const keepLog = (text: string) => {
   const plain = text.replace(ANSI, "");
 
   return { text: plain.slice(-LOG_LIMIT), truncated: plain.length > LOG_LIMIT };
+};
+
+/** Why a pipeline that had to deploy did not. */
+export const NO_DEPLOY_NOTE = `Nothing says how to deploy this repository. Add a Wrangler file (wrangler.jsonc), a deploy script in package.json, or a step with deploy: true in ${CI_FILE}.`;
+
+const HOSTNAME = "(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}";
+
+/** An address on Cloudflare's own domains, wherever a deploy command prints it. */
+const OWN_ADDRESS = new RegExp(
+  `https://(${HOSTNAME.replace("[a-z]{2,}", "(?:workers|pages)\\.dev")})(?![\\w.-]*\\w)`,
+  "g",
+);
+
+/** Wrangler's line for a custom domain or a route: `  shop.example.com (custom domain)`. */
+const DOMAIN_LINE = new RegExp(
+  `^\\s*(${HOSTNAME})(?:/\\*)? \\((?:custom domain|zone name: )`,
+  "gm",
+);
+
+/** Where a deploy is live, read from what its command printed. A custom domain goes first. */
+export const deployedTo = (log: string): ReadonlyArray<string> => {
+  const plain = log.replace(ANSI, "");
+
+  const hosts = [
+    ...[...plain.matchAll(DOMAIN_LINE)].map((match) => match[1] ?? ""),
+    ...[...plain.matchAll(OWN_ADDRESS)].map((match) => match[1] ?? ""),
+  ];
+
+  return [...new Set(hosts)].slice(0, 5).map((host) => `https://${host}`);
 };
 
 /* ---------- a pipeline as it runs ---------- */

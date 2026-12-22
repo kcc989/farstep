@@ -10,7 +10,7 @@ import {
   ArtifactToolReply,
   ArtifactView,
 } from "./Artifact.ts";
-import { CheckSummary, CommitRef, Pipeline, PipelineLog } from "./Checks.ts";
+import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog } from "./Checks.ts";
 import {
   AuthStep,
   Credential,
@@ -29,6 +29,7 @@ import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environ
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
+import { CloudflareConnected, CloudflareStatus } from "./Cloudflare.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -132,6 +133,7 @@ const UpdateProject = Rpc.make("UpdateProject", {
     pinned: Schema.optional(Schema.Boolean),
     icon: Schema.optional(ProjectIcon),
     hue: Schema.optional(ProjectHue),
+    deploys: Schema.optional(Schema.Boolean),
   },
   success: Project,
   error: ApiError,
@@ -340,7 +342,14 @@ const ListChecks = Rpc.make("ListChecks", {
   error: ApiError,
 });
 
-/** The pipelines of a stored repository, newest first. */
+/** What a repository can do, from its CI file as the last pipeline of its default branch read it. */
+const ListActions = Rpc.make("ListActions", {
+  payload: { projectId: ProjectId, repository: Schema.String },
+  success: Schema.Array(Action),
+  error: ApiError,
+});
+
+/** The pipelines of a repository, newest first. */
 const ListPipelines = Rpc.make("ListPipelines", {
   payload: { projectId: ProjectId, repository: Schema.String },
   success: Schema.Array(Pipeline),
@@ -365,12 +374,16 @@ const GetPipelineLog = Rpc.make("GetPipelineLog", {
   error: ApiError,
 });
 
-/** Run the checks on the tip of a branch now (the default branch when none is given). */
+/**
+ * Run the tip of a branch now (the default branch when none is given): the one `action`
+ * named, or when none is, what a push of the branch runs.
+ */
 const StartPipeline = Rpc.make("StartPipeline", {
   payload: {
     projectId: ProjectId,
     repository: Schema.String,
     branch: Schema.optional(Schema.String),
+    action: Schema.optional(Schema.String),
   },
   success: Pipeline,
   error: ApiError,
@@ -1327,6 +1340,27 @@ const ForgetLinear = Rpc.make("ForgetLinear", {
   error: ApiError,
 });
 
+/** The Cloudflare account projects deploy to. */
+const GetCloudflare = Rpc.make("GetCloudflare", {
+  payload: {},
+  success: CloudflareStatus,
+  error: ApiError,
+});
+
+/** Check a Cloudflare API token and keep it, sealed. `accountId` picks one when it reaches several. */
+const ConnectCloudflare = Rpc.make("ConnectCloudflare", {
+  payload: { token: Schema.String, accountId: Schema.NullOr(Schema.String) },
+  success: CloudflareConnected,
+  error: ApiError,
+});
+
+/** Forget the token. It stays valid at Cloudflare until a person deletes it there. */
+const DisconnectCloudflare = Rpc.make("DisconnectCloudflare", {
+  payload: {},
+  success: CloudflareStatus,
+  error: ApiError,
+});
+
 /** Answer an MCP server's request for input, by the McpInput entry's inputId. */
 const AnswerMcpInput = Rpc.make("AnswerMcpInput", {
   payload: {
@@ -1576,6 +1610,7 @@ export class Api extends RpcGroup.make(
   GetChangeDiff,
   GetChecks,
   ListChecks,
+  ListActions,
   ListPipelines,
   GetPipeline,
   GetPipelineLog,
@@ -1677,6 +1712,9 @@ export class Api extends RpcGroup.make(
   SetLinearProject,
   MovedLinearApp,
   ForgetLinear,
+  GetCloudflare,
+  ConnectCloudflare,
+  DisconnectCloudflare,
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,

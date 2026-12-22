@@ -22,7 +22,14 @@ import {
   parseSettings,
 } from "@farstep/contract/Customization";
 import { Api } from "@farstep/contract/Api";
-import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
+import {
+  type Action,
+  CHECKS_ACTION,
+  DEPLOY_ACTION,
+  type Pipeline,
+  type PipelineStep,
+} from "@farstep/contract/Checks";
+import { CloudflareConnected, type CloudflareStatus } from "@farstep/contract/Cloudflare";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
 import {
@@ -2179,6 +2186,15 @@ const devBrowserState = () =>
       : { ...body, reason: body.running ? "" : "The agent has not opened the browser yet." };
   });
 
+/* ---------- the Cloudflare account for deploys ---------- */
+
+const DEV_ACCOUNTS = [
+  { id: "a".repeat(32), name: "Field Notes" },
+  { id: "b".repeat(32), name: "Side projects" },
+];
+
+let devCloudflare: CloudflareStatus = { account: null, connectedAt: null };
+
 /* ---------- sample pipelines for repositories stored in Farstep ---------- */
 
 const devStarted = new Map<string, ReadonlyArray<Pipeline>>();
@@ -2244,6 +2260,7 @@ const devPipelines = (repository: string): ReadonlyArray<Pipeline> => {
     {
       ...base(t2, "4f2a9d1c7b3e5a8f0d2c4f2a9d1c7b3e5a8f0d2c", "main"),
       state: "success",
+      addresses: ["https://field-notes.example.workers.dev"],
       endedAt: t2 + 96_000,
       steps: [
         devStep("setup", "install", "bun install --frozen-lockfile", "success", t2 + 5000, 11),
@@ -2613,6 +2630,14 @@ const handlers = Api.toLayer({
   GetChecks: ({ repository, sha }) => Effect.succeed(devChecks(repository, sha)),
   ListChecks: ({ commits }) =>
     Effect.succeed(commits.map((commit) => devChecks(commit.repository, commit.sha))),
+  ListActions: (payload) =>
+    Effect.map(projectOf(payload.projectId), (project): ReadonlyArray<Action> =>
+      payload.repository === "field-notes"
+        ? [CHECKS_ACTION, DEPLOY_ACTION, { name: "seed", on: [] }]
+        : project.deploys === true
+          ? [CHECKS_ACTION, DEPLOY_ACTION]
+          : [CHECKS_ACTION],
+    ),
   ListPipelines: ({ repository }) => Effect.succeed(devPipelines(repository)),
   GetPipeline: ({ repository, pipelineId }) => {
     const found = devPipelines(repository).find((item) => item.id === pipelineId);
@@ -2636,7 +2661,7 @@ const handlers = Api.toLayer({
       truncated: false,
     });
   },
-  StartPipeline: ({ repository, branch }) => {
+  StartPipeline: ({ repository, branch, action }) => {
     const at = Date.now();
 
     const pipeline: Pipeline = {
@@ -2645,6 +2670,7 @@ const handlers = Api.toLayer({
       sha: "",
       branch: branch ?? "main",
       trigger: "manual",
+      ...(action === undefined ? undefined : { action }),
       state: "queued",
       steps: [],
       note: null,
@@ -3530,6 +3556,34 @@ const handlers = Api.toLayer({
       devLinear = { ...devLinear, appWebhookUrl: devLinear.webhookUrl };
 
       return devLinear;
+    }),
+  GetCloudflare: () => Effect.sync(() => devCloudflare),
+  // A token with "many" in it reaches two accounts; one with "bad" in it is refused.
+  ConnectCloudflare: ({ token, accountId }) =>
+    token.includes("bad")
+      ? Effect.fail(
+          new Invalid({ message: "Cloudflare did not accept this token. Copy the whole token." }),
+        )
+      : Effect.sync(() => {
+          const accounts = DEV_ACCOUNTS.slice(0, token.includes("many") ? 2 : 1);
+
+          const account =
+            accountId === null && accounts.length > 1
+              ? undefined
+              : (accounts.find((item) => item.id === accountId) ?? accounts[0]);
+
+          if (account === undefined)
+            return CloudflareConnected.cases.PickAccount.make({ accounts });
+
+          devCloudflare = { account, connectedAt: Date.now() };
+
+          return CloudflareConnected.cases.Connected.make({ status: devCloudflare });
+        }),
+  DisconnectCloudflare: () =>
+    Effect.sync(() => {
+      devCloudflare = { account: null, connectedAt: null };
+
+      return devCloudflare;
     }),
   ForgetLinear: () =>
     Effect.sync(() => {

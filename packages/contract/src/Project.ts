@@ -215,6 +215,8 @@ export const Project = Schema.Struct({
   /** The owner's icon and color. Missing until they choose: see `iconOf` and `hueOf`. */
   icon: Schema.optional(ProjectIcon),
   hue: Schema.optional(ProjectHue),
+  /** Its deploy steps use the Cloudflare account connected to this Farstep. Missing: no. */
+  deploys: Schema.optional(Schema.Boolean),
   /** Missing on a project of one person. */
   sharing: Schema.optional(ProjectSharing),
   /** What its agents do now, a thread that needs the owner first. Read with the project, never stored. */

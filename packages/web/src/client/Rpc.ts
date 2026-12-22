@@ -253,6 +253,14 @@ export class ListChecks extends UiRpc.QueryService<ListChecks>()("farstep/ListCh
   refetchInterval: "10 seconds",
 }) {}
 
+export class ListActions extends UiRpc.QueryService<ListActions>()("farstep/ListActions", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListActions",
+  tags: [PipelinesTag, ProjectsTag],
+  staleTime: "10 seconds",
+}) {}
+
 export class ListPipelines extends UiRpc.QueryService<ListPipelines>()("farstep/ListPipelines", {
   group: Api,
   client: ApiClient,
@@ -952,6 +960,36 @@ export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/
   tag: "ForgetLinear",
   invalidates: () => [LinearTag],
 }) {}
+
+export const CloudflareTag = Query.Tag("cloudflare");
+
+export class GetCloudflare extends UiRpc.QueryService<GetCloudflare>()("farstep/GetCloudflare", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetCloudflare",
+  tags: [CloudflareTag],
+  staleTime: "10 seconds",
+}) {}
+
+export class ConnectCloudflare extends UiRpc.CommandService<ConnectCloudflare>()(
+  "farstep/ConnectCloudflare",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ConnectCloudflare",
+    invalidates: () => [CloudflareTag],
+  },
+) {}
+
+export class DisconnectCloudflare extends UiRpc.CommandService<DisconnectCloudflare>()(
+  "farstep/DisconnectCloudflare",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DisconnectCloudflare",
+    invalidates: () => [CloudflareTag],
+  },
+) {}
 
 /** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
 export const DiffTag = Query.Tag("diff");

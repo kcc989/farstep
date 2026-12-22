@@ -7,7 +7,7 @@ export const AppRoute = Route.union({
   Projects: Route.make("/projects"),
   Chat: Route.make("/c/:projectId", { params: { projectId: Schema.String } }),
   NewProject: Route.make("/new"),
-  /** The welcome flow: model, GitHub and Linear, preferences, first chat. */
+  /** The welcome flow: model, GitHub and Linear, Cloudflare, preferences, first chat. */
   Welcome: Route.make("/welcome"),
   Settings: Route.make("/settings"),
   Device: Route.make("/settings/device"),
@@ -38,6 +38,7 @@ export const AppRoute = Route.union({
   ReviewAgents: Route.make("/p/:projectId/review-agents", {
     params: { projectId: Schema.String },
   }),
+  Deploys: Route.make("/p/:projectId/deploys", { params: { projectId: Schema.String } }),
   Schedules: Route.make("/p/:projectId/schedules", { params: { projectId: Schema.String } }),
   Skills: Route.make("/p/:projectId/skills", { params: { projectId: Schema.String } }),
   Thread: Route.make("/p/:projectId/t/:threadId", {
@@ -74,6 +75,7 @@ export const ProjectSection = Schema.Literals([
   "skills",
   "projectControls",
   "reviewAgents",
+  "deploys",
   "schedules",
 ]);
 
@@ -122,6 +124,7 @@ export const Section = Schema.Literals([
   "mcp",
   "skills",
   "reviewAgents",
+  "deploys",
   "schedules",
   "credentials",
   "device",
@@ -216,6 +219,11 @@ export const focusOf = (
       projectId: params.projectId,
       threadId: null,
       section: "reviewAgents" as const,
+    }),
+    Deploys: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "deploys" as const,
     }),
     Schedules: ({ params }) => ({
       projectId: params.projectId,

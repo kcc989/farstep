@@ -1,40 +1,52 @@
 ---
 title: Checks and deploys
-description: Run tests and deploy code that is stored in Farstep.
+description: Run tests on code stored in Farstep, and choose what a deploy runs.
 ---
 
-Code that is [stored in Farstep](/use/review/#code-stored-in-farstep) can run its checks and deploys there too. Code on GitHub uses GitHub Actions or the service you have.
+Code that is [stored in Farstep](/use/review/#code-stored-in-farstep) can run its checks and deploys there too. Code on GitHub keeps its checks on GitHub, but Farstep can deploy it.
 
 With no setup, Farstep reads `package.json`. It installs with your package manager, then runs the `lint`, `typecheck`, `test` and `build` scripts that exist.
 
 ## Write your own steps
 
-Add `.farstep/ci.ts` to the repository:
+Add `.farstep/ci.ts` to the repository. It has a list of actions, and each action says which events start it. A deploy is an action too:
 
 ```ts
-export default async function build(ci) {
-  const installed = await ci.runner({
+const install = (ci) =>
+  ci.runner({
     name: "install",
     command: "bun install --frozen-lockfile",
     cache: { inputs: ["bun.lock", "package.json"] },
   });
 
-  await Promise.all([
-    installed.runner({ name: "lint", command: "bun run lint" }),
-    installed.runner({ name: "test", command: "bun test" }),
-  ]);
+export default {
+  checks: {
+    on: "push",
+    run: async (ci) => {
+      const installed = await install(ci);
 
-  await installed.runner({
-    name: "deploy",
-    command: "bunx wrangler deploy",
-    deploy: true,
-  });
-}
+      await Promise.all([
+        installed.runner({ name: "lint", command: "bun run lint" }),
+        installed.runner({ name: "test", command: "bun test" }),
+      ]);
+    },
+  },
+  deploy: {
+    on: "merge",
+    run: async (ci) => {
+      const installed = await install(ci);
+
+      await installed.runner({ name: "ship", command: "bunx wrangler deploy", deploy: true });
+    },
+  },
+};
 ```
 
+- `on` is one event or a list of events. An action with no `on` runs only when you start it.
+- Actions run in the order of the file. When one fails, the later ones do not start.
 - `ci.runner` starts a step from a clean checkout. `runner` on a result starts from the files that step left.
 - Steps in one `Promise.all` run at the same time. When a step fails, the steps after it do not run.
-- `ci.branch`, `ci.defaultBranch`, `ci.sha` and `ci.repository` describe the commit.
+- `ci.event`, `ci.branch`, `ci.defaultBranch`, `ci.sha` and `ci.repository` describe the commit.
 
 | Option           | What it does                                                   |
 | ---------------- | -------------------------------------------------------------- |
@@ -48,22 +60,26 @@ export default async function build(ci) {
 
 The file cannot import other files or packages. A step has Node, npm, bun and git.
 
-## When checks run
+## Events
 
-- A thread pushes its branch at the end of a turn.
-- You merge a change into the default branch.
-- You press **Run checks** on the checks page.
+| Event   | When it happens                                                                 |
+| ------- | ------------------------------------------------------------------------------- |
+| `push`  | A thread pushes its branch at the end of a turn, or you merge a change          |
+| `merge` | You merge a change into the default branch. Actions on `push` run then as well. |
 
-Farstep does not see a push from your own machine, so press **Run checks** after one. To open the checks page, go to **Project settings > General**, find the repository and press **Checks**.
+For code on GitHub, Farstep acts on merges only, and only if [deploys are on](/connect/cloudflare/) for the project.
+
+You can also run any action yourself: press its **Run** button on the checks page.
+
+Farstep does not see a push from your own machine, so run the action yourself after one. To open the checks page, go to **Project settings > General**, find the repository and press **Checks**.
 
 A failed check does not stop a merge. Look at the thread's card before you merge.
 
 ## Deploy to Cloudflare
 
-A deploy step does not hold your token. The proxy adds it, only for deploy steps:
+First [connect a Cloudflare account](/connect/cloudflare/), one time for all projects. A deploy step then gets the token from the proxy, and never holds it.
 
-1. Open **Project settings > Environment** and add a network secret. Use the host `api.cloudflare.com`, the header `authorization`, the template `Bearer {secret}`, and a Cloudflare API token that can edit Workers.
-2. If the token reaches more than one account, set `CLOUDFLARE_ACCOUNT_ID` in the step's `env`.
+A project that must deploy to a different account can use its own token. Leave its deploys **Off**, open **Project settings > Environment** and add a network secret with the host `api.cloudflare.com`, the header `authorization` and the template `Bearer {secret}`.
 
 ## Limits
 

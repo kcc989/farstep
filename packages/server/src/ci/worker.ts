@@ -1,6 +1,11 @@
 import { ContainerProxy, Sandbox, type DirectoryBackup } from "@cloudflare/sandbox";
-import { CI_FILE } from "@farstep/contract/Checks";
-import { codeForkRemote, codeForkStore, codeRemote } from "@farstep/contract/Project";
+import {
+  Action,
+  CHECKS_ACTION,
+  CI_FILE,
+  DEPLOY_ACTION,
+  type PipelineTrigger,
+} from "@farstep/contract/Checks";
 import {
   RpcTarget,
   type WorkflowEvent,
@@ -14,6 +19,7 @@ import * as Schema from "effect/Schema";
 import { EGRESS_CA } from "../lib/Box.ts";
 import * as Checks from "../lib/Checks.ts";
 import { workerName, workerOf } from "./CiFile.ts";
+import { githubFiles, isGithub, type Source, sourceOf, storeOf } from "./Source.ts";
 import {
   CIWorkflow,
   cloudflareArtifacts,
@@ -69,22 +75,6 @@ const runHeader = Schema.encodeSync(Schema.fromJsonString(Checks.RunRef));
 const reportBody = Schema.encodeSync(Schema.fromJsonString(Checks.Report));
 
 const requestOf = Schema.decodeUnknownSync(Checks.RunRequest);
-
-const forkOf = (request: Checks.RunRequest) => request.fork ?? null;
-
-/** The Artifacts repository that holds the pipeline's commit: the repository, or a thread's copy. */
-const sourceOf = (request: Checks.RunRequest) => {
-  const fork = forkOf(request);
-
-  return fork === null ? request.run.store : codeForkStore(request.run.store, fork);
-};
-
-/** The remote a step's sandbox clones, through the egress proxy. */
-const remoteOf = (request: Checks.RunRequest) => {
-  const fork = forkOf(request);
-
-  return fork === null ? codeRemote(request.repository) : codeForkRemote(request.repository, fork);
-};
 
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
@@ -195,14 +185,14 @@ const exitCode = (error: string | undefined) => {
   return code === undefined ? null : Number(code);
 };
 
-/** The SDK's view of a repository stored in Farstep. */
+/** The SDK's view of a pipeline's repository. */
 const farstepSource: SourceControlAdapter<Env> = {
   id: "farstep",
   repository: { owner: OWNER },
   accepts: (source) => source.provider === "farstep" && source.owner === OWNER,
   assertSource: (source) => {
     if (source.provider !== "farstep" || source.owner !== OWNER)
-      throw new Error(`Not a repository of Farstep: ${source.provider}`);
+      throw new Error(`Not a pipeline of Farstep: ${source.provider}`);
   },
   create: (env) => {
     const artifacts = cloudflareArtifacts().create(env);
@@ -213,12 +203,18 @@ const farstepSource: SourceControlAdapter<Env> = {
       getSourceCheckout: (source) =>
         Promise.resolve({
           kind: "git",
-          remote: remoteOf(requestOf(source.providerData)),
+          remote: sourceOf(env, requestOf(source.providerData)).remote,
           token: Checks.TOKEN_PLACEHOLDER,
           sha: source.sha,
         }),
-      listTreeBlobs: (source, paths) =>
-        artifacts.listTreeBlobs({ ...source, providerData: { namespace: OWNER } }, paths),
+      listTreeBlobs: (source, paths) => {
+        const request = requestOf(source.providerData);
+
+        // The SDK picks the files that match `paths` from the list itself.
+        return isGithub(request)
+          ? githubFiles(env, request, source.sha)
+          : artifacts.listTreeBlobs({ ...source, providerData: { namespace: OWNER } }, paths);
+      },
       getStepCredentialEnv: () => Promise.resolve({}),
       startStepNotification: async (input) => {
         const request = requestOf(input.source.providerData);
@@ -291,8 +287,39 @@ class RemoteRunner extends RpcTarget {
   }
 }
 
+/** The actions as the CI file wrote them: `on` can still name anything. */
+type SentActions = ReadonlyArray<{
+  readonly name: string;
+  readonly on: ReadonlyArray<string>;
+}> | null;
+
+/** How the CI file starts its actions, one after the other. */
+class RemotePipeline extends RpcTarget {
+  readonly #calls: {
+    /** The file's actions; null for a file that is one function. */
+    readonly listed: (actions: SentActions) => Promise<void>;
+    readonly begin: (action: string | null) => Promise<RemoteRunner>;
+  };
+
+  constructor(calls: {
+    readonly listed: (actions: SentActions) => Promise<void>;
+    readonly begin: (action: string | null) => Promise<RemoteRunner>;
+  }) {
+    super();
+    this.#calls = calls;
+  }
+
+  listed(actions: SentActions) {
+    return this.#calls.listed(actions);
+  }
+
+  begin(action: string | null) {
+    return this.#calls.begin(action);
+  }
+}
+
 interface CiFileEntry extends Rpc.WorkerEntrypointBranded {
-  run(facts: Facts, remote: RemoteRunner): Promise<void>;
+  run(facts: Facts, asked: string | null, pipeline: RemotePipeline): Promise<void>;
 }
 
 /** What the CI file is told about the commit. */
@@ -303,17 +330,34 @@ interface Facts {
   readonly sha: string;
   /** The commit is in a thread's copy of the repository, which never deploys. */
   readonly fork: boolean;
+  /** What happened to the repository, or "manual" when somebody started it. */
+  readonly event: PipelineTrigger;
+}
+
+/** The commit, and what was asked for. The CI file is not told the account. */
+interface Job extends Facts {
+  readonly accountId: string | null;
+  /** The one action to run; null: those that listen to the event. */
+  readonly action: string | null;
 }
 
 /** The steps one pipeline started. */
-const makeSteps = (facts: Facts) => {
+const makeSteps = (job: Job) => {
   const names = new Set<string>();
   const running: Array<Promise<CiRunnerResult>> = [];
+  let deploys = false;
 
-  const start = (from: Runner, options: Checks.StepOptions, setup = false) => {
-    const name = options.name.trim();
+  const start = (
+    from: Runner,
+    options: Checks.StepOptions,
+    { setup = false, action = null }: { setup?: boolean; action?: string | null } = {},
+  ) => {
+    const own = options.name.trim();
 
-    if (name === "" || name.length > 60) throw new Error("a step needs a name of 1 to 60 letters");
+    if (own === "" || own.length > 60) throw new Error("a step needs a name of 1 to 60 letters");
+
+    // Two actions may both have an "install".
+    const name = action === null ? own : `${action} / ${own}`;
 
     if (names.has(name)) throw new Error(`two steps have the name "${name}"`);
 
@@ -322,12 +366,14 @@ const makeSteps = (facts: Facts) => {
 
     names.add(name);
 
+    if (options.deploy === true) deploys = true;
+
     const kind = setup ? "setup" : options.deploy === true ? "deploy" : "check";
     const asked = options.config?.timeout ?? Checks.STEP_MS;
 
     const step = from({
       name: Checks.stepLabel(kind, name),
-      command: Checks.stepCommand(options, facts),
+      command: Checks.stepCommand(options, job),
       ...(options.cwd === undefined ? undefined : { cwd: options.cwd }),
       ...(options.cache === undefined
         ? undefined
@@ -349,6 +395,8 @@ const makeSteps = (facts: Facts) => {
 
   return {
     start,
+    /** Whether a deploy step started. */
+    deployed: () => deploys,
     /** Wait for every step; true when one failed. */
     settle: async () =>
       (await Promise.allSettled(running)).some((result) => result.status === "rejected"),
@@ -357,23 +405,25 @@ const makeSteps = (facts: Facts) => {
 
 type Steps = ReturnType<typeof makeSteps>;
 
+const decodeActions = Schema.decodeUnknownSync(Schema.NullOr(Schema.Array(Action)));
+
 const decodeOptions = Schema.decodeUnknownSync(Checks.StepOptions);
 
-const remoteRunner = (steps: Steps, from: Runner, facts: Facts): RemoteRunner =>
+const remoteRunner = (steps: Steps, from: Runner, job: Job, action: string | null): RemoteRunner =>
   new RemoteRunner(async (raw) => {
     const options = decodeOptions(raw);
 
     // Only the default branch deploys, whatever the file of another branch says.
-    if (options.deploy === true && (facts.fork || facts.branch !== facts.defaultBranch))
-      return remoteRunner(steps, from, facts);
+    // A file that is one function has its deploy among its checks: asked for the checks, leave it out.
+    const onlyChecks = action === null && job.action === CHECKS_ACTION.name;
 
-    const result = await steps.start(from, options);
+    if (options.deploy === true && (job.fork || job.branch !== job.defaultBranch || onlyChecks))
+      return remoteRunner(steps, from, job, action);
 
-    return remoteRunner(steps, (next) => result.runner(next), facts);
+    const result = await steps.start(from, options, { action });
+
+    return remoteRunner(steps, (next) => result.runner(next), job, action);
   });
-
-const textOf = async (repo: ArtifactsRepo, ref: string, path: string) =>
-  (await (await repo.readFile({ ref, path }))?.text()) ?? null;
 
 export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
   /** The SDK asks the class for this. */
@@ -425,22 +475,34 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       branch: request.branch,
       defaultBranch: request.defaultBranch,
       sha: event.payload.sha,
-      fork: forkOf(request) !== null,
+      fork: (request.fork ?? null) !== null,
+      event: request.trigger ?? "push",
     };
 
-    const steps = makeSteps(facts);
+    const job: Job = {
+      ...facts,
+      accountId: request.accountId ?? null,
+      action: request.action ?? null,
+    };
+
+    const source = sourceOf(env, request);
+    const steps = makeSteps(job);
     let error: string | null = null;
 
+    /** What the repository can do is what its default branch says. */
+    const listed = (actions: ReadonlyArray<Action> | null) =>
+      job.fork || job.branch !== job.defaultBranch
+        ? Promise.resolve()
+        : report(env, request, Checks.Report.cases.Listed.make({ actions }));
+
     try {
-      const file = await step.do("read the CI file", {}, async () => {
-        const repo = await env.ARTIFACTS.get(event.payload.repo);
+      const file = await step.do("read the CI file", {}, () => source.text(facts.sha, CI_FILE));
 
-        return textOf(repo, facts.sha, CI_FILE);
-      });
-
-      await (file === null
-        ? this.#byDefault(event, step, steps, ci.runner)
-        : this.#byFile(file, steps, ci.runner, facts));
+      if (file !== null) await this.#byFile(file, steps, ci.runner, facts, job, listed);
+      else {
+        await listed(null);
+        await this.#byDefault(job, source, step, steps, ci.runner);
+      }
     } catch (cause) {
       error = messageOf(cause);
     }
@@ -448,7 +510,13 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
     const failed = await steps.settle();
 
     // A failed step tells its own story in its log.
-    const note = failed || error === null ? null : `${CI_FILE}: ${error}`;
+    const note = failed
+      ? null
+      : error !== null
+        ? `${CI_FILE}: ${error}`
+        : job.action === DEPLOY_ACTION.name && !steps.deployed()
+          ? Checks.NO_DEPLOY_NOTE
+          : null;
 
     await step.do("report the end", {}, async () => {
       await report(env, request, Checks.Report.cases.Ended.make({ error: note }));
@@ -458,38 +526,77 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
   }
 
   /** Run the repository's own CI file, in a Worker with nothing but `runner`. */
-  async #byFile(file: string, steps: Steps, runner: Runner, facts: Facts) {
+  async #byFile(
+    file: string,
+    steps: Steps,
+    runner: Runner,
+    facts: Facts,
+    job: Job,
+    listed: (actions: ReadonlyArray<Action> | null) => Promise<void>,
+  ) {
     const code = workerOf(file);
     const worker = this.env.LOADER.get(await workerName(file), () => code);
 
-    await worker.getEntrypoint<CiFileEntry>().run(facts, remoteRunner(steps, runner, facts));
-  }
+    const pipeline = new RemotePipeline({
+      listed: (actions) => listed(decodeActions(actions)),
+      begin: async (action) => {
+        // In the order of the file: a deploy after the checks needs no more than that.
+        if (await steps.settle()) throw new Error("an earlier action failed");
 
-  /** No CI file: install, then the known scripts of package.json side by side. */
-  async #byDefault(event: WorkflowEvent<Params>, step: WorkflowStep, steps: Steps, runner: Runner) {
-    const found = await step.do("read package.json", {}, async () => {
-      const repo = await this.env.ARTIFACTS.get(event.payload.repo);
-      const ref = event.payload.sha;
-      let lockfile: string | null = null;
-
-      for (const path of Checks.LOCKFILES) {
-        if ((await repo.readFile({ ref, path })) !== null) {
-          lockfile = path;
-          break;
-        }
-      }
-
-      return { packageJson: await textOf(repo, ref, "package.json"), lockfile };
+        return remoteRunner(steps, runner, job, action);
+      },
     });
 
-    const plan = Checks.defaultSteps(found.packageJson, found.lockfile);
+    await worker.getEntrypoint<CiFileEntry>().run(facts, job.action, pipeline);
+  }
+
+  /** No CI file: install, then the known scripts of package.json side by side, then after a merge the deploy. */
+  async #byDefault(job: Job, source: Source, step: WorkflowStep, steps: Steps, runner: Runner) {
+    const deploys =
+      job.accountId !== null && (job.event === "merge" || job.action === DEPLOY_ACTION.name);
+
+    const found = await step.do("read package.json", {}, async () => {
+      const first = async (paths: ReadonlyArray<string>) => {
+        for (const path of paths) if ((await source.text(job.sha, path)) !== null) return path;
+
+        return null;
+      };
+
+      return {
+        packageJson: await source.text(job.sha, "package.json"),
+        lockfile: await first(Checks.LOCKFILES),
+        wrangler: deploys && (await first(Checks.WRANGLER_FILES)) !== null,
+      };
+    });
+
+    const plan = Checks.defaultSteps(
+      found.packageJson,
+      found.lockfile,
+      deploys ? { wrangler: found.wrangler } : null,
+    );
 
     if (plan === null) return;
 
-    const installed = await steps.start(runner, plan.install, true);
+    const installed =
+      plan.install === null ? null : await steps.start(runner, plan.install, { setup: true });
 
-    await Promise.allSettled(
-      plan.checks.map((check) => steps.start((next) => installed.runner(next), check)),
+    const ready: Runner = installed === null ? runner : (next) => installed.runner(next);
+
+    const done = await Promise.allSettled(
+      plan.checks.map(async (check) => ({
+        name: check.name,
+        result: await steps.start(ready, check),
+      })),
+    );
+
+    if (plan.deploy === null || done.some((item) => item.status === "rejected")) return;
+
+    // The deploy sends what the build made.
+    const built = done.find((item) => item.status === "fulfilled" && item.value.name === "build");
+
+    await steps.start(
+      built?.status === "fulfilled" ? (next) => built.value.result.runner(next) : ready,
+      plan.deploy,
     );
   }
 }
@@ -497,10 +604,9 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
 /* ---------- calls from the Api ---------- */
 
 const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Started> => {
-  const repo = await env.ARTIFACTS.get(sourceOf(request));
-  const [commit] = await repo.log({ ref: request.sha || request.branch, limit: 1 });
+  const sha = await sourceOf(env, request).commit(request.sha || request.branch);
 
-  if (commit === undefined)
+  if (sha === null)
     return Checks.Started.cases.Refused.make({
       message: `The commit is not in the repository${request.sha === "" ? ` (branch ${request.branch})` : ""}.`,
     });
@@ -510,8 +616,8 @@ const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Start
     providerData: request,
     event: { type: "push" },
     owner: OWNER,
-    repo: sourceOf(request),
-    sha: commit.hash,
+    repo: storeOf(request),
+    sha,
     trigger: "push",
     ref: `refs/heads/${request.branch}`,
     branch: request.branch,
@@ -519,7 +625,7 @@ const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Start
 
   await env.CI_WORKFLOW.create({ id: request.instance, params });
 
-  return Checks.Started.cases.Running.make({ sha: commit.hash });
+  return Checks.Started.cases.Running.make({ sha });
 };
 
 const ENDED = new Set<InstanceStatus["status"]>(["complete", "errored", "terminated", "unknown"]);

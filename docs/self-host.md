@@ -110,8 +110,9 @@ through:
 1. Connect a model: sign in to at least one provider (Claude, ChatGPT,
    Antigravity or an OpenRouter key). This is the only step agents need.
 2. Connect GitHub and Linear (optional, see below).
-3. Tell agents about you (optional): your preferences.
-4. Start your first chat, from a suggested first message or your own.
+3. Choose where projects deploy (optional, see below).
+4. Tell agents about you (optional): your preferences.
+5. Start your first chat, from a suggested first message or your own.
 
 Each step is the settings page it stands for, so you can change anything later
 in Settings. The flow reads what is set up from the deployment, so another
@@ -147,6 +148,15 @@ webhook; Linear shows the new URLs to paste in the Linear app's settings.
 
 Without the GitHub App, a `GITHUB_TOKEN` secret (a personal token) in a
 project environment still works.
+
+## The Cloudflare account for projects
+
+Farstep can put your projects live on Cloudflare. The account can be the one that
+runs Farstep, or another. In the welcome flow, or in Settings > Integrations >
+Cloudflare, press **Create a token on Cloudflare**, pick the account, create the
+token and paste it back. This token is not the one that deploys Farstep itself.
+Then turn deploys on in each project: Project settings > Deploys. See
+[checks.md](checks.md).
 
 ## Optional
 

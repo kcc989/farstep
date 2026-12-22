@@ -14,6 +14,7 @@ import {
 } from "../client/Onboarding.ts";
 import { holdChat, newProjectId } from "../client/PendingChat.ts";
 import {
+  GetCloudflare,
   GetGitHub,
   GetMe,
   GetLinear,
@@ -24,6 +25,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
+import { CloudflareSection } from "./Cloudflare.ts";
 import { CredentialsPage } from "./Credentials.ts";
 import { IntegrationsPage } from "./Integrations.ts";
 import { newChatOptions, readNewChatModel } from "./Pages.ts";
@@ -48,6 +50,7 @@ type H = Html.H<Msg>;
 const stepTitle = {
   model: "Connect a model",
   tools: "Connect GitHub and Linear",
+  deploys: "Choose where projects deploy",
   you: "Tell agents about you",
   chat: "Start your first chat",
 } as const satisfies Record<SetupStep, string>;
@@ -57,6 +60,8 @@ const stepSub = {
     "Sign in with a subscription you already pay for, or add an API key. Agents need at least one model.",
   tools:
     "Optional. Agents open pull requests, answer reviews and pick up Linear issues once these are connected. You can do this later in Settings > Integrations.",
+  deploys:
+    "Optional. Connect the Cloudflare account that your projects go live on. It can be the account that runs Farstep, or another one.",
   you: "Optional. A few lines about you and how you like answers. They go into every chat and thread.",
   chat: "Ask anything. A chat can search the web, write and run code, and make pages you can share.",
 } as const satisfies Record<SetupStep, string>;
@@ -87,7 +92,7 @@ const rail = (
               .class("welcome-step-text")
               .children(
                 h.span.class("welcome-step-name").children(stepTitle[step]),
-                step === "tools" || step === "you"
+                !REQUIRED_STEPS.has(step) && step !== "chat"
                   ? h.span.class("welcome-step-meta").children("Optional")
                   : null,
               ),
@@ -98,7 +103,7 @@ const rail = (
 
 /**
  * The welcome flow for a new deployment: connect a model, then GitHub and
- * Linear, then preferences, then a first chat. Each step embeds the settings
+ * Linear, then the Cloudflare account for deploys, then preferences, then a first chat. Each step embeds the settings
  * page it stands for, so what is set here is what Settings shows.
  */
 export const WelcomePage = Html.component({
@@ -112,6 +117,7 @@ export const WelcomePage = Html.component({
     credentials: { query: ListCredentials, args: () => ({}) },
     github: { query: GetGitHub, args: () => ({}) },
     linear: { query: GetLinear, args: () => ({}) },
+    cloudflare: { query: GetCloudflare, args: () => ({}) },
     preferences: { query: GetPreferences, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
@@ -160,6 +166,7 @@ export const WelcomePage = Html.component({
         credentials,
         github,
         linear: AsyncResult.getOrElse(h.queries.linear, () => null),
+        cloudflare: AsyncResult.getOrElse(h.queries.cloudflare, () => null),
         preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
         projects: AsyncResult.getOrElse(h.queries.projects, () => null),
       });
@@ -176,7 +183,12 @@ export const WelcomePage = Html.component({
           case "model":
             return CredentialsPage(h, { key: "welcome-credentials" });
           case "tools":
-            return IntegrationsPage(h, { key: "welcome-integrations" });
+            return IntegrationsPage(h, {
+              key: "welcome-integrations",
+              props: { welcome: true },
+            });
+          case "deploys":
+            return CloudflareSection(h, { key: "welcome-cloudflare" });
           case "you":
             return PreferencesPage(h, { key: "welcome-preferences" });
           case "chat":
@@ -255,6 +267,7 @@ export const WelcomePage = Html.component({
       ListCredentials.layer,
       GetGitHub.layer,
       GetLinear.layer,
+      GetCloudflare.layer,
       GetPreferences.layer,
       ListProjects.layer,
       GetModelSettings.layer,
