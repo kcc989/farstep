@@ -310,11 +310,31 @@ versions, opens in a panel beside the chat, and has its own link
 - **Storage.** `Project` DO storage: `art:<id>` holds the summary, `artv:<id>:<n>`
   each version.
 - **Sandbox.** The client renders a page in an `iframe` with
-  `sandbox="allow-scripts allow-modals allow-downloads"` (never
+  `sandbox="allow-scripts allow-modals allow-downloads allow-forms"` (never
   `allow-same-origin`, so the page has an opaque origin and cannot read the app's
   storage or token) and `srcdoc`. A Content-Security-Policy meta tag goes before
   the page: inline and HTTPS scripts, styles, fonts and images only; no fetch, no
   form submits, no frames.
+
+- **The bridge.** A page that names `farstep` gets `window.farstep`, a small script
+  ahead of the page. Each call is a `postMessage` to the app (`ArtifactBridge.ts`),
+  which adds which artifact the frame shows and calls the Api as the owner. Such a page
+  has a tighter policy: scripts, styles and fonts from public package hosts only, and
+  no remote images, so what it reads cannot leave in a URL. The app's own `frame-src`
+  policy (`lockFrames`) stops a page from going to another address.
+- **Saved data.** `farstep.data` keeps JSON values by key, per artifact and not per
+  version: 32,000 characters a value, 1,000 values. The `Project` DO stores them
+  (`artd:<id>:<key>`). Agents use the same data through the built-in `artifacts` MCP
+  server (`data_list`, `data_get`, `data_set`, `data_delete`). An open page sees an
+  agent's change when it reads again; there is no live update.
+- **MCP tools.** `farstep.tools.call(server, tool, args)` calls a tool of the project's
+  own MCP connections. `lib/ArtifactTools.ts` is the gate: the page must declare the
+  tool in the block's `tools` attribute, the project's controls must not deny it, and
+  the owner allows each tool for each page, once or always. No permission mode skips the
+  question. A new version keeps "always" for read-only tools only. The panel lists the
+  tools and takes "always" back. Linear's built-in server, and calls that need more
+  input or run as a task, do not work from a page.
+- **Shared links** show an artifact's title only: no page, no data, no tools.
 
 ## Cards
 

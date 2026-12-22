@@ -80,7 +80,7 @@ has to put the right files in the container.
 | ----------------------------- | --------------------------------------------------------------------- | ------ |
 | Projects, instructions, files | Context panel, pinned files, 10 GB storage (PR 26)                    | Have   |
 | Standalone chats              | yes                                                                   | Have   |
-| Artifacts                     | HTML pages, versions, sandboxed panel                                 | Have   |
+| Artifacts                     | HTML pages, versions, saved data, MCP tools                           | Have   |
 | Cards in answers              | weather, scores and map cards from live sources (`cards` MCP server)  | Have   |
 | Connectors                    | MCP connections per project                                           | Have   |
 | Scheduled tasks               | cron per project (PR 23)                                              | Have   |

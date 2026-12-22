@@ -85,6 +85,7 @@ import * as ClaimCode from "./lib/ClaimCode.ts";
 import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Memory from "./lib/Memory.ts";
@@ -1303,6 +1304,30 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
+    /** The saved data of the project's artifacts, for its threads. */
+    const artifactsServer = (projectId: string, request: Request) =>
+      Effect.gen(function* () {
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+        const reply = yield* ArtifactsMcp.handle(
+          { run: (id, data) => projects.getByName(projectId).artifactData(id, data) },
+          body.value,
+        );
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
     /** Claude Code's permission prompt tool, answered by the calling thread. */
     const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
@@ -1387,6 +1412,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (name === CARDS_SERVER) return yield* cardsServer(request);
 
         if (name === FilesMcp.FILES_SERVER) return yield* filesServer(props.projectId, request);
+
+        if (name === Artifacts.ARTIFACTS_SERVER)
+          return yield* artifactsServer(props.projectId, request);
 
         if (name === LINEAR_SERVER) return yield* linearServer(props, request, rest, url.search);
 
@@ -2704,17 +2732,36 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (importUrl !== "" && !/^https:\/\/[^\s@]+$/.test(importUrl))
                 return yield* new Invalid({ message: "Import needs a public https git URL." });
 
+              const project = yield* stub.get();
+              const stored = codeName(yield* Spaces.space, name);
+
+              const listed = project.repositories.some(
+                (repo) => repositoryHost(repo) === "farstep" && repo.slug === name,
+              );
+
+              // A second try finds its own repository in the project already.
+              if (payload.fresh === true && !listed) {
+                const taken = yield* CodeRepo.find(codeRepos, stored).pipe(
+                  Effect.mapError((error) => new Invalid({ message: error.message })),
+                );
+
+                if (taken !== null)
+                  return yield* new Invalid({
+                    message: `Farstep already stores code named ${name}. Choose another name for this code.`,
+                  });
+              }
+
               const info = yield* CodeRepo.create(
                 codeRepos,
-                codeName(yield* Spaces.space, name),
+                stored,
                 importUrl === "" ? null : importUrl,
               ).pipe(Effect.mapError((error) => new Invalid({ message: error.message })));
 
-              const project = yield* stub.get();
+              const { repositories } = yield* stub.get();
 
               return yield* stub.update({
                 repositories: [
-                  ...project.repositories.filter(
+                  ...repositories.filter(
                     (repo) => !(repositoryHost(repo) === "farstep" && repo.slug === name),
                   ),
                   { slug: name, defaultBranch: info.defaultBranch, host: "farstep" },
@@ -3148,6 +3195,52 @@ export default class Api extends Cloudflare.Worker<Api>()(
           DeleteArtifact: (payload) =>
             projectOf(payload.projectId).pipe(
               Effect.flatMap((project) => project.deleteArtifact(payload.artifactId)),
+            ),
+
+          ArtifactData: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+
+              const { known, reply } = yield* project.artifactData(
+                payload.artifactId,
+                payload.request,
+              );
+
+              if (!known) return yield* notFound("artifact", payload.artifactId);
+
+              return reply;
+            }),
+
+          CallArtifactTool: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+
+              const args = yield* Schema.decodeUnknownEffect(
+                Schema.fromJsonString(Schema.JsonObject),
+              )(payload.argsJson).pipe(
+                Effect.mapError(() => new Invalid({ message: "Arguments are not a JSON object." })),
+              );
+
+              const reply = yield* project.callArtifactTool(
+                payload.artifactId,
+                { server: payload.server, tool: payload.tool },
+                args,
+                payload.grant,
+              );
+
+              if (reply === null) return yield* notFound("artifact", payload.artifactId);
+
+              return reply;
+            }),
+
+          ForgetArtifactTool: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((project) =>
+                project.forgetArtifactTool(payload.artifactId, {
+                  server: payload.server,
+                  tool: payload.tool,
+                }),
+              ),
             ),
 
           DeleteMemory: (payload) =>
@@ -3656,6 +3749,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.name === FilesMcp.FILES_SERVER) {
                 return yield* new Invalid({
                   message: `"${FilesMcp.FILES_SERVER}" is the built-in project files server. Pick another name.`,
+                });
+              }
+
+              if (payload.name === Artifacts.ARTIFACTS_SERVER) {
+                return yield* new Invalid({
+                  message: `"${Artifacts.ARTIFACTS_SERVER}" is the built-in artifacts server. Pick another name.`,
                 });
               }
 

@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import { FILES_SERVER } from "./FilesMcp.ts";
 import type * as Modern from "./McpModern.ts";
 import type { Catalog, McpThreadError, McpTool } from "./McpThread.ts";
@@ -25,7 +26,7 @@ import type { Catalog, McpThreadError, McpTool } from "./McpThread.ts";
  * A CLI that does not ask gets their address with this prefix: the thread then stands in
  * front of them too, and applies the chat's controls.
  */
-export const GATED: ReadonlyArray<string> = [FILES_SERVER, LINEAR_SERVER];
+export const GATED: ReadonlyArray<string> = [ARTIFACTS_SERVER, FILES_SERVER, LINEAR_SERVER];
 
 export const GATE_PREFIX = "gated~";
 

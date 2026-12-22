@@ -13,7 +13,7 @@ use crate::generated::contract::{Project, ProjectKind};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::Layer;
-use crate::projects::{self, Form, add_files, create, open};
+use crate::projects::{self, Code, Form, add_files, create, open};
 use crate::theme::sans;
 
 /// `.cards`: as many 240px columns as fit in the page's 760px.
@@ -134,41 +134,148 @@ fn add_button(p: &Palette, text: &str) -> El {
     ))
 }
 
-/// `.np-context`: the repositories and files every thread can use. Files can be dropped on it.
-fn context(p: &Palette, form: &Form, now: f64) -> El {
-    let mut body = col()
+/// `.np-choice`: one place the project's code can live.
+fn choice(p: &Palette, glyph: &'static Icon, title: &str, text: &str, on: bool) -> El {
+    let words = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .gap(2.0)
+        .child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()))
+        .child(hint(p, text));
+    let body = row()
+        .key(format!("np-choice-{title}"))
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .py(12.0)
+        .px(14.0)
+        .gap(10.0)
+        .items_start()
+        .radius(tokens::RADIUS_CARD)
+        .hover_fill(p.sunken.c())
+        .child(icon(glyph, 17.0, p.ink2.c()).mt(2.0))
+        .child(words);
+    if on { body.fill(p.sunken.c()).border(1.5, p.ink.c()) } else { body.border(1.0, p.line.c()) }
+}
+
+/// The new code that Farstep stores, with its name to change.
+fn code_row(p: &Palette, code: &Code) -> El {
+    let name = row()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .h(30.0)
+        .px(8.0)
+        .items_center()
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(
+            text_input(&code.name, sans(14.0, 21.0, 400.0))
+                .key("np-code-name")
+                .label("Name of the code in Farstep")
+                .placeholder("name-of-the-code", p.ink3.c())
+                .color(p.ink.c())
+                .on_edit(|s: &mut State| match &mut s.layer {
+                    Some(Layer::NewProject(form)) if form.code.is_some() => {
+                        form.code.as_mut().map_or(&mut s.unused_edit, |code| &mut code.name)
+                    }
+                    _ => &mut s.unused_edit,
+                })
+                .on_input_change(|s: &mut State, _: &mut Tx| {
+                    if let Some(code) = projects::form(s).and_then(|form| form.code.as_mut()) {
+                        code.typed = true;
+                    }
+                })
+                .on_submit(|s: &mut State, _| create(s))
+                .grow(1.0),
+        );
+    row()
+        .key("np-code")
+        .w_full()
+        .min_h(34.0)
+        .gap(10.0)
+        .items_center()
+        .child(icon(&icons::CLOUD, 15.0, p.ink3.c()))
+        .child(name)
+        .child(label("New, in Farstep", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+        .child(
+            small_button(p, &icons::CLOSE, 13.0)
+                .help("Do not store code in Farstep")
+                .key("np-remove-code")
+                .on_press(toggle_code),
+        )
+}
+
+fn toggle_code(s: &mut State) {
+    if let Some(form) = projects::form(s) {
+        form.toggle_code();
+    }
+}
+
+/// `.np-code`: new code in Farstep, repositories on GitHub, or both.
+fn code(p: &Palette, form: &Form, now: f64) -> El {
+    let picking = form.picker.is_some();
+    let farstep = choice(
+        p,
+        &icons::CLOUD,
+        "In Farstep",
+        "Start new code, kept private in your Cloudflare account. No GitHub needed.",
+        form.code.is_some(),
+    );
+    let github = choice(
+        p,
+        &icons::BOOK,
+        "On GitHub",
+        "Work on repositories you already have there.",
+        picking || !form.repos.is_empty(),
+    );
+    let github = github.on_press(
+        move |s: &mut State, tx: &mut Tx| {
+            if picking { crate::repos::close(s) } else { crate::repos::open(s, tx) }
+        },
+    );
+    let repos = form.repos.iter().map(|repo| {
+        let slug = repo.slug.clone();
+        item(p, &icons::BOOK, &repo.slug, None, move |s| crate::repos::remove(s, &slug))
+    });
+    let rows = (form.code.is_some() || !form.repos.is_empty())
+        .then(|| col().w_full().gap(2.0).children(form.code.as_ref().map(|code| code_row(p, code))).children(repos));
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(field_label(p, "Where should the code live?", true))
+        .child(row().w_full().gap(8.0).child(farstep.on_press(toggle_code)).child(github))
+        .children(rows)
+        .children(form.picker.as_ref().map(|picker| repo_picker(p, picker, &form.repos, now)))
+}
+
+/// `.np-context`: the files every thread can use. Files can be dropped on it.
+fn context(p: &Palette, form: &Form) -> El {
+    let body = col()
         .w_full()
         .padding(14.0)
         .gap(10.0)
         .radius(tokens::RADIUS_CARD)
         .border(1.0, p.line.c())
         .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| add_files(s, paths))
-        .child(field_label(p, "Context", true));
-    body = if form.repos.is_empty() && form.files.is_empty() {
-        body.child(hint(p, "Repositories and files every thread can use. Drop files here."))
+        .child(field_label(p, "Files", true));
+    let files = form.files.iter().map(|file| {
+        let name = file.name.clone();
+        let size = label(format_bytes(file.size as f64), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
+        item(p, &icons::FILE, &file.name, Some(size), move |s| {
+            if let Some(form) = projects::form(s) {
+                form.files.retain(|file| file.name != name);
+            }
+        })
+    });
+    let shown = if form.files.is_empty() {
+        hint(p, "Files every thread can use. Drop them here.")
     } else {
-        let repos = form.repos.iter().map(|repo| {
-            let slug = repo.slug.clone();
-            item(p, &icons::BOOK, &repo.slug, None, move |s| crate::repos::remove(s, &slug))
-        });
-        let files = form.files.iter().map(|file| {
-            let name = file.name.clone();
-            let size = label(format_bytes(file.size as f64), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
-            item(p, &icons::FILE, &file.name, Some(size), move |s| {
-                if let Some(form) = projects::form(s) {
-                    form.files.retain(|file| file.name != name);
-                }
-            })
-        });
-        body.child(col().w_full().gap(2.0).children(repos).children(files))
+        col().w_full().gap(2.0).children(files)
     };
-    body.child(match &form.picker {
-        Some(picker) => repo_picker(p, picker, &form.repos, now),
-        None => row()
-            .gap(8.0)
-            .child(add_button(p, "GitHub repository").key("np-repository").on_press(crate::repos::open))
-            .child(add_button(p, "Files").key("np-files").on_press(projects::pick_files)),
-    })
+    body.child(shown).child(row().child(add_button(p, "Add files").key("np-files").on_press(projects::pick_files)))
 }
 
 /// The New project dialog. `height` is the window's.
@@ -182,6 +289,11 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
             .on_edit(|s: &mut State| match &mut s.layer {
                 Some(Layer::NewProject(form)) => &mut form.name,
                 _ => &mut s.unused_edit,
+            })
+            .on_input_change(|s: &mut State, _: &mut Tx| {
+                if let Some(form) = projects::form(s) {
+                    form.follow();
+                }
             })
             .on_submit(|s: &mut State, _| create(s))
             .grow(1.0),
@@ -228,7 +340,8 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
                 .child(goal)
                 .child(hint(p, "The first message in the project's chat.")),
         )
-        .child(context(p, form, s.now))
+        .child(code(p, form, s.now))
+        .child(context(p, form))
         .children(error);
     let submit = if form.creating {
         row()

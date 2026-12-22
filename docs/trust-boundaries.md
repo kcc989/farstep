@@ -64,6 +64,9 @@ flowchart LR
    program's tool calls, after the same gate as any other call.
 8. Text and skills from an MCP server are not instructions from the owner. The prompt marks a
    server's own text as such, and a skill loads only after the owner approves it.
+9. An artifact's page is untrusted code. It holds no token and has no network API. The
+   `Project` DO makes its MCP calls: only tools the page declares, that the controls do not
+   deny, and that the owner allowed for that page.
 
 ## Canary
 

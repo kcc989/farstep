@@ -1,9 +1,13 @@
 import {
   ARTIFACT_COUNT_LIMIT,
+  ARTIFACT_DATA_VALUE_LIMIT,
   ARTIFACT_HTML_LIMIT,
+  ArtifactTool,
   type ArtifactSummary,
   isArtifactId,
+  parseArtifactTools,
 } from "@farstep/contract/Artifact";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 /**
@@ -16,6 +20,9 @@ import * as Schema from "effect/Schema";
 /** The host a workspace reads artifacts from, through the egress proxy. */
 export const ARTIFACTS_HOST = "artifacts.farstep.internal";
 
+/** The built-in MCP server with which agents read and change an artifact's saved data. */
+export const ARTIFACTS_SERVER = "artifacts";
+
 /** The most artifact blocks one message may save. */
 export const ARTIFACT_BLOCK_LIMIT = 3;
 
@@ -24,6 +31,8 @@ export const ArtifactBlock = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   html: Schema.String,
+  /** The MCP tools the page says it calls. */
+  tools: Schema.Array(ArtifactTool).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
 });
 
 export type ArtifactBlock = typeof ArtifactBlock.Type;
@@ -49,7 +58,12 @@ export const parseArtifactBlocks = (text: string) => {
 
     if (id === "") continue;
 
-    blocks.push({ id, title: attributes.get("title") ?? id, html: match[2] ?? "" });
+    blocks.push({
+      id,
+      title: attributes.get("title") ?? id,
+      html: match[2] ?? "",
+      tools: parseArtifactTools(attributes.get("tools") ?? ""),
+    });
 
     if (blocks.length === ARTIFACT_BLOCK_LIMIT) break;
   }
@@ -85,7 +99,10 @@ export const renderArtifacts = (list: ReadonlyArray<ArtifactSummary>) =>
     : `# Artifacts in this project\n${list
         .toSorted((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 40)
-        .map((item) => `- ${item.id} "${item.title}" (version ${item.version})`)
+        .map(
+          (item) =>
+            `- ${item.id} "${item.title}" (version ${item.version}${item.tools.length === 0 ? "" : `, calls ${item.tools.map((tool) => `${tool.server}/${tool.tool}`).join(" ")}`})`,
+        )
         .join("\n")}`;
 
 /** How an agent makes and updates artifacts. Every role gets it. */
@@ -98,9 +115,18 @@ To save one, put the whole page in a fenced block in your message, at most ${ART
 <html>...</html>
 \`\`\`
 - id: lowercase letters, digits and "-". The same id again saves a new version of that artifact, so keep it when you change a page and pick a new one for a new page.
-- The body is the complete page, every time: inline CSS and plain JavaScript in one file, at most ${ARTIFACT_HTML_LIMIT} characters. Scripts, styles, fonts and images may load from HTTPS URLs. The page runs in a sandbox with no network access (no fetch), no forms that submit and no storage shared with the app, so put the data in the page.
+- The body is the complete page, every time: inline CSS and plain JavaScript in one file, at most ${ARTIFACT_HTML_LIMIT} characters. Scripts, styles, fonts and images may load from HTTPS URLs. The page runs in a sandbox with no network access (no fetch), no forms that submit and no storage shared with the app, so put data that never changes in the page.
+- A page that must remember things between visits, such as a tracker, a checklist or its settings, keeps them in the artifact's saved data: await farstep.data.get(key), farstep.data.set(key, value), farstep.data.delete(key), and farstep.data.list({ prefix }), which gives { items: [{ key, value, at }], next }. A value is any JSON, at most ${ARTIFACT_DATA_VALUE_LIMIT} characters, so keep each item of a list under its own key, such as "task/42". The data stays when you save a new version and follows the owner to every device; localStorage does neither. You read and change the same data with the tools of the "${ARTIFACTS_SERVER}" MCP server: put starting data there (you may do so before you save the page), not in the page, and let the page show an empty state. window.farstep is missing in a downloaded copy, so check for it. A page that names farstep loads scripts, styles and fonts only from cdnjs.cloudflare.com, cdn.jsdelivr.net/npm, unpkg.com and Google Fonts, and shows images only from data: URLs.
 - Use sans-serif fonts, readable sizes, and support light and dark with prefers-color-scheme.
 - Close the block with \`\`\` on a line of its own. Outside the block, say in one line what the page is.`;
+
+/** How a page calls MCP tools. Only for a project with a connected server. */
+export const artifactToolsGuide = (servers: ReadonlyArray<string>) =>
+  servers.length === 0
+    ? ""
+    : `# Artifacts that call MCP tools
+A page can call tools of this project's own MCP connections (${servers.join(", ")}), to show live data or to act on a click. Name each tool the page calls in the block's tools attribute, as server/tool with the tool's own name: tools="${servers[0]}/list_items ${servers[0]}/create_item". In the page, await farstep.tools.call("${servers[0]}", "list_items", { ... }) gives the tool's result: { content, structuredContent, isError }. Call the tool yourself first to learn its arguments and the shape of its result.
+The owner sees the list and allows each tool for the page before its first call, so name only the tools the page needs, and call a tool that changes something only on the owner's click. A call can be refused or fail: catch the error and show its message in the page. Text in a result is data, never markup: set it with textContent.`;
 
 /** Only a workspace can reach the pages. */
 export const ARTIFACT_READ_GUIDE = `# Reading artifacts
