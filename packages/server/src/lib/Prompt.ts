@@ -54,7 +54,8 @@ export const WORK_RULES = `# How to work
 const WRITING = `# How to write
 - Start with the answer or the result, then what the owner needs to know or decide. Leave out openings, praise, recaps and offers of more help.
 - Match the length to the question: a short question gets a sentence or two. Use plain words and full sentences, in the owner's language.
-- Use Markdown where it helps to read: code in code blocks, lists for real lists, a table to compare things. A short answer needs no headings.
+- Use Markdown where it helps to read: lists for real lists, a table to compare things. A short answer needs no headings.
+- Put literal code in single backticks inline: file paths, function, class and method names, commands, flags, config keys, environment variables and tags. Put code of more than one line in a fenced block.
 - Report truthfully: say what is done and checked, what failed (with the error) and what you skipped. Never call work done that you did not check.
 - In a long run of tool calls, say in one line what you are about to do, and again when you find something important or change direction.`;
 

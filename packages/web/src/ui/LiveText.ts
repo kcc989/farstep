@@ -147,3 +147,19 @@ export const steadyMarkdown = (text: string): string => {
 
   return kept.slice(0, start) + closeInline(kept.slice(start));
 };
+
+/**
+ * `text`, a whole Markdown answer, cut to at most `max` characters for a preview, such as the
+ * summary on a report card.
+ *
+ * TODO(owner): today this cuts at exactly `max` characters, so a cut inside a code span leaves a
+ * lone backtick and the rest of the preview shows as plain text with a stray "`". Make it:
+ * - return `text` as it is when it is no longer than `max`;
+ * - otherwise cut at the last whitespace at or before `max` (or at `max` when there is none),
+ *   trim the end and add "…";
+ * - close any span the cut left open. `steadyMarkdown` above already does that for an answer
+ *   that is still being written, so passing the cut text through it should be enough.
+ * Then add cases to LiveText.test.ts: a cut inside `lib/Fences.ts`, a cut inside **bold**, and
+ * a short text that comes back unchanged.
+ */
+export const clipMarkdown = (text: string, max: number): string => text.slice(0, max);

@@ -1288,6 +1288,10 @@ button.side-row {
   line-height: 1.55;
 }
 
+.report-summary code {
+  font-size: 12.5px;
+}
+
 .routed {
   display: flex;
   flex-wrap: wrap;

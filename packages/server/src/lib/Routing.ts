@@ -43,7 +43,8 @@ Keep a message self-contained. A message from another thread arrives as your nex
 End your final message with exactly one fenced block:
 \`\`\`farstep-report
 {"outcome": "done" | "blocked" | "failed", "summary": string, "prUrl": string | null, "testsPassed": number | null, "testsFailed": number | null, "failureCause": string | null}
-\`\`\``;
+\`\`\`
+In the summary, put code references in single backticks too, as in your message; never a fenced block.`;
 
 /** The role of a chat that belongs to no project. */
 export const CONVERSATION_ROLE = `You are a general assistant in a chat of its own. It belongs to no software project: it has no worker threads, repositories or reports, and you never write a farstep-route block. Answer the owner directly.`;
