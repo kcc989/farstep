@@ -35,14 +35,14 @@ export type ReviewAgent = typeof ReviewAgent.Type;
 
 export const CODE_REVIEW = "code-review";
 
-/** The agents a project starts with. The owner's edits replace them. */
+/** The agents a project starts with, all off: a review costs tokens on each change. The owner's edits replace them. */
 export const REVIEW_PRESETS: ReadonlyArray<ReviewAgent> = [
   {
     id: CODE_REVIEW,
     name: "Code review",
     instructions:
       "Find bugs that this change adds: wrong logic, missing error handling where an error can really happen, races, lost data, broken callers of changed code, and work that the task asked for but the change does not do. Report style only when a rule of the repository asks for it.",
-    enabled: true,
+    enabled: false,
     fix: true,
     paths: [],
     model: null,

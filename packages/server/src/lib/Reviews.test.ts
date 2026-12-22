@@ -1,6 +1,6 @@
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
-import { mergeProblem } from "@farstep/contract/ReviewAgent";
+import { mergeProblem, REVIEW_PRESETS } from "@farstep/contract/ReviewAgent";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -52,7 +52,7 @@ const HIGH: Submission["findings"][number] = {
 };
 
 /** A project with one thread that has a change, and the reviews of it. */
-const project = () => {
+const project = async () => {
   const stored = new Map<string, unknown>();
   const sent: Array<string> = [];
   const asked: Array<string> = [];
@@ -125,11 +125,17 @@ const project = () => {
 
   const list = () => run(reviews.list(author));
 
+  await run(
+    Effect.forEach(REVIEW_PRESETS.slice(0, 1), (agent) =>
+      reviews.saveAgent({ ...agent, enabled: true }),
+    ),
+  );
+
   return { push, answer, list, sent, asked, waits };
 };
 
 it("sends high findings back and closes them when the fix holds", async () => {
-  const flow = project();
+  const flow = await project();
 
   await flow.push("a".repeat(40), "p1");
   expect(flow.sent).toHaveLength(1);
@@ -166,7 +172,7 @@ it("sends high findings back and closes them when the fix holds", async () => {
 });
 
 it("stops after three rounds and tells the owner once", async () => {
-  const flow = project();
+  const flow = await project();
 
   await flow.push("a".repeat(40), "p1");
   await flow.answer({ summary: "", findings: [HIGH] });

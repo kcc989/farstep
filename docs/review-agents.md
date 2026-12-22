@@ -4,8 +4,9 @@ A review agent reads the change of a thread and reports findings. It changes no 
 idea is from entire.io: agents that review and agents that fix are apart, and work until the
 change is good.
 
-A project starts with three: **Code review** (on), **Slop** and **Security** (off). The owner
-edits them and adds more in Project settings, up to 8 in all. Each has instructions, optional
+A project starts with three, all off: **Code review**, **Slop** and **Security**. The owner
+turns them on, edits them and adds more in Project settings, up to 8 in all. With none on,
+**Run a review** on a change's card runs the first one once. Each has instructions, optional
 path patterns, a model, and a switch that says whether open high findings go back for a fix.
 
 ## The loop

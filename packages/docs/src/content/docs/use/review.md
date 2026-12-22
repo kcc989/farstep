@@ -13,7 +13,7 @@ Click a line to comment on it. Comments wait in the pane until you press **Send 
 
 ## Review agents
 
-A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. **Code review** is on in every project. Turn on **Slop** (code that does not need to be there) and **Security**, or add your own, in **Project settings > Review agents**.
+A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. All are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. To try one review, press **Run a review** on a change's card.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
