@@ -91,6 +91,7 @@ import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import * as GitHubCi from "./lib/GitHubCi.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -608,38 +609,6 @@ const linearPrompt = (
 const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
 
 const GithubPull = Schema.Struct({ head: Schema.Struct({ sha: Schema.String }) });
-
-const GithubCheckRun = Schema.Struct({
-  name: Schema.String,
-  status: Schema.String,
-  conclusion: Schema.NullOr(Schema.String),
-  started_at: Schema.NullOr(Schema.String),
-  completed_at: Schema.NullOr(Schema.String),
-});
-
-const GithubCheckRuns = Schema.Struct({ check_runs: Schema.Array(GithubCheckRun) });
-
-const checkOf = (run: typeof GithubCheckRun.Type): PullRequestCheck => {
-  const finished = run.status === "completed";
-
-  const state = !finished
-    ? "pending"
-    : run.conclusion === "success"
-      ? "success"
-      : run.conclusion === "failure" ||
-          run.conclusion === "timed_out" ||
-          run.conclusion === "cancelled" ||
-          run.conclusion === "action_required"
-        ? "failure"
-        : "neutral";
-
-  const seconds =
-    finished && run.started_at !== null && run.completed_at !== null
-      ? Math.max(0, Math.round((Date.parse(run.completed_at) - Date.parse(run.started_at)) / 1000))
-      : null;
-
-  return { name: run.name, state, seconds };
-};
 
 const repoDir = (repo: Repository) => repo.slug.split("/").at(-1) ?? "repo";
 
@@ -3294,6 +3263,43 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }, Effect.orDie),
       );
 
+      /**
+       * One GitHub API request for the agent, through this chat's Egress: its controls,
+       * network access and token apply. The answer comes back whatever its status.
+       */
+      const githubCall = (
+        method: "GET" | "POST" | "PATCH" | "PUT",
+        path: string,
+        body: Schema.JsonObject | null,
+      ) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const proxy = yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            }),
+          );
+
+          const request = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
+            headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
+          });
+
+          const response = yield* proxy.fetch(
+            body === null
+              ? request
+              : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
+          );
+
+          return { status: response.status, text: yield* response.text };
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
+          ),
+        );
+
       /** A GitHub API reader for one repository, through Egress so the token stays there. */
       const githubRepo = (current: Meta, repo: string) =>
         Effect.gen(function* () {
@@ -3421,9 +3427,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const since = encodeURIComponent(seen.since);
         const pull = yield* github.get(AutoFix.Pull, `pulls/${github.number}`);
 
-        const [runs, reviewComments, issueComments, reviews] = yield* Effect.all(
+        const [ci, reviewComments, issueComments, reviews] = yield* Effect.all(
           [
-            github.get(AutoFix.CheckRuns, `commits/${pull.head.sha}/check-runs?per_page=100`),
+            GitHubCi.read(githubCall, github.repo, pull.head.sha),
             github.get(
               Schema.Array(AutoFix.ReviewComment),
               `pulls/${github.number}/comments?since=${since}&per_page=100`,
@@ -3438,7 +3444,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         );
 
         const decision = AutoFix.decide(
-          { pull, runs: runs.check_runs, reviewComments, issueComments, reviews },
+          { pull, checks: ci.checks, reviewComments, issueComments, reviews },
           seen,
           current.summary.prUrl,
         );
@@ -3531,43 +3537,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       landArm.run = landNow;
-
-      /**
-       * One GitHub API request for the agent, through this chat's Egress: its controls,
-       * network access and token apply. The answer comes back whatever its status.
-       */
-      const githubCall = (
-        method: "GET" | "POST" | "PATCH" | "PUT",
-        path: string,
-        body: Schema.JsonObject | null,
-      ) =>
-        Effect.gen(function* () {
-          const current = yield* meta;
-
-          const proxy = yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-            }),
-          );
-
-          const request = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
-            headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
-          });
-
-          const response = yield* proxy.fetch(
-            body === null
-              ? request
-              : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
-          );
-
-          return { status: response.status, text: yield* response.text };
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
-          ),
-        );
 
       return {
         init: (args: ThreadInit) =>
@@ -4917,12 +4886,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const pull = yield* github.get(GithubPull, `pulls/${github.number}`);
 
-            const runs = yield* github.get(
-              GithubCheckRuns,
-              `commits/${pull.head.sha}/check-runs?per_page=100`,
-            );
+            const ci = yield* GitHubCi.read(githubCall, github.repo, pull.head.sha);
 
-            return runs.check_runs.map(checkOf);
+            return ci.checks.map((check): PullRequestCheck => ({
+              name: check.name,
+              state: check.state,
+              seconds: check.seconds,
+            }));
           }).pipe(Effect.catch(() => Effect.succeed([]))),
 
         /** The conversation as text, for a model that only reads it. */
