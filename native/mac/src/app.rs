@@ -24,11 +24,10 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{
     CreateProject, CreateProjectPayload, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListFiles,
-    ListMemory, ListMemoryPayload, ListNotifications, ListPendingMemory, ListProjects, ListPullRequestChecks,
-    ListPullRequestChecksPayload, ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, Notification,
-    PendingMemory, Project, ProjectKind, ProjectStorage, Provider, PullRequestCheck, ResolvePendingMemory,
-    ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent, ThreadSummary, WatchThread,
-    WatchThreadPayload,
+    ListMemory, ListMemoryPayload, ListPendingMemory, ListProjects, ListPullRequestChecks,
+    ListPullRequestChecksPayload, ListThreads, ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project,
+    ProjectKind, ProjectStorage, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload,
+    SendMessage, SendMessagePayload, ThreadEvent, ThreadSummary, WatchThread, WatchThreadPayload,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{
@@ -61,12 +60,8 @@ pub enum Route {
     Project(String),
     /// `/p/:projectId/t/:threadId`: one worker thread.
     Thread(String, String),
-    /// `/p/:projectId/overview`.
-    Overview(String),
-    /// `/p/:projectId/context`: instructions, repositories and files.
+    /// The project chat's Context tab: instructions, repositories and files.
     Context(String),
-    /// `/p/:projectId/notifications`: the inbox.
-    Notifications(String),
     /// `/settings`: credentials.
     Settings,
     /// `/settings/memory`: general memory and changes waiting for approval.
@@ -104,9 +99,7 @@ impl Route {
         match self {
             Route::Project(id)
             | Route::Thread(id, _)
-            | Route::Overview(id)
             | Route::Context(id)
-            | Route::Notifications(id)
             | Route::Schedules(id)
             | Route::ProjectSettings(id)
             | Route::Environment(id)
@@ -146,8 +139,6 @@ pub struct Data {
     pub checks: Vec<PullRequestCheck>,
     /// The project's files and quota, on the Context screen.
     pub storage: Option<ProjectStorage>,
-    /// Every notification, on the Notifications screen.
-    pub notifications: Vec<Notification>,
     pub pending_memory: usize,
     /// Worker changes to general memory, on the Memory screen.
     pub pending: Vec<PendingMemory>,
@@ -239,10 +230,9 @@ pub struct State {
     pub favicons_asked: HashSet<String>,
     /// The steps blocks, groups and single steps that are open, by key (`ui/steps.rs`).
     pub open_steps: HashSet<String>,
-    /// The inbox's filter.
-    pub inbox_filter: Filter,
-    /// When the owner last pressed "Mark all read" (ms). Kept for this run of the app.
-    pub notifications_seen: f64,
+    /// The Threads panel's search box and filter.
+    pub thread_query: rune::TextEdit,
+    pub thread_filter: Filter,
     /// Light, dark or the system's choice.
     pub appearance: Appearance,
     /// The owner token is on show (and can be edited) on This device.
@@ -511,13 +501,13 @@ pub enum Appearance {
     Dark,
 }
 
-/// The inbox's segmented filter.
+/// Which threads the Threads panel lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Filter {
     #[default]
-    All,
+    Open,
     Waiting,
-    Ready,
+    Resolved,
 }
 
 impl State {
@@ -553,8 +543,8 @@ impl Default for State {
             favicons: HashMap::new(),
             favicons_asked: HashSet::new(),
             open_steps: HashSet::new(),
-            inbox_filter: Filter::All,
-            notifications_seen: 0.0,
+            thread_query: rune::TextEdit::default(),
+            thread_filter: Filter::Open,
             appearance: Appearance::System,
             show_token: false,
             token_edit: rune::TextEdit::default(),
@@ -646,6 +636,8 @@ pub enum Update {
     Connected(String, Result<(), String>),
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
+    /// The sidebar's projects, and the threads of the project on show, read again.
+    Rows(Vec<Project>, Option<Vec<ThreadSummary>>),
     /// A new chat was created: open it.
     Open(Route),
     /// What the person said into the microphone, or why it could not be written out.
@@ -763,6 +755,9 @@ pub fn setup(s: &mut State, waker: Waker) {
     }
 }
 
+/// How often the sidebar's rows are read again.
+const ROWS_EVERY: Duration = Duration::from_secs(15);
+
 /// Opens `route` with its data fetched before it returns, for headless scenes.
 pub fn open_now(s: &mut State, route: Route) {
     s.live.generation.fetch_add(1, Ordering::SeqCst);
@@ -783,6 +778,8 @@ pub fn navigate(s: &mut State, route: Route) {
     if route.project_id() != s.route.project_id() {
         s.data.project = None;
         s.data.threads.clear();
+        s.thread_query = rune::TextEdit::default();
+        s.thread_filter = Filter::Open;
     }
     s.layer = None;
     s.slash = crate::slash::Menu::default();
@@ -834,6 +831,7 @@ pub fn navigate(s: &mut State, route: Route) {
         }
         live
     };
+    follow_rows(route.project_id().map(str::to_owned), send.clone());
     std::thread::spawn(move || {
         let client = client();
         let data = load(&client, &route, false);
@@ -848,6 +846,24 @@ pub fn navigate(s: &mut State, route: Route) {
         if let Some(thread_id) = thread_id {
             let _ended = client
                 .stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| send(Update::Event(Box::new(event))));
+        }
+    });
+}
+
+/// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show.
+fn follow_rows(project_id: Option<String>, send: impl Fn(Update) -> bool + Send + 'static) {
+    std::thread::spawn(move || {
+        let client = client();
+        loop {
+            std::thread::sleep(ROWS_EVERY);
+            // An Api that can't be reached leaves the rows as they are.
+            let Ok(projects) = client.call::<ListProjects>(&()) else { continue };
+            let threads = project_id.as_ref().and_then(|project_id| {
+                client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()
+            });
+            if !send(Update::Rows(projects, threads)) {
+                return;
+            }
         }
     });
 }
@@ -953,6 +969,7 @@ pub fn save_project(s: &mut State) {
         repositories: Some(Some(s.project_repos.clone())),
         environment_id: None,
         model: Some(s.project_model.clone().filter(|choice| !choice.model.trim().is_empty())),
+        pinned: None,
     };
     run_then_reload(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
 }
@@ -986,6 +1003,7 @@ pub fn save_environment(s: &mut State) {
             repositories: None,
             environment_id: Some(Some(saved.id)),
             model: None,
+            pinned: None,
         };
         client.call::<UpdateProject>(&link).is_ok()
     });
@@ -1301,6 +1319,7 @@ fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<Model
             repositories: None,
             environment_id: None,
             model: Some(Some(model)),
+            pinned: None,
         };
         client.call::<UpdateProject>(&payload).map_err(|_| "The model could not be set.".to_owned())?;
     }
@@ -1407,6 +1426,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Event(event) => {
                 s.read = true;
                 apply(&mut s.data, *event);
+            }
+            Update::Rows(projects, threads) => {
+                s.data.projects = projects;
+                if let Some(threads) = threads {
+                    s.data.threads = threads;
+                }
             }
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
@@ -1874,22 +1899,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             .unwrap_or_default();
     }
 
-    if let Route::Notifications(_) = route {
-        data_out.notifications = client.call::<ListNotifications>(&()).unwrap_or_default();
-    }
-
-    if matches!(
-        route,
-        Route::Settings
-            | Route::Home
-            | Route::Overview(_)
-            | Route::Thread(..)
-            | Route::Project(_)
-            | Route::Notifications(_)
-            | Route::ProjectSettings(_)
-    ) {
-        data_out.credentials = client.call::<ListCredentials>(&()).unwrap_or_default();
-    }
+    // Every screen: the sidebar counts the ones to renew.
+    data_out.credentials = client.call::<ListCredentials>(&()).unwrap_or_default();
     if *route == Route::Integrations {
         crate::integrations::load(client, &mut data_out);
     }
@@ -1945,17 +1956,6 @@ pub fn ago(at: f64, now: f64) -> String {
         return format!("{hours}h");
     }
     format!("{}d", (hours / 24.0).floor())
-}
-
-/// Short provider names, as in "Opus 5.5 on Claude" (`providerShort`).
-pub fn provider_short(provider: Provider) -> &'static str {
-    match provider {
-        Provider::ClaudeSubscription => "Claude",
-        Provider::CodexSubscription => "Codex",
-        Provider::AntigravitySubscription => "Antigravity",
-        Provider::OpenrouterKey => "OpenRouter",
-        Provider::AnthropicKey => "Anthropic API",
-    }
 }
 
 /// Full provider names, for settings and pickers (`providerName`).
@@ -2032,14 +2032,6 @@ pub fn model_name(model: &str) -> String {
         }
     }
     parts.join(" ")
-}
-
-/// "Opus 5.5 on Claude", or the bare model when the credential is unknown (`modelLabel`).
-pub fn model_label(choice: &ModelChoice, credentials: &[Credential]) -> String {
-    match credentials.iter().find(|credential| credential.id == choice.credential_id) {
-        Some(credential) => format!("{} on {}", model_name(&choice.model), provider_short(credential.provider)),
-        None => model_name(&choice.model),
-    }
 }
 
 pub fn entry_id(entry: &Entry) -> &str {

@@ -5,7 +5,7 @@ use rune::{Key, KeyEvent, Tx};
 
 use crate::app::{Route, State, Voice, answer_approval, cancel_voice, flip_detail, stop_thread, thread_on_show};
 use crate::beside::{go, keys_side, on_side};
-use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ProjectKind, ThreadState};
+use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ThreadState};
 use crate::layer::{Layer, neighbor, open_aside, open_search, take_suggestion};
 use crate::ui::controls::pick_chat_mode;
 use crate::ui::parts::pick_thread_model;
@@ -23,12 +23,10 @@ fn open_approval(s: &State) -> Option<String> {
     })
 }
 
-/// The project's chat, where a new thread starts, or Home for a new chat.
+/// Home, for a new chat.
 pub fn new_chat(s: &mut State, tx: &mut Tx) {
-    let project = s.data.project.as_ref().filter(|project| project.kind != Some(Some(ProjectKind::Conversation)));
-    let route = project.map_or(Route::Home, |project| Route::Project(project.id.clone()));
-    if on_side(s, false, |s| route != s.route) {
-        go(s, route);
+    if on_side(s, false, |s| s.route != Route::Home) {
+        go(s, Route::Home);
     }
     // The page has the new chat, also when the keys were on the right side.
     tx.focus("composer", false);

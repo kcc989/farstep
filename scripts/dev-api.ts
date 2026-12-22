@@ -47,6 +47,7 @@ import type { BrowserFrame, BrowserState } from "@farstep/contract/Browser";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
   STORAGE_QUOTA_BYTES,
+  activityOf,
   normalizeFilePath,
   type McpEventSubscription,
   type MemoryFile,
@@ -1928,7 +1929,17 @@ const devBrowserState = () =>
   });
 
 const handlers = Api.toLayer({
-  ListProjects: () => Effect.succeed(projects),
+  ListProjects: () =>
+    Effect.sync(() =>
+      projects.map((project) => ({
+        ...project,
+        ...activityOf(
+          [...threads.values()].flatMap((thread) =>
+            thread.summary.projectId === project.id ? [thread.summary] : [],
+          ),
+        ),
+      })),
+    ),
   CreateProject: ({ id: chosen, name, instructions, repositories, kind }) =>
     Effect.sync(() => {
       const known = projects.find((item) => item.id === chosen);

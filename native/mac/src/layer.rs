@@ -6,7 +6,7 @@ use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 use crate::app::{Route, State, Update, report, thread_on_show};
 use crate::beside::go;
 use crate::generated::contract::{
-    AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, ProjectKind, SuggestNext,
+    AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, Project, ProjectKind, SuggestNext,
     SuggestNextPayload, ThreadKind, ThreadState, UpdateProject, UpdateProjectPayload,
 };
 
@@ -42,8 +42,6 @@ pub enum Answer {
 pub enum Mark {
     Thread(ThreadState, bool),
     Chat,
-    Overview,
-    Bell,
     Sliders,
     Key,
     Plus,
@@ -81,8 +79,6 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
         };
         [
             page(format!("{} chat", project.name), Mark::Chat, Route::Project),
-            page("Overview".into(), Mark::Overview, Route::Overview),
-            page("Notifications".into(), Mark::Bell, Route::Notifications),
             page("Project settings".into(), Mark::Sliders, Route::ProjectSettings),
         ]
     });
@@ -215,17 +211,55 @@ pub fn take_suggestion(s: &mut State, tx: &mut Tx) -> bool {
     true
 }
 
-/// A chat's own menu in the sidebar: rename it or delete it.
-pub fn chat_menu(tx: &mut Tx, anchor: &str, id: String, name: String) {
-    let menu =
-        PopupMenu::new().item(PopupItem::new("rename", "Rename")).separator().item(PopupItem::new("delete", "Delete…"));
+/// The menu of a project or chat in the sidebar. A chat can be deleted here; a project has more to
+/// lose, so its settings do that.
+pub fn row_menu(tx: &mut Tx, anchor: &str, project: &Project) {
+    let (id, name, pinned) = (project.id.clone(), project.name.clone(), is_pinned(project));
+    let menu = PopupMenu::new()
+        .item(PopupItem::new("pin", if pinned { "Unpin" } else { "Pin" }))
+        .item(PopupItem::new("rename", "Rename"))
+        .separator()
+        .item(if is_chat(project) {
+            PopupItem::new("delete", "Delete…")
+        } else {
+            PopupItem::new("settings", "Project settings")
+        });
     tx.popup_menu(menu, anchor, move |s: &mut State, picked, tx| match picked {
+        Some("pin") => pin(s, id, !pinned),
         Some("rename") => {
             s.chat_name = Some((id, TextEdit::new(name)));
             tx.focus("chat-name", false);
         }
+        Some("settings") => go(s, Route::ProjectSettings(id)),
         Some("delete") => s.layer = Some(Layer::Delete(id, name)),
         _ => {}
+    });
+}
+
+pub fn is_chat(project: &Project) -> bool {
+    project.kind == Some(Some(ProjectKind::Conversation))
+}
+
+/// Projects start pinned and chats do not; the owner's choice goes first (`isPinned`).
+pub fn is_pinned(project: &Project) -> bool {
+    project.pinned.flatten().unwrap_or(!is_chat(project))
+}
+
+/// Moves a project or chat to Pinned, or back to Recents.
+fn pin(s: &mut State, id: String, pinned: bool) {
+    let Some(project) = s.data.projects.iter_mut().find(|project| project.id == id) else { return };
+    project.pinned = Some(Some(pinned));
+    let payload = UpdateProjectPayload {
+        project_id: id,
+        name: None,
+        instructions: None,
+        repositories: None,
+        environment_id: None,
+        model: None,
+        pinned: Some(Some(pinned)),
+    };
+    report(s, "Could not save the pin. Try again.", move |client| {
+        client.call::<UpdateProject>(&payload).map(|_| None).map_err(|_| ())
     });
 }
 
@@ -242,8 +276,9 @@ pub fn rename_chat(s: &mut State) {
         repositories: None,
         environment_id: None,
         model: None,
+        pinned: None,
     };
-    report(s, "Could not rename the chat. Try again.", move |client| {
+    report(s, "Could not save the name. Try again.", move |client| {
         client.call::<UpdateProject>(&payload).map(|_| None).map_err(|_| ())
     });
 }
@@ -267,7 +302,7 @@ pub fn chat_deleted(s: &mut State, id: &str) {
 /// The routes of the sidebar's rows, in the order they stand, for the next and previous chat.
 pub fn neighbor(s: &State, by: isize) -> Option<Route> {
     let rows = crate::ui::sidebar::rows(s);
-    let at = rows.iter().position(|route| *route == s.route);
+    let at = rows.iter().position(|route| route.project_id() == s.route.project_id());
     let next = at.map_or(Some(0), |at| at.checked_add_signed(by))?;
     rows.into_iter().nth(next)
 }

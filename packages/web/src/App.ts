@@ -1,6 +1,5 @@
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Head, Router, UiSchema } from "effect/ui";
 import { Html, type HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
 import { NotificationFeed } from "./client/Feeds.ts";
@@ -23,7 +22,6 @@ import { MemoryPage } from "./components/Memory.ts";
 import { IntegrationsPage } from "./components/Integrations.ts";
 import { ModelsPage } from "./components/Models.ts";
 import { ProjectSettingsPage } from "./components/ProjectSettings.ts";
-import { ContextPanel } from "./components/ContextPanel.ts";
 import { CredentialsPage } from "./components/Credentials.ts";
 import { DevicePage } from "./components/Device.ts";
 import { EnvironmentPage } from "./components/Environment.ts";
@@ -34,14 +32,12 @@ import { RunsPage } from "./components/Runs.ts";
 import { UsagePage } from "./components/Usage.ts";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { SchedulesPage } from "./components/Schedules.ts";
-import { NotificationsPage } from "./components/Notifications.ts";
 import { SearchPalette } from "./components/Search.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
 import { KeysSheet } from "./components/Keys.ts";
 import { Sidebar } from "./components/Sidebar.ts";
 import { SharedPage } from "./components/Shared.ts";
 import { ThreadPage } from "./components/ThreadPage.ts";
-import { OverviewPage } from "./components/Overview.ts";
 import { WelcomePage } from "./components/Welcome.ts";
 import { AppRoute, focusOf } from "./routes.ts";
 import { icon } from "./ui/Icons.ts";
@@ -132,6 +128,7 @@ export const App = Html.component({
   }),
   message: AppMessage,
   queries: {
+    // Read for what it does: each event becomes a system notification.
     notifications: {
       query: NotificationFeed,
       args: ({ model }) => (model.session === "ready" ? {} : undefined),
@@ -514,31 +511,19 @@ export const App = Html.component({
             key: `schedules-${params.projectId}`,
             props: { projectId: params.projectId },
           }),
-        Notifications: ({ params }) =>
-          NotificationsPage(h, {
-            key: `n-${params.projectId}`,
-            props: { projectId: params.projectId },
-          }),
         Project: ({ params }) =>
-          ProjectPage(h, { key: `p-${params.projectId}`, props: { projectId: params.projectId } }),
+          ProjectPage(h, {
+            key: `p-${params.projectId}`,
+            props: { projectId: params.projectId },
+            onEmit: {
+              Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
+            },
+          }),
         ProjectSettings: ({ params }) =>
           ProjectSettingsPage(h, {
             key: `ps-${params.projectId}`,
             props: { projectId: params.projectId },
           }),
-        Overview: ({ params }) =>
-          OverviewPage(h, { key: `o-${params.projectId}`, props: { projectId: params.projectId } }),
-        ProjectContext: ({ params }) =>
-          h.section.class("page narrow context-page").children(
-            h.h1.class("page-title").children("Context"),
-            h.p
-              .class("muted")
-              .children("Instructions, repositories and files every thread can use at any time."),
-            ContextPanel(h, {
-              key: `ctx-page-${params.projectId}`,
-              props: { projectId: params.projectId, now: Date.now() },
-            }),
-          ),
         Thread: ({ params }) =>
           ThreadPage(h, {
             key: `t-${params.threadId}`,
@@ -559,8 +544,6 @@ export const App = Html.component({
             ),
       });
 
-      const unread = AsyncResult.getOrElse(h.queries.notifications, () => 0);
-
       return h.div
         .class(
           "shell",
@@ -580,28 +563,18 @@ export const App = Html.component({
             h.a.class("topbar-brand").attr("href", AppRoute.Home.href()).children("Farstep"),
             h.a
               .class("icon-button topbar-new")
-              .attr(
-                "href",
-                focus.projectId === null || focus.section === "chat"
-                  ? AppRoute.Home.href()
-                  : AppRoute.Project.href({ params: { projectId: focus.projectId } }),
-              )
-              .attr(
-                "aria-label",
-                focus.projectId === null || focus.section === "chat" ? "New chat" : "New thread",
-              )
+              .attr("href", AppRoute.Home.href())
+              .attr("aria-label", "New chat")
               .children(icon(h, "plus", 18)),
           ),
           h.aside.class("sidebar").children(
             Sidebar(h, {
               key: "sidebar",
-              props: { ...focus, unread },
+              props: focus,
               onEmit: {
                 Navigated: () => AppMessage.ClosedDrawer(),
                 Collapsed: () => AppMessage.ToggledCollapsed(),
                 Searched: () => AppMessage.OpenedSearch(),
-                Beside: ({ projectId, threadId }) =>
-                  AppMessage.OpenedBeside({ projectId, threadId }),
               },
             }),
           ),
@@ -624,10 +597,10 @@ export const App = Html.component({
                     h.button
                       .class("icon-button beside-close")
                       .attr("type", "button")
-                      .attr("aria-label", "Close this side")
-                      .attr("title", "Close this side")
+                      .attr("aria-label", "Back to the list")
+                      .attr("title", "Back to the list")
                       .on("click", AppMessage.ClosedBeside())
-                      .children(icon(h, "close", 16, 2)),
+                      .children(icon(h, "back", 17, 2)),
                     ThreadPage(h, {
                       key: `beside-${model.beside.threadId}`,
                       props: {

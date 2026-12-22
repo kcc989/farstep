@@ -99,6 +99,7 @@ const UpdateProject = Rpc.make("UpdateProject", {
     repositories: Schema.optional(Schema.Array(Repository)),
     environmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
     model: Schema.optional(Schema.NullOr(ModelChoice)),
+    pinned: Schema.optional(Schema.Boolean),
   },
   success: Project,
   error: ApiError,

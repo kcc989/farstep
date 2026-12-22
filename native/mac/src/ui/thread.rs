@@ -225,8 +225,8 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
                 ),
             None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate(),
         })
-        .child(el().w(10.0))
-        .child(pill)
+        // Beside another chat the width goes to the title.
+        .children((!right).then(|| row().pl(10.0).child(pill)))
         .child(el().grow(1.0));
     let resolved = thread.state == ThreadState::Resolved;
     head = head.child(
@@ -240,6 +240,10 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share))
         .child(el().w(10.0))
         .child(icon_button(p, &icons::MORE).key(s.at("thread-menu")).on_press(thread_menu))
+        .children(right.then(|| {
+            let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
+            row().pl(10.0).child(expand.on_press(crate::beside::expand))
+        }))
 }
 
 /// `.thread-menu`: Star or Unstar, Rename, and Delete, which asks again before it deletes.
