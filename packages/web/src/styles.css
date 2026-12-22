@@ -8546,6 +8546,33 @@ a.game:hover .game-logo-image img {
   color: var(--hue);
 }
 
+/* The picker beside the name in Project settings. */
+.name-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.look-button {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--hue) 15%, transparent);
+  place-items: center;
+}
+
+.look-menu {
+  z-index: 21;
+  right: auto;
+  left: 0;
+  width: 236px;
+}
+
 .side-rename {
   padding: 1px 0;
 }

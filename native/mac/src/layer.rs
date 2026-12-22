@@ -316,6 +316,7 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
         project.icon = icon.or(project.icon);
         project.hue = hue.or(project.hue);
     }
+    crate::window::tell_page(s);
     let payload = UpdateProjectPayload {
         project_id: id.to_owned(),
         name: None,

@@ -7,8 +7,12 @@ import {
 import { Invalid } from "@farstep/contract/Errors";
 import { CredentialId, ProjectId } from "@farstep/contract/Ids";
 import {
+  hueOf,
+  iconOf,
   isCodeRepoName,
   Project,
+  ProjectHue,
+  ProjectIcon,
   Repository,
   RepositoryHost,
   repositoryHost,
@@ -27,11 +31,18 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { lookPicker } from "../ui/Look.ts";
 import { BranchSelect, RepoPicker } from "./Repositories.ts";
 import { modelName, providerName } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
+  /** The icon and color, beside the name. A pick is saved at once. */
+  ToggledLook: {},
+  PickedIcon: { icon: ProjectIcon },
+  PickedHue: { hue: ProjectHue },
+  /** The icon shows it; "Saved" would seem to cover the rest of the draft. */
+  SavedLook: {},
   ChangedInstructions: { value: Schema.String },
   ClickedAddRepo: {},
   ChangedRepoDraft: { value: Schema.String },
@@ -62,6 +73,7 @@ type H = Html.H<Msg>;
 
 const Draft = Schema.Struct({
   name: Schema.String,
+  lookOpen: Schema.Boolean,
   instructions: Schema.String,
   repos: Schema.Array(Repository),
   repoOpen: Schema.Boolean,
@@ -80,6 +92,7 @@ type Draft = typeof Draft.Type;
 
 const draftOf = (project: Project): Draft => ({
   name: project.name,
+  lookOpen: false,
   instructions: project.instructions,
   repos: project.repositories,
   repoOpen: false,
@@ -106,6 +119,15 @@ export const cloneCommand = (remote: string, token: string) => {
 
   return `git clone ${remote.replace(/^https:\/\//, `https://x:${secret}@`)}`;
 };
+
+/** Saves an icon or a color, and leaves the rest of the draft alone. */
+const saveLook = (projectId: ProjectId, look: { icon: ProjectIcon } | { hue: ProjectHue }) =>
+  UpdateProject.make({ projectId, ...look }).pipe(
+    Command.match({
+      onSuccess: () => Message.SavedLook(),
+      onFailure: () => Message.Saved({ ok: false }),
+    }),
+  );
 
 const done = (ok: boolean) => (ok ? "Saved" : "Could not save");
 
@@ -142,6 +164,10 @@ const ProjectEditor = Html.component({
     init: ($) => draftOf($.props.project),
     update: {
       ChangedName: ($, { value }) => $.evolve({ name: value }),
+      ToggledLook: ($) => $.evolve({ lookOpen: (open) => !open }),
+      PickedIcon: ($, { icon: name }) => $.run(saveLook($.props.project.id, { icon: name })),
+      PickedHue: ($, { hue }) => $.run(saveLook($.props.project.id, { hue })),
+      SavedLook: ($) => $.model,
       ChangedInstructions: ($, { value }) => $.evolve({ instructions: value }),
       ClickedAddRepo: ($) => $.evolve({ repoOpen: true, repoDraft: "", repoImport: "" }),
       ChangedRepoDraft: ($, { value }) => $.evolve({ repoDraft: value }),
@@ -281,9 +307,43 @@ const ProjectEditor = Html.component({
           ),
         ),
 
-        h.label.class("field").children(
+        h.div.class("field").children(
           h.span.class("setting-title").children("Name"),
-          h.input.value(model.name).on("input", ({ value }) => Message.ChangedName({ value })),
+          h.div.class("name-row").children(
+            h.button
+              .class("look-button project-icon", `hue-${hueOf(h.props.project)}`)
+              .attr("type", "button")
+              .attr("title", "Icon and color")
+              .attr("aria-label", "Icon and color")
+              .attr("aria-haspopup", "dialog")
+              .attr("aria-expanded", model.lookOpen ? "true" : "false")
+              .on("click", Message.ToggledLook())
+              .children(icon(h, iconOf(h.props.project))),
+            h.input
+              .attr("aria-label", "Name")
+              .value(model.name)
+              .on("input", ({ value }) => Message.ChangedName({ value })),
+            model.lookOpen
+              ? h.button
+                  .class("menu-scrim")
+                  .attr("type", "button")
+                  .attr("tabindex", "-1")
+                  .attr("aria-label", "Close icon and color")
+                  .on("click", Message.ToggledLook())
+              : null,
+            model.lookOpen
+              ? h.div
+                  .class("msg-menu look-menu")
+                  .attr("role", "dialog")
+                  .attr("aria-label", "Icon and color")
+                  .children(
+                    lookPicker(h, h.props.project, {
+                      hue: (hue) => Message.PickedHue({ hue }),
+                      icon: (name) => Message.PickedIcon({ icon: name }),
+                    }),
+                  )
+              : null,
+          ),
         ),
 
         h.div.class("setting").children(

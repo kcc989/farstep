@@ -3,12 +3,14 @@
 
 use rune::{El, PopupMenu, Tx, col, row, text_input};
 
+use super::look::look_button;
 use super::parts::{button, icon, label, list_box, quiet_button, setting_head, window_head, window_page};
 use super::repos::{add_button, branch_select, repo_picker};
 use crate::app::{State, credential_name, fill_forms, model_name, picker_models, save_project};
 use crate::generated::contract::{CredentialStatus, ModelChoice};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::layer::Layer;
 use crate::repos::on_github;
 use crate::theme::{mono, sans};
 
@@ -46,17 +48,24 @@ pub fn view(s: &State, p: &Palette) -> El {
     let head =
         window_head(p, "General", &format!("Standing context every thread in {name} starts with."), Some(actions));
 
-    let name_field = col().w_full().gap(6.0).child(field_title(p, "Name")).child(
-        field_box(p, 38.0).items_center().child(
-            text_input(&s.project_name, sans(14.0, 21.0, 400.0))
-                .key("project-name")
-                .label("Name")
-                .color(p.ink.c())
-                .on_edit(|s: &mut State| &mut s.project_name)
-                .on_submit(|s: &mut State, _| save_project(s))
-                .grow(1.0),
-        ),
+    let look = s.data.project.as_ref().map(|project| {
+        let id = project.id.clone();
+        look_button(p, project).on_press(move |s: &mut State| s.layer = Some(Layer::Look(id.clone())))
+    });
+    let name_box = field_box(p, 38.0).items_center().grow(1.0).flex_basis(0.0).child(
+        text_input(&s.project_name, sans(14.0, 21.0, 400.0))
+            .key("project-name")
+            .label("Name")
+            .color(p.ink.c())
+            .on_edit(|s: &mut State| &mut s.project_name)
+            .on_submit(|s: &mut State, _| save_project(s))
+            .grow(1.0),
     );
+    let name_field = col()
+        .w_full()
+        .gap(6.0)
+        .child(field_title(p, "Name"))
+        .child(row().w_full().gap(8.0).items_center().children(look).child(name_box));
 
     let instructions = col()
         .w_full()

@@ -184,22 +184,6 @@ pub const PERSON_W24: Icon = Icon::svg(
     "person_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M8 8a4 4 0 1 0 8 0a4 4 0 1 0 -8 0\"/><path d=\"M4 21a8 8 0 0 1 16 0\"/></svg>",
 );
-pub const CHART: Icon = Icon::svg(
-    "chart",
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 4v16h16\"/><path d=\"m7 15 4-4 3 3 6-6\"/></svg>",
-);
-pub const CHART_W2: Icon = Icon::svg(
-    "chart_W2",
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 4v16h16\"/><path d=\"m7 15 4-4 3 3 6-6\"/></svg>",
-);
-pub const CHART_W22: Icon = Icon::svg(
-    "chart_W22",
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 4v16h16\"/><path d=\"m7 15 4-4 3 3 6-6\"/></svg>",
-);
-pub const CHART_W24: Icon = Icon::svg(
-    "chart_W24",
-    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 4v16h16\"/><path d=\"m7 15 4-4 3 3 6-6\"/></svg>",
-);
 pub const DEVICE: Icon = Icon::svg(
     "device",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 5h16a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z\"/><path d=\"M8 20h8M12 16v4\"/></svg>",

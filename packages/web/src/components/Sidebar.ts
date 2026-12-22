@@ -27,6 +27,7 @@ import * as Session from "../client/Session.ts";
 import { AppRoute, isAccountSettings, Section } from "../routes.ts";
 import { KEYS_KEYS, MOD, NEW_KEYS } from "../client/Shortcuts.ts";
 import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
+import { lookPicker } from "../ui/Look.ts";
 
 export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
@@ -143,45 +144,6 @@ const menuItem = (h: H, glyph: IconName, label: string, message: Msg, danger = f
     .on("click", message)
     .children(icon(h, glyph, 15), label);
 
-/** The icons and colors a project can have. The menu stays open, so the owner can try some. */
-const lookPicker = (h: H, project: Project) => [
-  h.div
-    .key("hues")
-    .class("look-hues")
-    .attr("role", "group")
-    .attr("aria-label", "Color")
-    .children(
-      ProjectHue.literals.map((hue) =>
-        h.button
-          .key(hue)
-          .class("look-hue", `hue-${hue}`)
-          .attr("type", "button")
-          .attr("aria-label", hue)
-          .attr("title", hue)
-          .attr("aria-pressed", hue === hueOf(project) ? "true" : "false")
-          .on("click", SidebarMessage.PickedHue({ id: project.id, hue })),
-      ),
-    ),
-  h.div
-    .key("icons")
-    .class("look-icons", `hue-${hueOf(project)}`)
-    .attr("role", "group")
-    .attr("aria-label", "Icon")
-    .children(
-      ProjectIcon.literals.map((name) =>
-        h.button
-          .key(name)
-          .class("look-icon")
-          .attr("type", "button")
-          .attr("aria-label", name)
-          .attr("title", name)
-          .attr("aria-pressed", name === iconOf(project) ? "true" : "false")
-          .on("click", SidebarMessage.PickedIcon({ id: project.id, icon: name }))
-          .children(icon(h, name)),
-      ),
-    ),
-];
-
 /** The menu of a row. A chat can be deleted here; a project has more to lose, so its settings do that. */
 const rowMenu = (h: H, project: Project, ui: RowUi) => {
   const pinned = isPinned(project);
@@ -194,7 +156,11 @@ const rowMenu = (h: H, project: Project, ui: RowUi) => {
       menuItem(h, "trash", "Delete chat", SidebarMessage.ClickedDelete({ id: project.id }), true),
     ];
 
-  if (ui.choosingLook) return lookPicker(h, project);
+  if (ui.choosingLook)
+    return lookPicker(h, project, {
+      hue: (hue) => SidebarMessage.PickedHue({ id: project.id, hue }),
+      icon: (name) => SidebarMessage.PickedIcon({ id: project.id, icon: name }),
+    });
 
   return [
     menuItem(
