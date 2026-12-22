@@ -3,6 +3,7 @@
 
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
+use super::cards;
 use super::composer::composer;
 use super::look::project_icon;
 use super::parts::{
@@ -16,6 +17,7 @@ use crate::app::answer_approval;
 use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_name, rename_thread, star_thread};
 use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submit_edit};
 use crate::beside::on_side;
+use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::EntryApprovalDoneDecision;
 use crate::generated::contract::{
@@ -34,6 +36,8 @@ enum Block<'a> {
     Agent(&'a str),
     /// Tool calls and thoughts in a row, folded into one summary line.
     Steps(Vec<Call<'a>>),
+    /// A card a `cards` tool returned, in place of that tool's step.
+    Card(Box<Card>),
     Message {
         incoming: bool,
         thread_id: &'a str,
@@ -64,8 +68,18 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             _ => None,
         })
         .collect();
+    let results = results_of(entries);
     for entry in entries {
         let id = steady_id(entry);
+        // A card tool that answered is its card, not a step (`blocksOf`).
+        if let Entry::ToolCall { call_id, name, .. } = entry
+            && is_card_tool(name)
+            && let Some((output, false)) = results.get(call_id.as_str())
+            && let Some(card) = card_of(output)
+        {
+            blocks.push((id, Block::Card(Box::new(card))));
+            continue;
+        }
         match entry {
             Entry::User { text, attachments, .. } => {
                 blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]))))
@@ -117,6 +131,7 @@ pub fn favicon_hosts(s: &State) -> Vec<String> {
         .iter()
         .filter_map(|(id, block)| match block {
             Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &results)),
+            Block::Card(card) => Some(cards::images_of(card)),
             _ => None,
         })
         .flatten()
@@ -369,6 +384,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .child(turn_tools(newest, tools.into_iter().flatten()).ml(-6.0))
             }
             Block::Steps(calls) => steps::view(s, p, id, &calls, &results, working && index == last),
+            Block::Card(card) => cards::view(s, p, &card),
             Block::Message { incoming, thread_id, title, text } => {
                 let meta = sans(12.5, 18.75, 400.0);
                 let routed = el().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(label(

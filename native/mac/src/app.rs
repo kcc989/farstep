@@ -1372,10 +1372,16 @@ fn ask_thumbs(s: &mut State, wait: bool) {
 
 /// Where a site's icon comes from: Google's favicon service, by host name only, as in the
 /// web app (`faviconOf`). A site with no icon answers 404, and its first letter stays.
+/// A card's picture (a team logo, a map tile) comes from its own address; the map's tile
+/// server asks each app to name itself.
 fn fetch_favicon(host: &str) -> Option<Vec<u8>> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).build().into();
-    let url = format!("https://www.google.com/s2/favicons?sz=64&domain={host}");
-    agent.get(url).call().ok()?.body_mut().with_config().limit(512 * 1024).read_to_vec().ok()
+    let url = match crate::card::is_card_image(host) {
+        true => host.to_owned(),
+        false => format!("https://www.google.com/s2/favicons?sz=64&domain={host}"),
+    };
+    let asked = agent.get(url).header("User-Agent", "Farstep (farstep.dev)");
+    asked.call().ok()?.body_mut().with_config().limit(512 * 1024).read_to_vec().ok()
 }
 
 /// Fetches the site icons the steps on show need and do not have yet.
@@ -1387,8 +1393,8 @@ pub fn ask_favicons(s: &mut State, wait: bool) {
         |host: &String| host.contains('.') && host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
     let wanted: Vec<String> = crate::ui::favicon_hosts(s)
         .into_iter()
-        .map(|host| host.to_lowercase())
-        .filter(is_host)
+        .map(|host| if crate::card::is_card_image(&host) { host } else { host.to_lowercase() })
+        .filter(|host| crate::card::is_card_image(host) || is_host(host))
         .filter(|host| !s.favicons_asked.contains(host))
         .collect();
     for host in wanted {

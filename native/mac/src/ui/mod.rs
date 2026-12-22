@@ -1,6 +1,7 @@
 //! The screens. Each one mirrors a component of the web app (packages/web/src/components)
 //! and its rules in packages/web/src/styles.css; sizes in comments are CSS pixels.
 
+mod cards;
 mod chat;
 mod composer;
 mod context;
