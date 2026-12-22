@@ -25,6 +25,15 @@
           () => false,
           () => true,
         );
+      // Chromium throws here; WebKit takes the cookie and forgets it.
+      const noCookies = () => {
+        try {
+          document.cookie = "try=1";
+          return document.cookie === "";
+        } catch {
+          return true;
+        }
+      };
       const result = new Promise((resolve) => {
         addEventListener("message", ({ data }) => {
           if (data.method === "ui/notifications/tool-result") resolve(data.params);
@@ -69,7 +78,7 @@
             noTop: throws(() => top.document),
             noParent: throws(() => parent.document),
             noStorage: throws(() => localStorage.length),
-            noCookies: throws(() => document.cookie),
+            noCookies: noCookies(),
             noNetwork: await fails(() => fetch("https://example.com", { mode: "no-cors" })),
             noWindow: throws(() => {
               if (!open("https://example.com")) throw 0;
