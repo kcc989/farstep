@@ -371,8 +371,11 @@ fn settings(s: &State, p: &Palette, has_project: bool) -> (Vec<El>, Vec<El>) {
     (nav, scroll)
 }
 
-/// A newer build is unpacked: say so, with Restart (Mac only, builds from CI).
+/// A newer build is unpacked and its prompt was put off: say so, with Restart (Mac only, builds from CI).
 fn update_row(s: &State, p: &Palette) -> Option<El> {
+    if crate::update::prompt(s).is_some() {
+        return None;
+    }
     let ready = s.update.lock().ok()?.ready.clone()?;
     Some(
         row()

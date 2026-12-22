@@ -30,6 +30,7 @@ mod slash;
 mod steps;
 mod tasks;
 pub(crate) mod thread;
+mod update;
 mod usage;
 
 use rune::{Cx, El, col, row};
@@ -90,6 +91,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(popover)
         .children(usage)
         .children(share)
+        .children(update::prompt(s, &p))
         .children(layer::view(s, &p, cx.window_height()))
 }
 
