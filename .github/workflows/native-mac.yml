@@ -2,8 +2,10 @@ name: Native Mac app
 
 # Checks the Rune (Rust) Mac app in native/mac: the generated contract and tokens
 # are current, rustfmt and clippy pass with warnings as errors, and it builds.
-# Runs on Linux (Rune builds headless there) and only when its inputs change,
-# to keep Actions spend low. A macOS build runs only by hand (10x minutes).
+# The checks run on Linux (Rune builds headless there), and only when the app's inputs change.
+# After a merge to main that changes the app, the macOS job then builds, signs and publishes it;
+# Actions > Native Mac app > Run workflow does the same by hand. Keep it on a standard runner
+# (macos-latest): those are free in a public repository, larger ones are not.
 on:
   pull_request:
     paths:
@@ -23,21 +25,20 @@ on:
       - packages/web/src/ui/Icons.ts
       - packages/web/public/logos/**
       - scripts/native-gen.ts
+      - packages/shell/src-tauri/icons/icon.icns
       - .github/workflows/native-mac.yml
+      - "!native/mac/**/*.md"
   workflow_dispatch:
-    inputs:
-      macos:
-        description: Also build the macOS app (bills at 10x)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
-# A hand-started macOS build has its own group, so a merge to main cannot cancel it.
+# On main, one run at a time, merges and hand starts together: a run that is notarizing or
+# publishing finishes, and of the runs that wait GitHub keeps only the newest, which holds the
+# other merges too. A new push to a pull request cancels that pull request's older run.
 concurrency:
-  group: native-mac-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  group: native-mac-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -71,7 +72,11 @@ jobs:
         run: cargo test --locked
 
   macos:
-    if: github.event_name == 'workflow_dispatch' && inputs.macos
+    # Never for a pull request: this job holds the Apple secrets. In a private copy of the
+    # repository macOS minutes cost money, so there it runs only by hand.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private)
     needs: check
     runs-on: macos-latest
     defaults:
@@ -266,12 +271,19 @@ jobs:
             echo "::warning::No MacReleases bucket yet: deploy prod first. The update was not published."
             exit 0
           fi
+          # An old run started again gets a new build number for old code. Run numbers stay, so
+          # they show that a newer run has published. (No latest.json yet: no run number, so 0.)
+          published=$(curl -sS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/$bucket/objects/latest.json")
+          if [ "$(jq -r '.run // 0' <<< "$published")" -gt "$GITHUB_RUN_NUMBER" ]; then
+            echo "::warning::A newer run has already published. This older build was not published."
+            exit 0
+          fi
           zip="$PREFIX-mac-$BUILD.zip"
           sha=$(shasum -a 256 target/release/mac.zip | cut -d' ' -f1)
           curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/zip" \
             --data-binary @target/release/mac.zip "$api/$bucket/objects/$zip" > /dev/null
-          jq -n --argjson build "$BUILD" --arg file "$zip" --arg sha256 "$sha" \
-            '{build: $build, file: $file, sha256: $sha256}' > target/release/latest.json
+          jq -n --argjson build "$BUILD" --argjson run "$GITHUB_RUN_NUMBER" --arg file "$zip" --arg sha256 "$sha" \
+            '{build: $build, run: $run, file: $file, sha256: $sha256}' > target/release/latest.json
           curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/json" \
             --data-binary @target/release/latest.json "$api/$bucket/objects/latest.json" > /dev/null
           # The download link people share always gets the newest installer.
