@@ -376,6 +376,8 @@ pub struct State {
     pub suggests: bool,
     /// Every step of the agent's work shows, not only what the person opened.
     pub all_steps: bool,
+    /// The person hid the sidebar.
+    pub sidebar_hidden: bool,
     /// Takes the keys of a field whose layer closed in the same frame.
     pub unused_edit: rune::TextEdit,
     /// The task list over the message box is open.
@@ -634,6 +636,7 @@ impl Default for State {
             chat_name: None,
             suggestion: None,
             suggests: crate::config::read().no_suggestions != Some(true),
+            sidebar_hidden: false,
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
             tasks_open: false,

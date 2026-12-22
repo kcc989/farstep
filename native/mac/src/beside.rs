@@ -22,6 +22,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);
     (s.appearance, s.pointer) = (other.appearance, other.pointer);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
+    s.sidebar_hidden = other.sidebar_hidden;
 }
 
 /// Puts the side `right` in use. With one chat on show this does nothing.

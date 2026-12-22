@@ -135,12 +135,12 @@ pub fn state_label(state: ThreadState) -> &'static str {
 }
 
 /// With `split` another chat stands beside this one, and there is no room for the rail.
-pub fn view(s: &State, p: &Palette, split: bool) -> El {
+pub fn view(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
     let project = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
     let Some(thread) = &s.data.thread else {
         return col().w_full().h_full();
     };
-    col().w_full().h_full().child(header(s, p, project, &thread.project_id, thread)).child(
+    col().w_full().h_full().child(header(s, p, project, &thread.project_id, thread, title_at)).child(
         row()
             .w_full()
             .grow(1.0)
@@ -152,11 +152,11 @@ pub fn view(s: &State, p: &Palette, split: bool) -> El {
 
 /// A standalone chat (`conversation` in `ThreadPage.ts`): its title, fork
 /// and share, then the transcript at reading width with its steps. It has no rail.
-pub fn conversation(s: &State, p: &Palette, split: bool) -> El {
+pub fn conversation(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
     let name = crate::app::conversation_on_show(s).map(|project| project.name.as_str()).unwrap_or("Chat");
     let head = row()
         .h(56.0)
-        .pl(24.0)
+        .pl(title_at)
         .pr(16.0)
         .gap(10.0)
         .items_center()
@@ -169,7 +169,7 @@ pub fn conversation(s: &State, p: &Palette, split: bool) -> El {
 }
 
 /// `.thread-head`: crumb, title, state pill and Resolve.
-fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &ThreadSummary) -> El {
+fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &ThreadSummary, title_at: f32) -> El {
     let glyph = match thread.state {
         ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(999.0).fill(p.signal.c()),
         ThreadState::ReadyForReview => icon(&icons::READY_W22, 12.0, p.ink2.c()),
@@ -201,7 +201,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     let mut head = row()
         .w_full()
         .h(56.0)
-        .pl(if right { 54.0 } else { 24.0 })
+        .pl(title_at)
         .pr(16.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
