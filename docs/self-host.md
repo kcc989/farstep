@@ -80,8 +80,11 @@ already has a Farstep with that name that this folder did not deploy.
 
 `setup` first asks how to sign in. The default opens the Cloudflare sign-in
 in your browser (Alchemy's OAuth login, the same device-code flow as
-Cloudflare's own CLI): choose **OAuth**, then **All Scopes** (Basic Scopes is
-enough without Access and your own domain), approve in the browser and pick
+Cloudflare's own CLI). It asks only for what Farstep uses: Workers, containers,
+R2, Artifacts, AI Gateway, Secrets Store (for the deploy's own state), DNS and
+routes for your own domain, Access, and what the tokens for the cost page and
+for your projects' deploys can hold (KV, D1, Queues, analytics). The list is
+`SCOPES` in `scripts/cloudflare-sign-in.ts`. Approve it and pick
 the account. The sign-in stays on your machine in an Alchemy profile
 with the name of the copy, not in `.env`. Or paste an API token instead. Then `setup` creates a workers.dev subdomain if the account has none,
 checks that R2 is on, asks whether to turn on Cloudflare Access and whether to
