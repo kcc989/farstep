@@ -1162,7 +1162,12 @@ This project is shared, so it has no general memory: use only the project scope,
             return;
 
           const project = yield* info;
-          const shown = yield* threads.getByName(next.id).sharedLately();
+
+          // A report without its pictures is better than none.
+          const shown = yield* threads
+            .getByName(next.id)
+            .sharedLately()
+            .pipe(Effect.catchCause(() => Effect.succeed([])));
 
           yield* threads.getByName(project.orchestratorId).note(
             Entry.cases.Report.make({

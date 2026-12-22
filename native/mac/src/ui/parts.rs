@@ -504,7 +504,9 @@ pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Optio
                 Some((pixels, (across, down))) if across > 0 && down > 0 => {
                     let ratio = across as f32 / down as f32;
                     let width = (TALL * ratio).min(WIDE);
-                    el().size(width, width / ratio)
+                    el().aspect_fit(ratio)
+                        .max_w(width)
+                        .max_h(width / ratio)
                         .radius(tokens::RADIUS_CARD)
                         .clip_rounded(tokens::RADIUS_CARD)
                         .border(1.0, p.line.c())
@@ -515,7 +517,7 @@ pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Optio
         };
         view.key(item.path.clone()).on_press(save(item))
     });
-    (!attachments.is_empty()).then(|| row().mt(10.0).gap(6.0).wrap().children(shown))
+    (!attachments.is_empty()).then(|| col().w_full().mt(10.0).gap(6.0).items_start().children(shown))
 }
 
 /// `.attach-thumb`: an image cropped to a square, or a file glyph while it loads.
