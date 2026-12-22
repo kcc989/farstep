@@ -91,6 +91,49 @@ describe("cards", () => {
     expect(none).toContain('No NBA team named "Bulls"');
   });
 
+  it("says who has the ball in a live game, and counts the day in US Eastern time", () => {
+    const live: Scoreboard = {
+      events: [
+        {
+          id: "3",
+          date: "2026-12-22T01:15Z",
+          status: { type: { state: "in", shortDetail: "0:59 - 4th" } },
+          competitions: [
+            {
+              competitors: [
+                {
+                  ...side("Kansas City Chiefs", "KC", "20", "home"),
+                  team: { id: "12", displayName: "Kansas City Chiefs", abbreviation: "KC" },
+                },
+                {
+                  ...side("New England Patriots", "NE", "16", "away"),
+                  team: { id: "17", displayName: "New England Patriots", abbreviation: "NE" },
+                },
+              ],
+              situation: {
+                possession: "17",
+                downDistanceText: "1st & Goal at KC 9",
+                lastPlay: { text: "Pass complete for 12 yards." },
+                homeTimeouts: 1,
+                awayTimeouts: 0,
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const output = scoresCard("nfl", live, "patriots", "");
+
+    expect(output).toContain("NFL games on 2026-12-21:");
+    expect(output).toContain(
+      "New England Patriots 16, Kansas City Chiefs 20: 0:59 - 4th. NE ball, 1st & Goal at KC 9. Last play: Pass complete for 12 yards. Timeouts left: NE 0, KC 1.",
+    );
+    expect(Option.getOrNull(cardOf(output))).toMatchObject({
+      games: [{ situation: "NE ball, 1st & Goal at KC 9" }],
+    });
+  });
+
   it("frames a map so that every place is in view", () => {
     expect(mapFrame([{ name: "a", detail: "", lat: 42.35, lon: -71.06 }], 300, 150).zoom).toBe(14);
 

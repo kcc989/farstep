@@ -231,6 +231,7 @@ const Competitor = Schema.Struct({
   score: Schema.optional(Schema.String),
   winner: Schema.optional(Schema.Boolean),
   team: Schema.Struct({
+    id: Schema.optional(Schema.String),
     displayName: Schema.optional(Schema.String),
     shortDisplayName: Schema.optional(Schema.String),
     abbreviation: Schema.optional(Schema.String),
@@ -263,7 +264,21 @@ const Scoreboard = Schema.Struct({
           detail: Schema.optional(Schema.String),
         }),
       }),
-      competitions: Schema.Array(Schema.Struct({ competitors: Schema.Array(Competitor) })),
+      competitions: Schema.Array(
+        Schema.Struct({
+          competitors: Schema.Array(Competitor),
+          /** Live games only: who has the ball, the down, the last play. */
+          situation: Schema.optional(
+            Schema.Struct({
+              possession: Schema.optional(Schema.String),
+              downDistanceText: Schema.optional(Schema.String),
+              lastPlay: Schema.optional(Schema.Struct({ text: Schema.optional(Schema.String) })),
+              homeTimeouts: Schema.optional(Schema.Number),
+              awayTimeouts: Schema.optional(Schema.Number),
+            }),
+          ),
+        }),
+      ),
     }),
   ),
 });
@@ -289,7 +304,13 @@ const stateOf = (raw: string | undefined): Game["state"] => {
   return raw === "in" ? "live" : "before";
 };
 
-const gamesOf = (board: Scoreboard): ReadonlyArray<Game> =>
+/** A game for the card, and `more`: facts for the model that the card does not draw. */
+type Played = Omit<Game, "situation"> & {
+  readonly situation: string;
+  readonly more: ReadonlyArray<string>;
+};
+
+const gamesOf = (board: Scoreboard): ReadonlyArray<Played> =>
   board.events.flatMap((event) => {
     const competitors = event.competitions[0]?.competitors ?? [];
     const home = competitors.find((item) => item.homeAway === "home") ?? competitors[1];
@@ -298,9 +319,26 @@ const gamesOf = (board: Scoreboard): ReadonlyArray<Game> =>
     if (home === undefined || away === undefined || home === away) return [];
 
     const state = stateOf(event.status.type.state);
+    const play = state === "live" ? event.competitions[0]?.situation : undefined;
+    const holder = [home, away].find((item) => item.team.id === play?.possession)?.team;
+
+    const situation = [
+      holder === undefined ? "" : `${holder.abbreviation ?? holder.displayName ?? ""} ball`,
+      play?.downDistanceText ?? "",
+    ]
+      .filter((part) => part.trim() !== "")
+      .join(", ");
+
+    const more = [
+      play?.lastPlay?.text === undefined ? "" : `Last play: ${play.lastPlay.text}`,
+      play?.homeTimeouts === undefined || play.awayTimeouts === undefined
+        ? ""
+        : `Timeouts left: ${away.team.abbreviation ?? "away"} ${play.awayTimeouts}, ${home.team.abbreviation ?? "home"} ${play.homeTimeouts}`,
+    ].filter((part) => part !== "");
 
     return [
       {
+        more,
         id: event.id,
         state,
         detail: event.status.type.shortDetail ?? event.status.type.detail ?? "",
@@ -308,16 +346,32 @@ const gamesOf = (board: Scoreboard): ReadonlyArray<Game> =>
         away: sideOf(away, state !== "before"),
         home: sideOf(home, state !== "before"),
         link: event.links?.find((link) => link.href?.startsWith("https://") === true)?.href ?? null,
-      } satisfies Game,
+        situation,
+      },
     ];
   });
 
 const MAX_GAMES = 16;
 
-const gameLine = (game: Game) =>
+const gameLine = (game: Played) =>
   game.state === "before"
     ? `${game.away.name} at ${game.home.name}: ${game.detail} (starts ${game.start}).`
-    : `${game.away.name} ${game.away.score}, ${game.home.name} ${game.home.score}: ${game.detail}.`;
+    : [
+        `${game.away.name} ${game.away.score}, ${game.home.name} ${game.home.score}: ${game.detail}.`,
+        game.situation === "" ? "" : `${game.situation}.`,
+        ...game.more.map((fact) => `${fact.replace(/\.$/, "")}.`),
+      ]
+        .filter((part) => part !== "")
+        .join(" ");
+
+/** The day of a start time where the leagues play: US Eastern time, as the source counts days. */
+const dayOf = (start: string) => {
+  const at = new Date(start);
+
+  return Number.isNaN(at.getTime())
+    ? ""
+    : new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(at);
+};
 
 /** One day's games as a card and as text; `team` keeps only that team's games. */
 export const scoresCard = (league: string, board: Scoreboard, team: string, date: string) => {
@@ -336,7 +390,7 @@ export const scoresCard = (league: string, board: Scoreboard, team: string, date
   ).slice(0, MAX_GAMES);
 
   const name = board.leagues?.[0]?.abbreviation ?? board.leagues?.[0]?.name ?? league.toUpperCase();
-  const day = date !== "" ? date : (board.day?.date ?? all[0]?.start.slice(0, 10) ?? "");
+  const day = date !== "" ? date : (board.day?.date ?? dayOf(all[0]?.start ?? ""));
 
   if (games.length === 0)
     return all.length === 0
@@ -344,7 +398,14 @@ export const scoresCard = (league: string, board: Scoreboard, team: string, date
       : `No ${name} team named "${team}" plays on ${day}. The games that day:\n${all.map(gameLine).join("\n")}\nCall scores again with another date (YYYY-MM-DD) to find that team's game.`;
 
   return formatCard(
-    Card.cases.Scores.make({ league: name, date: day, games, source: "ESPN" }),
+    Card.cases.Scores.make({
+      league: name,
+      date: day,
+      games: games.map(({ more: _more, situation, ...game }) =>
+        situation === "" ? game : { ...game, situation },
+      ),
+      source: "ESPN",
+    }),
     `${name} games on ${day}:\n${games.map(gameLine).join("\n")}`,
   );
 };

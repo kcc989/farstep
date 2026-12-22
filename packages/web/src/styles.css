@@ -8092,6 +8092,12 @@ a.game:hover .game-logo-image img {
   font-weight: 400;
 }
 
+.game-situation {
+  padding-left: 30px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
 .game-status {
   display: inline-flex;
   width: 76px;

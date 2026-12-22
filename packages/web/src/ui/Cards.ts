@@ -189,7 +189,15 @@ const gameView = <Msg>(h: Html.H<Msg>, game: Game) => {
     game.state === "before" ? startTime(game.start) || game.detail : game.detail || "Final";
 
   const body = [
-    h.div.class("game-sides").children(sideRow(h, game.away, game), sideRow(h, game.home, game)),
+    h.div
+      .class("game-sides")
+      .children(
+        sideRow(h, game.away, game),
+        sideRow(h, game.home, game),
+        game.situation === undefined
+          ? null
+          : h.div.class("game-situation").children(game.situation),
+      ),
     h.div
       .class("game-status", game.state === "live" && "game-live")
       .children(game.state === "live" ? h.span.class("game-dot") : null, status),

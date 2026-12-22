@@ -50,6 +50,8 @@ export const Game = Schema.Struct({
   away: Side,
   home: Side,
   link: Schema.NullOr(Schema.String),
+  /** A live game's state of play, such as "NE ball, 1st & Goal at KC 9". */
+  situation: Schema.optionalKey(Schema.String),
 });
 
 export type Game = typeof Game.Type;
