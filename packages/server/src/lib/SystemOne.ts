@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { fences } from "./Fences.ts";
 import { RouteAction, type RouteDecision } from "./Routing.ts";
 import type { ShadowRecord } from "@farstep/contract/SystemOne";
 import type { WorkerReport } from "@farstep/contract/Thread";
@@ -79,16 +80,20 @@ const ReportBlock = Schema.Struct({
   failureCause: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-const REPORT_FENCE = /```farstep-report\s*([\s\S]*?)```/;
-
 const PR_URL = /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/;
 
 /** The text a worker shows, without its report block. */
-export const withoutReportBlock = (text: string) => text.replace(REPORT_FENCE, "").trim();
+export const withoutReportBlock = (text: string) => {
+  const block = fences(text, "report")[0];
+
+  return block === undefined
+    ? text.trim()
+    : `${text.slice(0, block.start)}${text.slice(block.end)}`.trim();
+};
 
 /** Baseline: the report block the worker's own model writes at the end of its turn. */
 export const baselineReport = (summary: string): WorkerReport => {
-  const block = Option.fromNullishOr(REPORT_FENCE.exec(summary)?.[1]).pipe(
+  const block = Option.fromNullishOr(fences(summary, "report")[0]?.body).pipe(
     Option.flatMap((json) => Schema.decodeUnknownOption(Schema.fromJsonString(ReportBlock))(json)),
   );
 

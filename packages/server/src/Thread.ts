@@ -283,6 +283,8 @@ const Meta = Schema.Struct({
   controls: Schema.optionalKey(Controls),
   /** What people wrote to each other since the last turn, for the next one. */
   heard: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** What Farstep could not do with the agent's last reply, such as a route it could not read. */
+  notices: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Emoji that people put on the agent's messages since the last turn, for the next one. */
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
   /** Tool approvals the owner gave in this chat. */
@@ -2309,8 +2311,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
+          const problem = Routing.routeProblem(text);
+
+          // A block Farstep cannot read starts nothing: the owner and the orchestrator hear why.
+          if (problem !== null) {
+            const reason = `Some work in this message did not start: ${problem}. Send the message again.`;
+
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
+            yield* setState("WaitingOnYou", reason);
+
+            const now = yield* meta;
+
+            yield* saveMeta({
+              ...now,
+              notices: [
+                ...(now.notices ?? []),
+                `Your last reply's routes were not all taken: ${problem}.`,
+              ],
+            });
+          }
           // A route that did not start is said in the chat: the answer alone would promise work.
-          if (!routed) {
+          else if (!routed) {
             const reason = "The threads for this message did not start. Send the message again.";
 
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
@@ -2669,6 +2690,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (hears && (now.heard ?? []).length > 0)
               turn = { ...turn, prefix: `${turn.prefix ?? ""}${Team.heardBlock(now.heard ?? [])}` };
 
+            if (hears && (now.notices ?? []).length > 0)
+              turn = {
+                ...turn,
+                prefix: `${turn.prefix ?? ""}<farstep-notice>\n${(now.notices ?? []).join("\n")}\n</farstep-notice>\n\n`,
+              };
+
             const news = hears ? (now.reacted ?? []) : [];
 
             if (news.length > 0) {
@@ -2688,6 +2715,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               turn,
               queue: now.queue.slice(1),
               heard: hears ? [] : (now.heard ?? []),
+              notices: hears ? [] : (now.notices ?? []),
               reacted: hears ? [] : (now.reacted ?? []),
             });
 

@@ -1,6 +1,7 @@
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { fences, withoutFences } from "./Fences.ts";
 
 /** The most routes one orchestrator reply may take: new threads and follow-ups. */
 export const ROUTE_LIMIT = 4;
@@ -75,8 +76,6 @@ const RouteBlock = Schema.Struct({
   task: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
-const ROUTE_FENCE = /```farstep-route\s*([\s\S]*?)```/g;
-
 /**
  * The top-level JSON objects in a fenced block. A model sometimes puts two
  * objects in one fence, or wraps them in an array: each object counts.
@@ -124,9 +123,7 @@ const decodeRoute = Schema.decodeUnknownOption(Schema.fromJsonString(RouteBlock)
 export const parseRouteBlocks = (text: string): ReadonlyArray<RouteDecision> => {
   const routes: Array<RouteDecision> = [];
 
-  for (const json of [...text.matchAll(ROUTE_FENCE)].flatMap((match) =>
-    jsonObjects(match[1] ?? ""),
-  )) {
+  for (const json of fences(text, "route").flatMap((fence) => jsonObjects(fence.body))) {
     const block = decodeRoute(json);
 
     if (Option.isNone(block) || block.value.action === "answer") continue;
@@ -171,13 +168,30 @@ export const ANSWER: RouteDecision = {
 };
 
 /** True when the reply has a routing block at all, even one that routes nothing. */
-export const hasRouteBlock = (text: string) => text.match(ROUTE_FENCE) !== null;
+export const hasRouteBlock = (text: string) => fences(text, "route").length > 0;
 
-export const withoutRouteBlock = (text: string) => text.replace(ROUTE_FENCE, "").trim();
+export const withoutRouteBlock = (text: string) => withoutFences(text, "route");
+
+/**
+ * Why a reply's route blocks cannot all be read, or null when they can. A block that never
+ * closes or holds no valid route would otherwise start nothing and say nothing.
+ */
+export const routeProblem = (text: string): string | null => {
+  for (const fence of fences(text, "route")) {
+    if (!fence.closed) return "a farstep-route block was not closed";
+
+    const objects = jsonObjects(fence.body);
+
+    if (objects.length === 0) return "a farstep-route block held no JSON object";
+
+    if (objects.some((json) => Option.isNone(decodeRoute(json))))
+      return 'a farstep-route block was not valid: it needs {"action", "threadId", "title", "task"} as JSON';
+  }
+
+  return null;
+};
 
 const MessageBlock = Schema.Struct({ to: Schema.String, text: Schema.String });
-
-const MESSAGE_FENCE = /```farstep-message\s*([\s\S]*?)```/g;
 
 /** The most messages one turn may send to other threads. */
 export const MESSAGE_LIMIT = 3;
@@ -186,7 +200,7 @@ export const MESSAGE_LIMIT = 3;
 export const parseMessageBlocks = (text: string) => {
   const messages: Array<typeof MessageBlock.Type> = [];
 
-  const bodies = [...text.matchAll(MESSAGE_FENCE)].flatMap((match) => jsonObjects(match[1] ?? ""));
+  const bodies = fences(text, "message").flatMap((fence) => jsonObjects(fence.body));
 
   for (const json of bodies) {
     const block = Schema.decodeUnknownOption(Schema.fromJsonString(MessageBlock))(json);
@@ -199,4 +213,4 @@ export const parseMessageBlocks = (text: string) => {
   return messages;
 };
 
-export const withoutMessageBlocks = (text: string) => text.replace(MESSAGE_FENCE, "").trim();
+export const withoutMessageBlocks = (text: string) => withoutFences(text, "message");
