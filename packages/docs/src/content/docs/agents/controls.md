@@ -27,7 +27,7 @@ In every mode, an agent's tools for these two actions ask you each time:
 
 ## Farstep's own tools
 
-Agents can also use Farstep itself, except on Antigravity. They can start and message other threads, work on issues, read changes, read and rerun checks, set reminders and scheduled tasks, and ask you a question with choices. They never see the value of a variable or a secret. The [limits](/reference/limits/) stop a runaway agent.
+Agents can also use Farstep itself. They can start and message other threads, work on issues, read changes, read and rerun checks, set reminders and scheduled tasks, and ask you a question with choices. They never see the value of a variable or a secret. The [limits](/reference/limits/) stop a runaway agent.
 
 ## Rules for each tool
 
@@ -55,7 +55,7 @@ A thread's own steps still work: it clones, pushes its branch, opens its pull re
 :::
 
 :::caution
-On **Antigravity**, Farstep cannot enforce the mode or the rules for shell commands, files and the web. It tells the model to follow them. The network, GitHub and Linear rules are enforced for every provider.
+On **Antigravity**, Farstep cannot enforce the mode or the rules for shell commands, files and the web. It tells the model to follow them. The network, GitHub, Linear and MCP rules are enforced for every provider.
 :::
 
 ## Where to set them
