@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { EnvironmentId, McpConnectionId, ProjectId, ThreadId } from "./Ids.ts";
 
-/** The six thread states. The overview groups threads by these. */
+/** The six thread states. The Threads panel groups threads by these. */
 export const ThreadState = Schema.Literals([
   "Working",
   "WaitingOnYou",
@@ -121,11 +121,37 @@ export const Project = Schema.Struct({
   createdAt: Schema.Number,
   /** Missing on projects made before conversations existed: those are projects. */
   kind: Schema.optional(ProjectKind),
-  /** Of a conversation: what its agent does now. Read with the project, never stored. */
+  /** Pinned in the sidebar, or not. Missing until the owner chooses: see `isPinned`. */
+  pinned: Schema.optional(Schema.Boolean),
+  /** What its agents do now, a thread that needs the owner first. Read with the project, never stored. */
   state: Schema.optional(ThreadState),
+  /** When one of its threads last changed. Read with the project, never stored. */
+  activeAt: Schema.optional(Schema.Number),
 });
 
 export type Project = typeof Project.Type;
+
+/** Projects start pinned and chats do not; the owner's choice goes first. */
+export const isPinned = (project: Project) => project.pinned ?? project.kind !== "conversation";
+
+/** The states a project shows for its threads, the most urgent first. */
+const URGENCY: ReadonlyArray<ThreadState> = [
+  "WaitingOnYou",
+  "Working",
+  "Landing",
+  "ReadyForReview",
+];
+
+/** What a project's row shows, from all its threads. */
+export const activityOf = (
+  threads: ReadonlyArray<{ readonly state: ThreadState; readonly updatedAt: number }>,
+): Pick<Project, "state" | "activeAt"> =>
+  threads.length === 0
+    ? {}
+    : {
+        state: URGENCY.find((state) => threads.some((thread) => thread.state === state)) ?? "Idle",
+        activeAt: Math.max(...threads.map((thread) => thread.updatedAt)),
+      };
 
 /**
  * A chat's first title: its first line, cut to fit the sidebar. A small model

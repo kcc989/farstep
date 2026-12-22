@@ -35,8 +35,8 @@ export const KEY_GROUPS: ReadonlyArray<{
     title: "Anywhere",
     keys: [
       { keys: `${MOD}K`, does: "Search" },
-      { keys: NEW_KEYS, does: "New chat, or new thread in a project" },
-      { keys: `${ALT}↑  ${ALT}↓`, does: "Previous or next chat" },
+      { keys: NEW_KEYS, does: "New chat" },
+      { keys: `${ALT}↑  ${ALT}↓`, does: "Previous or next chat or project" },
       { keys: `${MOD}/`, does: "This list" },
       { keys: "Esc", does: "Close what is on top, or stop the agent" },
     ],
@@ -85,7 +85,7 @@ const closeTop = () => {
 
 const step = (by: number) => {
   const rows = [...globalThis.document.querySelectorAll<HTMLElement>(".side-scroll a.side-row")];
-  const at = rows.findIndex((row) => row.getAttribute("aria-current") === "page");
+  const at = rows.findIndex((row) => row.hasAttribute("aria-current"));
 
   // From a page that is not a chat, either key opens the first one.
   rows[at === -1 ? 0 : at + by]?.click();

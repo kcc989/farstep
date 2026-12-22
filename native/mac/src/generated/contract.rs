@@ -127,7 +127,11 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub kind: Option<Option<ProjectKind>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub pinned: Option<Option<bool>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub state: Option<Option<ThreadState>>,
+    #[serde(rename = "activeAt", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub active_at: Option<Option<Num>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -161,6 +165,8 @@ pub struct UpdateProjectPayload {
     pub environment_id: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub model: Option<Option<ModelChoice>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub pinned: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

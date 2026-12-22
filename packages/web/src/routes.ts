@@ -32,11 +32,6 @@ export const AppRoute = Route.union({
   }),
   Schedules: Route.make("/p/:projectId/schedules", { params: { projectId: Schema.String } }),
   Skills: Route.make("/p/:projectId/skills", { params: { projectId: Schema.String } }),
-  Notifications: Route.make("/p/:projectId/notifications", {
-    params: { projectId: Schema.String },
-  }),
-  Overview: Route.make("/p/:projectId/overview", { params: { projectId: Schema.String } }),
-  ProjectContext: Route.make("/p/:projectId/context", { params: { projectId: Schema.String } }),
   Thread: Route.make("/p/:projectId/t/:threadId", {
     params: { projectId: Schema.String, threadId: Schema.String },
   }),
@@ -60,11 +55,8 @@ export const Section = Schema.Literals([
   "projects",
   "chat",
   "newProject",
-  "overview",
-  "context",
   "project",
   "thread",
-  "notifications",
   "general",
   "environment",
   "mcp",
@@ -151,21 +143,6 @@ export const focusOf = (
       projectId: params.projectId,
       threadId: null,
       section: "schedules" as const,
-    }),
-    Notifications: ({ params }) => ({
-      projectId: params.projectId,
-      threadId: null,
-      section: "notifications" as const,
-    }),
-    Overview: ({ params }) => ({
-      projectId: params.projectId,
-      threadId: null,
-      section: "overview" as const,
-    }),
-    ProjectContext: ({ params }) => ({
-      projectId: params.projectId,
-      threadId: null,
-      section: "context" as const,
     }),
     Thread: ({ params }) => ({
       projectId: params.projectId,

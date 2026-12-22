@@ -5,6 +5,7 @@ import type { ModelChoice } from "@farstep/contract/Credential";
 import { McpConnectionId, ProjectId, ScheduledTaskId, ThreadId } from "@farstep/contract/Ids";
 import {
   CONTEXT_HOST,
+  activityOf,
   MemoryFile,
   ProjectFile,
   ProjectKind,
@@ -161,7 +162,7 @@ export type ProjectInit = typeof ProjectInit.Type;
 /** Fields an owner can change on a project. */
 export type ProjectPatch = {
   -readonly [
-    K in "name" | "instructions" | "repositories" | "environmentId" | "model"
+    K in "name" | "instructions" | "repositories" | "environmentId" | "model" | "pinned"
   ]?: ProjectInfo[K];
 };
 
@@ -930,14 +931,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           Effect.gen(function* () {
             const project = yield* info;
 
-            if (project.kind !== "conversation") return project;
-
-            const chat = yield* kv.get(ThreadSummary, `thread:${project.orchestratorId}`);
-
-            return Option.match(chat, {
-              onNone: () => project,
-              onSome: ({ state }): ProjectInfo => ({ ...project, state }),
-            });
+            return { ...project, ...activityOf(yield* summaries) };
           }),
 
         /** The space this project belongs to. */

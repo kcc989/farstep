@@ -8,7 +8,7 @@ import {
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { resolveControls } from "@farstep/contract/Controls";
-import { type MemoryFile, type Project, repositoryHost } from "@farstep/contract/Project";
+import { type Project, repositoryHost } from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
   type Attachment,
@@ -111,7 +111,6 @@ import {
   AskAside,
   SuggestNext,
   ListCredentials,
-  ListMemory,
   GetMe,
   ListPullRequestChecks,
   ListThreads,
@@ -140,7 +139,7 @@ import {
 } from "../ui/Slash.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { type IconName, icon, spinner } from "../ui/Icons.ts";
+import { type IconName, icon, spinner, stateGlyph } from "../ui/Icons.ts";
 import {
   ago,
   modelLabel,
@@ -186,6 +185,10 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** A way to begin a new project: its text takes the message box. */
   PickedStarter: { text: Schema.String },
   OpenedContext: {},
+  /** A thread of this project, opened in the panel beside its chat. */
+  OpenedThread: { threadId: Schema.String },
+  ChangedThreadQuery: { query: Schema.String },
+  PickedThreadFilter: { filter: Schema.Literals(["open", "waiting", "resolved"]) },
   ToggledAside: {},
   ChangedAside: { question: Schema.String },
   SubmittedAside: {},
@@ -968,6 +971,7 @@ const header = (
   conversation: boolean,
   tabs: Content | null,
   edit: ThreadEdit,
+  beside: boolean,
 ) => {
   const worker = summary.kind === "worker";
 
@@ -991,8 +995,11 @@ const header = (
   return h.header.class("thread-head").children(
     h.a
       .class("icon-button thread-back")
-      .attr("href", AppRoute.Overview.href({ params: { projectId } }))
-      .attr("aria-label", "All threads")
+      .attr(
+        "href",
+        worker ? AppRoute.Project.href({ params: { projectId } }) : AppRoute.Projects.href(),
+      )
+      .attr("aria-label", worker ? "Back to the project" : "Projects")
       .children(icon(h, "back", 18)),
     worker
       ? h.a
@@ -1045,6 +1052,14 @@ const header = (
       : null,
     threadTools(h, worker),
     worker ? threadMenu(h, summary, edit) : null,
+    beside
+      ? h.a
+          .class("icon-button")
+          .attr("href", AppRoute.Thread.href({ params: { projectId, threadId: summary.id } }))
+          .attr("aria-label", "Open as a full page")
+          .attr("title", "Open as a full page")
+          .children(icon(h, "expand", 16))
+      : null,
     tabs,
   );
 };
@@ -1845,106 +1860,167 @@ const contextRow = (h: H, href: string, key: string, value: string) =>
     .attr("href", href)
     .children(h.span.class("rail-fact-key").children(key), h.span.children(value));
 
-const orchestratorRail = (
-  h: H,
-  project: Project | null,
-  threads: ReadonlyArray<ThreadSummary>,
-  memory: number,
-  credentials: ReadonlyArray<Credential>,
-  tab: "threads" | "context",
-  picked: boolean,
-  now: number,
-) => {
-  const working = threads.filter(
-    (thread) =>
-      thread.kind === "worker" && (thread.state === "Working" || thread.state === "Landing"),
-  );
+/** Which threads the panel lists. */
+const ThreadFilter = Schema.Literals(["open", "waiting", "resolved"]);
 
-  const settings =
-    project === null ? "" : AppRoute.ProjectSettings.href({ params: { projectId: project.id } });
+type ThreadFilter = typeof ThreadFilter.Type;
 
-  const rules =
-    project === null
-      ? 0
-      : project.instructions.split("\n").filter((line) => line.trim() !== "").length;
+const filterLabel: Record<ThreadFilter, string> = {
+  open: "Open",
+  waiting: "Needs you",
+  resolved: "Resolved",
+};
 
-  const mcpWorking =
-    project === null ? 0 : project.mcp.filter((item) => item.status === "active").length;
+const inFilter = (thread: ThreadSummary, filter: ThreadFilter) => {
+  if (filter === "waiting") return thread.state === "WaitingOnYou";
 
-  if (tab === "context" && project !== null)
-    return h.aside
-      .class("rail rail-context", picked && "rail-picked")
-      .attr("aria-label", "Context")
-      .children(
-        ContextPanel(h, { key: `ctx-${project.id}`, props: { projectId: project.id, now } }),
-      );
+  return (thread.state === "Resolved") === (filter === "resolved");
+};
 
-  return h.aside
-    .class("rail", picked && "rail-picked")
-    .attr("aria-label", "Threads")
+/** What needs the owner goes first, then starred threads. */
+const threadRank = (thread: ThreadSummary) => {
+  if (thread.state === "WaitingOnYou") return 0;
+
+  return thread.starred === true ? 1 : 2;
+};
+
+/** The threads the panel lists; a search looks through all of them. */
+const listed = (threads: ReadonlyArray<ThreadSummary>, query: string, filter: ThreadFilter) => {
+  const words = query.trim().toLowerCase();
+
+  return threads
+    .filter((thread) =>
+      words === "" ? inFilter(thread, filter) : thread.title.toLowerCase().includes(words),
+    )
+    .toSorted((a, b) => threadRank(a) - threadRank(b) || b.updatedAt - a.updatedAt);
+};
+
+/**
+ * A press on a link to a thread in the project chat opens the thread in the
+ * panel. With no room for two, or with a key held, the link works as any other.
+ */
+const opensBeside = (threadId: string) => (press: Html.PointerPayload) =>
+  press.meta ||
+  press.ctrl ||
+  press.shift ||
+  press.alt ||
+  !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
+    ? undefined
+    : ThreadPageMessage.OpenedThread({ threadId });
+
+/** One thread in the panel: its state, title and age. */
+const railThread = (h: H, thread: ThreadSummary, now: number) => {
+  const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
+  const draft = readDraft(thread.id).trim() !== "";
+
+  return h.a
+    .key(thread.id)
+    .class("rail-thread")
+    .attr(
+      "href",
+      AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } }),
+    )
+    .on("click", opensBeside(thread.id), { preventDefault: true })
     .children(
-      h.section.class("rail-section").children(
-        h.h2.class("rail-label").children("Working now"),
-        working.length === 0
-          ? h.p
-              .class("rail-empty")
-              .children(
-                threads.some((thread) => thread.kind === "worker")
-                  ? "No worker is running."
-                  : "No threads yet. Ask for some work and it shows up here.",
-              )
-          : working.map((thread) =>
-              h.a
-                .key(thread.id)
-                .class("rail-worker")
-                .attr(
-                  "href",
-                  AppRoute.Thread.href({
-                    params: { projectId: thread.projectId, threadId: thread.id },
-                  }),
-                )
-                .children(
-                  h.span.class("rail-worker-title").children(spinner(h, 13), thread.title),
-                  h.span.class("rail-progress").attr("aria-hidden", "true"),
-                  h.span
-                    .class("rail-worker-meta")
-                    .children(
-                      thread.model === null
-                        ? stateLabel[thread.state]
-                        : modelLabel(thread.model, credentials),
-                    ),
-                ),
-            ),
-      ),
-      project === null
-        ? null
-        : h.section
-            .class("rail-section")
-            .children(
-              h.h2.class("rail-label").children("Standing context"),
-              contextRow(h, settings, "Instructions", rules === 1 ? "1 rule" : `${rules} rules`),
-              contextRow(h, settings, "Memory", memory === 1 ? "1 file" : `${memory} files`),
-              contextRow(h, settings, "Repositories", String(project.repositories.length)),
-              contextRow(
-                h,
-                settings,
-                "Environment",
-                project.environmentId === null ? "None" : "Default",
-              ),
-              contextRow(
-                h,
-                settings,
-                "MCP",
-                project.mcp.length === 0
-                  ? "None"
-                  : `${mcpWorking} of ${project.mcp.length} working`,
-              ),
-            ),
+      h.span.class("rail-thread-glyph").children(stateGlyph(h, thread.state, signIn)),
+      h.span.class("rail-thread-title").children(thread.title),
+      thread.starred === true
+        ? h.span
+            .class("rail-thread-meta")
+            .attr("aria-label", "Starred")
+            .children(icon(h, "star", 13))
+        : null,
+      h.span
+        .class("rail-thread-meta", signIn && "signal")
+        .children(signIn ? "Sign in" : draft ? "Draft" : ago(thread.updatedAt, now)),
     );
 };
 
+const FILTER_MENU = "thread-filter";
+
+/** The Threads panel: a search box, a filter and a plain list. */
+const threadsPanel = (
+  h: H,
+  threads: ReadonlyArray<ThreadSummary>,
+  search: { readonly query: string; readonly filter: ThreadFilter; readonly menuOpen: boolean },
+  picked: boolean,
+  now: number,
+) => {
+  const workers = threads.filter((thread) => thread.kind === "worker");
+  const rows = listed(workers, search.query, search.filter);
+
+  const empty =
+    workers.length === 0
+      ? "No threads yet. Ask for some work and it shows up here."
+      : search.query.trim() !== ""
+        ? "No thread has that in its title."
+        : search.filter === "waiting"
+          ? "Nothing needs you."
+          : `No ${filterLabel[search.filter].toLowerCase()} threads.`;
+
+  return h.aside
+    .class("rail rail-threads", picked && "rail-picked")
+    .attr("aria-label", "Threads")
+    .children(
+      h.div.class("rail-search").children(
+        h.label.class("rail-search-box").children(
+          icon(h, "search", 15),
+          h.input
+            .class("rail-search-input")
+            .attr("type", "search")
+            .attr("placeholder", "Search threads")
+            .attr("aria-label", "Search threads")
+            .value(search.query)
+            .on("input", ({ value }) => ThreadPageMessage.ChangedThreadQuery({ query: value })),
+        ),
+        h.div.class("thread-menu-anchor").children(
+          h.button
+            .class("icon-button", search.filter !== "open" && "rail-filter-on")
+            .attr("type", "button")
+            .attr("aria-label", `Filter threads: ${filterLabel[search.filter]}`)
+            .attr("title", "Filter")
+            .attr("aria-haspopup", "menu")
+            .attr("aria-expanded", search.menuOpen ? "true" : "false")
+            .on("click", ThreadPageMessage.ToggledMenu({ id: FILTER_MENU }))
+            .children(icon(h, "filter", 16)),
+          search.menuOpen
+            ? h.div
+                .class("msg-menu thread-menu")
+                .attr("role", "menu")
+                .children(
+                  ThreadFilter.literals.map((filter) =>
+                    h.button
+                      .key(filter)
+                      .class("msg-menu-item")
+                      .attr("type", "button")
+                      .attr("role", "menuitemradio")
+                      .attr("aria-checked", search.filter === filter ? "true" : "false")
+                      .on("click", ThreadPageMessage.PickedThreadFilter({ filter }))
+                      .children(
+                        filterLabel[filter],
+                        h.span.class("spacer"),
+                        search.filter === filter ? icon(h, "check", 14, 2) : null,
+                      ),
+                  ),
+                )
+            : null,
+        ),
+      ),
+      rows.length === 0
+        ? h.p.class("rail-none").children(empty)
+        : h.div.class("rail-list").children(rows.map((thread) => railThread(h, thread, now))),
+    );
+};
+
+/** The project chat's Context panel. */
+const contextRail = (h: H, projectId: string, picked: boolean, now: number) =>
+  h.aside
+    .class("rail rail-context", picked && "rail-picked")
+    .attr("aria-label", "Context")
+    .children(ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now } }));
+
 /** Threads and Context: the project chat's side panels, as tabs at the top right. */
-const railTabs = (h: H, tab: "threads" | "context" | null) =>
+const railTabs = (h: H, tab: "threads" | "context" | null, waiting: number) =>
   h.div
     .class("rail-tabs")
     .attr("role", "tablist")
@@ -1960,6 +2036,12 @@ const railTabs = (h: H, tab: "threads" | "context" | null) =>
           .children(
             icon(h, item === "threads" ? "orchestrator" : "book", 15),
             item === "threads" ? "Threads" : "Context",
+            item === "threads" && waiting > 0
+              ? h.span
+                  .class("rail-tab-count")
+                  .attr("aria-label", `${waiting} need you`)
+                  .children(String(waiting))
+              : null,
           ),
       ),
     );
@@ -2329,6 +2411,7 @@ const threadRow = (h: H, projectId: string, link: ThreadLink, thread: ThreadSumm
     .key(link.id)
     .class("thread-row", thread?.state === "Working" && "thread-row-live")
     .attr("href", AppRoute.Thread.href({ params: { projectId, threadId: link.threadId } }))
+    .on("click", opensBeside(link.threadId), { preventDefault: true })
     .children(
       h.span.class("thread-curve").attr("aria-hidden", "true"),
       icon(h, "thread", 15, 1.7),
@@ -2341,6 +2424,7 @@ const threadHeader = (h: H, projectId: string, threadId: string, title: string) 
   h.a
     .class("from-thread-head")
     .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
+    .on("click", opensBeside(threadId), { preventDefault: true })
     .children(
       h.span.class("thread-curve thread-curve-up").attr("aria-hidden", "true"),
       icon(h, "thread", 14, 1.7),
@@ -2754,6 +2838,11 @@ const takeBack = (threadId: ThreadId, message: WaitingMessage, edit: boolean) =>
     }),
   );
 
+const ThreadPageEvents = UiSchema.TaggedEnum({
+  /** Show this thread beside the page. */
+  Beside: { projectId: Schema.String, threadId: Schema.String },
+});
+
 export const ThreadPageNoDeps = Html.component({
   name: "ThreadPage",
   props: Schema.Struct({
@@ -2775,6 +2864,9 @@ export const ThreadPageNoDeps = Html.component({
     signIn: Schema.NullOr(Schema.Number),
     /** The open side panel; null when the person closed it with its tab. */
     railTab: Schema.NullOr(Schema.Literals(["threads", "context"])),
+    /** What is typed in the Threads panel's search box, and its filter. */
+    threadQuery: Schema.String,
+    threadFilter: ThreadFilter,
     /** True once the person picked a tab: narrow screens then show the panel over the chat. */
     railPicked: Schema.Boolean,
     /** The open message menu, as `react:<entry id>` or `more:<entry id>`. */
@@ -2807,6 +2899,7 @@ export const ThreadPageNoDeps = Html.component({
     detail: Detail,
   }),
   message: ThreadPageMessage,
+  events: ThreadPageEvents,
   queries: {
     feed: { query: ThreadFeed, args: ({ props }) => ({ threadId: props.threadId }) },
     project: {
@@ -2829,10 +2922,6 @@ export const ThreadPageNoDeps = Html.component({
       query: GetChangeDiff,
       args: ({ props, model }) =>
         model.change ? { threadId: ThreadId.make(props.threadId) } : undefined,
-    },
-    memory: {
-      query: ListMemory,
-      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
     shareLink: {
       query: GetThreadShare,
@@ -2891,6 +2980,8 @@ export const ThreadPageNoDeps = Html.component({
     dragging: false,
     signIn: null,
     railTab: "threads" as const,
+    threadQuery: "",
+    threadFilter: "open" as const,
     railPicked: false,
     menu: null,
     copied: null,
@@ -3176,6 +3267,10 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
+    ChangedThreadQuery: ($, { query }) => $.evolve({ threadQuery: query }),
+    PickedThreadFilter: ($, { filter }) => $.evolve({ threadFilter: filter, menu: null }),
+    OpenedThread: ($, { threadId }) =>
+      $.emit(ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId })),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
     StartedToken: ($, { text }) =>
       $.evolve({
@@ -3453,8 +3548,6 @@ export const ThreadPageNoDeps = Html.component({
       () => EMPTY_MODEL_SETTINGS,
     );
 
-    const memory = AsyncResult.getOrElse(h.queries.memory, (): ReadonlyArray<MemoryFile> => []);
-
     return AsyncResult.match(h.queries.feed, {
       onInitial: () =>
         h.props.pending === undefined || h.props.pending === null
@@ -3549,12 +3642,21 @@ export const ThreadPageNoDeps = Html.component({
                   h.props.projectId,
                   projectName,
                   conversation,
-                  orchestrator ? railTabs(h, model.railTab) : null,
+                  orchestrator
+                    ? railTabs(
+                        h,
+                        model.railTab,
+                        threads.filter(
+                          (thread) => thread.kind === "worker" && thread.state === "WaitingOnYou",
+                        ).length,
+                      )
+                    : null,
                   {
                     menuOpen: model.menu === THREAD_MENU,
                     renaming: model.renaming,
                     confirmDelete: model.confirmDelete,
                   },
+                  h.props.beside === true,
                 ),
             h.div
               .class(
@@ -3855,16 +3957,19 @@ export const ThreadPageNoDeps = Html.component({
                         : orchestrator
                           ? model.railTab === null
                             ? null
-                            : orchestratorRail(
-                                h,
-                                project,
-                                threads,
-                                memory.length,
-                                credentials,
-                                model.railTab,
-                                model.railPicked,
-                                now,
-                              )
+                            : model.railTab === "context"
+                              ? contextRail(h, h.props.projectId, model.railPicked, now)
+                              : threadsPanel(
+                                  h,
+                                  threads,
+                                  {
+                                    query: model.threadQuery,
+                                    filter: model.threadFilter,
+                                    menuOpen: model.menu === FILTER_MENU,
+                                  },
+                                  model.railPicked,
+                                  now,
+                                )
                           : workerRail(
                               h,
                               summary,
@@ -3974,7 +4079,6 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListThreads.layer,
     ListCredentials.layer,
     GetModelSettings.layer,
-    ListMemory.layer,
     GetMe.layer,
     ListPullRequestChecks.layer,
     GetChangeDiff.layer,
