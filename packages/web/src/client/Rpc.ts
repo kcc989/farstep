@@ -533,6 +533,13 @@ export class RefreshProviderModels extends UiRpc.CommandService<RefreshProviderM
   },
 ) {}
 
+/** A card's facts read again from their source (`ui/LiveCard.ts`). */
+export class RefreshCard extends UiRpc.CommandService<RefreshCard>()("farstep/RefreshCard", {
+  group: Api,
+  client: ApiClient,
+  tag: "RefreshCard",
+}) {}
+
 export class SaveModelSettings extends UiRpc.CommandService<SaveModelSettings>()(
   "farstep/SaveModelSettings",
   {

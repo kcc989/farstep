@@ -625,6 +625,22 @@ export const callTool = (call: ToolCall) =>
     ),
   );
 
+const Arguments = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+
+/**
+ * The output of a card's tool, run again with the arguments of the call that made the
+ * card. `date` overrides the call's own, so an old scoreboard stays on its day.
+ */
+export const refresh = (name: string, input: string, date: string | undefined) =>
+  Effect.gen(function* () {
+    const given = Option.getOrElse(Schema.decodeUnknownOption(Arguments)(input), () => ({}));
+
+    return yield* run({
+      name,
+      arguments: date === undefined ? given : { ...given, date },
+    });
+  });
+
 const answer = (request: Request) =>
   Effect.gen(function* () {
     if (request.id === undefined) return null;

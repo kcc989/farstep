@@ -36,7 +36,14 @@ export type ChatItem =
     }
   | { readonly kind: "threads"; readonly id: string; readonly threads: ReadonlyArray<ThreadLink> }
   | { readonly kind: "notice"; readonly id: string; readonly text: string }
-  | { readonly kind: "card"; readonly id: string; readonly card: Card }
+  | {
+      readonly kind: "card";
+      readonly id: string;
+      readonly at: number;
+      readonly card: Card;
+      /** The input of the tool call that made the card, to read it again with. */
+      readonly input: string;
+    }
   | {
       readonly kind: "artifact";
       readonly id: string;
@@ -64,6 +71,7 @@ type Decision = Extract<Entry, { _tag: "ApprovalDone" }>["decision"];
 
 export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatItem> => {
   const items: Array<ChatItem> = [];
+  const inputs = new Map<string, string>();
 
   const hang = (link: ThreadLink) => {
     const last = items.at(-1);
@@ -114,11 +122,20 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
         });
       },
       Thinking: () => undefined,
-      ToolCall: () => undefined,
+      ToolCall: (item) => {
+        inputs.set(item.callId, item.input);
+      },
       ToolResult: (item) => {
         const card = item.isError ? Option.none() : cardOf(item.output);
 
-        if (Option.isSome(card)) items.push({ kind: "card", id: item.id, card: card.value });
+        if (Option.isSome(card))
+          items.push({
+            kind: "card",
+            id: item.id,
+            at: item.at,
+            card: card.value,
+            input: inputs.get(item.callId) ?? "",
+          });
       },
       Routed: (item) => hang({ id: item.id, threadId: item.threadId, title: item.title }),
       Report: (item) =>

@@ -122,6 +122,45 @@ export const isCardTool = (name: string) => {
   return name.split("__").at(-2) === CARDS_SERVER;
 };
 
+/* ---------- Refresh ---------- */
+
+/**
+ * What `RefreshCard` needs to read a card's facts again, from the input of the tool
+ * call that made it. A scoreboard stays on its own day. A map has none: places stay.
+ */
+export const refreshOf = (card: Card, input: string) =>
+  Card.match(card, {
+    Weather: () => Option.some({ tool: "weather" as const, input }),
+    Scores: (value) => Option.some({ tool: "scores" as const, input, date: value.date }),
+    Map: () => Option.none(),
+  });
+
+const MINUTE = 60_000;
+
+/**
+ * How often an open card reads its facts again by itself, in milliseconds: a live
+ * game every 30 seconds, a game still to start every 5 minutes, a forecast every 30
+ * minutes. Null when the facts do not change: finished games, a map.
+ */
+export const paceOf = (card: Card): number | null =>
+  Card.match(card, {
+    Weather: () => 30 * MINUTE,
+    Scores: (value) => {
+      if (value.games.some((game) => game.state === "live")) return MINUTE / 2;
+
+      return value.games.some((game) => game.state === "before") ? 5 * MINUTE : null;
+    },
+    Map: () => null,
+  });
+
+/** Whether a card read at `at` is due for its own refresh at `now`. */
+export const isDue = (card: Card, at: number, now: number) => {
+  const pace = paceOf(card);
+
+  // A little early counts: the clock that asks ticks at the same pace.
+  return pace !== null && now - at >= pace * 0.8;
+};
+
 /* ---------- Weather codes ---------- */
 
 export type Sky = "clear" | "partly" | "cloudy" | "fog" | "rain" | "snow" | "storm";

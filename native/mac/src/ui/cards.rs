@@ -36,13 +36,54 @@ pub fn images_of(card: &Card) -> Vec<String> {
     }
 }
 
-/// One card, by its kind.
-pub fn view(s: &State, p: &Palette, card: &Card) -> El {
-    match card {
-        Card::Weather { place, unit, now, days, source } => weather(place, unit, now, days, source),
-        Card::Scores { league, date, games, source } => scores(s, p, league, date, games, source),
+/// "9:31 AM" for facts of today, "Dec 21, 11:02 PM" for older ones (`stampOf`).
+fn stamp(at: f64, now: f64) -> String {
+    let zone = jiff::tz::TimeZone::system();
+    let local = |ms: f64| jiff::Timestamp::from_millisecond(ms as i64).map(|time| time.to_zoned_datetime(zone.clone()));
+    let (Ok(time), Ok(today)) = (local(at), local(now)) else { return String::new() };
+    time.strftime(if time.date() == today.date() { "%-I:%M %p" } else { "%b %-d, %-I:%M %p" }).to_string()
+}
+
+/// The time of a card's facts and its refresh button, after the name of the source.
+struct Live {
+    text: String,
+    button: El,
+}
+
+/// One card, by its kind, in the block `id`. A card whose facts can change shows their time
+/// and a refresh button; once read again, a line under it says so.
+pub fn view(s: &State, p: &Palette, id: &str, card: &Card, at: f64, input: &str) -> El {
+    let fresh = s.cards.get(id);
+    let (shown, shown_at) = fresh.map_or((card, at), |(card, at)| (card, *at));
+    let live = |ink: rune::Color| {
+        crate::card::request_of(shown, input)?;
+        let busy = s.cards_busy.contains(id);
+        let (id, card, input) = (id.to_owned(), shown.clone(), input.to_owned());
+        let button = el()
+            .size(22.0, 22.0)
+            .center()
+            .radius(6.0)
+            .child(icon(&icons::RELOAD_W2, 13.0, if busy { ink.alpha(0.4) } else { ink }))
+            .key(format!("card-refresh-{id}"))
+            .hover_fill(ink.alpha(0.14))
+            .on_press(move |s: &mut State| crate::app::refresh_card(s, &id, &card, &input));
+        Some(Live { text: format!(" · as of {}", stamp(shown_at, s.now)), button })
+    };
+    let body = match shown {
+        Card::Weather { place, unit, now, days, source } => {
+            weather(place, unit, now, days, source, live(tokens::ON_SKY.c()))
+        }
+        Card::Scores { league, date, games, source } => scores(s, p, league, date, games, source, live(p.ink3.c())),
         Card::Map { places, .. } => map(s, p, places),
+    };
+    let failed = s.cards_failed.contains(id).then(|| "Could not refresh.".to_owned());
+    let updated = fresh
+        .map(|(_, read)| format!("Updated {}. The answer below is from {}.", stamp(*read, s.now), stamp(at, s.now)));
+    let note: Vec<String> = failed.into_iter().chain(updated).collect();
+    if note.is_empty() {
+        return body;
     }
+    col().w_full().gap(6.0).child(body).child(label(note.join(" "), meta(400.0), p.ink3.c()))
 }
 
 /* ---------- Weather ---------- */
@@ -83,8 +124,9 @@ fn degrees(value: f64) -> String {
     if value.fract() == 0.0 { format!("{value:.0}°") } else { format!("{value}°") }
 }
 
-fn weather(place: &str, unit: &str, now: &WeatherNow, days: &[WeatherDay], source: &str) -> El {
+fn weather(place: &str, unit: &str, now: &WeatherNow, days: &[WeatherDay], source: &str, live: Option<Live>) -> El {
     let white = tokens::ON_SKY.c();
+    let (stamp, button) = live.map_or((String::new(), None), |live| (live.text, Some(live.button.ml(-10.0))));
     let [top, bottom] = sky_colors(sky_of(now.code), now.day);
     let line = format!("{} · Feels like {}{unit}", sky_label(now.code), degrees(now.feels));
     let head = col()
@@ -100,7 +142,9 @@ fn weather(place: &str, unit: &str, now: &WeatherNow, days: &[WeatherDay], sourc
                 .mt(2.0)
                 .gap(16.0)
                 .child(label(line, ui(400.0), white).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
-                .child(label(format!("Weather data from {source}"), ui(400.0), white.alpha(0.85))),
+                .items_center()
+                .child(label(format!("Weather data from {source}{stamp}"), ui(400.0), white.alpha(0.85)))
+                .children(button),
         );
     let days = &days[..days.len().min(MAX_DAYS)];
     let card = col()
@@ -269,7 +313,8 @@ fn game_view(s: &State, p: &Palette, game: &Game, alone: bool) -> El {
     }
 }
 
-fn scores(s: &State, p: &Palette, league: &str, date: &str, games: &[Game], source: &str) -> El {
+fn scores(s: &State, p: &Palette, league: &str, date: &str, games: &[Game], source: &str, live: Option<Live>) -> El {
+    let (stamp, button) = live.map_or((String::new(), None), |live| (live.text, Some(live.button.ml(-4.0))));
     let alone = games.len() == 1;
     let head = row()
         .w_full()
@@ -281,7 +326,8 @@ fn scores(s: &State, p: &Palette, league: &str, date: &str, games: &[Game], sour
         .child(label(league, ui(600.0), p.ink.c()))
         .child(label(day_title(date), meta(400.0), p.ink3.c()))
         .child(el().grow(1.0))
-        .child(label(format!("Scores from {source}"), meta(400.0), p.ink3.c()));
+        .child(label(format!("Scores from {source}{stamp}"), meta(400.0), p.ink3.c()))
+        .children(button);
     // Two games a line, with a hairline between them (`.games`).
     let lines = games.chunks(if alone { 1 } else { 2 }).map(|pair| {
         row().w_full().gap(1.0).fill(p.line.c()).children(pair.iter().map(|game| game_view(s, p, game, alone)))

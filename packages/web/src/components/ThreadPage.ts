@@ -1,4 +1,5 @@
 import type { PullRequestCheck } from "@farstep/contract/Api";
+import { LiveCard } from "./LiveCard.ts";
 import {
   type Credential,
   EMPTY_MODEL_SETTINGS,
@@ -128,7 +129,6 @@ import {
   UnshareThread,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
-import { cardView } from "../ui/Cards.ts";
 import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
 import {
   type MenuRow,
@@ -304,7 +304,12 @@ type Block =
   | { readonly kind: "report"; readonly entry: Extract<Entry, { _tag: "Report" }> }
   | { readonly kind: "notice"; readonly entry: Extract<Entry, { _tag: "Notice" }> }
   | { readonly kind: "artifact"; readonly entry: Extract<Entry, { _tag: "Artifact" }> }
-  | { readonly kind: "card"; readonly entry: ToolResult; readonly card: Card }
+  | {
+      readonly kind: "card";
+      readonly entry: ToolResult;
+      readonly card: Card;
+      readonly input: string;
+    }
   | { readonly kind: "message"; readonly entry: Extract<Entry, { _tag: "Message" }> }
   | {
       readonly kind: "input";
@@ -349,7 +354,12 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
 
   const decided = new Map<string, Extract<Entry, { _tag: "ApprovalDone" }>["decision"]>();
 
+  // A card reads its facts again with the input of the tool call that made it.
+  const inputs = new Map<string, string>();
+
   for (const entry of entries) {
+    if (Entry.guards.ToolCall(entry)) inputs.set(entry.callId, entry.input);
+
     if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
 
     if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry.decision);
@@ -380,7 +390,12 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
           else blocks[blocks.length - 1] = { ...last, calls, to: item.at };
         }
 
-        blocks.push({ kind: "card", entry: item, card: card.value });
+        blocks.push({
+          kind: "card",
+          entry: item,
+          card: card.value,
+          input: inputs.get(item.callId) ?? "",
+        });
       },
       Routed: (item) => {
         const last = blocks.at(-1);
@@ -2378,7 +2393,10 @@ const transcript = (
         case "artifact":
           return artifactCard(h, block.entry, open);
         case "card":
-          return cardView(h, block.card);
+          return LiveCard(h, {
+            key: `card-${block.entry.id}`,
+            props: { card: block.card, at: block.entry.at, input: block.input },
+          });
         case "message": {
           const incoming = block.entry.direction === "in";
 
@@ -2783,7 +2801,15 @@ const chatTranscript = (
           .class("msg")
           .children(artifactCard(h, item.entry, open));
       case "card":
-        return h.div.key(item.id).class("msg").children(cardView(h, item.card));
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(
+            LiveCard(h, {
+              key: `card-${item.id}`,
+              props: { card: item.card, at: item.at, input: item.input },
+            }),
+          );
       case "notice":
         return h.div.key(item.id).class("notice").children(item.text);
       case "approval":

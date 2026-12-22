@@ -608,6 +608,21 @@ const ListProviderModels = Rpc.make("ListProviderModels", {
   error: ApiError,
 });
 
+/**
+ * A card's facts read again from their source, with no model turn. `tool` and `input`
+ * are those of the tool call that made the card; `date` keeps a scoreboard on the
+ * card's own day. The answer is a tool output, as `cardOf` reads it.
+ */
+const RefreshCard = Rpc.make("RefreshCard", {
+  payload: {
+    tool: Schema.Literals(["weather", "scores", "map"]),
+    input: Schema.String,
+    date: Schema.optional(Schema.String),
+  },
+  success: Schema.Struct({ output: Schema.String, at: Schema.Number }),
+  error: ApiError,
+});
+
 const SaveModelSettings = Rpc.make("SaveModelSettings", {
   payload: { settings: ModelSettings },
   success: Schema.Void,
@@ -1246,6 +1261,7 @@ export class Api extends RpcGroup.make(
   SaveModelSettings,
   ListModelEfforts,
   ListProviderModels,
+  RefreshCard,
   ListUsage,
   ListRuns,
   ListThreadSpend,

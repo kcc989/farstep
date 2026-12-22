@@ -20,6 +20,42 @@ import { type IconName, icon } from "./Icons.ts";
 
 type CardOf<Tag extends Card["_tag"]> = Extract<Card, { _tag: Tag }>;
 
+/**
+ * How current a card is, and the way to read it again: the time of its facts, whether a
+ * read runs now, and the message of the refresh button.
+ */
+export type Live<Msg> = {
+  readonly stamp: string;
+  readonly busy: boolean;
+  readonly refresh: Msg;
+};
+
+/** "As of 9:31 AM" for facts of today, "As of Dec 21, 11:02 PM" for older ones. */
+export const stampOf = (at: number, now: number) => {
+  const time = new Date(at);
+  const clock = time.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+
+  return time.toDateString() === new Date(now).toDateString()
+    ? clock
+    : `${time.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${clock}`;
+};
+
+/** The time of a card's facts and its refresh button, after the name of the source. */
+const liveTail = <Msg>(h: Html.H<Msg>, live: Live<Msg> | null) =>
+  live === null
+    ? []
+    : [
+        ` · as of ${live.stamp}`,
+        h.button
+          .class("live-card-refresh", live.busy && "live-card-busy")
+          .attr("type", "button")
+          .attr("aria-label", "Refresh")
+          .attr("title", "Refresh")
+          .disabled(live.busy)
+          .on("click", live.refresh)
+          .children(icon(h, "reload", 13, 2)),
+      ];
+
 /* ---------- Weather ---------- */
 
 const SKY_ICON: Record<Sky, IconName> = {
@@ -46,7 +82,7 @@ const weekday = (date: string) =>
 
 const WET_SKIES: ReadonlySet<Sky> = new Set(["rain", "snow", "storm"]);
 
-const weatherView = <Msg>(h: Html.H<Msg>, card: CardOf<"Weather">) => {
+const weatherView = <Msg>(h: Html.H<Msg>, card: CardOf<"Weather">, live: Live<Msg> | null) => {
   const days = card.days.slice(0, MAX_DAYS);
   const highs = days.map((day) => day.high);
   const low = Math.min(...highs);
@@ -93,7 +129,9 @@ const weatherView = <Msg>(h: Html.H<Msg>, card: CardOf<"Weather">) => {
               h.span.children(
                 `${skyLabel(card.now.code)} · Feels like ${card.now.feels}°${card.unit}`,
               ),
-              h.span.class("weather-source").children(`Weather data from ${card.source}`),
+              h.span
+                .class("weather-source")
+                .children(`Weather data from ${card.source}`, liveTail(h, live)),
             ),
         ),
       days.length === 0
@@ -214,7 +252,7 @@ const gameView = <Msg>(h: Html.H<Msg>, game: Game) => {
         .children(body);
 };
 
-const scoresView = <Msg>(h: Html.H<Msg>, card: CardOf<"Scores">) =>
+const scoresView = <Msg>(h: Html.H<Msg>, card: CardOf<"Scores">, live: Live<Msg> | null) =>
   h.div
     .class("live-card scores", card.games.length === 1 && "scores-one")
     .attr("role", "group")
@@ -226,7 +264,7 @@ const scoresView = <Msg>(h: Html.H<Msg>, card: CardOf<"Scores">) =>
           h.span.class("live-card-title").children(card.league),
           h.span.class("live-card-sub").children(dayTitle(card.date)),
           h.span.class("spacer"),
-          h.span.class("live-card-sub").children(`Scores from ${card.source}`),
+          h.span.class("live-card-sub").children(`Scores from ${card.source}`, liveTail(h, live)),
         ),
       h.div.class("games").children(card.games.map((game) => gameView(h, game))),
     );
@@ -331,10 +369,10 @@ const mapView = <Msg>(h: Html.H<Msg>, card: CardOf<"Map">) => {
     );
 };
 
-/** One card, by its kind. */
-export const cardView = <Msg>(h: Html.H<Msg>, card: Card) =>
+/** One card, by its kind. With `live` it shows the time of its facts and a refresh button. */
+export const cardView = <Msg>(h: Html.H<Msg>, card: Card, live: Live<Msg> | null = null) =>
   Card.match(card, {
-    Weather: (value) => weatherView(h, value),
-    Scores: (value) => scoresView(h, value),
+    Weather: (value) => weatherView(h, value, live),
+    Scores: (value) => scoresView(h, value, live),
     Map: (value) => mapView(h, value),
   });

@@ -7825,6 +7825,42 @@ button.review-row:focus-visible .review-add-mark {
   font-size: var(--text-meta);
 }
 
+/* The refresh button after the time of a card's facts; it takes the color of its line. */
+.live-card-refresh {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  margin: -4px -4px -4px 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  place-items: center;
+  vertical-align: middle;
+}
+
+.live-card-refresh:hover {
+  background: color-mix(in srgb, currentcolor 14%, transparent);
+}
+
+.live-card-busy .icon {
+  animation: live-card-turn 0.9s linear infinite;
+}
+
+@keyframes live-card-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.live-card-note {
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
 .weather {
   --sky-top: var(--sky-clear-top);
   --sky-bottom: var(--sky-clear-bottom);

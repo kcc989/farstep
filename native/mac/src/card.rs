@@ -4,6 +4,8 @@
 
 use serde::Deserialize;
 
+use crate::generated::contract::{RefreshCardPayload, RefreshCardPayloadTool};
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct WeatherNow {
     pub temp: f64,
@@ -80,6 +82,34 @@ pub fn card_of(output: &str) -> Option<Card> {
 pub fn is_card_tool(name: &str) -> bool {
     let parts: Vec<&str> = name.split("__").collect();
     parts.len() >= 2 && parts[parts.len() - 2] == "cards"
+}
+
+/// What `RefreshCard` needs to read a card's facts again (`refreshOf`). A scoreboard stays on
+/// its own day. A map has none: places stay.
+pub fn request_of(card: &Card, input: &str) -> Option<RefreshCardPayload> {
+    let (tool, date) = match card {
+        Card::Weather { .. } => (RefreshCardPayloadTool::Weather, None),
+        Card::Scores { date, .. } => (RefreshCardPayloadTool::Scores, Some(Some(date.clone()))),
+        Card::Map { .. } => return None,
+    };
+    Some(RefreshCardPayload { tool, input: input.to_owned(), date })
+}
+
+/// How often an open card reads its facts again by itself, in milliseconds (`paceOf`): a live
+/// game every 30 seconds, a game still to start every 5 minutes, a forecast every 30 minutes.
+pub fn pace_of(card: &Card) -> Option<f64> {
+    const MINUTE: f64 = 60_000.0;
+    match card {
+        Card::Weather { .. } => Some(30.0 * MINUTE),
+        Card::Scores { games, .. } if games.iter().any(|game| game.state == GameState::Live) => Some(MINUTE / 2.0),
+        Card::Scores { games, .. } if games.iter().any(|game| game.state == GameState::Before) => Some(5.0 * MINUTE),
+        _ => None,
+    }
+}
+
+/// Whether a card read at `at` is due for its own refresh at `now` (`isDue`).
+pub fn is_due(card: &Card, at: f64, now: f64) -> bool {
+    pace_of(card).is_some_and(|pace| now - at >= pace * 0.8)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,5 +240,40 @@ mod tests {
         assert_eq!(map_frame(&[place(42.36, -71.06), place(40.71, -74.01)], 300.0, 150.0).2, 6);
         assert_eq!(weekday("2026-12-21"), "Mon");
         assert_eq!(sky_of(63), Sky::Rain);
+        let board = |state| Card::Scores {
+            league: "NFL".into(),
+            date: "2026-12-21".into(),
+            source: "ESPN".into(),
+            games: vec![Game {
+                id: "1".into(),
+                state,
+                detail: String::new(),
+                start: String::new(),
+                away: Side {
+                    name: String::new(),
+                    short: String::new(),
+                    score: String::new(),
+                    logo: None,
+                    winner: false,
+                    record: String::new(),
+                },
+                home: Side {
+                    name: String::new(),
+                    short: String::new(),
+                    score: String::new(),
+                    logo: None,
+                    winner: false,
+                    record: String::new(),
+                },
+                link: None,
+                situation: None,
+            }],
+        };
+        assert!(is_due(&board(GameState::Live), 0.0, 30_000.0) && !is_due(&board(GameState::Live), 0.0, 10_000.0));
+        assert!(!is_due(&board(GameState::Final), 0.0, 1e12));
+        assert_eq!(
+            request_of(&board(GameState::Final), "{}").and_then(|asked| asked.date),
+            Some(Some("2026-12-21".into()))
+        );
     }
 }
