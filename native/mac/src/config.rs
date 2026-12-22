@@ -119,7 +119,15 @@ pub fn write_cache(bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(new, path)
 }
 
+/// The folder `transcripts` beside the config (`transcripts.rs`).
+pub fn transcripts_dir() -> Option<PathBuf> {
+    Some(path()?.with_file_name("transcripts"))
+}
+
 pub fn remove_cache() {
+    if let Some(dir) = transcripts_dir() {
+        let _gone = std::fs::remove_dir_all(dir);
+    }
     if let Some(path) = cache_path() {
         let _gone = std::fs::remove_file(path);
     }

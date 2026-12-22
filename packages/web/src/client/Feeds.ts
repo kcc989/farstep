@@ -9,7 +9,9 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -18,6 +20,8 @@ import * as Stream from "effect/Stream";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
 import * as Reveal from "./Reveal.ts";
+import * as Session from "./Session.ts";
+import * as Transcripts from "./Transcripts.ts";
 
 /** A thread as the client shows it: the summary and the transcript so far. */
 export const ThreadView = Schema.Struct({
@@ -236,8 +240,15 @@ const nextFrame = Effect.raceFirst(
   Effect.sleep("requestAnimationFrame" in globalThis ? "100 millis" : "16 millis"),
 );
 
-/** Thread events as views, with the answer in progress let out at an even pace. */
-export const pacedViews = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
+/**
+ * Thread events as views, with the answer in progress let out at an even pace. `start` shows
+ * before the first event; `stored` hears each view of the stored entries, without a partial answer.
+ */
+export const pacedViews = <E, R>(
+  events: Stream.Stream<ThreadEvent, E, R>,
+  start: ThreadView = empty,
+  stored: (view: ThreadView) => void = () => {},
+) =>
   Stream.unwrap(
     Effect.gen(function* () {
       const queue = yield* Stream.toQueue(events, { capacity: "unbounded" });
@@ -262,6 +273,8 @@ export const pacedViews = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
               });
             } else paced = (yield* Queue.takeAll(queue)).reduce(arrive, paced);
 
+            if (paced.live.view !== from.paced.live.view) stored(paced.live.view);
+
             const shown = shownView(paced);
 
             if (from.shown === null || !sameView(from.shown, shown))
@@ -269,21 +282,30 @@ export const pacedViews = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
           }
         }).pipe(Effect.catchIf(Cause.isDone, () => Effect.succeed(undefined)));
 
-      return Stream.unfold({ paced: emptyPaced, shown: null }, step);
+      const first: Paced = { live: { view: start, draft: null }, answer: null };
+
+      return start.entries.length === 0
+        ? Stream.unfold({ paced: first, shown: null }, step)
+        : Stream.concat(Stream.make(start), Stream.unfold({ paced: first, shown: start }, step));
     }),
   );
 
 /**
- * Fold one live event into the view. Replays after a reconnect are deduplicated by entry id;
- * a rewind drops its entry and every later one.
+ * Fold one live event into the view. A replay's entry takes the place of the one with its id:
+ * a kept one may have its long texts cut. A rewind drops its entry and every later one.
  */
 export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
   ThreadEvent.match(event, {
     Summary: ({ thread }) => ({ ...view, summary: thread }),
-    Appended: ({ entry }) =>
-      view.entries.some((existing) => existing.id === entry.id)
+    Appended: ({ entry }) => {
+      const index = view.entries.findIndex((existing) => existing.id === entry.id);
+
+      if (index === -1) return { ...view, entries: [...view.entries, entry] };
+
+      return Equal.equals(view.entries[index], entry)
         ? view
-        : { ...view, entries: [...view.entries, entry] },
+        : { ...view, entries: view.entries.with(index, entry) };
+    },
     Delta: () => view,
     Rewound: ({ from }) => {
       const index = view.entries.findIndex((entry) => entry.id === from);
@@ -292,10 +314,14 @@ export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
     },
   });
 
+/** How often new messages of the thread on show are kept. */
+const KEEP_EVERY = "2 seconds";
+
 /**
  * The live transcript of one thread. The server replays the transcript and
  * then streams new entries; a dropped connection reconnects with backoff and
- * keeps showing the last view.
+ * keeps showing the last view. A thread that was open before shows its kept
+ * messages first.
  */
 export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/ThreadFeed", {
   args: { threadId: ThreadId },
@@ -306,13 +332,52 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
       const client = yield* ApiClient;
 
       return ({ threadId }) =>
-        UiRpc.wrapStream(client.WatchThread({ threadId })).pipe(
-          Stream.tapError(() => Query.reconnecting),
-          Stream.retry(
-            Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")]),
-          ),
-          Stream.orDie,
-          pacedViews,
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const owner = Session.owner();
+            const kept = owner === null ? Option.none() : yield* Transcripts.read(owner, threadId);
+            let news: ThreadView | null = null;
+
+            const keep = Effect.suspend(() => {
+              const view = news;
+
+              news = null;
+
+              return owner === null || view === null || view.entries.length === 0
+                ? Effect.void
+                : Transcripts.keep(owner, threadId, view);
+            });
+
+            yield* Effect.addFinalizer(() => keep);
+            yield* Effect.sleep(KEEP_EVERY).pipe(
+              Effect.andThen(keep),
+              Effect.forever,
+              Effect.forkScoped,
+            );
+
+            const events = UiRpc.wrapStream(client.WatchThread({ threadId })).pipe(
+              Stream.tapError((error) =>
+                Predicate.isTagged(error, "NotFound") && owner !== null
+                  ? Transcripts.forget(owner, threadId).pipe(Effect.andThen(Query.reconnecting))
+                  : Query.reconnecting,
+              ),
+              Stream.retry(
+                Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")]),
+              ),
+              Stream.orDie,
+            );
+
+            return pacedViews(
+              events,
+              Option.match(kept, {
+                onNone: () => empty,
+                onSome: (transcript) => ({ ...transcript, live: null }),
+              }),
+              (view) => {
+                news = view;
+              },
+            );
+          }),
         );
     }),
   );

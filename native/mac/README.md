@@ -174,8 +174,9 @@ project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.
 
 The lists of projects, chats and threads, and usage, are kept in `cache.json` beside the config
-(`src/cache.rs`): a screen shows the last answer at once, then the Api's new one. Sign out deletes
-the file.
+(`src/cache.rs`): a screen shows the last answer at once, then the Api's new one. The messages
+of the last 200 chats and threads that were open are in `transcripts` beside it
+(`src/transcripts.rs`). Sign out deletes both.
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
 Dismiss, and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
