@@ -72,6 +72,11 @@ const SCENES: &[Scene] = &[
         open(s, Route::Projects);
         projects::fresh(s);
     }),
+    // The dialog behind "Icon and color" in a project's menu.
+    ("look", |s| {
+        open(s, Route::Home);
+        s.layer = Some(layer::Layer::Look("proj_farstep".into()));
+    }),
     ("memory", |s| open(s, Route::Memory)),
     ("device", |s| open(s, Route::Device)),
     ("schedules", |s| open_window(s, Route::Schedules("proj_farstep".into()))),

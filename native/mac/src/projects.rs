@@ -180,6 +180,8 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
             environment_id: None,
             model: Some(model),
             pinned: None,
+            icon: None,
+            hue: None,
         })
         .map_err(|e| error_text(e, NOT_CREATED))?;
     for file in &form.files {

@@ -410,6 +410,8 @@ pub fn save_instructions(s: &mut State) {
         environment_id: None,
         model: None,
         pinned: None,
+        icon: None,
+        hue: None,
     };
     run_jobs(s, move |client, send| {
         if client.call::<UpdateProject>(&payload).is_err() {

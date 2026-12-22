@@ -14,6 +14,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{self, sans};
 use crate::ui::context::format_bytes;
+use crate::ui::look;
 
 /// Adds a shadow token's layers to an element.
 pub fn elevate(mut element: El, layers: &[Shadow]) -> El {
@@ -570,7 +571,7 @@ pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachmen
             el().py(10.0)
                 .px(16.0)
                 .radius(18.0)
-                .fill(p.bubble.c())
+                .fill(look::bubble(s, p))
                 .child(label(text, sans(14.5, 22.475, 400.0), p.ink.c()).wrap().selectable(true)),
         );
     }

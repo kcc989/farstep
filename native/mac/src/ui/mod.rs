@@ -11,6 +11,7 @@ mod general;
 mod home;
 mod integrations;
 mod layer;
+mod look;
 mod mcp;
 mod memory;
 mod models;

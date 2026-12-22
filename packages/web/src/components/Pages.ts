@@ -6,7 +6,7 @@ import {
   pickerModels,
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { Project } from "@farstep/contract/Project";
+import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -42,7 +42,7 @@ import {
 } from "../client/Onboarding.ts";
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
-import { icon } from "../ui/Icons.ts";
+import { icon, mark } from "../ui/Icons.ts";
 import { ModelMenu } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { ThreadPage } from "./ThreadPage.ts";
@@ -253,6 +253,7 @@ export const NewChatPage = Html.component({
               },
             )
           : null,
+        h.div.class("new-chat-mark").children(mark(h, 52)),
         h.h1.class("new-chat-title").children("What can I help with?"),
         h.form
           .class("new-chat-form")
@@ -630,7 +631,12 @@ export const ProjectsPage = Html.component({
                       .class("card")
                       .attr("href", AppRoute.Project.href({ params: { projectId: project.id } }))
                       .children(
-                        h.h3.children(project.name),
+                        h.h3.children(
+                          h.span
+                            .class("project-icon", `hue-${hueOf(project)}`)
+                            .children(icon(h, iconOf(project))),
+                          project.name,
+                        ),
                         h.p
                           .class("muted")
                           .children(

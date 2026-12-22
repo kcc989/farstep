@@ -2,6 +2,7 @@
 
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
+use super::look::project_icon;
 use super::parts::{glyph_box, icon, label, link, state_glyph};
 use crate::app::{Route, State};
 use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState};
@@ -41,7 +42,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
 
 /// `.side-brand`: the mark, which goes Home, and the collapse button.
 fn brand(p: &Palette) -> El {
-    let tile = el().size(24.0, 24.0).radius(7.0).fill(p.ink.c()).center().child(icon(&icons::MARK, 24.0, p.canvas.c()));
+    let mark = icon(&icons::MARK, 26.0, p.ink.c());
     let button = row()
         .key("brand")
         .h(40.0)
@@ -50,7 +51,7 @@ fn brand(p: &Palette) -> El {
         .gap(10.0)
         .items_center()
         .radius(tokens::RADIUS_BUTTON)
-        .child(tile)
+        .child(mark)
         .hover_fill(p.side_hover.c())
         .child(label("Farstep", sans(17.0, 17.0, 600.0).tracking(-0.17), p.ink.c()).grow(1.0));
     let collapse =
@@ -184,13 +185,14 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     let mark = row_mark(p, project);
     let trailing =
         (draft.is_some() || mark.is_some()).then(|| row().gap(8.0).items_center().children(draft).children(mark));
-    let glyph = if is_chat(project) { &icons::CHAT } else { &icons::FOLDER };
+    let glyph =
+        if is_chat(project) { icon(&icons::CHAT, 17.0, p.side_ink2.c()) } else { project_icon(p, project, 17.0) };
     let anchor = format!("row-menu-{}", project.id);
     let of = project.clone();
     let more = row_button(p, &icons::MORE, selected, "More")
         .key(anchor.clone())
         .on_press(move |_: &mut State, tx: &mut Tx| row_menu(tx, &anchor, &of));
-    let line = side_row(p, Some(icon(glyph, 17.0, p.side_ink2.c())), &project.name, selected, trailing);
+    let line = side_row(p, Some(glyph), &project.name, selected, trailing);
     col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 

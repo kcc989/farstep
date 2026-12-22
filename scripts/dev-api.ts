@@ -201,6 +201,8 @@ const projects: Array<Project> = [
   {
     id: projectId,
     name: "Farstep",
+    icon: "keyboard",
+    hue: "violet",
     instructions: "Keep changes small. Open one pull request per task.",
     repositories: [
       { slug: "kcc989/farstep", defaultBranch: "main" },
@@ -219,6 +221,21 @@ const projects: Array<Project> = [
     ],
     createdAt: now - 2 * 24 * 60 * MINUTE,
   },
+  ...[
+    { key: "proj_notes", name: "Field notes", icon: "book" as const, hue: "teal" as const },
+    { key: "proj_reports", name: "Reports app", icon: "chart" as const, hue: "orange" as const },
+    { key: "proj_server", name: "Home server", icon: "terminal" as const, hue: "pink" as const },
+  ].map(({ key, ...look }, index) => ({
+    ...look,
+    id: ProjectId.make(key),
+    instructions: "",
+    repositories: [],
+    environmentId: null,
+    model: null,
+    orchestratorId: ThreadId.make(`thr_${key}`),
+    mcp: [],
+    createdAt: now - (3 + index) * 24 * 60 * MINUTE,
+  })),
   // A standalone chat whose answer used the web: its steps show under the question.
   {
     id: ProjectId.make("chat_safari"),

@@ -52,12 +52,8 @@ fn context_of(s: &State) -> Option<&ContextUsage> {
 
 /// The send button: a 32px ink circle with an up arrow (`.send-button`), dimmed while empty.
 fn send_button(p: &Palette, enabled: bool) -> El {
-    let alpha = if enabled { 1.0 } else { 0.3 };
-    el().size(32.0, 32.0).radius(999.0).fill(theme::mix(p.ink, p.raised, alpha)).center().child(icon(
-        &icons::ARROW_UP_W24,
-        16.0,
-        theme::mix(p.sheet, p.raised, alpha),
-    ))
+    let (fill, ink) = if enabled { (p.primary.c(), p.on_primary.c()) } else { (p.track.c(), p.ink3.c()) };
+    el().size(32.0, 32.0).radius(999.0).fill(fill).center().child(icon(&icons::ARROW_UP_W24, 16.0, ink))
 }
 
 /// Everything a message can take with it: files, skills, resources, and which tools are on.

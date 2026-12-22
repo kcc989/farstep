@@ -379,6 +379,8 @@ pub struct State {
     pub tasks_open: bool,
     /// The newest message is far below what is on show.
     pub far_up: bool,
+    /// How much of the transcript there was when the reader went up.
+    pub seen: usize,
     /// The forms on Settings > Integrations.
     pub integrations: crate::integrations::Forms,
     /// The memory browser on Settings, Memory and on a project's settings.
@@ -547,6 +549,14 @@ pub enum Filter {
 }
 
 impl State {
+    /// Remembers how much there was to read when the reader left the newest message.
+    pub fn set_far_up(&mut self, far: bool) {
+        if far && !self.far_up {
+            self.seen = self.data.entries.len();
+        }
+        self.far_up = far;
+    }
+
     /// Puts `text` in the message box. The keys stay in it: a new `TextEdit` has no focus.
     pub fn set_draft(&mut self, text: String) {
         let focused = self.draft.focused;
@@ -625,6 +635,7 @@ impl Default for State {
             unused_edit: rune::TextEdit::default(),
             tasks_open: false,
             far_up: false,
+            seen: 0,
             integrations: crate::integrations::Forms::default(),
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
@@ -1017,6 +1028,8 @@ pub fn save_project(s: &mut State) {
         environment_id: None,
         model: Some(s.project_model.clone().filter(|choice| !choice.model.trim().is_empty())),
         pinned: None,
+        icon: None,
+        hue: None,
     };
     run_then_reload(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
 }
@@ -1051,6 +1064,8 @@ pub fn save_environment(s: &mut State) {
             environment_id: Some(Some(saved.id)),
             model: None,
             pinned: None,
+            icon: None,
+            hue: None,
         };
         client.call::<UpdateProject>(&link).is_ok()
     });
@@ -1367,6 +1382,8 @@ fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<Model
             environment_id: None,
             model: Some(Some(model)),
             pinned: None,
+            icon: None,
+            hue: None,
         };
         client.call::<UpdateProject>(&payload).map_err(|_| "The model could not be set.".to_owned())?;
     }

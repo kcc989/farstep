@@ -4,6 +4,7 @@
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::composer::composer;
+use super::look::project_icon;
 use super::parts::{
     activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button, tool_button,
     user_message, waiting_messages,
@@ -22,6 +23,7 @@ use crate::generated::contract::{
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::layer::is_chat;
 use crate::reveal::{shown, steady_id, writing};
 use crate::theme::{mono, sans};
 use crate::web::steps_live;
@@ -186,8 +188,10 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
         .child(label(state_label(thread.state), sans(12.0, 18.0, 500.0), pill_ink));
     let right = s.right;
     // The thread beside the page has its Close button there, and no way up to the project.
+    let look = s.data.project.as_ref().filter(|project| !is_chat(project));
     let crumb = (!right).then(|| {
         [
+            row().pr(10.0).children(look.map(|project| project_icon(p, project, 17.0))),
             link(label(project, sans(13.0, 19.5, 400.0), p.ink3.c()), Route::Project(project_id.to_owned())),
             el().w(10.0),
             icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
@@ -475,7 +479,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .px(if split { 24.0 } else { 40.0 })
         .pb(190.0)
         .scroll(ScrollSpec { stick_bottom: true })
-        .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).far_up = far)
+        .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
     let column = col().w_full().max_w(tokens::COMPOSER_WIDTH);
     let dock = dock(p, split, column.children(over_composer(s, p)).child(composer(s, p, placeholder)));

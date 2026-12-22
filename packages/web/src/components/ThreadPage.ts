@@ -8,7 +8,7 @@ import {
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { resolveControls } from "@farstep/contract/Controls";
-import { type Project, repositoryHost } from "@farstep/contract/Project";
+import { hueOf, iconOf, type Project, repositoryHost } from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
   type Attachment,
@@ -967,6 +967,7 @@ const header = (
   h: H,
   summary: ThreadSummary,
   projectId: string,
+  project: Project | null,
   projectName: string,
   conversation: boolean,
   tabs: Content | null,
@@ -1001,6 +1002,9 @@ const header = (
       )
       .attr("aria-label", worker ? "Back to the project" : "Projects")
       .children(icon(h, "back", 18)),
+    project === null
+      ? null
+      : h.span.class("project-icon", `hue-${hueOf(project)}`).children(icon(h, iconOf(project))),
     worker
       ? h.a
           .class("crumb")
@@ -3639,7 +3643,10 @@ export const ThreadPageNoDeps = Html.component({
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
 
         return h.section
-          .class("thread")
+          .class(
+            "thread",
+            project !== null && !conversation && `project-tint hue-${hueOf(project)}`,
+          )
           .attr("data-thread", h.props.threadId)
           .children(
             summary === null
@@ -3648,6 +3655,7 @@ export const ThreadPageNoDeps = Html.component({
                   h,
                   summary,
                   h.props.projectId,
+                  project,
                   projectName,
                   conversation,
                   orchestrator
@@ -3754,7 +3762,10 @@ export const ThreadPageNoDeps = Html.component({
                         .attr("aria-label", "Jump to the latest message")
                         .attr("title", "Jump to the latest message")
                         .onMount(JumpToLatest())
-                        .children(icon(h, "arrowDown", 16, 2)),
+                        .children(
+                          icon(h, "arrowDown", 16, 2),
+                          h.span.class("jump-label").children("New messages"),
+                        ),
                       summary?.state === "Working" && tasks.length > 0
                         ? taskList(
                             h,

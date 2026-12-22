@@ -47,7 +47,7 @@ fn close(s: &mut State) {
 }
 
 /// `.auth-sheet`: a card in the middle, with a title.
-fn sheet(p: &Palette, width: f32, title: &str) -> El {
+pub fn sheet(p: &Palette, width: f32, title: &str) -> El {
     elevate(col().w(width).max_h(640.0).padding(24.0).gap(12.0).radius(20.0).fill(p.sheet.c()), p.e2)
         .child(label(title, sans(21.0, 31.5, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
 }
@@ -212,6 +212,7 @@ pub fn view(s: &State, p: &Palette, height: f32) -> Option<El> {
         Layer::Keys => keys(p),
         Layer::NewProject(form) => super::projects::dialog(s, p, form, height),
         Layer::Delete(_, name) => delete(p, name),
+        Layer::Look(id) => super::look::picker(p, s.data.projects.iter().find(|project| project.id == *id)?),
     };
     let panel = panel.key("layer").modal(true, close);
     let scrim = col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).fill(p.scrim.c());
