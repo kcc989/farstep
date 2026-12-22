@@ -284,6 +284,7 @@ pub fn pin(s: &mut State, id: String, pinned: bool) {
     let Some(project) = s.data.projects.iter_mut().find(|project| project.id == id) else { return };
     project.pinned = Some(Some(pinned));
     let payload = UpdateProjectPayload {
+        deploy: None,
         project_id: id,
         name: None,
         instructions: None,
@@ -321,6 +322,7 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
     }
     crate::window::tell_page(s);
     let payload = UpdateProjectPayload {
+        deploy: None,
         project_id: id.to_owned(),
         name: None,
         instructions: None,
@@ -346,6 +348,7 @@ pub fn rename_chat(s: &mut State) {
     let Some(chat) = s.data.projects.iter_mut().find(|chat| chat.id == id && !name.is_empty()) else { return };
     chat.name.clone_from(&name);
     let payload = UpdateProjectPayload {
+        deploy: None,
         project_id: id,
         name: Some(Some(name)),
         instructions: None,

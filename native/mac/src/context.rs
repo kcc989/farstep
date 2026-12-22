@@ -445,6 +445,7 @@ pub fn save_instructions(s: &mut State) {
         project.instructions.clone_from(&edit.text);
     }
     let payload = UpdateProjectPayload {
+        deploy: None,
         project_id: id.clone(),
         instructions: Some(Some(edit.text.clone())),
         name: None,

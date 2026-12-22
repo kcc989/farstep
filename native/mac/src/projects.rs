@@ -247,6 +247,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
     // This also brings a project from an earlier try up to date with the form.
     client
         .call::<UpdateProject>(&UpdateProjectPayload {
+            deploy: None,
             project_id: form.id.clone(),
             name: Some(Some(name)),
             instructions: None,
