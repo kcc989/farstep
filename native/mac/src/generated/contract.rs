@@ -336,6 +336,8 @@ pub enum ThreadKind {
     Orchestrator,
     #[serde(rename = "worker")]
     Worker,
+    #[serde(rename = "reviewer")]
+    Reviewer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -370,6 +372,8 @@ pub struct ChangeRequest {
     pub state: ChangeRequestState,
     #[serde(rename = "baseState", default, skip_serializing_if = "Option::is_none")]
     pub base_state: Option<ChangeRequestBaseState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -459,6 +463,8 @@ pub struct ThreadSummary {
     pub branch: Option<String>,
     #[serde(rename = "prUrl", default)]
     pub pr_url: Option<String>,
+    #[serde(rename = "prHead", default, skip_serializing_if = "Option::is_none")]
+    pub pr_head: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<ChangeRequest>,
     #[serde(default)]
@@ -1284,6 +1290,140 @@ pub struct SendReviewPayload {
     pub request_id: String,
     pub comments: Vec<ReviewComment>,
     pub note: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListReviewsPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReviewState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "skipped")]
+    Skipped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Severity {
+    #[serde(rename = "high")]
+    High,
+    #[serde(rename = "medium")]
+    Medium,
+    #[serde(rename = "low")]
+    Low,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum FindingStatus {
+    #[serde(rename = "open")]
+    Open,
+    #[serde(rename = "fixed")]
+    Fixed,
+    #[serde(rename = "dismissed")]
+    Dismissed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Finding {
+    pub id: String,
+    pub severity: Severity,
+    pub title: String,
+    pub explanation: String,
+    pub path: String,
+    pub side: DiffSide,
+    pub line: Num,
+    pub code: String,
+    pub status: FindingStatus,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Review {
+    pub id: String,
+    #[serde(rename = "agentId")]
+    pub agent_id: String,
+    #[serde(rename = "agentName")]
+    pub agent_name: String,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "reviewerId")]
+    pub reviewer_id: String,
+    pub repository: String,
+    pub head: String,
+    pub state: ReviewState,
+    pub summary: String,
+    #[serde(default)]
+    pub problem: Option<String>,
+    pub findings: Vec<Finding>,
+    pub rounds: Num,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartReviewPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "agentId", default)]
+    pub agent_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SetFindingPayloadStatus {
+    #[serde(rename = "open")]
+    Open,
+    #[serde(rename = "dismissed")]
+    Dismissed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetFindingPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "reviewId")]
+    pub review_id: String,
+    #[serde(rename = "findingId")]
+    pub finding_id: String,
+    pub status: SetFindingPayloadStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReviewAgent {
+    pub id: String,
+    pub name: String,
+    pub instructions: String,
+    pub enabled: bool,
+    pub fix: bool,
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub model: Option<ModelChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveReviewAgentPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub agent: ReviewAgent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeleteReviewAgentPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "agentId")]
+    pub agent_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3461,6 +3601,62 @@ impl Rpc for SendReview {
     const TAG: &'static str = "SendReview";
     type Payload = SendReviewPayload;
     type Success = ();
+}
+
+/// The `ListReviews` RPC.
+pub struct ListReviews;
+
+impl Rpc for ListReviews {
+    const TAG: &'static str = "ListReviews";
+    type Payload = ListReviewsPayload;
+    type Success = Vec<Review>;
+}
+
+/// The `StartReview` RPC.
+pub struct StartReview;
+
+impl Rpc for StartReview {
+    const TAG: &'static str = "StartReview";
+    type Payload = StartReviewPayload;
+    type Success = ();
+}
+
+/// The `SetFinding` RPC.
+pub struct SetFinding;
+
+impl Rpc for SetFinding {
+    const TAG: &'static str = "SetFinding";
+    type Payload = SetFindingPayload;
+    type Success = Review;
+}
+
+pub type ListReviewAgentsPayload = GetProjectPayload;
+
+/// The `ListReviewAgents` RPC.
+pub struct ListReviewAgents;
+
+impl Rpc for ListReviewAgents {
+    const TAG: &'static str = "ListReviewAgents";
+    type Payload = ListReviewAgentsPayload;
+    type Success = Vec<ReviewAgent>;
+}
+
+/// The `SaveReviewAgent` RPC.
+pub struct SaveReviewAgent;
+
+impl Rpc for SaveReviewAgent {
+    const TAG: &'static str = "SaveReviewAgent";
+    type Payload = SaveReviewAgentPayload;
+    type Success = Vec<ReviewAgent>;
+}
+
+/// The `DeleteReviewAgent` RPC.
+pub struct DeleteReviewAgent;
+
+impl Rpc for DeleteReviewAgent {
+    const TAG: &'static str = "DeleteReviewAgent";
+    type Payload = DeleteReviewAgentPayload;
+    type Success = Vec<ReviewAgent>;
 }
 
 /// The `SetAutoFix` RPC.

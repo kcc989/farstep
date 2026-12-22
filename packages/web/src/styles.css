@@ -10513,3 +10513,189 @@ a.game:hover .game-logo-image img {
 .org-total-value {
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- Review agents ---------- */
+
+.review-agents {
+  display: flex;
+  flex-direction: column;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  gap: 10px;
+}
+
+.review-agents-none {
+  display: none;
+}
+
+.review-agent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.review-agent-head {
+  display: flex;
+  align-items: center;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  gap: 6px;
+}
+
+.review-agent-head a {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.review-agent-head a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.review-agent-state {
+  color: var(--ink-3);
+}
+
+.review-agent-note {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.review-agent-note.danger {
+  color: var(--danger);
+}
+
+.review-agents-foot {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: -8px;
+}
+
+.findings {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  gap: 2px;
+  list-style: none;
+}
+
+.finding-row {
+  display: flex;
+  width: calc(100% + 16px);
+  align-items: baseline;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 8px;
+  margin: 0 -8px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  gap: 8px;
+  text-align: left;
+}
+
+.finding-row:hover {
+  background: var(--sunken);
+}
+
+.finding-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.finding-title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.finding-where {
+  overflow: hidden;
+  color: var(--ink-3);
+  font: 11.5px var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.finding-severity {
+  flex: none;
+  min-width: 48px;
+  color: var(--ink-3);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.finding-high {
+  color: var(--danger);
+}
+
+.finding-medium {
+  color: var(--ink);
+}
+
+.finding-closed .finding-title {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+
+.finding-detail {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0 10px 56px;
+  font-size: 13px;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+.finding-detail p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.review-found {
+  margin-bottom: 8px;
+}
+
+.review-found-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.review-agent-row-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.review-agent-row-sub {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-agent-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.review-agent-fix {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}

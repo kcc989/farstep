@@ -53,6 +53,7 @@ import {
   repositoryHost,
 } from "@farstep/contract/Project";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
+import { MAX_REVIEW_AGENTS, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
 import { scheduleProblem } from "@farstep/contract/Schedule";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
@@ -583,6 +584,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (props.ci !== undefined && target.write) return denied("a pipeline cannot push");
 
+        if (props.reviewer === true && target.write) return denied("a reviewer cannot push");
+
         const own = target.fork !== null && target.fork === props.threadId;
 
         if (target.fork !== null && target.write && !own)
@@ -849,6 +852,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (kind === null) return null;
 
         if (kind.write && props.ci !== undefined) return denied("a pipeline cannot change GitHub");
+
+        if (kind.write && props.reviewer === true) return denied("a reviewer cannot change GitHub");
 
         const access =
           system || props.threadId === null
@@ -1184,7 +1189,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (url.hostname === SetupCache.SNAPSHOT_HOST)
           return yield* snapshotHost(props, environment, request, url);
 
-        const secrets: ReadonlyArray<NetworkSecret> = environment?.secrets ?? [];
+        const secrets: ReadonlyArray<NetworkSecret> =
+          props.reviewer === true ? [] : (environment?.secrets ?? []);
 
         const sealed: Readonly<Record<string, string>> =
           environment === null ? {} : yield* owner().sealedSecrets(environment.id);
@@ -1192,6 +1198,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // Linear's API is open to every chat while Linear is connected; the token stays here.
         const linearHost =
           props.ci === undefined &&
+          props.reviewer !== true &&
           url.hostname === Linear.API_HOST &&
           (yield* owner().linearAuth()) !== null;
 
@@ -1464,9 +1471,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const project = projects.getByName(props.projectId);
         const threadId = props.threadId ?? props.clientId ?? "";
         const all = yield* project.threads();
-        const self = all.find((thread) => thread.id === threadId);
 
-        if (self === undefined) return denied("the project server needs a thread of this project");
+        const self =
+          all.find((thread) => thread.id === threadId) ?? (yield* project.reviewer(threadId));
+
+        if (self === null) return denied("the project server needs a thread of this project");
 
         const text = yield* Effect.tryPromise(() => request.text()).pipe(
           Effect.catch(() => Effect.succeed("")),
@@ -1505,6 +1514,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           storedDiff: (id) => threads.getByName(id).changeDiff(),
           approve,
           land: (id, head) => threads.getByName(id).landApproved(head, id === threadId),
+          reviews: (id) => project.reviews(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
               Effect.flatMap((found) => found.stub.checks(repository, [sha])),
@@ -1560,6 +1570,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           {
             change,
             owner: ownerTools,
+            submitReview: (result) => project.submitReview(threadId, result),
             refusal: (tool, readOnly) => stub.refusalOf(tool, readOnly),
             threads: project.threads(),
             start: (title, task) => project.agentStart(threadId, title, task),
@@ -3008,6 +3019,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const { repositories } = yield* stub.get();
 
+              yield* stub.dropReviews(null);
+
               yield* Effect.forEach(
                 yield* stub.threads(),
                 (thread) =>
@@ -3278,6 +3291,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
 
+              // A reviewer's workspace starts with its review.
+              if (summary.kind === "reviewer") return;
+
               // A thread that never ran a turn does not know its repositories yet.
               if (yield* stub.warm(null))
                 yield* projects.getByName(summary.projectId).warmThread(summary.id, summary.kind);
@@ -3326,6 +3342,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A project chat cannot be deleted." });
 
               yield* stub.erase();
+              yield* (yield* projectOf(summary.projectId)).dropReviews(summary.id);
 
               // The thread's copies of stored repositories go with it.
               const project = yield* (yield* projectOf(summary.projectId)).get();
@@ -3666,6 +3683,72 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 );
             }).pipe(asApiError),
 
+          ListReviews: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.reviews(payload.threadId)),
+              asApiError,
+            ),
+
+          StartReview: (payload) =>
+            Effect.gen(function* () {
+              const { summary } = yield* threadOf(payload.threadId);
+
+              const problem = yield* projects
+                .getByName(summary.projectId)
+                .startReview(payload.threadId, payload.agentId);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+            }).pipe(asApiError),
+
+          SetFinding: (payload) =>
+            Effect.gen(function* () {
+              const { summary } = yield* threadOf(payload.threadId);
+
+              const review = yield* projects
+                .getByName(summary.projectId)
+                .setFinding(payload.threadId, payload.reviewId, payload.findingId, payload.status);
+
+              return review ?? (yield* notFound("finding", payload.findingId));
+            }).pipe(asApiError),
+
+          ListReviewAgents: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.reviewAgents()),
+              asApiError,
+            ),
+
+          SaveReviewAgent: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const problem = reviewAgentProblem(payload.agent);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              // The id is a part of a storage key and of message ids.
+              if (!/^[\w-]{1,60}$/.test(payload.agent.id))
+                return yield* new Invalid({ message: "The agent's id is not valid." });
+
+              yield* onlyTeamThings([payload.agent.model], null);
+
+              const saved = yield* stub.saveReviewAgent({
+                ...payload.agent,
+                name: payload.agent.name.trim(),
+              });
+
+              return (
+                saved ??
+                (yield* new Invalid({
+                  message: `A project can have ${MAX_REVIEW_AGENTS} review agents.`,
+                }))
+              );
+            }).pipe(asApiError),
+
+          DeleteReviewAgent: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.deleteReviewAgent(payload.agentId)),
+              asApiError,
+            ),
+
           SetAutoFix: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => stub.setAutoFix(payload.on)),
@@ -3710,6 +3793,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (upTo !== null && !(Number.isSafeInteger(upTo) && upTo > 0))
                 return yield* new Invalid({ message: "Pick a message to fork from." });
+
+              if (summary.kind === "reviewer")
+                return yield* new Invalid({ message: "A review can't be forked." });
 
               const source = projects.getByName(summary.projectId);
 

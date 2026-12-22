@@ -5,7 +5,8 @@ import { ThreadState } from "./Project.ts";
 
 export { ThreadState };
 
-export const ThreadKind = Schema.Literals(["orchestrator", "worker"]);
+/** A "reviewer" reads another thread's change for a review agent. It is in no thread list. */
+export const ThreadKind = Schema.Literals(["orchestrator", "worker", "reviewer"]);
 
 export type ThreadKind = typeof ThreadKind.Type;
 
@@ -82,6 +83,11 @@ export const ChangeRequest = Schema.Struct({
    * newer work, or it lacks work that changed the same lines. Missing: not known.
    */
   baseState: Schema.optionalKey(Schema.Literals(["current", "behind", "conflict"])),
+  /**
+   * Names what the change adds and removes, whatever commit it is on. A commit that only
+   * takes in newer work of the base keeps it, so its review still holds.
+   */
+  patch: Schema.optionalKey(Schema.String),
 });
 
 export type ChangeRequest = typeof ChangeRequest.Type;
@@ -133,6 +139,8 @@ export const ThreadSummary = Schema.Struct({
   reauthUrl: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
   prUrl: Schema.NullOr(Schema.String),
+  /** The newest commit the thread pushed to its pull request. */
+  prHead: Schema.optionalKey(Schema.String),
   /** The change to a repository stored in Farstep, which has no pull requests. */
   change: Schema.optionalKey(ChangeRequest),
   model: Schema.NullOr(ModelChoice),

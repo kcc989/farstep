@@ -12,6 +12,7 @@ import { McpPage } from "./Mcp.ts";
 import { ProjectMemoryPage } from "./Memory.ts";
 import { ProjectPeoplePage } from "./ProjectPeople.ts";
 import { ProjectSettingsPage } from "./ProjectSettings.ts";
+import { ReviewAgentsPage } from "./ReviewAgents.ts";
 import { SchedulesPage } from "./Schedules.ts";
 import { SkillsPage } from "./Skills.ts";
 
@@ -33,6 +34,7 @@ const sections: Record<ProjectSection, { readonly label: string; readonly glyph:
   mcp: { label: "MCP connections", glyph: "link" },
   skills: { label: "Skills and plugins", glyph: "star" },
   projectControls: { label: "Agent controls", glyph: "sliders" },
+  reviewAgents: { label: "Review agents", glyph: "search" },
   schedules: { label: "Scheduled tasks", glyph: "clock" },
 };
 
@@ -55,6 +57,8 @@ const show = (section: ProjectSection, projectId: string) => {
       return Navigation.Skills.replace(to);
     case "projectControls":
       return Navigation.ProjectControls.replace(to);
+    case "reviewAgents":
+      return Navigation.ReviewAgents.replace(to);
     case "schedules":
       return Navigation.Schedules.replace(to);
   }
@@ -101,6 +105,7 @@ export const ProjectSettingsWindow = Html.component({
         mcp: () => McpPage(h, options),
         skills: () => SkillsPage(h, options),
         projectControls: () => ProjectControlsPage(h, options),
+        reviewAgents: () => ReviewAgentsPage(h, options),
         schedules: () => SchedulesPage(h, options),
       };
 

@@ -24,6 +24,7 @@ SCREENS=(
   "memory /settings/memory"
   "device /settings/device"
   "schedules /p/proj_farstep/schedules"
+  "review-agents /p/proj_farstep/review-agents"
   "general /p/proj_farstep/settings"
   "project-memory /p/proj_farstep/memory"
   "environment /p/proj_farstep/environment"

@@ -521,6 +521,49 @@ const WORKSPACE_KEYS = {
 const offered = (controls: EffectiveControls, key: string, readOnly: boolean) =>
   decide(controls, key, readOnly) !== "deny";
 
+/** Search for an agent that has no shell: a reviewer. The others search with bash. */
+const searchTools = (host: PiHost) =>
+  defineExtension({
+    name: "farstep.search",
+    tools: [
+      defineTool({
+        name: "grep",
+        description:
+          "Search file contents under a folder with an extended regular expression. Returns path:line:text.",
+        parameters: obj({ pattern: str(), path: str(), glob: opt(str()) }),
+        replay: "safe",
+        execute: async (args, api) =>
+          guarded(host, api, "read", true, JSON.stringify(args), async () => {
+            const only = args.glob === undefined ? "" : ` --include=${quoteSh(args.glob)}`;
+
+            const result = await host.runPromise(
+              host.sh(
+                `grep -rnIE --exclude-dir=.git --exclude-dir=node_modules${only} -e ${quoteSh(args.pattern)} -- ${quoteSh(args.path)} | cut -c1-400 | head -300`,
+              ),
+            );
+
+            return text(result.output === "" ? "No match." : result.output);
+          }),
+      }),
+      defineTool({
+        name: "glob",
+        description: "List files under a folder whose name fits a pattern such as *.ts.",
+        parameters: obj({ pattern: str(), path: str() }),
+        replay: "safe",
+        execute: async (args, api) =>
+          guarded(host, api, "read", true, JSON.stringify(args), async () => {
+            const result = await host.runPromise(
+              host.sh(
+                `find ${quoteSh(args.path)} \\( -name .git -o -name node_modules \\) -prune -o -type f -name ${quoteSh(args.pattern)} -print | head -500`,
+              ),
+            );
+
+            return text(result.output === "" ? "No match." : result.output);
+          }),
+      }),
+    ],
+  });
+
 const codingTools = (host: PiHost, controls: EffectiveControls) => {
   const shell = (script: string) => host.runPromise(host.sh(script));
 
@@ -1127,6 +1170,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       const extensions = [
         ...(worker ? [workspace, planTools] : []),
+        ...(context.kind === "reviewer" ? [workspace, searchTools(host)] : []),
         mcp,
         ...(search === null ? [] : [search]),
         web,

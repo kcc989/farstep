@@ -29,6 +29,7 @@ mod memory;
 mod projects;
 mod repos;
 mod reveal;
+mod reviews;
 mod rpc;
 mod sizes;
 mod slash;
@@ -100,6 +101,15 @@ const SCENES: &[Scene] = &[
     ("memory", |s| open(s, Route::Memory)),
     ("device", |s| open(s, Route::Device)),
     ("schedules", |s| open_window(s, Route::Schedules("proj_farstep".into()))),
+    ("review-agents", |s| open_window(s, Route::ReviewAgents("proj_farstep".into()))),
+    // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
+    ("change", |s| open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()))),
+    ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
+    ("finding-open", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        s.reviews.expanded =
+            s.data.reviews.first().and_then(|review| Some((review.id.clone(), review.findings.first()?.id.clone())));
+    }),
     ("general", |s| open_window(s, Route::ProjectSettings("proj_farstep".into()))),
     ("project-memory", |s| open_window(s, Route::ProjectMemory("proj_farstep".into()))),
     ("environment", |s| open_window(s, Route::Environment("proj_farstep".into()))),

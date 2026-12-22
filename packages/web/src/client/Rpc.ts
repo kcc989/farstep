@@ -14,6 +14,7 @@ export const IssuesTag = Query.Tag("issues");
 export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 export const PipelinesTag = Query.Tag("pipelines");
+export const ReviewsTag = Query.Tag("reviews");
 
 /* Queries and stream queries: fetched and cached by the runtime, never copied into a Model. */
 
@@ -971,6 +972,63 @@ export class SendReview extends UiRpc.CommandService<SendReview>()("farstep/Send
   tag: "SendReview",
   invalidates: () => [ThreadsTag],
 }) {}
+
+/* ---------- review agents ---------- */
+
+/** What the review agents found in one thread's change. A review runs for minutes. */
+export class ListReviews extends UiRpc.QueryService<ListReviews>()("farstep/ListReviews", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListReviews",
+  tags: [ReviewsTag],
+  staleTime: "3 seconds",
+  refetchInterval: "6 seconds",
+}) {}
+
+export class ListReviewAgents extends UiRpc.QueryService<ListReviewAgents>()(
+  "farstep/ListReviewAgents",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListReviewAgents",
+    tags: [ReviewsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class StartReview extends UiRpc.CommandService<StartReview>()("farstep/StartReview", {
+  group: Api,
+  client: ApiClient,
+  tag: "StartReview",
+  invalidates: () => [ReviewsTag],
+}) {}
+
+export class SetFinding extends UiRpc.CommandService<SetFinding>()("farstep/SetFinding", {
+  group: Api,
+  client: ApiClient,
+  tag: "SetFinding",
+  invalidates: () => [ReviewsTag],
+}) {}
+
+export class SaveReviewAgent extends UiRpc.CommandService<SaveReviewAgent>()(
+  "farstep/SaveReviewAgent",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SaveReviewAgent",
+    invalidates: () => [ReviewsTag],
+  },
+) {}
+
+export class DeleteReviewAgent extends UiRpc.CommandService<DeleteReviewAgent>()(
+  "farstep/DeleteReviewAgent",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DeleteReviewAgent",
+    invalidates: () => [ReviewsTag],
+  },
+) {}
 
 /* ---------- people ---------- */
 

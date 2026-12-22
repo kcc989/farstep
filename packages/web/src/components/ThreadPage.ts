@@ -89,6 +89,7 @@ import {
 import { ArtifactPanel } from "./Artifact.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { ReviewPanel } from "./Review.ts";
+import { ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
@@ -1048,7 +1049,9 @@ const header = (
   edit: ThreadEdit,
   beside: boolean,
 ) => {
-  const worker = summary.kind === "worker";
+  const worker = summary.kind !== "orchestrator";
+  // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
+  const own = summary.kind === "worker";
 
   if (conversation)
     return h.header.class("thread-head").children(
@@ -1121,21 +1124,23 @@ const header = (
     sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
-    worker
+    own
       ? h.button
           .class("button-quiet")
           .on("click", ThreadPageMessage.ClickedResolve({ resolved: summary.state !== "Resolved" }))
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
-    worker ? threadTools(h, true) : null,
-    worker
+    worker ? threadTools(h, own) : null,
+    own
       ? threadMenu(h, summary, edit)
-      : h.a
-          .class("icon-button")
-          .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
-          .attr("aria-label", "Project settings")
-          .attr("title", "Project settings")
-          .children(icon(h, "gear", 17)),
+      : worker
+        ? null
+        : h.a
+            .class("icon-button")
+            .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
+            .attr("aria-label", "Project settings")
+            .attr("title", "Project settings")
+            .children(icon(h, "gear", 17)),
     beside
       ? h.a
           .class("icon-button")
@@ -1306,6 +1311,7 @@ type TurnUi = {
   readonly editing: { readonly entryId: string; readonly text: string } | null;
   /** The id of the person signed in: in a shared project, others' messages are not theirs to edit. */
   readonly me: string | null;
+  readonly forkable: boolean;
 };
 
 /** Whether a message may be edited here: sent again, it has the name of the person who edits it. */
@@ -1361,12 +1367,14 @@ const turnTools = (
       .children(
         copyTool(h, ui, block.entry.id, block.entry.text),
         last && again ? turnTool(h, "reload", "Retry", ThreadPageMessage.ClickedRetry()) : null,
-        turnTool(
-          h,
-          "fork",
-          "Fork from here",
-          ThreadPageMessage.ClickedFork({ upTo: block.entry.id }),
-        ),
+        ui.forkable
+          ? turnTool(
+              h,
+              "fork",
+              "Fork from here",
+              ThreadPageMessage.ClickedFork({ upTo: block.entry.id }),
+            )
+          : null,
         h.span.class("turn-time").children(clockTime(block.entry.at)),
       );
 
@@ -1727,51 +1735,53 @@ const baseNote = (change: ChangeRequest) => {
  * pull request card is for GitHub. The owner reads the diff and merges here.
  */
 const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline: boolean) =>
-  h.section
-    .class("pr-card", inline && "pr-card-inline")
-    .children(
-      h.div
-        .class("pr-card-head")
-        .children(
-          icon(h, "pullRequest", 14, 2),
-          h.span.children(`Change to ${change.repository}`),
-          h.span.class("spacer"),
-          h.span.children(change.state === "merged" ? "Merged" : prStatus[summary.state]),
-        ),
-      h.div.class("pr-card-title").children(summary.title),
-      h.div.class("pr-card-branch").children(`${change.branch} → ${change.base}`),
-      h.div
-        .class("change-stats")
-        .children(
-          h.span.children(plural(change.commits, "commit")),
-          h.span.children(plural(change.files, "file")),
-          h.span.class("change-add").children(`+${change.insertions}`),
-          h.span.class("change-del").children(`−${change.deletions}`),
-        ),
-      change.state === "open" && baseNote(change) !== null
-        ? h.div
-            .class("change-base", change.baseState === "conflict" && "change-base-conflict")
-            .children(baseNote(change))
-        : null,
-      h.div
-        .class("pr-card-actions")
-        .children(
-          summary.state === "ReadyForReview" && change.state === "open"
-            ? h.button
-                .class("button button-primary")
-                .attr("title", `Merge into ${change.base} as one commit`)
-                .on("click", ThreadPageMessage.ClickedLand())
-                .children("Merge")
-            : null,
-          h.button
-            .class("button")
-            .attr("type", "button")
-            .attr("title", "Read the diff and comment on lines")
-            .attr("data-review", "")
-            .on("click", ThreadPageMessage.OpenedReview())
-            .children("Review changes"),
-        ),
-    );
+  h.section.class("pr-card", inline && "pr-card-inline").children(
+    h.div
+      .class("pr-card-head")
+      .children(
+        icon(h, "pullRequest", 14, 2),
+        h.span.children(`Change to ${change.repository}`),
+        h.span.class("spacer"),
+        h.span.children(change.state === "merged" ? "Merged" : prStatus[summary.state]),
+      ),
+    h.div.class("pr-card-title").children(summary.title),
+    h.div.class("pr-card-branch").children(`${change.branch} → ${change.base}`),
+    h.div
+      .class("change-stats")
+      .children(
+        h.span.children(plural(change.commits, "commit")),
+        h.span.children(plural(change.files, "file")),
+        h.span.class("change-add").children(`+${change.insertions}`),
+        h.span.class("change-del").children(`−${change.deletions}`),
+      ),
+    change.state === "open" && baseNote(change) !== null
+      ? h.div
+          .class("change-base", change.baseState === "conflict" && "change-base-conflict")
+          .children(baseNote(change))
+      : null,
+    ReviewFindings(h, {
+      key: `findings-${summary.id}-${inline ? "inline" : "rail"}`,
+      props: { projectId: summary.projectId, threadId: summary.id, open: change.state === "open" },
+    }),
+    h.div
+      .class("pr-card-actions")
+      .children(
+        summary.state === "ReadyForReview" && change.state === "open"
+          ? h.button
+              .class("button button-primary")
+              .attr("title", `Merge into ${change.base} as one commit`)
+              .on("click", ThreadPageMessage.ClickedLand())
+              .children("Merge")
+          : null,
+        h.button
+          .class("button")
+          .attr("type", "button")
+          .attr("title", "Read the diff and comment on lines")
+          .attr("data-review", "")
+          .on("click", ThreadPageMessage.OpenedReview())
+          .children("Review changes"),
+      ),
+  );
 
 /** One file of a patch: its path and the hunks, without git's header lines. */
 const patchFiles = (patch: string) =>
@@ -1869,46 +1879,52 @@ const prCard = (
 
   const base = project?.repositories[0]?.defaultBranch ?? "main";
 
-  return h.section
-    .class("pr-card", inline && "pr-card-inline")
-    .children(
-      h.div
-        .class("pr-card-head")
-        .children(
-          icon(h, "pullRequest", 14, 2),
-          h.span.children(`Pull request #${prNumber(summary.prUrl)}`),
-          h.span.class("spacer"),
-          h.span.children(prStatus[summary.state]),
-        ),
-      h.div.class("pr-card-title").children(summary.title),
-      h.div.class("pr-card-branch").children(`${summary.branch ?? "branch"} → ${base}`),
-      checkList(h, checks),
-      autoFixRow(h, summary),
-      h.div
-        .class("pr-card-actions")
-        .children(
-          summary.state === "ReadyForReview"
-            ? h.button
-                .class("button button-primary")
-                .attr("title", "Merge when GitHub allows")
-                .on("click", ThreadPageMessage.ClickedLand())
-                .children("Merge")
-            : null,
-          h.button
-            .class("button")
-            .attr("type", "button")
-            .attr("title", "Read the diff and comment on lines")
-            .attr("data-review", "")
-            .on("click", ThreadPageMessage.OpenedReview())
-            .children("Review changes"),
-        ),
-      h.a
-        .class("pr-card-link")
-        .attr("href", summary.prUrl)
-        .attr("target", "_blank")
-        .attr("rel", "noreferrer")
-        .children("View on GitHub"),
-    );
+  return h.section.class("pr-card", inline && "pr-card-inline").children(
+    h.div
+      .class("pr-card-head")
+      .children(
+        icon(h, "pullRequest", 14, 2),
+        h.span.children(`Pull request #${prNumber(summary.prUrl)}`),
+        h.span.class("spacer"),
+        h.span.children(prStatus[summary.state]),
+      ),
+    h.div.class("pr-card-title").children(summary.title),
+    h.div.class("pr-card-branch").children(`${summary.branch ?? "branch"} → ${base}`),
+    checkList(h, checks),
+    autoFixRow(h, summary),
+    ReviewFindings(h, {
+      key: `findings-${summary.id}-${inline ? "inline" : "rail"}`,
+      props: {
+        projectId: summary.projectId,
+        threadId: summary.id,
+        open: summary.prHead !== undefined && summary.state !== "Resolved",
+      },
+    }),
+    h.div
+      .class("pr-card-actions")
+      .children(
+        summary.state === "ReadyForReview"
+          ? h.button
+              .class("button button-primary")
+              .attr("title", "Merge when GitHub allows")
+              .on("click", ThreadPageMessage.ClickedLand())
+              .children("Merge")
+          : null,
+        h.button
+          .class("button")
+          .attr("type", "button")
+          .attr("title", "Read the diff and comment on lines")
+          .attr("data-review", "")
+          .on("click", ThreadPageMessage.OpenedReview())
+          .children("Review changes"),
+      ),
+    h.a
+      .class("pr-card-link")
+      .attr("href", summary.prUrl)
+      .attr("target", "_blank")
+      .attr("rel", "noreferrer")
+      .children("View on GitHub"),
+  );
 };
 
 /** The thread's pull request, or its change to a stored repository, always in view over the message box. */
@@ -1990,17 +2006,21 @@ const workerRail = (
           "Credential",
           credential === undefined ? "Project default" : providerName[credential.provider],
         ),
-        factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
+        summary.kind === "reviewer"
+          ? null
+          : factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
         factRow(
           h,
           "Container",
           summary.state === "Working" ? "Running" : "Asleep, resumes on reply",
         ),
-        factRow(
-          h,
-          "Report",
-          summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
-        ),
+        summary.kind === "reviewer"
+          ? null
+          : factRow(
+              h,
+              "Report",
+              summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
+            ),
       ),
     h.section
       .class("rail-section")
@@ -3995,7 +4015,8 @@ export const ThreadPageNoDeps = Html.component({
     const project = Option.getOrNull(AsyncResult.value(queries.project));
 
     // A project's own chat, and a conversation, go by the project's name.
-    const title = summary.kind === "worker" ? summary.title : (project?.name ?? summary.title);
+    const title =
+      summary.kind === "orchestrator" ? (project?.name ?? summary.title) : summary.title;
 
     return [Head.title(summary.state === "WaitingOnYou" ? `● ${title}` : title)];
   },
@@ -4223,7 +4244,11 @@ export const ThreadPageNoDeps = Html.component({
                               threads,
                               credentials,
                               model.artifact,
-                              { ...model, me: me?.id ?? null },
+                              {
+                                ...model,
+                                me: me?.id ?? null,
+                                forkable: summary?.kind !== "reviewer",
+                              },
                             )),
                         summary?.state === "Working"
                           ? activityLine(h, activityOf(value), turnStart(value.entries))
@@ -4459,7 +4484,7 @@ export const ThreadPageNoDeps = Html.component({
                   : model.review
                     ? ReviewPanel(h, {
                         key: `review-${h.props.threadId}`,
-                        props: { threadId: h.props.threadId },
+                        props: { projectId: h.props.projectId, threadId: h.props.threadId },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {
                           Closed: () => ThreadPageMessage.ClosedReview(),

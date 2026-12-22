@@ -494,6 +494,7 @@ export const App = Html.component({
         Environment: () => null,
         Mcp: () => null,
         Skills: () => null,
+        ReviewAgents: () => null,
         Schedules: () => null,
         Welcome: () => WelcomePage(h, { key: "welcome" }),
         Settings: () => CredentialsPage(h, { key: "credentials" }),

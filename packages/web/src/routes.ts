@@ -35,6 +35,9 @@ export const AppRoute = Route.union({
   ProjectControls: Route.make("/p/:projectId/controls", {
     params: { projectId: Schema.String },
   }),
+  ReviewAgents: Route.make("/p/:projectId/review-agents", {
+    params: { projectId: Schema.String },
+  }),
   Schedules: Route.make("/p/:projectId/schedules", { params: { projectId: Schema.String } }),
   Skills: Route.make("/p/:projectId/skills", { params: { projectId: Schema.String } }),
   Thread: Route.make("/p/:projectId/t/:threadId", {
@@ -70,6 +73,7 @@ export const ProjectSection = Schema.Literals([
   "mcp",
   "skills",
   "projectControls",
+  "reviewAgents",
   "schedules",
 ]);
 
@@ -117,6 +121,7 @@ export const Section = Schema.Literals([
   "environment",
   "mcp",
   "skills",
+  "reviewAgents",
   "schedules",
   "credentials",
   "device",
@@ -206,6 +211,11 @@ export const focusOf = (
       projectId: params.projectId,
       threadId: null,
       section: "skills" as const,
+    }),
+    ReviewAgents: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "reviewAgents" as const,
     }),
     Schedules: ({ params }) => ({
       projectId: params.projectId,

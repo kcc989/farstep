@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import type * as Schema from "effect/Schema";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
+import { type Review, REVIEW_PRESETS, type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
@@ -949,6 +950,7 @@ addThread(
 addThread(
   summary("thr_safari", "Fix Safari export button", "ReadyForReview", 3, {
     prUrl: "https://github.com/kcc989/farstep/pull/12",
+    prHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
   }),
   [
     Entry.cases.User.make({
@@ -2268,6 +2270,100 @@ const devChecks = (repository: string, sha: string) => {
   return found === undefined ? noChecks(repository, sha) : summaryOf(found);
 };
 
+let devReviewAgents: ReadonlyArray<ReviewAgent> = REVIEW_PRESETS;
+
+addThread(
+  {
+    ...summary("thr_reviewer", "Code review: Fix Safari export button", "Idle", 4, {}),
+    kind: "reviewer",
+  },
+  [
+    Entry.cases.User.make({
+      id: "rv1",
+      at: now - 9 * MINUTE,
+      text: 'Review the change "Fix Safari export button".',
+    }),
+    Entry.cases.Assistant.make({
+      id: "rv2",
+      at: now - 5 * MINUTE,
+      text: "The review is saved: one high finding and one medium finding.",
+    }),
+  ],
+);
+
+const devReview = (threadId: string, over: Partial<Review>): Review => ({
+  id: `${threadId}:code-review`,
+  agentId: "code-review",
+  agentName: "Code review",
+  threadId: ThreadId.make(threadId),
+  reviewerId: ThreadId.make("thr_reviewer"),
+  repository: "kcc989/farstep",
+  head: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+  state: "done",
+  summary: "I checked the retry rules and their callers.",
+  problem: null,
+  findings: [],
+  rounds: 1,
+  startedAt: now - 9 * MINUTE,
+  endedAt: now - 5 * MINUTE,
+  ...over,
+});
+
+let devReviews: ReadonlyArray<Review> = [
+  devReview("thr_safari", {
+    findings: [
+      {
+        id: "f1",
+        severity: "high",
+        title: "A Retry-After date makes the wait NaN, so it is dropped",
+        explanation:
+          "A provider can send Retry-After as a date. Number() gives NaN for it, the function returns null, and the call is tried again at once against a limit that still holds. Parse the date and wait for the time that is left.",
+        path: "packages/server/src/lib/Retry.ts",
+        side: "new",
+        line: 24,
+        code: "",
+        status: "open",
+        note: null,
+      },
+      {
+        id: "f2",
+        severity: "medium",
+        title: "The jitter can make the first wait longer than the limit",
+        explanation:
+          "With a factor of up to 1.2, a wait that is already at the limit goes over it. Cap the wait after the jitter.",
+        path: "packages/server/src/lib/Retry.ts",
+        side: "new",
+        line: 16,
+        code: "",
+        status: "open",
+        note: null,
+      },
+      {
+        id: "f3",
+        severity: "high",
+        title: "A 429 was not tried again",
+        explanation: "Only errors of 500 and up were tried again.",
+        path: "packages/server/src/lib/Retry.ts",
+        side: "new",
+        line: 20,
+        code: "",
+        status: "fixed",
+        note: "retryable() now takes a 429.",
+      },
+    ],
+  }),
+  devReview("thr_csv", { summary: "The import keeps every row, and the tests cover empty lines." }),
+  devReview("thr_csv", {
+    id: "thr_csv:slop",
+    agentId: "slop",
+    agentName: "Slop",
+    state: "running",
+    rounds: 0,
+    startedAt: Date.now(),
+    endedAt: null,
+  }),
+];
+
 const handlers = Api.toLayer({
   ListProjects: (_, { headers }) =>
     Effect.sync(() =>
@@ -2745,6 +2841,52 @@ const handlers = Api.toLayer({
         Entry.cases.ApprovalDone.make({ id: id("e"), at: Date.now(), approvalId, decision }),
       );
       yield* setState(threadId, "Working");
+    }),
+  ListReviews: ({ threadId }) =>
+    Effect.succeed(
+      devReviews.filter((review) => threadId === null || review.threadId === threadId),
+    ),
+  StartReview: ({ threadId }) =>
+    Effect.sync(() => {
+      devReviews = devReviews.map((review) =>
+        review.threadId === threadId
+          ? { ...review, state: "running" as const, startedAt: Date.now(), endedAt: null }
+          : review,
+      );
+    }),
+  SetFinding: ({ reviewId, findingId, status }) =>
+    Effect.suspend(() => {
+      devReviews = devReviews.map((review) =>
+        review.id === reviewId
+          ? {
+              ...review,
+              findings: review.findings.map((item) =>
+                item.id === findingId ? { ...item, status, note: null } : item,
+              ),
+            }
+          : review,
+      );
+
+      const found = devReviews.find((review) => review.id === reviewId);
+
+      return found === undefined
+        ? Effect.fail(new NotFound({ what: "review", id: reviewId }))
+        : Effect.succeed(found);
+    }),
+  ListReviewAgents: () => Effect.succeed(devReviewAgents),
+  SaveReviewAgent: ({ agent }) =>
+    Effect.sync(() => {
+      devReviewAgents = devReviewAgents.some((item) => item.id === agent.id)
+        ? devReviewAgents.map((item) => (item.id === agent.id ? agent : item))
+        : [...devReviewAgents, agent];
+
+      return devReviewAgents;
+    }),
+  DeleteReviewAgent: ({ agentId }) =>
+    Effect.sync(() => {
+      devReviewAgents = devReviewAgents.filter((item) => item.id !== agentId);
+
+      return devReviewAgents;
     }),
   SetAutoFix: ({ threadId, on }) =>
     Effect.map(threadOf(threadId), (thread) => {
