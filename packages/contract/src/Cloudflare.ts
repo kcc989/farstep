@@ -41,3 +41,54 @@ const PERMISSIONS = [
 export const CLOUDFLARE_TOKEN_URL = `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodeURIComponent(
   JSON.stringify(PERMISSIONS),
 )}&name=${encodeURIComponent("Farstep deploys")}`;
+
+/* ---------- what this Farstep costs on Cloudflare ---------- */
+
+/** The Workers Paid plan, in US dollars a month. One payment covers the whole account. */
+export const WORKERS_PLAN_USD = 5;
+
+/** One thing Cloudflare bills, this month so far. */
+export const CloudflareCostLine = Schema.Struct({
+  id: Schema.String,
+  /** Such as "Containers". */
+  product: Schema.String,
+  /** Such as "Memory". */
+  label: Schema.String,
+  /** What the amounts count, such as "GiB-hours". */
+  unit: Schema.String,
+  /** What this Farstep used. */
+  used: Schema.Number,
+  /** What the whole account used, this Farstep included. */
+  accountUsed: Schema.Number,
+  /** What the plan includes each month, for the whole account. */
+  included: Schema.Number,
+  /** This Farstep's part of what the account pays above the included amount. */
+  costUsd: Schema.Number,
+});
+
+export type CloudflareCostLine = typeof CloudflareCostLine.Type;
+
+export const CloudflareCostReport = Schema.Struct({
+  /** The first UTC day counted, such as 2026-12-01. */
+  from: Schema.String,
+  /** Epoch milliseconds when the usage was read. */
+  checkedAt: Schema.Number,
+  lines: Schema.Array(CloudflareCostLine),
+});
+
+export type CloudflareCostReport = typeof CloudflareCostReport.Type;
+
+export const CloudflareCost = Schema.Struct({
+  /** Whether Farstep has a token to read the usage with. */
+  connected: Schema.Boolean,
+  report: Schema.NullOr(CloudflareCostReport),
+  /** Why there is no newer report, in plain words. */
+  problem: Schema.NullOr(Schema.String),
+});
+
+export type CloudflareCost = typeof CloudflareCost.Type;
+
+/** Cloudflare's form for a token that can only read the account's usage numbers. */
+export const CLOUDFLARE_USAGE_TOKEN_URL = `https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=${encodeURIComponent(
+  JSON.stringify([{ key: "account_analytics", type: "read" }]),
+)}&name=${encodeURIComponent("Farstep usage")}`;

@@ -10,7 +10,7 @@ import { ProjectCustomization } from "@farstep/contract/Customization";
 import { DEFAULT_PREFERENCES, Preferences } from "@farstep/contract/Preferences";
 import { Environment } from "@farstep/contract/Environment";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
-import { CloudflareAccount } from "@farstep/contract/Cloudflare";
+import { CloudflareAccount, CloudflareCostReport } from "@farstep/contract/Cloudflare";
 import { LinearWorkspace } from "@farstep/contract/Linear";
 import {
   CredentialId,
@@ -112,6 +112,14 @@ export const CloudflareRecord = Schema.Struct({
 });
 
 export type CloudflareRecord = typeof CloudflareRecord.Type;
+
+/** What reads this Farstep's own Cloudflare usage: the token sealed by the data key, and the last report. */
+export const CloudflareCostRecord = Schema.Struct({
+  token: Schema.String,
+  report: CloudflareCostReport,
+});
+
+export type CloudflareCostRecord = typeof CloudflareCostRecord.Type;
 
 /** Which thread works on a Linear agent session. */
 export const LinearSessionLink = Schema.Struct({
@@ -414,6 +422,16 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
           kv.put(CloudflareRecord, "cloudflare", record),
 
         forgetCloudflare: () => kv.remove("cloudflare"),
+
+        /* ---------- Cloudflare: what this Farstep costs ---------- */
+
+        cloudflareCost: () =>
+          kv.get(CloudflareCostRecord, "cloudflare-cost").pipe(Effect.map(Option.getOrNull)),
+
+        saveCloudflareCost: (record: CloudflareCostRecord) =>
+          kv.put(CloudflareCostRecord, "cloudflare-cost", record),
+
+        forgetCloudflareCost: () => kv.remove("cloudflare-cost"),
 
         /** The projects that deploy a GitHub repository after each merge. */
         githubDeploys: (slug: string) => ids(`github:deploys:${slug.toLowerCase()}`),

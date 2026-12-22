@@ -1052,6 +1052,50 @@ export class DisconnectCloudflare extends UiRpc.CommandService<DisconnectCloudfl
   },
 ) {}
 
+export const CloudflareCostTag = Query.Tag("cloudflare-cost");
+
+export class GetCloudflareCost extends UiRpc.QueryService<GetCloudflareCost>()(
+  "farstep/GetCloudflareCost",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetCloudflareCost",
+    tags: [CloudflareCostTag],
+    staleTime: "5 minutes",
+  },
+) {}
+
+/** Read the usage again now; the query then shows the new report. */
+export class RefreshCloudflareCost extends UiRpc.CommandService<RefreshCloudflareCost>()(
+  "farstep/RefreshCloudflareCost",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetCloudflareCost",
+    invalidates: () => [CloudflareCostTag],
+  },
+) {}
+
+export class ConnectCloudflareCost extends UiRpc.CommandService<ConnectCloudflareCost>()(
+  "farstep/ConnectCloudflareCost",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ConnectCloudflareCost",
+    invalidates: () => [CloudflareCostTag],
+  },
+) {}
+
+export class DisconnectCloudflareCost extends UiRpc.CommandService<DisconnectCloudflareCost>()(
+  "farstep/DisconnectCloudflareCost",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DisconnectCloudflareCost",
+    invalidates: () => [CloudflareCostTag],
+  },
+) {}
+
 /** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
 export const DiffTag = Query.Tag("diff");
 

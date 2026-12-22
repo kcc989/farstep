@@ -22,4 +22,22 @@ The ring below a message box shows the current chat's context. Press it to see w
 
 Farstep needs the Workers Paid plan, which costs $5 a month. Above the plan's allowance you pay for what you use. The largest part is usually container time while threads work. Storage and requests are smaller. With light use by one person, the bill stays near the base price.
 
+### See the cost in Farstep
+
+An admin can see what this Farstep's own resources cost, under **Usage > Cloudflare**:
+
+1. Select **Create a token on Cloudflare**. The form opens with one permission, **Account Analytics: Read**. The token can read usage numbers, and nothing else.
+2. Pick the account Farstep runs in, and create the token.
+3. Paste it in Farstep, and select **Connect**.
+
+The table shows the month so far, in UTC: what Farstep used, what the whole account used, what the plan includes, and the cost. Farstep reads the numbers again when they are more than an hour old. **Check now** reads them at once.
+
+- **Usage is measured.** The numbers come from Cloudflare. Farstep finds its own resources by name, so other apps and other copies of Farstep on the account are not counted. Two stages of one copy share their Artifacts namespaces, so those count for both.
+- **Cost is an estimate.** The included amounts belong to the whole account. Farstep works out what the account pays above them at list prices, and takes the part that matches its own usage. Cloudflare bills some products in whole units and starts your month on its own day, so the invoice can differ.
+- **Not counted:** the $5 plan, model calls (Workers AI), Browser Run, logs, email, Workflows storage, and the Workers that agents' programs start. Cloudflare does not say which app used most of these.
+
+For the exact bill of the account, open **Billing > Billable Usage** in the Cloudflare dashboard.
+
+### Prices
+
 See Cloudflare's prices for [Workers](https://developers.cloudflare.com/workers/platform/pricing/), [Containers](https://developers.cloudflare.com/containers/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/) and [Artifacts](https://developers.cloudflare.com/artifacts/platform/pricing/).

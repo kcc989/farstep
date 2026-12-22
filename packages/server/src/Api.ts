@@ -33,7 +33,11 @@ import {
   type CommitRef,
   DEPLOY_ACTION,
 } from "@farstep/contract/Checks";
-import { type CloudflareStatus, CloudflareConnected } from "@farstep/contract/Cloudflare";
+import {
+  type CloudflareCost,
+  type CloudflareStatus,
+  CloudflareConnected,
+} from "@farstep/contract/Cloudflare";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
@@ -127,6 +131,7 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
+import * as CloudflareCosts from "./lib/CloudflareCost.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
@@ -308,6 +313,12 @@ const githubSilent = (error: GitHubApp.GitHubError) =>
 /** True inside the deployed Worker (Alchemy sets the flag); false while the stack is planned. */
 // oxlint-disable-next-line no-underscore-dangle -- Alchemy's own global, named by Alchemy.
 const isRuntime = () => globalThis.__ALCHEMY_RUNTIME__ === true;
+
+/** A Cloudflare cost report this old is read again when someone looks. */
+const COST_STALE_MS = 60 * 60_000;
+
+/** "Check now" reads again only after this long. */
+const COST_REFRESH_MS = 60_000;
 
 /** Sign-in email (magic links, invites), through Cloudflare Email Service. */
 const Mailer = Cloudflare.Email.SendEmail(
@@ -704,6 +715,46 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       return status;
     });
+
+    /* ---------- Cloudflare: what this Farstep costs ---------- */
+
+    const envText = (name: string) =>
+      Schema.decodeUnknownOption(Schema.String)(env[name]).pipe(Option.getOrElse(() => ""));
+
+    /** Alchemy puts the account and the stage of a deploy into every Worker. */
+    const readCost = (token: string) =>
+      CloudflareCosts.read(
+        { token, accountId: envText("ALCHEMY_CLOUDFLARE_ACCOUNT_ID") },
+        { prefix: envText("FARSTEP_NAME"), stage: envText("ALCHEMY_STAGE") },
+        Date.now(),
+      );
+
+    /** The last report, read again when it is old. Cloudflare's own numbers lag by some minutes. */
+    const cloudflareCost = (refresh: boolean) =>
+      Effect.gen(function* () {
+        const record = yield* owner().cloudflareCost();
+
+        if (record === null)
+          return { connected: false, report: null, problem: null } satisfies CloudflareCost;
+
+        const { token, report } = record;
+
+        const last: CloudflareCost = { connected: true, report, problem: null };
+
+        if (Date.now() - report.checkedAt < (refresh ? COST_REFRESH_MS : COST_STALE_MS))
+          return last;
+
+        return yield* unseal(token).pipe(
+          Effect.flatMap((plain) =>
+            plain === null ? Effect.fail(CloudflareCosts.unreadable) : readCost(plain),
+          ),
+          Effect.tap((fresh) => owner().saveCloudflareCost({ token, report: fresh })),
+          Effect.map((fresh): CloudflareCost => ({ ...last, report: fresh })),
+          Effect.catchTag("CloudflareError", (error) =>
+            Effect.succeed<CloudflareCost>({ ...last, problem: error.message }),
+          ),
+        );
+      });
 
     /** The connected account, for a pipeline that may deploy to it. */
     const accountFor = (
@@ -2884,6 +2935,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "ForgetLinear",
       "ConnectCloudflare",
       "DisconnectCloudflare",
+      "GetCloudflareCost",
+      "ConnectCloudflareCost",
+      "DisconnectCloudflareCost",
       "ListShadow",
       "LabelShadow",
       "ListMembers",
@@ -5171,6 +5225,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           DisconnectCloudflare: () =>
             owner().forgetCloudflare().pipe(Effect.andThen(cloudflareStatus)),
+
+          GetCloudflareCost: ({ refresh }) => cloudflareCost(refresh),
+
+          ConnectCloudflareCost: (payload) =>
+            Effect.gen(function* () {
+              const token = payload.token.trim();
+
+              if (!/^[\w-]{20,200}$/.test(token))
+                return yield* new Invalid({ message: "That is not a Cloudflare API token." });
+
+              const report = yield* readCost(token);
+
+              yield* owner().saveCloudflareCost({ token: yield* seal(token), report });
+
+              return { connected: true, report, problem: null };
+            }).pipe(
+              Effect.catchTag("CloudflareError", (error) =>
+                Effect.fail(new Invalid({ message: error.message })),
+              ),
+              asApiError,
+            ),
+
+          DisconnectCloudflareCost: () =>
+            owner()
+              .forgetCloudflareCost()
+              .pipe(Effect.andThen(cloudflareCost(false))),
 
           ForgetLinear: () =>
             Effect.gen(function* () {

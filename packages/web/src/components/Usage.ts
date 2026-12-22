@@ -7,6 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  GetMe,
   ListPlanUsage,
   ListProjects,
   ListThreadSpend,
@@ -15,6 +16,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { creditCount, money, tokenCount } from "../ui/View.ts";
+import { CloudflareCostSection } from "./CloudflareCost.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedRefresh: {},
@@ -99,6 +101,7 @@ export const UsagePage = Html.component({
     usage: { query: ListUsage, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) },
     threads: { query: ListThreadSpend, args: () => ({}) },
+    me: { query: GetMe, args: () => ({}) },
   },
 })
   .make({
@@ -222,6 +225,8 @@ export const UsagePage = Html.component({
 
       const rows = AsyncResult.getOrElse(h.queries.usage, (): ReadonlyArray<UsageRow> => []);
       const projects = AsyncResult.getOrElse(h.queries.projects, (): ReadonlyArray<Project> => []);
+
+      const admin = AsyncResult.getOrElse(h.queries.me, () => null)?.member.role === "admin";
 
       const nameOf = (id: string) => projects.find((project) => project.id === id)?.name ?? id;
       const all = totalsBy(rows, () => "all")[0];
@@ -390,6 +395,7 @@ export const UsagePage = Html.component({
             .class("usage-axis")
             .children(h.span.children(days[0] ?? ""), h.span.children("Today")),
         ),
+        admin ? CloudflareCostSection(h, { key: "cloudflare-cost" }) : null,
         usageRead
           ? null
           : h.p
@@ -425,6 +431,7 @@ export const UsagePage = Html.component({
   })
   .pipe(
     Component.provide([
+      GetMe.layer,
       ListPlanUsage.layer,
       RefreshPlanUsage.layer,
       ListUsage.layer,

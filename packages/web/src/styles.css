@@ -7378,6 +7378,22 @@ button.attach-chip:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.usage-table .usage-group td {
+  padding-top: 14px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.usage-cost-note {
+  margin-top: 10px;
+}
+
+@media (max-width: 640px) {
+  .usage-table .usage-wide {
+    display: none;
+  }
+}
+
 .usage-thread {
   color: var(--ink);
   font-weight: 500;

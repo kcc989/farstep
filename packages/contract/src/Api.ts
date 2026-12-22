@@ -29,7 +29,7 @@ import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environ
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
-import { CloudflareConnected, CloudflareStatus } from "./Cloudflare.ts";
+import { CloudflareConnected, CloudflareCost, CloudflareStatus } from "./Cloudflare.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -1392,6 +1392,27 @@ const DisconnectCloudflare = Rpc.make("DisconnectCloudflare", {
   error: ApiError,
 });
 
+/** Admin: what this Farstep costs on Cloudflare this month. `refresh` reads the usage again now. */
+const GetCloudflareCost = Rpc.make("GetCloudflareCost", {
+  payload: { refresh: Schema.Boolean },
+  success: CloudflareCost,
+  error: ApiError,
+});
+
+/** Admin: check a token that reads the account's usage, and keep it, sealed. */
+const ConnectCloudflareCost = Rpc.make("ConnectCloudflareCost", {
+  payload: { token: Schema.String },
+  success: CloudflareCost,
+  error: ApiError,
+});
+
+/** Admin: forget the usage token and the last report. */
+const DisconnectCloudflareCost = Rpc.make("DisconnectCloudflareCost", {
+  payload: {},
+  success: CloudflareCost,
+  error: ApiError,
+});
+
 /** Answer an MCP server's request for input, by the McpInput entry's inputId. */
 const AnswerMcpInput = Rpc.make("AnswerMcpInput", {
   payload: {
@@ -1749,6 +1770,9 @@ export class Api extends RpcGroup.make(
   GetCloudflare,
   ConnectCloudflare,
   DisconnectCloudflare,
+  GetCloudflareCost,
+  ConnectCloudflareCost,
+  DisconnectCloudflareCost,
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,

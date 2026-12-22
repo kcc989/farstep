@@ -29,7 +29,12 @@ import {
   type Pipeline,
   type PipelineStep,
 } from "@farstep/contract/Checks";
-import { CloudflareConnected, type CloudflareStatus } from "@farstep/contract/Cloudflare";
+import {
+  CloudflareConnected,
+  type CloudflareCost,
+  type CloudflareStatus,
+} from "@farstep/contract/Cloudflare";
+import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
@@ -2311,6 +2316,95 @@ const DEV_ACCOUNTS = [
 
 let devCloudflare: CloudflareStatus = { account: null, connectedAt: null };
 
+/* ---------- what this Farstep costs on Cloudflare ---------- */
+
+/** A sample month: this Farstep beside another app on the same account. */
+const DEV_USAGE: Usage = {
+  workers: [
+    {
+      dimensions: { scriptName: "farstep-api-dev-aaaaaaaaaaaaaaaa" },
+      sum: { requests: 412_000, cpuTimeUs: 3.1e9 },
+    },
+    {
+      dimensions: { scriptName: "field-notes" },
+      sum: { requests: 2_900_000, cpuTimeUs: 41e9 },
+    },
+  ],
+  objects: [
+    {
+      dimensions: {
+        scriptName: "farstep-api-dev-aaaaaaaaaaaaaaaa",
+        namespaceId: "threads",
+        type: "jsrpc",
+      },
+      sum: { requests: 1_240_000 },
+    },
+  ],
+  periodic: [
+    {
+      dimensions: { namespaceId: "threads" },
+      sum: {
+        duration: 512_000,
+        rowsRead: 9_400_000,
+        rowsWritten: 380_000,
+        inboundWebsocketMsgCount: 0,
+      },
+    },
+  ],
+  objectStorage: [{ dimensions: { namespaceId: "threads" }, max: { storedBytes: 6.2e9 } }],
+  containers: [
+    {
+      dimensions: { applicationId: "workspaces" },
+      sum: { cpuTimeSec: 61_000, allocatedMemory: 2.3e15, allocatedDisk: 4.6e15, txBytes: 31e9 },
+    },
+    {
+      dimensions: { applicationId: "other" },
+      sum: { cpuTimeSec: 9000, allocatedMemory: 4e14, allocatedDisk: 7e14, txBytes: 2e9 },
+    },
+  ],
+  bucketOperations: [
+    {
+      dimensions: { bucketName: "farstep-snapshots-dev-aaaaaaaaaaaaaaaa", actionType: "PutObject" },
+      sum: { requests: 8200 },
+    },
+    {
+      dimensions: { bucketName: "farstep-snapshots-dev-aaaaaaaaaaaaaaaa", actionType: "GetObject" },
+      sum: { requests: 41_000 },
+    },
+  ],
+  bucketStorage: [
+    {
+      dimensions: { bucketName: "farstep-snapshots-dev-aaaaaaaaaaaaaaaa" },
+      max: { payloadSize: 84e9, metadataSize: 0 },
+    },
+  ],
+  repoOperations: [
+    { dimensions: { repositoryNamespace: "farstep-code", eventType: "pull" }, count: 11_300 },
+  ],
+  repoStorage: [
+    { dimensions: { repositoryNamespace: "farstep-code" }, max: { repositorySizeBytes: 9e9 } },
+  ],
+  workflows: [],
+};
+
+const devCostReport = () => {
+  const day = new Date().toISOString().slice(0, 10);
+
+  return {
+    connected: true,
+    report: {
+      from: `${day.slice(0, 8)}01`,
+      checkedAt: Date.now(),
+      lines: linesOf({ prefix: "farstep", stage: "dev" }, DEV_USAGE, new Set(["workspaces"]), day),
+    },
+    problem: null,
+  } satisfies CloudflareCost;
+};
+
+const DEV_NO_COST: CloudflareCost = { connected: false, report: null, problem: null };
+
+let devCost: CloudflareCost = DEV_NO_COST;
+
 /* ---------- sample pipelines for repositories stored in Farstep ---------- */
 
 const devStarted = new Map<string, ReadonlyArray<Pipeline>>();
@@ -3730,6 +3824,27 @@ const handlers = Api.toLayer({
       devCloudflare = { account: null, connectedAt: null };
 
       return devCloudflare;
+    }),
+  GetCloudflareCost: (payload) =>
+    Effect.sync(() => {
+      if (payload.refresh && devCost.connected) devCost = devCostReport();
+
+      return devCost;
+    }),
+  // A token with "bad" in it is refused.
+  ConnectCloudflareCost: ({ token }) =>
+    token.includes("bad")
+      ? Effect.fail(new Invalid({ message: "Cloudflare did not accept this token." }))
+      : Effect.sync(() => {
+          devCost = devCostReport();
+
+          return devCost;
+        }),
+  DisconnectCloudflareCost: () =>
+    Effect.sync(() => {
+      devCost = DEV_NO_COST;
+
+      return devCost;
     }),
   ForgetLinear: () =>
     Effect.sync(() => {
