@@ -1,28 +1,18 @@
 import {
-  CLOUDFLARE_USAGE_TOKEN_URL,
   type CloudflareCost,
   type CloudflareCostLine,
   WORKERS_PLAN_USD,
 } from "@farstep/contract/Cloudflare";
-import { Invalid } from "@farstep/contract/Errors";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import {
-  ConnectCloudflareCost,
-  DisconnectCloudflareCost,
-  GetCloudflareCost,
-  RefreshCloudflareCost,
-} from "../client/Rpc.ts";
-import { icon } from "../ui/Icons.ts";
+import { GetCloudflareCost, RefreshCloudflareCost } from "../client/Rpc.ts";
+import { AppRoute } from "../routes.ts";
 import { ago, money } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
-  ChangedToken: { value: Schema.String },
-  Submitted: {},
   ClickedRefresh: {},
-  ClickedDisconnect: {},
   Done: { error: Schema.NullOr(Schema.String) },
 });
 
@@ -58,31 +48,13 @@ const dayName = (day: string) =>
 /** Usage > Cloudflare: what this Farstep's own resources cost this month. Admins only. */
 export const CloudflareCostSection = Html.component({
   name: "CloudflareCostSection",
-  model: Schema.Struct({ token: Schema.String, notice: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({ notice: Schema.NullOr(Schema.String) }),
   message: Message,
   queries: { cost: { query: GetCloudflareCost, args: () => ({ refresh: false }) } },
 })
   .make({
-    init: () => ({ token: "", notice: null }),
+    init: () => ({ notice: null }),
     update: {
-      ChangedToken: ($, { value }) => $.evolve({ token: value, notice: null }),
-      Submitted: ($) =>
-        $.model.token.trim() === ""
-          ? $.evolve({ notice: "Paste the token first." })
-          : $.evolve({ notice: null }).run(
-              ConnectCloudflareCost.make({ token: $.model.token.trim() }).pipe(
-                Command.match({
-                  onSuccess: () => Message.Done({ error: null }),
-                  onFailure: (error) =>
-                    Message.Done({
-                      error:
-                        error instanceof Invalid
-                          ? error.message
-                          : "Could not check the token. Try again.",
-                    }),
-                }),
-              ),
-            ),
       ClickedRefresh: ($) =>
         $.evolve({ notice: null }).run(
           RefreshCloudflareCost.make({ refresh: true }).pipe(
@@ -92,57 +64,23 @@ export const CloudflareCostSection = Html.component({
             }),
           ),
         ),
-      ClickedDisconnect: ($) =>
-        $.evolve({ notice: null }).run(
-          DisconnectCloudflareCost.make({}).pipe(
-            Command.match({
-              onSuccess: () => Message.Done({ error: null }),
-              onFailure: () => Message.Done({ error: "Could not disconnect. Try again." }),
-            }),
-          ),
-        ),
-      Done: ($, { error }) =>
-        error === null ? $.evolve({ token: "", notice: null }) : $.evolve({ notice: error }),
+      Done: ($, { error }) => $.evolve({ notice: error }),
     },
     view: (h, model) => {
-      const connecting = h.isRunning(ConnectCloudflareCost);
       const refreshing = h.isRunning(RefreshCloudflareCost);
 
-      const form = h.form
-        .class("github-form")
-        .on("submit", Message.Submitted(), { preventDefault: true })
-        .children(
-          h.p
-            .class("setting-sub")
-            .children(
-              "See what this Farstep's containers, Workers and storage cost. Create a token in the account Farstep runs in, then paste it here. It can only read usage numbers.",
-            ),
-          h.div.class("button-row").children(
-            h.a
-              .class("button")
-              .attr("href", CLOUDFLARE_USAGE_TOKEN_URL)
-              .attr("target", "_blank")
-              .attr("rel", "noreferrer")
-              .children("Create a token on Cloudflare", icon(h, "external", 14)),
+      const connect = h.div.children(
+        h.p
+          .class("setting-sub")
+          .children(
+            "See what this Farstep's containers, Workers and storage cost. Connect Cloudflare, and allow it to read usage in the account Farstep runs in.",
           ),
-          h.label.class("field").children(
-            h.span.class("field-label small").children("API token"),
-            h.input
-              .class("mono")
-              .attr("type", "password")
-              .attr("autocomplete", "off")
-              .attr("aria-label", "Cloudflare usage token")
-              .value(model.token)
-              .on("input", ({ value }) => Message.ChangedToken({ value })),
+        h.div
+          .class("button-row")
+          .children(
+            h.a.class("button").attr("href", AppRoute.Tools.href()).children("Connect in Tools"),
           ),
-          h.div.class("button-row").children(
-            h.button
-              .class("button button-primary")
-              .attr("type", "submit")
-              .disabled(connecting)
-              .children(connecting ? "Checking" : "Connect"),
-          ),
-        );
+      );
 
       const report = ({ report: value, problem }: CloudflareCost) => {
         if (value === null) return h.p.class("bad").children(problem ?? "No usage yet.");
@@ -206,15 +144,7 @@ export const CloudflareCostSection = Html.component({
             : h.p.class("bad").attr("role", "alert").children(`Not updated. ${problem}`),
           h.p
             .class("plan-note usage-cost-note")
-            .children(
-              checked === "now" ? "Checked just now. " : `Checked ${checked} ago. `,
-              h.button
-                .class("button button-quiet button-small")
-                .attr("type", "button")
-                .disabled(h.isRunning(DisconnectCloudflareCost))
-                .on("click", Message.ClickedDisconnect())
-                .children("Disconnect"),
-            ),
+            .children(checked === "now" ? "Checked just now." : `Checked ${checked} ago.`),
         );
       };
 
@@ -235,7 +165,7 @@ export const CloudflareCostSection = Html.component({
         AsyncResult.match(h.queries.cost, {
           onInitial: () => h.p.class("plan-note").children("Loading"),
           onFailure: () => h.p.class("bad").children("The Cloudflare cost could not be read."),
-          onSuccess: ({ value }) => (value.connected ? report(value) : form),
+          onSuccess: ({ value }) => (value.connected ? report(value) : connect),
         }),
         model.notice === null
           ? null
@@ -243,11 +173,4 @@ export const CloudflareCostSection = Html.component({
       );
     },
   })
-  .pipe(
-    Component.provide([
-      GetCloudflareCost.layer,
-      RefreshCloudflareCost.layer,
-      ConnectCloudflareCost.layer,
-      DisconnectCloudflareCost.layer,
-    ]),
-  );
+  .pipe(Component.provide([GetCloudflareCost.layer, RefreshCloudflareCost.layer]));

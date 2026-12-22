@@ -67,14 +67,19 @@ flowchart LR
 9. An artifact's page is untrusted code. It holds no token and has no network API. The
    `Project` DO makes its MCP calls: only tools the page declares, that the controls do not
    deny, and that the owner allowed for that page.
-10. The Cloudflare token for deploys is sealed in the first space's `Owner` DO. `Egress`
-    adds it only to a request from a deploy step to `api.cloudflare.com`, in a project
-    that has deploys on. An agent's container and a check never get it. A deploy step runs
-    the code of the default branch, so who can merge can use what the token allows. Each person
-    on the deployment can turn deploys on in their own projects.
-11. The Cloudflare token for the cost on the Usage page is a second one, sealed in the same
-    `Owner` DO. It has one permission, Account Analytics: Read. Only the Api uses it, to ask
-    `api.cloudflare.com/client/v4/graphql`, and only admins see the answer or change the token.
+10. The Cloudflare tokens (one OAuth sign-in) are sealed in the first space's `Owner` DO.
+    `Egress` adds the access token only to a request from a deploy step to
+    `api.cloudflare.com`, in a project that has deploys on. An agent's container and a check
+    never get it. A deploy step runs the code of the default branch, so who can merge can use
+    what the connection allows. Each person on the deployment can turn deploys on in their
+    own projects. The Api also uses it to read the usage from
+    `api.cloudflare.com/client/v4/graphql`, and only admins see that answer.
+11. Cloudflare returns every sign-in to one page, `docs.farstep.dev/oauth/cloudflare/`, which
+    sends the code on to the person's own Farstep. The code is useless without the PKCE
+    verifier, which stays in the Farstep that started the sign-in. Someone can still start a
+    sign-in at a Farstep of their own and send the link to another person. The page cannot
+    know that, so it shows the address, warns, and goes on only when the person presses
+    Continue. See [cloudflare-oauth.md](cloudflare-oauth.md).
 
 ## Canary
 

@@ -62,3 +62,9 @@ export const EMAIL_FROM = read("FARSTEP_EMAIL_FROM");
 
 /** The address part of a sender like `Name <a@b.c>`. */
 export const senderAddress = (from: string) => /<([^>]+)>/.exec(from)?.[1] ?? from.trim();
+
+/**
+ * The OAuth client on Cloudflare that "Connect Cloudflare" signs in with (docs/cloudflare-oauth.md).
+ * FARSTEP_CLOUDFLARE_CLIENT_ID changes it. It is not a secret: the client uses PKCE.
+ */
+export const CLOUDFLARE_CLIENT_ID = read("FARSTEP_CLOUDFLARE_CLIENT_ID");

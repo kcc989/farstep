@@ -121,10 +121,9 @@ with a stored repository or with deploys on.
 
 The account is a setting of the deployment, not of a project. An admin connects
 it once: in the welcome flow, step **Choose where projects deploy**, or later in
-Settings > Tools > Cloudflare. **Create a token on Cloudflare** opens
-Cloudflare's form for an account token with the permissions filled in
-(`CLOUDFLARE_TOKEN_URL`). Farstep checks that the token works for Workers in the
-account, and keeps it sealed in the first space's `Owner` Durable Object.
+Settings > Tools > Cloudflare. **Connect Cloudflare** signs in with OAuth
+([cloudflare-oauth.md](cloudflare-oauth.md)). The tokens are sealed in the first
+space's `Owner` Durable Object, which also refreshes them.
 
 Then turn deploys on in Project settings > Deploys. That only says that the project may use
 the account. When it deploys is up to the actions. A step with `deploy: true` runs only on

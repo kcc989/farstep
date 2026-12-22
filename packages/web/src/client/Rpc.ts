@@ -1024,20 +1024,29 @@ export class ForgetLinear extends UiRpc.CommandService<ForgetLinear>()("farstep/
 
 export const CloudflareTag = Query.Tag("cloudflare");
 
+export const CloudflareCostTag = Query.Tag("cloudflare-cost");
+
 export class GetCloudflare extends UiRpc.QueryService<GetCloudflare>()("farstep/GetCloudflare", {
   group: Api,
   client: ApiClient,
   tag: "GetCloudflare",
   tags: [CloudflareTag],
   staleTime: "10 seconds",
+  // The sign-in ends in another window.
+  refetchInterval: "5 seconds",
 }) {}
 
-export class ConnectCloudflare extends UiRpc.CommandService<ConnectCloudflare>()(
-  "farstep/ConnectCloudflare",
+export class StartCloudflareSignIn extends UiRpc.CommandService<StartCloudflareSignIn>()(
+  "farstep/StartCloudflareSignIn",
+  { group: Api, client: ApiClient, tag: "StartCloudflareSignIn", invalidates: () => [] },
+) {}
+
+export class PickCloudflareAccount extends UiRpc.CommandService<PickCloudflareAccount>()(
+  "farstep/PickCloudflareAccount",
   {
     group: Api,
     client: ApiClient,
-    tag: "ConnectCloudflare",
+    tag: "PickCloudflareAccount",
     invalidates: () => [CloudflareTag],
   },
 ) {}
@@ -1048,11 +1057,9 @@ export class DisconnectCloudflare extends UiRpc.CommandService<DisconnectCloudfl
     group: Api,
     client: ApiClient,
     tag: "DisconnectCloudflare",
-    invalidates: () => [CloudflareTag],
+    invalidates: () => [CloudflareTag, CloudflareCostTag],
   },
 ) {}
-
-export const CloudflareCostTag = Query.Tag("cloudflare-cost");
 
 export class GetCloudflareCost extends UiRpc.QueryService<GetCloudflareCost>()(
   "farstep/GetCloudflareCost",
@@ -1072,26 +1079,6 @@ export class RefreshCloudflareCost extends UiRpc.CommandService<RefreshCloudflar
     group: Api,
     client: ApiClient,
     tag: "GetCloudflareCost",
-    invalidates: () => [CloudflareCostTag],
-  },
-) {}
-
-export class ConnectCloudflareCost extends UiRpc.CommandService<ConnectCloudflareCost>()(
-  "farstep/ConnectCloudflareCost",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "ConnectCloudflareCost",
-    invalidates: () => [CloudflareCostTag],
-  },
-) {}
-
-export class DisconnectCloudflareCost extends UiRpc.CommandService<DisconnectCloudflareCost>()(
-  "farstep/DisconnectCloudflareCost",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "DisconnectCloudflareCost",
     invalidates: () => [CloudflareCostTag],
   },
 ) {}

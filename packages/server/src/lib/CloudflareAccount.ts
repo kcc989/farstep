@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { TOKEN_PLACEHOLDER } from "./Checks.ts";
 
-/** The Cloudflare account projects deploy to: its token, and when a pipeline may use it. */
+/** The Cloudflare account projects deploy to: what a token reaches, and when a pipeline may use it. */
 
 const API = "https://api.cloudflare.com/client/v4";
 
@@ -55,21 +55,21 @@ export const accountsOf = (token: string) =>
         ? Effect.fail(
             new CloudflareError({
               message:
-                "Cloudflare did not accept this token, or it cannot read its account. Make it with the link above, and copy the whole token.",
+                "Cloudflare did not show any account. Connect again, and pick the account on Cloudflare's page.",
             }),
           )
         : Effect.succeed(list.value.map(({ id, name }): CloudflareAccount => ({ id, name })));
     }),
   );
 
-/** Fails when the token cannot work with Workers in the account. A token without Edit shows at the first deploy. */
+/** Fails when the token cannot work with Workers in the account. A role that can only read shows at the first deploy. */
 export const checkWorkers = (token: string, account: CloudflareAccount) =>
   read(token, `/accounts/${account.id}/workers/scripts`).pipe(
     Effect.flatMap((reply) =>
       reply === null
         ? Effect.fail(
             new CloudflareError({
-              message: `This token cannot use Workers in ${account.name}. It needs the permission Workers Scripts: Edit.`,
+              message: `This connection cannot use Workers in ${account.name}. Your role there must allow it.`,
             }),
           )
         : Effect.void,

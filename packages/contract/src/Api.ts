@@ -29,7 +29,7 @@ import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environ
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
-import { CloudflareConnected, CloudflareCost, CloudflareStatus } from "./Cloudflare.ts";
+import { CloudflareCost, CloudflareStatus } from "./Cloudflare.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -1371,21 +1371,28 @@ const ForgetLinear = Rpc.make("ForgetLinear", {
   error: ApiError,
 });
 
-/** The Cloudflare account projects deploy to. */
+/** The Cloudflare connection: the account projects deploy to, and what it may do. */
 const GetCloudflare = Rpc.make("GetCloudflare", {
   payload: {},
   success: CloudflareStatus,
   error: ApiError,
 });
 
-/** Check a Cloudflare API token and keep it, sealed. `accountId` picks one when it reaches several. */
-const ConnectCloudflare = Rpc.make("ConnectCloudflare", {
-  payload: { token: Schema.String, accountId: Schema.NullOr(Schema.String) },
-  success: CloudflareConnected,
+/** Admin: Cloudflare's consent page. Cloudflare sends the person back to this Farstep. */
+const StartCloudflareSignIn = Rpc.make("StartCloudflareSignIn", {
+  payload: {},
+  success: Schema.Struct({ url: Schema.String }),
   error: ApiError,
 });
 
-/** Forget the token. It stays valid at Cloudflare until a person deletes it there. */
+/** Admin: the account projects deploy to, one of the connection's. */
+const PickCloudflareAccount = Rpc.make("PickCloudflareAccount", {
+  payload: { accountId: Schema.String },
+  success: CloudflareStatus,
+  error: ApiError,
+});
+
+/** Admin: end the connection, at Cloudflare too. */
 const DisconnectCloudflare = Rpc.make("DisconnectCloudflare", {
   payload: {},
   success: CloudflareStatus,
@@ -1395,20 +1402,6 @@ const DisconnectCloudflare = Rpc.make("DisconnectCloudflare", {
 /** Admin: what this Farstep costs on Cloudflare this month. `refresh` reads the usage again now. */
 const GetCloudflareCost = Rpc.make("GetCloudflareCost", {
   payload: { refresh: Schema.Boolean },
-  success: CloudflareCost,
-  error: ApiError,
-});
-
-/** Admin: check a token that reads the account's usage, and keep it, sealed. */
-const ConnectCloudflareCost = Rpc.make("ConnectCloudflareCost", {
-  payload: { token: Schema.String },
-  success: CloudflareCost,
-  error: ApiError,
-});
-
-/** Admin: forget the usage token and the last report. */
-const DisconnectCloudflareCost = Rpc.make("DisconnectCloudflareCost", {
-  payload: {},
   success: CloudflareCost,
   error: ApiError,
 });
@@ -1768,11 +1761,10 @@ export class Api extends RpcGroup.make(
   MovedLinearApp,
   ForgetLinear,
   GetCloudflare,
-  ConnectCloudflare,
+  StartCloudflareSignIn,
+  PickCloudflareAccount,
   DisconnectCloudflare,
   GetCloudflareCost,
-  ConnectCloudflareCost,
-  DisconnectCloudflareCost,
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,

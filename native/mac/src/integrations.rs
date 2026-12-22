@@ -6,10 +6,10 @@ use rune::TextEdit;
 
 use crate::app::{State, Update, now_ms, run_job};
 use crate::generated::contract::{
-    ApiFailure, CloudflareAccount, CloudflareConnected, CloudflareStatus, ConnectCloudflare, ConnectCloudflarePayload,
-    DisconnectCloudflare, EmptyPayload, ForgetGitHubApp, ForgetLinear, GetCloudflare, GetGitHub, GetLinear,
-    ListMemoryPayload, MovedLinearApp, RefreshGitHub, SaveLinearApp, SaveLinearAppPayload, SetLinearProject,
-    StartGitHubApp, StartGitHubAppPayload, StartLinearSignIn,
+    ApiFailure, CloudflareStatus, DisconnectCloudflare, EmptyPayload, ForgetGitHubApp, ForgetLinear, GetCloudflare,
+    GetGitHub, GetLinear, ListMemoryPayload, MovedLinearApp, PickCloudflareAccount, PickCloudflareAccountPayload,
+    RefreshGitHub, SaveLinearApp, SaveLinearAppPayload, SetLinearProject, StartCloudflareSignIn, StartGitHubApp,
+    StartGitHubAppPayload, StartLinearSignIn,
 };
 use crate::rpc::RpcError;
 
@@ -27,10 +27,8 @@ pub struct Forms {
     pub open: Option<Service>,
     /// The person made the app in Linear, and pastes its keys now.
     pub linear_made: bool,
-    pub cloudflare_token: TextEdit,
-    /// The accounts a token reaches, when there are several to pick from.
-    pub cloudflare_accounts: Vec<CloudflareAccount>,
-    pub cloudflare_editing: bool,
+    /// Cloudflare's page, once the Api made it, and when the connection it replaces was made.
+    pub cloudflare_start: Option<(String, Option<f64>)>,
     pub cloudflare_confirm_remove: bool,
     pub cloudflare_notice: Option<String>,
     pub cloudflare_busy: bool,
@@ -62,9 +60,7 @@ impl Default for Forms {
         Self {
             open: None,
             linear_made: false,
-            cloudflare_token: TextEdit::default(),
-            cloudflare_accounts: Vec::new(),
-            cloudflare_editing: false,
+            cloudflare_start: None,
             cloudflare_confirm_remove: false,
             cloudflare_notice: None,
             cloudflare_busy: false,
@@ -148,51 +144,55 @@ pub fn close_service(s: &mut State) {
     s.integrations = Forms::default();
 }
 
-/// Checks the pasted token and keeps it. `account` is the one picked, when it reaches several.
-pub fn connect_cloudflare(s: &mut State, account_id: Option<String>) {
+/// When the connection was made; `None` without one.
+pub fn cloudflare_since(s: &State) -> Option<f64> {
+    let Some(Ok(status)) = &s.data.cloudflare else { return None };
+    status.connected_at.map(|at| at.0)
+}
+
+/// Connect Cloudflare: asks the Api for Cloudflare's consent page.
+pub fn connect_cloudflare(s: &mut State) {
     let forms = &mut s.integrations;
     if forms.cloudflare_busy {
         return;
     }
-    let token = forms.cloudflare_token.text.trim().to_owned();
-    if token.is_empty() {
-        forms.cloudflare_notice = Some("Paste the token first.".into());
-        return;
-    }
     forms.cloudflare_notice = None;
     forms.cloudflare_busy = true;
+    run_job(s, |client| {
+        let started = client.call::<StartCloudflareSignIn>(&EmptyPayload {});
+        Update::CloudflareStarted(
+            started.map(|page| page.url).map_err(|e| error_text(e, "Could not start. Try again.")),
+        )
+    });
+}
+
+/// The account projects deploy to, one of the connection's.
+pub fn pick_cloudflare(s: &mut State, account_id: String) {
+    s.integrations.cloudflare_notice = None;
+    s.integrations.cloudflare_busy = true;
     run_job(s, move |client| {
-        let answer = client.call::<ConnectCloudflare>(&ConnectCloudflarePayload { token, account_id });
-        Update::Cloudflare(answer.map_err(|e| error_text(e, "Could not check the token. Try again.")))
+        let status = client.call::<PickCloudflareAccount>(&PickCloudflareAccountPayload { account_id });
+        Update::Cloudflare(status.map_err(|e| error_text(e, "Could not pick the account. Try again.")))
     });
 }
 
 /// Disconnect, confirmed: no project deploys from this Farstep any more.
 pub fn disconnect_cloudflare(s: &mut State) {
-    s.integrations.cloudflare_confirm_remove = false;
-    s.integrations.cloudflare_busy = true;
+    let forms = &mut s.integrations;
+    forms.cloudflare_confirm_remove = false;
+    forms.cloudflare_start = None;
+    forms.cloudflare_busy = true;
     run_job(s, |client| {
-        let gone = client.call::<DisconnectCloudflare>(&EmptyPayload {});
-        let status = CloudflareStatus { account: None, connected_at: None };
-        Update::Cloudflare(
-            gone.map(|_| CloudflareConnected::Connected { status })
-                .map_err(|_| "Could not disconnect the account.".to_owned()),
-        )
+        let status = client.call::<DisconnectCloudflare>(&EmptyPayload {});
+        Update::Cloudflare(status.map_err(|_| "Could not disconnect Cloudflare.".to_owned()))
     });
 }
 
-pub fn cloudflare_answered(s: &mut State, answer: Result<CloudflareConnected, String>) {
-    let forms = &mut s.integrations;
-    forms.cloudflare_busy = false;
+pub fn cloudflare_answered(s: &mut State, answer: Result<CloudflareStatus, String>) {
+    s.integrations.cloudflare_busy = false;
     match answer {
-        Ok(CloudflareConnected::Connected { status }) => {
-            forms.cloudflare_token = TextEdit::default();
-            forms.cloudflare_accounts = Vec::new();
-            forms.cloudflare_editing = false;
-            s.data.cloudflare = Some(Ok(status));
-        }
-        Ok(CloudflareConnected::PickAccount { accounts }) => forms.cloudflare_accounts = accounts,
-        Err(reason) => forms.cloudflare_notice = Some(reason),
+        Ok(status) => s.data.cloudflare = Some(Ok(status)),
+        Err(reason) => s.integrations.cloudflare_notice = Some(reason),
     }
 }
 

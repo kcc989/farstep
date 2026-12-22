@@ -178,8 +178,8 @@ project environment still works.
 
 Farstep can put your projects live on Cloudflare. The account can be the one that
 runs Farstep, or another. In the welcome flow, or in Settings > Tools >
-Cloudflare, press **Create a token on Cloudflare**, pick the account, create the
-token and paste it back. This token is not the one that deploys Farstep itself.
+Cloudflare, press **Connect Cloudflare** and approve it on Cloudflare. This
+sign-in is not the one that deploys Farstep itself.
 Then turn deploys on in each project: Project settings > Deploys. See
 [checks.md](checks.md).
 

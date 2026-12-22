@@ -2824,26 +2824,19 @@ pub struct CloudflareAccount {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloudflareStatus {
-    #[serde(default)]
-    pub account: Option<CloudflareAccount>,
     #[serde(rename = "connectedAt", default)]
     pub connected_at: Option<Num>,
+    #[serde(default)]
+    pub account: Option<CloudflareAccount>,
+    pub accounts: Vec<CloudflareAccount>,
+    pub deploys: bool,
+    pub usage: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConnectCloudflarePayload {
-    pub token: String,
-    #[serde(rename = "accountId", default)]
-    pub account_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "_tag")]
-pub enum CloudflareConnected {
-    #[serde(rename = "Connected")]
-    Connected { status: CloudflareStatus },
-    #[serde(rename = "PickAccount")]
-    PickAccount { accounts: Vec<CloudflareAccount> },
+pub struct PickCloudflareAccountPayload {
+    #[serde(rename = "accountId")]
+    pub account_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2875,11 +2868,6 @@ pub struct CloudflareCost {
     pub report: Option<CloudflareCostReport>,
     #[serde(default)]
     pub problem: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConnectCloudflareCostPayload {
-    pub token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4664,13 +4652,24 @@ impl Rpc for GetCloudflare {
     type Success = CloudflareStatus;
 }
 
-/// The `ConnectCloudflare` RPC.
-pub struct ConnectCloudflare;
+pub type StartCloudflareSignInPayload = EmptyPayload;
 
-impl Rpc for ConnectCloudflare {
-    const TAG: &'static str = "ConnectCloudflare";
-    type Payload = ConnectCloudflarePayload;
-    type Success = CloudflareConnected;
+/// The `StartCloudflareSignIn` RPC.
+pub struct StartCloudflareSignIn;
+
+impl Rpc for StartCloudflareSignIn {
+    const TAG: &'static str = "StartCloudflareSignIn";
+    type Payload = StartCloudflareSignInPayload;
+    type Success = StartMcpSignInSuccess;
+}
+
+/// The `PickCloudflareAccount` RPC.
+pub struct PickCloudflareAccount;
+
+impl Rpc for PickCloudflareAccount {
+    const TAG: &'static str = "PickCloudflareAccount";
+    type Payload = PickCloudflareAccountPayload;
+    type Success = CloudflareStatus;
 }
 
 pub type DisconnectCloudflarePayload = EmptyPayload;
@@ -4692,26 +4691,6 @@ pub struct GetCloudflareCost;
 impl Rpc for GetCloudflareCost {
     const TAG: &'static str = "GetCloudflareCost";
     type Payload = GetCloudflareCostPayload;
-    type Success = CloudflareCost;
-}
-
-/// The `ConnectCloudflareCost` RPC.
-pub struct ConnectCloudflareCost;
-
-impl Rpc for ConnectCloudflareCost {
-    const TAG: &'static str = "ConnectCloudflareCost";
-    type Payload = ConnectCloudflareCostPayload;
-    type Success = CloudflareCost;
-}
-
-pub type DisconnectCloudflareCostPayload = EmptyPayload;
-
-/// The `DisconnectCloudflareCost` RPC.
-pub struct DisconnectCloudflareCost;
-
-impl Rpc for DisconnectCloudflareCost {
-    const TAG: &'static str = "DisconnectCloudflareCost";
-    type Payload = DisconnectCloudflareCostPayload;
     type Success = CloudflareCost;
 }
 

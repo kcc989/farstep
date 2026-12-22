@@ -25,8 +25,12 @@ import { type Author, Notification, ThreadShare } from "@farstep/contract/Thread
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as CloudflareSignIn from "./lib/CloudflareSignIn.ts";
+import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
@@ -104,22 +108,29 @@ export const LinearAuthRecord = Schema.Struct({
 
 export type LinearAuthRecord = typeof LinearAuthRecord.Type;
 
-/** The Cloudflare account projects deploy to; the token sealed by the data key. */
+/** The Cloudflare connection; its tokens sealed by the data key. */
 export const CloudflareRecord = Schema.Struct({
-  account: CloudflareAccount,
+  /** The account projects deploy to. Null: none picked, or deploys were not allowed. */
+  account: Schema.NullOr(CloudflareAccount),
   token: Schema.String,
   connectedAt: Schema.Number,
+  /** What a sign-in gave. Absent: an API token that a person pasted, from before the sign-in. */
+  grant: Schema.optionalKey(
+    Schema.Struct({
+      /** The OAuth client that the tokens belong to. */
+      clientId: Schema.String,
+      refresh: Schema.NullOr(Schema.String),
+      expiresAt: Schema.NullOr(Schema.Number),
+      scopes: Schema.Array(Schema.String),
+      accounts: Schema.Array(CloudflareAccount),
+    }),
+  ),
 });
 
 export type CloudflareRecord = typeof CloudflareRecord.Type;
 
-/** What reads this Farstep's own Cloudflare usage: the token sealed by the data key, and the last report. */
-export const CloudflareCostRecord = Schema.Struct({
-  token: Schema.String,
-  report: CloudflareCostReport,
-});
-
-export type CloudflareCostRecord = typeof CloudflareCostRecord.Type;
+/** A Cloudflare sign-in on its way: the PKCE verifier waits here for the code. */
+const CloudflareStart = Schema.Struct({ verifier: Schema.String, at: Schema.Number });
 
 /** Which thread works on a Linear agent session. */
 export const LinearSessionLink = Schema.Struct({
@@ -152,6 +163,12 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
       const kv = yield* Kv.make;
       const mcp = yield* McpConnections.make({ kv, dataKey });
       const state = kv.state;
+      const cloudflareLock = yield* Semaphore.make(1);
+
+      const cloudflareRecord = kv
+        .get(CloudflareRecord, "cloudflare")
+        .pipe(Effect.map(Option.getOrNull));
+
       const notifications = yield* PubSub.unbounded<Notification>();
 
       const ids = (key: string) =>
@@ -414,24 +431,121 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               Effect.map(Option.getOrNull),
             ),
 
-        /* ---------- Cloudflare: where projects deploy ---------- */
+        /* ---------- Cloudflare ---------- */
 
-        cloudflare: () => kv.get(CloudflareRecord, "cloudflare").pipe(Effect.map(Option.getOrNull)),
+        cloudflare: () => cloudflareRecord,
 
+        /** A new connection. What the one before it read is not this one's. */
         saveCloudflare: (record: CloudflareRecord) =>
-          kv.put(CloudflareRecord, "cloudflare", record),
+          Effect.gen(function* () {
+            yield* kv.put(CloudflareRecord, "cloudflare", record);
+            yield* kv.remove("cloudflare-cost");
+            yield* kv.remove("cloudflare-usage");
+          }).pipe(Semaphore.withPermit(cloudflareLock)),
 
-        forgetCloudflare: () => kv.remove("cloudflare"),
+        pickCloudflareAccount: (account: CloudflareAccount) =>
+          Effect.gen(function* () {
+            const record = yield* cloudflareRecord;
 
-        /* ---------- Cloudflare: what this Farstep costs ---------- */
+            if (record !== null)
+              yield* kv.put(CloudflareRecord, "cloudflare", { ...record, account });
+          }).pipe(Semaphore.withPermit(cloudflareLock)),
 
-        cloudflareCost: () =>
-          kv.get(CloudflareCostRecord, "cloudflare-cost").pipe(Effect.map(Option.getOrNull)),
+        /** Forgets the connection, and returns it so that it can end at Cloudflare too. */
+        forgetCloudflare: () =>
+          Effect.gen(function* () {
+            const record = yield* cloudflareRecord;
 
-        saveCloudflareCost: (record: CloudflareCostRecord) =>
-          kv.put(CloudflareCostRecord, "cloudflare-cost", record),
+            yield* kv.remove("cloudflare");
+            yield* kv.remove("cloudflare-cost");
+            yield* kv.remove("cloudflare-usage");
 
-        forgetCloudflareCost: () => kv.remove("cloudflare-cost"),
+            return record;
+          }).pipe(Semaphore.withPermit(cloudflareLock)),
+
+        /**
+         * The connection's token, sealed, refreshed when it is old. One at a time: a refresh token
+         * works once, so two refreshes at the same time would end the connection.
+         */
+        cloudflareToken: () =>
+          Effect.gen(function* () {
+            const record = yield* cloudflareRecord;
+
+            if (record === null) return { token: null, problem: CloudflareSignIn.ended.message };
+
+            const { grant } = record;
+
+            if (
+              grant === undefined ||
+              grant.refresh === null ||
+              !CloudflareSignIn.stale(grant.expiresAt, Date.now())
+            )
+              return { token: record.token, problem: null };
+
+            const old = Redacted.value(yield* Crypto.decrypt(dataKey(), grant.refresh));
+            const { clientId, scopes } = grant;
+            const fresh = yield* CloudflareSignIn.refresh(clientId, old, scopes, Date.now());
+            const token = yield* Crypto.encrypt(dataKey(), fresh.access);
+
+            yield* kv.put(CloudflareRecord, "cloudflare", {
+              ...record,
+              token,
+              grant: {
+                ...grant,
+                refresh:
+                  fresh.refresh === null
+                    ? grant.refresh
+                    : yield* Crypto.encrypt(dataKey(), fresh.refresh),
+                expiresAt: fresh.expiresAt,
+                scopes: fresh.scopes,
+              },
+            });
+
+            return { token, problem: null };
+          }).pipe(
+            Effect.catchTag("CloudflareError", (error) =>
+              Effect.succeed({ token: null, problem: error.message }),
+            ),
+            // The data key changed, so what it sealed does not open.
+            Effect.catch(() =>
+              Effect.succeed({ token: null, problem: CloudflareSignIn.ended.message }),
+            ),
+            Semaphore.withPermit(cloudflareLock),
+          ),
+
+        /** A sign-in starts: single use, 15 minutes. */
+        startCloudflare: (verifier: string) =>
+          Effect.gen(function* () {
+            const nonce = crypto.randomUUID().replaceAll("-", "");
+
+            yield* kv.put(CloudflareStart, `cloudflare:start:${nonce}`, {
+              verifier,
+              at: Date.now(),
+            });
+
+            return nonce;
+          }),
+
+        /** The verifier of a sign-in that is on its way, or null. */
+        takeCloudflareStart: (nonce: string) =>
+          Effect.gen(function* () {
+            const key = `cloudflare:start:${nonce}`;
+            const start = yield* kv.get(CloudflareStart, key);
+
+            yield* kv.remove(key);
+
+            return Option.match(start, {
+              onNone: () => null,
+              onSome: ({ verifier, at }) => (Date.now() - at < GITHUB_START_MS ? verifier : null),
+            });
+          }),
+
+        /** What this Farstep cost, as last read. */
+        cloudflareUsage: () =>
+          kv.get(CloudflareCostReport, "cloudflare-usage").pipe(Effect.map(Option.getOrNull)),
+
+        saveCloudflareUsage: (report: CloudflareCostReport) =>
+          kv.put(CloudflareCostReport, "cloudflare-usage", report),
 
         /** The projects that deploy a GitHub repository after each merge. */
         githubDeploys: (slug: string) => ids(`github:deploys:${slug.toLowerCase()}`),

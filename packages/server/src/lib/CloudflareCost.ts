@@ -414,12 +414,12 @@ export const linesOf = (
 
 const refused = new CloudflareError({
   message:
-    "Cloudflare did not accept this token for the account Farstep runs in. Make it in that account, with the permission Account Analytics: Read.",
+    "The Cloudflare connection cannot read the account Farstep runs in. Connect again in Settings > Tools, and pick that account too.",
 });
 
 /** The saved token no longer opens, as after a change of the data key. */
 export const unreadable = new CloudflareError({
-  message: "The saved Cloudflare token cannot be read. Disconnect, then connect it again.",
+  message: "The saved Cloudflare connection cannot be read. Connect again in Settings > Tools.",
 });
 
 const silent = new CloudflareError({ message: "Cloudflare did not give the usage. Try again." });

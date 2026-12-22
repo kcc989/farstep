@@ -24,11 +24,7 @@ Farstep needs the Workers Paid plan, which costs $5 a month. Above the plan's al
 
 ### See the cost in Farstep
 
-An admin can see what this Farstep's own resources cost, under **Usage > Cloudflare**:
-
-1. Select **Create a token on Cloudflare**. The form opens with one permission, **Account Analytics: Read**. The token can read usage numbers, and nothing else.
-2. Pick the account Farstep runs in, and create the token.
-3. Paste it in Farstep, and select **Connect**.
+An admin can see what this Farstep's own resources cost, under **Usage > Cloudflare**. First [connect Cloudflare](/connect/cloudflare/) in **Settings > Tools**. Include the account Farstep runs in, and leave **Account Analytics** on.
 
 The table shows the month so far, in UTC: what Farstep used, what the whole account used, what the plan includes, and the cost. Farstep reads the numbers again when they are more than an hour old. **Check now** reads them at once.
 

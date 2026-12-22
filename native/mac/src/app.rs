@@ -832,8 +832,10 @@ pub enum Update {
     BrowserSignedIn(Result<(), String>),
     /// A change on Models, Account or Team ended, or why it failed.
     Account(Result<crate::account::Done, String>),
-    /// What Cloudflare said to a token, or to Disconnect.
-    Cloudflare(Result<crate::generated::contract::CloudflareConnected, String>),
+    /// Cloudflare's consent page is ready to open, or why it is not.
+    CloudflareStarted(Result<String, String>),
+    /// The Cloudflare connection after a change, or why it failed.
+    Cloudflare(Result<crate::generated::contract::CloudflareStatus, String>),
     /// GitHub's page that creates the App is ready to open, or why it is not.
     GitHubStarted(Result<String, String>),
     /// The GitHub integration as it is after a change, or why the change failed.
@@ -1924,6 +1926,16 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::PreferencesSaved(Err(reason)) => s.pref_notice = Some(Err(reason)),
             Update::Account(result) => crate::account::settled(s, result),
+            Update::CloudflareStarted(started) => {
+                s.integrations.cloudflare_busy = false;
+                match started {
+                    Ok(url) => {
+                        let _ = tx.open_url_redacted(&url);
+                        s.integrations.cloudflare_start = Some((url, crate::integrations::cloudflare_since(s)));
+                    }
+                    Err(reason) => s.integrations.cloudflare_notice = Some(reason),
+                }
+            }
             Update::Cloudflare(result) => crate::integrations::cloudflare_answered(s, result),
             Update::PlanUsage(plans) => {
                 s.usage_refreshing = false;

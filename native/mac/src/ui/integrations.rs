@@ -17,11 +17,11 @@ use crate::generated::contract::{
     GitHubStatus, LinearStatus,
 };
 use crate::generated::icons;
-use crate::generated::network::CLOUDFLARE_TOKEN_URL;
 use crate::generated::tokens::{self, Palette};
 use crate::integrations::{
-    Service, close_linear_form, close_service, connect_cloudflare, connect_linear, disconnect_cloudflare,
-    forget_github, forget_linear, moved_linear, refresh_github, save_linear, set_linear_project, start_github,
+    Service, close_linear_form, close_service, cloudflare_since, connect_cloudflare, connect_linear,
+    disconnect_cloudflare, forget_github, forget_linear, moved_linear, pick_cloudflare, refresh_github, save_linear,
+    set_linear_project, start_github,
 };
 use crate::theme::sans;
 
@@ -395,73 +395,73 @@ fn linear(s: &State, p: &Palette, room: f32) -> Option<El> {
 
 /* ---------- Cloudflare ---------- */
 
-fn cloudflare_form(s: &State, p: &Palette, replacing: bool) -> El {
+/// Connect, or the way on to Cloudflare's page once it is open.
+fn cloudflare_connect(s: &State, p: &Palette, again: bool) -> Vec<El> {
     let forms = &s.integrations;
-    let token = input(p, "cloudflare-token", "Cloudflare API token", &forms.cloudflare_token, true, "")
-        .secure()
-        .on_edit(|s: &mut State| &mut s.integrations.cloudflare_token)
-        .on_submit(|s: &mut State, _| connect_cloudflare(s, None));
-    let about =
-        "Cloudflare opens with the permissions filled in. Pick the account, create the token, then paste it here.";
-    let create = external(p, "Create a token on Cloudflare", false, CLOUDFLARE_TOKEN_URL.into()).key("cloudflare-new");
-    let rest = if forms.cloudflare_accounts.is_empty() {
-        let connect = primary(p, if forms.cloudflare_busy { "Checking" } else { "Connect" }).key("cloudflare-connect");
-        let cancel = replacing.then(|| {
-            quiet_button(p, "Cancel").key("cloudflare-cancel").on_press(|s: &mut State| {
-                s.integrations.cloudflare_editing = false;
-                s.integrations.cloudflare_token = rune::TextEdit::default();
-                s.integrations.cloudflare_notice = None;
-            })
-        });
-        buttons([press_if(!forms.cloudflare_busy, connect, |s| connect_cloudflare(s, None))].into_iter().chain(cancel))
-    } else {
-        let accounts = forms.cloudflare_accounts.iter().map(|account| {
-            let id = account.id.clone();
-            let next = icon(&icons::CHEVRON_RIGHT_W2, 13.0, p.ink3.c());
-            press_if(
-                !forms.cloudflare_busy,
-                line(p, None, &account.name, "", [next]).key(format!("cloudflare-{id}")),
-                move |s| connect_cloudflare(s, Some(id.clone())),
-            )
-        });
-        field(p, "This token reaches several accounts. Deploy to:", rows(p, accounts))
-    };
-    block([text(p, about), row().child(create), field(p, "API token", token), rest])
+    // A link works once, so it goes when another connection is there.
+    if let Some((url, before)) = &forms.cloudflare_start
+        && *before == cloudflare_since(s)
+    {
+        let go = external(p, "Continue on Cloudflare", true, url.clone()).key("cloudflare-continue");
+        return vec![go, check_again(p)];
+    }
+    let connect = if again { soft_button(p, "Connect again") } else { primary(p, "Connect Cloudflare") };
+    vec![press_if(!forms.cloudflare_busy, connect.key("cloudflare-connect"), connect_cloudflare)]
+}
+
+fn cloudflare_accounts(s: &State, p: &Palette, status: &CloudflareStatus) -> El {
+    let accounts = status.accounts.iter().map(|account| {
+        let id = account.id.clone();
+        let picked = status.account.as_ref().is_some_and(|current| current.id == account.id);
+        let key = format!("cloudflare-{id}");
+        press_if(
+            !s.integrations.cloudflare_busy,
+            line(p, None, &account.name, if picked { "Selected" } else { "" }, []).key(key),
+            move |s| pick_cloudflare(s, id.clone()),
+        )
+    });
+    field(p, "Projects deploy to", rows(p, accounts))
 }
 
 fn cloudflare_body(s: &State, p: &Palette, status: &CloudflareStatus) -> El {
-    let Some(account) = &status.account else { return cloudflare_form(s, p, false) };
-    let forms = &s.integrations;
-    let since = match status.connected_at.map(|at| ago(at.0, s.now)) {
-        None => String::new(),
-        Some(text) if text == "now" => "Connected just now".into(),
-        Some(text) => format!("Connected {text} ago"),
+    let Some(at) = status.connected_at else {
+        let about = "Sign in on Cloudflare and pick your accounts. Farstep asks to deploy your projects and to read \
+                     usage, for the cost on the Usage page. You can turn off what you do not want.";
+        return block([text(p, about), buttons(cloudflare_connect(s, p, false))]);
     };
-    let foot = if forms.cloudflare_editing {
-        cloudflare_form(s, p, true)
-    } else if forms.cloudflare_confirm_remove {
-        confirm(p, "Stop deploys from this Farstep?", "Disconnect", disconnect_cloudflare, |s| {
+    let allowed = |yes: bool| if yes { "Allowed" } else { "Not allowed" };
+    let permissions = rows(
+        p,
+        [
+            named(p, "Deploy projects", allowed(status.deploys), []),
+            named(p, "Read usage and cost", allowed(status.usage), []),
+        ],
+    );
+    let since = match ago(at.0, s.now) {
+        text if text == "now" => "just now".to_owned(),
+        text => format!("{text} ago"),
+    };
+    let about = text(p, format!("Connected {since}. To change what is allowed, connect again."));
+    let foot = if s.integrations.cloudflare_confirm_remove {
+        confirm(p, "Stop deploys and the cost report?", "Disconnect", disconnect_cloudflare, |s| {
             s.integrations.cloudflare_confirm_remove = false
         })
     } else {
-        buttons([
-            soft_button(p, "Change account").key("cloudflare-change").on_press(|s: &mut State| {
-                s.integrations.cloudflare_editing = true;
-                s.integrations.cloudflare_notice = None;
-            }),
-            quiet_button(p, "Disconnect")
-                .key("cloudflare-remove")
-                .on_press(|s: &mut State| s.integrations.cloudflare_confirm_remove = true),
-        ])
+        let remove = quiet_button(p, "Disconnect")
+            .key("cloudflare-remove")
+            .on_press(|s: &mut State| s.integrations.cloudflare_confirm_remove = true);
+        buttons(cloudflare_connect(s, p, true).into_iter().chain([remove]))
     };
-    block([named(p, &account.name, &since, []), foot])
+    let accounts = status.deploys.then(|| cloudflare_accounts(s, p, status));
+    block([permissions].into_iter().chain(accounts).chain([about, foot]))
 }
 
 fn cloudflare(s: &State, p: &Palette, room: f32) -> Option<El> {
     let Some(Ok(status)) = &s.data.cloudflare else { return None };
-    let title = if status.account.is_none() { "Connect Cloudflare" } else { "Cloudflare" };
+    let title = if status.connected_at.is_none() { "Connect Cloudflare" } else { "Cloudflare" };
     let notice = s.integrations.cloudflare_notice.as_ref().map(|notice| bad(p, notice));
-    let about = "Agents never see the token. Farstep adds it only to a deploy, in projects where deploys are on.";
+    let about = "Agents never see the sign-in. Farstep uses it only for a deploy, in projects where deploys are on, and \
+                 to read usage.";
     let children = notice.into_iter().chain([cloudflare_body(s, p, status), note(p, about)]);
     Some(dialog(p, service_logo(Service::Cloudflare), title, room, close_service, children))
 }

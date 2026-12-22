@@ -30,10 +30,11 @@ import {
   type PipelineStep,
 } from "@farstep/contract/Checks";
 import {
-  CloudflareConnected,
   type CloudflareCost,
   type CloudflareStatus,
+  NO_CLOUDFLARE,
 } from "@farstep/contract/Cloudflare";
+import { signInState } from "@farstep/contract/CloudflareReturn";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
@@ -2314,7 +2315,7 @@ const DEV_ACCOUNTS = [
   { id: "b".repeat(32), name: "Side projects" },
 ];
 
-let devCloudflare: CloudflareStatus = { account: null, connectedAt: null };
+let devCloudflare: CloudflareStatus = NO_CLOUDFLARE;
 
 /* ---------- what this Farstep costs on Cloudflare ---------- */
 
@@ -3798,51 +3799,40 @@ const handlers = Api.toLayer({
       return devLinear;
     }),
   GetCloudflare: () => Effect.sync(() => devCloudflare),
-  // A token with "many" in it reaches two accounts; one with "bad" in it is refused.
-  ConnectCloudflare: ({ token, accountId }) =>
-    token.includes("bad")
-      ? Effect.fail(
-          new Invalid({ message: "Cloudflare did not accept this token. Copy the whole token." }),
-        )
-      : Effect.sync(() => {
-          const accounts = DEV_ACCOUNTS.slice(0, token.includes("many") ? 2 : 1);
+  // Sample sign-in: it is done at once, with two accounts and no deploy account picked.
+  StartCloudflareSignIn: () =>
+    Effect.sync(() => {
+      devCloudflare = {
+        account: null,
+        connectedAt: Date.now(),
+        accounts: DEV_ACCOUNTS,
+        deploys: true,
+        usage: true,
+      };
+      devCost = devCostReport();
 
-          const account =
-            accountId === null && accounts.length > 1
-              ? undefined
-              : (accounts.find((item) => item.id === accountId) ?? accounts[0]);
+      return {
+        url: `https://dash.cloudflare.com/?state=${signInState("dev", "http://localhost:8787")}`,
+      };
+    }),
+  PickCloudflareAccount: ({ accountId }) =>
+    Effect.sync(() => {
+      const account = DEV_ACCOUNTS.find((item) => item.id === accountId) ?? null;
 
-          if (account === undefined)
-            return CloudflareConnected.cases.PickAccount.make({ accounts });
+      devCloudflare = { ...devCloudflare, account };
 
-          devCloudflare = { account, connectedAt: Date.now() };
-
-          return CloudflareConnected.cases.Connected.make({ status: devCloudflare });
-        }),
+      return devCloudflare;
+    }),
   DisconnectCloudflare: () =>
     Effect.sync(() => {
-      devCloudflare = { account: null, connectedAt: null };
+      devCloudflare = NO_CLOUDFLARE;
+      devCost = DEV_NO_COST;
 
       return devCloudflare;
     }),
   GetCloudflareCost: (payload) =>
     Effect.sync(() => {
       if (payload.refresh && devCost.connected) devCost = devCostReport();
-
-      return devCost;
-    }),
-  // A token with "bad" in it is refused.
-  ConnectCloudflareCost: ({ token }) =>
-    token.includes("bad")
-      ? Effect.fail(new Invalid({ message: "Cloudflare did not accept this token." }))
-      : Effect.sync(() => {
-          devCost = devCostReport();
-
-          return devCost;
-        }),
-  DisconnectCloudflareCost: () =>
-    Effect.sync(() => {
-      devCost = DEV_NO_COST;
 
       return devCost;
     }),

@@ -60,6 +60,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@astrojs/starlight": "0.43.4",
+        "@farstep/contract": "workspace:*",
         "@farstep/design": "workspace:*",
         "astro": "7.5.3",
         "satteri": "0.10.5",
