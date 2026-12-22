@@ -317,8 +317,11 @@ pub struct State {
     pub access_secret: rune::TextEdit,
     /// The web app's address for Sign in with browser.
     pub web_address: rune::TextEdit,
-    /// A Sign in with browser waiting for the browser: set it to stop.
-    pub browser_sign_in: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// A Sign in with browser waiting for the browser.
+    pub browser_sign_in: Option<crate::deployments::SignIn>,
+    /// The deployments this Mac is signed in to, by name, and the pages of those not in use.
+    pub deployments: Vec<crate::config::Deployment>,
+    pub parked: crate::deployments::Parked,
     /// The name and instructions fields on the project's General settings.
     pub project_name: rune::TextEdit,
     pub project_instructions: rune::TextEdit,
@@ -446,11 +449,13 @@ pub struct State {
     pub review_agents: crate::reviews::Agents,
 }
 
-/// What a `farstep://connect?api=…&token=…&accessId=…&accessSecret=…` link carries: the web
+/// What a `farstep://connect?api=…&web=…&token=…&accessId=…&accessSecret=…` link carries: the web
 /// app's settings builds it so the Mac app needs no typing on first run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectLink {
     pub api: String,
+    /// The web app's address.
+    pub web: Option<String>,
     pub token: Option<String>,
     pub access_id: Option<String>,
     pub access_secret: Option<String>,
@@ -483,49 +488,41 @@ fn percent_decode(text: &str) -> String {
 /// Reads a connect link; `None` unless it names an https server (or a local one).
 pub fn parse_connect(url: &str) -> Option<ConnectLink> {
     let query = url.strip_prefix("farstep://connect")?.trim_start_matches('/').strip_prefix('?')?;
-    let mut link = ConnectLink { api: String::new(), token: None, access_id: None, access_secret: None };
+    let mut link = ConnectLink { api: String::new(), web: None, token: None, access_id: None, access_secret: None };
     for pair in query.split('&') {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
         let value = percent_decode(value).trim().to_owned();
         let value_or_none = (!value.is_empty()).then(|| value.clone());
         match name {
             "api" => link.api = value.trim_end_matches('/').to_owned(),
+            "web" => {
+                link.web = value_or_none.map(|web| web.trim_end_matches('/').to_owned()).filter(|web| is_server(web))
+            }
             "token" => link.token = value_or_none,
             "accessId" => link.access_id = value_or_none,
             "accessSecret" => link.access_secret = value_or_none,
             _ => {}
         }
     }
-    let local = link.api.starts_with("http://localhost") || link.api.starts_with("http://127.0.0.1");
-    (link.api.starts_with("https://") || local).then_some(link)
+    is_server(&link.api).then_some(link)
+}
+
+/// An address the app may send a token to: https, or a local server.
+fn is_server(url: &str) -> bool {
+    ["https://", "http://localhost", "http://127.0.0.1"].iter().any(|start| url.starts_with(start))
 }
 
 /// A link the system opened with the app: a connect link waits on General for a yes.
 pub fn open_url(s: &mut State, url: &str, _: &mut rune::Tx) {
-    if let Some(link) = parse_connect(url) {
-        s.connect_link = Some(link);
-        navigate(s, Route::General);
-    }
+    ask_connect(s, url);
 }
 
-/// Saves the waiting connect link's server, token and Access token, and loads from it.
-pub fn accept_connect(s: &mut State) {
-    let Some(link) = s.connect_link.take() else { return };
-    let mut saved = crate::config::read();
-    saved.api_url = Some(link.api);
-    if link.token.is_some() {
-        saved.token = link.token;
+pub fn ask_connect(s: &mut State, url: &str) {
+    if let Some(link) = parse_connect(url) {
+        // First the window: it is a state of its own, and the card is on it.
+        crate::beside::go(s, Route::General);
+        s.connect_link = Some(link);
     }
-    if link.access_id.is_some() {
-        saved.access_client_id = link.access_id;
-        saved.access_client_secret = link.access_secret;
-    }
-    s.device_notice = Some(match crate::config::write(&saved) {
-        Ok(()) => "Connected.".into(),
-        Err(e) => format!("Could not save: {e}"),
-    });
-    s.server = rune::TextEdit::new(crate::config::api_url());
-    navigate(s, Route::General);
 }
 
 /// The scheduled task form (`Schedules.ts` `Form`).
@@ -663,10 +660,12 @@ impl Default for State {
             show_token: false,
             token_edit: rune::TextEdit::default(),
             server: rune::TextEdit::new(crate::config::api_url()),
-            access_id: rune::TextEdit::new(crate::config::read().access_client_id.unwrap_or_default()),
+            access_id: rune::TextEdit::new(crate::config::here().access_client_id.unwrap_or_default()),
             access_secret: rune::TextEdit::default(),
-            web_address: rune::TextEdit::new(crate::config::read().web_url.unwrap_or_default()),
+            web_address: rune::TextEdit::new(crate::config::here().web_url.unwrap_or_default()),
             browser_sign_in: None,
+            deployments: crate::deployments::list(),
+            parked: Default::default(),
             device_notice: None,
             env_name: rune::TextEdit::default(),
             env_setup: rune::TextEdit::default(),
@@ -721,7 +720,7 @@ impl Default for State {
             renaming: None,
             tools_open: false,
             usage_open: false,
-            new_chat_model: crate::config::read().new_chat_model,
+            new_chat_model: crate::config::here().new_chat_model,
             share: None,
             models: crate::models::Page::default(),
             connect: BTreeMap::new(),
@@ -831,8 +830,6 @@ pub enum Update {
     PlanUsage(Option<Vec<PlanUsage>>),
     /// Preferences saved (as saved), or why not.
     PreferencesSaved(Result<Preferences, String>),
-    /// Sign in with browser ended: saved, cancelled (empty reason), or why not.
-    BrowserSignedIn(Result<(), String>),
     /// A change on Models, Account or Team ended, or why it failed.
     Account(Result<crate::account::Done, String>),
     /// What Cloudflare said to a token, or to Disconnect.
@@ -1004,7 +1001,7 @@ pub fn navigate(s: &mut State, route: Route) {
         live
     };
     follow_rows(&route, send.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let client = client();
         let data = load(&client.clone().or_kept(), &route, false);
         crate::cache::save();
@@ -1051,7 +1048,7 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
         Route::Thread(project_id, thread_id) => Some((project_id.clone(), thread_id.clone())),
         _ => None,
     };
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let client = client();
         loop {
             std::thread::sleep(ROWS_EVERY);
@@ -1106,7 +1103,7 @@ pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
     };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let client = client();
         let result = match target {
             Some((project_id, thread_id)) => deliver(&client, &project_id, thread_id, &text, &files).map(|()| None),
@@ -1284,7 +1281,7 @@ pub fn save_environment(s: &mut State) {
 pub fn run_then_reload(s: &mut State, job: impl FnOnce(&Client) -> bool + Send + 'static) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         if !job(&client()) {
             eprintln!("Farstep: the Api refused a change");
         }
@@ -1309,7 +1306,7 @@ pub fn run_job(s: &mut State, job: impl FnOnce(&Client) -> Update + Send + 'stat
 pub fn run_jobs(s: &mut State, job: impl FnOnce(&Client, &dyn Fn(Update) -> bool) + Send + 'static) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, current) = (s.live.sender.clone(), s.live.waker.clone(), s.live.generation.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         job(&client(), &|update| {
             if sender.send((generation, update)).is_ok()
                 && let Some(wake) = &waker
@@ -1329,7 +1326,7 @@ pub fn save_server(s: &mut State) {
         return;
     }
     let mut saved = crate::config::read();
-    saved.api_url = Some(url);
+    saved.here.api_url = Some(url);
     s.device_notice = Some(match crate::config::write(&saved) {
         Ok(()) => "Saved.".into(),
         Err(e) => format!("Could not save: {e}"),
@@ -1343,12 +1340,12 @@ pub fn save_access(s: &mut State) {
     let secret = s.access_secret.text.trim().to_owned();
     let mut saved = crate::config::read();
     if id.is_empty() {
-        saved.access_client_id = None;
-        saved.access_client_secret = None;
+        saved.here.access_client_id = None;
+        saved.here.access_client_secret = None;
     } else {
-        saved.access_client_id = Some(id);
+        saved.here.access_client_id = Some(id);
         if !secret.is_empty() {
-            saved.access_client_secret = Some(secret);
+            saved.here.access_client_secret = Some(secret);
         }
     }
     s.access_secret = rune::TextEdit::default();
@@ -1359,33 +1356,6 @@ pub fn save_access(s: &mut State) {
     navigate(s, s.route.clone());
 }
 
-/// Sign in with browser in Connection details: opens the web app's connect page and saves what it
-/// hands back (server, owner token, Access sign-in). Pressed again while waiting, it stops.
-pub fn sign_in_with_browser(s: &mut State) {
-    if let Some(cancel) = s.browser_sign_in.take() {
-        cancel.store(true, Ordering::SeqCst);
-        return;
-    }
-    let web = s.web_address.text.trim().trim_end_matches('/').to_owned();
-    if !(web.starts_with("https://") || web.starts_with("http://localhost")) {
-        s.device_notice = Some("Enter the web app's address, starting with https://.".into());
-        return;
-    }
-    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    s.browser_sign_in = Some(cancel.clone());
-    s.device_notice = Some("Finish in your browser: sign in, then press Connect.".into());
-    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
-        let result = crate::browser::sign_in(&web, &cancel)
-            .and_then(|handoff| crate::browser::store(&handoff).map_err(|e| format!("Could not save: {e}")));
-        if sender.send((0, Update::BrowserSignedIn(result))).is_ok()
-            && let Some(wake) = &waker
-        {
-            wake();
-        }
-    });
-}
-
 /// Saves a pasted owner token (Return in the token field in Connection details).
 pub fn save_token(s: &mut State) {
     let token = s.token_edit.text.trim().to_owned();
@@ -1393,26 +1363,12 @@ pub fn save_token(s: &mut State) {
         return;
     }
     let mut saved = crate::config::read();
-    saved.token = Some(token);
+    saved.here.token = Some(token);
     s.device_notice = Some(match crate::config::write(&saved) {
         Ok(()) => "Signed in.".into(),
         Err(e) => format!("Could not save: {e}"),
     });
     s.show_token = false;
-    navigate(s, s.route.clone());
-}
-
-/// Forgets the owner token on this device.
-pub fn sign_out(s: &mut State) {
-    let mut saved = crate::config::read();
-    saved.token = None;
-    s.device_notice = Some(match crate::config::write(&saved) {
-        Ok(()) => "Signed out. Sign in with your browser, or paste a token.".into(),
-        Err(e) => format!("Could not save: {e}"),
-    });
-    s.token_edit = rune::TextEdit::default();
-    crate::cache::clear();
-    s.data = Data::default();
     navigate(s, s.route.clone());
 }
 
@@ -1423,7 +1379,7 @@ pub fn resolve_pending(s: &mut State, id: String, approve: bool) {
     s.data.pending_memory = s.data.pending.len();
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         if client().call::<ResolvePendingMemory>(&ResolvePendingMemoryPayload { id, approve }).is_ok() {
             return;
         }
@@ -1451,7 +1407,7 @@ fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>
 
 /// Sends a message that an MCP App wrote for the person to its thread.
 pub fn say(thread_id: String, text: String) {
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         if client().call::<SendMessage>(&message(thread_id, text, None)).is_err() {
             eprintln!("Farstep: a message of an MCP App was not sent");
         }
@@ -1519,7 +1475,7 @@ fn ask_thumbs(s: &mut State, wait: bool) {
             continue;
         }
         let (sender, waker, project_id) = (s.live.sender.clone(), s.live.waker.clone(), project_id.clone());
-        std::thread::spawn(move || {
+        crate::config::spawn(move || {
             if let Some(bytes) = crate::files::download(&project_id, &path)
                 && sender.send((0, Update::Thumb(path, bytes))).is_ok()
                 && let Some(wake) = &waker
@@ -1553,7 +1509,7 @@ pub fn refresh_card(s: &mut State, id: &str, card: &crate::card::Card, input: &s
     let id = id.to_owned();
     // Sent as generation 0: the answer counts on any screen.
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let read = client().call::<RefreshCard>(&payload).ok().map(|read| (read.output, read.at.0));
         if sender.send((0, Update::Card(id, read))).is_ok()
             && let Some(wake) = &waker
@@ -1606,7 +1562,7 @@ pub fn ask_favicons(s: &mut State, wait: bool) {
             continue;
         }
         let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-        std::thread::spawn(move || {
+        crate::config::spawn(move || {
             if let Some(bytes) = fetch_favicon(&host)
                 && sender.send((0, Update::Favicon(host, bytes))).is_ok()
                 && let Some(wake) = &waker
@@ -1660,10 +1616,11 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// `AppSpec::poll`: the page under a window goes on like the one on show.
 pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
+    let signed_in = crate::deployments::poll(s);
     crate::update::when_idle(s, tx);
     crate::beside::follow(s);
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
-    poll_sides(s, clock, tx) || under
+    poll_sides(s, clock, tx) || under || signed_in
 }
 
 /// Both sides, then where the right side sends the page.
@@ -1775,27 +1732,11 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             continue;
         }
-        // Sign in with browser outlives the screen it started on too.
-        if let Update::BrowserSignedIn(result) = update {
-            changed = true;
-            s.browser_sign_in = None;
-            match result {
-                Ok(()) => {
-                    s.device_notice = Some("Signed in.".into());
-                    s.server = rune::TextEdit::new(crate::config::api_url());
-                    let route = s.route.clone();
-                    navigate(s, route);
-                }
-                Err(reason) if reason.is_empty() => {}
-                Err(reason) => s.device_notice = Some(reason),
-            }
-            continue;
-        }
         if generation != current {
             continue;
         }
         match update {
-            Update::Connected(..) | Update::BrowserSignedIn(..) | Update::Unsent(..) => {}
+            Update::Connected(..) | Update::Unsent(..) => {}
             Update::Loaded(data) => {
                 // The kept messages stay until the thread's own come. Without the project, the
                 // person may not see them any more.
@@ -2074,7 +2015,7 @@ pub fn finish_voice(s: &mut State) {
     s.voice = Voice::Hearing;
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let payload = TranscribeSpeechPayload { audio: crate::audio::base64(&clip), content_type: "audio/wav".into() };
         let heard = match client().call::<TranscribeSpeech>(&payload) {
             Ok(heard) if heard.text.is_empty() => Err("No speech heard.".to_owned()),
@@ -2518,7 +2459,7 @@ pub fn save_controls(s: &mut State, patch: ControlsPatch) {
     let payload = SetControlsPayload { scope, project_id, thread_id, patch };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let saved = client().call::<SetControls>(&payload).ok().map(Box::new);
         if sender.send((generation, Update::ControlsSaved(saved))).is_ok()
             && let Some(wake) = &waker
@@ -2568,7 +2509,7 @@ pub fn delete_thread(s: &mut State) {
     let Route::Thread(project_id, thread_id) = s.route.clone() else { return };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let update = match client().call::<DeleteThread>(&WatchThreadPayload { thread_id: thread_id.clone() }) {
             Ok(()) => {
                 crate::transcripts::deleted(&thread_id);
@@ -2590,7 +2531,7 @@ pub fn fork(s: &mut State, up_to: Option<String>) {
     let here = s.route.project_id().map(str::to_owned);
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let Ok(forked) = client().call::<ForkThread>(&ForkThreadPayload { thread_id, up_to }) else {
             eprintln!("Farstep: the Api refused the fork");
             return;
@@ -2639,7 +2580,7 @@ pub fn warm_thread(s: &mut State) {
         return;
     }
     s.warmed = Some((thread_id.clone(), std::time::Instant::now()));
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         // A start that fails here is tried again by the message itself.
         let _ = client().call::<WarmThread>(&WatchThreadPayload { thread_id });
     });
@@ -2648,7 +2589,7 @@ pub fn warm_thread(s: &mut State) {
 /// Stops the agent's turn on the thread on show (`ClickedStop`). The thread's events say when it stopped.
 pub fn stop_thread(s: &mut State) {
     let Some(thread_id) = thread_on_show(s) else { return };
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         if client().call::<StopThread>(&WatchThreadPayload { thread_id }).is_err() {
             eprintln!("Farstep: the Api refused the stop");
         }
@@ -2686,7 +2627,7 @@ pub fn report(
 ) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let update = match work(&client()) {
             Ok(None) => return,
             Ok(Some(update)) => update,
@@ -2745,7 +2686,7 @@ pub fn save_task(s: &mut State) {
     form.notice = None;
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let result = client().call::<SaveScheduledTask>(&payload).map(drop).map_err(|_| "Could not save".to_owned());
         if sender.send((generation, Update::SkillsDone(result))).is_ok()
             && let Some(wake) = &waker
@@ -2761,7 +2702,7 @@ pub fn skills_job(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<(), S
     s.skills_notice = None;
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let result = job(&client(), &scope);
         if sender.send((generation, Update::SkillsDone(result))).is_ok()
             && let Some(wake) = &waker
@@ -2781,7 +2722,7 @@ pub fn connect_local(s: &mut State, provider: Provider, renew: Option<String>) {
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
     s.connect.insert(card.clone(), Connect { cancel: cancel.clone(), error: None });
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let result = crate::connect::sign_in(provider, &cancel)
             .and_then(|made| crate::connect::store(&client(), provider, &made, renew, false));
         if sender.send((0, Update::Connected(card, result))).is_ok()
@@ -2807,7 +2748,7 @@ pub fn edit_settings(s: &mut State) {
     let Some(scope) = customization_scope(&s.route).map(str::to_owned) else { return };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let text = crate::customize::read_settings(&scope);
         if sender.send((generation, Update::SettingsText(text))).is_ok()
             && let Some(wake) = &waker
@@ -2849,7 +2790,7 @@ fn share_job(s: &mut State, job: impl FnOnce(&Client, String) -> Result<Option<T
     }
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let result = job(&client(), thread_id);
         if sender.send((generation, Update::Shared(result))).is_ok()
             && let Some(wake) = &waker
@@ -2893,7 +2834,7 @@ pub fn save_web_url(s: &mut State) {
         return;
     }
     let mut saved = crate::config::read();
-    saved.web_url = Some(url);
+    saved.here.web_url = Some(url);
     sheet.notice = crate::config::write(&saved).err().map(|_| "Could not save the address.".into());
 }
 
@@ -2962,7 +2903,7 @@ fn send_instead(s: &mut State, entry_id: &str, text: String) {
     let kept = text.clone();
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let client = client();
         let back = client.call::<RewindThread>(&RewindThreadPayload { thread_id: thread_id.clone(), entry_id });
         let update = match back {
@@ -3028,7 +2969,7 @@ fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDeci
         AnswerApprovalPayload { thread_id, approval_id: approval_id.to_owned(), decision, reason: reason.map(Some) };
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         if client().call::<AnswerApproval>(&payload).is_err()
             && sender.send((generation, Update::ApprovalFailed(payload.approval_id))).is_ok()
             && let Some(wake) = &waker
@@ -3082,7 +3023,7 @@ pub fn save_preferences(s: &mut State) {
     }
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let saved = client()
             .call::<SavePreferences>(&SavePreferencesPayload { preferences: preferences.clone() })
             .map(|_| preferences)
@@ -3103,7 +3044,7 @@ pub fn refresh_plan_usage(s: &mut State) {
     s.usage_refreshing = true;
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    std::thread::spawn(move || {
+    crate::config::spawn(move || {
         let plans = client().call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: true }).ok();
         if sender.send((generation, Update::PlanUsage(plans))).is_ok()
             && let Some(wake) = &waker
@@ -3144,6 +3085,6 @@ fn new_chat_choice(s: &State) -> Option<ModelChoice> {
 pub fn pick_new_chat_model(s: &mut State, value: &str) {
     s.new_chat_model = Some(value.to_owned());
     let mut saved = crate::config::read();
-    saved.new_chat_model = Some(value.to_owned());
+    saved.here.new_chat_model = Some(value.to_owned());
     let _ = crate::config::write(&saved);
 }
