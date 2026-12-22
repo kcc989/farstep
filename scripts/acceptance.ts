@@ -1050,9 +1050,119 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "pipeline": {
+      // One pipeline on a real container: a stored repository with a settings file, pushed from
+      // here, then Run checks. It must clone through the proxy, run each step and keep its logs.
+      const project = yield* newProject(`acceptance-pipeline-${Date.now()}`);
+      const name = `acceptance-${Date.now().toString(36)}`;
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+      const remote = access.remote.replace(/^https:\/\//, `https://x:${secret}@`);
+
+      const config = JSON.stringify({
+        setup: "echo setup-ran",
+        checks: [
+          { name: "node", run: "node --version" },
+          { name: "git", run: "git ls-remote origin HEAD" },
+        ],
+        deploy: { run: 'test "$CLOUDFLARE_API_TOKEN" = farstep-egress && echo deploy-ran $MARK' },
+        env: { MARK: "from-env" },
+      });
+
+      const pushed = yield* Effect.promise(async () => {
+        const dir = `/tmp/acceptance-pipeline-${Date.now()}`;
+
+        const child = Bun.spawn(
+          [
+            "sh",
+            "-c",
+            `git clone -q "$REMOTE" ${dir} && cd ${dir} && mkdir -p .farstep && printf %s "$CONFIG" > .farstep/ci.json && git add -A && git -c user.name=acceptance -c user.email=acceptance@farstep.internal commit -q -m "Add checks" && git push -q origin HEAD:main`,
+          ],
+          { env: { ...process.env, REMOTE: remote, CONFIG: config }, stderr: "pipe" },
+        );
+
+        const code = await child.exited;
+
+        // The token is in the remote: never print git's own words with it.
+        return code === 0
+          ? null
+          : (await new Response(child.stderr).text()).replaceAll(secret, "***").slice(-400);
+      });
+
+      if (pushed !== null) {
+        console.log(JSON.stringify({ pass: false, step: "push", error: pushed }));
+        process.exitCode = 1;
+
+        return;
+      }
+
+      const started = yield* client.StartPipeline({ projectId: project.id, repository: name });
+      const t0 = Date.now();
+      let pipeline = started;
+
+      while (
+        (pipeline.state === "queued" || pipeline.state === "running") &&
+        Date.now() - t0 < 5 * MINUTE
+      ) {
+        yield* Effect.sleep("3 seconds");
+        pipeline = yield* client.GetPipeline({
+          projectId: project.id,
+          repository: name,
+          pipelineId: started.id,
+        });
+      }
+
+      const logs = yield* Effect.forEach(pipeline.steps, (_, step) =>
+        client.GetPipelineLog({
+          projectId: project.id,
+          repository: name,
+          pipelineId: started.id,
+          step,
+        }),
+      );
+
+      const summary =
+        pipeline.sha === ""
+          ? null
+          : yield* client.GetChecks({ projectId: project.id, repository: name, sha: pipeline.sha });
+
+      const checks = {
+        ended: pipeline.state === "success",
+        fourSteps:
+          pipeline.steps.length === 4 && pipeline.steps.every((step) => step.state === "success"),
+        setupLog: (logs[0]?.text ?? "").includes("setup-ran"),
+        gitThroughProxy: /[0-9a-f]{40}/.test(logs[2]?.text ?? ""),
+        deployLog: (logs[3]?.text ?? "").includes("deploy-ran from-env"),
+        summary: summary?.state === "success" && summary.checks.length === 4,
+      };
+
+      const pass = Object.values(checks).every(Boolean);
+
+      console.log(
+        JSON.stringify({
+          ...checks,
+          pass,
+          seconds: Math.round((Date.now() - t0) / 1000),
+          state: pipeline.state,
+          note: pipeline.note,
+          steps: pipeline.steps.map((step) => `${step.name}:${step.state}:${step.exitCode}`),
+          logs: pass ? undefined : logs.map((log) => log.text.slice(-300)),
+        }),
+      );
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, signin, signin-agy",
+        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

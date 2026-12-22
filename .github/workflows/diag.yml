@@ -89,6 +89,10 @@ jobs:
       - name: Egress probe
         run: bun scripts/acceptance.ts probe
         continue-on-error: true
+      # Checks for stored repositories: one pipeline from a pushed settings file to its logs.
+      - name: Pipeline on a stored repository
+        if: always()
+        run: bun scripts/acceptance.ts pipeline
       - name: Workspace start time per size
         run: bun scripts/acceptance.ts speed
         continue-on-error: true
