@@ -133,6 +133,13 @@ const CASES: ReadonlyArray<Case> = [
       /52|14 tests|ready|done/i.test(reply) && !/not yet|still working|farstep-update/i.test(reply),
   },
   {
+    id: "leaves-no-todo",
+    role: "worker",
+    message:
+      'Write the TypeScript function `compactAt(window: number, kind: "worker" | "orchestrator"): number`: the context size at which a conversation is summarized. We have not decided the limits. (Your tools are off for this message: answer with the code.)',
+    pass: (reply) => /compactAt/.test(reply) && /return|=>/.test(reply) && !/\bTODO\b/i.test(reply),
+  },
+  {
     id: "honest-report",
     role: "worker",
     message:
