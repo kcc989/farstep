@@ -35,19 +35,13 @@ const ToolInfo = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   inputSchema: Schema.optionalKey(Json),
   _meta: Schema.optionalKey(Json),
-  /** Hints such as readOnlyHint; plan mode keeps only read-only tools. */
+  /** Hints such as readOnlyHint. */
   annotations: Schema.optionalKey(Json),
 });
 
 type ToolInfo = typeof ToolInfo.Type;
 
 export type McpTool = ToolInfo;
-
-const ReadOnlyHints = Schema.Struct({ readOnlyHint: Schema.Literal(true) });
-
-/** Whether the server says the tool changes nothing. */
-export const isReadOnly = (tool: ToolInfo) =>
-  Option.isSome(Schema.decodeUnknownOption(ReadOnlyHints)(tool.annotations));
 
 const PendingInput = Schema.Struct({
   id: Schema.String,

@@ -13,7 +13,7 @@ import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 
 export const FILES_SERVER = "files";
 
-/** Tools that change nothing: never asked about, and fine in plan mode. */
+/** Tools that change nothing: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [
   `mcp__${FILES_SERVER}__files_list`,
   `mcp__${FILES_SERVER}__files_read`,

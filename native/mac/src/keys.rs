@@ -7,7 +7,6 @@ use crate::app::{Route, State, Voice, answer_approval, cancel_voice, flip_detail
 use crate::beside::{go, keys_side, on_side};
 use crate::generated::contract::{Entry, EntryApprovalDoneDecision, ThreadState};
 use crate::layer::{Layer, neighbor, open_aside, open_search, take_suggestion};
-use crate::ui::controls::pick_chat_mode;
 use crate::ui::parts::pick_thread_model;
 use crate::ui::thread::{start_deny, start_edit};
 
@@ -96,9 +95,7 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => open_aside(s, tx),
         },
         Key::Command('\'') if chat => flip_detail(s),
-        // Shift makes "." a ">" on some keyboards.
-        Key::Command('.' | '>') if chat && ev.mods.shift => pick_chat_mode(s, tx),
-        Key::Command('.') if chat => pick_thread_model(s, tx),
+        Key::Command('.') if chat && !ev.mods.shift => pick_thread_model(s, tx),
         Key::Up | Key::Down if ev.mods.alt && s.layer.is_none() => {
             let by = if ev.key == Key::Up { -1 } else { 1 };
             if let Some(route) = on_side(s, false, |s| neighbor(s, by)) {
@@ -131,12 +128,12 @@ pub fn rest(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let Key::Text(text) = &ev.key else { return false };
     let free = s.denying.is_none() && s.layer.is_none();
     let Some(id) = open_approval(s).filter(|_| free) else { return false };
-    // A tool that is always asked about has no "allow in this chat".
-    let always_asked = s.data.entries.iter().any(|entry| {
-        matches!(entry, Entry::Approval { approval_id, tool, .. } if *approval_id == id && crate::ui::thread::ALWAYS_ASKED.contains(&tool.as_str()))
+    // A plan, or a tool that is always asked about, has no "allow in this chat".
+    let no_always = s.data.entries.iter().any(|entry| {
+        matches!(entry, Entry::Approval { approval_id, tool, .. } if *approval_id == id && !crate::ui::thread::has_always(tool))
     });
     match text.as_str() {
-        "2" if always_asked => return false,
+        "2" if no_always => return false,
         "1" => answer_approval(s, &id, EntryApprovalDoneDecision::Once),
         "2" => answer_approval(s, &id, EntryApprovalDoneDecision::Always),
         "3" => start_deny(s, tx, &id),

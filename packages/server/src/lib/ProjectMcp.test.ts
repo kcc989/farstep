@@ -93,7 +93,7 @@ const ENVIRONMENT: Environment = {
   ],
 };
 
-const setup = (caller: Caller, planning = false) => {
+const setup = (caller: Caller, off = false) => {
   const issues: Array<Issue> = [];
   const started: Array<string> = [];
   const requests: Array<string> = [];
@@ -136,7 +136,7 @@ const setup = (caller: Caller, planning = false) => {
   const deps: Deps = {
     submitReview: () => Effect.succeed(null),
     refusal: (tool) =>
-      Effect.succeed(tool === "mcp__project__issue_start" && planning ? "Plan mode." : null),
+      Effect.succeed(tool === "mcp__project__issue_start" && off ? "Turned off." : null),
     change: {
       caller: caller.threadId,
       threads,
@@ -328,9 +328,9 @@ it("adds variables whose values read back as they were", () => {
 });
 
 it("holds the chat's controls for an agent that asks no one, and gives a plain chat no project tools", async () => {
-  const planned = setup({ threadId: "thr_a", kind: "worker" }, true);
+  const limited = setup({ threadId: "thr_a", kind: "worker" }, true);
 
-  expect((await planned.call("issue_start", { number: 1 })).text).toBe("Plan mode.");
+  expect((await limited.call("issue_start", { number: 1 })).text).toBe("Turned off.");
 
   const names = toolsFor({ threadId: "thr_a", kind: "chat" }).map((tool) => tool.name);
 

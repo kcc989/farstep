@@ -1,27 +1,19 @@
-import { type ControlsPatch, PermissionMode, resolveControls } from "@farstep/contract/Controls";
-import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { ProjectId } from "@farstep/contract/Ids";
 import { ContextUsage, ThreadSpend } from "@farstep/contract/Thread";
 import type { PlanUsage } from "@farstep/contract/Usage";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import {
-  GetControls,
-  GetProject,
-  ListCustomizations,
-  ListPlanUsage,
-  SetControls,
-} from "../client/Rpc.ts";
+import { GetProject, ListCustomizations, ListPlanUsage } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { creditCount, money, tokenCount } from "../ui/View.ts";
-import { ControlsEditor, modeHint, modeLabel, skillNames } from "./Controls.ts";
+import { ControlsEditor, skillNames } from "./Controls.ts";
 
 /**
  * What goes with a message box: the plus menu in it, and below it, as small plain text,
- * the permission mode, the model with its effort, and a ring for how full the context is.
+ * the model with its effort, and a ring for how full the context is.
  */
 
 /** A chat that opens is ready to type in. On a touch screen that would open the keyboard. */
@@ -70,201 +62,6 @@ export const ComposerFocus = Mount.make("ComposerFocus", {}, (input: HTMLTextAre
     return yield* Effect.never;
   }),
 );
-
-/* ---------- A small menu of choices ---------- */
-
-const Choice = Schema.Struct({
-  value: Schema.String,
-  label: Schema.String,
-  hint: Schema.String,
-});
-
-const ChoiceMessage = UiSchema.TaggedEnum({
-  Toggled: {},
-  Closed: {},
-  Focused: {},
-  Picked: { value: Schema.String },
-});
-
-const ChoiceEvents = UiSchema.TaggedEnum({ Picked: { value: Schema.String } });
-
-const ChoicePanel = Html.ref("ChoicePanel", "div");
-
-/** A word below the message box that opens a short list. Number keys pick, Escape closes. */
-const ChoiceMenu = Html.component({
-  name: "ChoiceMenu",
-  props: Schema.Struct({
-    /** Names the button for shortcuts and tests. */
-    id: Schema.String,
-    choices: Schema.Array(Choice),
-    current: Schema.String,
-    shown: Schema.String,
-    ariaLabel: Schema.String,
-  }),
-  model: Schema.Struct({ open: Schema.Boolean }),
-  message: ChoiceMessage,
-  events: ChoiceEvents,
-}).make({
-  init: () => ({ open: false }),
-  update: {
-    Toggled: ($) =>
-      $.model.open
-        ? $.evolve({ open: false })
-        : $.evolve({ open: true }).run(
-            HtmlCommand.focus(ChoicePanel, () => ChoiceMessage.Focused(), { preventScroll: true }),
-          ),
-    Closed: ($) => $.evolve({ open: false }),
-    Focused: ($) => $.model,
-    Picked: ($, { value }) => $.evolve({ open: false }).emit(ChoiceEvents.Picked({ value })),
-  },
-  view: (h, model) =>
-    h.div.class("model-menu").children(
-      h.button
-        .class("foot-button", `foot-${h.props.id}`)
-        .attr("type", "button")
-        .attr("aria-label", `${h.props.ariaLabel}: ${h.props.shown}`)
-        .attr("aria-haspopup", "menu")
-        .attr("aria-expanded", model.open ? "true" : "false")
-        .on("click", ChoiceMessage.Toggled())
-        .children(h.props.shown),
-      model.open
-        ? h.button
-            .class("model-menu-scrim")
-            .attr("type", "button")
-            .attr("tabindex", "-1")
-            .attr("aria-label", "Close")
-            .on("click", ChoiceMessage.Closed())
-        : null,
-      model.open
-        ? h.div
-            .ref(ChoicePanel)
-            .class("model-menu-panel choice-panel")
-            .attr("role", "menu")
-            .attr("aria-label", h.props.ariaLabel)
-            .attr("tabindex", "-1")
-            .on("keydown", ({ key }) => {
-              if (key === "Escape") return ChoiceMessage.Closed();
-
-              const picked = /^[1-9]$/.test(key) ? h.props.choices[Number(key) - 1] : undefined;
-
-              return picked === undefined
-                ? undefined
-                : ChoiceMessage.Picked({ value: picked.value });
-            })
-            .children(
-              h.props.choices.map((choice, index) => {
-                const selected = choice.value === h.props.current;
-
-                return h.button
-                  .key(choice.value)
-                  .class("model-menu-row choice-row", choice.hint !== "" && "choice-hinted")
-                  .attr("type", "button")
-                  .attr("role", "menuitemradio")
-                  .attr("aria-checked", selected ? "true" : "false")
-                  .on("click", ChoiceMessage.Picked({ value: choice.value }))
-                  .children(
-                    h.span
-                      .class("choice-text")
-                      .children(
-                        h.span.children(choice.label),
-                        choice.hint === ""
-                          ? null
-                          : h.span.class("choice-hint").children(choice.hint),
-                      ),
-                    selected
-                      ? h.span.class("model-menu-check").children(icon(h, "check", 16, 2))
-                      : h.kbd.class("model-menu-key").children(String(index + 1)),
-                  );
-              }),
-            )
-        : null,
-    ),
-});
-
-/* ---------- Permission mode ---------- */
-
-const ModesMessage = UiSchema.TaggedEnum({
-  PickedMode: { value: Schema.String },
-  Saved: { ok: Schema.Boolean },
-});
-
-const ModesEvents = UiSchema.TaggedEnum({ Failed: { reason: Schema.String } });
-
-const MODE_CHOICES = PermissionMode.literals.map((mode) => ({
-  value: mode,
-  label: modeLabel[mode],
-  hint: modeHint[mode],
-}));
-
-const saveControls = (
-  chat: { readonly projectId: string; readonly threadId: string },
-  patch: ControlsPatch,
-) =>
-  SetControls.make({
-    scope: "chat",
-    projectId: ProjectId.make(chat.projectId),
-    threadId: ThreadId.make(chat.threadId),
-    patch,
-  }).pipe(
-    Command.match({
-      onSuccess: () => ModesMessage.Saved({ ok: true }),
-      onFailure: () => ModesMessage.Saved({ ok: false }),
-    }),
-  );
-
-/** This chat's permission mode, a word that opens its choices. */
-export const ChatModes = Html.component({
-  name: "ChatModes",
-  props: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
-  model: Schema.Struct({}),
-  message: ModesMessage,
-  events: ModesEvents,
-  queries: {
-    view: {
-      query: GetControls,
-      args: ({ props }) => ({
-        projectId: ProjectId.make(props.projectId),
-        threadId: ThreadId.make(props.threadId),
-      }),
-    },
-  },
-})
-  .make({
-    init: () => ({}),
-    update: {
-      PickedMode: ($, { value }) =>
-        $.run(
-          saveControls($.props, {
-            mode: Option.getOrNull(Schema.decodeUnknownOption(PermissionMode)(value)),
-          }),
-        ),
-      Saved: ($, { ok }) =>
-        ok ? $.model : $.emit(ModesEvents.Failed({ reason: "Could not save. Try again." })),
-    },
-    view: (h) =>
-      AsyncResult.match(h.queries.view, {
-        onInitial: () => h.span,
-        onFailure: () => h.span,
-        onSuccess: ({ value }) => {
-          const { mode } = resolveControls(value.general, value.project, value.chat);
-
-          return h.div.class("foot-modes").children(
-            ChoiceMenu(h, {
-              key: "mode",
-              props: {
-                id: "mode",
-                choices: MODE_CHOICES,
-                current: mode,
-                shown: modeLabel[mode],
-                ariaLabel: "Permission mode",
-              },
-              onEmit: { Picked: ({ value: picked }) => ModesMessage.PickedMode({ value: picked }) },
-            }),
-          );
-        },
-      }),
-  })
-  .pipe(Component.provide([GetControls.layer, SetControls.layer]));
 
 /* ---------- The plus menu ---------- */
 

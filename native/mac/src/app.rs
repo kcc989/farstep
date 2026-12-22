@@ -26,8 +26,8 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
-    ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, PermissionMode, RewindThread,
-    RewindThreadPayload, SaveScheduledTask, SaveScheduledTaskPayload, SetThreadModel, SetThreadModelPayload, ToolRule,
+    ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, RewindThread, RewindThreadPayload,
+    SaveScheduledTask, SaveScheduledTaskPayload, SetThreadModel, SetThreadModelPayload, ToolRule,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{
@@ -2398,7 +2398,6 @@ pub fn entry_at(entry: &Entry) -> f64 {
 /// The controls in effect, as `resolveControls` adds the layers up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Effective {
-    pub mode: PermissionMode,
     /// `None`: the model's default.
     pub effort: Option<Effort>,
     pub web_search: bool,
@@ -2410,7 +2409,6 @@ pub struct Effective {
 
 pub fn resolve_controls(view: &ControlsView) -> Effective {
     let mut out = Effective {
-        mode: PermissionMode::Auto,
         effort: None,
         web_search: true,
         skills: true,
@@ -2419,7 +2417,6 @@ pub fn resolve_controls(view: &ControlsView) -> Effective {
         rules: BTreeMap::new(),
     };
     for layer in [Some(&view.general), view.project.as_ref(), view.chat.as_ref()].into_iter().flatten() {
-        out.mode = layer.mode.unwrap_or(out.mode);
         out.effort = layer.effort.or(out.effort);
         out.web_search = layer.web_search.unwrap_or(out.web_search);
         out.skills = layer.skills.unwrap_or(out.skills);
@@ -2456,16 +2453,6 @@ pub fn save_controls(s: &mut State, patch: ControlsPatch) {
             wake();
         }
     });
-}
-
-/// Matches `modeLabel`.
-pub fn mode_label(mode: PermissionMode) -> &'static str {
-    match mode {
-        PermissionMode::Auto => "Auto",
-        PermissionMode::AcceptEdits => "Accept edits",
-        PermissionMode::Ask => "Ask",
-        PermissionMode::Plan => "Plan",
-    }
 }
 
 /// Matches `EFFORT_LABELS`.
@@ -2884,47 +2871,6 @@ pub fn copy(s: &mut State, tx: &mut rune::Tx, id: String, text: String) {
     tx.copy(text);
     s.copied = Some((id, now_ms()));
     tx.wake_after(Duration::from_millis(COPIED_MS as u64 + 50));
-}
-
-/// Whether a plan waits for a yes: the last word in plan mode is the plan, whichever way the
-/// agent gave it. A question that is still open stands for the plan itself.
-pub fn plan_waits(s: &State) -> bool {
-    let planning = s.data.controls.as_ref().is_some_and(|view| resolve_controls(view).mode == PermissionMode::Plan);
-    let idle = s.data.thread.as_ref().is_some_and(|thread| {
-        thread.state == ThreadState::Idle && thread.waiting.as_deref().unwrap_or_default().is_empty()
-    });
-    let question = s.data.entries.iter().rev().find_map(|entry| match entry {
-        Entry::Approval { .. } => Some(true),
-        Entry::ApprovalDone { .. } => Some(false),
-        _ => None,
-    });
-    let said = s.data.entries.iter().rev().find(|entry| {
-        !matches!(entry, Entry::StateChanged { .. } | Entry::ApprovalDone { .. } | Entry::ToolResult { .. })
-    });
-    planning && idle && question != Some(true) && matches!(said, Some(Entry::Assistant { .. }))
-}
-
-/// Leaves plan mode and tells the agent to start.
-pub fn approve_plan(s: &mut State, mode: PermissionMode) {
-    let Some((scope, project_id, thread_id)) = controls_target(s) else { return };
-    let Some(thread) = thread_id.clone() else { return };
-    let patch = ControlsPatch {
-        mode: Some(Some(mode)),
-        effort: None,
-        web_search: None,
-        skills: None,
-        skill: None,
-        servers: None,
-        rules: None,
-    };
-    let payload = SetControlsPayload { scope, project_id, thread_id, patch };
-    s.send_error = None;
-    report(s, "Could not leave plan mode. Try again.", move |client| {
-        let view = client.call::<SetControls>(&payload).map_err(|_| ())?;
-        let text = "The plan is approved. Start the work now.";
-        client.call::<SendMessage>(&message(thread, text.into(), None)).map_err(|_| ())?;
-        Ok(Some(Update::ControlsSaved(Some(Box::new(view)))))
-    });
 }
 
 /// Removes an owner message and everything after it, and sends `text` with its files in its

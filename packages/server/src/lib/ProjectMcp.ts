@@ -51,10 +51,7 @@ export interface Deps {
     result: ReviewAgents.Submission,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Why the chat's controls turn a tool off, or null. It also holds a CLI that asks no one. */
-  readonly refusal: (
-    tool: string,
-    readOnly: boolean,
-  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  readonly refusal: (tool: string) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
   readonly start: (title: string, task: string) => Effect.Effect<Started, never, RuntimeContext>;
   /** Send `text` to another thread. A string is why it was not sent. */
@@ -224,7 +221,7 @@ const TOOLS = [...PROJECT_TOOLS, ...OwnerTools.CHAT_TOOLS];
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 
-/** Tools that change nothing: never asked about, and fine in plan mode. */
+/** Tools that change nothing: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = TOOLS.flatMap((tool) =>
   tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [],
 );
@@ -473,7 +470,7 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
 
     if (tool === undefined) return fail(`No tool named ${call.name}.`);
 
-    const off = yield* deps.refusal(nameOf(tool.name), tool.annotations.readOnlyHint);
+    const off = yield* deps.refusal(nameOf(tool.name));
 
     if (off !== null) return fail(off);
 

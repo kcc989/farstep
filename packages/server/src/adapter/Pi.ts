@@ -58,7 +58,7 @@ import { toolName } from "../lib/Mcp.ts";
 import { type SamplingRequest, textOfSamplingContent } from "../lib/McpModern.ts";
 import type { Verdict } from "../lib/Approvals.ts";
 import { WORK_RULES } from "../lib/Prompt.ts";
-import { isReadOnly, type McpThreadError, type McpTool } from "../lib/McpThread.ts";
+import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
@@ -122,7 +122,6 @@ export interface PiHost {
   readonly gate: (
     tool: string,
     input: string,
-    readOnly: boolean,
     /** The program that makes the call (code mode), if one does. */
     program?: string,
   ) => Effect.Effect<Verdict, never, RuntimeContext>;
@@ -483,11 +482,10 @@ const guarded = async (
   host: PiHost,
   api: { readonly callId: string },
   key: string,
-  readOnly: boolean,
   input: string,
   run: () => Promise<ToolText>,
 ): Promise<ToolText> => {
-  const verdict = await host.runPromise(host.gate(key, input, readOnly, programOf(api)));
+  const verdict = await host.runPromise(host.gate(key, input, programOf(api)));
 
   if (!verdict.ok) return notRun(api, verdict.message);
 
@@ -509,17 +507,16 @@ const guarded = async (
     : { ...result, ...text(`${output}\n\nPostToolUse hook: ${feedback}`) };
 };
 
-/** The workspace tools' controls keys, and whether each changes nothing. */
+/** The workspace tools' controls keys. */
 const WORKSPACE_KEYS = {
-  bash: { key: "bash", readOnly: false },
-  read: { key: "read", readOnly: true },
-  write: { key: "edit", readOnly: false },
-  edit: { key: "edit", readOnly: false },
+  bash: "bash",
+  read: "read",
+  write: "edit",
+  edit: "edit",
 } as const;
 
 /** Tools the controls turn off are left out, so the model never sees them. */
-const offered = (controls: EffectiveControls, key: string, readOnly: boolean) =>
-  decide(controls, key, readOnly) !== "deny";
+const offered = (controls: EffectiveControls, key: string) => decide(controls, key) !== "deny";
 
 /** Search for an agent that has no shell: a reviewer. The others search with bash. */
 const searchTools = (host: PiHost) =>
@@ -533,7 +530,7 @@ const searchTools = (host: PiHost) =>
         parameters: obj({ pattern: str(), path: str(), glob: opt(str()) }),
         replay: "safe",
         execute: async (args, api) =>
-          guarded(host, api, "read", true, JSON.stringify(args), async () => {
+          guarded(host, api, "read", JSON.stringify(args), async () => {
             const only = args.glob === undefined ? "" : ` --include=${quoteSh(args.glob)}`;
 
             const result = await host.runPromise(
@@ -551,7 +548,7 @@ const searchTools = (host: PiHost) =>
         parameters: obj({ pattern: str(), path: str() }),
         replay: "safe",
         execute: async (args, api) =>
-          guarded(host, api, "read", true, JSON.stringify(args), async () => {
+          guarded(host, api, "read", JSON.stringify(args), async () => {
             const result = await host.runPromise(
               host.sh(
                 `find ${quoteSh(args.path)} \\( -name .git -o -name node_modules \\) -prune -o -type f -name ${quoteSh(args.pattern)} -print | head -500`,
@@ -574,7 +571,7 @@ const codingTools = (host: PiHost, controls: EffectiveControls) => {
         "Run a shell command in the workspace (/workspace). Returns combined output and exit code.",
       parameters: obj({ command: str() }),
       execute: async (args, api) =>
-        guarded(host, api, "bash", false, JSON.stringify(args), async () => {
+        guarded(host, api, "bash", JSON.stringify(args), async () => {
           const result = await shell(args.command);
 
           return text(`exit ${result.exitCode}\n${result.output.slice(-30_000)}`);
@@ -586,7 +583,7 @@ const codingTools = (host: PiHost, controls: EffectiveControls) => {
       parameters: obj({ path: str() }),
       replay: "safe",
       execute: async (args, api) =>
-        guarded(host, api, "read", true, JSON.stringify(args), async () => {
+        guarded(host, api, "read", JSON.stringify(args), async () => {
           const result = await shell(`cat -- ${quoteSh(args.path)}`);
 
           return text(result.output.slice(0, 60_000));
@@ -598,7 +595,7 @@ const codingTools = (host: PiHost, controls: EffectiveControls) => {
       parameters: obj({ path: str(), content: str() }),
       replay: "safe",
       execute: async (args, api) =>
-        guarded(host, api, "edit", false, JSON.stringify(args), async () => {
+        guarded(host, api, "edit", JSON.stringify(args), async () => {
           const encoded = btoa(String.fromCodePoint(...new TextEncoder().encode(args.content)));
 
           const result = await shell(
@@ -613,7 +610,7 @@ const codingTools = (host: PiHost, controls: EffectiveControls) => {
       description: "Replace one exact occurrence of old_text with new_text in a file.",
       parameters: obj({ path: str(), old_text: str(), new_text: str(), note: opt(str()) }),
       execute: async (args, api) =>
-        guarded(host, api, "edit", false, JSON.stringify(args), async () => {
+        guarded(host, api, "edit", JSON.stringify(args), async () => {
           const script = `python3 - ${quoteSh(args.path)} <<'PY'
 import sys, json
 p = sys.argv[1]
@@ -638,7 +635,7 @@ PY`;
     tools: tools.filter((tool) => {
       const known = Object.entries(WORKSPACE_KEYS).find(([name]) => name === tool.name)?.[1];
 
-      return known === undefined || offered(controls, known.key, known.readOnly);
+      return known === undefined || offered(controls, known);
     }),
   });
 };
@@ -673,7 +670,7 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
         parameters: obj({ query: str() }),
         replay: "safe",
         execute: async (args, api) =>
-          guarded(host, api, "web_search", false, JSON.stringify(args), async () =>
+          guarded(host, api, "web_search", JSON.stringify(args), async () =>
             text(await host.runPromise(host.web.search(args.query))),
           ),
       }),
@@ -684,11 +681,11 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
         parameters: obj({ url: str() }),
         replay: "safe",
         execute: async (args, api) =>
-          guarded(host, api, "web_fetch", false, JSON.stringify(args), async () =>
+          guarded(host, api, "web_fetch", JSON.stringify(args), async () =>
             text(await host.runPromise(host.web.fetch(args.url))),
           ),
       }),
-    ].filter((tool) => offered(controls, tool.name, false)),
+    ].filter((tool) => offered(controls, tool.name)),
   });
 
 /** The tools of each MCP server that the controls allow. A server that can't list its tools is left out. */
@@ -697,9 +694,7 @@ const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
     host.mcp.list(server).pipe(
       Effect.map((tools) => ({
         server,
-        tools: tools.filter((tool) =>
-          offered(controls, mcpToolKey(server, tool.name), isReadOnly(tool)),
-        ),
+        tools: tools.filter((tool) => offered(controls, mcpToolKey(server, tool.name))),
       })),
       Effect.orElseSucceed((): ToolSearch.ServerTools => ({ server, tools: [] })),
     ),
@@ -739,7 +734,6 @@ const mcpTools = (
                 host,
                 api,
                 mcpToolKey(server, tool.name),
-                isReadOnly(tool),
                 JSON.stringify(args),
                 async (): Promise<ToolText> => {
                   const program = fromProgram(api);
@@ -777,7 +771,7 @@ const codeMode = (
   groups: ReadonlyArray<ToolSearch.ServerTools>,
 ) => {
   const connected = groups.flatMap(({ server, tools }) => (tools.length === 0 ? [] : [server]));
-  const verdict = decide(controls, CodeMode.CODE_KEY, true);
+  const verdict = decide(controls, CodeMode.CODE_KEY);
 
   if (!CodeMode.usefulWith(connected) || verdict === "deny") return null;
 
@@ -791,9 +785,7 @@ const codeMode = (
     tools: (extension.tools ?? []).map((tool) => ({
       ...tool,
       execute: async (args, api, context) => {
-        const asked = await host.runPromise(
-          host.gate(CodeMode.CODE_KEY, JSON.stringify(args), true),
-        );
+        const asked = await host.runPromise(host.gate(CodeMode.CODE_KEY, JSON.stringify(args)));
 
         return asked.ok ? tool.execute(args, api, context) : notRun(api, asked.message);
       },
@@ -926,7 +918,7 @@ const subagentExtension = (
         // A rerun after a restart finds the same child and the same submission.
         replay: "safe",
         execute: async (args, api, context) =>
-          guarded(host, api, "task", true, JSON.stringify(args), async () => {
+          guarded(host, api, "task", JSON.stringify(args), async () => {
             const agent = host.agents.find((item) => item.name === args.subagent_type);
 
             if (agent === undefined)

@@ -22,7 +22,7 @@ has to put the right files in the container.
 | 6   | **MCP for Mode A**: prompts, resources (list, templates, attach), completion, logging, roots, sampling, list_changed         | Mode B gets most through the CLI; Mode A has tools only   |
 | 7   | **Composer slash menu** (`/model`, `/compact`, `/clear`, skills, commands, MCP prompts) and `@` mentions for files/resources | Main way people reach 1-3 and 6                           |
 | 8   | **Share a thread** (read-only link), **fork a thread**, **rewind** to a message                                              | Claude Code web and Claude apps both have them            |
-| 9   | **Permission modes** (plan mode, ask before edits) for Mode B                                                                | Done: agent controls (Settings, project, chat)            |
+| 9   | **Permission modes** (plan mode, ask before edits) for Mode B                                                                | Removed: agents always run in auto, with rules per tool   |
 | 10  | Smaller: general instructions (profile preferences), output styles, usage and cost meter, export, deep links, voice input    | Polish                                                    |
 
 ## Detail
@@ -39,7 +39,7 @@ has to put the right files in the container.
 | Hooks                | `settings.json` hooks (PreToolUse, PostToolUse, Stop, SessionStart, …)                                                                                       | Mode B all events; Mode A PreToolUse and PostToolUse (PR 65)                                       | Part   |
 | Memory               | `CLAUDE.md` + auto memory; claude.ai memory                                                                                                                  | git-backed general + project memory, memory MCP tools, Agent Memory recall (PR 30)                 | Have   |
 | Output styles        | `/output-style`                                                                                                                                              | response styles in Preferences (PR 58)                                                             | Have   |
-| Permission modes     | default, acceptEdits, plan, auto, bypass                                                                                                                     | auto, acceptEdits, ask, plan + per-tool allow/ask/deny; approvals in the thread                    | Have   |
+| Permission modes     | default, acceptEdits, plan, auto, bypass                                                                                                                     | auto only, by choice; per-tool allow/ask/deny; approvals in the thread                             | Part   |
 | Checkpoints / rewind | `/rewind`, Esc Esc                                                                                                                                           | Rewind from a message (PR 51)                                                                      | Have   |
 | Fork session         | `--fork-session`, forked subagents                                                                                                                           | Fork a thread or from a reply (PR 51)                                                              | Have   |
 
@@ -160,7 +160,7 @@ project, chat) that Mode A sends as the Pi thinking level and Claude threads as 
 `/compact [instructions]` runs Pi's manual compaction (Mode A) or Claude Code's own `/compact`
 (Antigravity answers that it cannot); adapters report context size after each model call and the
 composer shows it as a ring that puts `/compact` in the composer when clicked. Built in other threads: attachments, environments, MCP for Mode A and the slash
-menu, share/fork/rewind, web search, agent controls and permission modes.
+menu, share/fork/rewind, web search, and agent controls.
 
 ## Second pass (2026-12-20, evening)
 

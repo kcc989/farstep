@@ -25,7 +25,6 @@ Press ⌘/ in the app to see this list. On Windows and Linux, use Ctrl for ⌘ a
 | /       | Skills and commands                            |
 | @       | Files, threads and connections                 |
 | ⌘.      | Model                                          |
-| ⇧⌘.     | Permission mode                                |
 | ⌘\\     | Review changes                                 |
 | ⌘;      | Side question, which adds nothing to the chat  |
 | ⌘'      | More or less detail of the agent's work        |

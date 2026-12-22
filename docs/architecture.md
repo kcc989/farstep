@@ -229,7 +229,7 @@ A project's standing context is its instructions, its repositories and its files
 - Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read.
 - Files live in project storage. A pinned text file up to 100 KB goes into every prompt; the prompt lists the other files.
 - Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete.
-- The built-in `files` MCP server (`lib/FilesMcp.ts`) gives every thread `files_list`, `files_read` and `files_write`, so a chat with no workspace can use the files too. Text only; reads are never asked about, a write follows the chat's permission mode, and nothing under `.claude/` can be written with it.
+- The built-in `files` MCP server (`lib/FilesMcp.ts`) gives every thread `files_list`, `files_read` and `files_write`, so a chat with no workspace can use the files too. Text only; reads are never asked about, a write follows the chat's rules, and nothing under `.claude/` can be written with it.
 - The panel reads and edits text files, shows images, searches paths, sorts, and uploads files or a whole folder. One upload is at most 100 MB (Cloudflare's request limit); each project has 10 GB.
 - Clients send bytes over `PUT` and `GET /files/<projectId>/<path>` with the owner token; listing, pinning and deleting are RPCs.
 
@@ -335,8 +335,7 @@ versions, opens in a panel beside the chat, and has its own link
 - **MCP tools.** `farstep.tools.call(server, tool, args)` calls a tool of the project's
   own MCP connections. `lib/ArtifactTools.ts` is the gate: the page must declare the
   tool in the block's `tools` attribute, the project's controls must not deny it, and
-  the owner allows each tool for each page, once or always. No permission mode skips the
-  question. A new version keeps "always" for read-only tools only. The panel lists the
+  the owner allows each tool for each page, once or always. A new version keeps "always" for read-only tools only. The panel lists the
   tools and takes "always" back. Linear's built-in server, and calls that need more
   input or run as a task, do not work from a page.
 - **Shared links** show an artifact's title only: no page, no data, no tools.

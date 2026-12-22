@@ -95,14 +95,7 @@ import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
-import {
-  ChatModes,
-  ComposerFocus,
-  FocusOnOpen,
-  isAlmostFull,
-  PlusMenu,
-  UsageRing,
-} from "./Composer.ts";
+import { ComposerFocus, FocusOnOpen, isAlmostFull, PlusMenu, UsageRing } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
@@ -204,9 +197,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   RemovedFile: { file: StagedFile },
   DraggedOver: { over: Schema.Boolean },
   ClickedStop: {},
-  /** Leave plan mode for `mode`, and tell the agent to start. */
-  ClickedApprovePlan: { mode: Schema.Literals(["ask", "acceptEdits"]) },
-  ApprovedPlan: {},
   ClickedCompact: {},
   /** The plus menu opens the "/" or "@" list. */
   StartedToken: { text: Schema.String },
@@ -1427,33 +1417,6 @@ const asideSheet = (h: H, aside: typeof Aside.Type) =>
           ? null
           : h.div.class("aside-answer").children(prose(h, "aside", aside.answer)),
       ),
-  );
-
-/** Whether a question to the owner is still open: it stands for the plan itself. */
-const hasOpenApproval = (entries: ReadonlyArray<Entry>) => {
-  const last = entries.findLast(
-    (entry) => Entry.guards.Approval(entry) || Entry.guards.ApprovalDone(entry),
-  );
-
-  return last !== undefined && Entry.guards.Approval(last);
-};
-
-/** In plan mode, when the agent has answered: start the work, or write what to change. */
-const planRow = (h: H) =>
-  h.div.class("plan-row").children(
-    h.span.class("plan-row-text").children("Start this plan? Or write what to change."),
-    h.button
-      .class("button button-small")
-      .attr("type", "button")
-      .attr("title", "Start, and run file edits without asking")
-      .on("click", ThreadPageMessage.ClickedApprovePlan({ mode: "acceptEdits" }))
-      .children("Approve and accept edits"),
-    h.button
-      .class("button button-small button-primary")
-      .attr("type", "button")
-      .attr("title", "Start, and ask before each change")
-      .on("click", ThreadPageMessage.ClickedApprovePlan({ mode: "ask" }))
-      .children("Approve"),
   );
 
 /** An owner message while it is edited, in its own place. */
@@ -3826,22 +3789,6 @@ export const ThreadPageNoDeps = Html.component({
           ),
         ),
       ),
-    ClickedApprovePlan: ($, { mode }) =>
-      $.evolve({ notice: null }).run(
-        SetControls.make({
-          scope: "chat",
-          projectId: ProjectId.make($.props.projectId),
-          threadId: $.props.threadId,
-          patch: { mode },
-        }).pipe(
-          Command.match({
-            onSuccess: () => ThreadPageMessage.ApprovedPlan(),
-            onFailure: failed("Could not leave plan mode. Try again."),
-          }),
-        ),
-      ),
-    ApprovedPlan: ($) =>
-      $.run(sendMessage($.props, "The plan is approved. Start the work now.", [])),
     ClickedStop: ($) =>
       $.run(
         StopThread.make({ threadId: $.props.threadId }).pipe(
@@ -4131,16 +4078,6 @@ export const ThreadPageNoDeps = Html.component({
             resolveControls(layers.general, layers.project, layers.chat),
         });
 
-        const mode = controls?.mode ?? null;
-
-        // The last word in plan mode is the plan, whichever way the agent gave it.
-        const planWaits =
-          mode === "plan" &&
-          summary?.state === "Idle" &&
-          (summary.waiting ?? []).length === 0 &&
-          blocksOf(value.entries).at(-1)?.kind === "agent" &&
-          !hasOpenApproval(value.entries);
-
         const empty = model.draft.trim() === "" && model.files.length === 0;
 
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
@@ -4290,7 +4227,6 @@ export const ThreadPageNoDeps = Html.component({
                             : null,
                           summary === null ? null : prChip(h, summary),
                         ),
-                      planWaits ? planRow(h) : null,
                       isAlmostFull(summary?.context)
                         ? h.div
                             .class("composer-almost-full")
@@ -4443,11 +4379,6 @@ export const ThreadPageNoDeps = Html.component({
                               .attr("role", "alert")
                               .children(model.notice),
                         h.span.class("spacer"),
-                        ChatModes(h, {
-                          key: `modes-${h.props.threadId}`,
-                          props: { projectId: h.props.projectId, threadId: h.props.threadId },
-                          onEmit: { Failed: ({ reason }) => ThreadPageMessage.Failed({ reason }) },
-                        }),
                         summary === null
                           ? null
                           : modelPicker(

@@ -269,7 +269,6 @@ describe.each(["old", "new"])("a call that asks for input, on the %s protocol", 
     const thread = makeThread();
     const greet = await toolOf(thread, server, "greet");
 
-    expect(McpThread.isReadOnly(greet)).toBe(true);
     expect(await run(thread.call(server, greet, {}))).toContain("needs input from the owner");
     expect(forms[0]?.requests[0]?.message).toBe("Your name?");
 

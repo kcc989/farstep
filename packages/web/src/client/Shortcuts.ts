@@ -3,15 +3,7 @@ import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
 
 /** What a key does on the page. Each one presses the control that does it with a click. */
-export const Pressed = Schema.Literals([
-  "close",
-  "model",
-  "mode",
-  "review",
-  "previous",
-  "next",
-  "new",
-]);
+export const Pressed = Schema.Literals(["close", "model", "review", "previous", "next", "new"]);
 
 type Pressed = typeof Pressed.Type;
 
@@ -52,7 +44,6 @@ export const KEY_GROUPS: ReadonlyArray<{
       { keys: "/", does: "Skills and commands" },
       { keys: "@", does: "Files, threads and connections" },
       { keys: `${MOD}.`, does: "Model" },
-      { keys: `${SHIFT}${MOD}.`, does: "Permission mode" },
       { keys: `${MOD}\\`, does: "Review changes" },
       { keys: `${MOD};`, does: "Side question, which adds nothing to the chat" },
       { keys: `${MOD}'`, does: "More or less detail of the agent's work" },
@@ -96,7 +87,6 @@ const step = (by: number) => {
 const actions: Record<Pressed, () => void> = {
   close: closeTop,
   model: () => click(".composer-foot .model-picker"),
-  mode: () => click(".foot-mode"),
   review: () => click(".review [aria-label='Close'], [data-review]"),
   previous: () => step(-1),
   next: () => step(1),

@@ -1488,18 +1488,6 @@ pub struct GetControlsPayload {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum PermissionMode {
-    #[serde(rename = "auto")]
-    Auto,
-    #[serde(rename = "acceptEdits")]
-    AcceptEdits,
-    #[serde(rename = "ask")]
-    Ask,
-    #[serde(rename = "plan")]
-    Plan,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ToolRule {
     #[serde(rename = "allow")]
     Allow,
@@ -1511,8 +1499,6 @@ pub enum ToolRule {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Controls {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<PermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<Effort>,
     #[serde(rename = "webSearch", default, skip_serializing_if = "Option::is_none")]
@@ -1548,8 +1534,6 @@ pub enum ControlsScope {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ControlsPatch {
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
-    pub mode: Option<Option<PermissionMode>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub effort: Option<Option<Effort>>,
     #[serde(rename = "webSearch", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
