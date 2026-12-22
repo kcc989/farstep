@@ -106,7 +106,13 @@ import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
-import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
+import {
+  API_DOMAIN,
+  EMAIL_FROM,
+  RESOURCE_PREFIX,
+  senderAddress,
+  WEB_DOMAIN,
+} from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
@@ -150,7 +156,7 @@ import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
 import { MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
-import Thread, { MACHINE_REQUEST } from "./Thread.ts";
+import Thread from "./Thread.ts";
 import Users from "./Users.ts";
 import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 import {
@@ -161,6 +167,7 @@ import {
   WEB_ORIGIN_HEADER,
 } from "@farstep/contract/User";
 import * as Auth from "./lib/Auth.ts";
+import { isReserved } from "./lib/Source.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
 import * as Guard from "./lib/Guard.ts";
@@ -274,6 +281,9 @@ const signInPage = (title: string, body: string) =>
   );
 
 const notFound = (what: string, id: string) => new NotFound({ what, id });
+
+/** Where a sign-in goes: the origin of another address of this deployment. */
+const CarryBody = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
 
 /** A short name for a new device: the one the client sent, else the browser's. */
 const deviceNameOf = (body: string, request: HttpServerRequest.HttpServerRequest) => {
@@ -438,6 +448,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_ACCOUNT_NAME: Config.String("FARSTEP_ACCOUNT_NAME").pipe(Config.withDefault("")),
       // Optional: the sender of magic links. Empty: no sign-in by email.
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
+      // The web app's own domain, so sign-in works there from the first visit. Empty: workers.dev.
+      FARSTEP_DOMAIN: Config.map(WEB_DOMAIN, (host) => host ?? ""),
       // Where the agents' programs run (code mode).
       [CodeMode.BINDING]: Cloudflare.DurableObject("ProgramSandbox", {
         scriptName: programs.workerName,
@@ -475,6 +487,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
       );
 
       return value === "" || mailer === null ? null : value;
+    };
+
+    /** The web address set at deploy time; null when there is none. */
+    const webAddress = () => {
+      const host = Schema.decodeUnknownOption(Schema.String)(env["FARSTEP_DOMAIN"]).pipe(
+        Option.getOrElse(() => ""),
+      );
+
+      return host === "" ? null : `https://${host}`;
     };
 
     const users = yield* Users;
@@ -1781,6 +1802,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             change,
             owner: ownerTools,
             submitReview: (result) => project.submitReview(threadId, result),
+            report: (report) => stub.keepReport(report),
             refusal: (tool) => stub.refusalOf(tool),
             threads: project.threads(),
             start: (title, task) => project.agentStart(threadId, title, task),
@@ -2299,7 +2321,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
             yield* projects
               .getByName(link.projectId)
-              .send(ThreadId.make(link.threadId), prompt.text, `linear:${newId("p")}`);
+              .send(
+                ThreadId.make(link.threadId),
+                prompt.text,
+                `linear:${newId("p")}`,
+                [],
+                undefined,
+                "linear",
+              );
           }),
 
         Stop: (stop) =>
@@ -2974,8 +3003,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "GetCloudflareCost",
       "ConnectCloudflareCost",
       "DisconnectCloudflareCost",
-      "ListShadow",
-      "LabelShadow",
       "ListMembers",
       "GetTeamSpend",
       "SetTeamLimit",
@@ -3559,7 +3586,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
               else {
                 // These ids are for messages that Farstep makes, which carry no name.
-                if (MACHINE_REQUEST.test(payload.requestId))
+                if (isReserved(payload.requestId))
                   return yield* new Invalid({ message: "This request id is reserved." });
 
                 const who = yield* currentCaller;
@@ -5324,6 +5351,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListNotifications: () => owner().recentNotifications(),
 
+          GetShadow: () => owner().trial(),
+
+          SetShadow: (payload) => owner().setTrial(payload.on),
+
           ListShadow: (payload) =>
             owner().shadowRecords(payload.kind, Math.min(1000, Math.max(1, payload.limit))),
 
@@ -5502,6 +5533,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ? { origin: forwarded.toLowerCase(), prefix: "/api" }
           : { origin: `${scheme}://${host}`, prefix: "" },
         forwarded: valid,
+        domain: webAddress(),
+        api: `${scheme}://${host}`,
         email: emailFrom() !== null,
       };
     };
@@ -5733,7 +5766,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // The old one-token claim stays in step, for code that still reads it.
         yield* owner().claim(hash);
 
-        const ok = yield* people().claim(hash, site.site.origin);
+        const ok = yield* people().claim(hash, site.forwarded ? site.site.origin : null);
 
         return withCors(
           HttpServerResponse.text(ok ? "ok" : "already claimed\n", { status: ok ? 200 : 403 }),
@@ -5756,6 +5789,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
       Effect.gen(function* () {
         if (url.pathname.replace(/\/$/, "") === "/rpc" && request.method === "POST")
           return withCors(yield* yield* rpc);
+
+        // Carry this sign-in to another address of the deployment (see SignInOn in the web app).
+        if (url.pathname === "/sign-in-code" && request.method === "POST") {
+          const to = yield* request.text.pipe(
+            Effect.map(Schema.decodeUnknownOption(CarryBody)),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+          );
+
+          const { userId } = yield* currentCaller;
+
+          const code =
+            to === null ? null : yield* people().carryCode(userId, to.origin, webAddress());
+
+          return withCors(
+            code === null
+              ? HttpServerResponse.text("Farstep does not know that address.\n", { status: 403 })
+              : (yield* HttpServerResponse.json({ code })).pipe(
+                  HttpServerResponse.setHeader("cache-control", "no-store"),
+                ),
+          );
+        }
 
         // The Mac app's updates: latest.json, then the zip it names.
         const release = /^\/mac\/(latest\.json|[a-z][a-z0-9-]*-mac-\d+\.zip)$/.exec(url.pathname);

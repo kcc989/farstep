@@ -44,7 +44,6 @@ import {
   IMAGE_INLINE_BYTES,
   IMAGE_TYPES,
   type Attachment,
-  type WorkerReport,
 } from "@farstep/contract/Thread";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
@@ -1629,15 +1628,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         stream,
         join,
         stop: Effect.promise(() => conversation.abort(ctx)).pipe(Effect.ignore),
-        report: Effect.sync((): WorkerReport => ({
-          outcome: "done",
-          summary: lastText,
-          prUrl: null,
-          branch: null,
-          testsPassed: null,
-          testsFailed: null,
-          failureCause: null,
-        })),
+        answer: Effect.sync(() => lastText),
       };
 
       return session;

@@ -1,9 +1,10 @@
-import { triggerOf } from "@farstep/contract/Run";
+import type { MessageSource } from "@farstep/contract/Run";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "../adapter/Adapter.ts";
 import * as Runs from "./Runs.ts";
+import { sourceOf } from "./Source.ts";
 
 const thread: ThreadSummary = {
   id: ThreadId.make("thr_1"),
@@ -20,9 +21,10 @@ const thread: ThreadSummary = {
   updatedAt: 0,
 };
 
-const begin = (requestId: string) =>
+const begin = (requestId: string, source: MessageSource = "person") =>
   Runs.start({
     requestId,
+    source,
     text: "  Fix the export button  ",
     model: "claude-opus-5-5",
     credentialId: "cred_1",
@@ -44,17 +46,25 @@ const after = (draft: Runs.Draft, events: ReadonlyArray<AgentEvent>) =>
   events.reduce((current, event) => Runs.note(current, event) ?? current, draft);
 
 describe("Runs", () => {
-  it("names what started a run from its request id", () => {
-    expect(triggerOf("sched:task_1:2026-12-21T09:00")).toBe("schedule");
-    expect(triggerOf("autofix:abc:2026")).toBe("auto-fix");
-    expect(triggerOf("route:req_1:2")).toBe("route");
-    expect(triggerOf("relay:req_1:0")).toBe("thread");
-    expect(triggerOf("appr-12")).toBe("approval");
-    expect(triggerOf("0f6c1c1e-owner-message")).toBe("message");
+  it("says where a run came from, whatever its id looks like", () => {
+    const end = { thread, endedAt: 2000, lastEntryId: 4, stopped: false };
+
+    expect(Runs.finish(begin("conflict:abc", "conflict"), end)).toMatchObject({
+      source: "conflict",
+      trigger: "auto-fix",
+    });
+    expect(Runs.finish(begin("sched:mine", "person"), end).source).toBe("person");
+  });
+
+  it("reads the source of an older record from its id", () => {
+    expect(sourceOf({ requestId: "sched:task_1:2026-12-21T09:00" })).toBe("schedule");
+    expect(sourceOf({ requestId: "github-issue:o/r#1:first" })).toBe("issue");
+    expect(sourceOf({ requestId: "mcptask:1" })).toBe("tool-result");
+    expect(sourceOf({ requestId: "0f6c1c1e-owner-message" })).toBe("person");
   });
 
   it("sums usage and tool calls into the finished record", () => {
-    const draft = after(begin("route:req_1"), [
+    const draft = after(begin("route:req_1", "route"), [
       usage,
       call("bash"),
       call("read"),

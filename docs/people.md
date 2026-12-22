@@ -4,7 +4,7 @@ A deployment can have several people. Each person has a space of their own:
 projects, chats, memory, model sign-ins (Credentials), environments,
 preferences, skills and notifications. Nobody sees another person's space,
 admins included. What the deployment shares stays with the admins: who can
-sign in, GitHub, Linear, and the System One log.
+sign in, GitHub, and Linear.
 
 ## Roles
 
@@ -59,8 +59,18 @@ passes on.
 Through the web Worker, the browser's address reaches the Api in the
 `x-farstep-origin` header. Sign-in builds passkey, OAuth and magic-link URLs
 from it, so the Users object only trusts addresses it knows: the one the
-claim came from, and each one an admin opens the app on. People > Addresses
-lists them. A request naming another address cannot start a sign-in.
+claim came from, each one an admin opens the app on, and the domain set at
+deploy time (`FARSTEP_DOMAIN`). People > Addresses lists the first two. A
+request naming another address cannot start a sign-in.
+
+A browser keeps its device token per address, and a passkey belongs to one
+address. So the sign-in page lists the deployment's other addresses
+(`GET /auth-config`, which anyone who can reach the Api can read). A trusted
+address links to `/sign-in-on?to=<origin>` on the other one. After a click
+there, `POST /sign-in-code` makes a one-time code that works for two minutes,
+and the new address takes it as an invite. The code is a sign-in, so the Api
+makes it only for a trusted address. On an address it does not trust, the page
+says so and shows the device token form.
 
 ## With Cloudflare Access
 

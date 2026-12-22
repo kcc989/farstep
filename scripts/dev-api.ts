@@ -810,6 +810,8 @@ const sampleRoutes = [
   },
 ];
 
+let trial = true;
+
 let shadow: ReadonlyArray<ShadowEntry> = sampleRoutes.map((sample, index) => ({
   key: `shadow:decide:${String(index).padStart(15, "0")}:dev`,
   record: {
@@ -3986,6 +3988,13 @@ const handlers = Api.toLayer({
     }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
+  GetShadow: () => Effect.sync(() => trial),
+  SetShadow: ({ on }) =>
+    Effect.sync(() => {
+      trial = on;
+
+      if (!on) shadow = [];
+    }),
   ListShadow: ({ kind, limit }) =>
     Effect.succeed(shadow.filter(({ record }) => record.kind === kind).slice(-limit)),
   LabelShadow: ({ key, label }) =>
@@ -4158,9 +4167,12 @@ Bun.serve({
         Response.json({
           claimed: owner !== null,
           needsCode: claimCode !== "",
-          passkey: true,
+          // FARSTEP_DEV_ADDRESS: an address this browser used before. FARSTEP_DEV_NEW_ADDRESS=1: this one is new.
+          passkey: process.env["FARSTEP_DEV_NEW_ADDRESS"] !== "1",
+          carry: process.env["FARSTEP_DEV_NEW_ADDRESS"] !== "1",
+          addresses: [process.env["FARSTEP_DEV_ADDRESS"] ?? ""].filter((item) => item !== ""),
           magicLink: process.env["FARSTEP_EMAIL_FROM"] !== undefined,
-          providers: [...providers.keys()],
+          providers: process.env["FARSTEP_DEV_NEW_ADDRESS"] === "1" ? [] : [...providers.keys()],
         }),
       );
 
@@ -4215,6 +4227,10 @@ Bun.serve({
 
     if (url.pathname !== "/health" && !authorized(request))
       return withCors(new Response("Unauthorized\n", { status: 401 }));
+
+    // Carry the sign-in to another address (here: any).
+    if (url.pathname === "/sign-in-code" && request.method === "POST")
+      return withCors(Response.json({ code: "dev" }));
 
     const filePath = /^\/files\/([^/]+)\/(.+)$/.exec(url.pathname);
 

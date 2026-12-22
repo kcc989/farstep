@@ -1,3 +1,4 @@
+import type { MessageSource } from "@farstep/contract/Run";
 import { Entry, type McpInputAnswer } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
@@ -45,6 +46,7 @@ export interface Deps {
   readonly now: () => number;
   readonly append: (entry: Entry) => Effect.Effect<unknown, never, RuntimeContext>;
   readonly enqueue: (
+    source: MessageSource,
     requestId: string,
     text: string,
     shown: Entry,
@@ -113,6 +115,7 @@ export const make = (deps: Deps) => {
       if (Option.isNone(stored)) return;
 
       yield* deps.enqueue(
+        "reminder",
         `wake:${id}`,
         `The reminder you set in this thread is due. Your note:\n\n${stored.value.note}`,
         notice(`Reminder: ${stored.value.note.slice(0, 300)}`),
@@ -161,6 +164,7 @@ export const make = (deps: Deps) => {
       }
 
       yield* deps.enqueue(
+        "checks",
         `ci:${item.change}:${item.since}`,
         `${ended ? "The CI you waited for ended." : "The CI you waited for has not ended after three hours."}\n\n${ci?.text ?? `The checks of ${item.change} could not be read.`}${ci?.state === "failure" ? "\n\nRead the failed check with ci_log." : ""}`,
         notice(
@@ -237,6 +241,7 @@ export const make = (deps: Deps) => {
       if (said !== "") yield* deps.append(notice(`Your answer: ${said}`));
 
       yield* deps.enqueue(
+        "answer",
         inputId,
         said === ""
           ? `The owner did not answer your question "${stored.value.question}". Go on with your best judgment, or stop if you cannot.`

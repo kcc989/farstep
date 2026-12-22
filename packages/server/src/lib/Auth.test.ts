@@ -132,6 +132,38 @@ describe("Auth", () => {
     expect(await Auth.exchange(sql, auth, new Headers({ cookie }), "Browser")).toBeNull();
   });
 
+  it("trusts the deployment's own domain, and carries a sign-in with a short-lived code", async () => {
+    const sql = memorySql();
+
+    Auth.migrate(sql);
+
+    const first = "https://farstep-web.example.workers.dev";
+    const domain = "https://farstep.test";
+
+    Auth.allowOrigin(sql, first);
+
+    expect(Auth.isTrusted(sql, first, domain)).toBe(true);
+    expect(Auth.isTrusted(sql, domain, domain)).toBe(true);
+    expect(Auth.isTrusted(sql, domain, null)).toBe(false);
+    expect(Auth.isTrusted(sql, "https://evil.test", domain)).toBe(false);
+    expect(Auth.otherAddresses(sql, domain, [domain])).toEqual([first]);
+    expect(Auth.otherAddresses(sql, domain, [first])).toEqual([domain]);
+
+    const added = Auth.addMember(sql, { name: "", email: "", role: "admin" });
+
+    if (!added.ok) throw new Error(added.reason);
+
+    const code = await Auth.newInvite(sql, added.userId, Auth.CARRY_MS);
+    const token = await Auth.acceptInvite(sql, code, "Browser");
+
+    expect(Auth.resolve(sql, await Auth.sha256(token ?? ""))?.userId).toBe(added.userId);
+    expect(await Auth.acceptInvite(sql, code, "Browser")).toBeNull();
+
+    const late = await Auth.newInvite(sql, added.userId, -1);
+
+    expect(await Auth.acceptInvite(sql, late, "Browser")).toBeNull();
+  });
+
   it("lets a signed-in device add a passkey, and no one else", async () => {
     const sql = memorySql();
 
