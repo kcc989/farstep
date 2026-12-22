@@ -17,6 +17,7 @@ cargo build --quiet --bins
 # scene name, web path
 SCREENS=(
   "home /"
+  "projects /projects"
   "chat /p/proj_farstep"
   "thread /p/proj_farstep/t/thr_safari"
   "overview /p/proj_farstep/overview"

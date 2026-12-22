@@ -18,6 +18,7 @@ mod notifications;
 mod overview;
 pub mod parts;
 mod preferences;
+mod projects;
 mod prose;
 mod schedules;
 mod settings;
@@ -96,6 +97,8 @@ fn side(s: &State, p: &Palette, split: bool) -> El {
     let right = s.right;
     let sheet = match &s.route {
         Route::Home => home::view(s, p),
+        Route::Projects => projects::list(s, p),
+        Route::NewProject => projects::new(s, p),
         Route::Project(_) => chat::view(s, p, split),
         Route::Thread(..) => thread::view(s, p, split),
         Route::Overview(_) => overview::view(s, p),

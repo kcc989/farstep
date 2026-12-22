@@ -45,6 +45,7 @@ pub enum Mark {
     Bell,
     Sliders,
     Key,
+    Plus,
 }
 
 pub struct Found {
@@ -91,10 +92,11 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
         route: Route::Project(project.id.clone()),
     });
     let credentials = Found { label: "Credentials".into(), meta: "Settings", mark: Mark::Key, route: Route::Settings };
+    let new_project = Found { label: "New project".into(), meta: "Action", mark: Mark::Plus, route: Route::NewProject };
     threads
         .chain(pages.into_iter().flatten())
         .chain(projects)
-        .chain([credentials])
+        .chain([credentials, new_project])
         .filter(|found| found.label.to_lowercase().contains(&query))
         .take(RESULT_LIMIT)
         .collect()

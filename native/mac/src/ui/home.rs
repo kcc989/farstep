@@ -3,8 +3,8 @@
 use rune::{El, col, row};
 
 use super::composer::composer;
-use super::parts::{label, underlined};
-use crate::app::State;
+use super::parts::{label, link, underlined};
+use crate::app::{Route, State};
 use crate::generated::tokens::Palette;
 use crate::theme::sans;
 
@@ -31,7 +31,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                         .justify_center()
                         .gap(4.0)
                         .child(label("Working on code?", alt_style, p.ink3.c()))
-                        .child(underlined("Open a project", alt_style, p.ink2.c())),
+                        .child(link(underlined("Open a project", alt_style, p.ink2.c()), Route::Projects)),
                 ),
         )
 }

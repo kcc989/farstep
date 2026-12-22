@@ -54,6 +54,10 @@ use std::collections::BTreeMap;
 pub enum Route {
     /// `/`: a new chat with no project.
     Home,
+    /// `/projects`: the project list.
+    Projects,
+    /// `/new`: the form for a new project.
+    NewProject,
     /// `/p/:projectId`: the project chat.
     Project(String),
     /// `/p/:projectId/t/:threadId`: one worker thread.
@@ -111,6 +115,8 @@ impl Route {
             | Route::Skills(id)
             | Route::ProjectControls(id) => Some(id),
             Route::Home
+            | Route::Projects
+            | Route::NewProject
             | Route::Settings
             | Route::Memory
             | Route::Device
@@ -128,6 +134,8 @@ impl Route {
 #[derive(Debug, Default, Clone)]
 pub struct Data {
     pub projects: Vec<Project>,
+    /// Whether `projects` could be read: `None` while it loads.
+    pub projects_read: Option<bool>,
     pub project: Option<Project>,
     pub threads: Vec<ThreadSummary>,
     /// The transcript of the thread on show (the project chat on a project screen).
@@ -316,6 +324,8 @@ pub struct State {
     pub controls_error: Option<String>,
     /// The New task or Edit form on Scheduled tasks.
     pub task_form: Option<TaskForm>,
+    /// The New project form.
+    pub new_project: crate::projects::Form,
     /// What was copied last, by name, and when: its button says so for a moment.
     pub copied: Option<(String, f64)>,
     /// The owner message that is edited in its place, and its text.
@@ -583,6 +593,7 @@ impl Default for State {
             integrations: crate::integrations::Forms::default(),
             memory: crate::memory::Browser::default(),
             task_form: None,
+            new_project: crate::projects::Form::default(),
             project_model: None,
             renaming: None,
             tools_open: false,
@@ -652,6 +663,8 @@ pub enum Update {
     PromptText(Option<String>),
     /// Values for a field of an MCP prompt, with the text they complete.
     PromptValues(usize, String, Vec<String>),
+    /// The new project was not created, and why.
+    ProjectFailed(String),
     /// A chat was deleted.
     ChatDeleted(String),
     /// The text of a waiting message that was taken back to edit.
@@ -772,6 +785,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.integrations = crate::integrations::Forms::default();
         s.memory = crate::memory::Browser::default();
         s.task_form = None;
+        s.new_project = crate::projects::Form::default();
         s.renaming = None;
         s.tools_open = false;
         s.usage_open = false;
@@ -1362,6 +1376,10 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 fill_forms(s);
             }
             Update::Event(event) => apply(&mut s.data, *event),
+            Update::ProjectFailed(reason) => {
+                s.new_project.creating = false;
+                s.new_project.error = Some(reason);
+            }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
             Update::Thumb(..) | Update::Favicon(..) => {}
@@ -1667,12 +1685,11 @@ pub fn client() -> Client {
 /// follows the thread with `WatchThread`, which starts with the same.
 pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     // An Api that can't be reached leaves the screens empty; say why on stderr.
-    let projects = client.call::<ListProjects>(&()).unwrap_or_else(|e| {
-        eprintln!("Farstep: could not list projects: {e}");
-        Vec::new()
-    });
+    let projects = client.call::<ListProjects>(&()).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
+    let projects_read = Some(projects.is_ok());
+    let projects = projects.unwrap_or_default();
     let pending = client.call::<ListPendingMemory>(&Default::default()).map(|items| items.len()).unwrap_or(0);
-    let mut data_out = Data { projects, pending_memory: pending, ..Data::default() };
+    let mut data_out = Data { projects, projects_read, pending_memory: pending, ..Data::default() };
 
     // Settings keeps the first work project in reach, as the web sidebar does.
     let project_id = route.project_id().map(str::to_owned).or_else(|| {
