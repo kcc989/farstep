@@ -110,6 +110,7 @@ fn project(s: &State) -> Option<String> {
 
 /// Shows the Issues tab, and reads the issues again.
 pub fn show(s: &mut State) {
+    s.panel_hidden = false;
     s.context.open = false;
     s.issues.open = true;
     let Some(id) = project(s) else { return };

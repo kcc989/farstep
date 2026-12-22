@@ -387,6 +387,12 @@ pub struct State {
     pub all_steps: bool,
     /// The person hid the sidebar.
     pub sidebar_hidden: bool,
+    /// The side panel of a project chat is closed.
+    pub panel_hidden: bool,
+    /// The side panel has the whole page, in place of the chat.
+    pub panel_full: bool,
+    /// The widths of the sidebar, the side panel and a thread beside the page.
+    pub widths: crate::sizes::Widths,
     /// Takes the keys of a field whose layer closed in the same frame.
     pub unused_edit: rune::TextEdit,
     /// The task list over the message box is open.
@@ -652,6 +658,9 @@ impl Default for State {
             suggestion: None,
             suggests: crate::config::read().no_suggestions != Some(true),
             sidebar_hidden: false,
+            panel_hidden: false,
+            panel_full: false,
+            widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
             unused_edit: rune::TextEdit::default(),
             tasks_open: false,

@@ -8,6 +8,7 @@ import { ApiClient } from "./client/ApiClient.ts";
 import { migrateStorage } from "./client/LegacyStorage.ts";
 import { watchInputKind } from "./client/InputKind.ts";
 import { loadServedUrl } from "./client/Session.ts";
+import { applySizes } from "./client/Sizes.ts";
 import { applyTheme, theme } from "./client/Theme.ts";
 import { AppRoute } from "./routes.ts";
 import "./styles.css";
@@ -15,6 +16,8 @@ import "./styles.css";
 applyTheme(theme());
 
 migrateStorage();
+
+applySizes();
 
 watchInputKind();
 

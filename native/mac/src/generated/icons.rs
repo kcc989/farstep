@@ -344,6 +344,22 @@ pub const PANEL_W24: Icon = Icon::svg(
     "panel_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M9 4v16\"/></svg>",
 );
+pub const PANEL_RIGHT: Icon = Icon::svg(
+    "panelRight",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M15 4v16\"/></svg>",
+);
+pub const PANEL_RIGHT_W2: Icon = Icon::svg(
+    "panelRight_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M15 4v16\"/></svg>",
+);
+pub const PANEL_RIGHT_W22: Icon = Icon::svg(
+    "panelRight_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M15 4v16\"/></svg>",
+);
+pub const PANEL_RIGHT_W24: Icon = Icon::svg(
+    "panelRight_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M15 4v16\"/></svg>",
+);
 pub const COLUMNS: Icon = Icon::svg(
     "columns",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M6 4h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3z\"/><path d=\"M12 4v16\"/></svg>",
@@ -1111,6 +1127,22 @@ pub const EXPAND_W22: Icon = Icon::svg(
 pub const EXPAND_W24: Icon = Icon::svg(
     "expand_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M14 4h6v6M20 4l-7 7\"/><path d=\"M10 20H4v-6M4 20l7-7\"/></svg>",
+);
+pub const SHRINK: Icon = Icon::svg(
+    "shrink",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 10h-6V4M14 10l7-7\"/><path d=\"M4 14h6v6M10 14l-7 7\"/></svg>",
+);
+pub const SHRINK_W2: Icon = Icon::svg(
+    "shrink_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 10h-6V4M14 10l7-7\"/><path d=\"M4 14h6v6M10 14l-7 7\"/></svg>",
+);
+pub const SHRINK_W22: Icon = Icon::svg(
+    "shrink_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 10h-6V4M14 10l7-7\"/><path d=\"M4 14h6v6M10 14l-7 7\"/></svg>",
+);
+pub const SHRINK_W24: Icon = Icon::svg(
+    "shrink_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M20 10h-6V4M14 10l7-7\"/><path d=\"M4 14h6v6M10 14l-7 7\"/></svg>",
 );
 pub const FILTER: Icon = Icon::svg(
     "filter",

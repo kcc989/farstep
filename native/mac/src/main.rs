@@ -28,6 +28,7 @@ mod projects;
 mod repos;
 mod reveal;
 mod rpc;
+mod sizes;
 mod slash;
 mod tasks;
 mod theme;

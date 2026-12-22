@@ -1,6 +1,7 @@
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
+import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
 import {
   type Credential,
@@ -11,7 +12,14 @@ import {
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { Effort, resolveControls } from "@farstep/contract/Controls";
-import { hueOf, iconOf, modelOf, type Project, repositoryHost } from "@farstep/contract/Project";
+import {
+  hueOf,
+  iconOf,
+  isPinned,
+  modelOf,
+  type Project,
+  repositoryHost,
+} from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
   type Attachment,
@@ -131,6 +139,7 @@ import {
   SendNow,
   RemoveWaiting,
   UnshareThread,
+  UpdateProject,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
@@ -227,6 +236,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ToggledBrowser: {},
   ClosedBrowser: {},
   PickedRailTab: { tab: RailTab },
+  ToggledPanel: {},
+  ToggledPanelFull: {},
+  ClickedPin: { pinned: Schema.Boolean },
   ToggledMenu: { id: Schema.String },
   ClosedMenu: {},
   PickedReaction: { entryId: Schema.String, emoji: Schema.String },
@@ -1015,7 +1027,7 @@ const header = (
   project: Project | null,
   projectName: string,
   conversation: boolean,
-  tabs: Content | null,
+  panel: ReadonlyArray<Content | null> | null,
   edit: ThreadEdit,
   beside: boolean,
 ) => {
@@ -1088,6 +1100,7 @@ const header = (
         .class("thread-mobile-sub")
         .children(worker ? stateLabel[summary.state] : "Project chat"),
     ),
+    worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
     worker
       ? h.button
@@ -1096,7 +1109,14 @@ const header = (
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
     worker ? threadTools(h, true) : null,
-    worker ? threadMenu(h, summary, edit) : projectMenu(h, projectId, edit.menuOpen),
+    worker
+      ? threadMenu(h, summary, edit)
+      : h.a
+          .class("icon-button")
+          .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
+          .attr("aria-label", "Project settings")
+          .attr("title", "Project settings")
+          .children(icon(h, "gear", 17)),
     beside
       ? h.a
           .class("icon-button")
@@ -1105,7 +1125,7 @@ const header = (
           .attr("title", "Open as a full page")
           .children(icon(h, "expand", 16))
       : null,
-    tabs,
+    panel,
   );
 };
 
@@ -1173,9 +1193,11 @@ const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
 
 const THREAD_MENU = "thread";
 
-/** The "more" menu of a project chat: what is not needed often enough for its own button. */
-const projectMenu = (h: H, projectId: string, open: boolean) =>
-  h.div.class("thread-menu-anchor").children(
+/** The menu beside the name of a project: what is not needed often enough for its own button. */
+const projectMenu = (h: H, project: Project, open: boolean) => {
+  const pinned = isPinned(project);
+
+  return h.div.class("thread-menu-anchor").children(
     h.button
       .class("icon-button")
       .attr("type", "button")
@@ -1186,15 +1208,15 @@ const projectMenu = (h: H, projectId: string, open: boolean) =>
       .children(icon(h, "more", 17)),
     open
       ? h.div
-          .class("msg-menu thread-menu")
+          .class("msg-menu thread-menu project-menu")
           .attr("role", "menu")
           .children(
-            h.a
+            h.button
               .class("msg-menu-item")
+              .attr("type", "button")
               .attr("role", "menuitem")
-              .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
-              .on("click", ThreadPageMessage.ClosedMenu())
-              .children(icon(h, "gear", 15), "Project settings"),
+              .on("click", ThreadPageMessage.ClickedPin({ pinned: !pinned }))
+              .children(icon(h, "pin", 15), pinned ? "Unpin" : "Pin"),
             h.button
               .class("msg-menu-item")
               .attr("type", "button")
@@ -1204,6 +1226,7 @@ const projectMenu = (h: H, projectId: string, open: boolean) =>
           )
       : null,
   );
+};
 
 /** Fork and Share in the header of a thread or a chat. */
 const threadTools = (h: H, forkable: boolean) => [
@@ -2222,8 +2245,46 @@ const railTabName: Record<RailTab, string> = {
 
 const railTabIcon = { threads: "orchestrator", issues: "report", context: "book" } as const;
 
-/** Threads, Issues and Context: the project chat's side panels, as tabs at the top right. */
-const railTabs = (h: H, tab: RailTab | null, waiting: number) =>
+/** Opens and closes the side panel. It stays in one place, at the right end of the bar. */
+const panelToggle = (h: H, open: boolean, waiting: number) =>
+  h.button
+    .class("icon-button panel-toggle", !open && "panel-toggle-open")
+    .attr("type", "button")
+    .attr("aria-label", open ? "Close the side panel" : "Open the side panel")
+    .attr("title", open ? "Close the side panel" : "Open the side panel")
+    .on("click", ThreadPageMessage.ToggledPanel())
+    .children(
+      icon(h, "panelRight", 17),
+      !open && waiting > 0
+        ? h.span.class("panel-toggle-dot").attr("aria-label", `${waiting} need you`)
+        : null,
+    );
+
+/**
+ * The bar of the side panel, over the panel and apart from the chat's own bar.
+ * With the panel closed, only the button that opens it.
+ */
+const panelHead = (h: H, tab: RailTab | null, picked: boolean, full: boolean, waiting: number) => [
+  tab === null
+    ? null
+    : h.div.class("panel-head", picked && "rail-picked").children(
+        railTabs(h, tab, waiting),
+        h.span.class("spacer"),
+        h.button
+          .class("icon-button panel-full-toggle")
+          .attr("type", "button")
+          .attr("aria-label", full ? "Show the chat again" : "Full screen")
+          .attr("title", full ? "Show the chat again" : "Full screen")
+          .on("click", ThreadPageMessage.ToggledPanelFull())
+          .children(icon(h, full ? "shrink" : "expand", 16)),
+        panelToggle(h, true, waiting),
+      ),
+  // Shown by the styles while the panel is not on show.
+  panelToggle(h, false, waiting),
+];
+
+/** Threads, Issues and Context: what the side panel can show. */
+const railTabs = (h: H, tab: RailTab, waiting: number) =>
   h.div
     .class("rail-tabs")
     .attr("role", "tablist")
@@ -3107,6 +3168,8 @@ export const ThreadPageNoDeps = Html.component({
     threadFilter: ThreadFilter,
     /** True once the person picked a tab: narrow screens then show the panel over the chat. */
     railPicked: Schema.Boolean,
+    /** The side panel has the whole page, in place of the chat. */
+    panelFull: Schema.Boolean,
     /** The open message menu, as `react:<entry id>` or `more:<entry id>`. */
     menu: Schema.NullOr(Schema.String),
     copied: Schema.NullOr(Schema.String),
@@ -3240,6 +3303,7 @@ export const ThreadPageNoDeps = Html.component({
     threadQuery: "",
     threadFilter: "open" as const,
     railPicked: false,
+    panelFull: false,
     menu: null,
     copied: null,
     reactions: loadReactions(),
@@ -3388,8 +3452,29 @@ export const ThreadPageNoDeps = Html.component({
         notice: reason,
       }),
     CancelledPrompt: ($) => $.evolve({ prompt: null, notice: null }),
-    PickedRailTab: ($, { tab }) =>
-      $.evolve({ railTab: $.model.railTab === tab ? null : tab, railPicked: true }),
+    PickedRailTab: ($, { tab }) => $.evolve({ railTab: tab, railPicked: true }),
+    ToggledPanel: ($) => {
+      // On a narrow page the panel lies over the chat, so it waits until it is asked for.
+      const shown =
+        $.model.railTab !== null &&
+        ($.model.railPicked || !globalThis.matchMedia("(max-width: 1180px)").matches);
+
+      return $.evolve({
+        railTab: shown ? null : ($.model.railTab ?? ("threads" as const)),
+        railPicked: !shown,
+        panelFull: false,
+      });
+    },
+    ToggledPanelFull: ($) => $.evolve({ panelFull: (full) => !full }),
+    ClickedPin: ($, { pinned }) =>
+      $.evolve({ menu: null }).run(
+        UpdateProject.make({ projectId: ProjectId.make($.props.projectId), pinned }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.Failed({ reason: "Could not save the pin." }),
+          }),
+        ),
+      ),
     ToggledMenu: ($, { id }) =>
       $.evolve({ menu: $.model.menu === id ? null : id, confirmDelete: false }),
     ClosedMenu: ($) => $.evolve({ menu: null, confirmDelete: false }),
@@ -3541,7 +3626,10 @@ export const ThreadPageNoDeps = Html.component({
     ChangedThreadQuery: ($, { query }) => $.evolve({ threadQuery: query }),
     PickedThreadFilter: ($, { filter }) => $.evolve({ threadFilter: filter, menu: null }),
     OpenedThread: ($, { threadId }) =>
-      $.emit(ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId })),
+      // The thread takes the panel's place, beside the chat.
+      $.evolve({ panelFull: false }).emit(
+        ThreadPageEvents.Beside({ projectId: $.props.projectId, threadId }),
+      ),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
     StartedToken: ($, { text }) =>
       $.evolve({
@@ -3920,9 +4008,12 @@ export const ThreadPageNoDeps = Html.component({
 
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
 
+        const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
+
         return h.section
           .class(
             "thread",
+            panelShown && model.panelFull && "panel-full",
             project !== null && !conversation && `project-tint hue-${hueOf(project)}`,
           )
           .attr("data-thread", h.props.threadId)
@@ -3936,10 +4027,13 @@ export const ThreadPageNoDeps = Html.component({
                   project,
                   projectName,
                   conversation,
-                  orchestrator
-                    ? railTabs(
+                  // An open artifact stands in the panel's place, with its own bar.
+                  orchestrator && model.artifact === null
+                    ? panelHead(
                         h,
                         model.railTab,
+                        model.railPicked,
+                        model.panelFull,
                         threads.filter(
                           (thread) => thread.kind === "worker" && thread.state === "WaitingOnYou",
                         ).length,
@@ -4290,6 +4384,7 @@ export const ThreadPageNoDeps = Html.component({
                               now,
                             ),
               ),
+            panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
             model.menu === null
               ? null
               : h.button
@@ -4384,6 +4479,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     SetThreadModel.layer,
     ShareThread.layer,
     UnshareThread.layer,
+    UpdateProject.layer,
     GetThreadShare.layer,
     ForkThread.layer,
     RewindThread.layer,

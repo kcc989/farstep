@@ -6,8 +6,8 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 use super::composer::composer;
 use super::look::project_icon;
 use super::parts::{
-    activity_line, copy_button, elevate, icon, icon_button, label, state_glyph, tool_button, underlined, user_message,
-    waiting_messages, working_dots,
+    activity_line, copy_button, elevate, icon, icon_button, label, link, state_glyph, tool_button, underlined,
+    user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::tasks::over_composer;
@@ -21,8 +21,9 @@ use crate::generated::contract::{
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::issues::has_open_change;
-use crate::layer::is_chat;
+use crate::layer::{is_chat, is_pinned, pin};
 use crate::reveal::{shown, steady_id, writing};
+use crate::sizes::{self, Part};
 use crate::theme::sans;
 use crate::web::steps_live;
 
@@ -108,34 +109,71 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     }
     let name = project_name(s);
     let room = window >= crate::beside::ROOM;
-    col().w_full().h_full().child(header(s, p, split, title_at)).child(
-        row().grow(1.0).min_h(0.0).child(main(s, p, name, split, room)).children((!split).then(|| {
-            if s.issues.open {
-                super::issues::panel(s, p, super::context::width_in(window), room)
-            } else if s.context.open {
-                super::context::panel(s, p, super::context::width_in(window))
-            } else {
-                threads_panel(s, p, room)
-            }
-        })),
-    )
+    let shown = !split && !s.panel_hidden;
+    let chat = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(header(s, p, split, title_at))
+        .child(row().w_full().grow(1.0).min_h(0.0).child(main(s, p, name, split, room)));
+    let space = window - sizes::sidebar(s);
+    let width = sizes::panel(s, window, space);
+    let full = shown && s.panel_full;
+    let panel = shown.then(|| {
+        let body = if s.issues.open {
+            super::issues::panel(s, p, width, room)
+        } else if s.context.open {
+            super::context::panel(s, p, width)
+        } else {
+            threads_panel(s, p, width, room)
+        };
+        col()
+            .w(width)
+            .h_full()
+            .child(panel_head(s, p, width, title_at))
+            .child(row().w_full().grow(1.0).min_h(0.0).child(body))
+    });
+    let handle = (shown && !full)
+        .then(|| sizes::handle(p, Part::Panel, width, space).pin(None, Some(0.0), Some(width - 4.0), Some(0.0)));
+    row().w_full().h_full().children((!full).then_some(chat)).children(panel).children(handle)
 }
 
 fn project_name(s: &State) -> &str {
     s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project")
 }
 
-/// `.thread-head`: title, the "more" menu and the panel's tabs, over a hairline. With a thread in
-/// the panel's place, no tabs.
+/// `.thread-head`: the chat's own bar, with the project's name, its menu and its settings. While
+/// the side panel is closed, also the button that opens it.
 fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
+    let settings = Route::ProjectSettings(s.route.project_id().unwrap_or_default().to_owned());
+    row()
+        .w_full()
+        .h(56.0)
+        .pl(title_at)
+        .pr(16.0)
+        .gap(10.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .children(
+            s.data.project.as_ref().filter(|project| !is_chat(project)).map(|project| project_icon(p, project, 17.0)),
+        )
+        .child(label(project_name(s), sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate())
+        .child(icon_button(p, &icons::MORE).help("More project actions").key("project-menu").on_press(project_menu))
+        .child(el().grow(1.0))
+        .child(link(icon_button(p, &icons::GEAR).help("Project settings"), settings).key("project-settings"))
+        .children((!split && s.panel_hidden).then(|| panel_toggle(s, p)))
+}
+
+/// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel.
+fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
     let issues = s.issues.open;
     let context = s.context.open && !issues;
     let waiting = s.data.threads.iter().filter(|thread| is_waiting(thread)).count();
     let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
         let mut t = row()
             .h(32.0)
-            .px(12.0)
-            .gap(8.0)
+            .px(10.0)
+            .gap(7.0)
             .items_center()
             .radius(tokens::RADIUS_CONTROL)
             .child(icon(glyph, 15.0, if on { p.ink.c() } else { p.ink3.c() }))
@@ -152,44 +190,60 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
         }
         t
     };
-    let tabs = (!split).then(|| {
-        row()
-            .ml(6.0)
-            .gap(5.0)
-            .child(
-                tab(&icons::ORCHESTRATOR, "Threads", !context && !issues, (waiting > 0).then_some(waiting))
-                    .key("tab-threads")
-                    .on_press(crate::context::show_threads),
-            )
-            .child(tab(&icons::REPORT, "Issues", issues, None).key("tab-issues").on_press(crate::issues::show))
-            .child(tab(&icons::BOOK, "Context", context, None).key("tab-context").on_press(crate::context::show))
-    });
     row()
+        .w(width)
         .h(56.0)
-        .pl(title_at)
-        .pr(16.0)
-        .gap(10.0)
+        // In full screen the button that shows the sidebar can stand before the tabs.
+        .pl(if s.panel_full && s.sidebar_hidden { title_at } else { 12.0 })
+        .pr(10.0)
+        .gap(2.0)
         .items_center()
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
-        .children(
-            s.data.project.as_ref().filter(|project| !is_chat(project)).map(|project| project_icon(p, project, 17.0)),
+        .border_sides([0.0, 0.0, 1.0, 1.0], p.line.c())
+        .border_layout()
+        .child(
+            tab(&icons::ORCHESTRATOR, "Threads", !context && !issues, (waiting > 0).then_some(waiting))
+                .key("tab-threads")
+                .on_press(crate::context::show_threads),
         )
-        .child(label(project_name(s), sans(14.0, 21.0, 600.0), p.ink.c()))
+        .child(tab(&icons::REPORT, "Issues", issues, None).key("tab-issues").on_press(crate::issues::show))
+        .child(tab(&icons::BOOK, "Context", context, None).key("tab-context").on_press(crate::context::show))
         .child(el().grow(1.0))
-        .child(icon_button(p, &icons::MORE).key("project-menu").on_press(project_menu))
-        .children(tabs)
+        .child(
+            icon_button(p, if s.panel_full { &icons::SHRINK } else { &icons::EXPAND })
+                .help(if s.panel_full { "Show the chat again" } else { "Full screen" })
+                .key("panel-full")
+                .on_press(|s: &mut State| s.panel_full = !s.panel_full),
+        )
+        .child(panel_toggle(s, p))
+}
+
+/// `.panel-toggle`: opens and closes the side panel. A dot says that a thread needs the owner.
+fn panel_toggle(s: &State, p: &Palette) -> El {
+    let hidden = s.panel_hidden;
+    let dot = hidden && s.data.threads.iter().any(is_waiting);
+    icon_button(p, &icons::PANEL_RIGHT)
+        .children(
+            dot.then(|| el().size(7.0, 7.0).radius(999.0).fill(p.signal.c()).pin(None, Some(7.0), Some(6.0), None)),
+        )
+        .help(if hidden { "Open the side panel" } else { "Close the side panel" })
+        .key("panel-toggle")
+        .on_press(|s: &mut State| {
+            s.panel_hidden = !s.panel_hidden;
+            s.panel_full = false;
+        })
 }
 
 /// What is not needed often enough for its own button (`projectMenu`).
-fn project_menu(_: &mut State, tx: &mut Tx) {
+fn project_menu(s: &mut State, tx: &mut Tx) {
+    let Some(project) = &s.data.project else { return };
+    let id = project.id.clone();
+    // The sidebar's list has the newest pin.
+    let pinned = is_pinned(s.data.projects.iter().find(|known| known.id == id).unwrap_or(project));
     let menu = PopupMenu::new()
-        .item(PopupItem::new("settings", "Project settings"))
+        .item(PopupItem::new("pin", if pinned { "Unpin" } else { "Pin" }))
         .item(PopupItem::new("share", "Share or export"));
-    tx.popup_menu(menu, "project-menu", |s: &mut State, picked, _| match picked {
-        Some("settings") => {
-            let id = s.route.project_id().unwrap_or_default().to_owned();
-            crate::beside::go(s, Route::ProjectSettings(id));
-        }
+    tx.popup_menu(menu, "project-menu", move |s: &mut State, picked, _| match picked {
+        Some("pin") => pin(s, id, !pinned),
         Some("share") => crate::app::open_share(s),
         _ => {}
     });
@@ -424,7 +478,7 @@ fn filter_menu(s: &mut State, tx: &mut Tx) {
 }
 
 /// `.rail-threads`: a search box, a filter and a plain list of threads.
-fn threads_panel(s: &State, p: &Palette, room: bool) -> El {
+fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
     let input = text_input(&s.thread_query, sans(13.5, 20.25, 400.0))
         .key("thread-search")
         .label("Search threads")
@@ -481,13 +535,7 @@ fn threads_panel(s: &State, p: &Palette, room: bool) -> El {
             .scroll(ScrollSpec { stick_bottom: false })
             .children(threads.into_iter().map(|thread| panel_row(s, p, thread, room)))
     };
-    col()
-        .w(tokens::RAIL_WIDTH)
-        .h_full()
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
-        .border_layout()
-        .child(head)
-        .child(body)
+    col().w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(head).child(body)
 }
 
 /// `.rail-thread-change`: the open pull request or change request of a thread (`railChange`).

@@ -47,11 +47,6 @@ const PAD: f32 = 20.0;
 /// The Edited column.
 const TIME: f32 = 92.0;
 
-/// `.rail-context`: a third of the window, from the threads' width to 480px.
-pub fn width_in(window: f32) -> f32 {
-    (window * 0.34).clamp(tokens::RAIL_WIDTH, 480.0).round()
-}
-
 pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     let now = &s.context;
     let body = match context::open_file(now) {
