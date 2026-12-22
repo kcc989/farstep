@@ -2,7 +2,7 @@
 
 use rune::{El, Icon, col, el, row};
 
-use super::parts::{button, elevate, icon, label, quiet_button, spinner};
+use super::parts::{button, elevate, icon, label, quiet_button, settings_scroll, spinner};
 use crate::app::{Connect, State, cancel_connect, connect_card, connect_local, provider_name};
 use crate::generated::contract::{Credential, CredentialStatus, Provider};
 use crate::generated::icons;
@@ -79,8 +79,7 @@ pub fn view(s: &State, p: &Palette) -> El {
             cards = cards.child(credential_card(p, credential, s.now, connect));
         }
     }
-    let page = col().w_full().max_w(824.0).pt(48.0).px(32.0).pb(72.0).gap(28.0).child(head).child(cards);
-    col().w_full().h_full().items_center().child(page)
+    settings_scroll("credentials-page", [head, cards])
 }
 
 /// `.logo-tile`: the provider's own logo on a white tile, the same in light and dark.

@@ -20,6 +20,7 @@ import {
 } from "../client/Rpc.ts";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { icon } from "../ui/Icons.ts";
+import { settingsSection } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 
 /**
@@ -1059,6 +1060,61 @@ const PendingChanges = Html.component({
     },
   })
   .pipe(Component.provide([ListPendingMemory.layer, ListMemory.layer, ResolvePendingMemory.layer]));
+
+const SummaryMessage = UiSchema.TaggedEnum({ ClickedOpen: {} });
+
+const SummaryEvents = UiSchema.TaggedEnum({ Opened: {} });
+
+/** Topics that the summary shows before "See all memory". */
+const SUMMARY_LIMIT = 4;
+
+/** Settings > Preferences: changes to review, and the first topics of the general memory. */
+export const MemorySummary = Html.component({
+  name: "MemorySummary",
+  model: Schema.Struct({}),
+  message: SummaryMessage,
+  events: SummaryEvents,
+  queries: { files: { query: ListMemory, args: () => ({ projectId: null }) } },
+})
+  .make({
+    init: () => ({}),
+    update: { ClickedOpen: ($) => $.emit(SummaryEvents.Opened()) },
+    view: (h) => {
+      const topics = AsyncResult.getOrElse(h.queries.files, () => [])
+        .map((file) => topicOf(file.path, file.content))
+        .filter((topic) => !topic.isIndex);
+
+      return h.div.class("st-page").children(
+        settingsSection(
+          h,
+          "What Farstep remembers",
+          PendingChanges(h, { key: "pending" }),
+          ...topics.slice(0, SUMMARY_LIMIT).map((topic) =>
+            h.button
+              .key(topic.path)
+              .class("st-row st-row-button")
+              .attr("type", "button")
+              .on("click", SummaryMessage.ClickedOpen())
+              .children(
+                h.div
+                  .class("st-text")
+                  .children(
+                    h.span.class("st-label").children(topic.title),
+                    h.span.class("st-sub st-one-line").children(topic.description),
+                  ),
+                icon(h, "chevronRight", 14, 2),
+              ),
+          ),
+          h.button
+            .class("st-more")
+            .attr("type", "button")
+            .on("click", SummaryMessage.ClickedOpen())
+            .children(topics.length === 0 ? "Add something to remember" : "See all memory"),
+        ),
+      );
+    },
+  })
+  .pipe(Component.provide([ListMemory.layer]));
 
 const PageMessage = UiSchema.TaggedEnum({});
 

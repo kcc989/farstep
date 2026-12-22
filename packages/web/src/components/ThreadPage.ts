@@ -1668,7 +1668,7 @@ const waitingBanner = (
               ? team.admin
                 ? h.a
                     .class("button button-small")
-                    .attr("href", AppRoute.Organization.href())
+                    .attr("href", AppRoute.Team.href())
                     .children("Organization keys")
                 : h.span.class("muted").children("An admin can fix the key.")
               : inPlace
@@ -4555,7 +4555,7 @@ export const ThreadPageNoDeps = Html.component({
                       }),
                       h.a
                         .class("button auth-sheet-other")
-                        .attr("href", AppRoute.Settings.href())
+                        .attr("href", AppRoute.Models.href())
                         .children("Use another credential"),
                     ),
                 ),

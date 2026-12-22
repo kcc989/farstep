@@ -9,7 +9,7 @@ You must be an [admin](/deploy/people/) of the deployment and of the Linear work
 
 ## Connect
 
-1. In Farstep, open **Settings > Integrations > Linear**. It shows a callback URL and a webhook URL.
+1. In Farstep, open **Settings > Tools > Linear**. It shows a callback URL and a webhook URL.
 2. In Linear, open **Settings > API > OAuth applications** and make a new application. Give it the name that people will mention, such as Farstep, and paste the callback URL.
 3. Turn on **Webhooks** and paste the webhook URL. Select **Agent session events** and **App events**.
 4. Copy the client ID, the client secret and the webhook signing secret to Farstep. Press **Save app**.

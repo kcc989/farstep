@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
+import { notifies } from "./Reading.ts";
 import * as Reveal from "./Reveal.ts";
 import * as Session from "./Session.ts";
 import * as Transcripts from "./Transcripts.ts";
@@ -569,6 +570,8 @@ export const AskNotifications = Command.make("farstep/AskNotifications", {}, () 
 const show = (notification: typeof NotificationSchema.Type) =>
   Effect.sync(() => {
     if (!("Notification" in globalThis) || Notification.permission !== "granted") return;
+
+    if (!notifies(notification.kind)) return;
 
     if (document.visibilityState === "visible" && document.hasFocus()) return;
 

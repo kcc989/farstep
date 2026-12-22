@@ -118,10 +118,10 @@ export const noTeamKey = <Msg>(h: Html.H<Msg>, admin: boolean) =>
         ? h.div.children(
             h.a
               .class("button button-small")
-              .attr("href", AppRoute.Organization.href())
+              .attr("href", AppRoute.Team.href())
               .children("Add an organization key"),
           )
-        : h.p.children("Ask an admin to add one in Settings > Organization."),
+        : h.p.children("Ask an admin to add one in Settings > Team."),
     );
 
 const Message = UiSchema.TaggedEnum({

@@ -3,11 +3,11 @@ title: Organization keys
 description: Add the API keys that shared projects run on, see what each person costs, and set a monthly limit.
 ---
 
-[Shared projects](/use/sharing/) run on keys that belong to your organization. Admins manage them in **Settings > Organization**.
+[Shared projects](/use/sharing/) run on keys that belong to your organization. Admins manage them in **Settings > Team**.
 
 ## Add a key
 
-Press **Add key** and paste an Anthropic or OpenRouter API key. Farstep checks it, and all shared projects can use it.
+Press **Add a key** and paste an Anthropic or OpenRouter API key. Farstep checks it, and all shared projects can use it.
 
 Only API keys work here. A Claude, ChatGPT or Google plan is for one person, and those companies do not let others use it.
 

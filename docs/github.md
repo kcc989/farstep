@@ -5,7 +5,7 @@ Nothing is hard-coded: a self-hosted Farstep makes its own App.
 
 ## Set up
 
-1. Settings > Integrations > GitHub. Keep the suggested App name or enter your own
+1. Settings > Tools > GitHub. Keep the suggested App name or enter your own
    (GitHub names are global, so the suggestion has a random suffix), choose your account or an organization, press
    **Create on GitHub**, then **Continue on GitHub**.
 2. On GitHub, press **Create GitHub App**. GitHub sends you back; Farstep saves the

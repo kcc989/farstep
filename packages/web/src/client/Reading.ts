@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
 
-/** How chats read on this device: how much of the agent's work shows, and suggestions. */
+/** What this device remembers: how much of the agent's work shows, suggestions, notifications. */
 
 /** Normal folds the steps, Thinking adds what the model thought, Verbose opens every step. */
 export const Detail = Schema.Literals(["normal", "thinking", "verbose"]);
@@ -59,3 +59,25 @@ export const nextDetail = (value: Detail): Detail => {
 
   return Detail.literals[(at + 1) % Detail.literals.length] ?? "normal";
 };
+
+/** What a system notification can be about; the kinds of the contract's `Notification`. */
+export const NoticeKind = Schema.Literals(["WaitingOnYou", "ReadyForReview"]);
+
+export type NoticeKind = typeof NoticeKind.Type;
+
+const noticeKey = (kind: NoticeKind) => `farstep.notify.${kind}`;
+
+/** Whether this device wants notifications of a kind. All are on until turned off. */
+export const notifies = (kind: NoticeKind) => read(noticeKey(kind)) !== "off";
+
+/** Keep the wanted kinds; the others go off. */
+export const SaveNotifies = Command.make(
+  "farstep/SaveNotifies",
+  { args: { kinds: Schema.Array(NoticeKind) } },
+  ({ kinds }) =>
+    Effect.forEach(
+      NoticeKind.literals,
+      (kind) => write(noticeKey(kind), kinds.includes(kind) ? "on" : "off"),
+      { discard: true },
+    ),
+);

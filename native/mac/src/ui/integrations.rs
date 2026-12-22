@@ -5,7 +5,7 @@ use rune::{El, PopupMenu, Span, TextEdit, Tx, col, el, rich, row, text_input};
 
 use super::general::{field_box, select_box};
 use super::parts::{
-    button, elevate, icon, label, link, list_box, page_head, quiet_button, segmented, setting_head, settings_page,
+    button, elevate, icon, label, link, list_box, page_head, quiet_button, segmented, setting_head, settings_scroll,
 };
 use crate::app::{Route, State, ago};
 use crate::generated::contract::{
@@ -533,10 +533,5 @@ fn linear_section(s: &State, p: &Palette) -> El {
 
 pub fn view(s: &State, p: &Palette) -> El {
     let head = page_head(p, "Integrations", "Services your agents work in.", None);
-    col()
-        .key("integrations-page")
-        .w_full()
-        .h_full()
-        .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(settings_page([head, github_section(s, p), linear_section(s, p)]))
+    settings_scroll("integrations-page", [head, github_section(s, p), linear_section(s, p)])
 }

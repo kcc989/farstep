@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 
 /**
  * The GitHub integration: one GitHub App per deployment, made from a manifest
- * in Settings > Integrations and installed on the accounts whose repositories
+ * in Settings > Tools and installed on the accounts whose repositories
  * agents may use. The server keeps the App's private key; containers never see
  * a token, because Egress adds a short-lived installation token to each request.
  */

@@ -12,35 +12,24 @@ import {
   StartSession,
 } from "./client/SignIn.ts";
 import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
-import { AccountPage } from "./components/Account.ts";
-import { OrganizationPage } from "./components/Organization.ts";
-import { PeoplePage } from "./components/People.ts";
 import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
 import { NewProjectDialog } from "./components/NewProject.ts";
 import { ArtifactPage } from "./components/Artifact.ts";
-import { ControlsPage } from "./components/Controls.ts";
-import { MemoryPage } from "./components/Memory.ts";
-import { IntegrationsPage } from "./components/Integrations.ts";
-import { ModelsPage } from "./components/Models.ts";
-import { CredentialsPage } from "./components/Credentials.ts";
-import { DevicePage } from "./components/Device.ts";
-import { SkillsPage } from "./components/Skills.ts";
-import { PreferencesPage } from "./components/Preferences.ts";
 import { ChecksPage } from "./components/Checks.ts";
 import { RunsPage } from "./components/Runs.ts";
 import { UsagePage } from "./components/Usage.ts";
-import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { SearchPalette } from "./components/Search.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
 import { KeysSheet } from "./components/Keys.ts";
+import { AccountSettingsWindow } from "./components/AccountSettings.ts";
 import { ProjectSettingsWindow } from "./components/SettingsWindow.ts";
 import { Sidebar } from "./components/Sidebar.ts";
 import { SharedPage } from "./components/Shared.ts";
 import { ThreadPage } from "./components/ThreadPage.ts";
 import { WelcomePage } from "./components/Welcome.ts";
-import { AppRoute, focusOf, isAccountSettings, projectSettingsOf } from "./routes.ts";
+import { accountSettingsOf, AppRoute, focusOf, projectSettingsOf } from "./routes.ts";
 import { resizer } from "./ui/Resizer.ts";
-import { icon } from "./ui/Icons.ts";
+import { icon, mark } from "./ui/Icons.ts";
 
 const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
 
@@ -96,14 +85,17 @@ const pressed = (
 
 const isNewProject = (route: AppRoute) => AppRoute.guards.NewProject(route);
 
-/** New project and Project settings are windows: they stand over the page before them. */
-const isWindow = (route: AppRoute) => isNewProject(route) || projectSettingsOf(route) !== null;
+/** New project and all settings are windows: they stand over the page before them. */
+const isWindow = (route: AppRoute) =>
+  isNewProject(route) || projectSettingsOf(route) !== null || accountSettingsOf(route) !== null;
 
 /** The page under a window opened by its address. */
 const pageUnder = (route: AppRoute): AppRoute => {
   const settings = projectSettingsOf(route);
 
   if (settings !== null) return AppRoute.Project({ params: { projectId: settings.projectId } });
+
+  if (accountSettingsOf(route) !== null) return AppRoute.Home({});
 
   return isNewProject(route) ? AppRoute.Projects({}) : route;
 };
@@ -119,8 +111,6 @@ export const App = Html.component({
     route: AppRoute,
     /** The page shown: the route, or the page under a window. */
     shown: AppRoute,
-    /** The page that the account's settings go back to. */
-    before: AppRoute,
     session: Session,
     drawer: Schema.Boolean,
     collapsed: Schema.Boolean,
@@ -153,7 +143,6 @@ export const App = Html.component({
       const next = $.set({
         route: $.props.route,
         shown: pageUnder($.props.route),
-        before: AppRoute.Home({}),
         session: "checking",
         drawer: false,
         collapsed: false,
@@ -186,9 +175,6 @@ export const App = Html.component({
         const next = $.evolve({
           route,
           shown: route,
-          before: isAccountSettings(focusOf($.model.shown).section)
-            ? $.model.before
-            : $.model.shown,
           drawer: false,
           search: false,
           beside: keeps ? beside : null,
@@ -394,8 +380,8 @@ export const App = Html.component({
 
         return h.div.class("gate").children(
           h.div.class("gate-card form signin-card").children(
+            h.span.class("signin-mark").attr("aria-hidden", "true").children(mark(h, 44)),
             h.h1.children("Sign in to Farstep"),
-            h.p.class("muted").children("Use the passkey or email address your invite set up."),
             model.notice === null
               ? null
               : h.p.class("signin-notice").attr("role", "status").children(model.notice),
@@ -451,9 +437,7 @@ export const App = Html.component({
                   .children(
                     h.p
                       .class("muted")
-                      .children(
-                        "Make one under Settings > Profile and sign-in > Devices, on a device that is signed in.",
-                      ),
+                      .children("Make one in Settings > Account, on a device that is signed in."),
                     h.input
                       .attr("type", "password")
                       .attr("autocomplete", "off")
@@ -477,6 +461,7 @@ export const App = Html.component({
 
       const focus = focusOf(model.shown);
       const settings = projectSettingsOf(model.route);
+      const accountSettings = accountSettingsOf(model.route);
 
       const page = AppRoute.match(model.shown, {
         Home: () => NewChatPage(h, { key: "home" }),
@@ -496,15 +481,18 @@ export const App = Html.component({
         Deploys: () => null,
         Schedules: () => null,
         Welcome: () => WelcomePage(h, { key: "welcome" }),
-        Settings: () => CredentialsPage(h, { key: "credentials" }),
-        Device: () => DevicePage(h, { key: "device" }),
-        Account: () => AccountPage(h, { key: "account" }),
-        People: () => PeoplePage(h, { key: "people" }),
-        Organization: () => OrganizationPage(h, { key: "organization" }),
-        Memory: () => MemoryPage(h, { key: "memory" }),
-        Controls: () => ControlsPage(h, { key: "controls" }),
-        Preferences: () => PreferencesPage(h, { key: "preferences" }),
-        Models: () => ModelsPage(h, { key: "models" }),
+        Settings: () => null,
+        General: () => null,
+        Tools: () => null,
+        Team: () => null,
+        Device: () => null,
+        Account: () => null,
+        People: () => null,
+        Organization: () => null,
+        Memory: () => null,
+        Controls: () => null,
+        Preferences: () => null,
+        Models: () => null,
         Usage: () => UsagePage(h, { key: "usage" }),
         Runs: () => RunsPage(h, { key: "runs", props: { projectId: null, threadId: null } }),
         ThreadRuns: ({ params }) =>
@@ -517,9 +505,8 @@ export const App = Html.component({
             key: `checks-${params.projectId}-${params.repository}`,
             props: { projectId: params.projectId, repository: params.repository },
           }),
-        Integrations: () => IntegrationsPage(h, { key: "integrations", props: { welcome: false } }),
-        GeneralSkills: () =>
-          SkillsPage(h, { key: "skills-general", props: { projectId: GENERAL_SCOPE } }),
+        Integrations: () => null,
+        GeneralSkills: () => null,
         Project: ({ params }) =>
           ProjectPage(h, {
             key: `p-${params.projectId}`,
@@ -574,7 +561,7 @@ export const App = Html.component({
           h.aside.class("sidebar").children(
             Sidebar(h, {
               key: "sidebar",
-              props: { ...focus, back: AppRoute.print(model.before) },
+              props: focus,
               onEmit: {
                 Navigated: () => AppMessage.ClosedDrawer(),
                 Collapsed: () => AppMessage.ToggledCollapsed(),
@@ -629,6 +616,13 @@ export const App = Html.component({
             : ProjectSettingsWindow(h, {
                 key: `settings-${settings.projectId}`,
                 props: settings,
+                onEmit: { Closed: () => AppMessage.ClosedWindow() },
+              }),
+          accountSettings === null
+            ? null
+            : AccountSettingsWindow(h, {
+                key: "account-settings",
+                props: accountSettings,
                 onEmit: { Closed: () => AppMessage.ClosedWindow() },
               }),
           model.search

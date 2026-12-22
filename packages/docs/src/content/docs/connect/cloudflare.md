@@ -11,7 +11,7 @@ You must be an [admin](/deploy/people/) of the deployment.
 
 You can do this in the welcome flow, at **Choose where projects deploy**, or later:
 
-1. Open **Settings > Integrations > Cloudflare**.
+1. Open **Settings > Tools > Cloudflare**.
 2. Press **Create a token on Cloudflare**. Cloudflare opens with the name and the permissions filled in.
 3. Pick the account and create the token. Your role in the account must let you create account tokens.
 4. Copy the token to Farstep and press **Connect**.

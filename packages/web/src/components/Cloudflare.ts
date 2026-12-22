@@ -23,12 +23,13 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
+import { serviceButton, serviceDialog, serviceLogo, settingsRow } from "../ui/Settings.ts";
 import { whenOf } from "./Checks.ts";
 import { ago } from "../ui/View.ts";
 
 /**
  * Deploys to Cloudflare. `CloudflareSection` connects the account of this Farstep
- * (welcome flow, Settings > Integrations); `DeploysPage` is a project's section.
+ * (welcome flow, Settings > Tools); `DeploysPage` is a project's section.
  */
 
 const errorText = (error: ApiError | UiRpc.UiRpcError, fallback: string) =>
@@ -46,6 +47,8 @@ const Message = UiSchema.TaggedEnum({
   ClickedRemove: {},
   CancelledRemove: {},
   ConfirmedRemove: {},
+  ClickedOpen: {},
+  ClickedClose: {},
   Done: { error: Schema.NullOr(Schema.String) },
 });
 
@@ -71,6 +74,8 @@ export const CloudflareSection = Html.component({
     /** Showing the token form over a connected account. */
     replacing: Schema.Boolean,
     confirmRemove: Schema.Boolean,
+    /** The Cloudflare window is open. */
+    open: Schema.Boolean,
     notice: Schema.NullOr(Schema.String),
   }),
   message: Message,
@@ -82,6 +87,7 @@ export const CloudflareSection = Html.component({
       accounts: [],
       replacing: false,
       confirmRemove: false,
+      open: false,
       notice: null,
     }),
     update: {
@@ -106,6 +112,9 @@ export const CloudflareSection = Html.component({
             }),
           ),
         ),
+      ClickedOpen: ($) => $.evolve({ open: true, notice: null }),
+      ClickedClose: ($) =>
+        $.evolve({ open: false, token: "", accounts: [], replacing: false, confirmRemove: false }),
       Done: ($, { error }) =>
         error === null
           ? $.evolve({ token: "", accounts: [], replacing: false, notice: null })
@@ -240,33 +249,50 @@ export const CloudflareSection = Html.component({
                 ),
       });
 
-      return h.div
-        .class("setting")
-        .children(
-          h.div
-            .class("models-head")
-            .children(
-              h.span.class("mono-tile").attr("aria-hidden", "true").children("CF"),
-              h.div.children(
-                h.h2.class("setting-title").children("Cloudflare"),
-                h.p
-                  .class("setting-sub")
-                  .children("The account that projects on this Farstep deploy to."),
-              ),
-            ),
-          model.notice === null
+      const status = AsyncResult.getOrElse(h.queries.cloudflare, () => null);
+      const account = status?.account ?? null;
+
+      return h.div.class("st-item").children(
+        settingsRow(
+          h,
+          {
+            label: "Cloudflare",
+            sub:
+              account === null
+                ? "Projects deploy to your own account."
+                : `Projects deploy to ${account.name}.`,
+            lead: serviceLogo(h, "cloudflare"),
+          },
+          status === null
             ? null
-            : h.p.class("bad").attr("role", "alert").children(model.notice),
-          body,
-          h.div
-            .class("lock-note")
-            .children(
-              icon(h, "lock", 15),
-              h.span.children(
-                "Agents never get the token. The network proxy adds it only to a deploy step, and only in projects where deploys are on.",
+            : serviceButton(
+                h,
+                "Cloudflare",
+                account === null ? "Connect" : "Manage",
+                Message.ClickedOpen(),
               ),
-            ),
-        );
+        ),
+        model.open
+          ? serviceDialog(
+              h,
+              {
+                service: "cloudflare",
+                title: account === null ? "Connect Cloudflare" : "Cloudflare",
+                progress: null,
+                close: Message.ClickedClose(),
+              },
+              model.notice === null
+                ? null
+                : h.p.class("bad").attr("role", "alert").children(model.notice),
+              body,
+              h.p
+                .class("st-note")
+                .children(
+                  "Agents never see the token. Farstep adds it only to a deploy, in projects where deploys are on.",
+                ),
+            )
+          : null,
+      );
     },
   })
   .pipe(
@@ -477,7 +503,7 @@ export const DeploysPage = Html.component({
                       .children(
                         h.a
                           .class("button button-primary")
-                          .attr("href", AppRoute.Integrations.href())
+                          .attr("href", AppRoute.Tools.href())
                           .children("Connect Cloudflare"),
                       )
                   : null,

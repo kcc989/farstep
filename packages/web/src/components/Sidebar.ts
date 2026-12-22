@@ -4,7 +4,6 @@ import {
   hueOf,
   iconOf,
   isPinned,
-  type PendingMemory,
   type Project,
   ProjectHue,
   ProjectIcon,
@@ -18,13 +17,12 @@ import {
   DeleteProject,
   GetMe,
   ListCredentials,
-  ListPendingMemory,
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { FocusField } from "./Focus.ts";
 import * as Session from "../client/Session.ts";
-import { AppRoute, isAccountSettings, Section } from "../routes.ts";
+import { AppRoute, Section } from "../routes.ts";
 import { KEYS_KEYS, MOD, NEW_KEYS } from "../client/Shortcuts.ts";
 import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
@@ -75,7 +73,7 @@ const RECENT_LIMIT = 30;
 const DAY = 86_400_000;
 
 /** A credential that stopped, or that the owner must renew within 30 days. */
-const needsRenewal = (credential: Credential, now: number) =>
+export const needsRenewal = (credential: Credential, now: number) =>
   credential.status === "failed" ||
   credential.status === "expiring" ||
   (credential.expiresAt !== null && credential.expiresAt - now < 30 * DAY);
@@ -321,14 +319,13 @@ const userMenu = (h: H, email: string, renewals: number) =>
       email === "" ? null : h.div.class("user-menu-email").children(email),
       userMenuLink(
         h,
-        AppRoute.Settings.href(),
+        // A sign-in to renew is what the person comes for.
+        renewals === 0 ? AppRoute.General.href() : AppRoute.Models.href(),
         "gear",
         "Settings",
         renewals === 0 ? undefined : `${renewals} to renew`,
       ),
-      userMenuLink(h, AppRoute.Account.href(), "person", "Profile and sign-in"),
       userMenuLink(h, AppRoute.Usage.href(), "chart", "Usage"),
-      userMenuLink(h, AppRoute.Device.href(), "device", "This device"),
       h.button
         .class("msg-menu-item")
         .attr("type", "button")
@@ -343,33 +340,12 @@ const userMenu = (h: H, email: string, renewals: number) =>
       menuItem(h, "logOut", "Sign out", SidebarMessage.ClickedSignOut()),
     );
 
-const settingsRow = (
-  h: H,
-  href: string,
-  label: string,
-  active: boolean,
-  meta?: { readonly text: string; readonly signal: boolean },
-) =>
-  h.a
-    .class("side-row", active && "selected")
-    .attr("href", href)
-    .attr("aria-current", active ? "page" : undefined)
-    .on("click", SidebarMessage.ClickedLink())
-    .children(
-      h.span.class("side-label").children(label),
-      meta === undefined
-        ? null
-        : h.span.class("side-meta", meta.signal && "signal").children(meta.text),
-    );
-
 export const SidebarNoDeps = Html.component({
   name: "Sidebar",
   props: Schema.Struct({
     projectId: Schema.NullOr(Schema.String),
     threadId: Schema.NullOr(Schema.String),
     section: Section,
-    /** Where "Back to app" goes from the account's settings. */
-    back: Schema.String,
   }),
   model: Schema.Struct({
     /** The chat or project whose menu is open, and if it asks to confirm a delete. */
@@ -385,7 +361,6 @@ export const SidebarNoDeps = Html.component({
   events: SidebarEvents,
   queries: {
     projects: { query: ListProjects, args: () => ({}) },
-    pendingMemory: { query: ListPendingMemory, args: () => ({}) },
     me: { query: GetMe, args: () => ({}) },
     credentials: { query: ListCredentials, args: () => ({}) },
   },
@@ -491,12 +466,6 @@ export const SidebarNoDeps = Html.component({
   view: (h, model) => {
     const projects = AsyncResult.getOrElse(h.queries.projects, (): ReadonlyArray<Project> => []);
     const section = h.props.section;
-    const inSettings = isAccountSettings(section);
-
-    const pendingMemory = AsyncResult.getOrElse(
-      h.queries.pendingMemory,
-      (): ReadonlyArray<PendingMemory> => [],
-    ).length;
 
     const pinned = projects.filter(isPinned).toSorted((a, b) => b.createdAt - a.createdAt);
 
@@ -562,74 +531,6 @@ export const SidebarNoDeps = Html.component({
       model.userMenu ? userMenu(h, me?.email ?? "", renewals) : null,
     );
 
-    if (inSettings) {
-      return h.div.class("sidebar-inner").children(
-        brand,
-        h.div.class("side-nav").children(
-          navRow(h, {
-            href: h.props.back,
-            label: "Back to app",
-            glyph: "back",
-            active: false,
-          }),
-        ),
-        h.nav
-          .class("side-scroll")
-          .attr("aria-label", "Settings")
-          .children(
-            group(h, "Account", [
-              settingsRow(h, AppRoute.Account.href(), "Profile and sign-in", section === "account"),
-              settingsRow(
-                h,
-                AppRoute.Settings.href(),
-                "Credentials",
-                section === "credentials",
-                renewals === 0 ? undefined : { text: `${renewals} to renew`, signal: true },
-              ),
-              settingsRow(h, AppRoute.Models.href(), "Models", section === "models"),
-              settingsRow(h, AppRoute.Preferences.href(), "Preferences", section === "preferences"),
-              settingsRow(
-                h,
-                AppRoute.Memory.href(),
-                "Memory",
-                section === "memory",
-                pendingMemory === 0
-                  ? undefined
-                  : { text: `${pendingMemory} to review`, signal: true },
-              ),
-              settingsRow(h, AppRoute.Controls.href(), "Agent controls", section === "controls"),
-              settingsRow(
-                h,
-                AppRoute.GeneralSkills.href(),
-                "Skills and plugins",
-                section === "generalSkills",
-              ),
-              settingsRow(
-                h,
-                AppRoute.Integrations.href(),
-                "Integrations",
-                section === "integrations",
-              ),
-              settingsRow(h, AppRoute.Usage.href(), "Usage", section === "usage"),
-              settingsRow(h, AppRoute.Runs.href(), "Run history", section === "runs"),
-              settingsRow(h, AppRoute.Device.href(), "This device", section === "device"),
-            ]),
-            admin
-              ? group(h, "Deployment", [
-                  settingsRow(h, AppRoute.People.href(), "People", section === "people"),
-                  settingsRow(
-                    h,
-                    AppRoute.Organization.href(),
-                    "Organization",
-                    section === "organization",
-                  ),
-                ])
-              : null,
-          ),
-        account,
-      );
-    }
-
     return h.div.class("sidebar-inner").children(
       brand,
       h.div.class("side-nav").children(
@@ -684,7 +585,6 @@ export const Sidebar = SidebarNoDeps.pipe(
     DeleteProject.layer,
     ListProjects.layer,
     ListCredentials.layer,
-    ListPendingMemory.layer,
     GetMe.layer,
   ]),
 );

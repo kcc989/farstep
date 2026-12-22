@@ -456,5 +456,5 @@ say(
 );
 
 say(
-  `  To let agents work in GitHub and Linear, connect your own apps under Settings > Integrations (docs/github.md, docs/linear.md).`,
+  `  To let agents work in GitHub and Linear, connect your own apps under Settings > Tools (docs/github.md, docs/linear.md).`,
 );

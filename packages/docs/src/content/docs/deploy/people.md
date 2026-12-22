@@ -16,11 +16,11 @@ The person who claims the deployment is the first admin.
 
 ## Invite someone
 
-1. Open **Settings > People** and press **Invite someone**.
+1. Open **Settings > Team** and press **Invite someone**.
 2. Enter their email address and choose a role.
 3. Send them the link. It works once, for 7 days.
 
-The link signs them in and asks them to add a passkey. If someone loses their devices, press **Sign-in link** beside their name to make a new link.
+The link signs them in and asks them to add a passkey. If someone loses their devices, press **Manage** beside their name, then **New sign-in link**.
 
 If you use [Cloudflare Access](/deploy/access/), also add their email there.
 
@@ -28,10 +28,10 @@ If you use [Cloudflare Access](/deploy/access/), also add their email there.
 
 | Method               | To turn it on                                                                                                                                  |
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Passkey**          | Always on. Each person adds one in **Settings > Profile and sign-in**.                                                                         |
+| **Passkey**          | Always on. Each person adds one in **Settings > Account**.                                                                                     |
 | **Email link**       | Set [`FARSTEP_EMAIL_FROM`](/reference/settings/) and deploy.                                                                                   |
 | **GitHub or Google** | Make an OAuth app with that provider. Paste its client ID and secret in **People > Sign-in methods**, which shows the callback address to use. |
-| **Device token**     | Make one in **Profile and sign-in > Devices**, for an app or the command line.                                                                 |
+| **Device token**     | Make one in **Settings > Account > Signed in on**, for an app or the command line.                                                             |
 
 Nobody can sign up by themselves. A person must have an invite, and GitHub and Google sign in only the people whose email address matches.
 

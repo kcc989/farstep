@@ -107,7 +107,7 @@ with the browser (This device > Sign in with browser): it listens on a one-time
 the owner presses Connect, the page sends the Access JWT (from the
 `Cf-Access-Jwt-Assertion` header) and the owner token to that port with the
 app's state, and the app sends the JWT as `cf-access-token` until it expires.
-The desktop and mobile apps (Settings > This device > Cloudflare Access), the Mac app
+The desktop and mobile apps (Settings > Account > Connection details), the Mac app
 (`accessClientId` / `accessClientSecret` in its config, or the env vars) and
 the CLI (`FARSTEP_ACCESS_CLIENT_ID` / `FARSTEP_ACCESS_CLIENT_SECRET`) send a
 service token instead. Shared thread links are for people who pass Access while it

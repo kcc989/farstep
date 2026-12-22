@@ -2461,7 +2461,7 @@ const handlers = Api.toLayer({
       if (model === null)
         return yield* new Invalid({
           message:
-            "A shared project runs on the organization's keys, and there is none yet. An admin adds one in Settings > Organization.",
+            "A shared project runs on the organization's keys, and there is none yet. An admin adds one in Settings > Team.",
         });
 
       return yield* patchProject(key, {

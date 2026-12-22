@@ -3,7 +3,7 @@
 
 use rune::{El, col, el, row};
 
-use super::parts::{label, page_head, quiet_button, settings_page};
+use super::parts::{label, page_head, quiet_button, settings_scroll};
 use crate::app::{State, refresh_plan_usage};
 use crate::generated::contract::{PlanUsage, Provider, UsageRow};
 use crate::generated::tokens::{self, Palette};
@@ -353,10 +353,5 @@ pub fn view(s: &State, p: &Palette) -> El {
         children.push(table(p, "By project", &totals_by(rows, |item| item.project_id.clone()), name_of));
         children.push(table(p, "By model", &totals_by(rows, |item| item.model.clone()), str::to_owned));
     }
-    col()
-        .key("usage-page")
-        .w_full()
-        .h_full()
-        .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(settings_page(children))
+    settings_scroll("usage-page", children)
 }

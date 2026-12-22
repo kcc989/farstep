@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label, page_head, settings_page, window_head, window_page};
+use super::parts::{elevate, icon, label, page_head, settings_scroll, window_head, window_page};
 use crate::app::{Route, State, controls_target, effort_label, resolve_controls, save_controls};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
@@ -499,12 +499,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         return window_page([window_head(p, "Agent controls", sub, None), editor(s, p, false)]);
     }
     let sub = "What agents may use, and when they ask you first. Each project, and each chat from its Tools button, can change these.";
-    col()
-        .key("controls-page")
-        .w_full()
-        .h_full()
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(settings_page([page_head(p, "Agent controls", sub, None), editor(s, p, false)]))
+    settings_scroll("controls-page", [page_head(p, "Agent controls", sub, None), editor(s, p, false)])
 }
 
 /// `.tools-popover`: this chat's controls over the composer.

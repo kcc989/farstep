@@ -3,7 +3,7 @@
 
 use rune::{El, col, row, text_input};
 
-use super::parts::{button, elevate, label, page_head, segmented, setting_head, settings_page};
+use super::parts::{button, elevate, label, page_head, segmented, setting_head, settings_scroll};
 use crate::app::{
     Appearance, State, accept_connect, flip_suggests, save_access, save_server, save_token, sign_in_with_browser,
     sign_out,
@@ -248,12 +248,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         items.push(label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
     }
     items.push(row().pt(4.0).child(button(p, "Sign out on this device", false, 36.0).on_press(sign_out)));
-    col()
-        .key("device-page")
-        .w_full()
-        .h_full()
-        .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(settings_page(items))
+    settings_scroll("device-page", items)
 }
 
 /// A Unix time in seconds as a day, like "Jan 19".

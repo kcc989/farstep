@@ -6,7 +6,7 @@ delegate an issue to it to start a thread.
 
 ## Set up
 
-1. Settings > Integrations > Linear shows a callback URL and a webhook URL.
+1. Settings > Tools > Linear shows a callback URL and a webhook URL.
 2. In Linear, open Settings > API > OAuth applications > New (Linear workspace
    admins only). Give it a name people will mention (for example Farstep), paste the
    callback URL under Callback URLs.

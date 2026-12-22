@@ -7,7 +7,7 @@ A shared project is one place for several people. Everyone in it sees the same t
 
 ## Before you start
 
-A shared project runs on your organization's API keys, never on one person's sign-in. An [admin](/deploy/people/) adds a key first, in **Settings > Organization**. See [Organization keys](/deploy/organization/).
+A shared project runs on your organization's API keys, never on one person's sign-in. An [admin](/deploy/people/) adds a key first, in **Settings > Team**. See [Organization keys](/deploy/organization/).
 
 ## Share a project
 

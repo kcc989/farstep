@@ -1036,7 +1036,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const token = yield* linearToken;
 
-        if (token === null) return denied("Linear is not connected (Settings > Integrations)");
+        if (token === null) return denied("Linear is not connected (Settings > Tools)");
 
         const body =
           request.method === "POST"
@@ -1084,7 +1084,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (response.status === 401) {
           linearCache = null;
 
-          return HttpServerResponse.text("Linear needs sign-in again (Settings > Integrations)\n", {
+          return HttpServerResponse.text("Linear needs sign-in again (Settings > Tools)\n", {
             status: 401,
           });
         }
@@ -1939,7 +1939,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (start === null)
           return signInPage(
             "This link has expired",
-            "Start again from Settings > Integrations in Farstep.",
+            "Start again from Settings > Tools in Farstep.",
           );
 
         return HttpServerResponse.html(
@@ -1966,7 +1966,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (start === null)
           return signInPage(
             "GitHub App not saved",
-            "The link is not valid or has expired. Start again from Settings > Integrations.",
+            "The link is not valid or has expired. Start again from Settings > Tools.",
           );
 
         return yield* GitHubApp.convert(code).pipe(
@@ -2006,7 +2006,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         onNone: () =>
           signInPage(
             "Installed",
-            "GitHub sent you back, but the installations could not be read yet. Press Refresh in Settings > Integrations.",
+            "GitHub sent you back, but the installations could not be read yet. Press Refresh in Settings > Tools.",
           ),
         onSome: (status) =>
           signInPage(
@@ -2059,7 +2059,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return signInPage(
             "Linear not connected",
             url.searchParams.get("error_description") ??
-              "The link is not valid or has expired. Start again from Settings > Integrations.",
+              "The link is not valid or has expired. Start again from Settings > Tools.",
           );
 
         const app = yield* owner().linearApp();
@@ -3231,7 +3231,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (model === null || orchestratorModel === null)
                 return yield* new Invalid({
                   message:
-                    "A shared project runs on the organization's keys, and there is none yet. An admin adds one in Settings > Organization.",
+                    "A shared project runs on the organization's keys, and there is none yet. An admin adds one in Settings > Team.",
                 });
 
               // The environment comes along without what is the sharer's: variables and secrets.
@@ -3683,7 +3683,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               )
                 return yield* new Invalid({
                   message:
-                    "No Cloudflare account is connected. An admin connects one in Settings > Integrations.",
+                    "No Cloudflare account is connected. An admin connects one in Settings > Tools.",
                 });
 
               if (!Checks.isBranch(branch))
@@ -4693,7 +4693,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.name === LINEAR_SERVER) {
                 return yield* new Invalid({
-                  message: `"${LINEAR_SERVER}" is the built-in Linear server (Settings > Integrations). Pick another name.`,
+                  message: `"${LINEAR_SERVER}" is the built-in Linear server (Settings > Tools). Pick another name.`,
                 });
               }
 

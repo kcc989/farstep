@@ -9,7 +9,7 @@ You must be an [admin](/deploy/people/) of the deployment. If you want [your own
 
 ## Connect
 
-1. Open **Settings > Integrations > GitHub**.
+1. Open **Settings > Tools > GitHub**.
 2. Choose your account or an organization, then press **Create on GitHub** and **Continue on GitHub**. App names are unique on all of GitHub, so keep the suggested name or choose your own.
 3. On GitHub, press **Create GitHub App**.
 4. Choose the repositories that agents may use, and press **Install**.

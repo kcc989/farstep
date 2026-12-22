@@ -44,4 +44,4 @@ Press **Resolve** when you are done with a thread. A merge resolves its thread f
 
 ## Get notified
 
-Open **Settings > This device** and turn on push notifications. You hear about threads that wait on you or are ready for review.
+Open **Settings > General** and turn on notifications. You hear about threads that wait on you or are ready for review.

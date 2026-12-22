@@ -17,7 +17,10 @@ import {
   SaveAuthProvider,
   SetMemberRole,
 } from "../client/Rpc.ts";
+import { icon } from "../ui/Icons.ts";
+import { settingsRow, settingsSection } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
+import { OrganizationPage } from "./Organization.ts";
 
 const InviteShown = Schema.Struct({
   name: Schema.String,
@@ -46,6 +49,10 @@ const Message = UiSchema.TaggedEnum({
   ClickedRemoveProvider: { provider: OAuthProvider },
   ClickedRemoveOrigin: { origin: Schema.String },
   SavedProvider: { error: Schema.NullOr(Schema.String) },
+  ToggledInviting: {},
+  /** Shows what an admin can do with one person. */
+  ToggledMember: { memberId: Schema.String },
+  ToggledMethods: {},
 });
 
 const CopyText = Command.make("farstep/CopyInvite", { args: { text: Schema.String } }, ({ text }) =>
@@ -72,7 +79,7 @@ const linkOf = (code: string) => `${globalThis.location.origin}/#invite=${code}`
 const failure = (error: Error) =>
   Message.Failed({ error: error instanceof Invalid ? error.message : "That did not work." });
 
-/** Settings > Deployment > People (admins): who can sign in, and how. */
+/** Settings > Team (admins): who can sign in, and how. */
 export const PeoplePage = Html.component({
   name: "PeoplePage",
   model: Schema.Struct({
@@ -85,6 +92,10 @@ export const PeoplePage = Html.component({
     clientIds: Schema.Record(Schema.String, Schema.String),
     clientSecrets: Schema.Record(Schema.String, Schema.String),
     providerNotice: Schema.NullOr(Schema.String),
+    inviting: Schema.Boolean,
+    openMember: Schema.NullOr(Schema.String),
+    /** The sign-in methods show. */
+    methods: Schema.Boolean,
   }),
   message: Message,
   queries: {
@@ -104,8 +115,18 @@ export const PeoplePage = Html.component({
       clientIds: {},
       clientSecrets: {},
       providerNotice: null,
+      inviting: false,
+      openMember: null,
+      methods: false,
     }),
     update: {
+      ToggledInviting: ($) => $.evolve({ inviting: (on) => !on, error: null }),
+      ToggledMember: ($, { memberId }) =>
+        $.evolve({
+          openMember: (open) => (open === memberId ? null : memberId),
+          confirmRemove: null,
+        }),
+      ToggledMethods: ($) => $.evolve({ methods: (on) => !on }),
       ChangedEmail: ($, { value }) => $.evolve({ email: value, error: null }),
       ChangedName: ($, { value }) => $.evolve({ name: value }),
       PickedRole: ($, { role }) => $.evolve({ role }),
@@ -228,12 +249,7 @@ export const PeoplePage = Html.component({
       const now = Date.now();
 
       if (me !== null && me.role !== "admin")
-        return h.section
-          .class("page settings-page")
-          .children(
-            h.h1.class("page-title").children("People"),
-            h.p.class("muted").children("Only an admin of this deployment can see this page."),
-          );
+        return h.p.class("st-note").children("Only an admin of this Farstep can see this page.");
 
       const memberRow = (member: Member) => {
         const self = member.id === me?.id;
@@ -249,61 +265,83 @@ export const PeoplePage = Html.component({
               .join(", ") || `Joined ${ago(member.createdAt, now)}`
           : "Invited, not joined yet";
 
+        const open = model.openMember === member.id;
+        const email = member.email.endsWith("@users.farstep.invalid") ? "" : member.email;
+
+        const actions = () =>
+          model.confirmRemove === member.id
+            ? [
+                h.span
+                  .key("ask")
+                  .class("st-sub")
+                  .children("This signs them out everywhere. Their data stays."),
+                h.button
+                  .key("remove")
+                  .class("button button-danger")
+                  .attr("type", "button")
+                  .on("click", Message.ConfirmedRemove({ memberId: member.id }))
+                  .children("Remove"),
+                h.button
+                  .key("keep")
+                  .class("button button-quiet")
+                  .attr("type", "button")
+                  .on("click", Message.CancelledRemove())
+                  .children("Keep"),
+              ]
+            : [
+                h.button
+                  .key("link")
+                  .class("button")
+                  .attr("type", "button")
+                  .on("click", Message.ClickedNewLink({ memberId: member.id }))
+                  .children(member.joined ? "New sign-in link" : "New invite link"),
+                h.button
+                  .key("role")
+                  .class("button")
+                  .attr("type", "button")
+                  .on(
+                    "click",
+                    Message.ClickedRole({
+                      memberId: member.id,
+                      role: member.role === "admin" ? "member" : "admin",
+                    }),
+                  )
+                  .children(member.role === "admin" ? "Make member" : "Make admin"),
+                h.button
+                  .key("ask-remove")
+                  .class("button button-quiet")
+                  .attr("type", "button")
+                  .on("click", Message.ClickedRemove({ memberId: member.id }))
+                  .children("Remove"),
+              ];
+
         return h.div
           .key(member.id)
-          .class("setting-row person-row")
+          .class("st-item", open && "open")
           .children(
-            h.span.class("avatar").children((member.name.trim()[0] ?? "·").toUpperCase()),
-            h.div
-              .class("person-text")
-              .children(
-                h.span
-                  .class("setting-row-label")
-                  .children(member.name, self ? h.span.class("muted").children(" (you)") : null),
-                h.span
-                  .class("setting-row-meta")
-                  .children(
-                    member.email.endsWith("@users.farstep.invalid") ? "No email yet" : member.email,
-                    " · ",
-                    status,
-                  ),
-              ),
-            h.span
-              .class("pill", member.role === "admin" && "pill-strong")
-              .children(member.role === "admin" ? "Admin" : "Member"),
-            self
-              ? null
-              : model.confirmRemove === member.id
-                ? h.div.class("button-row").children(
-                    h.button
-                      .class("button button-danger")
-                      .on("click", Message.ConfirmedRemove({ memberId: member.id }))
-                      .children("Remove"),
-                    h.button
-                      .class("button")
-                      .on("click", Message.CancelledRemove())
-                      .children("Keep"),
-                  )
-                : h.div.class("button-row").children(
-                    h.button
-                      .class("button")
-                      .on("click", Message.ClickedNewLink({ memberId: member.id }))
-                      .children(member.joined ? "Sign-in link" : "Invite link"),
-                    h.button
-                      .class("button")
-                      .on(
-                        "click",
-                        Message.ClickedRole({
-                          memberId: member.id,
-                          role: member.role === "admin" ? "member" : "admin",
-                        }),
-                      )
-                      .children(member.role === "admin" ? "Make member" : "Make admin"),
-                    h.button
-                      .class("button")
-                      .on("click", Message.ClickedRemove({ memberId: member.id }))
-                      .children("Remove"),
-                  ),
+            settingsRow(
+              h,
+              {
+                label: member.name,
+                sub: [member.role === "admin" ? "Admin" : "Member", email, status]
+                  .filter((item) => item !== "")
+                  .join(" · "),
+                lead: h.span
+                  .class("avatar")
+                  .attr("aria-hidden", "true")
+                  .children((member.name.trim()[0] ?? "·").toUpperCase()),
+              },
+              self
+                ? h.span.class("st-sub").children("You")
+                : h.button
+                    .class("button button-quiet")
+                    .attr("type", "button")
+                    .attr("aria-expanded", open ? "true" : "false")
+                    .attr("aria-label", `Manage ${member.name}`)
+                    .on("click", Message.ToggledMember({ memberId: member.id }))
+                    .children(open ? "Done" : "Manage"),
+            ),
+            open ? h.div.class("st-under button-row").children(actions()) : null,
           );
       };
 
@@ -360,74 +398,64 @@ export const PeoplePage = Html.component({
           );
       };
 
-      return h.section.class("page settings-page").children(
-        h.div
-          .class("page-head")
-          .children(
-            h.div
-              .class("page-head-text")
-              .children(
-                h.h1.class("page-title").children("People"),
-                h.p
-                  .class("page-sub")
-                  .children(
-                    "Everyone here has their own projects, chats, memory and model sign-ins. Admins also invite people and set up what the deployment shares: sign-in, GitHub and Linear.",
-                  ),
-              ),
-          ),
-
-        h.div.class("setting").children(
-          h.div
-            .class("setting-head")
-            .children(
-              h.div.children(
-                h.h2.class("setting-title").children("Invite someone"),
-                h.p
-                  .class("setting-sub")
-                  .children(
-                    settings?.emailFrom === null || settings === null
-                      ? "You get a link to send them. It works once, for 7 days."
-                      : "They get an email with a link. You also get the link to send yourself.",
-                  ),
-              ),
-            ),
-          h.form
-            .class("invite-form")
-            .on("submit", Message.SubmittedInvite(), { preventDefault: true })
-            .children(
-              h.input
-                .attr("type", "email")
-                .attr("aria-label", "Email address")
-                .attr("placeholder", "name@example.com")
-                .value(model.email)
-                .on("input", ({ value }) => Message.ChangedEmail({ value })),
-              h.input
-                .attr("aria-label", "Name")
-                .attr("placeholder", "Name (optional)")
-                .value(model.name)
-                .on("input", ({ value }) => Message.ChangedName({ value })),
-              h.div
-                .class("segmented")
-                .attr("role", "radiogroup")
-                .attr("aria-label", "Role")
+      return h.div.class("st-page").children(
+        settingsSection(
+          h,
+          "People",
+          ...members.map(memberRow),
+          model.inviting
+            ? h.form
+                .class("invite-form")
+                .on("submit", Message.SubmittedInvite(), { preventDefault: true })
                 .children(
-                  Role.literals.map((role) =>
-                    h.button
-                      .key(role)
-                      .attr("type", "button")
-                      .class("segment", model.role === role && "selected")
-                      .attr("role", "radio")
-                      .attr("aria-checked", model.role === role ? "true" : "false")
-                      .on("click", Message.PickedRole({ role }))
-                      .children(role === "admin" ? "Admin" : "Member"),
-                  ),
+                  h.input
+                    .attr("type", "email")
+                    .attr("aria-label", "Email address")
+                    .attr("placeholder", "name@example.com")
+                    .value(model.email)
+                    .on("input", ({ value }) => Message.ChangedEmail({ value })),
+                  h.input
+                    .attr("aria-label", "Name")
+                    .attr("placeholder", "Name (optional)")
+                    .value(model.name)
+                    .on("input", ({ value }) => Message.ChangedName({ value })),
+                  h.div
+                    .class("segmented")
+                    .attr("role", "radiogroup")
+                    .attr("aria-label", "Role")
+                    .children(
+                      Role.literals.map((role) =>
+                        h.button
+                          .key(role)
+                          .attr("type", "button")
+                          .class("segment", model.role === role && "selected")
+                          .attr("role", "radio")
+                          .attr("aria-checked", model.role === role ? "true" : "false")
+                          .on("click", Message.PickedRole({ role }))
+                          .children(role === "admin" ? "Admin" : "Member"),
+                      ),
+                    ),
+                  h.button
+                    .class("button button-primary")
+                    .attr("type", "submit")
+                    .disabled(model.email.trim() === "" || h.isRunning(InviteMember))
+                    .children("Invite"),
+                  h.button
+                    .class("button button-quiet")
+                    .attr("type", "button")
+                    .on("click", Message.ToggledInviting())
+                    .children("Cancel"),
+                )
+            : h.div
+                .key("invite")
+                .class("button-row st-actions")
+                .children(
+                  h.button
+                    .class("button")
+                    .attr("type", "button")
+                    .on("click", Message.ToggledInviting())
+                    .children("Invite someone"),
                 ),
-              h.button
-                .class("button button-primary")
-                .attr("type", "submit")
-                .disabled(model.email.trim() === "" || h.isRunning(InviteMember))
-                .children("Invite"),
-            ),
           model.error === null
             ? null
             : h.p.class("bad").attr("role", "alert").children(model.error),
@@ -451,72 +479,50 @@ export const PeoplePage = Html.component({
                     ),
                 ),
         ),
-
-        h.div
-          .class("setting")
-          .children(
-            h.div
-              .class("setting-head")
+        OrganizationPage(h, { key: "organization" }),
+        h.button
+          .class("st-more")
+          .attr("type", "button")
+          .attr("aria-expanded", model.methods ? "true" : "false")
+          .on("click", Message.ToggledMethods())
+          .children(icon(h, "chevronRight", 14, 2), "Sign-in methods and addresses"),
+        model.methods
+          ? h.section
+              .key("methods")
+              .class("st-section")
               .children(
-                h.div.children(
-                  h.h2.class("setting-title").children(`People (${members.length})`),
-                  h.p
-                    .class("setting-sub")
-                    .children(
-                      "Removing someone signs them out everywhere. Their data stays in storage.",
-                    ),
-                ),
-              ),
-            h.div.class("setting-list").children(members.map(memberRow)),
-          ),
-
-        h.div
-          .class("setting")
-          .children(
-            h.div
-              .class("setting-head")
-              .children(
-                h.div.children(
-                  h.h2.class("setting-title").children("Sign-in methods"),
-                  h.p
-                    .class("setting-sub")
-                    .children(
-                      "Passkeys always work. GitHub and Google sign in people whose account email matches the one here.",
-                    ),
-                ),
-              ),
-            h.div
-              .class("setting-row")
-              .children(
-                h.span.class("setting-row-label").children("Email links"),
-                h.span
-                  .class("setting-row-meta")
+                h.p
+                  .class("st-note")
                   .children(
-                    settings?.emailFrom == null
-                      ? "Off. Set FARSTEP_EMAIL_FROM and deploy to turn on."
-                      : `On, from ${settings.emailFrom}`,
+                    "Passkeys always work. GitHub and Google sign in people whose account email matches the one here.",
                   ),
-              ),
-            OAuthProvider.literals.map(providerBlock),
-            model.providerNotice === null
-              ? null
-              : h.p.class("save-notice").children(model.providerNotice),
-          ),
-
-        settings === null || settings.origins.length === 0
-          ? null
-          : h.div.class("setting").children(
-              h.div
-                .class("setting-head")
-                .children(
-                  h.div.children(
-                    h.h2.class("setting-title").children("Addresses"),
-                    h.p
-                      .class("setting-sub")
+                h.div
+                  .class("setting-row")
+                  .children(
+                    h.span.class("setting-row-label").children("Email links"),
+                    h.span
+                      .class("setting-row-meta")
                       .children(
-                        "Sign-in works only from these web addresses. One is added when an admin opens the app there.",
+                        settings?.emailFrom == null
+                          ? "Off. Set FARSTEP_EMAIL_FROM and deploy to turn on."
+                          : `On, from ${settings.emailFrom}`,
                       ),
                   ),
+                OAuthProvider.literals.map(providerBlock),
+                model.providerNotice === null
+                  ? null
+                  : h.p.class("save-notice").children(model.providerNotice),
+              )
+          : null,
+        !model.methods || settings === null || settings.origins.length === 0
+          ? null
+          : settingsSection(
+              h,
+              "Web addresses",
+              h.p
+                .class("st-note")
+                .children(
+                  "Sign-in works only from these. One is added when an admin opens the app there.",
                 ),
               h.div.class("setting-list").children(
                 settings.origins.map((origin) =>

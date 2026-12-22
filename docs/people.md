@@ -24,16 +24,16 @@ Durable Object (its SQLite holds better-auth's tables and this deployment's
 people, devices and invites). A finished sign-in is traded for a **device
 token**: a random 256-bit token that the browser keeps and sends as its bearer
 token, like the old owner token. The Mac app, the desktop and mobile shells
-and the CLI use device tokens too. Settings > Profile and sign-in lists every
+and the CLI use device tokens too. Settings > Account lists every
 device and can remove one, which signs it out at once.
 
 | Method       | Needs                                                                                                                                        |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Passkey      | Nothing. Added on Profile and sign-in by a device that is signed in. The passkey belongs to the web app's address (its hostname).            |
+| Passkey      | Nothing. Added on Settings > Account by a device that is signed in. The passkey belongs to the web app's address (its hostname).             |
 | Magic link   | `FARSTEP_EMAIL_FROM` (see below). Only sent to addresses of people here.                                                                     |
 | GitHub       | An OAuth app; the admin pastes its client ID and secret on People > Sign-in methods. Signs in the person whose email matches the GitHub one. |
 | Google       | An OAuth client (Web application), the same way.                                                                                             |
-| Device token | Made on Profile and sign-in > Devices, for an app or the CLI, or pasted on the sign-in page.                                                 |
+| Device token | Made on Settings > Account > Signed in on, for an app or the CLI, or pasted on the sign-in page.                                             |
 
 Nobody can sign up: better-auth's sign-up is off for every method. A person
 exists only once an admin invites them.
@@ -43,7 +43,7 @@ exists only once an admin invites them.
 People > Invite someone: their email, a name and a role. The admin gets a
 link (`<web>/#invite=<code>`), single use, valid for 7 days; with email on,
 the person also gets it by email. Opening the link signs that browser in as
-the person and opens Profile and sign-in, which asks them to add a passkey.
+the person and opens Settings > Account, which asks them to add a passkey.
 People > Sign-in link makes a new link for someone who lost their devices.
 
 ## Email (magic links and invite emails)

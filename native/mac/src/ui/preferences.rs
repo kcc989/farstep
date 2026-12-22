@@ -3,7 +3,7 @@
 
 use rune::{El, col, row, text_input};
 
-use super::parts::{button, label, page_head, segmented, setting_head, settings_page};
+use super::parts::{button, label, page_head, segmented, setting_head, settings_scroll};
 use crate::app::{State, save_preferences};
 use crate::generated::contract::ResponseStyle;
 use crate::generated::tokens::{self, Palette};
@@ -92,5 +92,5 @@ pub fn view(s: &State, p: &Palette) -> El {
     }
     let head =
         page_head(p, "Preferences", "Every agent in every project and chat reads these before it answers.", None);
-    settings_page([head, about, style, actions.child(save)])
+    settings_scroll("preferences-page", [head, about, style, actions.child(save)])
 }

@@ -216,7 +216,7 @@ export const UsagePage = Html.component({
             : plans.length === 0
               ? h.p
                   .class("plan-note")
-                  .children("Sign in to a plan in Settings > Credentials to see how much is left.")
+                  .children("Sign in to a plan in Settings > Models to see how much is left.")
               : h.div.class("plan-grid").children(plans.map(planCard)),
       );
 

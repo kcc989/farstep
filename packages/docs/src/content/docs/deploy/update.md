@@ -19,7 +19,7 @@ Your data stays. The [Mac app](/reference/apps/) updates itself.
 
 ## Check each deploy
 
-A fork can test each new version with a real message. Make a device token in **Settings > Profile and sign-in > Devices** and add it to the repository as the secret `FARSTEP_TOKEN`. CI then sends one short message through each provider you connected, and fails if a chat does not answer. This uses a few hundred tokens of each plan.
+A fork can test each new version with a real message. Make a device token in **Settings > Account > Signed in on** and add it to the repository as the secret `FARSTEP_TOKEN`. CI then sends one short message through each provider you connected, and fails if a chat does not answer. This uses a few hundred tokens of each plan.
 
 ## Remove
 

@@ -120,8 +120,8 @@ device shows the same progress. Close it with **Skip setup** or **Finish
 later**; Home shows a small "Finish setting up" card until you finish or hide
 it, and Search (⌘K) > "Set up Farstep" opens it again.
 
-Then, in Settings > Profile and sign-in, add your email and a passkey, so you
-can sign in on your other devices. To let others in, use Settings > People:
+Then, in Settings > Account, add your email and a passkey, so you
+can sign in on your other devices. To let others in, use Settings > Team:
 each person gets their own space (see [people.md](people.md)).
 
 ## GitHub and Linear
@@ -129,13 +129,13 @@ each person gets their own space (see [people.md](people.md)).
 Each deployment connects its own GitHub App and its own Linear app. Nothing is
 shared with any other copy, and the keys stay in your Cloudflare account.
 
-- **GitHub** (about 3 clicks, no keys to paste): Settings > Integrations >
+- **GitHub** (about 3 clicks, no keys to paste): Settings > Tools >
   GitHub > **Create on GitHub**. GitHub makes an App for your deployment from
   a manifest, then you install it on the repositories agents may use. App
   names are global on GitHub, so the suggested name has a random suffix;
   change it if you like. See [github.md](github.md).
 - **Linear** (about 6 clicks): Linear has no manifest flow, so you make an
-  OAuth app in Linear by hand. Settings > Integrations > Linear shows the
+  OAuth app in Linear by hand. Settings > Tools > Linear shows the
   callback and webhook URLs to paste there; then paste the app's client ID and
   secrets back and press **Connect Linear**. See [linear.md](linear.md).
 
@@ -143,7 +143,7 @@ Both work on workers.dev, on your own domain and behind Cloudflare Access (the
 deploy leaves `/github/*` and `/linear/*` on the Api open; the single-use
 state and the webhook signatures guard them). The apps name the Api's
 address, so set up your own domain first if you want one. If you move later:
-in Settings > Integrations, GitHub shows a notice and **Refresh** moves its
+in Settings > Tools, GitHub shows a notice and **Refresh** moves its
 webhook; Linear shows the new URLs to paste in the Linear app's settings.
 
 Without the GitHub App, a `GITHUB_TOKEN` secret (a personal token) in a
@@ -152,7 +152,7 @@ project environment still works.
 ## The Cloudflare account for projects
 
 Farstep can put your projects live on Cloudflare. The account can be the one that
-runs Farstep, or another. In the welcome flow, or in Settings > Integrations >
+runs Farstep, or another. In the welcome flow, or in Settings > Tools >
 Cloudflare, press **Create a token on Cloudflare**, pick the account, create the
 token and paste it back. This token is not the one that deploys Farstep itself.
 Then turn deploys on in each project: Project settings > Deploys. See
@@ -194,7 +194,7 @@ Edit to the token, then deploy with `FARSTEP_ACCESS=on` (answer yes in
 `setup`, or set the repo variable). Account members can sign in, plus the
 emails in `FARSTEP_ACCESS_EMAIL` (comma-separated; list everyone you invite). The desktop, mobile and Mac apps and the CLI
 then need a service token (Zero Trust > Access > Service credentials), pasted
-under Settings > This device > Cloudflare Access. See
+under Settings > Account > Connection details. See
 [trust-boundaries.md](trust-boundaries.md).
 
 ### Email sign-in
@@ -211,8 +211,7 @@ If your account is in the Cloudflare Agent Memory beta, set
 
 ### The Mac app
 
-The Mac app works with any deployment. On the web, open Settings > This
-device > Mac app:
+The Mac app works with any deployment. On the web, open Settings > General > Mac app:
 
 1. **Download for Mac** gets the latest signed, notarized build (macOS 13 or
    later). Unzip it and move it to Applications.

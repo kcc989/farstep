@@ -11,10 +11,16 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ForgetGitHubApp, GetGitHub, RefreshGitHub, StartGitHubApp } from "../client/Rpc.ts";
-import { AppRoute } from "../routes.ts";
 import { CloudflareSection } from "./Cloudflare.ts";
 import { LinearSection } from "./Linear.ts";
 import { icon } from "../ui/Icons.ts";
+import {
+  serviceButton,
+  serviceDialog,
+  serviceLogo,
+  settingsRow,
+  settingsSection,
+} from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 
 const Owner = Schema.Literals(["me", "org"]);
@@ -31,6 +37,8 @@ const Message = UiSchema.TaggedEnum({
   CancelledRemove: {},
   ConfirmedRemove: {},
   Done: { error: Schema.NullOr(Schema.String) },
+  ClickedOpen: {},
+  ClickedClose: {},
 });
 
 type Msg = typeof Message.Type;
@@ -73,7 +81,7 @@ const installRow = (h: H, item: GitHubInstallation) =>
         .children("Manage"),
     );
 
-/** Settings > Account > Integrations: the GitHub App agents use. */
+/** Settings > Tools: the services agents work in, one row each. */
 export const IntegrationsPage = Html.component({
   name: "IntegrationsPage",
   /** In the welcome flow, Cloudflare has a step of its own. */
@@ -85,6 +93,8 @@ export const IntegrationsPage = Html.component({
     /** The page that posts the manifest, once the owner asked for it. */
     startUrl: Schema.NullOr(Schema.String),
     confirmRemove: Schema.Boolean,
+    /** The GitHub window is open. */
+    open: Schema.Boolean,
     notice: Schema.NullOr(Schema.String),
   }),
   message: Message,
@@ -98,6 +108,7 @@ export const IntegrationsPage = Html.component({
       org: "",
       startUrl: null,
       confirmRemove: false,
+      open: false,
       notice: null,
     }),
     update: {
@@ -147,6 +158,8 @@ export const IntegrationsPage = Html.component({
           ),
         ),
       Done: ($, { error }) => $.evolve({ notice: error }),
+      ClickedOpen: ($) => $.evolve({ open: true, notice: null }),
+      ClickedClose: ($) => $.evolve({ open: false, startUrl: null, confirmRemove: false }),
     },
     view: (h, model) => {
       const now = Date.now();
@@ -156,7 +169,7 @@ export const IntegrationsPage = Html.component({
           h.p
             .class("setting-sub")
             .children(
-              "Create a GitHub App for this Farstep, then install it on the accounts whose repositories agents may use. Agents then clone, push, open pull requests and work on issues and reviews.",
+              "GitHub opens with the App filled in. Create it there, then pick the repositories agents may use.",
             ),
           h.form
             .class("github-form")
@@ -314,59 +327,75 @@ export const IntegrationsPage = Html.component({
         );
       };
 
-      const body = AsyncResult.match(h.queries.github, {
-        onInitial: () => h.p.class("page-loading").children("Loading"),
-        onFailure: () => h.p.class("bad").children("Could not load the GitHub integration."),
-        onSuccess: ({ value }) => (value.app === null ? createForm() : connected(value)),
-      });
+      const status = AsyncResult.getOrElse(h.queries.github, () => null);
+      const app = status?.app ?? null;
 
-      return h.section
-        .class("page settings-page")
-        .children(
-          h.div
-            .class("page-head")
-            .children(
-              h.div
-                .class("page-head-text")
-                .children(
-                  h.h1.class("page-title").children("Integrations"),
-                  h.p
-                    .class("page-sub")
-                    .children("Services your agents work in, and where projects deploy."),
+      const sub = () => {
+        if (AsyncResult.isFailure(h.queries.github)) return "Could not load GitHub.";
+
+        if (status === null) return "Loading";
+
+        if (app === null) return "Agents open pull requests and answer reviews.";
+
+        if (status.installations.length === 0) return "One step left: pick the repositories.";
+
+        const accounts = status.installations.map((item) => item.account).join(", ");
+        const heard = status.lastEventAt === null ? null : ago(status.lastEventAt, now);
+
+        return heard === null
+          ? `Connected to ${accounts}.`
+          : `Connected to ${accounts}. Heard from it ${heard === "now" ? "just now" : `${heard} ago`}.`;
+      };
+
+      return h.div.class("st-page").children(
+        settingsSection(
+          h,
+          "Services",
+          settingsRow(
+            h,
+            { label: "GitHub", sub: sub(), lead: serviceLogo(h, "github") },
+            status === null
+              ? null
+              : serviceButton(
+                  h,
+                  "GitHub",
+                  app === null
+                    ? "Connect"
+                    : status.installations.length === 0
+                      ? "Finish"
+                      : "Manage",
+                  Message.ClickedOpen(),
                 ),
-            ),
-          h.div
-            .class("setting")
-            .children(
-              h.div
-                .class("models-head")
-                .children(
-                  h.span.class("mono-tile").attr("aria-hidden", "true").children("GH"),
-                  h.div.children(
-                    h.h2.class("setting-title").children("GitHub"),
-                    h.p
-                      .class("setting-sub")
-                      .children("Pull requests, issues, reviews and code, through a GitHub App."),
-                  ),
-                ),
+          ),
+          LinearSection(h, { key: "linear" }),
+          h.props.welcome ? null : CloudflareSection(h, { key: "cloudflare" }),
+        ),
+        model.open && status !== null
+          ? serviceDialog(
+              h,
+              {
+                service: "github",
+                title: app === null ? "Connect GitHub" : "GitHub",
+                progress:
+                  app === null
+                    ? { step: 1, of: 2 }
+                    : status.installations.length === 0
+                      ? { step: 2, of: 2 }
+                      : null,
+                close: Message.ClickedClose(),
+              },
               model.notice === null
                 ? null
                 : h.p.class("bad").attr("role", "alert").children(model.notice),
-              body,
-              h.div
-                .class("lock-note")
+              app === null ? createForm() : connected(status),
+              h.p
+                .class("st-note")
                 .children(
-                  icon(h, "lock", 15),
-                  h.span.children(
-                    "Tokens never enter a workspace: the network proxy adds a token that lasts an hour to each GitHub request. ",
-                    h.a.attr("href", AppRoute.Controls.href()).children("Agent controls"),
-                    " decide whether agents may read or change GitHub.",
-                  ),
+                  "Agents never see the token. Farstep adds one that lasts an hour to each GitHub request.",
                 ),
-            ),
-          h.props.welcome ? null : CloudflareSection(h, { key: "cloudflare" }),
-          LinearSection(h, { key: "linear" }),
-        );
+            )
+          : null,
+      );
     },
   })
   .pipe(
