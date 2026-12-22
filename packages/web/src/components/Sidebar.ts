@@ -15,8 +15,9 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { FocusField } from "./Focus.ts";
-import { AppRoute, Section } from "../routes.ts";
-import { MOD, NEW_KEYS } from "../client/Shortcuts.ts";
+import * as Session from "../client/Session.ts";
+import { AppRoute, isAccountSettings, Section } from "../routes.ts";
+import { KEYS_KEYS, MOD, NEW_KEYS } from "../client/Shortcuts.ts";
 import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
 
 export const SidebarMessage = UiSchema.TaggedEnum({
@@ -26,6 +27,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** A row's own menu: pin it, rename it, and more. */
   ToggledChatMenu: { id: Schema.String },
   ClosedChatMenu: {},
+  /** The menu of the person signed in, at the foot of the sidebar. */
+  ToggledUserMenu: {},
+  ClickedKeys: {},
+  ClickedSignOut: {},
   ClickedPin: { id: Schema.String, pinned: Schema.Boolean },
   ClickedRename: { id: Schema.String, name: Schema.String },
   ChangedName: { name: Schema.String },
@@ -42,6 +47,7 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   Navigated: {},
   Collapsed: {},
   Searched: {},
+  AskedKeys: {},
 });
 
 const Navigation = Router.navigable(AppRoute);
@@ -73,7 +79,6 @@ const navRow = (
     readonly active: boolean;
     /** Starts a new chat: the shortcut presses this row. */
     readonly fresh?: boolean;
-    readonly count?: number;
   },
 ) =>
   h.a
@@ -86,9 +91,6 @@ const navRow = (
       h.span.class("side-icon").children(icon(h, options.glyph)),
       h.span.class("side-label").children(options.label),
       options.fresh === true ? h.span.class("side-hint").children(NEW_KEYS) : null,
-      options.count === undefined || options.count === 0
-        ? null
-        : h.span.class("side-count").children(h.span.class("dot-signal"), String(options.count)),
     );
 
 /** The mark on a project or chat that works, needs the owner or has work to review. */
@@ -161,7 +163,7 @@ const rowMenu = (h: H, project: Project, ui: RowUi) => {
           .attr("role", "menuitem")
           .attr("href", AppRoute.ProjectSettings.href({ params: { projectId: project.id } }))
           .on("click", SidebarMessage.ClickedLink())
-          .children(icon(h, "sliders", 15), "Project settings"),
+          .children(icon(h, "gear", 15), "Project settings"),
   ];
 };
 
@@ -250,6 +252,51 @@ const group = (h: H, label: string, rows: ReadonlyArray<View.Content<Msg, never>
         .class("side-group")
         .children(h.div.class("side-group-label").children(label), ...rows);
 
+/** A page of the account's settings, from the menu of the person signed in. */
+const userMenuLink = (h: H, href: string, glyph: IconName, label: string, meta?: string) =>
+  h.a
+    .key(label)
+    .class("msg-menu-item")
+    .attr("role", "menuitem")
+    .attr("href", href)
+    .on("click", SidebarMessage.ClickedLink())
+    .children(
+      icon(h, glyph, 15),
+      h.span.class("side-label").children(label),
+      meta === undefined ? null : h.span.class("side-meta signal").children(meta),
+    );
+
+/** Everything that belongs to the person and not to one project. */
+const userMenu = (h: H, email: string, renewals: number) =>
+  h.div
+    .class("msg-menu user-menu")
+    .attr("role", "menu")
+    .children(
+      email === "" ? null : h.div.class("user-menu-email").children(email),
+      userMenuLink(
+        h,
+        AppRoute.Settings.href(),
+        "gear",
+        "Settings",
+        renewals === 0 ? undefined : `${renewals} to renew`,
+      ),
+      userMenuLink(h, AppRoute.Account.href(), "person", "Profile and sign-in"),
+      userMenuLink(h, AppRoute.Usage.href(), "chart", "Usage"),
+      userMenuLink(h, AppRoute.Device.href(), "device", "This device"),
+      h.button
+        .class("msg-menu-item")
+        .attr("type", "button")
+        .attr("role", "menuitem")
+        .on("click", SidebarMessage.ClickedKeys())
+        .children(
+          icon(h, "menu", 15),
+          h.span.class("side-label").children("Keyboard shortcuts"),
+          h.span.class("side-meta").children(KEYS_KEYS),
+        ),
+      h.div.class("user-menu-line").attr("role", "separator"),
+      menuItem(h, "logOut", "Sign out", SidebarMessage.ClickedSignOut()),
+    );
+
 const settingsRow = (
   h: H,
   href: string,
@@ -269,37 +316,19 @@ const settingsRow = (
         : h.span.class("side-meta", meta.signal && "signal").children(meta.text),
     );
 
-const settingsSections: ReadonlyArray<Section> = [
-  "general",
-  "environment",
-  "mcp",
-  "skills",
-  "schedules",
-  "credentials",
-  "device",
-  "account",
-  "people",
-  "memory",
-  "controls",
-  "projectControls",
-  "generalSkills",
-  "preferences",
-  "models",
-  "usage",
-  "runs",
-  "integrations",
-];
-
 export const SidebarNoDeps = Html.component({
   name: "Sidebar",
   props: Schema.Struct({
     projectId: Schema.NullOr(Schema.String),
     threadId: Schema.NullOr(Schema.String),
     section: Section,
+    /** Where "Back to app" goes from the account's settings. */
+    back: Schema.String,
   }),
   model: Schema.Struct({
     /** The chat or project whose menu is open, and if it asks to confirm a delete. */
     chatMenu: Schema.NullOr(Schema.String),
+    userMenu: Schema.Boolean,
     confirmDelete: Schema.Boolean,
     /** The chat or project being renamed, with the name typed so far. */
     renaming: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
@@ -316,6 +345,7 @@ export const SidebarNoDeps = Html.component({
 }).make({
   init: () => ({
     chatMenu: null,
+    userMenu: false,
     confirmDelete: false,
     renaming: null,
     error: null,
@@ -328,6 +358,10 @@ export const SidebarNoDeps = Html.component({
         error: null,
       }),
     ClosedChatMenu: ($) => $.evolve({ chatMenu: null, confirmDelete: false }),
+    ToggledUserMenu: ($) => $.evolve({ userMenu: (open) => !open, chatMenu: null }),
+    ClickedKeys: ($) => $.evolve({ userMenu: false }).emit(SidebarEvents.AskedKeys()),
+    ClickedSignOut: ($) =>
+      $.evolve({ userMenu: false }).run(Session.SignOut.make().pipe(Command.asNoop)),
     ClickedPin: ($, { id, pinned }) =>
       $.evolve({ chatMenu: null, error: null }).run(
         UpdateProject.make({ projectId: ProjectId.make(id), pinned }).pipe(
@@ -381,21 +415,20 @@ export const SidebarNoDeps = Html.component({
         : $.model,
     Saved: ($) => $.model,
     Failed: ($, { reason }) => $.evolve({ error: reason }),
-    ClickedLink: ($) => $.evolve({ chatMenu: null }).emit(SidebarEvents.Navigated()),
+    ClickedLink: ($) =>
+      $.evolve({ chatMenu: null, userMenu: false }).emit(SidebarEvents.Navigated()),
     ClickedCollapse: ($) => $.emit(SidebarEvents.Collapsed()),
     ClickedSearch: ($) => $.emit(SidebarEvents.Searched()),
   },
   view: (h, model) => {
     const projects = AsyncResult.getOrElse(h.queries.projects, (): ReadonlyArray<Project> => []);
     const section = h.props.section;
-    const inSettings = settingsSections.includes(section);
+    const inSettings = isAccountSettings(section);
 
     const pendingMemory = AsyncResult.getOrElse(
       h.queries.pendingMemory,
       (): ReadonlyArray<PendingMemory> => [],
     ).length;
-
-    const workProjects = projects.filter((project) => project.kind !== "conversation");
 
     const pinned = projects.filter(isPinned).toSorted((a, b) => b.createdAt - a.createdAt);
 
@@ -404,11 +437,6 @@ export const SidebarNoDeps = Html.component({
       .filter((project) => !isPinned(project))
       .toSorted((a, b) => activeAt(b) - activeAt(a))
       .filter((project, index) => index < RECENT_LIMIT || project.id === h.props.projectId);
-
-    /* Account settings have no project in the URL: keep the first project in reach. */
-    const current =
-      workProjects.find((project) => project.id === h.props.projectId) ??
-      (inSettings ? (workProjects[0] ?? null) : null);
 
     const now = Date.now();
 
@@ -437,26 +465,37 @@ export const SidebarNoDeps = Html.component({
     const admin = me?.role === "admin";
     const myName = me?.name ?? "";
 
-    const account = h.a
-      .class("side-account")
-      .attr("href", AppRoute.Account.href())
-      .children(
-        h.span.class("avatar").children((myName.trim()[0] ?? "·").toUpperCase()),
-        h.span.class("side-account-name").children(myName),
-        h.span.class("side-account-meta").children(admin ? "Admin" : "Member"),
-      );
+    const account = h.div.class("side-account").children(
+      h.button
+        .class("side-account-button", model.userMenu && "open")
+        .attr("type", "button")
+        .attr("aria-label", renewals === 0 ? "Your menu" : `Your menu, ${renewals} to renew`)
+        .attr("aria-haspopup", "menu")
+        .attr("aria-expanded", model.userMenu ? "true" : "false")
+        .on("click", SidebarMessage.ToggledUserMenu())
+        .children(
+          h.span.class("avatar").children((myName.trim()[0] ?? "·").toUpperCase()),
+          h.span.class("side-account-name").children(myName),
+          h.span.class("side-account-meta").children(admin ? "Admin" : "Member"),
+          renewals === 0 ? icon(h, "updown", 14) : h.span.class("dot-signal"),
+        ),
+      model.userMenu
+        ? h.button
+            .class("menu-scrim")
+            .attr("type", "button")
+            .attr("tabindex", "-1")
+            .attr("aria-label", "Close menu")
+            .on("click", SidebarMessage.ToggledUserMenu())
+        : null,
+      model.userMenu ? userMenu(h, me?.email ?? "", renewals) : null,
+    );
 
     if (inSettings) {
-      const expired = current?.mcp.filter((connection) => connection.status === "expired") ?? [];
-
       return h.div.class("sidebar-inner").children(
         brand,
         h.div.class("side-nav").children(
           navRow(h, {
-            href:
-              current === null
-                ? AppRoute.Home.href()
-                : AppRoute.Project.href({ params: { projectId: current.id } }),
+            href: h.props.back,
             label: "Back to app",
             glyph: "back",
             active: false,
@@ -466,49 +505,6 @@ export const SidebarNoDeps = Html.component({
           .class("side-scroll")
           .attr("aria-label", "Settings")
           .children(
-            current === null
-              ? null
-              : group(h, "Project", [
-                  settingsRow(
-                    h,
-                    AppRoute.ProjectSettings.href({ params: { projectId: current.id } }),
-                    "General",
-                    section === "general",
-                  ),
-                  settingsRow(
-                    h,
-                    AppRoute.Environment.href({ params: { projectId: current.id } }),
-                    "Environment",
-                    section === "environment",
-                  ),
-                  settingsRow(
-                    h,
-                    AppRoute.Mcp.href({ params: { projectId: current.id } }),
-                    "MCP connections",
-                    section === "mcp",
-                    expired.length === 0
-                      ? undefined
-                      : { text: `${expired.length} needs you`, signal: true },
-                  ),
-                  settingsRow(
-                    h,
-                    AppRoute.Skills.href({ params: { projectId: current.id } }),
-                    "Skills and plugins",
-                    section === "skills",
-                  ),
-                  settingsRow(
-                    h,
-                    AppRoute.ProjectControls.href({ params: { projectId: current.id } }),
-                    "Agent controls",
-                    section === "projectControls",
-                  ),
-                  settingsRow(
-                    h,
-                    AppRoute.Schedules.href({ params: { projectId: current.id } }),
-                    "Scheduled tasks",
-                    section === "schedules",
-                  ),
-                ]),
             group(h, "Account", [
               settingsRow(h, AppRoute.Account.href(), "Profile and sign-in", section === "account"),
               settingsRow(
@@ -579,16 +575,6 @@ export const SidebarNoDeps = Html.component({
           label: "Projects",
           glyph: "overview",
           active: section === "projects" || section === "newProject",
-        }),
-        navRow(h, {
-          href:
-            current === null
-              ? AppRoute.Settings.href()
-              : AppRoute.ProjectSettings.href({ params: { projectId: current.id } }),
-          label: "Settings",
-          glyph: "sliders",
-          active: false,
-          count: renewals,
         }),
       ),
       h.nav

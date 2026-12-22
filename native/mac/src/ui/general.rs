@@ -1,9 +1,9 @@
-//! Settings, Project, General (`ProjectSettings.ts`): name, instructions, project
-//! memory, repositories, and the default model and credential.
+//! Settings, Project, General (`ProjectSettings.ts`): name, instructions, repositories,
+//! and the default model and credential.
 
 use rune::{El, PopupMenu, Tx, col, row, text_input};
 
-use super::parts::{button, icon, label, list_box, page_head, quiet_button, setting_head, settings_page};
+use super::parts::{button, icon, label, list_box, quiet_button, setting_head, window_head, window_page};
 use super::repos::{add_button, branch_select, repo_picker};
 use crate::app::{State, credential_name, fill_forms, model_name, picker_models, save_project};
 use crate::generated::contract::{CredentialStatus, ModelChoice};
@@ -43,12 +43,8 @@ pub fn view(s: &State, p: &Palette) -> El {
         .child(button(p, "Discard", false, 36.0).on_press(fill_forms))
         .child(if changed { save.on_press(save_project) } else { save });
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("this project");
-    let head = page_head(
-        p,
-        "Project settings",
-        &format!("Standing context every thread in {name} starts with."),
-        Some(actions),
-    );
+    let head =
+        window_head(p, "General", &format!("Standing context every thread in {name} starts with."), Some(actions));
 
     let name_field = col().w_full().gap(6.0).child(field_title(p, "Name")).child(
         field_box(p, 38.0).items_center().child(
@@ -76,16 +72,6 @@ pub fn view(s: &State, p: &Palette) -> El {
                     .grow(1.0),
             ),
         );
-
-    let memory = super::memory::browser(
-        s,
-        p,
-        Some((
-            "Memory",
-            "What threads of this project know. They look it up when a task needs it and save what they learn. \
-             Facts about you go in general memory, under Settings, Memory.",
-        )),
-    );
 
     let repos = s.project_repos.as_slice();
     let repo_rows = repos.iter().map(|repo| {
@@ -162,7 +148,7 @@ pub fn view(s: &State, p: &Palette) -> El {
             credential_hint,
         ));
 
-    settings_page([head, name_field, instructions, memory, repositories, defaults])
+    window_page([head, name_field, instructions, repositories, defaults])
 }
 
 /// The default credential's menu; a new credential keeps the model when it offers it.

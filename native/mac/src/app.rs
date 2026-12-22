@@ -76,6 +76,8 @@ pub enum Route {
     Schedules(String),
     /// `/p/:projectId/settings`: the project's name, instructions and defaults.
     ProjectSettings(String),
+    /// `/p/:projectId/memory`: what the project's threads know.
+    ProjectMemory(String),
     /// `/p/:projectId/environment`: the container template.
     Environment(String),
     /// `/p/:projectId/mcp`: MCP connections.
@@ -102,6 +104,7 @@ impl Route {
             | Route::Context(id)
             | Route::Schedules(id)
             | Route::ProjectSettings(id)
+            | Route::ProjectMemory(id)
             | Route::Environment(id)
             | Route::Mcp(id)
             | Route::Skills(id)
@@ -118,6 +121,36 @@ impl Route {
             | Route::Integrations
             | Route::Preferences => None,
         }
+    }
+
+    /// The project's settings: a window over the page (`window.rs`).
+    pub fn is_window(&self) -> bool {
+        matches!(
+            self,
+            Route::ProjectSettings(_)
+                | Route::ProjectMemory(_)
+                | Route::Environment(_)
+                | Route::Mcp(_)
+                | Route::Skills(_)
+                | Route::ProjectControls(_)
+                | Route::Schedules(_)
+        )
+    }
+
+    /// The account's settings, which have a sidebar of their own.
+    pub fn is_account(&self) -> bool {
+        matches!(
+            self,
+            Route::Settings
+                | Route::Memory
+                | Route::Device
+                | Route::GeneralSkills
+                | Route::Controls
+                | Route::Models
+                | Route::Usage
+                | Route::Integrations
+                | Route::Preferences
+        )
     }
 }
 
@@ -194,6 +227,12 @@ pub const METER_BARS: usize = 160;
 pub struct State {
     /// The other side while two chats stand side by side (`beside.rs`).
     pub beside: Option<Box<State>>,
+    /// The page under the window of project settings, while that is open (`window.rs`).
+    pub under: Option<Box<State>>,
+    /// Something saved in the window of project settings changes what the page under it shows.
+    pub page_is_old: bool,
+    /// The page that the account's settings go back to.
+    pub before: Option<Route>,
     /// This state is the right side.
     pub right: bool,
     /// The pointer is over the right side.
@@ -526,6 +565,9 @@ impl Default for State {
             right: false,
             pointer: false,
             goes: None,
+            under: None,
+            page_is_old: false,
+            before: None,
             route: Route::Home,
             data: Data::default(),
             now: now_ms(),
@@ -772,6 +814,10 @@ pub fn open_now(s: &mut State, route: Route) {
 
 /// Shows `route` at once with what is cached, and loads it in the background.
 pub fn navigate(s: &mut State, route: Route) {
+    crate::window::make_way(s, &route);
+    if route.is_account() && !s.route.is_account() {
+        s.before = Some(s.route.clone());
+    }
     crate::beside::page_goes(s, &route);
     let generation = s.live.generation.fetch_add(1, Ordering::SeqCst) + 1;
     crate::drafts::swap(s, &route);
@@ -1329,10 +1375,16 @@ fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<Model
 
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
-/// `AppSpec::poll`: both sides, then where the right side sends the page.
+/// `AppSpec::poll`: the page under a window goes on like the one on show.
 pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::update::when_idle(s, tx);
     crate::beside::follow(s);
+    let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
+    poll_sides(s, clock, tx) || under
+}
+
+/// Both sides, then where the right side sends the page.
+fn poll_sides(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     for right in [false, true] {
         if s.right == right || s.beside.is_some() {
@@ -1421,6 +1473,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Connected(..) | Update::BrowserSignedIn(..) | Update::Unsent(..) => {}
             Update::Loaded(data) => {
                 s.data = *data;
+                crate::window::tell_page(s);
                 fill_forms(s);
             }
             Update::Event(event) => {
@@ -1520,6 +1573,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
             }
             Update::SkillsDone(Ok(())) => {
+                s.page_is_old = true;
                 s.skills_uploading = false;
                 close_skills_editor(s);
                 s.task_form = None;
@@ -1534,6 +1588,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::ControlsSaved(Some(view)) => {
                 s.data.controls = Some(*view);
                 s.controls_error = None;
+                s.page_is_old = true;
             }
             Update::ModelsSaved(None) => {
                 let route = s.route.clone();
@@ -1759,31 +1814,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     let pending = client.call::<ListPendingMemory>(&Default::default()).map(|items| items.len()).unwrap_or(0);
     let mut data_out = Data { projects, projects_read, pending_memory: pending, ..Data::default() };
 
-    // Settings keeps the first work project in reach, as the web sidebar does.
-    let project_id = route.project_id().map(str::to_owned).or_else(|| {
-        if matches!(
-            route,
-            Route::Settings
-                | Route::Memory
-                | Route::Device
-                | Route::GeneralSkills
-                | Route::Controls
-                | Route::Models
-                | Route::Usage
-                | Route::Integrations
-                | Route::Preferences
-        ) {
-            data_out
-                .projects
-                .iter()
-                .find(|p| !matches!(p.kind, Some(Some(ProjectKind::Conversation))))
-                .map(|p| p.id.clone())
-        } else {
-            None
-        }
-    });
-
-    if let Some(project_id) = project_id {
+    if let Some(project_id) = route.project_id().map(str::to_owned) {
         data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
         data_out.threads =
             client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).unwrap_or_default();
@@ -1887,7 +1918,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 
     let memory_scope = match route {
         Route::Memory => Some(None),
-        Route::ProjectSettings(id) => Some(Some(id.clone())),
+        Route::ProjectMemory(id) => Some(Some(id.clone())),
         _ => None,
     };
     if let Some(project_id) = memory_scope {

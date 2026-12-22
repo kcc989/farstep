@@ -104,11 +104,14 @@ pub fn save(s: &State) {
 /// `shown` is the chat whose draft is in the message box now.
 fn write(s: &State, shown: Option<String>) {
     let shown = shown.map(|key| (key, s.draft.text.clone()));
-    let beside = s.beside.as_ref().and_then(|other| Some((key_of(&other.route)?, other.draft.text.clone())));
+    // The other side, and the page under a window with its own other side.
+    let under = s.under.as_deref();
+    let others = [s.beside.as_deref(), under, under.and_then(|page| page.beside.as_deref())].into_iter().flatten();
+    let others = others.filter_map(|other| Some((key_of(&other.route)?, other.draft.text.clone())));
     let texts: BTreeMap<String, String> = (s.drafts.0.iter())
         .map(|(key, (text, _))| (key.clone(), text.text.clone()))
         .chain(shown)
-        .chain(beside)
+        .chain(others)
         .filter(|(_, text)| !text.trim().is_empty())
         .collect();
     if let Err(e) = crate::config::write_drafts(&texts) {

@@ -7,7 +7,7 @@ use crate::app::{Route, State};
 use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::layer::{is_chat, is_pinned, open_search, rename_chat, row_menu};
+use crate::layer::{is_chat, is_pinned, open_search, rename_chat, row_menu, user_menu};
 use crate::theme::{UI, sans};
 
 const ROW_H: f32 = 34.0;
@@ -17,26 +17,7 @@ const RENEW_WITHIN_MS: f64 = 30.0 * 86_400_000.0;
 /// `app` is the side in use, which holds the drafts, the open rename field and the update; `s` is
 /// the page.
 pub fn view(app: &State, s: &State, p: &Palette) -> El {
-    let in_settings = matches!(
-        s.route,
-        Route::Settings
-            | Route::Memory
-            | Route::Device
-            | Route::Schedules(_)
-            | Route::ProjectSettings(_)
-            | Route::Environment(_)
-            | Route::Mcp(_)
-            | Route::Skills(_)
-            | Route::GeneralSkills
-            | Route::Controls
-            | Route::ProjectControls(_)
-            | Route::Models
-            | Route::Usage
-            | Route::Integrations
-            | Route::Preferences
-    );
-    let (nav, scroll) =
-        if in_settings { settings(s, p, s.data.project.is_some()) } else { (navigation(s, p), lists(app, s, p)) };
+    let (nav, scroll) = if s.route.is_account() { settings(s, p) } else { (navigation(s, p), lists(app, s, p)) };
 
     col()
         .w(tokens::SIDEBAR_WIDTH)
@@ -56,7 +37,7 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
                 .children(scroll),
         )
         .children(update_row(app, p))
-        .child(account(p))
+        .child(account(s, p))
 }
 
 /// `.side-brand`: the mark, which goes Home, and the collapse button.
@@ -215,21 +196,10 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
 }
 
 fn navigation(s: &State, p: &Palette) -> Vec<El> {
-    let renewals = renewals(s);
-    let count = (renewals > 0).then(|| {
-        row()
-            .gap(6.0)
-            .items_center()
-            .child(el().size(6.0, 6.0).radius(999.0).fill(p.signal.c()))
-            .child(meta(&renewals.to_string(), p.side_ink2.c()))
-    });
-    let project = s.data.project.as_ref().filter(|project| s.route.project_id().is_some() && !is_chat(project));
-    let to_settings = project.map_or(Route::Settings, |project| Route::ProjectSettings(project.id.clone()));
     vec![
         link(nav_row(p, &icons::PEN, "New chat", s.route == Route::Home, Some("⌘N")), Route::Home),
         search_row(p),
         link(nav_row(p, &icons::OVERVIEW, "Projects", s.route == Route::Projects, None), Route::Projects),
-        link(side_row(p, Some(icon(&icons::SLIDERS, 17.0, p.side_ink2.c())), "Settings", false, count), to_settings),
     ]
 }
 
@@ -238,35 +208,12 @@ fn lists(app: &State, s: &State, p: &Palette) -> Vec<El> {
     [group(p, "Pinned", rows(pinned(s))), group(p, "Recents", rows(recents(s)))].into_iter().flatten().collect()
 }
 
-fn settings(s: &State, p: &Palette, has_project: bool) -> (Vec<El>, Vec<El>) {
-    let back = s.data.project.as_ref().map(|project| Route::Project(project.id.clone())).unwrap_or(Route::Home);
+/// The account's settings. A project's are in a window over the page (`window.rs`).
+fn settings(s: &State, p: &Palette) -> (Vec<El>, Vec<El>) {
+    let back = s.before.clone().unwrap_or(Route::Home);
     let nav = vec![link(nav_row(p, &icons::BACK, "Back to app", false, None), back)];
     let plain = |text: &str, selected: bool, trailing: Option<El>| side_row(p, None, text, selected, trailing);
     let mut scroll = Vec::new();
-    if has_project && let Some(project) = &s.data.project {
-        let id = project.id.clone();
-        scroll.extend(group(
-            p,
-            "Project",
-            vec![
-                link(
-                    plain("General", matches!(s.route, Route::ProjectSettings(_)), None),
-                    Route::ProjectSettings(id.clone()),
-                ),
-                link(
-                    plain("Environment", matches!(s.route, Route::Environment(_)), None),
-                    Route::Environment(id.clone()),
-                ),
-                link(plain("MCP connections", matches!(s.route, Route::Mcp(_)), None), Route::Mcp(id.clone())),
-                link(plain("Skills and plugins", matches!(s.route, Route::Skills(_)), None), Route::Skills(id.clone())),
-                link(
-                    plain("Agent controls", matches!(s.route, Route::ProjectControls(_)), None),
-                    Route::ProjectControls(id.clone()),
-                ),
-                link(plain("Scheduled tasks", matches!(s.route, Route::Schedules(_)), None), Route::Schedules(id)),
-            ],
-        ));
-    }
     let pending =
         (s.data.pending_memory > 0).then(|| meta(&format!("{} to review", s.data.pending_memory), p.signal.c()));
     let renewals = renewals(s);
@@ -320,19 +267,32 @@ fn update_row(s: &State, p: &Palette) -> Option<El> {
     )
 }
 
-/// `.side-account`: avatar, name and plan.
-fn account(p: &Palette) -> El {
-    row()
-        .pt(12.0)
-        .px(22.0)
-        .pb(18.0)
+/// `.side-account`: avatar and name, which open the menu of the person who uses the app.
+fn account(s: &State, p: &Palette) -> El {
+    let avatar = el().size(28.0, 28.0).radius(999.0).fill(p.avatar.c()).center().child(label(
+        "O",
+        sans(12.5, 18.75, 600.0),
+        p.ink.c(),
+    ));
+    let mark = if renewals(s) > 0 {
+        el().size(7.0, 7.0).radius(999.0).fill(p.signal.c())
+    } else {
+        icon(&icons::UPDOWN, 14.0, p.side_ink3.c())
+    };
+    let menu = row()
+        .key("user-menu")
+        .grow(1.0)
+        .min_w(0.0)
+        .py(6.0)
+        .px(10.0)
         .gap(10.0)
         .items_center()
-        .child(el().size(28.0, 28.0).radius(999.0).fill(p.avatar.c()).center().child(label(
-            "O",
-            sans(12.5, 18.75, 600.0),
-            p.ink.c(),
-        )))
+        .radius(tokens::RADIUS_BUTTON)
+        .hover_fill(p.side_hover.c())
+        .child(avatar)
         .child(label("Owner", sans(14.0, 21.0, 500.0), p.ink.c()).grow(1.0))
         .child(label("Personal", sans(13.0, 19.5, 400.0), p.side_ink3.c()))
+        .child(mark)
+        .on_press(|_: &mut State, tx: &mut Tx| user_menu(tx, "user-menu"));
+    row().pt(8.0).px(12.0).pb(12.0).items_center().child(menu)
 }

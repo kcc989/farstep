@@ -23,6 +23,8 @@ export const AppRoute = Route.union({
   Integrations: Route.make("/settings/integrations"),
   Project: Route.make("/p/:projectId", { params: { projectId: Schema.String } }),
   ProjectSettings: Route.make("/p/:projectId/settings", { params: { projectId: Schema.String } }),
+  /** The project's own memory, in its settings. */
+  ProjectMemory: Route.make("/p/:projectId/memory", { params: { projectId: Schema.String } }),
   Environment: Route.make("/p/:projectId/environment", {
     params: { projectId: Schema.String },
   }),
@@ -49,6 +51,49 @@ export const AppRoute = Route.union({
 
 export type AppRoute = typeof AppRoute.Type;
 
+/**
+ * The parts of a project's settings, in the order the window lists them. The window has an
+ * address for each one, and stands over the page it was opened on.
+ */
+export const ProjectSection = Schema.Literals([
+  "general",
+  "projectMemory",
+  "environment",
+  "mcp",
+  "skills",
+  "projectControls",
+  "schedules",
+]);
+
+export type ProjectSection = typeof ProjectSection.Type;
+
+/** The project settings a route shows, or null on every other page. */
+export const projectSettingsOf = (
+  route: AppRoute,
+): { readonly projectId: string; readonly section: ProjectSection } | null => {
+  const { projectId, section } = focusOf(route);
+
+  return projectId !== null && Schema.is(ProjectSection)(section) ? { projectId, section } : null;
+};
+
+/** The pages of the account's settings, which have a sidebar of their own. */
+const accountSections: ReadonlyArray<Section> = [
+  "credentials",
+  "device",
+  "account",
+  "people",
+  "memory",
+  "controls",
+  "generalSkills",
+  "preferences",
+  "models",
+  "usage",
+  "runs",
+  "integrations",
+];
+
+export const isAccountSettings = (section: Section) => accountSections.includes(section);
+
 /** Which part of the app a route belongs to: picks the sidebar's mode and its selected row. */
 export const Section = Schema.Literals([
   "home",
@@ -58,6 +103,7 @@ export const Section = Schema.Literals([
   "project",
   "thread",
   "general",
+  "projectMemory",
   "environment",
   "mcp",
   "skills",
@@ -123,6 +169,11 @@ export const focusOf = (
       projectId: params.projectId,
       threadId: null,
       section: "general" as const,
+    }),
+    ProjectMemory: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "projectMemory" as const,
     }),
     Environment: ({ params }) => ({
       projectId: params.projectId,

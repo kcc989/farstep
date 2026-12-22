@@ -1092,3 +1092,35 @@ export const MemoryPage = Html.component({
         MemoryBrowser(h, { key: "general", props: { projectId: null, title: null, sub: null } }),
       ),
 });
+
+/** Project settings, Memory: what the project's threads know. */
+export const ProjectMemoryPage = Html.component({
+  name: "ProjectMemoryPage",
+  props: Schema.Struct({ projectId: Schema.String }),
+  model: Schema.Struct({}),
+  message: PageMessage,
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) =>
+    h.section.class("page settings-page mem-page").children(
+      h.div
+        .class("page-head")
+        .children(
+          h.div
+            .class("page-head-text")
+            .children(
+              h.h1.class("page-title").children("Memory"),
+              h.p
+                .class("page-sub")
+                .children(
+                  "What threads of this project know. They look it up when a task needs it and save what they learn. Facts about you go in your own memory, in Settings.",
+                ),
+            ),
+        ),
+      MemoryBrowser(h, {
+        key: `memory-${h.props.projectId}`,
+        props: { projectId: h.props.projectId, title: null, sub: null },
+      }),
+    ),
+});

@@ -5,7 +5,7 @@ use rune::{El, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
 use super::parts::{
-    button, elevate, icon, label, list_box, page_head, quiet_button, segmented, setting_head, settings_page,
+    button, elevate, icon, label, list_box, quiet_button, segmented, setting_head, window_head, window_page,
 };
 use crate::app::{State, fill_forms, run_then_reload, save_environment};
 use crate::generated::contract::{ClearSetupCache, GetSetupCachePayload, NetworkAccess};
@@ -22,7 +22,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         .items_center()
         .child(button(p, "Discard", false, 36.0).on_press(fill_forms))
         .child(button(p, "Save", true, 36.0).on_press(save_environment));
-    let head = page_head(
+    let head = window_head(
         p,
         "Default environment",
         "A template for every container in this project. Changes apply to new containers.",
@@ -178,7 +178,7 @@ pub fn view(s: &State, p: &Palette) -> El {
     if let Some(notice) = &s.env_notice {
         items.insert(1, label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
     }
-    settings_page(items)
+    window_page(items)
 }
 
 /// `.secret-row`: name, hosts, a masked value and the actions.

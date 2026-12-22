@@ -492,6 +492,22 @@ pub fn page_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El {
     }
 }
 
+/// `.ps-body > .page`: a section in the window of project settings, which scrolls.
+pub fn window_page(children: impl IntoIterator<Item = El>) -> El {
+    let page = col().w_full().pt(24.0).px(28.0).pb(40.0).gap(28.0).children(children);
+    col().key("window-page").w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(page)
+}
+
+/// `page_head` in the window of project settings, with a smaller title.
+pub fn window_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El {
+    let text = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .child(label(title, sans(18.0, 19.8, 600.0).tracking(-0.36), p.ink.c()))
+        .child(label(sub, sans(13.5, 20.25, 400.0), p.ink3.c()).wrap().mt(6.0));
+    row().w_full().items_end().gap(12.0).child(text).children(side)
+}
+
 /// `.setting-head`'s title and sub line.
 pub fn setting_head(p: &Palette, title: &str, sub: &str) -> El {
     col()

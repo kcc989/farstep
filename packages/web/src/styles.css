@@ -338,19 +338,6 @@ button.side-row {
   opacity: 1;
 }
 
-.side-count {
-  display: inline-flex;
-  align-items: center;
-  color: var(--side-ink-2);
-  font-size: var(--text-meta);
-  gap: 6px;
-}
-
-.side-count .dot-signal {
-  width: 6px;
-  height: 6px;
-}
-
 .side-meta {
   color: var(--side-ink-3);
   font-size: var(--text-meta);
@@ -382,16 +369,54 @@ button.side-row {
 }
 
 .side-account {
-  display: flex;
-  align-items: center;
-  padding: 12px 22px 18px;
-  color: inherit;
-  gap: 10px;
-  text-decoration: none;
+  position: relative;
+  padding: 8px 12px 12px;
 }
 
-.side-account:hover .side-account-name {
-  text-decoration: underline;
+.side-account-button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-button);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  gap: 10px;
+  text-align: left;
+}
+
+.side-account-button:hover,
+.side-account-button.open {
+  background: var(--side-hover);
+}
+
+.side-account-button .icon {
+  color: var(--side-ink-3);
+}
+
+.msg-menu.user-menu {
+  z-index: 21;
+  top: auto;
+  right: 12px;
+  bottom: calc(100% - 4px);
+  left: 12px;
+}
+
+.user-menu-email {
+  overflow: hidden;
+  padding: 6px 10px;
+  color: var(--ink-3);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.user-menu-line {
+  height: 1px;
+  margin: 4px 10px;
+  background: var(--line);
 }
 
 .avatar {
@@ -8855,5 +8880,110 @@ select.branch-select {
 
   .np-foot {
     padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+}
+
+/* ---------- Project settings ---------- */
+
+.ps-window {
+  position: relative;
+  display: grid;
+  overflow: hidden;
+  width: min(1040px, calc(100% - 48px));
+  height: min(760px, calc(100dvh - 48px));
+  border-radius: 20px;
+  background: var(--sheet);
+  box-shadow: var(--e2);
+  grid-template: auto minmax(0, 1fr) / 220px minmax(0, 1fr);
+}
+
+.ps-head {
+  display: flex;
+  align-items: center;
+  padding: 12px 12px 12px 22px;
+  border-bottom: 1px solid var(--line);
+  gap: 10px;
+  grid-column: 1 / -1;
+}
+
+.ps-title {
+  flex: none;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ps-project {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--ink-3);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ps-close {
+  margin-left: auto;
+}
+
+.ps-nav {
+  display: flex;
+  overflow: auto;
+  flex-direction: column;
+  padding: 12px;
+  border-right: 1px solid var(--line);
+  gap: 1px;
+}
+
+.ps-tab:hover {
+  background: var(--sunken);
+}
+
+.ps-tab.selected {
+  background: var(--bubble);
+}
+
+.ps-body {
+  overflow-y: auto;
+}
+
+.ps-body > .page {
+  max-width: none;
+  padding: 24px 28px 40px;
+}
+
+.ps-body .page-title {
+  font-size: 18px;
+}
+
+@media (width <= 760px) {
+  .ps-window {
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+    grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .ps-nav {
+    flex-direction: row;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    scrollbar-width: none;
+  }
+
+  .ps-tab.side-row {
+    width: auto;
+  }
+
+  .ps-body > .page {
+    padding: 20px 16px 56px;
+  }
+}
+
+/* A phone's header has no room for the names of the panel's tabs. */
+@media (width <= 560px) {
+  .thread-head .rail-tab-name {
+    display: none;
   }
 }

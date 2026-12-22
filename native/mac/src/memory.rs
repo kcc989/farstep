@@ -289,14 +289,14 @@ pub struct Browser {
 /// The project whose memory is on show: `None` on Settings, Memory (general memory).
 pub fn scope(s: &State) -> Option<String> {
     match &s.route {
-        Route::ProjectSettings(id) => Some(id.clone()),
+        Route::ProjectMemory(id) => Some(id.clone()),
         _ => None,
     }
 }
 
 pub fn files(s: &State) -> &[MemoryFile] {
     match s.route {
-        Route::ProjectSettings(_) => &s.data.project_memory,
+        Route::ProjectMemory(_) => &s.data.project_memory,
         _ => &s.data.general_memory,
     }
 }
@@ -509,7 +509,7 @@ pub fn saved(s: &mut State, result: Result<(Vec<MemoryFile>, Vec<MemoryVersion>)
 
 pub fn store(s: &mut State, files: Vec<MemoryFile>, activity: Vec<MemoryVersion>) {
     match s.route {
-        Route::ProjectSettings(_) => {
+        Route::ProjectMemory(_) => {
             s.data.memory_files = files.len();
             s.data.project_memory = files;
         }

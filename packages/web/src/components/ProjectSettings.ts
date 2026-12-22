@@ -27,7 +27,6 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
-import { MemoryBrowser } from "./Memory.ts";
 import { BranchSelect, RepoPicker } from "./Repositories.ts";
 import { modelName, providerName } from "../ui/View.ts";
 
@@ -266,7 +265,7 @@ const ProjectEditor = Html.component({
           h.div
             .class("page-head-text")
             .children(
-              h.h1.class("page-title").children("Project settings"),
+              h.h1.class("page-title").children("General"),
               h.p
                 .class("page-sub")
                 .children(`Standing context every thread in ${h.props.project.name} starts with.`),
@@ -299,15 +298,6 @@ const ProjectEditor = Html.component({
             .value(model.instructions)
             .on("input", ({ value }) => Message.ChangedInstructions({ value })),
         ),
-
-        MemoryBrowser(h, {
-          key: `memory-${h.props.project.id}`,
-          props: {
-            projectId: h.props.project.id,
-            title: "Memory",
-            sub: "What threads of this project know. They look it up when a task needs it and save what they learn. Facts about you go in general memory, under Settings, Memory.",
-          },
-        }),
 
         h.div.class("setting").children(
           settingHead(
