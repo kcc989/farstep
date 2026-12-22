@@ -1,7 +1,15 @@
 import * as Schema from "effect/Schema";
 import { Rpc, RpcGroup } from "effect/rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
-import { ArtifactId, ArtifactSummary, ArtifactView } from "./Artifact.ts";
+import {
+  ArtifactDataReply,
+  ArtifactDataRequest,
+  ArtifactId,
+  ArtifactSummary,
+  ArtifactToolGrant,
+  ArtifactToolReply,
+  ArtifactView,
+} from "./Artifact.ts";
 import { CheckSummary, CommitRef, Pipeline, PipelineLog } from "./Checks.ts";
 import {
   AuthStep,
@@ -906,6 +914,42 @@ const DeleteArtifact = Rpc.make("DeleteArtifact", {
   error: ApiError,
 });
 
+/** Read or change an artifact's saved data, for its open page. */
+const ArtifactData = Rpc.make("ArtifactData", {
+  payload: { projectId: ProjectId, artifactId: ArtifactId, request: ArtifactDataRequest },
+  success: ArtifactDataReply,
+  error: ApiError,
+});
+
+/**
+ * An MCP tool call from an artifact's open page. `grant` is the owner's answer
+ * to the question about this call; the page itself never sets it.
+ */
+const CallArtifactTool = Rpc.make("CallArtifactTool", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    server: Schema.String,
+    tool: Schema.String,
+    argsJson: Schema.String,
+    grant: ArtifactToolGrant,
+  },
+  success: ArtifactToolReply,
+  error: ApiError,
+});
+
+/** Take back "always": the page asks again before it calls the tool. */
+const ForgetArtifactTool = Rpc.make("ForgetArtifactTool", {
+  payload: {
+    projectId: ProjectId,
+    artifactId: ArtifactId,
+    server: Schema.String,
+    tool: Schema.String,
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 // Credentials
 
 const ListCredentials = Rpc.make("ListCredentials", {
@@ -1407,6 +1451,9 @@ export class Api extends RpcGroup.make(
   ListArtifacts,
   GetArtifact,
   DeleteArtifact,
+  ArtifactData,
+  CallArtifactTool,
+  ForgetArtifactTool,
   ListFiles,
   ListCustomizations,
   WriteTextFile,
