@@ -285,6 +285,9 @@ export type ProjectStorage = typeof ProjectStorage.Type;
 /** Each project may store this much. */
 export const STORAGE_QUOTA_BYTES = 10_000_000_000;
 
+/** One upload may be this large: Cloudflare refuses a larger request body. */
+export const MAX_FILE_BYTES = 100_000_000;
+
 /** A pinned text file goes into the prompt only up to this size. */
 export const PINNED_TEXT_LIMIT = 100_000;
 
