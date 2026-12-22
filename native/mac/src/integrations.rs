@@ -1,19 +1,39 @@
-//! Settings > Account > Integrations: the GitHub App and the Linear app agents act as
-//! (`Integrations.ts`, `Linear.ts`). The forms, their checks (`contract/GitHub.ts`,
+//! Settings > Tools: the GitHub App and the Linear app agents act as, and the Cloudflare account
+//! that projects deploy to (`Integrations.ts`, `Linear.ts`, `Cloudflare.ts`). The forms, their checks (`contract/GitHub.ts`,
 //! `contract/Linear.ts`) and the calls; the view is `ui/integrations.rs`.
 
 use rune::TextEdit;
 
 use crate::app::{State, Update, now_ms, run_job};
 use crate::generated::contract::{
-    ApiFailure, EmptyPayload, ForgetGitHubApp, ForgetLinear, GetGitHub, GetLinear, ListMemoryPayload, MovedLinearApp,
-    RefreshGitHub, SaveLinearApp, SaveLinearAppPayload, SetLinearProject, StartGitHubApp, StartGitHubAppPayload,
-    StartLinearSignIn,
+    ApiFailure, CloudflareAccount, CloudflareConnected, CloudflareStatus, ConnectCloudflare, ConnectCloudflarePayload,
+    DisconnectCloudflare, EmptyPayload, ForgetGitHubApp, ForgetLinear, GetCloudflare, GetGitHub, GetLinear,
+    ListMemoryPayload, MovedLinearApp, RefreshGitHub, SaveLinearApp, SaveLinearAppPayload, SetLinearProject,
+    StartGitHubApp, StartGitHubAppPayload, StartLinearSignIn,
 };
 use crate::rpc::RpcError;
 
+/// A service with a dialog of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    GitHub,
+    Linear,
+    Cloudflare,
+}
+
 /// What the page holds besides the two statuses in `Data`.
 pub struct Forms {
+    /// The service whose dialog is open.
+    pub open: Option<Service>,
+    /// The person made the app in Linear, and pastes its keys now.
+    pub linear_made: bool,
+    pub cloudflare_token: TextEdit,
+    /// The accounts a token reaches, when there are several to pick from.
+    pub cloudflare_accounts: Vec<CloudflareAccount>,
+    pub cloudflare_editing: bool,
+    pub cloudflare_confirm_remove: bool,
+    pub cloudflare_notice: Option<String>,
+    pub cloudflare_busy: bool,
     /// The GitHub App's name, on an account of the owner's or (`github_org_owner`) an organization's.
     pub github_name: TextEdit,
     pub github_org_owner: bool,
@@ -40,6 +60,14 @@ pub struct Forms {
 impl Default for Forms {
     fn default() -> Self {
         Self {
+            open: None,
+            linear_made: false,
+            cloudflare_token: TextEdit::default(),
+            cloudflare_accounts: Vec::new(),
+            cloudflare_editing: false,
+            cloudflare_confirm_remove: false,
+            cloudflare_notice: None,
+            cloudflare_busy: false,
             github_name: TextEdit::new(default_app_name(now_ms())),
             github_org_owner: false,
             github_org: TextEdit::default(),
@@ -115,10 +143,64 @@ pub fn error_text(error: RpcError, fallback: &str) -> String {
     }
 }
 
-/// Reads both statuses for the page.
+/// Closes the dialog and drops what was typed in it.
+pub fn close_service(s: &mut State) {
+    s.integrations = Forms::default();
+}
+
+/// Checks the pasted token and keeps it. `account` is the one picked, when it reaches several.
+pub fn connect_cloudflare(s: &mut State, account_id: Option<String>) {
+    let forms = &mut s.integrations;
+    if forms.cloudflare_busy {
+        return;
+    }
+    let token = forms.cloudflare_token.text.trim().to_owned();
+    if token.is_empty() {
+        forms.cloudflare_notice = Some("Paste the token first.".into());
+        return;
+    }
+    forms.cloudflare_notice = None;
+    forms.cloudflare_busy = true;
+    run_job(s, move |client| {
+        let answer = client.call::<ConnectCloudflare>(&ConnectCloudflarePayload { token, account_id });
+        Update::Cloudflare(answer.map_err(|e| error_text(e, "Could not check the token. Try again.")))
+    });
+}
+
+/// Disconnect, confirmed: no project deploys from this Farstep any more.
+pub fn disconnect_cloudflare(s: &mut State) {
+    s.integrations.cloudflare_confirm_remove = false;
+    s.integrations.cloudflare_busy = true;
+    run_job(s, |client| {
+        let gone = client.call::<DisconnectCloudflare>(&EmptyPayload {});
+        let status = CloudflareStatus { account: None, connected_at: None };
+        Update::Cloudflare(
+            gone.map(|_| CloudflareConnected::Connected { status })
+                .map_err(|_| "Could not disconnect the account.".to_owned()),
+        )
+    });
+}
+
+pub fn cloudflare_answered(s: &mut State, answer: Result<CloudflareConnected, String>) {
+    let forms = &mut s.integrations;
+    forms.cloudflare_busy = false;
+    match answer {
+        Ok(CloudflareConnected::Connected { status }) => {
+            forms.cloudflare_token = TextEdit::default();
+            forms.cloudflare_accounts = Vec::new();
+            forms.cloudflare_editing = false;
+            s.data.cloudflare = Some(Ok(status));
+        }
+        Ok(CloudflareConnected::PickAccount { accounts }) => forms.cloudflare_accounts = accounts,
+        Err(reason) => forms.cloudflare_notice = Some(reason),
+    }
+}
+
+/// Reads the three statuses for the page.
 pub fn load(client: &crate::rpc::Client, data: &mut crate::app::Data) {
     data.github = Some(client.call::<GetGitHub>(&EmptyPayload {}).map_err(drop));
     data.linear = Some(client.call::<GetLinear>(&EmptyPayload {}).map_err(drop));
+    data.cloudflare = Some(client.call::<GetCloudflare>(&EmptyPayload {}).map_err(drop));
 }
 
 /// Create on GitHub: checks the form, then asks the Api for the page that posts the manifest.
@@ -203,6 +285,7 @@ pub fn save_linear(s: &mut State) {
 pub fn close_linear_form(s: &mut State) {
     let forms = &mut s.integrations;
     forms.linear_editing = false;
+    forms.linear_made = false;
     forms.linear_client_secret = TextEdit::default();
     forms.linear_webhook_secret = TextEdit::default();
     forms.linear_start = None;

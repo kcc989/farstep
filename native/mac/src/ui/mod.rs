@@ -1,13 +1,16 @@
 //! The screens. Each one mirrors a component of the web app (packages/web/src/components)
 //! and its rules in packages/web/src/styles.css; sizes in comments are CSS pixels.
 
+mod account;
+mod accounts;
+mod app_general;
 mod cards;
 mod chat;
 mod composer;
 mod context;
 pub(crate) mod controls;
-mod device;
 mod environment;
+mod flat;
 mod general;
 mod home;
 mod integrations;
@@ -26,14 +29,15 @@ mod reactions;
 mod repos;
 mod reviews;
 mod schedules;
-mod settings;
 mod share;
 pub(crate) mod sidebar;
 mod skills;
 mod slash;
 mod steps;
 mod tasks;
+mod team;
 pub(crate) mod thread;
+mod tools;
 mod usage;
 mod window;
 
@@ -136,17 +140,17 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
         Route::Projects => projects::list(s, p),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, title_at),
-        Route::Memory => memory::view(s, p),
-        Route::Device => device::view(s, p),
-        Route::GeneralSkills => skills::view(s, p, true),
-        Route::Settings => settings::view(s, p),
-        Route::Controls => controls::view(s, p),
-        Route::Models => models::view(s, p),
         Route::Usage => usage::view(s, p),
-        Route::Preferences => preferences::view(s, p),
-        Route::Integrations => integrations::view(s, p),
         // These stand over the page (`window.rs`).
-        Route::ProjectSettings(_)
+        Route::General
+        | Route::Preferences
+        | Route::Memory
+        | Route::Models
+        | Route::Tools
+        | Route::GeneralSkills
+        | Route::Account
+        | Route::Team
+        | Route::ProjectSettings(_)
         | Route::ProjectMemory(_)
         | Route::Environment(_)
         | Route::Mcp(_)

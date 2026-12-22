@@ -1,12 +1,13 @@
-//! Agent controls (`Controls.ts`): the editor for one layer of controls, on Settings, on a
-//! project's settings, and in the composer's Tools pop-over. Each change saves at once; a
+//! Agent controls (`Controls.ts`): the rows on Settings, and the editor for one layer on a
+//! project's settings and in the composer's Tools pop-over. Each change saves at once; a
 //! value set in a lower layer says where it came from, and Default hands it back.
 
 use std::collections::BTreeMap;
 
 use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label, page_head, settings_scroll, window_head, window_page};
+use super::flat;
+use super::parts::{elevate, icon, label, link, window_head, window_page};
 use crate::app::{Route, State, controls_target, effort_label, resolve_controls, save_controls};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
@@ -256,6 +257,7 @@ fn default_effort_text(view: &ControlsView, scope: ControlsScope) -> String {
         Some(effort) if scope != ControlsScope::General && own.is_none() => {
             format!("Default ({})", effort_label(effort))
         }
+        _ if scope == ControlsScope::General => "Auto".into(),
         _ => "Model default".into(),
     }
 }
@@ -491,15 +493,141 @@ fn mcp_tool_key(server: &str, tool: &str) -> String {
     format!("mcp__{server}__{tool}")
 }
 
-/// Settings > Agent controls, and a project's Agent controls.
+/// Project settings > Agent controls.
 pub fn view(s: &State, p: &Palette) -> El {
-    if s.route != Route::Controls {
-        let sub =
-            "Defaults for this project's threads, on top of Settings. Each chat can change them from its Tools button.";
-        return window_page([window_head(p, "Agent controls", sub, None), editor(s, p, false)]);
+    let sub =
+        "Defaults for this project's threads, on top of Settings. Each chat can change them from its Tools button.";
+    window_page([window_head(p, "Agent controls", sub, None), editor(s, p, false)])
+}
+
+/* ---------- Settings > Tools and Models ---------- */
+
+/// Searching and reading pages are one thing to a person.
+const WEB_KEYS: &[&str] = &["web_search", "web_fetch"];
+
+type RuleRow = (&'static str, &'static [&'static str]);
+
+/// `ruleGroups`: what agents may do, in the words of a person.
+const RULE_GROUPS: [(&str, &[RuleRow]); 2] = [
+    (
+        "Workspace",
+        &[
+            ("Run commands", &["bash"]),
+            ("Change files", &["edit"]),
+            ("Read files", &["read"]),
+            ("Search the web and read pages", WEB_KEYS),
+            ("Run small programs that call tools", &["code_mode"]),
+        ],
+    ),
+    (
+        "GitHub and Linear",
+        &[
+            ("Read GitHub", &["github"]),
+            ("Change GitHub", &["github_write"]),
+            ("Read Linear", &["linear"]),
+            ("Change Linear", &["linear_write"]),
+        ],
+    ),
+];
+
+/// The rule of a row; `None` when its keys have different ones.
+fn rule_of(own: &Controls, keys: &[&str]) -> Option<ToolRule> {
+    if keys == WEB_KEYS && own.web_search == Some(false) {
+        return Some(ToolRule::Deny);
     }
-    let sub = "What agents may use, and when they ask you first. Each project, and each chat from its Tools button, can change these.";
-    settings_scroll("controls-page", [page_head(p, "Agent controls", sub, None), editor(s, p, false)])
+    let of = |key: &&str| own.rules.as_ref().and_then(|rules| rules.get(*key)).copied().unwrap_or(ToolRule::Allow);
+    let first = keys.first().map(of)?;
+    keys.iter().all(|key| of(key) == first).then_some(first)
+}
+
+fn pick_rule(s: &mut State, keys: &[&str], rule: ToolRule) {
+    let mut patch = empty_patch();
+    // Allow is what a tool does with no rule.
+    let kept = (rule != ToolRule::Allow).then_some(rule);
+    patch.rules = Some(keys.iter().map(|key| ((*key).to_owned(), kept)).collect());
+    if keys == WEB_KEYS {
+        patch.web_search = Some(Some(rule != ToolRule::Deny));
+    }
+    save_controls(s, patch);
+}
+
+fn not_saved(s: &State, p: &Palette) -> Option<El> {
+    s.controls_error.as_ref().map(|_| flat::bad(p, "Not saved. Try again."))
+}
+
+/// `ToolRules`: what every agent may do. A project or a chat can change it for itself.
+pub fn tool_rules(s: &State, p: &Palette) -> Vec<El> {
+    let Some(view) = &s.data.controls else {
+        let text = if s.data.loaded { "Could not load what agents may do." } else { "Loading" };
+        return vec![flat::note(p, text)];
+    };
+    let choices = [ToolRule::Allow, ToolRule::Ask, ToolRule::Deny].map(|rule| (rule, rule_label(rule)));
+    RULE_GROUPS
+        .iter()
+        .enumerate()
+        .map(|(index, (title, group))| {
+            let rows = group.iter().map(|&(name, keys)| {
+                let pick = flat::segments(p, &choices, rule_of(&view.general, keys), move |s, rule| {
+                    pick_rule(s, keys, rule);
+                });
+                flat::line(p, None, name, "", [pick.key(format!("rule-{name}"))])
+            });
+            let foot = (index == 0).then(|| {
+                flat::note(p, "Agents always ask before they merge a change or edit a project's settings.").pt(4.0)
+            });
+            let failed = not_saved(s, p).filter(|_| index == 0);
+            flat::section(p, title, None, [flat::rows(p, rows)].into_iter().chain(foot).chain(failed))
+        })
+        .collect()
+}
+
+/// `SkillsSummary`: the general skills, each with its switch. Their files have a page of their own.
+pub fn skills_summary(s: &State, p: &Palette) -> El {
+    let own = s.data.controls.as_ref().map(|view| &view.general);
+    let on = own.and_then(|own| own.skills).unwrap_or(true);
+    let all = switch(p, on).key("use-skills").on_press(move |s: &mut State| {
+        let mut patch = empty_patch();
+        patch.skills = Some(on.then_some(false));
+        save_controls(s, patch);
+    });
+    let mut lines = vec![flat::line(p, None, "Use skills", "Agents load a skill when a task fits it.", [all])];
+    let custom = s.data.customization.as_ref();
+    let names: Vec<&String> = custom
+        .iter()
+        .flat_map(|custom| &custom.items)
+        .filter(|item| item.kind == CustomizationKind::Skill)
+        .map(|item| &item.name)
+        .collect();
+    let plugins: Vec<&String> = custom.iter().flat_map(|custom| &custom.settings.plugins).collect();
+    if on {
+        lines.extend(names.iter().map(|name| {
+            let used = own.and_then(|own| own.skill.as_ref()?.get(*name).copied()).unwrap_or(true);
+            let key = (*name).clone();
+            let flip = switch(p, used).key(format!("skill-{name}")).on_press(move |s: &mut State| {
+                let mut patch = empty_patch();
+                patch.skill = one(&key, used.then_some(false));
+                save_controls(s, patch);
+            });
+            flat::line(p, None, name, "", [flip])
+        }));
+    }
+    lines.extend(plugins.iter().map(|id| flat::line(p, None, id, "", [flat::note(p, "Plugin")])));
+    let text =
+        if names.is_empty() && plugins.is_empty() { "Add a skill or plugin" } else { "Manage skills and plugins" };
+    let open = link(flat::soft_button(p, text), Route::GeneralSkills).key("manage-skills");
+    flat::section(p, "Skills and plugins", None, [flat::rows(p, lines), flat::buttons([open])])
+}
+
+/// `ThinkingSection`: how long agents think, unless a project or a chat says otherwise.
+pub fn thinking(s: &State, p: &Palette) -> El {
+    let effort = s.data.controls.as_ref().and_then(|view| view.general.effort);
+    let sub = match effort {
+        None => "Each model uses its own default.",
+        Some(_) => "Longer is slower and uses more tokens.",
+    };
+    let pick = select(p, effort.map_or("Auto", effort_label), Some(130.0)).key("controls-effort").on_press(pick_effort);
+    let row = flat::line(p, None, "How long agents think", sub, [pick]);
+    flat::section(p, "Thinking", None, std::iter::once(row).chain(not_saved(s, p)))
 }
 
 /// `.tools-popover`: this chat's controls over the composer.

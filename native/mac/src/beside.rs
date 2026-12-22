@@ -154,7 +154,7 @@ mod tests {
     fn a_turn_keeps_what_belongs_to_the_app() {
         let mut s = State { all_steps: true, ..State::default() };
         s.set_draft("left".into());
-        let mut other = State { right: true, route: Route::Settings, ..State::default() };
+        let mut other = State { right: true, route: Route::Usage, ..State::default() };
         other.set_draft("right".into());
         s.beside = Some(Box::new(other));
 

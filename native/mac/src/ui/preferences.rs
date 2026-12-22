@@ -1,12 +1,16 @@
-//! Settings > Account > Preferences (`Preferences.ts`): what every agent should know about the
-//! owner, and the response style.
+//! Settings > Preferences (`Preferences.ts`): what every agent should know about the owner, how
+//! agents answer, and the start of the general memory. It saves by itself.
 
-use rune::{El, col, row, text_input};
+use rune::{El, TextEdit, col, row, text_input};
 
-use super::parts::{button, label, page_head, segmented, setting_head, settings_scroll};
-use crate::app::{State, save_preferences};
+use super::flat::{bad, line, note, page, rows, section, segments, text_link};
+use super::parts::{elevate, icon, label, link};
+use super::{look, memory};
+use crate::app::{PREFERENCES_LIMIT, Route, State};
 use crate::generated::contract::ResponseStyle;
+use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::memory::topic_of;
 use crate::theme::sans;
 
 /// `STYLE_LABEL`, in `ResponseStyle.literals` order.
@@ -18,79 +22,136 @@ const STYLES: [(ResponseStyle, &str); 5] = [
     (ResponseStyle::Learning, "Learning"),
 ];
 
-/// `PREFERENCES_LIMIT`.
-const LIMIT: usize = 4000;
+/// `STARTERS`: lines to start from, for the person who does not know what to write.
+const STARTERS: [&str; 4] =
+    ["I write TypeScript", "Use simple English", "Show me the plan first", "Keep pull requests small"];
 
-/// `STYLE_HINT`.
-fn hint(style: ResponseStyle) -> &'static str {
+/// Topics that show before "See all memory" (`SUMMARY_LIMIT`).
+const TOPICS: usize = 4;
+
+/// `SAMPLE`: the same answer in each style, so that the choice shows what it does.
+fn sample(style: ResponseStyle) -> &'static str {
     match style {
-        ResponseStyle::Normal => "The default voice.",
-        ResponseStyle::Concise => "Shorter answers, fewer words.",
-        ResponseStyle::Explanatory => "Explains the why behind choices, with short insights.",
-        ResponseStyle::Formal => "Clear, polished and professional.",
-        ResponseStyle::Learning => "Teaches as it works and leaves small parts for you to write.",
+        ResponseStyle::Normal => {
+            "The build ran out of memory while it bundled the docs site. I raised the limit to 8 GB and started the \
+             deploy again. It passed."
+        }
+        ResponseStyle::Concise => "Out of memory in the docs build. Raised the limit to 8 GB. The deploy passed.",
+        ResponseStyle::Explanatory => {
+            "The build ran out of memory while it bundled the docs site. Bundlers keep every page in memory at once, \
+             and the docs doubled last week. I raised the limit to 8 GB, because splitting the build would take \
+             longer than it saves. The deploy passed."
+        }
+        ResponseStyle::Formal => {
+            "The deployment failed because the build exceeded its memory limit while bundling the documentation \
+             site. I have increased the limit to 8 GB and repeated the deployment, which completed successfully."
+        }
+        ResponseStyle::Learning => {
+            "The build ran out of memory while it bundled the docs site. To find this yourself, look for “heap out \
+             of memory” near the end of the log. I raised the limit to 8 GB and the deploy passed. One part is left \
+             for you: set the same limit in the test job."
+        }
     }
 }
 
-fn pick_style(s: &mut State, style: ResponseStyle) {
-    s.pref_style = style;
-    s.pref_notice = None;
+fn starter(p: &Palette, text: &'static str) -> El {
+    row()
+        .key(format!("starter-{text}"))
+        .h(30.0)
+        .px(12.0)
+        .gap(6.0)
+        .items_center()
+        .radius(tokens::RADIUS_PILL)
+        .fill(p.bubble.c())
+        .hover_fill(p.side_selected.c())
+        .child(icon(&icons::PLUS, 12.0, p.ink2.c()))
+        .child(label(text, sans(13.0, 19.5, 400.0), p.ink2.c()))
+        .on_press(move |s: &mut State| {
+            let now = s.pref_text.text.trim_end();
+            let gap = if now.is_empty() { "" } else { "\n" };
+            s.pref_text = TextEdit::new(format!("{now}{gap}{text}."));
+        })
+}
+
+fn about(s: &State, p: &Palette) -> El {
+    let field =
+        row().w_full().h(110.0).py(10.0).px(12.0).radius(10.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(
+            text_input(&s.pref_text, sans(14.0, 21.0, 400.0))
+                .key("preferences-about")
+                .label("About you")
+                .placeholder("Your role, how you like answers, rules to follow", p.ink3.c())
+                .color(p.ink.c())
+                .on_edit(|s: &mut State| &mut s.pref_text)
+                .grow(1.0),
+        );
+    let unused = STARTERS.into_iter().filter(|text| !s.pref_text.text.contains(text)).map(|text| starter(p, text));
+    section(p, "About you", None, [field, row().w_full().pt(10.0).gap(8.0).flex_wrap().children(unused)])
+}
+
+fn answers(s: &State, p: &Palette) -> El {
+    let ask =
+        row().w_full().justify_end().child(row().py(8.0).px(14.0).radius(16.0).fill(look::bubble(s, p)).child(label(
+            "Why did the deploy fail?",
+            sans(14.0, 21.0, 400.0),
+            p.ink.c(),
+        )));
+    let answer = row().w_full().max_w(560.0).child(
+        label(sample(s.pref_style), sans(15.0, 24.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0),
+    );
+    // As tall as the longest answer, so nothing below it moves.
+    let card = elevate(
+        col().w_full().min_h(196.0).mt(12.0).padding(18.0).gap(14.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()),
+        p.group,
+    )
+    .child(ask)
+    .child(answer);
+    let pick = segments(p, &STYLES, Some(s.pref_style), |s, style| s.pref_style = style);
+    section(p, "How agents answer", None, [row().w_full().child(pick), card])
+}
+
+/// What the last save did.
+fn saved(s: &State, p: &Palette) -> El {
+    if s.data.loaded && s.data.preferences.is_none() {
+        return bad(p, "Could not load your preferences.");
+    }
+    if s.pref_text.text.chars().count() > PREFERENCES_LIMIT {
+        return bad(p, format!("Not saved. Keep it under {PREFERENCES_LIMIT} characters."));
+    }
+    match &s.pref_notice {
+        Some(Err(reason)) => bad(p, reason),
+        Some(Ok(())) => {
+            row().gap(6.0).items_center().child(icon(&icons::CHECK_W2, 14.0, p.ink3.c())).child(note(p, "Saved"))
+        }
+        None => note(p, "Changes save by themselves."),
+    }
+}
+
+fn remembers(s: &State, p: &Palette) -> El {
+    let topics: Vec<_> = s
+        .data
+        .general_memory
+        .iter()
+        .map(|file| (file.path.clone(), topic_of(&file.path, &file.content)))
+        .filter(|(_, topic)| !topic.is_index)
+        .collect();
+    let none = topics.is_empty();
+    let lines = topics.into_iter().take(TOPICS).map(|(path, topic)| {
+        let open = icon(&icons::CHEVRON_RIGHT_W2, 14.0, p.ink3.c());
+        link(line(p, None, &topic.title, &topic.description, [open]), Route::Memory).key(format!("topic-{path}"))
+    });
+    let review = (!s.data.pending.is_empty()).then(|| col().w_full().pb(10.0).child(memory::review(s, p)));
+    let all = link(
+        row().py(8.0).child(text_link(p, if none { "Add something to remember" } else { "See all memory" })),
+        Route::Memory,
+    );
+    section(
+        p,
+        "What Farstep remembers",
+        None,
+        review.into_iter().chain([rows(p, lines), row().w_full().child(all.key("all-memory"))]),
+    )
 }
 
 pub fn view(s: &State, p: &Palette) -> El {
-    let saved = s.data.preferences.as_ref();
-    let dirty = saved.is_some_and(|saved| saved.instructions != s.pref_text.text || saved.style != s.pref_style);
-
-    let about = col()
-        .w_full()
-        .gap(12.0)
-        .child(setting_head(
-            p,
-            "About you",
-            "What should agents know about you, and how do you want answers? For example your role, the language \
-             to write in, or rules to always follow.",
-        ))
-        .child(
-            row()
-                .w_full()
-                .h(174.0)
-                .py(8.0)
-                .px(10.0)
-                .radius(tokens::RADIUS_CONTROL)
-                .fill(p.sheet.c())
-                .border(1.0, p.line.c())
-                .child(
-                    text_input(&s.pref_text, sans(13.0, 19.5, 400.0))
-                        .key("preferences-about")
-                        .label("About you")
-                        .color(p.ink.c())
-                        .on_edit(|s: &mut State| {
-                            s.pref_notice = None;
-                            &mut s.pref_text
-                        })
-                        .grow(1.0),
-                ),
-        );
-    let style = col()
-        .w_full()
-        .gap(12.0)
-        .child(setting_head(p, "Response style", hint(s.pref_style)))
-        .child(row().child(segmented(p, &STYLES, s.pref_style, pick_style)));
-
-    let too_long = s.pref_text.text.chars().count() > LIMIT;
-    let save = button(p, "Save", true, 36.0).key("preferences-save");
-    let save = if dirty && !too_long { save.on_press(save_preferences) } else { save.opacity(0.5) };
-    let mut actions = row().w_full().pt(4.0).h(40.0).gap(8.0).items_center().justify_end();
-    if too_long {
-        actions = actions.child(label(
-            format!("Keep it under {LIMIT} characters."),
-            sans(tokens::TYPE_META, 18.75, 400.0),
-            p.danger.c(),
-        ));
-    } else if let Some(notice) = &s.pref_notice {
-        actions = actions.child(label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
-    }
-    let head =
-        page_head(p, "Preferences", "Every agent in every project and chat reads these before it answers.", None);
-    settings_scroll("preferences-page", [head, about, style, actions.child(save)])
+    page("preferences-page", [about(s, p), answers(s, p), saved(s, p).mt(-14.0), remembers(s, p)])
 }

@@ -421,7 +421,7 @@ fn rest(slot: &Slot, waker: &Waker, asked: &Receiver<()>, wait: Duration) {
     }
 }
 
-/// Check for updates: looks now. This device says what comes of it.
+/// Check for updates: looks now. General in Settings says what comes of it.
 pub fn check_now(s: &mut State) {
     if let Ok(mut updates) = s.update.lock()
         && !matches!(updates.step, Step::Checking | Step::Downloading(_))
@@ -630,7 +630,7 @@ pub fn pretend(s: &mut State) {
     }
 }
 
-/// Update in the sidebar, and Restart to update on This device.
+/// Update in the sidebar, and Restart to update on General.
 pub fn restart_now(s: &mut State, tx: &mut Tx) {
     restart(s, tx, false);
 }
@@ -661,7 +661,7 @@ pub fn when_idle(s: &mut State, tx: &mut Tx) {
     }
 }
 
-/// What This device says about updates, and the button beside it.
+/// What General says about updates, and the button beside it.
 pub fn status(s: &State) -> (String, Option<Offer>) {
     let Some(build) = BUILD else { return ("This is a local build. It does not update by itself.".into(), None) };
     let Ok(updates) = s.update.lock() else { return (format!("Build {build}."), None) };

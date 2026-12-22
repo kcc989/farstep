@@ -6,9 +6,7 @@ use std::path::PathBuf;
 use rune::{El, FileDialogOptions, Tx, col, row, text_input};
 
 use super::general::field_box;
-use super::parts::{
-    button, elevate, label, list_box, page_head, quiet_button, settings_scroll, window_head, window_page,
-};
+use super::parts::{button, elevate, label, list_box, quiet_button, window_head, window_page};
 use crate::app::{SkillsEditor, State, close_skills_editor, edit_settings, skills_job};
 use crate::customize::{self, SETTINGS_PATH};
 use crate::files;
@@ -359,8 +357,7 @@ fn hooks(s: &State, p: &Palette, settings: &ClaudeSettings) -> El {
 }
 
 pub fn view(s: &State, p: &Palette, general: bool) -> El {
-    let head = if general { page_head } else { window_head };
-    let head = head(
+    let head = window_head(
         p,
         if general { "General skills and plugins" } else { "Skills and plugins" },
         if general {
@@ -400,7 +397,7 @@ pub fn view(s: &State, p: &Palette, general: bool) -> El {
     children.push(kind_section(s, p, CustomizationKind::Agent, items, None));
     children.push(kind_section(s, p, CustomizationKind::Command, items, None));
     children.push(hooks(s, p, settings));
-    if general { settings_scroll("skills-page", children) } else { window_page(children) }
+    window_page(children)
 }
 
 fn save_skill(s: &mut State) {

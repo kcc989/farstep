@@ -61,12 +61,10 @@ pub enum Route {
     Project(String),
     /// `/p/:projectId/t/:threadId`: one worker thread.
     Thread(String, String),
-    /// `/settings`: credentials.
-    Settings,
+    /// `/settings/general`: how Farstep looks and works on this Mac.
+    General,
     /// `/settings/memory`: general memory and changes waiting for approval.
     Memory,
-    /// `/settings/device`: appearance, the owner token and the server.
-    Device,
     /// `/settings/usage`: plan limits, then tokens and cost by day, project and model.
     Usage,
     /// `/settings/preferences`: what every agent should know about the owner.
@@ -87,14 +85,16 @@ pub enum Route {
     Skills(String),
     /// `/settings/skills`: skills and plugins for every project and chat.
     GeneralSkills,
-    /// `/settings/controls`: agent controls for every project and chat.
-    Controls,
-    /// `/settings/models`: which models the pickers offer.
+    /// `/settings/models`: the accounts that run agents, and the models the pickers offer.
     Models,
     /// `/p/:projectId/controls`: the project's agent controls.
     ProjectControls(String),
-    /// `/settings/integrations`: the GitHub App and the Linear app agents act as.
-    Integrations,
+    /// `/settings/tools`: the services agents work in, and what agents may do.
+    Tools,
+    /// `/settings/account`: who the person is, their devices and how this app connects.
+    Account,
+    /// `/settings/team`: the people of this Farstep and the keys of shared projects.
+    Team,
 }
 
 impl Route {
@@ -112,46 +112,46 @@ impl Route {
             | Route::ProjectControls(id) => Some(id),
             Route::Home
             | Route::Projects
-            | Route::Settings
+            | Route::General
             | Route::Memory
-            | Route::Device
             | Route::GeneralSkills
-            | Route::Controls
             | Route::Models
             | Route::Usage
-            | Route::Integrations
+            | Route::Tools
+            | Route::Account
+            | Route::Team
             | Route::Preferences => None,
         }
     }
 
-    /// The project's settings: a window over the page (`window.rs`).
+    /// Settings, the account's or a project's: a window over the page (`window.rs`).
     pub fn is_window(&self) -> bool {
-        matches!(
-            self,
-            Route::ProjectSettings(_)
-                | Route::ProjectMemory(_)
-                | Route::Environment(_)
-                | Route::Mcp(_)
-                | Route::Skills(_)
-                | Route::ProjectControls(_)
-                | Route::Schedules(_)
-                | Route::ReviewAgents(_)
-        )
+        self.is_account()
+            || matches!(
+                self,
+                Route::ProjectSettings(_)
+                    | Route::ProjectMemory(_)
+                    | Route::Environment(_)
+                    | Route::Mcp(_)
+                    | Route::Skills(_)
+                    | Route::ProjectControls(_)
+                    | Route::Schedules(_)
+                    | Route::ReviewAgents(_)
+            )
     }
 
-    /// The account's settings, which have a sidebar of their own.
+    /// The account's settings.
     pub fn is_account(&self) -> bool {
         matches!(
             self,
-            Route::Settings
-                | Route::Memory
-                | Route::Device
-                | Route::GeneralSkills
-                | Route::Controls
-                | Route::Models
-                | Route::Usage
-                | Route::Integrations
+            Route::General
                 | Route::Preferences
+                | Route::Memory
+                | Route::Models
+                | Route::Tools
+                | Route::GeneralSkills
+                | Route::Account
+                | Route::Team
         )
     }
 }
@@ -215,10 +215,22 @@ pub struct Data {
     pub usage: Option<Vec<UsageRow>>,
     /// The owner's saved preferences, on the Preferences screen.
     pub preferences: Option<Preferences>,
-    /// The GitHub App and its installations, on Integrations: `None` while it loads, `Err` when it could not.
+    /// The GitHub App and its installations, on Tools: `None` while it loads, `Err` when it could not.
     pub github: Option<Result<GitHubStatus, ()>>,
-    /// The Linear app and its workspace, on Integrations.
+    /// The Linear app and its workspace, on Tools.
     pub linear: Option<Result<LinearStatus, ()>>,
+    /// The Cloudflare account that projects deploy to, on Tools.
+    pub cloudflare: Option<Result<crate::generated::contract::CloudflareStatus, ()>>,
+    /// The person who uses the app.
+    pub me: Option<crate::generated::contract::Member>,
+    /// Where they are signed in, and their passkeys, on Account.
+    pub devices: Vec<crate::generated::contract::Device>,
+    pub passkeys: Vec<crate::generated::contract::Passkey>,
+    /// The people of this Farstep, on Team: `None` when they could not be read.
+    pub members: Option<Vec<crate::generated::contract::Member>>,
+    /// The keys that shared projects run on, and what these projects cost this month.
+    pub team_credentials: Vec<Credential>,
+    pub team_spend: Option<crate::generated::contract::TeamSpend>,
 }
 
 /// Voice input in the message box (`VoiceInput.ts`).
@@ -239,12 +251,14 @@ pub const METER_BARS: usize = 160;
 pub struct State {
     /// The other side while two chats stand side by side (`beside.rs`).
     pub beside: Option<Box<State>>,
-    /// The page under the window of project settings, while that is open (`window.rs`).
+    /// The page under the window of settings, while that is open (`window.rs`).
     pub under: Option<Box<State>>,
-    /// Something saved in the window of project settings changes what the page under it shows.
+    /// Something saved in the window of settings changes what the page under it shows.
     pub page_is_old: bool,
-    /// The page that the account's settings go back to.
-    pub before: Option<Route>,
+    /// What the person typed in the search field of the settings window.
+    pub settings_query: rune::TextEdit,
+    /// The forms on Models, Account and Team.
+    pub account: crate::account::Page,
     /// This state is the right side.
     pub right: bool,
     /// The pointer is over the right side.
@@ -297,12 +311,12 @@ pub struct State {
     pub thread_filter: Filter,
     /// Light, dark or the system's choice.
     pub appearance: Appearance,
-    /// The owner token is on show (and can be edited) on This device.
+    /// The owner token is on show (and can be edited) in Connection details.
     pub show_token: bool,
     pub token_edit: rune::TextEdit,
-    /// The server field on This device.
+    /// The server field in Connection details.
     pub server: rune::TextEdit,
-    /// This device's Cloudflare Access service token fields.
+    /// This Mac's Cloudflare Access service token fields.
     pub access_id: rune::TextEdit,
     pub access_secret: rune::TextEdit,
     /// The web app's address for Sign in with browser.
@@ -323,7 +337,7 @@ pub struct State {
     pub show_hosts: bool,
     pub host_draft: rune::TextEdit,
     pub env_notice: Option<String>,
-    /// What the last save on This device did.
+    /// What the last save in Connection details did.
     pub device_notice: Option<String>,
     /// The form open on Skills and plugins, its fields, and why its last save failed.
     pub skills_editor: SkillsEditor,
@@ -357,10 +371,13 @@ pub struct State {
     pub pref_text: rune::TextEdit,
     pub pref_style: ResponseStyle,
     /// "Saved", or why saving failed.
-    pub pref_notice: Option<String>,
+    /// Whether the last save worked, until the next edit.
+    pub pref_notice: Option<Result<(), String>>,
+    /// What the fields held at the last look, and when an edit that is not saved came.
+    pub pref_seen: Option<((String, ResponseStyle), Option<f64>)>,
     /// A skill archive is being unpacked and stored.
     pub skills_uploading: bool,
-    /// A `farstep://connect` link waiting for the owner to confirm it on This device.
+    /// A `farstep://connect` link waiting for the owner to confirm it in Connection details.
     pub connect_link: Option<ConnectLink>,
     /// A newer build of the app, unpacked and ready to swap in.
     pub update: crate::update::Slot,
@@ -415,7 +432,7 @@ pub struct State {
     pub far_up: bool,
     /// How much of the transcript there was when the reader went up.
     pub seen: usize,
-    /// The forms on Settings > Integrations.
+    /// The forms on Settings > Tools.
     pub integrations: crate::integrations::Forms,
     /// The memory browser on Settings, Memory and on a project's settings.
     pub memory: crate::memory::Browser,
@@ -430,7 +447,7 @@ pub struct State {
 }
 
 /// What a `farstep://connect?api=…&token=…&accessId=…&accessSecret=…` link carries: the web
-/// app's This device page builds it so the Mac app needs no typing on first run.
+/// app's settings builds it so the Mac app needs no typing on first run.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ConnectLink {
     pub api: String,
@@ -483,11 +500,11 @@ pub fn parse_connect(url: &str) -> Option<ConnectLink> {
     (link.api.starts_with("https://") || local).then_some(link)
 }
 
-/// A link the system opened with the app: a connect link waits on This device for a yes.
+/// A link the system opened with the app: a connect link waits on General for a yes.
 pub fn open_url(s: &mut State, url: &str, _: &mut rune::Tx) {
     if let Some(link) = parse_connect(url) {
         s.connect_link = Some(link);
-        navigate(s, Route::Device);
+        navigate(s, Route::General);
     }
 }
 
@@ -508,7 +525,7 @@ pub fn accept_connect(s: &mut State) {
         Err(e) => format!("Could not save: {e}"),
     });
     s.server = rune::TextEdit::new(crate::config::api_url());
-    navigate(s, Route::Device);
+    navigate(s, Route::General);
 }
 
 /// The scheduled task form (`Schedules.ts` `Form`).
@@ -614,7 +631,8 @@ impl Default for State {
             goes: None,
             under: None,
             page_is_old: false,
-            before: None,
+            settings_query: rune::TextEdit::default(),
+            account: crate::account::Page::default(),
             route: Route::Home,
             data: Data::default(),
             now: now_ms(),
@@ -709,6 +727,7 @@ impl Default for State {
             pref_text: rune::TextEdit::default(),
             pref_style: ResponseStyle::Normal,
             pref_notice: None,
+            pref_seen: None,
             skills_uploading: false,
             connect_link: None,
             update: crate::update::Slot::default(),
@@ -807,6 +826,10 @@ pub enum Update {
     PreferencesSaved(Result<Preferences, String>),
     /// Sign in with browser ended: saved, cancelled (empty reason), or why not.
     BrowserSignedIn(Result<(), String>),
+    /// A change on Models, Account or Team ended, or why it failed.
+    Account(Result<crate::account::Done, String>),
+    /// What Cloudflare said to a token, or to Disconnect.
+    Cloudflare(Result<crate::generated::contract::CloudflareConnected, String>),
     /// GitHub's page that creates the App is ready to open, or why it is not.
     GitHubStarted(Result<String, String>),
     /// The GitHub integration as it is after a change, or why the change failed.
@@ -893,8 +916,8 @@ pub fn open_now(s: &mut State, route: Route) {
 /// Shows `route` at once with what is cached, and loads it in the background.
 pub fn navigate(s: &mut State, route: Route) {
     crate::window::make_way(s, &route);
-    if route.is_account() && !s.route.is_account() {
-        s.before = Some(s.route.clone());
+    if s.route == Route::Preferences {
+        save_preferences(s);
     }
     crate::beside::page_goes(s, &route);
     crate::transcripts::keep(s);
@@ -921,6 +944,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.far_up = false;
         s.open_steps.clear();
         s.integrations = crate::integrations::Forms::default();
+        s.account = crate::account::Page::default();
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
         s.issues = crate::issues::Panel::default();
@@ -999,6 +1023,7 @@ fn show_kept(data: &mut Data, kept: Data) {
     }
     data.project = data.project.take().or(kept.project);
     data.person = data.person.take().or(kept.person);
+    data.me = data.me.take().or(kept.me);
     data.model_settings = data.model_settings.take().or(kept.model_settings);
     data.plan_usage = data.plan_usage.take().or(kept.plan_usage);
     data.usage = data.usage.take().or(kept.usage);
@@ -1158,6 +1183,7 @@ pub fn fill_forms(s: &mut State) {
         s.pref_text = rune::TextEdit::new(saved.map(|saved| saved.instructions.clone()).unwrap_or_default());
         s.pref_style = saved.map_or(ResponseStyle::Normal, |saved| saved.style);
         s.pref_notice = None;
+        s.pref_seen = None;
     }
     if let Route::Environment(_) = &s.route {
         let env = s.data.environment.as_ref();
@@ -1279,7 +1305,7 @@ pub fn run_jobs(s: &mut State, job: impl FnOnce(&Client, &dyn Fn(Update) -> bool
     });
 }
 
-/// Saves the server field on This device and loads the screen from the new server.
+/// Saves the server field in Connection details and loads the screen from the new server.
 pub fn save_server(s: &mut State) {
     let url = s.server.text.trim().trim_end_matches('/').to_owned();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -1317,7 +1343,7 @@ pub fn save_access(s: &mut State) {
     navigate(s, s.route.clone());
 }
 
-/// Sign in with browser on This device: opens the web app's connect page and saves what it
+/// Sign in with browser in Connection details: opens the web app's connect page and saves what it
 /// hands back (server, owner token, Access sign-in). Pressed again while waiting, it stops.
 pub fn sign_in_with_browser(s: &mut State) {
     if let Some(cancel) = s.browser_sign_in.take() {
@@ -1344,7 +1370,7 @@ pub fn sign_in_with_browser(s: &mut State) {
     });
 }
 
-/// Saves a pasted owner token (Return in the token field on This device).
+/// Saves a pasted owner token (Return in the token field in Connection details).
 pub fn save_token(s: &mut State) {
     let token = s.token_edit.text.trim().to_owned();
     if token.is_empty() {
@@ -1365,7 +1391,7 @@ pub fn sign_out(s: &mut State) {
     let mut saved = crate::config::read();
     saved.token = None;
     s.device_notice = Some(match crate::config::write(&saved) {
-        Ok(()) => "Signed out. Press Show and paste the owner token to sign in again.".into(),
+        Ok(()) => "Signed out. Sign in with your browser, or paste a token.".into(),
         Err(e) => format!("Could not save: {e}"),
     });
     s.token_edit = rune::TextEdit::default();
@@ -1645,6 +1671,7 @@ fn poll_sides(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
 
 /// Applies what the loaders of one side sent since the last frame.
 fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
+    autosave(s, tx);
     let current = s.live.generation.load(Ordering::SeqCst);
     let mut changed = false;
     while let Ok((generation, update)) = s.live.inbox.try_recv() {
@@ -1885,9 +1912,11 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::ProviderModels(provider, read) => crate::models::lists_read(s, provider, read.map(|read| *read)),
             Update::PreferencesSaved(Ok(saved)) => {
                 s.data.preferences = Some(saved);
-                s.pref_notice = Some("Saved".into());
+                s.pref_notice = Some(Ok(()));
             }
-            Update::PreferencesSaved(Err(reason)) => s.pref_notice = Some(reason),
+            Update::PreferencesSaved(Err(reason)) => s.pref_notice = Some(Err(reason)),
+            Update::Account(result) => crate::account::settled(s, result),
+            Update::Cloudflare(result) => crate::integrations::cloudflare_answered(s, result),
             Update::PlanUsage(plans) => {
                 s.usage_refreshing = false;
                 if let Some(plans) = plans {
@@ -2173,8 +2202,9 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 
     // Every screen: the sidebar shows who is signed in.
     if let Ok(me) = client.call::<GetMe>(&()) {
-        data_out.person = Some(me.member.name);
-        data_out.person_id = Some(me.member.id);
+        data_out.person = Some(me.member.name.clone());
+        data_out.person_id = Some(me.member.id.clone());
+        data_out.me = Some(me.member);
     }
     if let Route::Project(id) | Route::Thread(id, _) = route {
         let thread_id = match route {
@@ -2188,7 +2218,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         let payload = GetControlsPayload { project_id: Some(id.clone()), thread_id: None };
         data_out.controls = client.call::<GetControls>(&payload).ok();
     }
-    if let Route::Controls = route {
+    if let Route::Tools | Route::Models = route {
         data_out.controls = client.call::<GetControls>(&GetControlsPayload { project_id: None, thread_id: None }).ok();
     }
     // The controls editor lists the project's skills.
@@ -2214,7 +2244,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             .unwrap_or_default();
     }
 
-    if *route == Route::Memory {
+    if let Route::Memory | Route::Preferences = route {
         data_out.pending = client.call::<ListPendingMemory>(&Default::default()).unwrap_or_default();
         data_out.general_memory =
             client.call::<ListMemory>(&ListMemoryPayload { project_id: None }).unwrap_or_default();
@@ -2236,8 +2266,11 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 
     // Every screen: the sidebar counts the ones to renew.
     data_out.credentials = client.call::<ListCredentials>(&()).unwrap_or_default();
-    if *route == Route::Integrations {
-        crate::integrations::load(client, &mut data_out);
+    match route {
+        Route::Tools => crate::integrations::load(client, &mut data_out),
+        Route::Account => crate::account::load(client, &mut data_out),
+        Route::Team => crate::account::load_team(client, &mut data_out),
+        _ => {}
     }
     if *route == Route::Preferences {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();
@@ -2446,7 +2479,7 @@ pub fn resolve_controls(view: &ControlsView) -> Effective {
 /// The layer the controls editor on show changes, and the ids it needs.
 pub fn controls_target(s: &State) -> Option<(ControlsScope, Option<String>, Option<String>)> {
     match &s.route {
-        Route::Controls => Some((ControlsScope::General, None, None)),
+        Route::Tools | Route::Models => Some((ControlsScope::General, None, None)),
         Route::ProjectControls(id) => Some((ControlsScope::Project, Some(id.clone()), None)),
         Route::Thread(id, _) | Route::Project(id) => {
             Some((ControlsScope::Chat, Some(id.clone()), Some(thread_on_show(s)?)))
@@ -2647,7 +2680,7 @@ pub fn report(
 pub fn customization_scope(route: &Route) -> Option<&str> {
     match route {
         Route::Skills(id) => Some(id),
-        Route::GeneralSkills => Some(GENERAL_SCOPE),
+        Route::GeneralSkills | Route::Tools => Some(GENERAL_SCOPE),
         _ => None,
     }
 }
@@ -2726,7 +2759,7 @@ pub fn connect_local(s: &mut State, provider: Provider, renew: Option<String>) {
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     std::thread::spawn(move || {
         let result = crate::connect::sign_in(provider, &cancel)
-            .and_then(|made| crate::connect::store(&client(), provider, &made, renew));
+            .and_then(|made| crate::connect::store(&client(), provider, &made, renew, false));
         if sender.send((0, Update::Connected(card, result))).is_ok()
             && let Some(wake) = &waker
         {
@@ -2982,9 +3015,47 @@ fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDeci
 }
 
 /// Saves Preferences; `Update::PreferencesSaved` keeps them or says why not.
+/// The most characters that About you takes (`PREFERENCES_LIMIT`).
+pub const PREFERENCES_LIMIT: usize = 4000;
+
+/// How long the typing must stop before About you saves (ms).
+const PAUSE: f64 = 600.0;
+
+/// Saves Preferences once the typing stops. An edit after that starts the wait again.
+fn autosave(s: &mut State, tx: &mut rune::Tx) {
+    if s.route != Route::Preferences || !s.data.loaded {
+        return;
+    }
+    let now = (s.pref_text.text.clone(), s.pref_style);
+    match &s.pref_seen {
+        Some((seen, at)) if *seen == now => {
+            if at.is_some_and(|at| now_ms() - at >= PAUSE) {
+                save_preferences(s);
+            }
+        }
+        seen => {
+            // The first look is what was loaded, and not an edit.
+            let edited = seen.as_ref().map(|_| now_ms());
+            if edited.is_some() {
+                s.pref_notice = None;
+                tx.wake_after(Duration::from_millis(PAUSE as u64 + 50));
+            }
+            s.pref_seen = Some((now, edited));
+        }
+    }
+}
+
+/// Saves Preferences when they changed.
 pub fn save_preferences(s: &mut State) {
     let preferences = Preferences { instructions: s.pref_text.text.clone(), style: s.pref_style };
-    s.pref_notice = None;
+    let fits = preferences.instructions.chars().count() <= PREFERENCES_LIMIT;
+    let new = s.data.preferences.as_ref().is_some_and(|saved| *saved != preferences);
+    if let Some((_, at)) = &mut s.pref_seen {
+        *at = None;
+    }
+    if !new || !fits {
+        return;
+    }
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     std::thread::spawn(move || {

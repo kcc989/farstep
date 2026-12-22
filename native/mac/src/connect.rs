@@ -239,20 +239,27 @@ fn watch(child: &Arc<Mutex<Child>>, cancel: &Arc<AtomicBool>, done: &Arc<AtomicB
 }
 
 /// Stores what the sign-in made on the server: the token sign-in asks for it, then answers
-/// Done or Failed.
-pub fn store(client: &Client, provider: Provider, token: &str, renew: Option<String>) -> Result<(), String> {
+/// Done or Failed. With `team` it is a key of the organization's, for shared projects.
+pub fn store(
+    client: &Client,
+    provider: Provider,
+    token: &str,
+    renew: Option<String>,
+    team: bool,
+) -> Result<(), String> {
+    let team = team.then_some(Some(true));
     let payload = StartAuthPayload {
         provider,
         label: crate::app::provider_name(provider).to_owned(),
         credential_id: renew.map(Some),
         method: Some(Some(StartAuthPayloadMethod::Token)),
-        team: None,
+        team,
     };
     let mut result = Err("The server ended the sign-in with no result.".to_owned());
     client
         .stream::<StartAuth>(&payload, |step| match step {
             AuthStep::NeedInput { session_id, .. } => {
-                match client.call::<AuthInput>(&AuthInputPayload { session_id, text: token.to_owned(), team: None }) {
+                match client.call::<AuthInput>(&AuthInputPayload { session_id, text: token.to_owned(), team }) {
                     Ok(()) => true,
                     Err(e) => {
                         result = Err(format!("Could not send the token: {e}"));

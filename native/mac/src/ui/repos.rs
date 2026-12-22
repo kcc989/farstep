@@ -57,7 +57,7 @@ fn note(text: impl Into<String>, color: rune::Color) -> El {
 /// What stands in place of the list until the App is made and installed (`connect`).
 fn connect(p: &Palette, status: &GitHubStatus, start: &Start) -> El {
     let (text, action) = match (&status.app, start) {
-        (_, Start::NotAdmin) => ("GitHub is not connected yet. An admin connects it in Settings > Integrations.", None),
+        (_, Start::NotAdmin) => ("GitHub is not connected yet. An admin connects it in Settings > Tools.", None),
         (Some(app), _) => (
             "One step is left: install the App and choose the repositories agents may use. They show up here.",
             Some(outside_button(
@@ -66,9 +66,7 @@ fn connect(p: &Palette, status: &GitHubStatus, start: &Start) -> El {
                 format!("https://github.com/apps/{}/installations/new", app.slug),
             )),
         ),
-        (None, Start::Failed) => {
-            ("The connection to GitHub could not be started. Try it in Settings > Integrations.", None)
-        }
+        (None, Start::Failed) => ("The connection to GitHub could not be started. Try it in Settings > Tools.", None),
         (None, _) => {
             let connect = match start {
                 Start::Ready(url) => outside_button(p, "Connect GitHub", url.clone()),
@@ -92,7 +90,7 @@ fn connect(p: &Palette, status: &GitHubStatus, start: &Start) -> El {
     };
     let settings = (status.app.is_none() && *start != Start::NotAdmin).then(|| {
         let text = if *start == Start::Failed { "Open Integrations" } else { "Use an organization" };
-        link(underlined(text, NOTE, p.ink2.c()).key("repo-integrations"), Route::Integrations)
+        link(underlined(text, NOTE, p.ink2.c()).key("repo-integrations"), Route::Tools)
     });
     col()
         .w_full()
