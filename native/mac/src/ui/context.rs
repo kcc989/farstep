@@ -9,7 +9,8 @@ use super::parts::{button, icon, label, link, quiet_button, spinner};
 use super::prose::prose_sized;
 use crate::app::{Route, State, ago};
 use crate::context::{self, Entry, Kind, Panel, Sort};
-use crate::generated::contract::{ProjectFile, Repository};
+use crate::files::MAX_FILE_BYTES;
+use crate::generated::contract::{ProjectFile, ProjectStorage, Repository};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
@@ -26,34 +27,39 @@ pub fn format_bytes(bytes: f64) -> String {
     format!("{shown} {}", UNITS[unit])
 }
 
-/// "Markdown", "Image", "PDF", "TS file" (`kindOf`).
+/// "Markdown", "PNG", "TS" (`kindOf`).
 fn type_of(file: &ProjectFile) -> String {
     let extension = file.path.rsplit_once('.').map(|(_, ext)| ext.to_lowercase()).unwrap_or_default();
-    if extension == "md" || extension == "markdown" {
-        "Markdown".into()
-    } else if file.content_type.starts_with("image/") {
-        "Image".into()
-    } else if file.content_type == "application/pdf" {
-        "PDF".into()
-    } else if extension.is_empty() {
-        "File".into()
-    } else {
-        format!("{} file", extension.to_uppercase())
+    match extension.as_str() {
+        "md" | "markdown" => "Markdown".into(),
+        "" => "File".into(),
+        other => other.to_uppercase(),
     }
 }
 
-/// The width the panel's contents have.
-const INNER: f32 = tokens::RAIL_WIDTH - 1.0 - 2.0 * PAD;
-const PAD: f32 = 20.0;
+/// "6h ago", "now" (`agoText`).
+fn ago_text(at: f64, now: f64) -> String {
+    let text = ago(at, now);
+    if text == "now" { text } else { format!("{text} ago") }
+}
 
-pub fn panel(s: &State, p: &Palette) -> El {
+const PAD: f32 = 20.0;
+/// The Edited column.
+const TIME: f32 = 92.0;
+
+/// `.rail-context`: a third of the window, from the threads' width to 480px.
+pub fn width_in(window: f32) -> f32 {
+    (window * 0.34).clamp(tokens::RAIL_WIDTH, 480.0).round()
+}
+
+pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     let now = &s.context;
     let body = match context::open_file(now) {
-        Some(file) => file_view(s, p, file),
+        Some(file) => file_view(s, p, file, width - 1.0 - 2.0 * PAD),
         None => listing(s, p),
     };
     let mut out = col()
-        .w(tokens::RAIL_WIDTH)
+        .w(width)
         .h_full()
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
@@ -66,7 +72,7 @@ pub fn panel(s: &State, p: &Palette) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .px(PAD)
-                .pt(6.0)
+                .pt(16.0)
                 .pb(16.0)
                 .gap(16.0)
                 .scroll(ScrollSpec { stick_bottom: false })
@@ -74,7 +80,7 @@ pub fn panel(s: &State, p: &Palette) -> El {
                 .children(body),
         );
     if let Some(storage) = now.storage.as_ref().filter(|_| context::open_file(now).is_none()) {
-        out = out.child(storage_meter(p, storage.used_bytes.0, storage.quota_bytes.0));
+        out = out.child(storage_box(p, now, storage));
     }
     out
 }
@@ -112,8 +118,8 @@ fn head(p: &Palette, now: &Panel) -> El {
     // A deep path keeps its last two parts: the rest would push the name out.
     let first = parts.len().saturating_sub(2);
     for (index, name) in parts.iter().enumerate().skip(first) {
-        let text = if index == first && first > 0 { "… /" } else { "/" };
-        crumbs = crumbs.child(label(text, style, p.ink3.c())).child(crumb(
+        let skipped = (index == first && first > 0).then(|| label("…", style, p.ink3.c()));
+        crumbs = crumbs.child(icon(&icons::CHEVRON_RIGHT, 13.0, p.ink3.c())).children(skipped).child(crumb(
             name,
             format!("ctx-crumb-{index}"),
             parts[..=index].join("/"),
@@ -145,12 +151,13 @@ fn head(p: &Palette, now: &Panel) -> El {
     });
     row()
         .w_full()
-        .pt(12.0)
-        .pb(6.0)
+        .h(48.0)
         .pl(PAD)
         .pr(PAD - 5.0)
         .gap(6.0)
         .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
         .child(crumbs)
         .children(busy)
         .child(tools)
@@ -274,10 +281,31 @@ fn instructions_card(s: &State, p: &Palette) -> El {
     let empty = text.trim().is_empty();
     let shown = if empty { "Tell Claude how to work in this project." } else { text };
     let current = text.to_owned();
-    card(p)
-        .key("ctx-instructions-card")
+    // `.ctx-doc`: the top of a page that goes on below the edge.
+    let page = col()
+        .w_full()
+        .h(96.0)
+        .pt(14.0)
+        .px(16.0)
+        .gap(4.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.raised.c())
+        .border(1.0, p.line.c())
         .child(card_title(p, "Instructions"))
-        .child(label(shown, sans(13.0, 19.5, 400.0), if empty { p.ink3.c() } else { p.ink2.c() }).wrap().max_lines(4))
+        .child(label(shown, sans(13.0, 19.5, 400.0), if empty { p.ink3.c() } else { p.ink2.c() }).wrap().max_lines(4));
+    let clear = rune::Color { a: 0.0, ..p.raised.c() };
+    let fade = el().h(34.0).linear_gradient(1.57, [(0.0, clear), (1.0, p.raised.c())]);
+    col()
+        .key("ctx-instructions-card")
+        .w_full()
+        .h(112.0)
+        .pt(16.0)
+        .px(16.0)
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.sunken.c())
+        .clip_rounded(tokens::RADIUS_CARD)
+        .child(page)
+        .child(fade.pin(None, Some(17.0), Some(0.0), Some(17.0)))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.context.instructions = Some(TextEdit::new(current.clone()));
             tx.focus("ctx-instructions", false);
@@ -315,17 +343,24 @@ fn repos_card(s: &State, p: &Palette) -> El {
     })))
 }
 
+/// A row of the list on its way to Pinned: the file's path.
+struct DraggedFile(String);
+
 /// The Pinned drop zone: dashed, with the pinned files listed in it.
 fn pinned(p: &Palette, files: &[ProjectFile]) -> El {
     let pins: Vec<&ProjectFile> = files.iter().filter(|file| file.pinned).collect();
     let zone = col()
+        .key("ctx-pinned-zone")
         .w_full()
         .padding(10.0)
         .radius(tokens::RADIUS_CARD)
         .border(1.0, p.ink3.c())
         .border_layout()
         .border_dash(3.0, 3.0)
-        .on_drop_files(|s: &mut State, paths: &[PathBuf], _: &mut Tx| context::upload(s, paths, true));
+        .on_drop_files(|s: &mut State, paths: &[PathBuf], _: &mut Tx| context::upload(s, paths, true))
+        .on_payload_drop_as(|s: &mut State, path: &DraggedFile, _, _: &mut Tx| {
+            context::pin(s, path.0.clone(), true);
+        });
     let zone = if pins.is_empty() {
         zone.min_h(72.0).center().child(note(p, "Drag a file here to pin it"))
     } else {
@@ -391,28 +426,20 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
     if now.folder.is_empty() && !searching {
         out.extend([instructions_card(s, p), repos_card(s, p), pinned(p, files)]);
     }
-    let entries = if searching {
+    let mut entries = if searching {
         context::matching(files, &now.folder, query, now.sort)
     } else {
         context::entries_in(files, &now.folder, now.sort)
     };
-    let small = sans(12.0, 18.0, 400.0);
+    if now.reversed {
+        entries.reverse();
+    }
     let columns = row()
         .w_full()
-        .py(6.0)
-        .justify_between()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
-        .child(label(if now.sort == Sort::Name { "Name ↓" } else { "Name" }, small, p.ink3.c()))
-        .child(label(
-            match now.sort {
-                Sort::Edited => "Edited ↓",
-                Sort::Name => "Edited",
-                Sort::Size => "Edited, by size",
-            },
-            small,
-            p.ink3.c(),
-        ));
+        .child(column_head(p, now, Sort::Name).grow(1.0))
+        .child(column_head(p, now, Sort::Edited).w(TIME));
     let list = if now.storage.is_none() {
         note(p, "Loading files").mt(8.0)
     } else if entries.is_empty() {
@@ -425,7 +452,7 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
         };
         note(p, text).mt(8.0)
     } else {
-        col().w_full().children(entries.iter().map(|entry| entry_row(p, now, entry, s.now, searching)))
+        col().w_full().children(entries.iter().map(|entry| entry_row(s, p, entry, searching)))
     };
     out.push(
         col()
@@ -440,13 +467,48 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
     out
 }
 
+/// The head of a column: a press orders the list by it, a second press turns the order around.
+fn column_head(p: &Palette, now: &Panel, sort: Sort) -> El {
+    let on = now.sort == sort;
+    let arrow = if !on {
+        ""
+    } else if now.reversed {
+        " ↑"
+    } else {
+        " ↓"
+    };
+    let name = if sort == Sort::Name { "Name" } else { "Edited" };
+    row()
+        .key(format!("ctx-column-{name}"))
+        .py(8.0)
+        .child(label(format!("{name}{arrow}"), sans(12.5, 18.75, 400.0), if on { p.ink.c() } else { p.ink3.c() }))
+        .on_press(move |s: &mut State| context::sort_by(s, sort))
+}
+
+/// `.ctx-thumb`: a small picture of an image file, loaded when its row comes on screen.
+fn small_picture(s: &State, p: &Palette, file: &ProjectFile) -> El {
+    let tile = el().size(32.0, 40.0).radius(6.0).fill(p.sunken.c()).border(1.0, p.line.c()).clip_rounded(6.0);
+    match s.thumbs.get(&context::small_key(file)) {
+        Some(image) => tile.child(el().size(32.0, 40.0).pixels_fit(image.pixels(), rune::SurfaceFit::Fill)),
+        None => {
+            let file = file.clone();
+            tile.on_visible(move |s: &mut State, on, _| {
+                if on {
+                    context::ask_small(s, &file);
+                }
+            })
+        }
+    }
+}
+
 /// A folder or a file. `searching` shows the folder a found file is in.
-fn entry_row(p: &Palette, now: &Panel, entry: &Entry<'_>, at: f64, searching: bool) -> El {
+fn entry_row(s: &State, p: &Palette, entry: &Entry<'_>, searching: bool) -> El {
+    let now = &s.context;
     let small = sans(12.0, 18.0, 400.0);
     let (glyph, ink, path, meta) = match entry {
         Entry::Folder { path, count, .. } => {
             let files = if *count == 1 { "1 file".to_owned() } else { format!("{count} files") };
-            (&icons::FOLDER, p.signal.c(), path.as_str(), format!("Folder · {files}"))
+            (&icons::FOLDER, p.ink2.c(), path.as_str(), format!("Folder · {files}"))
         }
         Entry::File { file, .. } => {
             let parent = file.path.rsplit_once('/').map(|(parent, _)| parent).filter(|_| searching);
@@ -463,7 +525,10 @@ fn entry_row(p: &Palette, now: &Panel, entry: &Entry<'_>, at: f64, searching: bo
         .py(10.0)
         .gap(12.0)
         .items_center()
-        .child(el().w(24.0).h(32.0).center().child(icon(glyph, 20.0, ink)))
+        .child(match entry {
+            Entry::File { file, .. } if context::has_thumb(file) => small_picture(s, p, file),
+            _ => el().size(32.0, 40.0).center().child(icon(glyph, 22.0, ink)),
+        })
         .child(
             col()
                 .grow(1.0)
@@ -473,7 +538,7 @@ fn entry_row(p: &Palette, now: &Panel, entry: &Entry<'_>, at: f64, searching: bo
                 .child(label(entry.name(), sans(13.5, 20.25, 500.0), p.ink.c()).truncate())
                 .child(label(meta, small, p.ink3.c()).truncate()),
         )
-        .child(label(ago(entry.updated_at(), at), small, p.ink3.c()))
+        .child(label(ago_text(entry.updated_at(), s.now), small, p.ink3.c()).w(TIME))
         .on_press(
             move |s: &mut State| {
                 if folder { context::open_folder(s, of.clone()) } else { context::open(s, of.clone()) }
@@ -490,6 +555,12 @@ fn entry_row(p: &Palette, now: &Panel, entry: &Entry<'_>, at: f64, searching: bo
         None,
         None,
     );
+    let open = match entry {
+        Entry::File { file, name } => {
+            open.drag_payload(DraggedFile(file.path.clone())).drag_preview_label((*name).to_owned())
+        }
+        Entry::Folder { .. } => open,
+    };
     col()
         .key(format!("ctx-row-{path}"))
         .w_full()
@@ -501,7 +572,7 @@ fn entry_row(p: &Palette, now: &Panel, entry: &Entry<'_>, at: f64, searching: bo
 }
 
 /// The open file: Markdown, text or an image. Text can be edited.
-fn file_view(s: &State, p: &Palette, file: &ProjectFile) -> Vec<El> {
+fn file_view(s: &State, p: &Palette, file: &ProjectFile, inner: f32) -> Vec<El> {
     let now = &s.context;
     if let Some(draft) = &now.draft {
         return vec![
@@ -512,7 +583,8 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile) -> Vec<El> {
     }
     let kind = context::kind_of(file);
     let text = now.text.as_ref().filter(|(path, ..)| *path == file.path).map(|(.., text)| text);
-    let about = format!("{} · {} · edited {}", type_of(file), format_bytes(file.size.0), ago(file.updated_at.0, s.now));
+    let about =
+        format!("{} · {} · edited {}", type_of(file), format_bytes(file.size.0), ago_text(file.updated_at.0, s.now));
     let mut meta = row()
         .w_full()
         .min_h(28.0)
@@ -529,7 +601,7 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile) -> Vec<El> {
         (Kind::Other, _) => note(p, "This file has no preview here. Download it to open it. Agents can still use it."),
         (Kind::Image, _) => match s.thumbs.get(&context::image_key(file)) {
             Some(image) => el()
-                .size(INNER, INNER)
+                .size(inner, inner)
                 .radius(tokens::RADIUS_CONTROL)
                 .fill(p.sunken.c())
                 .clip_rounded(tokens::RADIUS_CONTROL)
@@ -545,24 +617,47 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile) -> Vec<El> {
     vec![meta, body]
 }
 
-/// `.ctx-storage`: what is left of the project's quota, and a 96px meter.
-fn storage_meter(p: &Palette, used: f64, quota: f64) -> El {
+/// `.ctx-storage`: what is left of the project's quota, a 72px meter, and the details.
+fn storage_box(p: &Palette, now: &Panel, storage: &ProjectStorage) -> El {
+    let (used, quota) = (storage.used_bytes.0, storage.quota_bytes.0);
     let share = if quota == 0.0 { 0.0 } else { (used / quota).min(1.0) };
-    let fill = (share * 100.0).max(if used > 0.0 { 2.0 } else { 0.0 }) as f32 / 100.0 * 96.0;
-    row()
+    let fill = (share * 100.0).max(if used > 0.0 { 2.0 } else { 0.0 }) as f32 / 100.0 * 72.0;
+    let line = row()
         .w_full()
-        .py(14.0)
-        .px(PAD)
         .gap(8.0)
         .items_center()
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
-        .border_layout()
         .child(label("Project storage", sans(13.0, 19.5, 500.0), p.ink.c()))
         .child(
             label(format!("{} left", format_bytes((quota - used).max(0.0))), sans(13.0, 19.5, 400.0), p.ink3.c())
                 .grow(1.0),
         )
         .child(
-            el().w(96.0).h(4.0).radius(999.0).fill(p.line.c()).child(el().w(fill).h(4.0).radius(999.0).fill(p.ink.c())),
+            el().w(72.0).h(4.0).radius(999.0).fill(p.line.c()).child(el().w(fill).h(4.0).radius(999.0).fill(p.ink.c())),
         )
+        .child(
+            small_button(p, &icons::INFO, 16.0, now.storage_open, "About project storage")
+                .key("ctx-storage-about")
+                .on_press(|s: &mut State| s.context.storage_open = !s.context.storage_open),
+        );
+    let about = now.storage_open.then(|| {
+        let files = match storage.files.len() {
+            1 => "1 file".to_owned(),
+            count => format!("{count} files"),
+        };
+        let (used, quota, most) = (format_bytes(used), format_bytes(quota), format_bytes(MAX_FILE_BYTES as f64));
+        let text = format!("{used} of {quota} used by {files}. A file can be up to {most}.");
+        label(text, sans(12.0, 18.0, 400.0), p.ink3.c()).wrap()
+    });
+    col().w_full().px(8.0).pb(8.0).child(
+        col()
+            .w_full()
+            .py(8.0)
+            .pl(12.0)
+            .pr(8.0)
+            .gap(4.0)
+            .radius(tokens::RADIUS_CARD)
+            .fill(p.sunken.c())
+            .child(line)
+            .children(about),
+    )
 }

@@ -54,7 +54,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let shown = s.under.as_deref().unwrap_or(s);
     let other = shown.beside.as_deref();
     let (page, second) = if shown.right { (other.unwrap_or(shown), Some(shown)) } else { (shown, other) };
-    let room = cx.window_width() >= crate::beside::ROOM;
+    let window = cx.window_width();
+    let room = window >= crate::beside::ROOM;
     let second = second.filter(|_| room);
     let split = second.is_some();
 
@@ -84,7 +85,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     row()
                         .w_full()
                         .h_full()
-                        .child(side(page, &p, split, room))
+                        .child(side(page, &p, split, window))
                         .children(second.map(|second| beside(second, &p))),
                 ),
         )
@@ -96,12 +97,12 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// One side: its screen, and the pointer over it puts it in use.
-fn side(s: &State, p: &Palette, split: bool, room: bool) -> El {
+fn side(s: &State, p: &Palette, split: bool, window: f32) -> El {
     let right = s.right;
     let sheet = match &s.route {
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
-        Route::Project(_) => chat::view(s, p, split, room),
+        Route::Project(_) => chat::view(s, p, split, window),
         Route::Thread(..) => thread::view(s, p, split),
         Route::Memory => memory::view(s, p),
         Route::Device => device::view(s, p),
@@ -143,5 +144,5 @@ fn beside(s: &State, p: &Palette) -> El {
         .key("beside-close")
         .on_press(crate::beside::close)
         .pin(Some(14.0), Some(10.0), None, None);
-    side(s, p, true, true).border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(close)
+    side(s, p, true, crate::beside::ROOM).border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(close)
 }
