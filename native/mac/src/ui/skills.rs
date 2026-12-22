@@ -7,7 +7,7 @@ use rune::{El, FileDialogOptions, Tx, col, row, text_input};
 
 use super::general::field_box;
 use super::parts::{
-    button, elevate, label, list_box, page_head, quiet_button, settings_page, window_head, window_page,
+    button, elevate, label, list_box, page_head, quiet_button, settings_scroll, window_head, window_page,
 };
 use crate::app::{SkillsEditor, State, close_skills_editor, edit_settings, skills_job};
 use crate::customize::{self, SETTINGS_PATH};
@@ -400,7 +400,7 @@ pub fn view(s: &State, p: &Palette, general: bool) -> El {
     children.push(kind_section(s, p, CustomizationKind::Agent, items, None));
     children.push(kind_section(s, p, CustomizationKind::Command, items, None));
     children.push(hooks(s, p, settings));
-    if general { settings_page(children) } else { window_page(children) }
+    if general { settings_scroll("skills-page", children) } else { window_page(children) }
 }
 
 fn save_skill(s: &mut State) {

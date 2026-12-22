@@ -514,10 +514,16 @@ pub fn link(element: El, route: Route) -> El {
     element.on_press(move |s: &mut State| go(s, route.clone()))
 }
 
-/// `.page.settings-page`: the centred 824px column of a settings screen.
+/// `.page.settings-page`: the centred 824px column of a settings screen. It keeps its own height:
+/// a scroll view around it has nothing to scroll when the column is as tall as the view.
 pub fn settings_page(children: impl IntoIterator<Item = El>) -> El {
     let page = col().w_full().max_w(824.0).pt(48.0).px(32.0).pb(72.0).gap(28.0).children(children);
-    col().w_full().h_full().items_center().child(page)
+    col().w_full().items_center().child(page)
+}
+
+/// `settings_page` in its own scroll view.
+pub fn settings_scroll(key: &'static str, children: impl IntoIterator<Item = El>) -> El {
+    col().key(key).w_full().h_full().scroll(rune::ScrollSpec { stick_bottom: false }).child(settings_page(children))
 }
 
 /// `.page-head`: title and sub line, with an optional action at the right.
