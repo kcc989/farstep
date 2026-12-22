@@ -24,6 +24,8 @@ export interface Reading {
   readonly plan: string | null;
   readonly windows: ReadonlyArray<UsageWindow>;
   readonly balance: { readonly remainingUsd: number; readonly limitUsd: number | null } | null;
+  /** ChatGPT credits, which are not dollars. */
+  readonly credits: number | null;
 }
 
 const maybe = <S extends Schema.Top>(schema: S) => Schema.optional(Schema.NullOr(schema));
@@ -137,15 +139,14 @@ export const codexReading = (usage: typeof CodexUsage.Type, now: number): Readin
   if (secondary !== null && secondary !== undefined)
     windows.push(codexWindow(secondary, "Weekly", now));
 
-  const balance = usage.credits?.balance ?? 0;
+  // The Codex CLI prints this number as "N credits": it is not an amount of money.
+  const credits = usage.credits?.balance ?? 0;
 
   return {
     plan: usage.plan_type ?? null,
     windows,
-    balance:
-      balance > 0 && usage.credits?.has_credits !== false
-        ? { remainingUsd: balance, limitUsd: null }
-        : null,
+    balance: null,
+    credits: credits > 0 && usage.credits?.has_credits !== false ? credits : null,
   };
 };
 
@@ -191,7 +192,7 @@ export const openRouterReading = (
         ? { remainingUsd: remaining, limitUsd: limit }
         : null;
 
-  return { plan: key.data.is_free_tier === true ? "free" : null, windows, balance };
+  return { plan: key.data.is_free_tier === true ? "free" : null, windows, balance, credits: null };
 };
 
 /* ---------- Antigravity ---------- */
@@ -230,6 +231,17 @@ const firstText = (...values: ReadonlyArray<string | null | undefined>) =>
   values.find((value): value is string => value !== null && value !== undefined && value !== "") ??
   null;
 
+/** "Gemini Models" and "Five Hour Limit Remaining" as "Gemini, 5-hour". */
+const agyLabel = (group: string | null, bucket: string) => {
+  const name =
+    bucket
+      .replace(/\s+remaining$/i, "")
+      .replace(/\s+limit$/i, "")
+      .replace(/^five[ -]hour$/i, "5-hour") || bucket;
+
+  return group === null ? name : `${group.replace(/\s+models$/i, "")}, ${name}`;
+};
+
 export const agyReading = (report: typeof AgyReport.Type): Reading => {
   const groups = report.command?.data?.groups ?? report.groups ?? [];
   const windows: Array<UsageWindow> = [];
@@ -255,14 +267,14 @@ export const agyReading = (report: typeof AgyReport.Type): Reading => {
       const reset = firstText(bucket.reset_time, bucket.resetTime);
 
       windows.push({
-        label: groupName === null ? name : `${groupName}, ${name}`,
+        label: agyLabel(groupName, name),
         usedPercent: clamp((1 - fraction) * 100),
         resetsAt: reset === null ? null : isoMs(reset),
       });
     }
   }
 
-  return { plan: null, windows, balance: null };
+  return { plan: null, windows, balance: null, credits: null };
 };
 
 /** The JSON object in `agy usage --json` output, which may follow other lines. */

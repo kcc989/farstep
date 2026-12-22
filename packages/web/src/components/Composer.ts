@@ -16,7 +16,7 @@ import {
   SetControls,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
-import { money, tokenCount } from "../ui/View.ts";
+import { creditCount, money, tokenCount } from "../ui/View.ts";
 import { ControlsEditor, modeHint, modeLabel, skillNames } from "./Controls.ts";
 
 /**
@@ -587,6 +587,9 @@ export const UsageRing = Html.component({
                 plan === undefined || plan.balance === null
                   ? null
                   : line("Balance", `${money(plan.balance.remainingUsd)} left`),
+                plan?.credits === undefined || plan.credits === null
+                  ? null
+                  : line("Credits", `${creditCount(plan.credits)} left`),
                 h.button
                   .class("button usage-compact")
                   .attr("type", "button")

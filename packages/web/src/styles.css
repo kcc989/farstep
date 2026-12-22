@@ -7106,8 +7106,9 @@ button.attach-chip:hover {
 
 .plan-window-text {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 0 8px;
   color: var(--ink-2);
   font-size: 13px;
 }

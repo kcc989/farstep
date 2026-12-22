@@ -53,6 +53,8 @@ export const PlanUsage = Schema.Struct({
   balance: Schema.NullOr(
     Schema.Struct({ remainingUsd: Schema.Number, limitUsd: Schema.NullOr(Schema.Number) }),
   ),
+  /** ChatGPT credits left. They are not dollars, and their price varies. */
+  credits: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   /** Epoch milliseconds when the numbers were read; null when never read. */
   checkedAt: Schema.NullOr(Schema.Number),
   /** Why numbers are missing or how they were read, in plain words. */
