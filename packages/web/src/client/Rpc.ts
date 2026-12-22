@@ -153,7 +153,7 @@ export class UpdateProject extends UiRpc.CommandService<UpdateProject>()("farste
   group: Api,
   client: ApiClient,
   tag: "UpdateProject",
-  invalidates: () => [ProjectsTag, ProjectsTag],
+  invalidates: () => [ProjectsTag, ThreadsTag, ControlsTag],
 }) {}
 
 export class DeleteProject extends UiRpc.CommandService<DeleteProject>()("farstep/DeleteProject", {
@@ -494,6 +494,17 @@ export class GetModelSettings extends UiRpc.QueryService<GetModelSettings>()(
     tag: "GetModelSettings",
     tags: [ModelSettingsTag],
     staleTime: "1 minute",
+  },
+) {}
+
+export class ListModelEfforts extends UiRpc.QueryService<ListModelEfforts>()(
+  "farstep/ListModelEfforts",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListModelEfforts",
+    tags: [ModelSettingsTag],
+    staleTime: "1 hour",
   },
 ) {}
 

@@ -3531,6 +3531,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return yield* setSummary({ model: choice ?? current.context?.model ?? null });
           }),
 
+        /**
+         * The owner changed this chat's model or effort in the project's settings: the chat's
+         * own pick of it goes. `model` undefined leaves the model as it is.
+         */
+        followProject: (model: ModelChoice | null | undefined, effort: boolean) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            live = null;
+
+            yield* saveMeta({
+              ...current,
+              override: model === undefined ? current.override : null,
+              context:
+                current.context === null || model === undefined
+                  ? current.context
+                  : { ...current.context, model },
+              controls: effort
+                ? patchControls(current.controls ?? {}, { effort: null })
+                : (current.controls ?? {}),
+            });
+
+            if (model !== undefined) yield* setSummary({ model });
+          }),
+
         /** After a re-auth: resume the turn that was waiting on the credential. */
         retry: () =>
           Effect.gen(function* () {

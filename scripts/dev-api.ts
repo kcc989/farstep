@@ -25,7 +25,9 @@ import {
   type Credential,
   DEFAULT_MODELS,
   EMPTY_MODEL_SETTINGS,
+  knownModels,
   type ModelSettings,
+  Provider,
 } from "@farstep/contract/Credential";
 import type { Environment } from "@farstep/contract/Environment";
 import { Invalid, NotFound } from "@farstep/contract/Errors";
@@ -40,6 +42,7 @@ import {
 } from "@farstep/contract/Ids";
 import { formatSearch } from "@farstep/contract/Web";
 import { Card, formatCard } from "@farstep/contract/Card";
+import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
 import { scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
@@ -1066,11 +1069,23 @@ const controlLayers = new Map<string, Controls>([
   [projectId, { servers: { sentry: false } }],
 ]);
 
-const controlsView = (key: string | null, threadId: string | null) => ({
-  general: controlLayers.get("general") ?? {},
-  project: key === null ? null : (controlLayers.get(key) ?? {}),
-  chat: threadId === null ? null : (controlLayers.get(`chat:${threadId}`) ?? {}),
-});
+const controlsView = (key: string | null, threadId: string | null) => {
+  const project = projects.find((item) => item.id === key);
+  const kind = threadId === null ? undefined : threads.get(threadId)?.summary.kind;
+  const effort = kind === "orchestrator" ? project?.orchestratorEffort : project?.threadEffort;
+
+  return {
+    general: controlLayers.get("general") ?? {},
+    project:
+      key === null
+        ? null
+        : patchControls(
+            controlLayers.get(key) ?? {},
+            kind === undefined ? {} : { effort: effort ?? null },
+          ),
+    chat: threadId === null ? null : (controlLayers.get(`chat:${threadId}`) ?? {}),
+  };
+};
 
 addThread(summary("thr_kill", "Run kill test on Mode B", "Working", 1), [
   Entry.cases.User.make({
@@ -2400,6 +2415,16 @@ const handlers = Api.toLayer({
     }),
 
   GetModelSettings: () => Effect.sync(() => modelSettings),
+  ListModelEfforts: () =>
+    Effect.sync(() =>
+      Provider.literals.flatMap((provider) =>
+        knownModels(modelSettings, provider).map((model) => ({
+          provider,
+          model,
+          efforts: effortsOf(provider, model),
+        })),
+      ),
+    ),
   ListProviderModels: ({ provider }) =>
     Effect.sync(() =>
       provider === "antigravity-subscription"

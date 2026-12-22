@@ -8,7 +8,7 @@ import {
 } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { resolveControls } from "@farstep/contract/Controls";
-import { hueOf, iconOf, type Project, repositoryHost } from "@farstep/contract/Project";
+import { hueOf, iconOf, modelOf, type Project, repositoryHost } from "@farstep/contract/Project";
 import {
   ATTACHMENTS_FOLDER,
   type Attachment,
@@ -2081,7 +2081,8 @@ const modelPicker = (
   credentials: ReadonlyArray<Credential>,
   modelSettings: ModelSettings,
 ) => {
-  const effective = summary.model ?? project?.model ?? null;
+  const inherited = project === null ? null : modelOf(project, summary.kind);
+  const effective = summary.model ?? inherited;
 
   const options = credentials.flatMap((item) => {
     const models = pickerModels(modelSettings, item.provider);
@@ -2105,9 +2106,8 @@ const modelPicker = (
       options,
       favorites: modelSettings.favorites ?? [],
       current: choiceValue(summary.model),
-      defaultLabel:
-        project?.model == null ? "Default" : `Default (${modelName(project.model.model)})`,
-      defaultModel: project?.model?.model ?? null,
+      defaultLabel: inherited === null ? "Default" : `Default (${modelName(inherited.model)})`,
+      defaultModel: inherited?.model ?? null,
       note: "Applies to this thread. Change the list in Settings > Models.",
       ariaLabel: "Model for this thread",
     },
@@ -3582,7 +3582,10 @@ export const ThreadPageNoDeps = Html.component({
           project?.name ?? (starting === null ? "Project" : chatTitle(starting.text));
 
         const now = Date.now();
-        const effective = summary?.model ?? project?.model ?? null;
+
+        const effective =
+          summary?.model ??
+          (project === null ? null : modelOf(project, summary?.kind ?? "orchestrator"));
 
         const credential =
           effective === null

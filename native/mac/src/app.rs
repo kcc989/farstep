@@ -31,7 +31,8 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{
-    EmptyPayload, GetModelSettings, ModelSettings, SaveModelSettings, SaveModelSettingsPayload,
+    EmptyPayload, GetModelSettings, ListModelEfforts, ModelEfforts, ModelSettings, SaveModelSettings,
+    SaveModelSettingsPayload,
 };
 use crate::generated::contract::{
     Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpEventSubscriptions,
@@ -190,6 +191,8 @@ pub struct Data {
     pub customization: Option<ProjectCustomization>,
     /// The owner's changes to the model pickers (Settings > Models).
     pub model_settings: Option<ModelSettings>,
+    /// The effort levels of the known models, for Project settings.
+    pub model_efforts: Vec<ModelEfforts>,
     /// The tool and permission controls that apply to the thread or chat on show.
     pub controls: Option<ControlsView>,
     /// Each plan's limits on the Usage screen; `None` while they load.
@@ -309,7 +312,9 @@ pub struct State {
     /// The skill, subagent or command whose Delete was pressed once.
     pub confirm_delete: Option<String>,
     /// The default model on the project's General settings, until saved.
-    pub project_model: Option<ModelChoice>,
+    /// The models and efforts in Project settings, General.
+    pub project_orchestrator: RoleModel,
+    pub project_thread: RoleModel,
     /// The thread title being typed while renaming.
     pub renaming: Option<rune::TextEdit>,
     /// Approval answers sent and not yet in the transcript, by approval id.
@@ -641,7 +646,8 @@ impl Default for State {
             repo_picker: None,
             project_repos: Vec::new(),
             read: false,
-            project_model: None,
+            project_orchestrator: RoleModel::default(),
+            project_thread: RoleModel::default(),
             renaming: None,
             tools_open: false,
             usage_open: false,
@@ -983,12 +989,61 @@ fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>) {
     }
 }
 
+/// Who a model is for: the orchestrator (the project chat), or the threads it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Orchestrator,
+    Thread,
+}
+
+/// One role's model and effort. No effort is the default.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RoleModel {
+    pub model: Option<ModelChoice>,
+    pub effort: Option<Effort>,
+}
+
+/// The model a project gives its orchestrator, or its other threads (`modelOf`).
+pub fn project_model(project: &Project, role: Role) -> Option<&ModelChoice> {
+    let own = project.orchestrator_model.as_ref().and_then(Option::as_ref);
+    own.filter(|_| role == Role::Orchestrator).or(project.model.as_ref())
+}
+
+/// The model the thread on show gets from its project.
+pub fn inherited_model(s: &State) -> Option<&ModelChoice> {
+    let worker = s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Worker);
+    project_model(s.data.project.as_ref()?, if worker { Role::Thread } else { Role::Orchestrator })
+}
+
+/// What the project has saved for one role.
+pub fn saved_role(project: &Project, role: Role) -> RoleModel {
+    let effort = match role {
+        Role::Orchestrator => project.orchestrator_effort,
+        Role::Thread => project.thread_effort,
+    };
+    RoleModel { model: project_model(project, role).cloned(), effort: effort.flatten() }
+}
+
+/// The levels a model takes; none when its effort cannot be set (`effortsOf`).
+pub fn efforts_of(s: &State, choice: Option<&ModelChoice>) -> Vec<Effort> {
+    let Some(choice) = choice else { return Vec::new() };
+    let Some(credential) = s.data.credentials.iter().find(|item| item.id == choice.credential_id) else {
+        return Vec::new();
+    };
+    s.data
+        .model_efforts
+        .iter()
+        .find(|item| item.provider == credential.provider && item.model == choice.model)
+        .map_or_else(|| vec![Effort::Low, Effort::Medium, Effort::High], |item| item.efforts.clone())
+}
+
 /// Puts what the Api holds into the form fields of the screen on show (and Discard).
 pub fn fill_forms(s: &mut State) {
     if let (Route::ProjectSettings(_), Some(project)) = (&s.route, &s.data.project) {
         s.project_name = rune::TextEdit::new(project.name.clone());
         s.project_instructions = rune::TextEdit::new(project.instructions.clone());
-        s.project_model = project.model.clone();
+        s.project_orchestrator = saved_role(project, Role::Orchestrator);
+        s.project_thread = saved_role(project, Role::Thread);
         s.project_repos = project.repositories.clone();
     }
     if s.route == Route::Preferences {
@@ -1022,7 +1077,10 @@ pub fn save_project(s: &mut State) {
         instructions: Some(Some(s.project_instructions.text.clone())),
         repositories: Some(Some(s.project_repos.clone())),
         environment_id: None,
-        model: Some(s.project_model.clone().filter(|choice| !choice.model.trim().is_empty())),
+        model: Some(s.project_thread.model.clone()),
+        orchestrator_model: Some(s.project_orchestrator.model.clone()),
+        orchestrator_effort: Some(s.project_orchestrator.effort),
+        thread_effort: Some(s.project_thread.effort),
         pinned: None,
         icon: None,
         hue: None,
@@ -1059,6 +1117,9 @@ pub fn save_environment(s: &mut State) {
             repositories: None,
             environment_id: Some(Some(saved.id)),
             model: None,
+            orchestrator_model: None,
+            orchestrator_effort: None,
+            thread_effort: None,
             pinned: None,
             icon: None,
             hue: None,
@@ -1377,6 +1438,9 @@ fn start_chat(client: &Client, text: &str, files: &[Staged], model: Option<Model
             repositories: None,
             environment_id: None,
             model: Some(Some(model)),
+            orchestrator_model: None,
+            orchestrator_effort: None,
+            thread_effort: None,
             pinned: None,
             icon: None,
             hue: None,
@@ -1964,6 +2028,11 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     {
         data_out.model_settings = client.call::<GetModelSettings>(&EmptyPayload {}).ok();
     }
+    if matches!(route, Route::ProjectSettings(_)) {
+        data_out.model_efforts = client.call::<ListModelEfforts>(&EmptyPayload {}).unwrap_or_default();
+        // The effort from Settings, which a role with none of its own gets.
+        data_out.controls = client.call::<GetControls>(&GetControlsPayload { project_id: None, thread_id: None }).ok();
+    }
     data_out
 }
 
@@ -2026,11 +2095,6 @@ pub fn suggested_models(provider: Provider) -> &'static [&'static str] {
         Provider::OpenrouterKey => &["anthropic/claude-sonnet-5.5", "openai/gpt-5", "google/gemini-3-pro"],
         Provider::AnthropicKey => &["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     }
-}
-
-/// A credential's name: its label, or its provider's.
-pub fn credential_name(credential: &Credential) -> String {
-    if credential.label.is_empty() { provider_name(credential.provider).to_owned() } else { credential.label.clone() }
 }
 
 /// Sets the thread's own model, or `None` for the project default.

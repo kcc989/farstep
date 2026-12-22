@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { decide, patchControls, resolveControls } from "./Controls.ts";
 import { kindOf, parseCustomization, parseSettings } from "./Customization.ts";
-import { isTextFile, normalizeFilePath } from "./Project.ts";
+import { CredentialId } from "./Ids.ts";
+import { isTextFile, modelOf, normalizeFilePath } from "./Project.ts";
 
 describe("project file paths", () => {
   it("keeps relative paths and trims slashes", () => {
@@ -75,5 +76,16 @@ describe("agent controls", () => {
     expect(decide(resolveControls({ mode: "plan" }), "edit", false)).toBe("deny");
     expect(decide(resolveControls({ webSearch: false }), "web_search", false)).toBe("deny");
     expect(decide(resolveControls({ mode: "acceptEdits" }), "edit", false)).toBe("allow");
+  });
+});
+
+describe("project models", () => {
+  const opus = { credentialId: CredentialId.make("cred_1"), model: "claude-opus-5-5" };
+  const haiku = { credentialId: CredentialId.make("cred_1"), model: "claude-haiku-5-5" };
+
+  it("keeps one model for both until the orchestrator has its own", () => {
+    expect(modelOf({ model: opus }, "orchestrator")).toEqual(opus);
+    expect(modelOf({ model: opus, orchestratorModel: haiku }, "orchestrator")).toEqual(haiku);
+    expect(modelOf({ model: opus, orchestratorModel: haiku }, "worker")).toEqual(opus);
   });
 });

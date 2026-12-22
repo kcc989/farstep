@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { Effort } from "./Controls.ts";
 import { AuthSessionId, CredentialId } from "./Ids.ts";
 
 /** The four model credentials the system runs on. */
@@ -54,6 +55,15 @@ export const DEFAULT_MODELS: Record<Provider, ReadonlyArray<string>> = {
 export const ModelEntry = Schema.Struct({ provider: Provider, model: Schema.String });
 
 export type ModelEntry = typeof ModelEntry.Type;
+
+/** The effort levels one model takes. Empty: its effort cannot be set. */
+export const ModelEfforts = Schema.Struct({
+  provider: Provider,
+  model: Schema.String,
+  efforts: Schema.Array(Effort),
+});
+
+export type ModelEfforts = typeof ModelEfforts.Type;
 
 /**
  * The owner's changes to the model pickers: models they added to a provider, and

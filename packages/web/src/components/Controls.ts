@@ -225,18 +225,21 @@ export const ControlsEditor = Html.component({
         return $.run(save($.props, { rules: { [key]: decoded } }));
       },
       ExpandedServer: ($, { name }) => $.evolve({ open: (open) => (open === name ? null : name) }),
-      ClearedLayer: ($, { servers, rules, skill }) =>
-        $.run(
-          save($.props, {
-            mode: null,
-            effort: null,
-            webSearch: null,
-            skills: null,
-            skill: Object.fromEntries(skill.map((name) => [name, null])),
-            servers: Object.fromEntries(servers.map((name) => [name, null])),
-            rules: Object.fromEntries(rules.map((key) => [key, null])),
-          }),
-        ),
+      ClearedLayer: ($, { servers, rules, skill }) => {
+        const patch: ControlsPatch = {
+          mode: null,
+          webSearch: null,
+          skills: null,
+          skill: Object.fromEntries(skill.map((name) => [name, null])),
+          servers: Object.fromEntries(servers.map((name) => [name, null])),
+          rules: Object.fromEntries(rules.map((key) => [key, null])),
+        };
+
+        // A project's efforts are set beside its models, not here.
+        return $.run(
+          save($.props, $.props.scope === "project" ? patch : { ...patch, effort: null }),
+        );
+      },
       Saved: ($, { ok }) => $.evolve({ error: ok ? null : "Could not save. Try again." }),
     },
     view: (h, model) =>
@@ -294,7 +297,8 @@ export const ControlsEditor = Html.component({
                   ),
                 ),
 
-            props.compact
+            // A project sets effort beside each model, in General.
+            props.compact || scope === "project"
               ? null
               : h.div.class("controls-section").children(
                   h.div
@@ -481,7 +485,8 @@ export const ControlsEditor = Html.component({
               model.error === null
                 ? h.span.class("controls-row-hint").children(scopeHint[scope])
                 : h.span.class("save-notice bad").attr("role", "alert").children(model.error),
-              Object.keys(own).length === 0 || scope === "general"
+              Object.keys(own).every((key) => scope === "project" && key === "effort") ||
+                scope === "general"
                 ? null
                 : h.button
                     .class("link-button")

@@ -37,6 +37,9 @@ export const EFFORT_LABELS: Readonly<Record<Effort, string>> = {
   max: "Max",
 };
 
+/** The levels almost every thinking model has: what the menus offer for a model not in the catalog. */
+export const COMMON_EFFORTS: ReadonlyArray<Effort> = ["low", "medium", "high"];
+
 /** One layer. A missing key leaves the value of the layer below. */
 export const Controls = Schema.Struct({
   mode: Schema.optionalKey(PermissionMode),
