@@ -11,6 +11,7 @@ mod browser;
 mod code;
 mod config;
 mod connect;
+mod context;
 mod cron;
 mod customize;
 mod drafts;
@@ -78,7 +79,15 @@ const SCENES: &[Scene] = &[
     ("integrations", |s| open(s, Route::Integrations)),
     ("controls", |s| open(s, Route::ProjectControls("proj_farstep".into()))),
     ("general-controls", |s| open(s, Route::Controls)),
-    ("context", |s| open(s, Route::Context("proj_farstep".into()))),
+    // The project chat with its Context tab, and with a file open in it.
+    ("context", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        context::show_now(s, &app::client(), None);
+    }),
+    ("context-file", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
+    }),
     ("settings", |s| open(s, Route::Settings)),
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
     // A standalone chat that searched the web, closed and with its steps open.

@@ -79,6 +79,7 @@ import * as Memory from "./lib/Memory.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
+import * as FilesMcp from "./lib/FilesMcp.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
@@ -1201,6 +1202,46 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* HttpServerResponse.json(reply);
       });
 
+    /** The project's own files, for threads with or without a workspace. */
+    const filesServer = (projectId: string, request: Request) =>
+      Effect.gen(function* () {
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const text = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.catch(() => Effect.succeed("")),
+        );
+
+        const body = Schema.decodeUnknownOption(Schema.fromJsonString(MemoryMcp.Body))(text);
+
+        if (Option.isNone(body)) return yield* HttpServerResponse.json(MemoryMcp.invalidRequest);
+
+        const reply = yield* FilesMcp.handle(
+          {
+            list: projects
+              .getByName(projectId)
+              .storage()
+              .pipe(Effect.map((storage) => storage.files)),
+            read: (path) =>
+              bucket.get(fileKey(projectId, path)).pipe(
+                Effect.flatMap((object) =>
+                  object === null ? Effect.succeed(null) : object.text(),
+                ),
+                Effect.orDie,
+              ),
+            write: (path, content) =>
+              storeText(projectId, path, content).pipe(
+                Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
+              ),
+          },
+          body.value,
+        );
+
+        if (reply === null) return HttpServerResponse.empty({ status: 202 });
+
+        return yield* HttpServerResponse.json(reply);
+      });
+
     /** Claude Code's permission prompt tool, answered by the calling thread. */
     const permitServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
@@ -1246,6 +1287,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (name === PermitMcp.SERVER) return yield* permitServer(props, request);
 
         if (name === CARDS_SERVER) return yield* cardsServer(request);
+
+        if (name === FilesMcp.FILES_SERVER) return yield* filesServer(props.projectId, request);
 
         if (name === LINEAR_SERVER) return yield* linearServer(props, request, rest, url.search);
 
@@ -1749,6 +1792,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return file;
       });
+
+    /** Write a text file, such as a note from the app or an agent. */
+    const storeText = (projectId: string, path: string, content: string) => {
+      const type = isTextFile(path, "") ? "text/plain" : "application/octet-stream";
+
+      return storeFile(
+        projectId,
+        path,
+        content,
+        new TextEncoder().encode(content).byteLength,
+        path.endsWith(".md") ? "text/markdown" : type,
+      );
+    };
 
     const deleteFiles = (projectId: string, rawPath: string) =>
       Effect.gen(function* () {
@@ -3098,16 +3154,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               yield* storageOf(payload.projectId);
 
-              const size = new TextEncoder().encode(payload.content).byteLength;
-              const type = isTextFile(payload.path, "") ? "text/plain" : "application/octet-stream";
-
-              yield* storeFile(
-                payload.projectId,
-                payload.path,
-                payload.content,
-                size,
-                payload.path.endsWith(".md") ? "text/markdown" : type,
-              );
+              yield* storeText(payload.projectId, payload.path, payload.content);
             }),
 
           PinFile: (payload) =>
@@ -3293,6 +3340,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.name === CARDS_SERVER) {
                 return yield* new Invalid({
                   message: `"${CARDS_SERVER}" is the built-in cards server. Pick another name.`,
+                });
+              }
+
+              if (payload.name === FilesMcp.FILES_SERVER) {
+                return yield* new Invalid({
+                  message: `"${FilesMcp.FILES_SERVER}" is the built-in project files server. Pick another name.`,
                 });
               }
 

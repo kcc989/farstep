@@ -5,8 +5,8 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::composer::composer;
 use super::parts::{
-    activity_line, copy_button, elevate, icon, icon_button, label, link, state_glyph, tool_button, underlined,
-    user_message, waiting_messages, working_dots,
+    activity_line, copy_button, elevate, icon, icon_button, label, state_glyph, tool_button, underlined, user_message,
+    waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::tasks::over_composer;
@@ -103,12 +103,10 @@ pub fn view(s: &State, p: &Palette, split: bool, room: bool) -> El {
         return super::thread::conversation(s, p, split);
     }
     let name = project_name(s);
-    col().w_full().h_full().child(header(s, p, false, split)).child(
-        row()
-            .grow(1.0)
-            .min_h(0.0)
-            .child(main(s, p, name, split, room))
-            .children((!split).then(|| threads_panel(s, p, room))),
+    col().w_full().h_full().child(header(s, p, split)).child(
+        row().grow(1.0).min_h(0.0).child(main(s, p, name, split, room)).children(
+            (!split).then(|| if s.context.open { super::context::panel(s, p) } else { threads_panel(s, p, room) }),
+        ),
     )
 }
 
@@ -116,17 +114,11 @@ fn project_name(s: &State) -> &str {
     s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project")
 }
 
-/// The Context tab: the project's standing context, under the same header.
-pub fn context_tab(s: &State, p: &Palette) -> El {
-    let body = col().grow(1.0).min_h(0.0).w_full().child(super::context::view(s, p));
-    col().w_full().h_full().child(header(s, p, true, false)).child(body)
-}
-
 /// `.thread-head`: title, subtitle and the panel's tabs, over a hairline. With a thread in the
 /// panel's place, only the title and Share.
-fn header(s: &State, p: &Palette, context: bool, split: bool) -> El {
+fn header(s: &State, p: &Palette, split: bool) -> El {
+    let context = s.context.open;
     let waiting = s.data.threads.iter().filter(|thread| is_waiting(thread)).count();
-    let id = s.route.project_id().unwrap_or_default().to_owned();
     let tab = |glyph, text: &str, on: bool, count: Option<usize>| {
         let mut t = row()
             .h(32.0)
@@ -154,13 +146,11 @@ fn header(s: &State, p: &Palette, context: bool, split: bool) -> El {
             .ml(6.0)
             .gap(5.0)
             .child(
-                link(
-                    tab(&icons::ORCHESTRATOR, "Threads", !context, (waiting > 0).then_some(waiting)),
-                    Route::Project(id.clone()),
-                )
-                .key("tab-threads"),
+                tab(&icons::ORCHESTRATOR, "Threads", !context, (waiting > 0).then_some(waiting))
+                    .key("tab-threads")
+                    .on_press(crate::context::show_threads),
             )
-            .child(link(tab(&icons::BOOK, "Context", context, None), Route::Context(id)).key("tab-context"))
+            .child(tab(&icons::BOOK, "Context", context, None).key("tab-context").on_press(crate::context::show))
     });
     row()
         .h(56.0)

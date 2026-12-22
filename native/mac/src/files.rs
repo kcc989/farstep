@@ -143,6 +143,29 @@ pub fn put(project_id: &str, path: &str, bytes: &[u8], content_type: &str) -> bo
         .is_ok_and(|response| response.status().is_success())
 }
 
+/// One file of project storage may be this large (`MAX_FILE_BYTES`).
+pub const MAX_FILE_BYTES: u64 = 100_000_000;
+
+/// Stores a file of this Mac at `place`; says why it was not stored.
+pub fn put_file(project_id: &str, place: &str, path: &Path) -> Result<(), String> {
+    if std::fs::metadata(path).is_ok_and(|meta| meta.len() > MAX_FILE_BYTES) {
+        return Err(format!("it is over {} MB.", MAX_FILE_BYTES / 1_000_000));
+    }
+    let bytes = std::fs::read(path).map_err(|_| "it could not be read.".to_owned())?;
+    let token = config::token().unwrap_or_default();
+    let mut response = with_access(agent().put(file_url(project_id, place)))
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", content_type(path))
+        .send(&bytes[..])
+        .map_err(|_| "it was not uploaded.".to_owned())?;
+    if response.status().is_success() {
+        return Ok(());
+    }
+    // The Api says why in one line, such as "Project storage is full."
+    let why = response.body_mut().with_config().limit(500).read_to_string().unwrap_or_default();
+    Err(if why.trim().is_empty() || why.contains('<') { "it was not uploaded.".into() } else { why.trim().to_owned() })
+}
+
 /// Uploads the staged files into the thread's attachments folder.
 pub fn upload(project_id: &str, thread_id: &str, files: &[Staged]) -> Result<Vec<Attachment>, String> {
     files
@@ -179,8 +202,17 @@ pub fn fetch(project_id: &str, path: &str) -> Result<Option<Vec<u8>>, ()> {
     }
 }
 
-/// The bytes of a stored file.
+/// The bytes of a stored file that is shown here.
 pub fn download(project_id: &str, path: &str) -> Option<Vec<u8>> {
+    download_up_to(project_id, path, MAX_ATTACHMENT_BYTES)
+}
+
+/// The bytes of any stored file, to save a copy.
+pub fn download_whole(project_id: &str, path: &str) -> Option<Vec<u8>> {
+    download_up_to(project_id, path, MAX_FILE_BYTES)
+}
+
+fn download_up_to(project_id: &str, path: &str, limit: u64) -> Option<Vec<u8>> {
     let token = config::token().unwrap_or_default();
     let mut response = with_access(agent().get(file_url(project_id, path)))
         .header("authorization", format!("Bearer {token}"))
@@ -189,7 +221,7 @@ pub fn download(project_id: &str, path: &str) -> Option<Vec<u8>> {
     if !response.status().is_success() {
         return None;
     }
-    response.body_mut().with_config().limit(MAX_ATTACHMENT_BYTES).read_to_vec().ok()
+    response.body_mut().with_config().limit(limit).read_to_vec().ok()
 }
 
 #[cfg(test)]

@@ -146,6 +146,11 @@ The app loads each screen on a background thread and follows the open thread wit
 `app::poll`). The composer sends with Return (Shift+Return for a new line): a reply
 on a thread, a message in a project chat, or a new conversation from Home.
 
+Project files: the Context tab beside a project chat (`src/context.rs`, `src/ui/context.rs`)
+lists, searches, sorts, uploads (files or a folder), opens, edits, pins and deletes the
+project's files. `parity/flows/context.json` is its scripted check against the dev Api; it
+reads `/tmp/site`, `/tmp/notes.md` and `/tmp/shot.png`, so create those first.
+
 `parity/flows/reply.json` is a scripted check of that path against the dev Api: it
 opens a thread from the sidebar, types a reply and sends it.
 
