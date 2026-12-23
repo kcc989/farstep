@@ -174,6 +174,7 @@ import * as FilesMcp from "./lib/FilesMcp.ts";
 import type * as ChangeTools from "./lib/ChangeTools.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
+import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
@@ -4123,24 +4124,29 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return [...new Set(ids)].filter((id) => known.has(id));
       });
 
-    /** A shared project runs only on the organization's keys and environments, never on a person's. */
-    const onlyTeamThings = (
+    /**
+     * A person's project runs only on their own sign-ins and keys. A shared project runs only on
+     * the organization's keys and environments. `kept` is what a person's project had before.
+     */
+    const onlyOwnThings = (
       models: ReadonlyArray<ModelChoice | null | undefined>,
       environmentId: string | null | undefined,
+      kept: ReadonlyArray<ModelChoice | null | undefined>,
     ) =>
       Effect.gen(function* () {
-        if ((yield* Spaces.space) !== Spaces.TEAM_SPACE) return;
+        const team = (yield* Spaces.space) === Spaces.TEAM_SPACE;
 
-        const chosen = models.filter((model) => model !== null && model !== undefined);
+        if (
+          models.some((model) => model !== null && model !== undefined) &&
+          !ModelRoute.allOwned(models, yield* owner().credentialIds(), team ? [] : kept)
+        )
+          return yield* new Invalid({
+            message: team
+              ? "A shared project runs only on the organization's keys."
+              : "This model account is not one of yours. Choose another model.",
+          });
 
-        if (chosen.length > 0) {
-          const keys = yield* owner().credentialIds();
-
-          if (!chosen.every((model) => keys.includes(model.credentialId)))
-            return yield* new Invalid({
-              message: "A shared project runs only on the organization's keys.",
-            });
-        }
+        if (!team) return;
 
         if (environmentId === null || environmentId === undefined) return;
 
@@ -4422,12 +4428,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.mergeMethod !== undefined) patch.mergeMethod = payload.mergeMethod;
 
-              yield* onlyTeamThings(
+              const before = yield* stub.get();
+
+              yield* onlyOwnThings(
                 [payload.model, payload.orchestratorModel],
                 payload.environmentId,
+                [before.model, before.orchestratorModel],
               );
-
-              const before = yield* stub.get();
 
               if (payload.repositories !== undefined) {
                 // An app from before the other Git hosts sends the list back without them.
@@ -5246,7 +5253,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (!/^[\w-]{1,60}$/.test(payload.agent.id))
                 return yield* new Invalid({ message: "The agent's id is not valid." });
 
-              yield* onlyTeamThings([payload.agent.model], null);
+              const known = (yield* stub.reviewAgents()).find(({ id }) => id === payload.agent.id);
+
+              yield* onlyOwnThings([payload.agent.model], null, [known?.model]);
 
               const saved = yield* stub.saveReviewAgent({
                 ...payload.agent,
@@ -5379,7 +5388,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           SetThreadModel: (payload) =>
             threadOf(payload.threadId).pipe(
-              Effect.tap(() => onlyTeamThings([payload.model], undefined)),
+              Effect.tap(({ summary }) =>
+                onlyOwnThings([payload.model], undefined, [summary.model]),
+              ),
               // The project knows what the thread does, and so which credential runs the model.
               Effect.flatMap(({ summary }) =>
                 projects.getByName(summary.projectId).setThreadModel(summary.id, payload.model),
