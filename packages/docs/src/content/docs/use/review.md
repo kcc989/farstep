@@ -35,6 +35,18 @@ After a few merged changes, Farstep offers once in the project chat to draft the
 
 Reviews use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
 
+## Explanations
+
+When a thread finishes a large change (500 lines or more in at least 4 files, without tests and generated files), an agent makes an interactive page that explains it: a picture of the parts, a walk through what happens, the choices and what they cost. Press **Open the explanation** on the change's card or in the review pane. The page opens beside a chat, where you can ask questions about the change.
+
+Farstep takes the code on the page from the commit itself. An agent writes the words, so they can be wrong: compare them with the code beside them.
+
+- For a smaller change, press **Explain this change** on its card.
+- After new commits, the card says that the page is about an older commit. Press **Update** to make a new one.
+- To get a page about a part of your code, ask for it in a chat.
+
+Each page uses your model account. To turn off the automatic pages or choose the model, go to **Project settings > Review agents**. With no choice, a small model of the same account as your threads writes them.
+
 ## Check that a change works
 
 The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, and shows what passed, what failed and what it could not run, with screenshots or output.

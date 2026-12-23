@@ -22,7 +22,7 @@ use crate::generated::contract::{
     ArtifactDataRequestV2Op, ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4,
     ArtifactDataRequestV4Op, ArtifactToolGrant, ArtifactToolReplyStatus, ArtifactView, CallArtifactTool,
     CallArtifactToolPayload, Entry, GetArtifact, GetArtifactPayload, GetProject, GetProjectPayload, Project,
-    ProjectIcon, ProjectTab, SetArtifactTab, SetArtifactTabPayload, SetArtifactTabPayloadTab,
+    ProjectIcon, ProjectTab, SetArtifactTab, SetArtifactTabPayload, SetArtifactTabPayloadTab, ThreadKind,
 };
 use crate::generated::num::Num;
 use crate::rpc::Client;
@@ -577,6 +577,13 @@ pub fn show_listed(s: &mut State, artifact_id: String) {
     s.page.listed = true;
 }
 
+/// Reads the page on show again.
+pub fn read_again(s: &mut State) {
+    if let Some(frame) = &mut s.page.frame {
+        frame.load();
+    }
+}
+
 /// Goes back from a page to the list it was opened from.
 pub fn close(s: &mut State) {
     s.page.open = None;
@@ -672,10 +679,16 @@ pub fn answer(s: &mut State, grant: ArtifactToolGrant) {
 pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     // The chat beside another one has no side panel, and a headless run has no window.
     let Some(waker) = s.live.waker().filter(|_| !s.right) else { return false };
-    if s.read && matches!(s.route, Route::Project(_)) {
+    if s.read && matches!(s.route, Route::Project(_) | Route::Thread(..)) {
         see_cards(s);
     }
-    let there = matches!(s.route, Route::Project(_)) && !s.panel_hidden && s.beside.is_none();
+    let there = s.beside.is_none()
+        && match s.route {
+            Route::Project(_) => !s.panel_hidden,
+            // The diff takes the same place.
+            Route::Thread(..) => s.review.is_none(),
+            _ => false,
+        };
     let wanted = on_show(s).filter(|_| there).map(str::to_owned).zip(s.route.project_id());
     let Some((artifact_id, project_id)) = wanted else {
         s.page.frame = None;
@@ -697,14 +710,20 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
 /// A new card says that a thread just saved a page or changed a tab: read both again.
 fn see_cards(s: &mut State) {
     let newest = s.data.entries.iter().rev().find_map(|entry| match entry {
-        Entry::Artifact { id, .. } => Some(id.clone()),
+        Entry::Artifact { id, artifact_id, .. } => Some((id.clone(), artifact_id.clone())),
         _ => None,
     });
+    let (newest, page) = newest.unzip();
     let first = s.page.seen.is_none();
     if s.page.seen.as_ref() == Some(&newest) {
         return;
     }
     s.page.seen = Some(newest);
+    // A thread that explains a change shows its page beside the chat.
+    let explains = s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Reviewer);
+    if explains && let Some(artifact_id) = page {
+        show_listed(s, artifact_id);
+    }
     if first {
         return;
     }
@@ -759,6 +778,7 @@ pub fn try_page() {
             },
             versions: vec![Num(1.0)],
             tools: Vec::new(),
+            explains: None,
         }
     }
 

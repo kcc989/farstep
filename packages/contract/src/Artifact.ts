@@ -121,6 +121,19 @@ export const ArtifactView = Schema.Struct({
   versions: Schema.Array(Schema.Number),
   /** The tools the page may call, and what the owner allowed. */
   tools: Schema.Array(ArtifactToolState),
+  /** Only for a page that explains a thread's change (Explain.ts). */
+  explains: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        threadId: ThreadId,
+        repository: Schema.String,
+        /** The change has a newer commit than the one that the page is about. */
+        old: Schema.Boolean,
+        /** The page is being made again. */
+        running: Schema.Boolean,
+      }),
+    ),
+  ),
 });
 
 export type ArtifactView = typeof ArtifactView.Type;

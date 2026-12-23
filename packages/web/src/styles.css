@@ -11512,8 +11512,51 @@ a.game:hover .game-logo-image img {
   gap: 10px;
 }
 
-.review-agents-none {
+.review-agents-none,
+.explanation-none {
   display: none;
+}
+
+.explanation {
+  display: flex;
+  flex-direction: column;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  gap: 4px;
+}
+
+.explanation .button-small {
+  margin-block: -6px;
+  margin-right: -8px;
+}
+
+.review-explanation {
+  padding: 0 16px 10px;
+}
+
+.explain-setting {
+  display: flex;
+  flex-direction: column;
+  margin-top: 28px;
+  gap: 12px;
+}
+
+.explain-setting .switch {
+  flex: none;
+}
+
+.explain-model {
+  display: flex;
+  align-items: center;
+  color: var(--ink-2);
+  font-size: 13px;
+  gap: 10px;
+}
+
+.explain-model select {
+  min-width: 0;
+  max-width: 340px;
+  flex: 1;
 }
 
 .review-agent {

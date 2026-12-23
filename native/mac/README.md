@@ -198,6 +198,10 @@ Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and 
 (on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
 `--scene reviewer` and `--scene review-agents` render it.
 
+Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on the change's card
+and in the review pane opens the thread that made the page, with the page in place of the rail
+(`--scene explanation`). Project settings, Review agents, has the switch and the model.
+
 Merging: the merge rule and a grant are in Project settings, the merge queue is at the top of the
 Threads panel, and a change has Merge when ready (`src/merging.rs`, `src/ui/merging.rs`).
 `parity/flows/merging.json` (on `--scene general`, 1280x1000) is its scripted check; it changes the rule and

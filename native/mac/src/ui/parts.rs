@@ -232,6 +232,12 @@ pub fn settings_model_menu(s: &State, own: Option<&ModelChoice>) -> PopupMenu {
     model_menu(&options, &current, None, None, "Change the list in Settings > Models.")
 }
 
+/// `settings_model_menu` with a first row for no choice.
+pub fn model_menu_or(s: &State, own: Option<&ModelChoice>, none: &str) -> PopupMenu {
+    let (options, current) = options_with(s, own);
+    model_menu(&options, &current, Some(none.to_owned()), None, "Change the list in Settings > Models.")
+}
+
 /// The owner's list, and the value that stands for `own` in it. A model that is not in the
 /// list comes first, so the picker still shows it (`modelOptions`).
 fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {

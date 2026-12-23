@@ -2465,6 +2465,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   proof,
                 });
               }),
+            explain: (given) =>
+              Effect.gen(function* () {
+                const made = yield* stub.explained(given);
+
+                return made.ok
+                  ? yield* project.saveExplanation(threadId, made.page)
+                  : { ok: false, text: made.problem };
+              }),
             report: (report) => stub.keepReport(report),
             refusal: (tool) => stub.refusalOf(tool),
             readPage: (url, question) => readPage(info.id, threadId, url, question),
@@ -2529,6 +2537,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             cli: props.threadId !== undefined,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
+            explains: self.kind === "reviewer" && (yield* project.explains(threadId)),
           },
           body.value,
         );
@@ -5477,6 +5486,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap((stub) => stub.deleteReviewAgent(payload.agentId)),
               asApiError,
             ),
+
+          ListExplanations: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.explanations(payload.threadId)),
+              asApiError,
+            ),
+
+          ExplainChange: (payload) =>
+            Effect.gen(function* () {
+              const { summary } = yield* threadOf(payload.threadId);
+
+              const problem = yield* projects
+                .getByName(summary.projectId)
+                .explainChange(payload.threadId, payload.repository);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+            }).pipe(asApiError),
+
+          GetExplainSettings: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.explainSettings()),
+              asApiError,
+            ),
+
+          SaveExplainSettings: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const known = yield* stub.explainSettings();
+
+              yield* onlyOwnThings([payload.settings.model], null, [known.model]);
+
+              return yield* stub.saveExplainSettings(payload.settings);
+            }).pipe(asApiError),
 
           SetAutoFix: (payload) =>
             threadOf(payload.threadId).pipe(
