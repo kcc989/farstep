@@ -117,6 +117,12 @@ const Database = Schema.Struct({ uuid: Schema.String, name: Schema.String });
 
 const Queue = Schema.Struct({ queue_id: Schema.String, queue_name: Schema.String });
 
+const Consumer = Schema.Struct({
+  consumer_id: Schema.String,
+  script: Schema.optionalKey(Schema.String),
+  script_name: Schema.optionalKey(Schema.String),
+});
+
 const Subdomain = Schema.Struct({ subdomain: Schema.String });
 
 /* ---------- the preview's own resources ---------- */
@@ -277,13 +283,19 @@ const resourcesOf = (preview: Preview, send: Send) => {
     return found !== null && mine(found.queue_name);
   };
 
+  const consumers = async (id: string) =>
+    (await jsonOf(
+      Schema.Array(Consumer),
+      await get(`/queues/${encodeURIComponent(id)}/consumers`),
+    )) ?? [];
+
   const address = async (worker: string) => {
     const found = await jsonOf(Subdomain, await get("/workers/subdomain"));
 
     return found === null ? null : `https://${worker}.${found.subdomain}.workers.dev`;
   };
 
-  return { account, namespace, database, bucket, queue, ownsQueue, address };
+  return { account, namespace, database, bucket, queue, ownsQueue, consumers, address };
 };
 
 type Resources = ReturnType<typeof resourcesOf>;
@@ -778,13 +790,29 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 
     const consumer = bodyOf(asked.body) ?? {};
     const dead = text(consumer["dead_letter_queue"]);
+    const script = own(text(consumer["script_name"]) || text(consumer["script"]));
+
+    const body = {
+      ...only(consumer, ["type", "settings"]),
+      script_name: script,
+      ...(dead === "" ? undefined : { dead_letter_queue: await resources.queue(dead) }),
+    };
+
+    // A tool looks for its Worker's own name among the consumers, does not find it, and adds it
+    // again at each deploy. Cloudflare refuses a second one, so the first is changed.
+    const before =
+      asked.method === "POST"
+        ? (await resources.consumers(id)).find(
+            (item) => (item.script ?? item.script_name) === script,
+          )
+        : undefined;
+
+    const path = `/queues${tail([id, ...more])}`;
 
     return answer(
-      await goJson(`/queues${tail([id, ...more])}`, {
-        ...only(consumer, ["type", "settings"]),
-        script_name: own(text(consumer["script_name"]) || text(consumer["script"])),
-        ...(dead === "" ? undefined : { dead_letter_queue: await resources.queue(dead) }),
-      }),
+      before === undefined
+        ? await goJson(path, body)
+        : await send(`${resources.account}${path}/${before.consumer_id}`, json("PUT", body)),
     );
   };
 
@@ -839,8 +867,6 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 /* ---------- the end of a preview ---------- */
 
 const Script = Schema.Struct({ id: Schema.String });
-
-const Consumer = Schema.Struct({ consumer_id: Schema.String });
 
 const Named = Schema.Struct({ name: Schema.String });
 

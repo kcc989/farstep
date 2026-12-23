@@ -23,6 +23,7 @@ Press ⌘/ in the app to see this list. On Windows and Linux, use Ctrl for ⌘ a
 | ⇧Enter  | New line                                               |
 | ↑       | Edit the last message, in an empty box                 |
 | /       | Skills and commands                                    |
+| !       | Run a command in the thread's workspace                |
 | @       | Files, threads and connections                         |
 | ⌘.      | Model                                                  |
 | ⌘\\     | Review changes                                         |

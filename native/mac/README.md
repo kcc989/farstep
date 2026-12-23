@@ -209,6 +209,10 @@ and closes the window; the message must still be in the box.
 cargo run -- --scene chat --script parity/flows/reply.json --at 3 --snap out.png
 ```
 
+All flows run in CI, and at a desk with `bun scripts/mac-flows.ts` from the root (30 seconds,
+after `cargo build`). A new flow needs a line in that script: its scene, and words that the window
+must hold at the end.
+
 ## Pixel parity
 
 Each screen mirrors one web component and its CSS, with sizes from the web app's
