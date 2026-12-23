@@ -654,6 +654,9 @@ const shellIn = (
     ? shellCommand(item.text)
     : null;
 
+/** Says that the marks of this entry are from before a command with `!`, not an agent's turn. */
+const shellMarkKey = (seq: number) => `shell-mark:${seq}`;
+
 /** The commands with `!` that a thread keeps for its next turn. */
 const RAN_LIMIT = 10;
 
@@ -2688,14 +2691,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The marks of the agent's last turn that started. A command with `!` is not one. */
       const lastMarks = Effect.gen(function* () {
         for (const [key, marks] of yield* kv.list(Marks, MARKS, { reverse: true, limit: 50 })) {
-          const entry = yield* kv.get(Entry, entryKey(Number(key.slice(MARKS.length))));
+          const command = yield* state.storage
+            .get<boolean>(shellMarkKey(Number(key.slice(MARKS.length))))
+            .pipe(Effect.orDie);
 
-          const command =
-            Option.isSome(entry) &&
-            Entry.guards.User(entry.value) &&
-            shellCommand(entry.value.text) !== null;
-
-          if (!command) return marks;
+          if (command !== true) return marks;
         }
 
         return null;
@@ -2803,6 +2803,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
+          yield* state.storage.put(shellMarkKey(current.seq), true).pipe(Effect.orDie);
           yield* markFiles(current, current.seq);
 
           const now = yield* meta;
