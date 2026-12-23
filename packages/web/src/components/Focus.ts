@@ -10,3 +10,13 @@ export const FocusField = Mount.make("FocusField", {}, (field: HTMLInputElement)
     return Component.noop;
   }),
 );
+
+/** The same for a longer text: the cursor goes to its end, and nothing is selected. */
+export const FocusText = Mount.make("FocusText", {}, (field: HTMLTextAreaElement) =>
+  Effect.sync(() => {
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+
+    return Component.noop;
+  }),
+);
