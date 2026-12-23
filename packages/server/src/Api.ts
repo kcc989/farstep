@@ -68,6 +68,7 @@ import {
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { MAX_REVIEW_AGENTS, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
 import { scheduleProblem } from "@farstep/contract/Schedule";
+import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
   type Author,
@@ -1847,9 +1848,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
             message: (to, message) =>
               project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
             issues: project.issues(),
-            createIssue: (draft) =>
+            goals: {
+              goal: project.goal(),
+              propose: (draft) => project.proposeGoal(threadId, draft),
+              pause: (reason) => project.pauseGoal(threadId, reason),
+              submit: (verdicts) => project.submitCheck(threadId, verdicts),
+              join: project.joinGoal(threadId),
+              again: (number) => project.startGoalIssue(threadId, number),
+            },
+            createIssue: (draft, goalId) =>
               project
-                .saveIssue(null, draft)
+                .saveIssue(null, draft, goalId)
                 .pipe(
                   Effect.flatMap((issue) =>
                     issue === null
@@ -1858,10 +1867,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   ),
                 ),
             countIssue: project.countAgentIssue(threadId),
-            saveIssue: (number, draft) =>
+            saveIssue: (number, draft, goalId) =>
               idOf(number).pipe(
                 Effect.flatMap((id) =>
-                  id === undefined ? Effect.succeed(null) : project.saveIssue(id, draft),
+                  id === undefined ? Effect.succeed(null) : project.saveIssue(id, draft, goalId),
                 ),
               ),
             setIssueState: (number, state) =>
@@ -1879,6 +1888,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           {
             threadId,
             kind: info.kind === "conversation" ? "chat" : self.kind,
+            checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
           },
           body.value,
         );
@@ -4788,6 +4798,38 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 yield* stub.startIssue(payload.issueId, yield* teamAuthor),
                 payload.issueId,
               );
+            }),
+
+          GetGoal: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.goal())),
+
+          SaveGoal: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+
+              if ((yield* stub.get()).kind === "conversation")
+                return yield* new Invalid({ message: "A chat has no threads for a goal." });
+
+              const draft = cleanGoal(payload);
+              const problem = goalProblem(draft);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              const saved = yield* stub.saveGoal(
+                payload.goalId,
+                draft,
+                payload.start,
+                yield* teamAuthor,
+              );
+
+              return saved.ok ? saved.goal : yield* new Invalid({ message: saved.reason });
+            }),
+
+          ActOnGoal: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+
+              return yield* stub.actOnGoal(payload.goalId, payload.action, yield* teamAuthor);
             }),
 
           ListFiles: (payload) =>

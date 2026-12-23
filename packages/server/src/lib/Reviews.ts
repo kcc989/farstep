@@ -480,6 +480,9 @@ export const make = (deps: Deps) => {
       }),
 
     /** The thread of a reviewer, which is in no thread list. */
+    /** The thread whose change this reviewer reads, or null. */
+    reviewed: (id: string) => ofReviewer(id).pipe(Effect.map((stored) => stored?.threadId ?? null)),
+
     reviewer: (id: string) =>
       kv.get(ThreadSummary, reviewerKey(id)).pipe(Effect.map(Option.getOrNull)),
 
