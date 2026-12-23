@@ -12,6 +12,7 @@ mod context;
 pub(crate) mod controls;
 mod edits;
 mod environment;
+mod explain;
 mod flat;
 mod general;
 mod goals;

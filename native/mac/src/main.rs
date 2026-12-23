@@ -21,6 +21,7 @@ mod customize;
 mod deployments;
 mod drafts;
 mod edits;
+mod explain;
 mod export;
 mod files;
 mod generated;
@@ -137,6 +138,11 @@ const SCENES: &[Scene] = &[
         review::show_now(s, &app::client(), DiffScope::Turn);
     }),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
+    // The page that explains a change, beside the chat of the thread that made it.
+    ("explanation", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_guide".into()));
+        page::show_now(s, &app::client(), "explain-guide", None);
+    }),
     ("finding-open", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
         s.reviews.expanded =

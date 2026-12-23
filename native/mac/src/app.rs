@@ -191,6 +191,10 @@ pub struct Data {
     pub automations: Option<crate::generated::contract::AutomationList>,
     /// What the review agents found in the change of the thread on show.
     pub reviews: Vec<crate::generated::contract::Review>,
+    /// The pages that explain the change of the thread on show.
+    pub explanations: Vec<crate::generated::contract::Explanation>,
+    /// Whether large changes get such a page, in the project's settings.
+    pub explain_settings: Option<crate::generated::contract::ExplainSettings>,
     /// The project's review agents, in its settings.
     pub review_agents: Vec<crate::generated::contract::ReviewAgent>,
     /// General memory files, on the Memory screen.
@@ -468,6 +472,8 @@ pub struct State {
     pub review: Option<Box<crate::review::Pane>>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
+    /// The pages that explain a change.
+    pub explain: crate::explain::Card,
 }
 
 /// What a `farstep://connect?api=…&web=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -689,6 +695,7 @@ impl Default for State {
             reviews: crate::reviews::Card::default(),
             review: None,
             review_agents: crate::reviews::Agents::default(),
+            explain: crate::explain::Card::default(),
             automations: crate::automations::Page::default(),
             repo_picker: None,
             project_repos: Vec::new(),
@@ -770,6 +777,8 @@ pub enum Update {
     Edits(crate::edits::News),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
+    /// What a job on the pages that explain a change brought back.
+    Explain(crate::explain::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
     /// The section Automations of the project's settings.
@@ -951,6 +960,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.reviews = crate::reviews::Card::default();
         crate::review::close(s);
         s.review_agents = crate::reviews::Agents::default();
+        s.explain = crate::explain::Card::default();
         s.automations = crate::automations::Page::default();
         s.renaming = None;
         s.tools_open = false;
@@ -972,6 +982,7 @@ pub fn navigate(s: &mut State, route: Route) {
         show_kept(&mut s.data, load(&client().kept(), &route, false));
     }
     s.data.reviews.clear();
+    s.data.explanations.clear();
     s.route = route.clone();
     // The thread's summary from the list shows its header and rail before the load lands.
     let shown = thread_on_show(s);
@@ -1076,6 +1087,11 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
                 && let Some(now) = crate::reviews::list(&client, project_id, thread_id)
             {
                 send(Update::Reviews(crate::reviews::News::Listed(now)));
+            }
+            if let Some((project_id, thread_id)) = &shown
+                && let Some(now) = crate::explain::list(&client, project_id, thread_id)
+            {
+                send(Update::Explain(crate::explain::News::Listed(now)));
             }
         }
     });
@@ -1798,6 +1814,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),
+            Update::Explain(news) => crate::explain::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Automations(news) => crate::automations::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
@@ -2244,9 +2261,11 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 
     if let Route::Thread(project_id, thread_id) = route {
         data_out.reviews = crate::reviews::list(client, project_id, thread_id).unwrap_or_default();
+        data_out.explanations = crate::explain::list(client, project_id, thread_id).unwrap_or_default();
     }
     if let Route::ReviewAgents(project_id) = route {
         data_out.review_agents = crate::reviews::agents(client, project_id);
+        data_out.explain_settings = crate::explain::settings(client, project_id);
     }
 
     if let Route::Automations(project_id) = route {

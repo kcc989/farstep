@@ -61,6 +61,7 @@ enum Block<'a> {
         change: &'a ArtifactTabChange,
     },
     Artifact {
+        artifact_id: &'a str,
         title: &'a str,
         version: f64,
     },
@@ -159,7 +160,9 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             Entry::Artifact { artifact_id, tab: Some(change), .. } => {
                 blocks.push((id, Block::Tab { artifact_id, change }));
             }
-            Entry::Artifact { title, version, .. } => blocks.push((id, Block::Artifact { title, version: version.0 })),
+            Entry::Artifact { artifact_id, title, version, .. } => {
+                blocks.push((id, Block::Artifact { artifact_id, title, version: version.0 }))
+            }
             Entry::McpInput { input_id, tool, requests, .. } if tool == "ask_owner" => {
                 let Some(request) = requests.first() else { continue };
                 blocks.push((
@@ -315,16 +318,19 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El
         return col().w_full().h_full();
     };
     // The pane of a review takes the place of the rail, and of the chat where both do not fit.
-    let alone = s.review.is_some() && (split || room <= 660.0);
+    // So does a page that an agent made.
+    let page = s.page.open.as_deref().filter(|_| s.review.is_none() && !split);
+    let alone = (s.review.is_some() && split) || ((s.review.is_some() || page.is_some()) && room <= 660.0);
     col().w_full().h_full().child(header(s, p, project, &thread.project_id, thread, title_at)).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
             .children((!alone).then(|| main(s, p, "Reply to this thread", split)))
-            .children(match &s.review {
-                Some(pane) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
-                None => (!split).then(|| rail(s, p, project, thread)),
+            .children(match (&s.review, page) {
+                (Some(pane), _) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
+                (None, Some(id)) => Some(super::page::panel(s, p, super::review::width(room, alone), id)),
+                (None, None) => (!split).then(|| rail(s, p, project, thread)),
             }),
     )
 }
@@ -678,9 +684,12 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .child(message_prose(s, text, p))
             }
             Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
-            Block::Artifact { title, version } => {
+            Block::Artifact { artifact_id, title, version } => {
+                // Only a thread has a place for the page beside its chat.
+                let opens = matches!(s.route, Route::Thread(..)) && !s.right && s.beside.is_none();
+                let open = artifact_id.to_owned();
                 let sub = if version == 1.0 { "Artifact".to_owned() } else { format!("Artifact · version {version}") };
-                elevate(
+                let card = elevate(
                     row()
                         .w_full()
                         .max_w(460.0)
@@ -710,7 +719,13 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                         .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
                         .child(label(sub, sans(12.5, 18.75, 400.0), p.ink3.c())),
                 )
-                .child(label("Open", sans(12.5, 18.75, 400.0), p.ink3.c()))
+                .child(label("Open", sans(12.5, 18.75, 400.0), p.ink3.c()));
+                if opens {
+                    card.key(format!("artifact-{id}"))
+                        .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
+                } else {
+                    card
+                }
             }
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
@@ -1181,7 +1196,10 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
                 .child(label(check_note(check), sans(12.0, 18.0, 400.0), p.ink3.c()))
         })));
     }
-    card = card.child(auto_fix_row(p, thread.auto_fix == Some(true))).children(reviews::findings(s, p, thread));
+    card = card
+        .child(auto_fix_row(p, thread.auto_fix == Some(true)))
+        .children(super::explain::on_card(s, p, thread))
+        .children(reviews::findings(s, p, thread));
     let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));
     let host = url.to_owned();
     let view = row().w_full().justify_center().child(

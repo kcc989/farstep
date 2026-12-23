@@ -471,6 +471,10 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
         .child(segmented(p, &scopes, pane.scope, review::pick_scope));
+    let explained = s.data.thread.as_ref().filter(|_| pane.scope == DiffScope::All);
+    let explained =
+        explained.and_then(|thread| super::explain::lines(s, p, thread, pane.repository.as_deref(), &s.at("review")));
+    let explained = explained.map(|lines| el().w_full().py(10.0).px(16.0).child(lines));
     col()
         .key(s.at("review"))
         .w(width)
@@ -480,6 +484,7 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
         .border_layout()
         .child(head(s, p, pane))
         .child(scope)
+        .children(explained)
         .child(body)
         .child(foot(s, p, pane))
 }

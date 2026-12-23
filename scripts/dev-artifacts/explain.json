@@ -1,0 +1,780 @@
+{
+  "title": "A whole new Farstep for each test",
+  "summary": "Each test now deploys its own stage of Farstep, with its own memory and code storage, runs the checks, and removes it at the end. The time at which a test deployment may be removed is written into its stage name, so a sweep finds and removes what a killed run left. The GitHub workflow that used one shared `diag` stage now runs `scripts/test-deploy.ts` instead, and each stage other than `prod` gets its own Artifacts namespaces.",
+  "repository": "kcc989/farstep",
+  "head": "841978ee543c0d903f071c92fbfb461ddb8f4c78",
+  "files": [
+    {
+      "path": "scripts/test-deploy.ts",
+      "additions": 468,
+      "deletions": 0
+    },
+    {
+      "path": ".github/workflows/diag.yml",
+      "additions": 43,
+      "deletions": 76
+    },
+    {
+      "path": "scripts/test-stage.ts",
+      "additions": 105,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/acceptance.ts",
+      "additions": 72,
+      "deletions": 10
+    },
+    {
+      "path": "docs/test-deployments.md",
+      "additions": 64,
+      "deletions": 0
+    },
+    {
+      "path": "scripts/test-stage.test.ts",
+      "additions": 63,
+      "deletions": 0
+    },
+    {
+      "path": "packages/server/src/lib/CloudflareCost.test.ts",
+      "additions": 20,
+      "deletions": 0
+    },
+    {
+      "path": "packages/server/src/lib/CodeRepo.ts",
+      "additions": 7,
+      "deletions": 4
+    },
+    {
+      "path": "packages/server/src/lib/MemoryRepo.ts",
+      "additions": 7,
+      "deletions": 4
+    },
+    {
+      "path": "packages/server/src/lib/DeployConfig.ts",
+      "additions": 9,
+      "deletions": 0
+    },
+    {
+      "path": "packages/server/src/lib/CloudflareCost.ts",
+      "additions": 6,
+      "deletions": 1
+    },
+    {
+      "path": "docs/code-repos.md",
+      "additions": 4,
+      "deletions": 2
+    },
+    {
+      "path": "docs/architecture.md",
+      "additions": 2,
+      "deletions": 1
+    },
+    {
+      "path": "docs/deploy-check.md",
+      "additions": 1,
+      "deletions": 1
+    },
+    {
+      "path": "docs/trust-boundaries.md",
+      "additions": 1,
+      "deletions": 1
+    },
+    {
+      "path": "packages/docs/src/content/docs/deploy/usage.md",
+      "additions": 1,
+      "deletions": 1
+    }
+  ],
+  "total": {
+    "files": 16,
+    "additions": 873,
+    "deletions": 101
+  },
+  "differences": [
+    {
+      "before": "Every stage shared the Artifacts namespaces `<name>-memory` and `<name>-code`, so a test stage read and wrote production's memory and code.",
+      "after": "A stage other than `prod` uses `<name>-memory-<stage>` and `<name>-code-<stage>`; `prod` keeps the old names.",
+      "code": {
+        "path": "packages/server/src/lib/DeployConfig.ts",
+        "from": 33,
+        "lines": [
+          "export const artifactsNamespace = (prefix: string, kind: \"code\" | \"memory\", stage: string) =>",
+          "  stage === \"prod\" ? `${prefix}-${kind}` : `${prefix}-${kind}-${stage.toLowerCase()}`;"
+        ],
+        "added": [33, 34],
+        "removed": false
+      }
+    },
+    {
+      "before": "The workflow deployed one shared stage named `diag`, and `concurrency: deploy-diag` made runs wait for each other.",
+      "after": "Each run makes a new stage named `test-<time>-<random>`, deploys it, runs the checks and removes it, so runs do not wait.",
+      "code": {
+        "path": "scripts/test-deploy.ts",
+        "from": 433,
+        "lines": [
+          "case \"run\": {",
+          "  const config = configOf();",
+          "",
+          "  const stage = newStage(config.hours);",
+          "",
+          "  removeOnStop(stage);",
+          "",
+          "  return run(config, stage);",
+          "}"
+        ],
+        "added": [433, 434, 435, 436, 437, 438, 439, 440, 441],
+        "removed": false
+      }
+    },
+    {
+      "before": "The workflow's checks were fixed steps in the YAML, each with its own `bun scripts/acceptance.ts` call.",
+      "after": "One step calls `bun scripts/test-deploy.ts run --config \"$CONFIG\"`, and the checks, keys and projects come from that JSON settings.",
+      "code": {
+        "path": ".github/workflows/diag.yml",
+        "from": 79,
+        "lines": [
+          "- name: Deploy, check, remove",
+          "  if: github.event_name != 'schedule'",
+          "  env:",
+          "    CONFIG: ${{ inputs.config }}"
+        ],
+        "added": [79, 80, 82],
+        "removed": false
+      }
+    },
+    {
+      "before": "The usage page counted the two shared namespaces for every stage, so a test stage's usage counted for production too.",
+      "after": "The usage page counts only the namespaces of its own stage.",
+      "code": {
+        "path": "packages/server/src/lib/CloudflareCost.ts",
+        "from": 318,
+        "lines": [
+          "const repos = new Set([",
+          "  artifactsNamespace(at.prefix, \"code\", at.stage),",
+          "  artifactsNamespace(at.prefix, \"memory\", at.stage),",
+          "]);"
+        ],
+        "added": [318, 319, 320, 321],
+        "removed": false
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "stage",
+      "name": "Stage name and settings",
+      "does": "Makes the stage name that carries the time at which the deployment may be removed, decides which names count as test stages, and holds the settings a test may ask for.",
+      "state": "new",
+      "row": 2,
+      "code": [
+        {
+          "path": "scripts/test-stage.ts",
+          "from": 8,
+          "lines": [
+            "/** `test-<minute it may be removed, base 36>-<random>`. */",
+            "const STAGE = /^test-([0-9a-z]{5})-[0-9a-f]{4}$/;",
+            "",
+            "export const isTestStage = (stage: string) => STAGE.test(stage);",
+            "",
+            "export const newStage = (hours: number, now = Date.now()) =>",
+            "  `test-${Math.ceil(now / MINUTE + hours * 60).toString(36)}-${randomBytes(2).toString(\"hex\")}`;"
+          ],
+          "added": [8, 9, 10, 11, 12, 13, 14],
+          "removed": false
+        },
+        {
+          "path": "scripts/test-stage.ts",
+          "from": 89,
+          "lines": [
+            "settings: Schema.Struct({",
+            "  FARSTEP_EMAIL_FROM: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(\"\"))),",
+            "}).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),",
+            "/** Model keys to store: the provider, and the environment variable that holds its key. */",
+            "keys: Schema.Struct({",
+            "  \"openrouter-key\": Schema.optionalKey(Schema.String),",
+            "  \"anthropic-key\": Schema.optionalKey(Schema.String),",
+            "}).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),"
+          ],
+          "added": [89, 90, 91, 92, 93, 94, 95, 96],
+          "removed": false
+        },
+        {
+          "path": "scripts/test-stage.ts",
+          "from": 35,
+          "lines": [
+            "/**",
+            " * Whether a resource belongs to this test deployment. The whole stage name must be there: what",
+            " * matches is deleted, and another test deployment differs in a letter or two.",
+            " */",
+            "export const isPartOf = (prefix: string, stage: string, name: string) =>",
+            "  stagesIn(prefix, [name]).includes(stage);"
+          ],
+          "added": [35, 36, 37, 38, 39, 40],
+          "removed": false
+        }
+      ]
+    },
+    {
+      "id": "deploy",
+      "name": "Test deploy command",
+      "does": "The script with five commands: `run` deploys, checks and removes, `up` leaves a deployment, `down` removes one, `list` and `sweep` find them by name.",
+      "state": "new",
+      "row": 1,
+      "code": [
+        {
+          "path": "scripts/test-deploy.ts",
+          "from": 151,
+          "lines": [
+            "const down = async (stage: string) => {",
+            "  // The one guard between this command and production: only names that `newStage` makes.",
+            "  if (!isTestStage(stage)) throw new Error(`\"${stage}\" is not a test deployment.`);"
+          ],
+          "added": [151, 152, 153],
+          "removed": false
+        },
+        {
+          "path": "scripts/test-deploy.ts",
+          "from": 157,
+          "lines": [
+            "const destroyed = await bun([\"alchemy\", \"destroy\", \"--stage\", stage, \"--yes\"], environment());",
+            "",
+            "for (const kind of KINDS) await removeNamespace(artifactsNamespace(RESOURCE_PREFIX, kind, stage));",
+            "",
+            "// A deploy that was killed can have made things that Alchemy had not yet written down.",
+            "const unknown = await ownedBy(stage);",
+            "",
+            "for (const name of unknown.workers) await send(`/workers/scripts/${name}?force=true`, \"DELETE\");",
+            "",
+            "for (const name of unknown.buckets) await send(`/r2/buckets/${name}`, \"DELETE\");"
+          ],
+          "added": [157, 158, 159, 160, 161, 162, 163, 164, 165, 166],
+          "removed": false
+        },
+        {
+          "path": "scripts/test-deploy.ts",
+          "from": 387,
+          "lines": [
+            "const sweep = async () => {",
+            "  const over = (await existing()).filter((stage) => (expiryOf(stage)?.getTime() ?? 0) < Date.now());",
+            "",
+            "  if (over.length === 0) say(\"Nothing to remove.\");"
+          ],
+          "added": [387, 388, 389, 390],
+          "removed": false
+        }
+      ]
+    },
+    {
+      "id": "namespaces",
+      "name": "Per-stage Artifacts namespaces",
+      "does": "Gives the memory and code repositories of a stage their own Artifacts namespaces, so a test stage never reads or writes production's. Production keeps its names.",
+      "state": "changed",
+      "row": 2,
+      "code": [
+        {
+          "path": "packages/server/src/lib/DeployConfig.ts",
+          "from": 33,
+          "lines": [
+            "export const artifactsNamespace = (prefix: string, kind: \"code\" | \"memory\", stage: string) =>",
+            "  stage === \"prod\" ? `${prefix}-${kind}` : `${prefix}-${kind}-${stage.toLowerCase()}`;"
+          ],
+          "added": [33, 34],
+          "removed": false
+        },
+        {
+          "path": "packages/server/src/lib/MemoryRepo.ts",
+          "from": 18,
+          "lines": [
+            "export const Namespace = Effect.flatMap(Stage, (stage) =>",
+            "  Cloudflare.Artifacts.Namespace(\"Memory\", {",
+            "    namespace: artifactsNamespace(RESOURCE_PREFIX, \"memory\", stage),",
+            "  }),",
+            ");"
+          ],
+          "added": [18, 19, 20, 21, 22],
+          "removed": false
+        },
+        {
+          "path": "packages/server/src/lib/CloudflareCost.ts",
+          "from": 318,
+          "lines": [
+            "const repos = new Set([",
+            "  artifactsNamespace(at.prefix, \"code\", at.stage),",
+            "  artifactsNamespace(at.prefix, \"memory\", at.stage),",
+            "]);"
+          ],
+          "added": [318, 319, 320, 321],
+          "removed": false
+        }
+      ]
+    },
+    {
+      "id": "acceptance",
+      "name": "Acceptance helpers",
+      "does": "Adds `seed` to make the projects the settings ask for, lets `key` store a key for a chosen provider and save which OpenRouter models are offered, and sends again a 404 page from the new address.",
+      "state": "changed",
+      "row": 2,
+      "code": [
+        {
+          "path": "scripts/acceptance.ts",
+          "from": 605,
+          "lines": [
+            "case \"seed\": {",
+            "  // The projects that the settings of a test deployment ask for (scripts/test-deploy.ts).",
+            "  const projects = Schema.decodeUnknownSync(Schema.Array(SeedProject))(JSON.parse(repo));",
+            "",
+            "  for (const { name, instructions, code } of projects) {",
+            "    const project = yield* client.CreateProject({ name, instructions, repositories: [] });",
+            "",
+            "    if (code !== undefined) yield* client.CreateCodeRepo({ projectId: project.id, ...code });",
+            "",
+            "    console.log(`seed: ${name} (${project.id})`);",
+            "  }"
+          ],
+          "added": [605, 606, 607, 608, 609, 610, 611, 612, 613, 614, 615],
+          "removed": false
+        },
+        {
+          "path": "scripts/acceptance.ts",
+          "from": 586,
+          "lines": [
+            "// Only these OpenRouter models are offered, so a test never picks a dearer one.",
+            "const models = (process.env[\"FARSTEP_MODELS\"] ?? \"\").split(\",\").filter((id) => id !== \"\");",
+            "",
+            "if (provider === \"openrouter-key\" && models.length > 0) {",
+            "  const settings = yield* client.GetModelSettings({});",
+            "  const favorites = models.map((model) => ({ provider, model }) as const);",
+            "",
+            "  const hidden = (settings.defaults ?? []).filter(",
+            "    (entry) => entry.provider === provider && !models.includes(entry.model),",
+            "  );",
+            "",
+            "  yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });",
+            "}"
+          ],
+          "added": [586, 587, 588, 589, 590, 591, 592, 593, 594, 595, 596, 597, 598],
+          "removed": false
+        },
+        {
+          "path": "scripts/acceptance.ts",
+          "from": 96,
+          "lines": [
+            "globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {",
+            "  for (let attempt = 1; ; attempt += 1) {",
+            "    const response = await sendOnce(...args);",
+            "    const isPage = response.headers.get(\"content-type\")?.startsWith(\"text/html\") ?? false;",
+            "",
+            "    if (attempt === 10 || response.status !== 404 || !isPage || !response.url.startsWith(apiUrl))",
+            "      return response;",
+            "",
+            "    await Bun.sleep(1000);",
+            "  }",
+            "}, sendOnce);"
+          ],
+          "added": [96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106],
+          "removed": false
+        }
+      ]
+    },
+    {
+      "id": "workflow",
+      "name": "Test deployment workflow",
+      "does": "Runs `test-deploy.ts` on a `diag` label, by hand with settings, or on a schedule every six hours. A new push stops the older run, which then removes its own deployment.",
+      "state": "changed",
+      "row": 0,
+      "code": [
+        {
+          "path": ".github/workflows/diag.yml",
+          "from": 28,
+          "lines": [
+            "# Removes what a stopped run left, and kept deployments whose hours are over.",
+            "schedule:",
+            "  - cron: \"17 */6 * * *\""
+          ],
+          "added": [28, 29, 30],
+          "removed": false
+        },
+        {
+          "path": ".github/workflows/diag.yml",
+          "from": 91,
+          "lines": [
+            "- name: Remove after a stop",
+            "  if: cancelled() && env.FARSTEP_TEST_STAGE != ''",
+            "  run: |",
+            "    pkill -KILL -x bun || true",
+            "    sleep 2",
+            "    bun scripts/test-deploy.ts down \"$FARSTEP_TEST_STAGE\""
+          ],
+          "added": [91, 92, 93, 94, 95, 96],
+          "removed": false
+        }
+      ]
+    }
+  ],
+  "links": [
+    {
+      "from": "workflow",
+      "to": "deploy",
+      "does": "runs sweep, run and down"
+    },
+    {
+      "from": "deploy",
+      "to": "stage",
+      "does": "asks for a new stage and settings"
+    },
+    {
+      "from": "deploy",
+      "to": "acceptance",
+      "does": "runs key, seed and the checks"
+    },
+    {
+      "from": "deploy",
+      "to": "namespaces",
+      "does": "removes the stage's namespaces"
+    }
+  ],
+  "flows": [
+    {
+      "name": "One run in GitHub",
+      "steps": [
+        {
+          "part": "workflow",
+          "to": "deploy",
+          "text": "The job first runs `bun scripts/test-deploy.ts sweep`, which removes deployments whose time is over.",
+          "code": {
+            "path": ".github/workflows/diag.yml",
+            "from": 69,
+            "lines": [
+              "- name: Remove test deployments whose time is over",
+              "  continue-on-error: ${{ github.event_name != 'schedule' }}",
+              "  run: bun scripts/test-deploy.ts sweep"
+            ],
+            "added": [69, 70, 71],
+            "removed": false
+          }
+        },
+        {
+          "part": "deploy",
+          "to": "stage",
+          "text": "`run` reads the settings and makes a new stage name that holds the time it may be removed.",
+          "code": {
+            "path": "scripts/test-deploy.ts",
+            "from": 433,
+            "lines": [
+              "case \"run\": {",
+              "  const config = configOf();",
+              "",
+              "  const stage = newStage(config.hours);",
+              "",
+              "  removeOnStop(stage);",
+              "",
+              "  return run(config, stage);",
+              "}"
+            ],
+            "added": [433, 434, 435, 436, 437, 438, 439, 440, 441],
+            "removed": false
+          }
+        },
+        {
+          "part": "deploy",
+          "to": "acceptance",
+          "text": "It builds the images, runs `alchemy deploy` for that stage with the domains and Access turned off, claims the new Api, waits until the address answers, and stores the model keys.",
+          "code": {
+            "path": "scripts/test-deploy.ts",
+            "from": 278,
+            "lines": [
+              "for (const [provider, name] of Object.entries(config.keys))",
+              "  if (",
+              "    !(await bun([\"scripts/acceptance.ts\", \"key\", provider], {",
+              "      ...env,",
+              "      FARSTEP_MODEL_KEY: process.env[name],",
+              "      FARSTEP_MODELS: config.models.join(\",\"),",
+              "    }))",
+              "  )",
+              "    throw new Error(`The key for ${provider} was not stored.`);"
+            ],
+            "added": [278, 279, 280, 281, 282, 283, 284, 285, 286],
+            "removed": false
+          }
+        },
+        {
+          "part": "acceptance",
+          "to": null,
+          "text": "`key` stores the key for the provider, and for OpenRouter saves the models from `FARSTEP_MODELS` as favorites and hides the other defaults.",
+          "code": {
+            "path": "scripts/acceptance.ts",
+            "from": 593,
+            "lines": [
+              "const hidden = (settings.defaults ?? []).filter(",
+              "  (entry) => entry.provider === provider && !models.includes(entry.model),",
+              ");",
+              "",
+              "yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });"
+            ],
+            "added": [593, 594, 595, 596, 597],
+            "removed": false
+          }
+        },
+        {
+          "part": "deploy",
+          "to": "acceptance",
+          "text": "If the settings ask for projects, `seed` makes each one, with a stored repository when `code` is given.",
+          "code": {
+            "path": "scripts/test-deploy.ts",
+            "from": 288,
+            "lines": [
+              "if (",
+              "  config.projects.length > 0 &&",
+              "  !(await bun([\"scripts/acceptance.ts\", \"seed\", JSON.stringify(config.projects)], env))",
+              ")",
+              "  throw new Error(\"The projects were not made.\");"
+            ],
+            "added": [288, 289, 290, 291, 292],
+            "removed": false
+          }
+        },
+        {
+          "part": "deploy",
+          "to": "acceptance",
+          "text": "Each check in the settings runs as `scripts/acceptance.ts <name>`; a check marked `optional` only shows its failure.",
+          "code": {
+            "path": "scripts/test-deploy.ts",
+            "from": 336,
+            "lines": [
+              "for (const { name, optional } of config.checks) {",
+              "  if (inCi) say(`::group::${name}`);",
+              "",
+              "  const passed = await bun(",
+              "    [\"scripts/acceptance.ts\", name, ...(name === \"vault\" ? [stage] : [])],",
+              "    {",
+              "      ...env,",
+              "      FARSTEP_DEBUG: name === \"smoke\" ? \"1\" : \"\",",
+              "    },",
+              "  );"
+            ],
+            "added": [336, 337, 338, 339, 340, 341, 342, 343, 344, 345],
+            "removed": false
+          }
+        },
+        {
+          "part": "deploy",
+          "to": "namespaces",
+          "text": "At the end `down` runs `alchemy destroy`, deletes the stage's code and memory namespaces, deletes what is still in the account under that stage name, and fails if anything is left.",
+          "code": {
+            "path": "scripts/test-deploy.ts",
+            "from": 361,
+            "lines": [
+              "try {",
+              "  failed = await check(config, deployment);",
+              "} finally {",
+              "  if (config.keep) say(`Kept. Remove it with: bun scripts/test-deploy.ts down ${stage}`);",
+              "  else await down(stage);",
+              "}"
+            ],
+            "added": [361, 362, 363, 364, 365, 366],
+            "removed": false
+          }
+        }
+      ]
+    },
+    {
+      "name": "A run is stopped",
+      "steps": [
+        {
+          "part": "workflow",
+          "to": null,
+          "text": "A new push to the pull request cancels the older run.",
+          "code": {
+            "path": ".github/workflows/diag.yml",
+            "from": 36,
+            "lines": [
+              "concurrency:",
+              "  group: test-deployment-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}",
+              "  cancel-in-progress: true"
+            ],
+            "added": [36, 37, 38],
+            "removed": false
+          }
+        },
+        {
+          "part": "workflow",
+          "to": "deploy",
+          "text": "The cancelled run's last step kills the running `bun` processes, waits two seconds, and runs `down` on the stage that the deploy step wrote to `GITHUB_ENV`.",
+          "code": {
+            "path": ".github/workflows/diag.yml",
+            "from": 91,
+            "lines": [
+              "- name: Remove after a stop",
+              "  if: cancelled() && env.FARSTEP_TEST_STAGE != ''",
+              "  run: |",
+              "    pkill -KILL -x bun || true",
+              "    sleep 2",
+              "    bun scripts/test-deploy.ts down \"$FARSTEP_TEST_STAGE\""
+            ],
+            "added": [91, 92, 93, 94, 95, 96],
+            "removed": false
+          }
+        },
+        {
+          "part": "deploy",
+          "to": "stage",
+          "text": "`down` refuses any name that `isTestStage` does not accept, then removes the stage.",
+          "code": {
+            "path": "scripts/test-deploy.ts",
+            "from": 151,
+            "lines": [
+              "const down = async (stage: string) => {",
+              "  // The one guard between this command and production: only names that `newStage` makes.",
+              "  if (!isTestStage(stage)) throw new Error(`\"${stage}\" is not a test deployment.`);"
+            ],
+            "added": [151, 152, 153],
+            "removed": false
+          }
+        },
+        {
+          "part": "deploy",
+          "to": null,
+          "text": "When the script itself gets SIGINT or SIGTERM, it kills the command it is running and then removes the stage.",
+          "code": {
+            "path": "scripts/test-deploy.ts",
+            "from": 312,
+            "lines": [
+              "const removeOnStop = (stage: string) => {",
+              "  const stop = async () => {",
+              "    if (stopping) return;",
+              "",
+              "    stopping = true;",
+              "    say(\"Stopping.\");",
+              "    running?.kill(\"SIGKILL\");",
+              "    await running?.exited;",
+              "",
+              "    await down(stage).catch((error: Error) => {",
+              "      console.error(error.message);",
+              "    });",
+              "",
+              "    process.exit(130);",
+              "  };"
+            ],
+            "added": [312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326],
+            "removed": false
+          }
+        }
+      ]
+    }
+  ],
+  "choices": [
+    {
+      "choice": "The time at which a test deployment may be removed is part of its stage name, `test-<minute>-<random>`.",
+      "gain": "A sweep needs no list of deployments and also finds what a killed run left.",
+      "cost": "The stage name has a fixed shape, and `FARSTEP_NAME` can have at most 11 characters so the name still fits Cloudflare's 63.",
+      "reason": null,
+      "code": {
+        "path": "scripts/test-deploy.ts",
+        "from": 428,
+        "lines": [
+          "// Cloudflare's names have 63 characters. A longer one is cut, and then does not say its stage.",
+          "if (RESOURCE_PREFIX.length > 11)",
+          "  throw new Error(`FARSTEP_NAME can have 11 characters for a test, not \"${STACK_NAME}\".`);"
+        ],
+        "added": [428, 429, 430],
+        "removed": false
+      }
+    },
+    {
+      "choice": "Production keeps the old Artifacts namespace names; every other stage adds its stage at the end.",
+      "gain": "Production's existing memory and code data stays where it is.",
+      "cost": "The rule differs for one stage: `prod` has no stage in its namespace name, so code that forms the name must pass the stage.",
+      "reason": null,
+      "code": {
+        "path": "packages/server/src/lib/DeployConfig.ts",
+        "from": 33,
+        "lines": [
+          "export const artifactsNamespace = (prefix: string, kind: \"code\" | \"memory\", stage: string) =>",
+          "  stage === \"prod\" ? `${prefix}-${kind}` : `${prefix}-${kind}-${stage.toLowerCase()}`;"
+        ],
+        "added": [33, 34],
+        "removed": false
+      }
+    },
+    {
+      "choice": "The `settings` of a test deployment can only set `FARSTEP_EMAIL_FROM`, and an unknown setting is an error.",
+      "gain": "The name, the domains and Cloudflare Access cannot be set from a test.",
+      "cost": "No other deploy variable can be passed in the settings; one that is not in the schema makes the settings fail to decode.",
+      "reason": null,
+      "code": {
+        "path": "scripts/test-deploy.ts",
+        "from": 412,
+        "lines": [
+          "const config = Schema.decodeUnknownSync(TestConfig, { onExcessProperty: \"error\" })(",
+          "  JSON.parse(text),",
+          ");"
+        ],
+        "added": [412, 413, 414],
+        "removed": false
+      }
+    },
+    {
+      "choice": "Removal matches the whole stage name, and `down` accepts only names that `newStage` makes.",
+      "gain": "Deleting for one test cannot take the resources of another test deployment or of production.",
+      "cost": "A resource whose name does not hold the stage after the prefix and one word is neither found by `sweep` nor deleted by `down`.",
+      "reason": null,
+      "code": {
+        "path": "scripts/test-stage.ts",
+        "from": 35,
+        "lines": [
+          "/**",
+          " * Whether a resource belongs to this test deployment. The whole stage name must be there: what",
+          " * matches is deleted, and another test deployment differs in a letter or two.",
+          " */",
+          "export const isPartOf = (prefix: string, stage: string, name: string) =>",
+          "  stagesIn(prefix, [name]).includes(stage);"
+        ],
+        "added": [35, 36, 37, 38, 39, 40],
+        "removed": false
+      }
+    }
+  ],
+  "check": [
+    {
+      "text": "`down` deletes only names that `isTestStage` accepts, and `newStage` only makes names of that shape. Check the pattern against the stage names the workflow and a person will pass.",
+      "code": {
+        "path": "scripts/test-deploy.ts",
+        "from": 151,
+        "lines": [
+          "const down = async (stage: string) => {",
+          "  // The one guard between this command and production: only names that `newStage` makes.",
+          "  if (!isTestStage(stage)) throw new Error(`\"${stage}\" is not a test deployment.`);"
+        ],
+        "added": [151, 152, 153],
+        "removed": false
+      }
+    },
+    {
+      "text": "A test deployment needs `FARSTEP_NAME` of at most 11 characters; the workflow sets it from the repository variable `FARSTEP_NAME`, or `Farstep`.",
+      "code": {
+        "path": "scripts/test-deploy.ts",
+        "from": 428,
+        "lines": [
+          "// Cloudflare's names have 63 characters. A longer one is cut, and then does not say its stage.",
+          "if (RESOURCE_PREFIX.length > 11)",
+          "  throw new Error(`FARSTEP_NAME can have 11 characters for a test, not \"${STACK_NAME}\".`);"
+        ],
+        "added": [428, 429, 430],
+        "removed": false
+      }
+    },
+    {
+      "text": "In GitHub, a run with `keep` true stops unless the repository secret `FARSTEP_TEST_TOKEN` is set.",
+      "code": {
+        "path": "scripts/test-deploy.ts",
+        "from": 225,
+        "lines": [
+          "if (inCi && config.keep && given === \"\")",
+          "  throw new Error(\"To keep a deployment, add the repository secret FARSTEP_TEST_TOKEN first.\");"
+        ],
+        "added": [225, 226],
+        "removed": false
+      }
+    }
+  ]
+}

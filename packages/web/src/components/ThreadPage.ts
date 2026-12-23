@@ -32,6 +32,7 @@ import {
   type ChangeRequest,
   type ThreadChange,
   changesOf,
+  mainChangeOf,
   type ThreadSummary,
   outcomeLabel,
   type WorkerReport,
@@ -114,6 +115,7 @@ import { IssuesPanel } from "./Issues.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ChangePreview } from "./Preview.ts";
+import { ChangeExplanation } from "./Explain.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
@@ -283,6 +285,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   },
   /** A card of a page that was saved just now came on the screen. */
   SawNewPage: {},
+  /** A thread that explains a change shows its newest page. */
+  ShowedPage: { artifactId: Schema.String, version: Schema.Number },
   ToggledPanel: {},
   ToggledPanelFull: {},
   ClickedPin: { pinned: Schema.Boolean },
@@ -1143,6 +1147,37 @@ const artifactCard = (
   return Date.now() - entry.at > JUST_SAVED_MS
     ? card
     : card.onMount(ArtifactAppeared().pipe(Mount.map(() => ThreadPageMessage.SawNewPage())));
+};
+
+/** The newest page of a thread that explains a change: it opens by itself beside the chat. */
+const guideCard = (
+  h: H,
+  entry: Extract<Entry, { _tag: "Artifact" }>,
+  open: { readonly artifactId: string; readonly version: number } | null,
+) =>
+  pageCard(h, entry, open)
+    .key(`page-${entry.id}`)
+    .onMount(
+      ArtifactAppeared().pipe(
+        Mount.map(() =>
+          ThreadPageMessage.ShowedPage({ artifactId: entry.artifactId, version: entry.version }),
+        ),
+      ),
+    );
+
+/** Whether the review pane can offer a page for the change, and the commit to compare it with. */
+const explainable = (summary: ThreadSummary | null, repository: string | null) => {
+  const changes = summary === null ? [] : changesOf(summary);
+
+  const change =
+    repository === null
+      ? mainChangeOf(changes)
+      : changes.find((item) => item.repository === repository);
+
+  return {
+    open: change?.state === "open" && change.head !== undefined && summary?.state !== "Resolved",
+    head: change?.head ?? null,
+  };
 };
 
 const pageCard = (
@@ -2072,6 +2107,16 @@ const changeCard = (
           })
         : null,
       alone && open ? autoFixRow(h, summary) : null,
+      ChangeExplanation(h, {
+        key: `explanation-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
+        props: {
+          projectId: summary.projectId,
+          threadId: summary.id,
+          repository: alone ? null : change.repository,
+          head: change.head ?? null,
+          open: open && change.head !== undefined && summary.state !== "Resolved",
+        },
+      }),
       ReviewFindings(h, {
         key: `findings-${summary.id}-${change.repository}-${inline ? "inline" : "rail"}`,
         props: {
@@ -2940,6 +2985,8 @@ const transcript = (
   const blocks = blocksOf(view.entries);
   const working = view.summary?.state === "Working";
 
+  const lastPage = blocks.findLast((block) => block.kind === "artifact");
+
   // The newest reply keeps its tools in view, once the agent is done.
   const lastReply = working ? undefined : blocks.findLast((block) => block.kind === "agent");
 
@@ -3064,7 +3111,9 @@ const transcript = (
             },
           });
         case "artifact":
-          return artifactCard(h, block.entry, open, ui.project, false);
+          return view.summary?.kind === "reviewer" && block === lastPage
+            ? guideCard(h, block.entry, open)
+            : artifactCard(h, block.entry, open, ui.project, false);
         case "card":
           return LiveCard(h, {
             key: `card-${block.entry.id}`,
@@ -3901,6 +3950,9 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
+    // On a narrow page the panel lies over the chat, so there the card waits for a click.
+    ShowedPage: ($, artifact) =>
+      globalThis.matchMedia("(max-width: 1180px)").matches ? $.model : $.evolve({ artifact }),
     SawNewPage: ($) =>
       $.run(ReadPagesAgain.make({}).pipe(Command.map(() => ThreadPageMessage.FinishedAction()))),
     ToggledPanel: ($) => {
@@ -4844,6 +4896,7 @@ export const ThreadPageNoDeps = Html.component({
                           threadId: h.props.threadId,
                           repository: model.reviewOf,
                           pushed: summary !== null && changesOf(summary).length > 0,
+                          ...explainable(summary, model.reviewOf),
                         },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {

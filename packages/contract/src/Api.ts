@@ -83,6 +83,7 @@ import {
   ReviewComment,
   ThreadDiff,
 } from "./Review.ts";
+import { ExplainSettings, Explanation } from "./Explain.ts";
 import { Review, ReviewAgent } from "./ReviewAgent.ts";
 import {
   Automation,
@@ -713,6 +714,36 @@ const SaveReviewAgent = Rpc.make("SaveReviewAgent", {
 const DeleteReviewAgent = Rpc.make("DeleteReviewAgent", {
   payload: { projectId: ProjectId, agentId: Schema.String },
   success: Schema.Array(ReviewAgent),
+  error: ApiError,
+});
+
+/** The pages that explain the project's changes, or those of one thread. */
+const ListExplanations = Rpc.make("ListExplanations", {
+  payload: { projectId: ProjectId, threadId: Schema.NullOr(ThreadId) },
+  success: Schema.Array(Explanation),
+  error: ApiError,
+});
+
+/** Make the page that explains a thread's change, at its newest commit. */
+const ExplainChange = Rpc.make("ExplainChange", {
+  payload: {
+    threadId: ThreadId,
+    /** Null: the thread's first open change. */
+    repository: Schema.NullOr(Schema.String),
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const GetExplainSettings = Rpc.make("GetExplainSettings", {
+  payload: { projectId: ProjectId },
+  success: ExplainSettings,
+  error: ApiError,
+});
+
+const SaveExplainSettings = Rpc.make("SaveExplainSettings", {
+  payload: { projectId: ProjectId, settings: ExplainSettings },
+  success: ExplainSettings,
   error: ApiError,
 });
 
@@ -2012,6 +2043,10 @@ export class Api extends RpcGroup.make(
   ListReviewAgents,
   SaveReviewAgent,
   DeleteReviewAgent,
+  ListExplanations,
+  ExplainChange,
+  GetExplainSettings,
+  SaveExplainSettings,
   SetAutoFix,
   SetThreadModel,
   ShareThread,
