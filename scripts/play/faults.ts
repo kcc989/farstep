@@ -42,17 +42,18 @@ export const Issue = Schema.Struct({
 
 export type Issue = typeof Issue.Type;
 
-const BOT = "github-actions[bot]";
+export const BOT = "github-actions[bot]";
 const TEAM = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 /** Anyone can open an issue here, so only those of the team and of this run count. */
-const isOurs = (issue: Issue) => issue.user?.login === BOT || TEAM.has(issue.author_association);
+export const isOurs = (issue: Issue) =>
+  issue.user?.login === BOT || TEAM.has(issue.author_association);
 
 /** A person said that this is no fault. It is not played and not reported again. */
 export const isRejected = (issue: Issue) =>
   issue.state === "closed" && issue.state_reason === "not_planned";
 
-const idOf = (issue: Issue) =>
+export const idOf = (issue: Issue) =>
   /<!-- scenario: ([\w/.-]+) -->/.exec(issue.body ?? "")?.[1] ?? `issue/${issue.number}`;
 
 /** The text under the heading "Scenario", to the next heading of the same kind. */
@@ -120,7 +121,8 @@ export const planOf = (run: Run, issues: ReadonlyArray<Issue>): ReadonlyArray<St
 };
 
 /** No names in a public text wake a person up. */
-const quiet = (text: string) => text.replaceAll("@", "@\u200B").replaceAll("<!--", "&lt;!--");
+export const quiet = (text: string) =>
+  text.replaceAll("@", "@\u200B").replaceAll("<!--", "&lt;!--");
 
 export const bodyOf = (result: Result, commit: string, runUrl: string) =>
   [
