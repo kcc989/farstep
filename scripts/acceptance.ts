@@ -1845,6 +1845,21 @@ process.exit(1);
         name: `flow-${Date.now().toString(36)}`,
       });
 
+      const settings = yield* client.GetModelSettings({});
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("flow needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(settings, credential.provider)[0] ?? DEFAULT_MODEL[credential.provider],
+        },
+      });
+
       const { threadId } = yield* client.ProbeWork({
         projectId: project.id,
         threadId: null,
