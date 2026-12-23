@@ -155,6 +155,82 @@ export const dirty = (place: Place, branch: string) =>
     '[ -z "$(git status --porcelain --untracked-files=no)" ] || echo dirty',
   ].join("\n");
 
+/** A mark for a repository with no work of the thread in it yet. */
+export const NO_WORK = "base";
+
+/** Shell: H is a commit with the files as they are now, also what is not committed. */
+const NOW = [
+  "H=$(git rev-parse HEAD)",
+  'if [ -n "$(git status --porcelain)" ]; then',
+  'I="$(git rev-parse --git-dir)/farstep-index"; cp "$(git rev-parse --git-path index)" "$I" 2>/dev/null',
+  'H=$(GIT_INDEX_FILE="$I" git add -A && git commit-tree "$(GIT_INDEX_FILE="$I" git write-tree)" -p HEAD -m "Before a message"); rm -f "$I"; fi',
+].join("\n");
+
+/**
+ * Keep the files as they are now, with what is not committed, so the thread can come back to
+ * them. Prints what `markOf` reads. The branch, its index and the files do not change.
+ */
+export const mark = (place: Place, branch: string) =>
+  [
+    enter(place, branch),
+    NOW,
+    `if git merge-base --is-ancestor "$H" "$B/$D" 2>/dev/null; then echo mark:${NO_WORK}; exit 0; fi`,
+    '[ -n "$H" ] || exit 0',
+    // A commit that no name points to goes when git cleans up.
+    'git update-ref "refs/farstep/marks/$H" "$H"',
+    'echo "mark:$H"',
+  ].join("\n");
+
+export const markOf = (output: string) =>
+  new RegExp(`^mark:([0-9a-f]{40,64}|${NO_WORK})$`, "m").exec(output)?.[1] ?? null;
+
+/**
+ * Shell: T is the tree of the thread's work at a mark, on the part of the base that the branch
+ * has now. So work that others merged since then does not count as the thread's. T is empty
+ * when the mark is gone or does not fit.
+ */
+const treeAt = (at: string) =>
+  [
+    'M=$(git merge-base HEAD "$B/$D")',
+    at === NO_WORK
+      ? 'T=$(git rev-parse "$M^{tree}")'
+      : `git cat-file -e ${quote(at)} 2>/dev/null || git fetch -q origin ${quote(at)} 2>/dev/null; T=$(git merge-tree --write-tree ${quote(at)} "$M" 2>/dev/null) || T=`,
+  ].join("\n");
+
+/**
+ * Bring the files back to a mark. What is there now is committed first and the way back is a
+ * new commit, so nothing is lost and the branch pushes as usual. Prints what `wentBack` reads.
+ */
+export const goBack = (place: Place, branch: string, at: string) =>
+  [
+    enter(place, branch),
+    '[ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || git merge --abort',
+    "git add -A",
+    'git diff --cached --quiet || git commit -q --no-verify -m "Before going back" || { echo back:failed; exit 0; }',
+    treeAt(at),
+    '[ -n "$T" ] || { echo back:failed; exit 0; }',
+    '[ "$T" != "$(git rev-parse "HEAD^{tree}")" ] || { echo back:same; exit 0; }',
+    'C=$(git commit-tree "$T" -p HEAD -m "Go back to before a message") && git reset -q --hard "$C" && echo back:done || echo back:failed',
+  ].join("\n");
+
+const WentBack = ["done", "same", "failed"] as const;
+
+/** What `goBack` said. Null: the repository is not in the workspace, or not the thread's. */
+export const wentBack = (output: string) => {
+  const said = /^back:(\w+)$/m.exec(output)?.[1];
+
+  return WentBack.find((state) => state === said) ?? null;
+};
+
+/** What changed since a mark, also what is not committed, as `git diff` text. */
+export const since = (place: Place, branch: string, at: string) =>
+  [
+    enter(place, branch),
+    treeAt(at),
+    NOW,
+    `[ -z "$T" ] || [ -z "$H" ] || git diff "$T" "$H" | head -c ${DIFF_LIMIT + 1}`,
+  ].join("\n");
+
 const DIFF_MARK = "--farstep-change-diff--";
 
 export const DIFF_LIMIT = 300_000;

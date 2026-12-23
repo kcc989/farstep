@@ -44,6 +44,10 @@ export const BranchDiff = Schema.Struct({
 
 export type BranchDiff = typeof BranchDiff.Type;
 
+export const DiffScope = Schema.Literals(["all", "turn"]);
+
+export type DiffScope = typeof DiffScope.Type;
+
 /** A thread's diff, or the reason there is none to show. */
 export const ThreadDiff = Schema.Struct({
   diff: Schema.NullOr(BranchDiff),

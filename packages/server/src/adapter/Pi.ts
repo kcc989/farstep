@@ -96,6 +96,8 @@ export interface SubagentInfo {
 
 /** What the Thread DO gives a Mode A adapter. */
 export interface PiHost {
+  /** A project chat whose project has code to read. */
+  readonly readsCode: boolean;
   /** The conversation of each generation after the first (which uses the root conversation). */
   readonly conversations: {
     readonly get: (
@@ -257,6 +259,12 @@ const textOf = (message: Message) =>
       : message.content
     : "";
 
+/** What a tool gave, for the transcript: a picture is named, so its result does not look empty. */
+const shownOf = (message: Message) =>
+  message.role === "toolResult" && message.content.some((part) => part.type === "image")
+    ? `${textOf(message)}[The model got the picture.]`
+    : textOf(message);
+
 /** Map one Pi transcript entry to agent events. `window` is the model's context window. */
 /** The part of the harness's live document that holds the answer in progress. */
 const LivePartial = EffectSchema.Struct({
@@ -334,7 +342,7 @@ const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<Age
       return [
         AgentEvent.cases.ToolResult.make({
           callId: message.toolCallId,
-          output: textOf(message).slice(0, 20_000),
+          output: shownOf(message).slice(0, 20_000),
           isError: message.isError,
         }),
       ];
@@ -532,7 +540,7 @@ const WORKSPACE_KEYS = {
 /** Tools the controls turn off are left out, so the model never sees them. */
 const offered = (controls: EffectiveControls, key: string) => decide(controls, key) !== "deny";
 
-/** Search for a reviewer, which has no shell unless it runs the change. The others search with bash. */
+/** Search for agents that read code without a shell. The others search with bash. */
 const searchTools = (host: PiHost) =>
   defineExtension({
     name: "farstep.search",
@@ -579,8 +587,13 @@ const searchTools = (host: PiHost) =>
 const failedWhen = (failed: boolean, result: ToolText): ToolText =>
   failed ? { ...result, isError: true } : result;
 
-/** `sees`: the model takes pictures as input. */
-const codingTools = (host: PiHost, controls: EffectiveControls, sees: boolean) => {
+/** `sees`: the model takes pictures as input. `only`: the tools to give, when not all. */
+const codingTools = (
+  host: PiHost,
+  controls: EffectiveControls,
+  sees: boolean,
+  only: ReadonlyArray<string> | null = null,
+) => {
   const shell = (script: string) => host.runPromise(host.sh(script));
 
   const lookAt = async (path: string, mimeType: string): Promise<ToolText> => {
@@ -596,7 +609,7 @@ const codingTools = (host: PiHost, controls: EffectiveControls, sees: boolean) =
   const tools = [
     defineTool({
       name: "bash",
-      description: `Run a bash command in the workspace. Each call is a new shell that starts in /workspace, so begin with \`cd\` to the repository. Returns the exit code and the output. It stops after timeout_seconds (${WorkspaceTools.COMMAND_SECONDS.usual} when not given, ${WorkspaceTools.COMMAND_SECONDS.most} at most). Start a server or a watcher in the background with "&"; it keeps running for later calls. To search code use \`rg\`.`,
+      description: `Run a bash command in the workspace. Each call is a new shell that starts in the same folder: for a worker thread, its repository. Returns the exit code and the output. It stops after timeout_seconds (${WorkspaceTools.COMMAND_SECONDS.usual} when not given, ${WorkspaceTools.COMMAND_SECONDS.most} at most). Start a server or a watcher in the background with "&"; it keeps running for later calls. To search code use \`rg\`.`,
       parameters: obj({ command: str(), timeout_seconds: opt(num()) }),
       execute: async (args, api) =>
         guarded(host, api, "bash", JSON.stringify(args), async () =>
@@ -669,6 +682,8 @@ const codingTools = (host: PiHost, controls: EffectiveControls, sees: boolean) =
   return defineExtension({
     name: "farstep.workspace",
     tools: tools.filter((tool) => {
+      if (only !== null && !only.includes(tool.name)) return false;
+
       const known = Object.entries(WORKSPACE_KEYS).find(([name]) => name === tool.name)?.[1];
 
       return known === undefined || offered(controls, known);
@@ -1200,6 +1215,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const extensions = [
         ...(worker ? [workspace, planTools] : []),
         ...(context.kind === "reviewer" ? [workspace, searchTools(host)] : []),
+        ...(context.kind === "orchestrator" && host.readsCode && offered(context.controls, "read")
+          ? [codingTools(host, context.controls, sees, ["read"]), searchTools(host)]
+          : []),
         mcp,
         ...(search === null ? [] : [search]),
         web,

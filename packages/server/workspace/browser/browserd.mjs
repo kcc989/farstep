@@ -16,13 +16,19 @@ const CDP_PORT = Number(process.env.FARSTEP_CDP_PORT ?? 9222);
 const CHROME = process.env.FARSTEP_CHROME ?? "/usr/bin/chromium";
 const PROFILE = process.env.FARSTEP_BROWSER_PROFILE ?? "/root/.farstep/browser";
 const EGRESS_CA = "/etc/cloudflare/certs/cloudflare-containers-ca.crt";
-const WIDTH = 1280;
-const HEIGHT = 800;
+const DESKTOP = { width: 1280, height: 800, mobile: false };
+const PHONE = { width: 390, height: 844, mobile: true };
 
 /** Stop the screencast when nobody asked for a frame for this long. */
 const IDLE_MS = 15_000;
 const MAX_TEXT = 8_000;
 const MAX_ELEMENTS = 300;
+
+/** The console lines kept for `browser console`: the newest. */
+const MAX_LINES = 200;
+
+/** A picture of a whole page ends here. */
+const MAX_PAGE = 12_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -42,6 +48,17 @@ let waiters = [];
 let casting = false;
 let lastPoll = 0;
 let starting = null;
+
+/** How the page is shown. Set again on each page target, so a new tab keeps them. */
+let screen = DESKTOP;
+let timezone = "";
+
+/** What the page wrote to its console since the agent last looked. */
+let lines = [];
+
+/** Dialogs that opened since the last answer, and how the next one is answered. */
+let dialogs = [];
+let nextDialog = null;
 
 /** Chromium keeps its own trust store (NSS): give it the egress CA, or every HTTPS page fails. */
 const trustEgressCa = () => {
@@ -124,17 +141,65 @@ const attach = async (targetId) => {
   active = { targetId, sessionId };
   await send("Page.enable");
   await send("Runtime.enable");
+  await send("Log.enable");
+  await showAs();
+};
+
+const showAs = async () => {
   await send("Emulation.setDeviceMetricsOverride", {
-    width: WIDTH,
-    height: HEIGHT,
+    width: screen.width,
+    height: screen.height,
     deviceScaleFactor: 1,
-    mobile: false,
+    mobile: screen.mobile,
   });
+  await send("Emulation.setTouchEmulationEnabled", { enabled: screen.mobile });
+
+  if (timezone !== "") await send("Emulation.setTimezoneOverride", { timezoneId: timezone });
 
   if (casting) {
-    casting = false;
+    await stopCast();
     await startCast();
   }
+};
+
+/**
+ * An open dialog stops the page, and with it every command. So each one is answered at once,
+ * and the next answer says so. The person cannot see one either: theirs is dismissed, as they
+ * did not agree to anything.
+ */
+const onDialog = ({ type, message, defaultPrompt }) => {
+  const plain = type === "alert" || type === "beforeunload";
+  const planned = plain ? null : nextDialog;
+  const accept = plain || (planned?.accept ?? controller === "agent");
+
+  if (!plain) nextDialog = null;
+  dialogs.push({ type, message, accept });
+  void send("Page.handleJavaScriptDialog", {
+    accept,
+    promptText: planned?.text ?? defaultPrompt ?? "",
+  }).catch(() => {});
+};
+
+const note = (kind, text) => {
+  lines.push(`${kind}: ${String(text).slice(0, 1_000)}`);
+  lines = lines.slice(-MAX_LINES);
+};
+
+/** Console calls, uncaught errors, and what the browser itself reports, such as a 404. */
+const onConsole = ({ method, params }) => {
+  if (method === "Runtime.consoleAPICalled")
+    note(
+      params.type === "warning" ? "warn" : params.type,
+      params.args.map((arg) => arg.value ?? arg.description ?? arg.type).join(" "),
+    );
+
+  if (method === "Runtime.exceptionThrown") {
+    const details = params.exceptionDetails;
+    note("uncaught", details.exception?.description ?? details.text);
+  }
+
+  if (method === "Log.entryAdded" && params.entry.source !== "console-api")
+    note(params.entry.level, `${params.entry.text} ${params.entry.url ?? ""}`.trim());
 };
 
 const startCast = async () => {
@@ -143,8 +208,8 @@ const startCast = async () => {
   await send("Page.startScreencast", {
     format: "jpeg",
     quality: 60,
-    maxWidth: WIDTH,
-    maxHeight: HEIGHT,
+    maxWidth: screen.width,
+    maxHeight: screen.height,
   }).catch(() => {
     casting = false;
   });
@@ -158,6 +223,11 @@ const stopCast = async () => {
 
 const onEvent = (message) => {
   if (message.method === "Page.screencastFrame") onFrame(message.params, message.sessionId);
+
+  if (message.sessionId === active.sessionId) {
+    if (message.method === "Page.javascriptDialogOpening") onDialog(message.params);
+    onConsole(message);
+  }
 
   // A link that opens a new tab: follow it, as one tab is all the person sees.
   if (message.method === "Target.targetCreated") {
@@ -197,7 +267,7 @@ const launch = async () => {
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-background-networking",
-      `--window-size=${WIDTH},${HEIGHT}`,
+      `--window-size=${DESKTOP.width},${DESKTOP.height}`,
       "about:blank",
     ],
     { stdio: "ignore" },
@@ -265,6 +335,13 @@ const ensure = () => {
 };
 
 const running = () => socket !== null && socket.readyState === WebSocket.OPEN;
+
+/** A page on this machine is served without TLS, and `localhost:3000` is no URL scheme. */
+const addressOf = (raw) => {
+  if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])([:/]|$)/i.test(raw)) return `http://${raw}`;
+
+  return /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`;
+};
 
 /* ---------- Page helpers ---------- */
 
@@ -338,10 +415,14 @@ const snapshot = async () => {
       ? `${page.text.slice(0, MAX_TEXT)}\n[page text cut at ${MAX_TEXT} characters]`
       : page.text;
 
+  const errors = lines.filter((line) => /^(error|uncaught|assert)/.test(line)).length;
+
   return [
     `URL: ${page.url}`,
     `Title: ${page.title}`,
+    `Screen: ${screen.width}x${screen.height}${screen.mobile ? " (phone)" : ""}`,
     `Scrolled: ${page.scroll} px`,
+    ...(errors === 0 ? [] : [`Errors in the page's console: ${errors} (\`browser console\`)`]),
     "",
     "Elements (pass the number to click, type or select):",
     ...(page.elements.length === 0 ? ["(none)"] : page.elements),
@@ -414,16 +495,22 @@ Commands:
   browser press <key>           Enter, Tab, Escape, Backspace, ArrowDown, PageDown, ...
   browser scroll <up|down>      scroll one screen
   browser back | forward | reload
-  browser screenshot [path]     save a PNG (default /tmp/browser.png) to look at
+  browser screenshot [path]     save a PNG (default /tmp/browser.png) to look at; --full for the whole page
+  browser resize phone          show the page as on a phone (390x844); also desktop, or <width> <height>
+  browser timezone <zone>       the page's time zone, such as America/New_York
+  browser console               what the page wrote to its console, with errors, since the last look
+  browser dialog dismiss        how to answer the next confirm or prompt; also accept [text], the default
   browser eval <javascript>     run JavaScript in the page; prints the JSON result
   browser wait <seconds>        wait, then print a snapshot
+  browser restart               start the browser again when it does not answer; sign-ins stay
 When a page needs a sign-in, a CAPTCHA or a payment, stop and ask the person to take over the browser in the app.`;
 
 const commands = {
   help: async () => USAGE,
   start: async () => "the browser is running",
   open: async ([raw = ""]) => {
-    const url = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`;
+    const url = addressOf(raw);
+    lines = [];
     const loaded = once("Page.loadEventFired", 20_000);
     const result = await send("Page.navigate", { url });
 
@@ -483,10 +570,10 @@ const commands = {
   scroll: async ([way = "down"]) => {
     await send("Input.dispatchMouseEvent", {
       type: "mouseWheel",
-      x: WIDTH / 2,
-      y: HEIGHT / 2,
+      x: screen.width / 2,
+      y: screen.height / 2,
       deltaX: 0,
-      deltaY: way === "up" ? -HEIGHT * 0.8 : HEIGHT * 0.8,
+      deltaY: way === "up" ? -screen.height * 0.8 : screen.height * 0.8,
     });
     await sleep(400);
 
@@ -511,11 +598,72 @@ const commands = {
 
     return snapshot();
   },
-  screenshot: async ([path = "/tmp/browser.png"]) => {
-    const { data } = await send("Page.captureScreenshot", { format: "png" });
+  screenshot: async (args) => {
+    const path = args.find((arg) => !arg.startsWith("--")) ?? "/tmp/browser.png";
+    const options = { format: "png" };
+    const { width } = screen;
+    let { height } = screen;
+
+    if (args.includes("--full")) {
+      const { cssContentSize } = await send("Page.getLayoutMetrics");
+      height = Math.min(MAX_PAGE, Math.max(height, Math.ceil(cssContentSize.height)));
+      options.captureBeyondViewport = true;
+      options.clip = { x: 0, y: 0, width, height, scale: 1 };
+    }
+
+    const { data } = await send("Page.captureScreenshot", options);
+
     writeFileSync(path, Buffer.from(data, "base64"));
 
-    return `saved ${path} (${WIDTH}x${HEIGHT})`;
+    return `saved ${path} (${width}x${height})`;
+  },
+  resize: async ([first = "", second = ""]) => {
+    const [width, height] = [Number(first), Number(second)];
+
+    if (first === "phone") screen = PHONE;
+    else if (first === "desktop") screen = DESKTOP;
+    else if (width >= 200 && width <= 3840 && height >= 200 && height <= 2160)
+      screen = { width: Math.round(width), height: Math.round(height), mobile: false };
+    else throw new Error("give phone, desktop, or a width and a height, such as 768 1024");
+
+    await showAs();
+    await sleep(400);
+
+    return snapshot();
+  },
+  timezone: async ([zone = ""]) => {
+    await send("Emulation.setTimezoneOverride", { timezoneId: zone });
+    timezone = zone;
+
+    return `the page's time zone is ${zone === "" ? "the workspace's own" : zone}; reload the page to show it`;
+  },
+  console: async () => {
+    const written = lines.length === 0 ? "Nothing in the console." : lines.join("\n");
+    lines = [];
+
+    return written;
+  },
+  dialog: async ([answer = "", ...words]) => {
+    if (answer !== "accept" && answer !== "dismiss") throw new Error("give accept or dismiss");
+    nextDialog = {
+      accept: answer === "accept",
+      text: words.length === 0 ? undefined : words.join(" "),
+    };
+
+    return `the next confirm or prompt gets: ${answer}`;
+  },
+  restart: async () => {
+    const old = chrome;
+
+    if (old !== null) {
+      const gone = new Promise((resolve) => old.once("exit", resolve));
+      old.kill("SIGKILL");
+      await gone;
+    }
+
+    await ensure();
+
+    return "the browser started again";
   },
   eval: async (words) => {
     const value = await evaluate(words.join(" "));
@@ -566,9 +714,7 @@ const input = async (event) => {
       return;
     case "navigate": {
       const raw = String(event.url ?? "");
-      await send("Page.navigate", {
-        url: /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`,
-      });
+      await send("Page.navigate", { url: addressOf(raw) });
 
       return;
     }
@@ -601,8 +747,8 @@ const stateOf = async () => ({
   running: running(),
   controller,
   seq: frame.seq,
-  width: WIDTH,
-  height: HEIGHT,
+  width: screen.width,
+  height: screen.height,
   ...(await location()),
 });
 
@@ -716,7 +862,15 @@ createServer(async (request, response) => {
       }
 
       await ensure();
-      reply(response, 200, await run(Array.isArray(body.args) ? body.args.map(String) : []));
+      const answer = await run(Array.isArray(body.args) ? body.args.map(String) : []);
+
+      const opened = dialogs.map(
+        ({ type, message, accept }) =>
+          `The page opened a dialog (${type}): "${message}". It was ${accept ? "accepted" : "dismissed"}.`,
+      );
+
+      dialogs = [];
+      reply(response, 200, [...opened, answer].join("\n"));
 
       return;
     }

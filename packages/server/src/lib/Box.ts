@@ -4,6 +4,8 @@ import { CONTEXT_HOST } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type { HttpServerRequest } from "effect/http/HttpServerRequest";
 
 type ContainerClient = Cloudflare.ContainerClient;
 
@@ -35,6 +37,21 @@ export const EXEC_ENV = {
   GIT_SSL_CAINFO: EGRESS_CA,
   GIT_TERMINAL_PROMPT: "0",
 } satisfies Readonly<Record<string, string>>;
+
+/** A request that an object makes itself has no `host` header, and would arrive as `localhost`. */
+export const named = (request: HttpClientRequest.HttpClientRequest) =>
+  HttpClientRequest.setHeader(request, "host", new URL(request.url).host);
+
+/** A Fetcher whose requests name their host. */
+export const withHost = (fetcher: Cloudflare.Fetcher): Cloudflare.Fetcher => ({
+  raw: fetcher.raw,
+  connect: fetcher.connect,
+  // SAFETY: each kind of request goes to the overload of `fetch` for it, and its answer comes back as it is.
+  fetch: ((request: HttpClientRequest.HttpClientRequest | HttpServerRequest) =>
+    HttpClientRequest.isHttpClientRequest(request)
+      ? fetcher.fetch(named(request))
+      : fetcher.fetch(request)) as Cloudflare.Fetcher["fetch"],
+});
 
 /** Point all outbound HTTP(S) at an egress handler, replacing the one before. */
 export const armEgress = (box: ContainerClient, egress: Cloudflare.Fetcher) =>

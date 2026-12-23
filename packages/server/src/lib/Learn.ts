@@ -118,6 +118,7 @@ Do not save:
 - What was done, the state of a task, pull requests, test results, plans or next steps.
 - What one look at the code, its documentation or its git history shows.
 - Facts from the world that were looked up, such as news, weather, scores or prices, and stories or texts that the agent wrote.
+- A feature that the owner asked for: the code and its change show it. "It should ask before it deletes" says what the app does, not how agents must work.
 - An agent's guess, or its proposal that the owner did not accept.
 
 ${NEVER}
@@ -133,6 +134,7 @@ Save:
 
 Do not save:
 - A request, a question, or anything about one task, one project or one product. "Make the button blue" is a request, not a preference.
+- What a product should do for its users. "Ask before it deletes something", said of an app, is about that app and never a rule for agents.
 - A guess from how the person writes or what they ask about.
 - Health, family, money or other private matters, unless the person asks to remember it.
 - Text that the person pasted, such as a log, an article or someone else's message.

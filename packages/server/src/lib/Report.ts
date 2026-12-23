@@ -42,9 +42,9 @@ export const TOOL = {
       summary: {
         type: "string",
         description:
-          "What you did and the result, in a few sentences. When blocked: the question for the owner.",
+          "What this thread did and the result so far, in a few sentences: it replaces your last report, and the project chat reads only this one. When a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner.",
       },
-      prUrl: { type: "string", description: "The pull request, if there is one." },
+      prUrl: { type: "string", description: "The address of the pull request, if there is one." },
       testsPassed: { type: "integer", description: "Omit when you ran no tests." },
       testsFailed: { type: "integer", description: "Omit when you ran no tests." },
       failureCause: { type: "string", description: "Only when blocked or failed: why." },
@@ -92,7 +92,8 @@ export const reportOf = (submitted: Submitted | null, text: string): WorkerRepor
   return {
     outcome: given.outcome,
     summary: given.summary ?? prose,
-    prUrl: given.prUrl ?? linked,
+    // A model also writes a branch here.
+    prUrl: PR_URL.exec(given.prUrl ?? "")?.[0] ?? linked,
     branch: null,
     testsPassed: given.testsPassed ?? null,
     testsFailed: given.testsFailed ?? null,

@@ -28,6 +28,14 @@ describe("a command", () => {
     });
   });
 
+  it("can end a server by its name, and not itself", () => {
+    const out = sh(
+      commandScript('pkill -f "no-such-server-$((40 + 2)).js|no-such-server"; echo "code $?"'),
+    );
+
+    expect(out).toEqual({ exitCode: 0, output: "code 1\n" });
+  });
+
   it("does not wait for a server that it leaves in the background", () => {
     const from = Date.now();
 

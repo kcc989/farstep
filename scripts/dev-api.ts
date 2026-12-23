@@ -131,6 +131,7 @@ import {
   Entry,
   type Notification,
   sharedEntriesOf,
+  shellCommand,
   ThreadEvent,
   type ThreadShare,
   type ThreadSummary,
@@ -2333,6 +2334,22 @@ const reply = (threadId: string, text: string) =>
     yield* Effect.sleep("1200 millis");
 
     const thread = threads.get(threadId);
+    const command = thread?.summary.kind === "worker" ? shellCommand(text) : null;
+
+    // No workspace here: the output is made up.
+    if (command !== null) {
+      yield* append(
+        threadId,
+        Entry.cases.Assistant.make({
+          id: id("e"),
+          at: Date.now(),
+          text: `\`\`\`text\n(${command})\n 12 pass\n 1 fail\n\`\`\`\n\nExit code 1.`,
+          shell: true,
+        }),
+      );
+
+      return yield* setState(threadId, "Idle");
+    }
 
     const conversation = projects.some(
       (project) => project.orchestratorId === threadId && project.kind === "conversation",
@@ -2769,6 +2786,22 @@ let devices: Array<Device> = [
 let passkeys: Array<Passkey> = [
   { id: "pk1", name: "iCloud Keychain", createdAt: Date.now() - 86_400_000 },
 ];
+
+// The person who just claimed a deployment has no name and no passkey.
+if (process.env["FARSTEP_DEV_FRESH"] === "1") {
+  passkeys = [];
+  members = members.map((item) =>
+    item.id === "u1"
+      ? {
+          ...item,
+          name: "Owner",
+          email: "u1@users.farstep.invalid",
+          passkeys: 0,
+          providers: [],
+        }
+      : item,
+  );
+}
 
 const providers = new Map<OAuthProvider, string>([["github", "Iv1.0123456789abcdef"]]);
 
@@ -3666,7 +3699,7 @@ const handlers = Api.toLayer({
       "packages/web/src/components/Sidebar.ts",
       "packages/server/src/Thread.ts",
     ]),
-  GetThreadDiff: ({ threadId }) =>
+  GetThreadDiff: ({ threadId, scope }) =>
     Effect.map(threadOf(threadId), (thread) =>
       thread.summary.branch === null
         ? { diff: null, problem: "This thread has no branch yet." }
@@ -3676,7 +3709,7 @@ const handlers = Api.toLayer({
               base: "main",
               head: thread.summary.branch,
               headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
-              files: SAMPLE_DIFF,
+              files: scope === "turn" ? SAMPLE_DIFF.slice(0, 1) : SAMPLE_DIFF,
               truncated: false,
               url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
             },
@@ -3744,7 +3777,7 @@ const handlers = Api.toLayer({
 
       return { projectId: source.summary.projectId, threadId: fork };
     }),
-  RewindThread: ({ threadId, entryId }) =>
+  RewindThread: ({ threadId, entryId, files: back }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
       const index = thread.entries.findIndex((entry) => entry.id === entryId);
@@ -3760,7 +3793,10 @@ const handlers = Api.toLayer({
         Entry.cases.Notice.make({
           id: id("e"),
           at: Date.now(),
-          text: "Rewound to an earlier message. Files and branches did not change.",
+          text:
+            back === true
+              ? "Rewound to an earlier message. The files went back too. The later work stays in the branch's history."
+              : "Rewound to an earlier message. Files and branches did not change.",
         }),
       );
       yield* setState(threadId, "Idle");

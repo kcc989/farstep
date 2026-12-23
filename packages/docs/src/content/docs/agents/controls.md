@@ -62,7 +62,7 @@ On **Antigravity**, Farstep cannot enforce the rules for shell commands, files a
 | **Project settings > Agent controls** | One project                      |
 | The tools button in a chat            | That chat, from the next message |
 
-The setting nearest to the chat wins. Each control shows where its value comes from.
+The setting nearest to the chat wins. A control that gets its value from another place says so, such as **from Settings**.
 
 ## Answer a request
 

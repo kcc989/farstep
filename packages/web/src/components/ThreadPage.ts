@@ -310,6 +310,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** Edit an earlier message in its place; sending it drops what came after. */
   StartedEdit: { entryId: Schema.String, text: Schema.String },
   ChangedEdit: { text: Schema.String },
+  ChangedEditFiles: { files: Schema.Boolean },
   CancelledEdit: {},
   SubmittedEdit: {},
   /** Put an earlier message in the composer again, as a new message. */
@@ -1499,13 +1500,21 @@ const answered = (entries: ReadonlyArray<Entry>) =>
     .filter((entry) => Entry.guards.User(entry))
     .findLast((entry) => entry.unanswered !== true);
 
+/** An earlier message that is being edited. */
+const Editing = Schema.Struct({
+  entryId: Schema.String,
+  text: Schema.String,
+  /** Whether the files go back too; null in a chat, which has none. */
+  files: Schema.NullOr(Schema.Boolean),
+});
+
 /** What the tools under a message show: the "Copied" mark, and the message being edited. */
 type TurnUi = {
   readonly detail: Detail;
   readonly copied: string | null;
   /** The open menu, as in the page's model. */
   readonly menu: string | null;
-  readonly editing: { readonly entryId: string; readonly text: string } | null;
+  readonly editing: typeof Editing.Type | null;
   /** The id of the person signed in: in a shared project, others' messages are not theirs to edit. */
   readonly me: string | null;
   /** For the tabs its pages have. */
@@ -1644,7 +1653,7 @@ const asideSheet = (h: H, aside: typeof Aside.Type) =>
   );
 
 /** An owner message while it is edited, in its own place. */
-const editBox = (h: H, text: string) =>
+const editBox = (h: H, text: string, files: boolean | null) =>
   h.div.class("turn-edit").children(
     h.textarea
       .class("turn-edit-input")
@@ -1665,9 +1674,20 @@ const editBox = (h: H, text: string) =>
         { preventDefault: true },
       ),
     h.div.class("turn-edit-foot").children(
-      h.span
-        .class("turn-edit-note")
-        .children("Removes the messages after this one. Files and branches do not change."),
+      h.span.class("turn-edit-note").children(
+        "Removes the messages after this one.",
+        files === null
+          ? null
+          : h.label.class("check-row").children(
+              h.input
+                .attr("type", "checkbox")
+                .prop("checked", files)
+                .on("change", ({ checked }) =>
+                  ThreadPageMessage.ChangedEditFiles({ files: checked }),
+                ),
+              h.span.children("Bring the files back to that point too"),
+            ),
+      ),
       h.button
         .class("button button-small")
         .attr("type", "button")
@@ -2957,7 +2977,7 @@ const transcript = (
               .class("msg-user-body")
               .children(
                 messageAttachments(h, projectId, block.entry.attachments),
-                editBox(h, ui.editing.text),
+                editBox(h, ui.editing.text, ui.editing.files),
               );
 
           return h.div
@@ -3523,8 +3543,10 @@ const sendInstead = (
   entryId: string,
   text: string,
   attachments: ReadonlyArray<Attachment> | undefined,
+  /** Bring a worker's files back too. */
+  files: boolean,
 ) =>
-  RewindThread.make({ threadId, entryId }).pipe(
+  RewindThread.make({ threadId, entryId, files }).pipe(
     Command.match({
       onSuccess: () => ThreadPageMessage.Rewound({ text, files: stagedAgain(attachments ?? []) }),
       onFailure: () =>
@@ -3590,7 +3612,7 @@ export const ThreadPageNoDeps = Html.component({
     /** The diff of the thread's change request is open. */
     change: Schema.Boolean,
     /** The owner message that is edited in its place, with the text typed so far. */
-    editing: Schema.NullOr(Schema.Struct({ entryId: Schema.String, text: Schema.String })),
+    editing: Schema.NullOr(Editing),
     /** The highlighted row of the / or @ menu; Escape closes it until the draft changes. */
     slashIndex: Schema.Number,
     slashClosed: Schema.Boolean,
@@ -4062,7 +4084,12 @@ export const ThreadPageNoDeps = Html.component({
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
     StartedToken: ($, { text }) =>
       $.evolve({
-        draft: (draft) => (draft.trim() === "" ? text : `${draft.trimEnd()} ${text}`),
+        draft: (draft) => {
+          if (draft.trim() === "") return text;
+
+          // A command with `!` stands at the start of a message.
+          return text === "!" ? `!${draft.trimStart()}` : `${draft.trimEnd()} ${text}`;
+        },
         slashIndex: 0,
         slashClosed: false,
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
@@ -4238,11 +4265,18 @@ export const ThreadPageNoDeps = Html.component({
           : Navigation.Thread.push({ params: { projectId, threadId } })
         ).pipe(Command.map(() => ThreadPageMessage.FinishedAction())),
       ),
-    StartedEdit: ($, { entryId, text }) => $.evolve({ editing: { entryId, text } }),
+    StartedEdit: ($, { entryId, text }) =>
+      $.evolve({
+        editing: {
+          entryId,
+          text,
+          files: viewOf($.queries.feed)?.summary?.kind === "worker" ? true : null,
+        },
+      }),
+    ChangedEditFiles: ($, { files }) =>
+      $.model.editing === null ? $.model : $.evolve({ editing: { ...$.model.editing, files } }),
     ChangedEdit: ($, { text }) =>
-      $.model.editing === null
-        ? $.model
-        : $.evolve({ editing: { entryId: $.model.editing.entryId, text } }),
+      $.model.editing === null ? $.model : $.evolve({ editing: { ...$.model.editing, text } }),
     CancelledEdit: ($) => $.evolve({ editing: null }),
     SubmittedEdit: ($) => {
       const { editing } = $.model;
@@ -4254,7 +4288,13 @@ export const ThreadPageNoDeps = Html.component({
         .find((entry) => entry.id === editing.entryId);
 
       return $.evolve({ editing: null, notice: null }).run(
-        sendInstead($.props.threadId, editing.entryId, editing.text, target?.attachments),
+        sendInstead(
+          $.props.threadId,
+          editing.entryId,
+          editing.text,
+          target?.attachments,
+          editing.files === true,
+        ),
       );
     },
     ClickedReuse: ($, { text }) =>
@@ -4267,7 +4307,7 @@ export const ThreadPageNoDeps = Html.component({
       return last === undefined
         ? $.model
         : $.evolve({ notice: null }).run(
-            sendInstead($.props.threadId, last.id, last.text, last.attachments),
+            sendInstead($.props.threadId, last.id, last.text, last.attachments, false),
           );
     },
     Rewound: ($, { text, files }) => $.run(sendMessage($.props, text, files)),
@@ -4622,7 +4662,11 @@ export const ThreadPageNoDeps = Html.component({
                           h.div.class("composer-row").children(
                             PlusMenu(h, {
                               key: `plus-${h.props.threadId}`,
-                              props: { projectId: h.props.projectId, threadId: h.props.threadId },
+                              props: {
+                                projectId: h.props.projectId,
+                                threadId: h.props.threadId,
+                                shell: summary?.kind === "worker",
+                              },
                               onEmit: {
                                 Files: ({ files }) => ThreadPageMessage.AddedFiles({ files }),
                                 Started: ({ text }) => ThreadPageMessage.StartedToken({ text }),
@@ -4746,6 +4790,13 @@ export const ThreadPageNoDeps = Html.component({
                               .class("composer-notice")
                               .attr("role", "alert")
                               .children(model.notice),
+                        model.notice === null &&
+                          summary?.kind === "worker" &&
+                          /^\s*!(?!\[)/.test(model.draft)
+                          ? h.span
+                              .class("composer-hint")
+                              .children("Runs in the workspace. The agent sees the output.")
+                          : null,
                         h.span.class("spacer"),
                         summary === null
                           ? null
@@ -4790,6 +4841,7 @@ export const ThreadPageNoDeps = Html.component({
                           projectId: h.props.projectId,
                           threadId: h.props.threadId,
                           repository: model.reviewOf,
+                          pushed: summary !== null && changesOf(summary).length > 0,
                         },
                         // The sent review shows in the chat, so the pane gives the room back.
                         onEmit: {

@@ -13,6 +13,9 @@ on:
       - scripts/acceptance.ts
       - scripts/test-deploy.ts
       - scripts/test-stage.ts
+      - scripts/first-run.ts
+      - scripts/play.ts
+      - scripts/play/**
       - scripts/vault-tokens.ts
       - scripts/cloud-build.ts
       - scripts/cloud-build/**
@@ -25,12 +28,19 @@ on:
         description: 'Settings as JSON, such as {"keep": true, "hours": 4}. Empty: deploy, run all checks, remove.'
         type: string
         default: ""
+      issues:
+        description: "Write what the plays find to the issues of the repository (only from main)."
+        type: boolean
+        default: false
   # Removes what a stopped run left, and kept deployments whose hours are over.
+  # The one at night also plays the web app and writes what it finds to the issues.
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "17 1,13,19 * * *"
+    - cron: "17 7 * * *"
 
 permissions:
   contents: read
+  issues: read
 
 # A new push to a pull request stops its older run, which still removes its deployment.
 concurrency:
@@ -50,6 +60,8 @@ jobs:
       CI: "true"
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
+      # The deploys of the day, with nothing to play: they only remove what is over.
+      SWEEP_ONLY: ${{ github.event_name == 'schedule' && github.event.schedule != '17 7 * * *' }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -72,19 +84,21 @@ jobs:
       # As `npx farstep` does it: the images are built in the Cloudflare account, and the
       # deploy has no Docker. The deploy after a merge (ci.yml) is the one that uses Docker.
       - name: Take Docker away
-        if: github.event_name != 'schedule'
+        if: env.SWEEP_ONLY != 'true'
         run: |
           sudo systemctl stop docker.socket docker.service
           ! docker info
       - name: Deploy, check, remove
-        if: github.event_name != 'schedule'
+        if: env.SWEEP_ONLY != 'true'
         env:
-          CONFIG: ${{ inputs.config }}
+          CONFIG: ${{ github.event_name == 'schedule' && '{"checks":[{"name":"scenarios"},{"name":"search"}]}' || inputs.config }}
           # With this secret, the deploy check gets a real reply from a model.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # The owner token of a deployment that is kept: the log is public, so none is printed.
           FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
+          # To read the issues that hold scenarios.
+          GITHUB_TOKEN: ${{ github.token }}
         run: bun scripts/test-deploy.ts run --config "$CONFIG"
       # GitHub gives a stopped run no time for its own removal, and lets its deploy go on. So the
       # deploy is ended first: else it makes new things while the old ones are removed.
@@ -94,3 +108,35 @@ jobs:
           pkill -KILL -x bun || true
           sleep 2
           bun scripts/test-deploy.ts down "$FARSTEP_TEST_STAGE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Apart from the run, so that nothing that plays the app can write to the repository.
+  issues:
+    needs: test
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'schedule' && github.event.schedule == '17 7 * * *') || inputs.issues)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+      - run: bun scripts/play.ts issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

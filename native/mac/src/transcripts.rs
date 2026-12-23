@@ -169,6 +169,7 @@ mod tests {
             text: "Hello".into(),
             attachments: None,
             reactions: None,
+            shell: None,
         };
         let output = "é".repeat(LONGEST);
         let result = Entry::ToolResult { id: "2".into(), at: Num(1.0), call_id: "c".into(), output, is_error: false };

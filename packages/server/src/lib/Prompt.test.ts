@@ -27,6 +27,11 @@ it("gives each agent only what it can use", () => {
   expect(chat).not.toContain("# GitHub");
   expect(chat).not.toContain("# Code");
 
+  const reads = Prompt.render(Prompt.sections({ ...agent, reads: true }, own));
+
+  expect(reads).toContain("read the project's code");
+  expect(reads).not.toContain("has no workspace");
+
   const worker = Prompt.render(Prompt.sections({ ...agent, kind: "worker", workspace: true }, own));
 
   expect(worker).toContain("# GitHub");

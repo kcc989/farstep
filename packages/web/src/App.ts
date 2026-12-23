@@ -365,11 +365,11 @@ export const App = Html.component({
             .class("gate-card form")
             .on("submit", AppMessage.SubmittedToken(), { preventDefault: true })
             .children(
-              h.h1.children("Claim this deployment"),
+              h.h1.children("Set up your Farstep"),
               h.p
                 .class("muted")
                 .children(
-                  "This deployment is new. Paste the claim code from your deploy (the install prints it). You become its first admin.",
+                  "This Farstep is new and has no owner yet. Paste the claim code that the install showed at its end. You become the owner.",
                 ),
               h.input
                 .attr("type", "password")
@@ -378,14 +378,22 @@ export const App = Html.component({
                 .attr("aria-label", "Claim code")
                 .value(model.token)
                 .on("input", ({ value }) => AppMessage.ChangedToken({ value })),
-              model.tokenError === null
+              (model.tokenError ?? model.notice) === null
                 ? null
-                : h.p.class("bad").attr("role", "alert").children(model.tokenError),
+                : h.p
+                    .class("bad")
+                    .attr("role", "alert")
+                    .children(model.tokenError ?? model.notice),
               h.button
                 .class("button button-primary")
                 .attr("type", "submit")
                 .disabled(h.isRunning(UseToken))
-                .children("Claim"),
+                .children("Continue"),
+              h.p
+                .class("muted small")
+                .children(
+                  "No code? It is in the file .env of your copy, as FARSTEP_CLAIM_CODE. The copy is in ~/.farstep/copies.",
+                ),
             ),
         );
       }

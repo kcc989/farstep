@@ -1,4 +1,5 @@
 import { IMAGE_INLINE_BYTES } from "@farstep/contract/Thread";
+import * as Base64 from "effect/encoding/Base64";
 import { quote } from "./Box.ts";
 
 /**
@@ -21,12 +22,15 @@ const seconds = (asked: number | undefined) =>
 /**
  * Run a command with bash and a time limit. Its output goes to a file: a server that it leaves
  * in the background keeps the file open and not this call, which would wait for it for ever.
+ * The command is a file too: as an argument, `pkill -f server.js` would find and end itself.
  */
 export const commandScript = (command: string, asked?: number) =>
   [
     `F=$(mktemp /tmp/command-XXXXXX)`,
-    `timeout -k 5 ${seconds(asked)} bash -c ${quote(command)} > "$F" 2>&1 < /dev/null`,
+    `printf %s ${quote(Base64.encode(command))} | base64 -d > "$F.sh"`,
+    `timeout -k 5 ${seconds(asked)} bash "$F.sh" > "$F" 2>&1 < /dev/null`,
     `code=$?`,
+    `rm -f "$F.sh"`,
     `size=$(wc -c < "$F")`,
     `if [ "$size" -le ${OUTPUT.first + OUTPUT.last} ]; then cat "$F"; else`,
     `head -c ${OUTPUT.first} "$F"`,

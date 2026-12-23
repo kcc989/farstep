@@ -52,6 +52,7 @@ import {
   type McpInputAnswer,
   type WorkerReport,
   compactCommand,
+  shellCommand,
   isEmoji,
   type Reaction,
   autoFixes,
@@ -148,9 +149,11 @@ import * as Draft from "./lib/Draft.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
 import * as Runs from "./lib/Runs.ts";
+import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
 import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
+import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -361,6 +364,8 @@ const Meta = Schema.Struct({
   controls: Schema.optionalKey(Controls),
   /** What people wrote to each other since the last turn, for the next one. */
   heard: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Commands that people ran with `!` since the last turn, with their output, for the next one. */
+  ran: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Emoji that people put on the agent's messages since the last turn, for the next one. */
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
   /** The forwarded part of the message that a rewind removed, for the one that replaces it. */
@@ -452,6 +457,10 @@ const UPCALL_TRIES = 3;
 export const NO_REPLY_NOTICE =
   "The model ended the turn without a reply. Send the message again, or choose another model.";
 
+/** The project chat reads the project's code, in a workspace that starts when it first does. */
+const readsCode = (current: Meta) =>
+  current.summary.kind === "orchestrator" && (current.context?.repositories ?? []).length > 0;
+
 const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`;
 
 /** The environment's variables as `export` lines, sourced before each agent command. */
@@ -493,7 +502,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
           : Team.withAuthor(value.text, value.author),
       ],
       Assistant: (value) => [
-        `You: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
+        `${value.shell === true ? "Output of the owner's command" : "You"}: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
         ...(value.reactions ?? []).map(
           (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
         ),
@@ -525,7 +534,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
  */
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
-  why: "rewound" | "forked" | "switched" | "restarted",
+  why: "rewound" | "rewoundFiles" | "forked" | "switched" | "restarted",
 ) => {
   const lines = conversationLines(entries);
 
@@ -541,6 +550,8 @@ export const carryOf = (
 const Suggestion = Schema.Struct({ after: Schema.String, text: Schema.NullOr(Schema.String) });
 
 const CARRY_HEADS = {
+  rewoundFiles:
+    "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. The files are back as they were at that point too, in a new commit on your branch.",
   rewound:
     "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. Files and branches were not changed.",
   forked:
@@ -637,6 +648,21 @@ const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | 
 
   return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
 };
+
+/** The command of a message with `!`. Only a person runs one, and only where a workspace is. */
+const shellIn = (
+  current: Meta,
+  item: Pick<Queued, "requestId" | "source" | "text" | "forwarded">,
+) =>
+  current.summary.kind === "worker" && sourceOf(item) === "person" && item.forwarded === undefined
+    ? shellCommand(item.text)
+    : null;
+
+/** Says that the marks of this entry are from before a command with `!`, not an agent's turn. */
+const shellMarkKey = (seq: number) => `shell-mark:${seq}`;
+
+/** The commands with `!` that a thread keeps for its next turn. */
+const RAN_LIMIT = 10;
 
 /** The messages between people that a thread keeps for its next turn. */
 const HEARD_LIMIT = 100;
@@ -789,6 +815,17 @@ const codePrompt = (
   return [...several, ...farstep, ...hosts].filter((line) => line !== "").join("\n");
 };
 
+/**
+ * The files at the start of a turn: a git mark (WorkTree.mark) for each repository. Keyed by
+ * the last entry of that moment, so a rewind finds the one from before its message.
+ */
+const Marks = Schema.Record(Schema.String, Schema.String);
+const MARKS = "mark:";
+const marksKey = (seq: number) => `${MARKS}${String(seq).padStart(10, "0")}`;
+
+/** What the last turn changed in a repository, for when its workspace is not up. */
+const turnDiffKey = (repository: string) => `turn-diff:${repository}`;
+
 /** The kept diff of a stored repository's change; before a thread had several, `change-diff`. */
 const OLD_DIFF = "change-diff";
 const diffKey = (repository: string) => `${OLD_DIFF}:${repository}`;
@@ -826,13 +863,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
     const shIn = (script: string, env?: Readonly<Record<string, string>>) =>
       Box.sh(
         box,
-        `cd ${WORKSPACE_CWD} && { [ ! -r ${ENV_FILE} ] || . ${ENV_FILE}; } && ${script}`,
+        // The login shell sets its own PATH, which has none of the image's commands.
+        `export PATH="/opt/farstep/bin:/root/.local/bin:$PATH"; cd ${WORKSPACE_CWD} && { [ ! -r ${ENV_FILE} ] || . ${ENV_FILE}; } && ${script}`,
         env,
       ).pipe(
         Effect.map((out) => ({ exitCode: out.exitCode, output: `${out.stdout}${out.stderr}` })),
         Effect.mapError(
           (cause) => new AdapterError({ message: `exec: ${String(cause)}`, retryable: true }),
         ),
+      );
+
+    /** The last turn's changes in one repository, read from the workspace. */
+    const readTurnDiff = (place: WorkTree.Place, branch: string, mark: string) =>
+      shIn(WorkTree.since(place, branch, mark)).pipe(
+        Effect.map(({ output }) => ({
+          patch: output.slice(0, WorkTree.DIFF_LIMIT),
+          truncated: output.length > WorkTree.DIFF_LIMIT,
+        })),
       );
 
     const grantOf = (credentialId: string) =>
@@ -869,7 +916,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       } | null = null;
 
       /** The agent at work on the turn. `live` can go before the turn ends, as for a new model. */
-      let active: AgentSession | null = null;
+      let active: Pick<AgentSession, "stop"> | null = null;
 
       /** Held while the agent is asked to take a waiting message, so nobody takes it back then. */
       const offering = yield* Semaphore.make(1);
@@ -917,6 +964,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // for the clones of the first, and then finds the work done.
       const boxLock = yield* Semaphore.make(1);
 
+      /** Held while a rewind brings files back, so no turn starts on files that still change. */
+      const filesLock = yield* Semaphore.make(1);
+
       /** When a person or a turn last used the workspace. */
       let usedAt = 0;
 
@@ -959,7 +1009,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         if (entry === undefined) return yield* Effect.die(new Error("no default entrypoint"));
 
-        return yield* entry({ props });
+        return Box.withHost(yield* entry({ props }));
       });
 
       /** Tell the project something. Best effort for summaries: the project also reads them. */
@@ -1479,6 +1529,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const current = yield* meta;
         const turn = current.turn?.requestId ?? null;
 
+        // The project chat answers from the code as it is now. It has no work of its own there.
+        if (current.summary.kind === "orchestrator" && turn !== null && turn !== followed) {
+          yield* Box.sh(
+            box,
+            placesIn(current)
+              .map(({ dir }) => `git -C /workspace/${quote(dir)} pull -q --ff-only`)
+              .join("\n"),
+            yield* systemEnv,
+          );
+          followed = turn;
+
+          return;
+        }
+
         const stored = placesIn(current).filter((place) => isStored(place.repo));
 
         if (turn === null || turn === followed || stored.length === 0) return;
@@ -1692,6 +1756,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const piHost: PiHost = {
           threadId: current.summary.id,
+          readsCode: readsCode(current),
           hooks: current.context?.claude?.hooks ?? [],
           agents: current.context?.claude?.agents ?? [],
           conversations: {
@@ -1825,6 +1890,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ? BROWSER_PROMPT
                 : "",
           },
+          {
+            key: "repositories",
+            text:
+              readsCode(current) && decide(controls, "read") !== "deny"
+                ? [
+                    "# The project's code",
+                    "You can read it here, on the default branch as it is now:",
+                    ...placesIn(current).map(
+                      ({ repo, dir }) => `- ${repo.slug} in /workspace/${dir}`,
+                    ),
+                  ].join("\n")
+                : "",
+          },
           { key: "github", workspace: true, text: githubPrompt(controls) },
           {
             key: "code-host",
@@ -1848,6 +1926,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             kind,
             model,
             workspace,
+            reads: readsCode(current) && decide(controls, "read") !== "deny",
             runs: runsChange(current),
             now: new Date(),
             timeZone: current.context?.timeZone ?? null,
@@ -2429,12 +2508,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        */
       const joinWaiting = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
-          const next = (yield* meta).queue[0];
+          const waits = yield* meta;
+          const next = waits.queue[0];
 
           if (session.join === undefined || next?.waiting !== true) return;
 
           // A command is a turn of its own.
-          if (next.text.startsWith("/")) return;
+          if (next.text.startsWith("/") || shellIn(waits, next) !== null) return;
 
           const taken = yield* session.join({
             text: spoken(next),
@@ -2535,6 +2615,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const pulls = changes.filter((change) => change.url !== null);
 
+          yield* keepTurnDiffs(current);
+
           if (!(yield* stands(turn))) {
             // The pull requests are open all the same: the thread keeps their links.
             if (pulls.length > 0) yield* setChanges(changes);
@@ -2589,10 +2671,214 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* learnTurn(current, turn, answer);
         });
 
+      /** Keep the files as a turn finds them, so the owner can come back to them. */
+      const markFiles = (current: Meta, seq: number) =>
+        Effect.gen(function* () {
+          const { branch, kind } = current.summary;
+
+          if (kind !== "worker" || branch === null) return;
+
+          const marks: Record<string, string> = {};
+          const up = yield* box.running;
+
+          for (const place of placesIn(current)) {
+            const change = changesOf(current.summary).find((item) =>
+              sameRepo(item.repository, place.repo.slug),
+            );
+
+            // With no workspace up, the files are those of the last push.
+            const mark = up
+              ? WorkTree.markOf((yield* shIn(WorkTree.mark(place, branch))).output)
+              : (change?.head ?? WorkTree.NO_WORK);
+
+            if (mark !== null) marks[place.repo.slug] = mark;
+          }
+
+          yield* kv.put(Marks, marksKey(seq), marks);
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("thread: files not marked", cause)),
+          Semaphore.withPermit(filesLock),
+        );
+
+      /**
+       * The files from before the owner message `from`. Null when they are not known, as for a
+       * message that joined a turn in the middle of its work.
+       */
+      const marksBefore = (from: number) =>
+        Effect.gen(function* () {
+          const [found] = yield* kv.list(Marks, MARKS, { start: marksKey(from), limit: 1 });
+
+          if (found === undefined) return null;
+
+          const [key, marks] = found;
+          const between = yield* entriesUpTo(Number(key.slice(MARKS.length)));
+
+          return between.some(
+            (entry) =>
+              Number(entry.id) > from &&
+              (Entry.guards.ToolCall(entry) || Entry.guards.Assistant(entry)),
+          )
+            ? null
+            : marks;
+        });
+
+      /** The marks of the agent's last turn that started. A command with `!` is not one. */
+      const lastMarks = Effect.gen(function* () {
+        for (const [key, marks] of yield* kv.list(Marks, MARKS, { reverse: true, limit: 50 })) {
+          const command = yield* state.storage
+            .get<boolean>(shellMarkKey(Number(key.slice(MARKS.length))))
+            .pipe(Effect.orDie);
+
+          if (command !== true) return marks;
+        }
+
+        return null;
+      });
+
+      /** Keep what the turn changed: the workspace stops when nobody uses it. */
+      const keepTurnDiffs = (current: Meta) =>
+        Effect.gen(function* () {
+          const { branch } = current.summary;
+          const marks = yield* lastMarks;
+
+          if (branch === null || marks === null) return;
+
+          for (const place of placesIn(current)) {
+            const mark = marks[place.repo.slug];
+
+            if (mark !== undefined && (yield* box.running))
+              yield* kv.put(
+                StoredDiff,
+                turnDiffKey(place.repo.slug),
+                yield* readTurnDiff(place, branch, mark),
+              );
+          }
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("thread: turn diff not kept", cause)),
+        );
+
+      /** Bring a worker's files back to `marks` and push them. True when they are back. */
+      const bringBack = (marks: typeof Marks.Type) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const { branch } = current.summary;
+          const choice = choiceOf(current);
+
+          const info =
+            choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+          if (branch === null || info === null) return false;
+
+          yield* ensureContainer(info.provider);
+
+          const env = yield* systemEnv;
+          let failed = false;
+
+          for (const place of placesIn(current)) {
+            const mark = marks[place.repo.slug];
+
+            const merged = changesOf(current.summary).some(
+              (change) => sameRepo(change.repository, place.repo.slug) && change.state === "merged",
+            );
+
+            // Merged work is in the default branch now: a rewind does not take it out there.
+            if (mark === undefined || merged) continue;
+
+            const out = yield* shIn(WorkTree.goBack(place, branch, mark), env);
+
+            if (WorkTree.wentBack(out.output) === "failed") failed = true;
+          }
+
+          const { changes } = yield* ship(current, null, null);
+
+          yield* setChanges(changes);
+
+          return !failed;
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: files did not go back", cause).pipe(Effect.as(false)),
+          ),
+          Semaphore.withPermit(filesLock),
+        );
+
+      /** The state that a turn found, for one that did no work. */
+      const settleBack = (report: WorkerReport | null, changes: ReadonlyArray<ThreadChange>) =>
+        report === null
+          ? setState("Idle")
+          : setState(stateOfReport(report, changes), Report.waitingReasonOf(report));
+
+      /** Run a person's command in the workspace. The agent reads the output with the next message. */
+      const runShell = (turn: Turn, command: string) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const choice = choiceOf(current);
+
+          const info =
+            choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+          // It can have done its work before the crash, so it does not run twice.
+          if (turn.attempt > 0) {
+            yield* append(
+              Entry.cases.Notice.make({
+                id: "",
+                at: 0,
+                text: "The connection to the workspace broke while the command ran. It may have finished. Run it again if you need the output.",
+              }),
+            );
+
+            yield* settleBack(current.summary.report, changesOf(current.summary));
+
+            return;
+          }
+
+          active = { stop: shIn(ShellCommand.STOP).pipe(Effect.ignore) };
+
+          yield* ensureContainer(info?.provider ?? "openrouter-key");
+
+          if (!(yield* stands(turn))) return;
+
+          yield* state.storage.put(shellMarkKey(current.seq), true).pipe(Effect.orDie);
+          yield* markFiles(current, current.seq);
+
+          const now = yield* meta;
+
+          if (now.turn?.requestId !== turn.requestId) return;
+
+          yield* saveMeta({ ...now, turn: { ...now.turn, attempt: 1 } });
+
+          const { exitCode, output } = yield* shIn(ShellCommand.run(command));
+
+          // A stopped command says so with the stop.
+          if (!(yield* stands(turn))) return;
+
+          const ran = { command, exitCode, output };
+
+          yield* append(
+            Entry.cases.Assistant.make({
+              id: "",
+              at: 0,
+              text: ShellCommand.shown(ran),
+              shell: true,
+            }),
+          );
+
+          const after = yield* meta;
+
+          yield* saveMeta({
+            ...after,
+            ran: [...(after.ran ?? []), ShellCommand.told(ran)].slice(-RAN_LIMIT),
+          });
+          yield* settleBack(after.summary.report, changesOf(after.summary));
+        });
+
       /** Run the current turn to its end, or resume it after a crash. */
       const runTurn = (turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
+          const shell = shellIn(current, turn);
+
+          if (shell !== null) return yield* runShell(turn, shell);
+
           const { session, provider, promptKey } = yield* sessionFor(current);
 
           active = session;
@@ -2635,8 +2921,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             turn: { ...turn, attempt: turn.attempt + 1, startSeq, update, grantedAt },
           });
 
-          if (turn.attempt === 0) yield* session.send(input);
-          else {
+          if (turn.attempt === 0) {
+            yield* markFiles(current, startSeq);
+            yield* session.send(input);
+          } else {
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
             yield* changeRun((draft) => ({ ...draft, resumes: draft.resumes + 1 }));
             yield* session.resume(input);
@@ -2744,16 +3032,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // `/compact` changes only the context: no report, push or memory, and the state goes back.
           // The same for an emoji as the whole answer; a delivery before this one may have worked.
           if (compacting || (silent && reacted && !worked && turn.attempt === 0)) {
-            const report = current.summary.report;
-
-            yield* report === null
-              ? setState("Idle")
-              : setState(
-                  stateOfReport(report, changesOf(current.summary)),
-                  Report.waitingReasonOf(report),
-                );
-
-            return;
+            return yield* settleBack(current.summary.report, changesOf(current.summary));
           }
 
           const done = (yield* meta).turn ?? turn;
@@ -2919,8 +3198,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             failures: 0,
           };
 
-          // `/compact` leaves the carry for the next real message.
-          if (compactCommand(next.text) !== null) {
+          // `/compact` and `!` leave the carry for the next real message.
+          if (compactCommand(next.text) !== null || shellIn(current, next) !== null) {
             yield* saveMeta({ ...current, turn, queue: rest });
 
             if (next.waiting === true) yield* showWaited(next);
@@ -2986,6 +3265,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (hears && (now.heard ?? []).length > 0)
               turn = { ...turn, prefix: `${turn.prefix ?? ""}${Team.heardBlock(now.heard ?? [])}` };
 
+            if (hears)
+              turn = {
+                ...turn,
+                prefix: `${turn.prefix ?? ""}${ShellCommand.block(now.ran ?? [])}`,
+              };
+
             const news = hears ? (now.reacted ?? []) : [];
 
             if (news.length > 0) {
@@ -3005,6 +3290,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               turn,
               queue: now.queue.slice(1),
               heard: hears ? [] : (now.heard ?? []),
+              ran: hears ? [] : (now.ran ?? []),
               reacted: hears ? [] : (now.reacted ?? []),
             });
 
@@ -4106,6 +4392,40 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * after a merge deletes the branch); without one, the branch against the
        * repository's default branch.
        */
+      /** What the last turn changed. Read from the workspace, where work in progress is too. */
+      const turnDiff = (current: Meta, repository: string | undefined) =>
+        Effect.gen(function* () {
+          const { branch } = current.summary;
+          const places = placesIn(current);
+          const wanted = repository ?? changeIn(current, undefined)?.repository;
+
+          const place =
+            wanted === undefined
+              ? places[0]
+              : places.find((item) => sameRepo(item.repo.slug, wanted));
+
+          if (place === undefined || branch === null)
+            return { diff: null, problem: "This thread has no repository." };
+
+          const mark = (yield* lastMarks)?.[place.repo.slug];
+
+          const kept =
+            mark !== undefined && (yield* box.running)
+              ? yield* readTurnDiff(place, branch, mark)
+              : Option.getOrNull(yield* kv.get(StoredDiff, turnDiffKey(place.repo.slug)));
+
+          if (kept === null)
+            return { diff: null, problem: "The last turn's changes are not known yet." };
+
+          const change = { repository: place.repo.slug, base: "your last message", branch };
+
+          return { diff: Diff.ofPatch(change, kept.patch, kept.truncated), problem: null };
+        }).pipe(
+          Effect.catch(() =>
+            Effect.succeed({ diff: null, problem: "The workspace did not answer. Try again." }),
+          ),
+        );
+
       const readDiff = (current: Meta, repository: string | undefined) =>
         Effect.gen(function* () {
           const change = changeIn(current, repository);
@@ -5123,9 +5443,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /**
          * Drop the owner message `entryId` and everything after it, stop any work, and start a
          * new provider session that gets the earlier turns. Null when the id is not an owner
-         * message; else the dropped message's text.
+         * message; else the dropped message's text. With `files`, a worker's files go back too.
          */
-        rewind: (entryId: string) =>
+        rewind: (entryId: string, files: boolean) =>
           Effect.gen(function* () {
             const from = Number(entryId);
 
@@ -5137,6 +5457,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const running = active ?? live?.session;
 
+            const marks = files ? yield* marksBefore(from) : null;
+
             live = null;
 
             yield* state.storage.delete([LAND_UNTIL, LAND_ONLY]).pipe(Effect.ignore);
@@ -5146,6 +5468,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* dropEntriesFrom(from);
 
+            const later = yield* kv.list(Marks, MARKS, { start: marksKey(from) });
+
+            for (const [key] of later) yield* kv.remove(key);
+
             const { rewoundForward: _older, ...current } = yield* meta;
             const { forwarded } = target.value;
 
@@ -5154,6 +5480,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
               carry: carryOf(kept, "rewound"),
+              ran: [],
               reacted: (current.reacted ?? []).filter((item) => Number(item.entryId) < from),
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
             };
@@ -5162,17 +5489,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               forwarded === undefined ? rewound : { ...rewound, rewoundForward: forwarded },
             );
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
-            yield* append(
-              Entry.cases.Notice.make({
-                id: "",
-                at: 0,
-                text: "Rewound to an earlier message. Files and branches did not change.",
-              }),
-            );
             yield* Effect.all([setState("Idle"), running?.stop ?? Effect.void], {
               concurrency: 2,
               discard: true,
             });
+
+            const back = marks !== null && (yield* bringBack(marks));
+
+            if (back) {
+              const now = yield* meta;
+
+              if (now.carry !== undefined)
+                yield* saveMeta({ ...now, carry: carryOf(kept, "rewoundFiles") });
+            }
+
+            yield* noted(
+              back
+                ? "Rewound to an earlier message. The files went back too. The later work stays in the branch's history."
+                : files && (yield* meta).summary.kind === "worker"
+                  ? "Rewound to an earlier message. The files could not go back, so they did not change."
+                  : "Rewound to an earlier message. Files and branches did not change.",
+            );
 
             return target.value.text;
           }),
@@ -6002,9 +6339,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }).pipe(Effect.catch(() => Effect.succeed([]))),
 
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
-        diff: (repository?: string) =>
+        diff: (repository?: string, scope?: DiffScope) =>
           meta.pipe(
-            Effect.flatMap((current) => readDiff(current, repository)),
+            Effect.flatMap((current) =>
+              scope === "turn" ? turnDiff(current, repository) : readDiff(current, repository),
+            ),
             Effect.catch(() =>
               Effect.succeed({
                 diff: null,

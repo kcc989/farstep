@@ -12,9 +12,10 @@
  * redeploy: it reuses .env and asks nothing it already knows.
  *
  * Flags: --stage <name> (default prod), --yes (no questions; read .env and the
- * process environment only; the browser sign-in still needs a person), --check (run the checks and save .env, no deploy). See docs/self-host.md.
+ * process environment only; the browser sign-in still needs a person), --check (run the checks and save .env, no deploy),
+ * --verbose (show the whole log of the deploy; else it goes to deploy.log). See docs/self-host.md.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -451,13 +452,23 @@ say(
   `\n  ${dim("Containers and Artifacts need the Workers Paid plan ($5/month). On the free plan the deploy stops with Cloudflare's message.")}`,
 );
 
+// 8 and 9 are for few people, and both can come later: one question, not four.
+const extrasLater =
+  !yes &&
+  known("FARSTEP_ACCESS") === "" &&
+  known("FARSTEP_DOMAIN") === "" &&
+  !confirm("\n  Set up your own domain or Cloudflare Access now? You can do both later.", false);
+
 // 8. Optional Cloudflare Access in front of both Workers.
 step("Cloudflare Access (optional)");
 
 let access = known("FARSTEP_ACCESS");
 let accessEmail = known("FARSTEP_ACCESS_EMAIL");
 
-if (access === "") {
+if (extrasLater) {
+  say("  Later.");
+  access = "off";
+} else if (access === "") {
   say("  Access puts a Cloudflare sign-in in front of the app. It needs Zero Trust (free) on the");
   say("  account and Access: Apps and Policies Edit on the token. You can turn it on later.");
   access = confirm("  Turn on Access now?", false) ? "on" : "off";
@@ -507,12 +518,14 @@ const pickDomain = async (name: string, question: string) => {
   return host;
 };
 
-if (known("FARSTEP_DOMAIN") === "")
+if (known("FARSTEP_DOMAIN") === "" && !extrasLater)
   say(
     "  Serve the app on a hostname of a domain already on Cloudflare, such as farstep.example.com.",
   );
 
-const domain = await pickDomain("FARSTEP_DOMAIN", "  Hostname for the app (blank: workers.dev):");
+const domain = extrasLater
+  ? ""
+  : await pickDomain("FARSTEP_DOMAIN", "  Hostname for the app (blank: workers.dev):");
 
 const apiDomain =
   domain === ""
@@ -582,10 +595,16 @@ const makeImages = async (): Promise<Images> => {
 const images = await makeImages();
 
 // 13. Deploy.
-step(`Deploying stage "${stage}"`);
+step("Deploying (about 2 minutes)");
 
-const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--yes"], {
-  stdio: ["inherit", "inherit", "inherit"],
+/** The deploy lists each resource, which says little to most people. It is here if it fails. */
+const LOG_FILE = "deploy.log";
+const verbose = flag("verbose");
+const log = verbose ? undefined : openSync(LOG_FILE, "w", 0o600);
+const output = log ?? "inherit";
+
+const deploy = Bun.spawn(["bun", "alchemy", "deploy", "--stage", stage, "--yes"], {
+  stdio: [verbose ? "inherit" : "ignore", output, output],
   env: {
     ...process.env,
     // Empty counts as unset, so a browser sign-in deploys with its Alchemy profile.
@@ -604,8 +623,29 @@ const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--y
   },
 });
 
-if (deploy.exitCode !== 0)
+const startedAt = Date.now();
+
+const alive = setInterval(() => {
+  if (!verbose) say(`  Still working (${Math.round((Date.now() - startedAt) / 1000)} s)`);
+}, 30_000);
+
+await deploy.exited;
+
+clearInterval(alive);
+
+if (log !== undefined) closeSync(log);
+
+if (deploy.exitCode !== 0) {
+  if (!verbose) {
+    say(`\n  The end of the log:\n`);
+    say(readFileSync(LOG_FILE, "utf8").trimEnd().split("\n").slice(-25).join("\n"));
+    say(`\n  The whole log is in ${join(process.cwd(), LOG_FILE)}`);
+  }
+
   fail(`The deploy failed. Fix the error above, then run \`${COMMAND}\` again.`);
+}
+
+if (!verbose) say("  Done.");
 
 // 14. Farstep's own tokens go to the Vault Worker, which the deploy just made.
 step("Farstep's own tokens");
@@ -640,14 +680,16 @@ if (vault === undefined) {
 const web = canCheck ? (await workersOf("web"))[0] : undefined;
 
 const workersDevUrl =
-  web === undefined ? "<the Web URL above>" : `https://${web.id}.${workersDev}.workers.dev`;
+  web === undefined
+    ? `<the Web URL in ${LOG_FILE}>`
+    : `https://${web.id}.${workersDev}.workers.dev`;
 
 // A new custom domain can take a few minutes for its certificate.
 const webUrl = domain === "" ? workersDevUrl : `https://${domain}`;
 
 const claimed = await claimedAt([...new Set([webUrl, workersDevUrl])]);
 
-say(`\n${bold("✓ Deployed.")}`);
+say(`\n${bold("✓ Your Farstep is ready.")}`);
 
 if (claimed === true) {
   say(`\n    ${bold(webUrl)}`);
@@ -655,7 +697,7 @@ if (claimed === true) {
   say(
     claimed === null && ours
       ? `\n  If this copy has no owner yet, open this link to claim it. The device you open it on\n  becomes the owner:`
-      : `\n  Open this link to claim it. The device you open it on becomes the owner:`,
+      : `\n  Open this link to start. The device you open it on becomes the owner:`,
   );
 
   say(`\n    ${bold(`${webUrl}/#claim=${claimCode}`)}`);
@@ -665,11 +707,5 @@ if (claimed === true) {
   if (domain !== "")
     say(`  A new domain's certificate can take a few minutes. Until then use ${workersDevUrl}.`);
 
-  say(
-    `  Then follow the welcome flow: sign in to a model provider, and choose the Cloudflare account that your projects deploy to. See docs/self-host.md.`,
-  );
-
-  say(
-    `  To let agents work in GitHub and Linear, connect your own apps under Settings > Tools (docs/github.md, docs/linear.md).`,
-  );
+  say("  The app then takes you through three short steps to your first answer.");
 }

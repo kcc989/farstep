@@ -76,6 +76,9 @@ You have a workspace: a Linux container where you can run commands and keep file
 const READ_ONLY = `# Tools
 You have a workspace with the code: a Linux container where you can read and search files under /workspace, with absolute paths. You cannot run commands or change files. Run independent tool calls at the same time.`;
 
+const READS_CODE = `# Tools
+You can read the project's code here with \`read\`, \`grep\` and \`glob\`, under /workspace with absolute paths. You cannot run commands or change files here. Run independent tool calls at the same time.`;
+
 /** Code work, for worker threads. */
 const CODE = `# Code
 - Read the code around a change first, and follow the repository's own instructions (AGENTS.md, CLAUDE.md, README). Write code that looks like its neighbors: same naming, idiom and amount of comments.
@@ -88,6 +91,8 @@ export interface Agent {
   readonly kind: "orchestrator" | "worker" | "reviewer";
   readonly model: string;
   readonly workspace: boolean;
+  /** A project chat that can read the project's code, with no shell. */
+  readonly reads?: boolean;
   /** A reviewer that runs the change: it has a shell. */
   readonly runs?: boolean;
   readonly now: Date;
@@ -119,7 +124,9 @@ export const sections = (agent: Agent, own: ReadonlyArray<Section>): ReadonlyArr
         ? READ_ONLY
         : agent.workspace
           ? WORKSPACE
-          : NO_WORKSPACE,
+          : agent.reads === true
+            ? READS_CODE
+            : NO_WORKSPACE,
   },
   ...(agent.kind === "reviewer" ? [] : [{ key: "reactions", text: REACTIONS }]),
   ...(agent.kind === "worker" ? [{ key: "code", text: CODE }] : []),
