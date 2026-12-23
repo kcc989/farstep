@@ -358,6 +358,24 @@ describe("events", () => {
     expect(Events.ofGithub("pull_request", hook("labeled", false))).toBe(null);
   });
 
+  it("tells of each repository that a thread changed", () => {
+    const url = "https://github.com/acme/api/pull/3";
+    const first = { ...change, url: null };
+    const second = { ...change, repository: "acme/api", url };
+    const before = summaryOf("thr_1", { changes: [first, second] });
+
+    const after = summaryOf("thr_1", { changes: [first, { ...second, state: "merged" }] });
+
+    expect(Events.ofThread(summaryOf("thr_1"), before).map(({ url: at }) => at)).toEqual([
+      null,
+      url,
+    ]);
+    // The key that the webhook of the same merge has, so it counts once.
+    expect(Events.ofThread(before, after).map(({ name, key }) => [name, key])).toEqual([
+      ["change.merged", `${url}@c1`],
+    ]);
+  });
+
   it("counts reports of one error as one event", () => {
     const first = Events.ofError(report("812"), "sentry", 0);
 

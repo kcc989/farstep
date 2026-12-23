@@ -43,11 +43,11 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
     });
     let actions = match finding.status {
         FindingStatus::Open => {
-            let sent = finding.clone();
+            let (sent, repository) = (finding.clone(), review.repository.clone());
             let ask = waits(button(p, "Ask for a fix", false, 32.0))
                 .key(format!("finding-fix-{}", finding.id))
                 .help("Ask the thread's agent to fix this")
-                .on_press(move |s: &mut State| reviews::ask_for_fix(s, &sent));
+                .on_press(move |s: &mut State| reviews::ask_for_fix(s, &repository, &sent));
             Some(row().gap(6.0).child(ask).child(set("Dismiss", "dismiss", SetFindingPayloadStatus::Dismissed)))
         }
         FindingStatus::Dismissed => {
@@ -103,8 +103,11 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
     col().w_full().child(head).children(expanded.then(|| detail(s, p, review, finding)))
 }
 
-/// The newest commit of the thread's change, when it is known.
-fn head_of(thread: &ThreadSummary) -> Option<&str> {
+/// The newest commit of the thread's change to this repository, when it is known.
+fn head_of<'a>(thread: &'a ThreadSummary, repository: &str) -> Option<&'a str> {
+    if let Some(changes) = &thread.changes {
+        return changes.iter().find(|change| change.repository == repository)?.head.as_deref();
+    }
     thread.change.as_ref().map_or(thread.pr_head.as_deref(), |change| change.head.as_deref())
 }
 
@@ -179,7 +182,8 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
 fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review) -> El {
     let open = reviews::open_findings(review);
     let proof = reviews::proof_of(review);
-    let old = !proof.is_empty() && head_of(thread).is_some_and(|head| review.proof_head.as_deref() != Some(head));
+    let old = !proof.is_empty()
+        && head_of(thread, &review.repository).is_some_and(|head| review.proof_head.as_deref() != Some(head));
     let good = review.state == ReviewState::Done
         && !old
         && open.is_empty()

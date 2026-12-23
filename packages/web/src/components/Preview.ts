@@ -39,13 +39,16 @@ const hintOf = (preview: Preview) => {
 
 export const ChangePreview = Html.component({
   name: "ChangePreview",
-  props: Schema.Struct({ threadId: Schema.String }),
+  props: Schema.Struct({ threadId: Schema.String, repository: Schema.String }),
   model: Schema.Struct({}),
   message: UiSchema.TaggedEnum({ Noop: {} }),
   queries: {
     preview: {
       query: GetPreview,
-      args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+      args: ({ props }) => ({
+        threadId: ThreadId.make(props.threadId),
+        repository: props.repository,
+      }),
     },
   },
 })

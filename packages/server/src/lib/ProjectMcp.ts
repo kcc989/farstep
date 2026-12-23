@@ -1,7 +1,7 @@
 import { Effort } from "@farstep/contract/Controls";
 import { type Issue, issueProblem, issueStatus } from "@farstep/contract/Issue";
 import type { GoalId } from "@farstep/contract/Ids";
-import { THREAD_TITLE_LIMIT, type ThreadSummary } from "@farstep/contract/Thread";
+import { changesOf, THREAD_TITLE_LIMIT, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -464,8 +464,11 @@ const readThread = (deps: Deps, caller: Caller, threadId: string, before: number
         `Kind: ${thread.kind === "orchestrator" ? "project chat" : "worker"}`,
         `State: ${thread.state}${thread.waitingReason === null ? "" : ` (${thread.waitingReason})`}`,
         ...(thread.branch === null ? [] : [`Branch: ${thread.branch}`]),
-        ...(thread.prUrl === null ? [] : [`Pull request: ${thread.prUrl}`]),
-        ...(thread.change === undefined ? [] : [`Change request: ${thread.change.state}`]),
+        ...changesOf(thread).map((change) =>
+          change.url === null
+            ? `Change request to ${change.repository}: ${change.state}`
+            : `Pull request: ${change.url} (${change.state})`,
+        ),
         thread.report === null
           ? "No report yet."
           : `${thread.report.missing === true ? "The last turn ended with no report. Its last message" : `Last report (${thread.report.outcome})`}:\n${thread.report.summary}`,

@@ -346,9 +346,9 @@ const GetCodeRepoAccess = Rpc.make("GetCodeRepoAccess", {
   error: ApiError,
 });
 
-/** The diff of a thread's change request, as the thread last pushed it. */
+/** The diff of a thread's change request, as the thread last pushed it. `repository`: which of its changes. */
 const GetChangeDiff = Rpc.make("GetChangeDiff", {
-  payload: { threadId: ThreadId },
+  payload: { threadId: ThreadId, repository: Schema.optional(Schema.String) },
   success: ChangeDiff,
   error: ApiError,
 });
@@ -376,9 +376,9 @@ const ListActions = Rpc.make("ListActions", {
   error: ApiError,
 });
 
-/** The preview of a thread's change; null: it has none. */
+/** The preview of a thread's change, to `repository` when it has several; null: it has none. */
 const GetPreview = Rpc.make("GetPreview", {
-  payload: { threadId: ThreadId },
+  payload: { threadId: ThreadId, repository: Schema.optional(Schema.String) },
   success: Schema.NullOr(Preview),
   error: ApiError,
 });
@@ -550,11 +550,13 @@ export const PullRequestCheck = Schema.Struct({
   state: Schema.Literals(["pending", "success", "failure", "neutral"]),
   /** Seconds the check ran, when it finished. */
   seconds: Schema.NullOr(Schema.Number),
+  /** The repository of the pull request; a thread can have one in each. */
+  repository: Schema.optional(Schema.String),
 });
 
 export type PullRequestCheck = typeof PullRequestCheck.Type;
 
-/** CI checks on the thread's pull request; empty when there is none or GitHub cannot be read. */
+/** CI checks on the thread's pull requests; empty when there is none or GitHub cannot be read. */
 const ListPullRequestChecks = Rpc.make("ListPullRequestChecks", {
   payload: { threadId: ThreadId },
   success: Schema.Array(PullRequestCheck),
@@ -583,7 +585,11 @@ const ListRepoFiles = Rpc.make("ListRepoFiles", {
 });
 
 const GetThreadDiff = Rpc.make("GetThreadDiff", {
-  payload: { threadId: ThreadId },
+  payload: {
+    threadId: ThreadId,
+    /** Which of the thread's changes; missing: the first that is open. */
+    repository: Schema.optional(Schema.String),
+  },
   success: ThreadDiff,
   error: ApiError,
 });
@@ -598,6 +604,8 @@ const SendReview = Rpc.make("SendReview", {
     requestId: Schema.String,
     comments: Schema.Array(ReviewComment).check(Schema.isMaxLength(MAX_REVIEW_COMMENTS)),
     note: Schema.String.check(Schema.isMaxLength(MAX_REVIEW_TEXT)),
+    /** The repository that the comments are on; missing: the thread's first open change. */
+    repository: Schema.optional(Schema.String),
   },
   success: Schema.Void,
   error: ApiError,

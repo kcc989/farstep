@@ -1,7 +1,7 @@
 import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
@@ -46,6 +46,17 @@ const GITHUB_ISSUE = {
 };
 
 const SHA = "a".repeat(40);
+
+const STORED: Omit<ThreadChange, "repository" | "url"> = {
+  branch: "b",
+  base: "main",
+  head: SHA,
+  commits: 1,
+  files: 1,
+  insertions: 1,
+  deletions: 0,
+  state: "open",
+};
 
 /** What GitHub answers, by a part of the path. The first that fits wins. */
 const GITHUB = new Map<string, object>([
@@ -126,6 +137,10 @@ const setup = (caller: Caller, off = false) => {
     thread("thr_chat", "orchestrator"),
     thread("thr_a", "worker"),
     { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
+    withChanges(thread("thr_two", "worker"), [
+      { ...STORED, repository: "notes", url: null },
+      { ...STORED, repository: "acme/app", url: "https://github.com/acme/app/pull/10" },
+    ]),
   ]);
 
   const github: Deps["github"] = (method, path) =>
@@ -159,9 +174,9 @@ const setup = (caller: Caller, off = false) => {
 
           return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
         }),
-      land: (id, head) =>
+      land: (id, repository, head) =>
         Effect.sync(() => {
-          landed.push(`${id} ${head}`);
+          landed.push(`${id} ${repository} ${head}`);
 
           return null;
         }),
@@ -443,7 +458,16 @@ it("merges only after the owner approved exactly the commit that has green check
   expect(approvals[0]).toContain(SHA);
 
   expect((await call("change_merge", { change: "thr_pr" })).isError).toBe(false);
-  expect(landed).toEqual([`thr_pr ${SHA}`]);
+  expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+});
+
+it("asks which change is meant when a thread has several", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+  const vague = await call("change_read", { change: "thr_two" });
+
+  expect(vague.isError).toBe(true);
+  expect(vague.text).toContain("thr_two:notes, acme/app#10");
+  expect((await call("change_list", {})).text).toContain("thr_two:notes");
 });
 
 it("reads one state from many checks", () => {

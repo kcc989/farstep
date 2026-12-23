@@ -18,7 +18,7 @@ import {
 } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
 import type { Controls } from "@farstep/contract/Controls";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { changeAt, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
@@ -64,37 +64,30 @@ export const Target = Schema.Struct({
 
 export type Target = typeof Target.Type;
 
-const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
+/** The part of an open change that a review needs. */
+export interface Change {
+  readonly repository: string;
+  readonly branch: string;
+  readonly pull: number | null;
+  readonly head: string;
+  readonly patch: string | null;
+}
 
-/** The part of a thread that a review needs, or null when it has no open change. */
-export const changeOf = (thread: ThreadSummary) => {
-  const { change, prHead, prUrl, branch } = thread;
-
-  if (change !== undefined)
-    return change.state === "open" && change.head !== undefined
-      ? {
-          repository: change.repository,
-          branch: change.branch,
-          pull: null,
-          head: change.head,
-          patch: change.patch ?? null,
-        }
-      : null;
-
-  const match = PR_URL.exec(prUrl ?? "");
-
-  return match === null || prHead === undefined || branch === null
-    ? null
-    : {
-        repository: match[1] ?? "",
-        branch,
-        pull: Number(match[2]),
-        head: prHead,
-        patch: null,
-      };
-};
-
-export type Change = NonNullable<ReturnType<typeof changeOf>>;
+/** The thread's open changes whose newest commit is known, one for each repository. */
+export const changesToReview = (thread: ThreadSummary): ReadonlyArray<Change> =>
+  changesOf(thread).flatMap((change) =>
+    change.state !== "open" || change.head === undefined
+      ? []
+      : [
+          {
+            repository: change.repository,
+            branch: change.branch,
+            pull: change.url === null ? null : (changeAt(change.url)?.number ?? null),
+            head: change.head,
+            patch: change.patch ?? null,
+          },
+        ],
+  );
 
 /**
  * keep: the commit is new but the change is the same, so the result stands.
@@ -467,22 +460,35 @@ const findingsText = (reviews: ReadonlyArray<Stored>, branch: string) =>
         { head: branch, headSha: reviews[0]?.head ?? null },
       );
 
-/** The message that sends what is wrong to the thread that made the change. */
-export const askText = (reviews: ReadonlyArray<Stored>, branch: string) =>
-  [
+/**
+ * The message that sends what is wrong to the thread that made the changes. `alone`: the
+ * thread has one change, so the text need not say which repository it is about.
+ */
+export const askText = (reviews: ReadonlyArray<Stored>, branch: string, alone: boolean) => {
+  const repositories = [...new Set(reviews.map((stored) => stored.repository))];
+
+  return [
     ...reviews.flatMap((stored) => {
       const failed = failedProof(stored);
 
-      return failed.length === 0 ? [] : [Acceptance.failureText(failed, stored.head)];
+      return failed.length === 0
+        ? []
+        : [
+            ...(alone ? [] : [`In ${stored.repository}:`]),
+            Acceptance.failureText(failed, stored.head),
+          ];
     }),
-    findingsText(
-      reviews.filter((stored) => openHigh(stored).length > 0),
-      branch,
+    ...repositories.map((repository) =>
+      findingsText(
+        reviews.filter((stored) => stored.repository === repository && openHigh(stored).length > 0),
+        alone ? branch : `${branch} of ${repository}`,
+      ),
     ),
     "Check each one against the code first. Fix it when it is right. When it is wrong, do not change the code for it: say why in your last message, and name the finding or scenario. The reviewer reads your answer and looks again. Commit your work; do not merge.",
   ]
     .filter((part) => part !== "")
     .join("\n\n");
+};
 
 /** The reviews of a change as an agent reads them. */
 export const describe = (reviews: ReadonlyArray<Review>, now: number) =>

@@ -127,6 +127,7 @@ import {
   type ThreadShare,
   type ThreadSummary,
   type WaitingMessage,
+  withChanges,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -2110,6 +2111,53 @@ addThread(
     }),
   ],
 );
+
+/** One thread that changed two repositories, on two hosts. */
+const both = withChanges(
+  summary("thr_two", "Rename the notes endpoint", "ReadyForReview", 4, {
+    branch: "farstep/rename-notes-endpoint",
+  }),
+  [
+    {
+      repository: "kcc989/farstep",
+      branch: "farstep/rename-notes-endpoint",
+      base: "main",
+      head: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+      commits: 1,
+      files: 3,
+      insertions: 21,
+      deletions: 9,
+      state: "open",
+      url: "https://github.com/kcc989/farstep/pull/18",
+    },
+    {
+      repository: "field-notes",
+      branch: "farstep/rename-notes-endpoint",
+      base: "main",
+      head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+      commits: 1,
+      files: 2,
+      insertions: 12,
+      deletions: 2,
+      state: "open",
+      baseState: "behind",
+      url: null,
+    },
+  ],
+);
+
+addThread(both, [
+  Entry.cases.User.make({
+    id: "two1",
+    at: now - 20 * MINUTE,
+    text: "Rename the notes endpoint in the service and in the app.",
+  }),
+  Entry.cases.Assistant.make({
+    id: "two2",
+    at: now - 4 * MINUTE,
+    text: "The endpoint has its new name in both repositories. Merge the service first.",
+  }),
+]);
 
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {

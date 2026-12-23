@@ -61,10 +61,14 @@ const SavedJson = Schema.fromJsonString(Saved);
 
 const storageKey = (threadId: string) => `farstep.review.${threadId}`;
 
-const loadSaved = (threadId: string): Saved => {
+/** What the saved comments belong to: a thread, or one of its changes. */
+const placeOf = (props: { readonly threadId: string; readonly repository: string | null }) =>
+  props.repository === null ? props.threadId : `${props.threadId}:${props.repository}`;
+
+const loadSaved = (place: string): Saved => {
   try {
     return Option.getOrElse(
-      Schema.decodeUnknownOption(SavedJson)(globalThis.localStorage.getItem(storageKey(threadId))),
+      Schema.decodeUnknownOption(SavedJson)(globalThis.localStorage.getItem(storageKey(place))),
       () => ({ comments: [], note: "" }),
     );
   } catch {
@@ -74,13 +78,13 @@ const loadSaved = (threadId: string): Saved => {
 
 const SaveReview = Command.make(
   "farstep/SaveReview",
-  { args: { threadId: Schema.String, saved: Saved } },
-  ({ threadId, saved }) =>
+  { args: { place: Schema.String, saved: Saved } },
+  ({ place, saved }) =>
     Effect.sync(() => {
       try {
         if (saved.comments.length === 0 && saved.note === "")
-          globalThis.localStorage.removeItem(storageKey(threadId));
-        else globalThis.localStorage.setItem(storageKey(threadId), JSON.stringify(saved));
+          globalThis.localStorage.removeItem(storageKey(place));
+        else globalThis.localStorage.setItem(storageKey(place), JSON.stringify(saved));
       } catch {
         // Private mode: the comments stay in the open pane only.
       }
@@ -343,7 +347,12 @@ const summaryLine = (diff: BranchDiff) => {
 
 export const ReviewPanel = Html.component({
   name: "ReviewPanel",
-  props: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
+  props: Schema.Struct({
+    projectId: Schema.String,
+    threadId: Schema.String,
+    /** Which change of a thread with several; null: its only one. */
+    repository: Schema.NullOr(Schema.String),
+  }),
   model: Schema.Struct({
     /** Comments added and not sent yet. */
     comments: Schema.Array(ReviewComment),
@@ -360,7 +369,10 @@ export const ReviewPanel = Html.component({
   queries: {
     diff: {
       query: GetThreadDiff,
-      args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+      args: ({ props }) => ({
+        threadId: ThreadId.make(props.threadId),
+        repository: props.repository ?? undefined,
+      }),
     },
     reviews: {
       query: ListReviews,
@@ -373,7 +385,7 @@ export const ReviewPanel = Html.component({
 })
   .make({
     init: ($) => ({
-      ...loadSaved($.props.threadId),
+      ...loadSaved(placeOf($.props)),
       editing: null,
       collapsed: [],
       notice: null,
@@ -400,7 +412,7 @@ export const ReviewPanel = Html.component({
 
         return $.evolve({ comments, editing: null }).run(
           SaveReview.make({
-            threadId: $.props.threadId,
+            place: placeOf($.props),
             saved: { comments, note: $.model.note },
           }).pipe(Command.asNoop),
         );
@@ -410,7 +422,7 @@ export const ReviewPanel = Html.component({
 
         return $.evolve({ comments }).run(
           SaveReview.make({
-            threadId: $.props.threadId,
+            place: placeOf($.props),
             saved: { comments, note: $.model.note },
           }).pipe(Command.asNoop),
         );
@@ -418,7 +430,7 @@ export const ReviewPanel = Html.component({
       ChangedNote: ($, { text }) =>
         $.evolve({ note: text }).run(
           SaveReview.make({
-            threadId: $.props.threadId,
+            place: placeOf($.props),
             saved: { comments: $.model.comments, note: text },
           }).pipe(Command.asNoop),
         ),
@@ -439,6 +451,7 @@ export const ReviewPanel = Html.component({
                 requestId: crypto.randomUUID(),
                 comments: $.model.comments,
                 note: $.model.note,
+                repository: $.props.repository ?? undefined,
               }).pipe(
                 Command.match({
                   onSuccess: () => Message.Sent(),
@@ -451,7 +464,7 @@ export const ReviewPanel = Html.component({
         $.evolve({ comments: [], note: "", editing: null })
           .run(
             SaveReview.make({
-              threadId: $.props.threadId,
+              place: placeOf($.props),
               saved: { comments: [], note: "" },
             }).pipe(Command.asNoop),
           )
@@ -468,7 +481,9 @@ export const ReviewPanel = Html.component({
         h.queries.reviews,
         (): ReadonlyArray<Review> => [],
       ).flatMap((review) =>
-        openFindings(review).map((finding): Found => ({ agent: review.agentName, finding })),
+        h.props.repository !== null && review.repository !== h.props.repository
+          ? []
+          : openFindings(review).map((finding): Found => ({ agent: review.agentName, finding })),
       );
 
       const drafts = { comments: model.comments, editing: model.editing, found };
@@ -501,7 +516,13 @@ export const ReviewPanel = Html.component({
           h.div
             .class("review-title-block")
             .children(
-              h.h2.class("review-title").children("Review changes"),
+              h.h2
+                .class("review-title")
+                .children(
+                  h.props.repository === null
+                    ? "Review changes"
+                    : `Review changes to ${h.props.repository}`,
+                ),
               diff === null || total === null
                 ? null
                 : h.span

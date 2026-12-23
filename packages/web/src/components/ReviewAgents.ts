@@ -221,8 +221,8 @@ const proofRow = (
 };
 
 /** What the thread is asked for "Keep as an acceptance check". */
-const keepText = (item: Proof) =>
-  `Add this scenario to the acceptance checks of this repository, in a Markdown file under ${ACCEPTANCE_DIR}, as a "## " heading with the text below it. Put it in the file that fits, or in a new one. Change nothing else.\n\n## ${item.title}\n${item.text}`;
+const keepText = (item: Proof, repository: string) =>
+  `Add this scenario to the acceptance checks of the repository ${repository}, in a Markdown file under ${ACCEPTANCE_DIR}, as a "## " heading with the text below it. Put it in the file that fits, or in a new one. Change nothing else.\n\n## ${item.title}\n${item.text}`;
 
 const reviewBlock = (
   h: H,
@@ -307,6 +307,8 @@ export const ReviewFindings = Html.component({
   props: Schema.Struct({
     projectId: Schema.String,
     threadId: Schema.String,
+    /** The change of a thread with several; null: all of the thread's reviews. */
+    repository: Schema.NullOr(Schema.String),
     /** The change is open: it can be reviewed, and the owner can merge it. */
     open: Schema.Boolean,
     /** The newest commit of the change; null when it is not known. */
@@ -351,10 +353,15 @@ export const ReviewFindings = Html.component({
           }).pipe(finished("The verifier did not start. Try again.")),
         ),
       ClickedKeep: ($, { proofId }) => {
+        const { repository } = $.props;
+
         const review = AsyncResult.getOrElse(
           $.queries.reviews,
           (): ReadonlyArray<Review> => [],
-        ).find((item) => item.agentId === VERIFIER.id);
+        ).find(
+          (item) =>
+            item.agentId === VERIFIER.id && (repository === null || item.repository === repository),
+        );
 
         const item = review?.proof?.find((entry) => entry.id === proofId);
 
@@ -364,7 +371,7 @@ export const ReviewFindings = Html.component({
               SendWithFiles.make({
                 projectId: $.props.projectId,
                 threadId: ThreadId.make($.props.threadId),
-                text: keepText(item),
+                text: keepText(item, review.repository),
                 files: [],
               }).pipe(
                 Command.map(({ ok }) =>
@@ -399,13 +406,14 @@ export const ReviewFindings = Html.component({
 
         const finding = review?.findings.find((item) => item.id === at.findingId);
 
-        return finding === undefined
+        return review === undefined || finding === undefined
           ? $.model
           : $.evolve({ expanded: null, notice: null }).run(
               SendReview.make({
                 threadId: ThreadId.make($.props.threadId),
                 requestId: crypto.randomUUID(),
                 comments: findingComments([finding]),
+                repository: review.repository,
                 note: "",
               }).pipe(finished("The finding was not sent. Try again.")),
             );
@@ -414,7 +422,12 @@ export const ReviewFindings = Html.component({
     },
     view: (h, model) => {
       const now = Date.now();
-      const reviews = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []);
+      const { repository } = h.props;
+
+      const reviews = AsyncResult.getOrElse(
+        h.queries.reviews,
+        (): ReadonlyArray<Review> => [],
+      ).filter((review) => repository === null || review.repository === repository);
 
       if (reviews.length === 0 && !h.props.open) return h.div.class("review-agents-none");
 
