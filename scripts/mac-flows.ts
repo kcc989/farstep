@@ -27,6 +27,8 @@ const FLOWS = {
   attach: { scene: "home", shows: "Here is a screenshot" },
   automations: { scene: "automations", shows: "Automations" },
   context: { scene: "chat", shows: "Context" },
+  // A file dropped on the project chat stays there while the pointer was last over the thread beside.
+  drop: { scene: "chat", shows: "dropped.md" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
@@ -119,6 +121,8 @@ mkdirSync("/tmp/site", { recursive: true });
 
 // What the flows attach and upload.
 writeFileSync("/tmp/notes.md", "# Notes\n");
+
+writeFileSync("/tmp/dropped.md", "# Dropped\n");
 
 writeFileSync("/tmp/site/index.html", "<p>Hello</p>\n");
 

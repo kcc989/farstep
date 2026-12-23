@@ -385,7 +385,10 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .gap(10.0)
             .radius(tokens::RADIUS_COMPOSER)
             .fill(p.raised.c())
-            .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| stage_files(s, paths))
+            // A drag from another app sends no hover, so the side in use may be the other one.
+            .on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
+                on_side(s, right, |s| stage_files(s, paths));
+            })
             .children(super::slash::view(s, p))
             .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
             // Its key keeps the focus in the text while the list over it comes and goes.
