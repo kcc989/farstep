@@ -68,6 +68,24 @@ describe("which issue is next", () => {
   });
 });
 
+const withCheck = (name: string) => `The merge is not told.\n\n## Check\n\`${name}\`\n`;
+
+it("takes an issue that names a check in place of a scenario", () => {
+  const ours = { user: { login: "owner" }, author_association: "OWNER" };
+  const task = taskOf(issue(8, { ...ours, body: withCheck("copies") }), []);
+
+  expect(task?.check).toBe("copies");
+  expect(taskOf(issue(8, { ...ours, body: withCheck("signin; rm") }), [])).toBeNull();
+
+  if (task === null) return;
+
+  const run = { commit: "a", results: [result("work/a")] };
+
+  expect(judge(run, task, [], { copies: true })).toBeNull();
+  expect(judge(run, task, [], { copies: false })).toContain("still fails");
+  expect(judge(run, task, [])).toContain("still fails");
+});
+
 describe("what a fix may change", () => {
   it("allows the source, and a new test", () => {
     expect(
@@ -113,7 +131,7 @@ describe("what a fix may change", () => {
 });
 
 it("believes the plays, not the agent", () => {
-  const task = { issue: 4, scenario: "found/fault-4", title: "Fault 4", text: "" };
+  const task = { issue: 4, scenario: "found/fault-4", check: null, title: "Fault 4", text: "" };
   const own = result("found/fault-4");
 
   const ask = (...results: ReadonlyArray<Result>) =>

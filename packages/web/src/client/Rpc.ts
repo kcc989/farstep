@@ -699,6 +699,15 @@ export class ListAutomations extends UiRpc.QueryService<ListAutomations>()(
   },
 ) {}
 
+/** It reads the project's code, so it is not asked again and again. */
+export class ListRoutines extends UiRpc.QueryService<ListRoutines>()("farstep/ListRoutines", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRoutines",
+  tags: [AutomationsTag],
+  staleTime: "5 minutes",
+}) {}
+
 export class ListAutomationRuns extends UiRpc.QueryService<ListAutomationRuns>()(
   "farstep/ListAutomationRuns",
   {
@@ -821,6 +830,28 @@ export class ActOnGoal extends UiRpc.CommandService<ActOnGoal>()("farstep/ActOnG
   tag: "ActOnGoal",
   invalidates: () => [GoalTag],
 }) {}
+
+/* Principles. */
+
+export const PrinciplesTag = Query.Tag("principles");
+
+export class GetPrinciples extends UiRpc.QueryService<GetPrinciples>()("farstep/GetPrinciples", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetPrinciples",
+  tags: [PrinciplesTag],
+  staleTime: "5 minutes",
+}) {}
+
+export class AnswerPrinciples extends UiRpc.CommandService<AnswerPrinciples>()(
+  "farstep/AnswerPrinciples",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerPrinciples",
+    invalidates: () => [PrinciplesTag, ThreadsTag],
+  },
+) {}
 
 /* Project storage. */
 

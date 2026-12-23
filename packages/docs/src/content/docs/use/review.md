@@ -27,6 +27,12 @@ An agent cannot merge a change with an open high finding. You still can.
 
 Put rules for all review agents, such as what to ignore, in a file named `REVIEW.md` on the default branch.
 
+### Principles
+
+Agents and reviewers also follow `PRODUCT.md`, `DESIGN.md` and `SECURITY.md`, at the root of the repository or in `docs/`: who the product is for, how it looks and behaves, and what must stay safe. Your repository does not need them.
+
+After a few merged changes, Farstep offers once in the project chat to draft them. An agent reads your code, writes only what it can show, opens a change, and asks you what it cannot know. You can also start this in **Project settings > General > Principles**.
+
 Reviews and checks use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
 
 ## Check that a change works

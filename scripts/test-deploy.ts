@@ -13,7 +13,7 @@
  * enough: the address of the Worker that sends the requests on (scripts/test-guard).
  */
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
 import {
   RESOURCE_PREFIX,
@@ -514,6 +514,7 @@ const NEEDS_TOKEN = new Set(["preview"]);
 
 const check = async (config: TestConfig, { stage, env }: Running) => {
   const failed: Array<string> = [];
+  const results: Record<string, boolean> = {};
 
   for (const { name, optional, only } of config.checks) {
     if (guard !== "" && NEEDS_TOKEN.has(name)) {
@@ -544,8 +545,13 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
 
     say(`${passed ? "passed" : optional ? "failed (optional)" : "FAILED"}  ${name}`);
 
+    results[name] = passed;
+
     if (!passed && !optional) failed.push(name);
   }
+
+  mkdirSync("test-results", { recursive: true });
+  writeFileSync("test-results/checks.json", JSON.stringify(results));
 
   return failed;
 };

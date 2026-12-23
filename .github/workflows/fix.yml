@@ -15,8 +15,8 @@ on:
         type: string
         default: "deepseek/deepseek-v4.1-flash-1214"
   # After the plays of the night (diag.yml) wrote their issues. Off until the owner sets the
-  # variable FARSTEP_FIX to "on": it deploys code that no person has read. Set FARSTEP_TEST_GUARD
-  # first, so that this code gets no Cloudflare token (docs/test-deployments.md).
+  # variable FARSTEP_FIX to "on": it deploys code that no person has read. It also needs
+  # FARSTEP_TEST_GUARD, so that this code gets no Cloudflare token (docs/test-deployments.md).
   schedule:
     - cron: "17 8 * * *"
 
@@ -33,7 +33,7 @@ env:
 jobs:
   # Three jobs, so that no job has both the agent's code and the right to write here.
   work:
-    if: github.event_name == 'workflow_dispatch' || vars.FARSTEP_FIX == 'on'
+    if: github.event_name == 'workflow_dispatch' || (vars.FARSTEP_FIX == 'on' && vars.FARSTEP_TEST_GUARD != '')
     environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
@@ -140,7 +140,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           # A good fix must not be refused because two players slipped in another scenario.
           FARSTEP_PLAYS: "3"
-        run: bun scripts/test-deploy.ts run --config '{"checks":[{"name":"scenarios"}]}'
+        run: bun scripts/test-deploy.ts run --config "$(bun scripts/fix.ts config)"
       - name: Remove after a stop
         if: cancelled() && env.FARSTEP_TEST_STAGE != ''
         env:

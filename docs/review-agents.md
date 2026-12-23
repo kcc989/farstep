@@ -43,7 +43,8 @@ can hold text that tries to steer the reviewer. So:
   change on GitHub. The Antigravity CLI has no switch for its tools, so there only this limit
   and the missing secrets apply.
 - It does not load `.claude` settings or MCP servers of the repository.
-- `REVIEW.md`, the owner's rules, comes from the default branch, never from the change.
+- `REVIEW.md`, the owner's rules, comes from the default branch, never from the change. So do
+  `PRODUCT.md`, `DESIGN.md` and `SECURITY.md` (at the root or in `docs/`), the owner's principles.
 - It reports only through the tool `review_submit`, which checks the paths, lines and ids.
 
 ## Proof that a change works

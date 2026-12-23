@@ -18,12 +18,14 @@ import {
   Severity,
 } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
+import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
 import type { Controls } from "@farstep/contract/Controls";
 import { changeAt, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
 import * as GitServers from "./GitServers.ts";
+import { placesOf } from "./Principles.ts";
 
 /**
  * What a review agent is told, what it may do, and what happens next with its review.
@@ -330,9 +332,16 @@ export const VERIFY_CONTROLS: Controls = {
 /** The folder with the change's diff and the review rules, next to the checkout. */
 export const REVIEW_DIR = "/workspace/farstep-review";
 
+/** A command that puts one file of the default branch in the review folder, when it exists. */
+const fromBase = (file: string, places: ReadonlyArray<string>) =>
+  [
+    ...places.map((path) => `git show "origin/$B:${path}" > ${REVIEW_DIR}/${file} 2>/dev/null`),
+    `rm -f ${REVIEW_DIR}/${file}`,
+  ].join(" || ");
+
 /**
- * Put the reviewed commit in the workspace, detached, with its diff as files. The rules
- * file comes from the default branch: a change must not write the rules of its own review.
+ * Put the reviewed commit in the workspace, detached, with its diff as files. The rules and
+ * principles come from the default branch: a change must not write the rules of its own review.
  * `base` is a shell command that prints the default branch.
  */
 export const checkout = (target: Target, dir: string, base: string) =>
@@ -348,7 +357,8 @@ export const checkout = (target: Target, dir: string, base: string) =>
     `rm -rf ${REVIEW_DIR} && mkdir -p ${REVIEW_DIR}`,
     `git diff "origin/$B...HEAD" > ${REVIEW_DIR}/change.diff`,
     `git log --no-decorate "origin/$B..HEAD" > ${REVIEW_DIR}/commits.txt`,
-    `git show "origin/$B:${REVIEW_FILE}" > ${REVIEW_DIR}/${REVIEW_FILE} 2>/dev/null || rm -f ${REVIEW_DIR}/${REVIEW_FILE}`,
+    fromBase(REVIEW_FILE, [REVIEW_FILE]),
+    ...PRINCIPLES_FILES.map((file) => fromBase(file, placesOf(file))),
     target.previous === null || target.previous === target.head
       ? "true"
       : `git diff ${quote(target.previous)} HEAD > ${REVIEW_DIR}/since-last.diff 2>/dev/null || rm -f ${REVIEW_DIR}/since-last.diff`,
@@ -378,6 +388,7 @@ const RULES = `You review one code change that another agent made. You do not ch
 How to review:
 - Read ${REVIEW_DIR}/change.diff first, then the changed files, then the code that calls them or that they call. A small change needs a short review.
 - Read ${REVIEW_DIR}/${REVIEW_FILE} when it exists: it holds the owner's rules for reviews, and they go before the rules here.
+- ${PRINCIPLES_FILES.join(", ")} in ${REVIEW_DIR} hold the owner's principles, when they exist. Read the ones that the change touches. A change that breaks one is a finding: quote the line it breaks. Do not report a risk that SECURITY.md accepts.
 - Check every finding against the code before you report it. Open the lines that prove it, and look for a guard, a caller or a test that makes it wrong. Drop it when you cannot show how it goes wrong.
 - One finding is one problem, at the line where the fix goes. Copy that line into "code". Say what goes wrong, with which input or state, and the fix in one or two sentences.
 

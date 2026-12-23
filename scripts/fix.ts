@@ -6,6 +6,7 @@
  *   bun scripts/acceptance.ts fix     the agent's work, on a test deployment (test-deploy.ts)
  *   bun scripts/fix.ts apply          take its change into this checkout, if the rules allow it
  *   bun scripts/fix.ts check          format, lint, types and tests of the changed checkout
+ *   bun scripts/fix.ts config         the checks for its deployment, for test-deploy.ts
  *   bun scripts/fix.ts judge          read the plays on the changed Farstep
  *   bun scripts/fix.ts propose        a pull request, or a comment that says why there is none
  */
@@ -34,6 +35,7 @@ const OUT = "test-results";
 const TASK = `${OUT}/fix-task.json`;
 const SAID = `${OUT}/fix-said.md`;
 const PATCH = `${OUT}/fix.patch`;
+const CHECKS = `${OUT}/checks.json`;
 const VERDICT = `${OUT}/fix-verdict.json`;
 
 const run = (command: string, ...args: ReadonlyArray<string>) => {
@@ -166,7 +168,13 @@ const decide = async () => {
   if (!existsSync(`${OUT}/scenarios.json`))
     return refuse("The changed Farstep could not be deployed and played.");
 
-  const problem = judge(plays(), taskNow(), await issuesOf());
+  const checks = existsSync(CHECKS)
+    ? Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Boolean))(
+        JSON.parse(readFileSync(CHECKS, "utf8")),
+      )
+    : {};
+
+  const problem = judge(plays(), taskNow(), await issuesOf(), checks);
 
   if (problem !== null) return refuse(problem);
 
@@ -233,12 +241,25 @@ const main = async () => {
       return apply();
     case "check":
       return check();
+    case "config": {
+      // What the changed Farstep has to pass, as settings for scripts/test-deploy.ts.
+      const { check: name } = taskNow();
+
+      console.log(
+        JSON.stringify({ checks: [...(name === null ? [] : [{ name }]), { name: "scenarios" }] }),
+      );
+
+      return;
+    }
+
     case "judge":
       return decide();
     case "propose":
       return propose();
     default:
-      console.log("commands: pick [issue], apply, check, judge, propose (docs/scenarios.md)");
+      console.log(
+        "commands: pick [issue], apply, check, config, judge, propose (docs/scenarios.md)",
+      );
   }
 };
 
