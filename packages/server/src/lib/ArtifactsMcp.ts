@@ -107,6 +107,10 @@ const artifact = { type: "string", description: "The artifact's id, such as sale
 
 const key = { type: "string", description: 'The key, such as "task/42".' };
 
+/** A model that reaches its output limit sends a call with no arguments, or only the first ones. */
+const CUT_CALL =
+  "Nothing was saved: the call has no id or no page. Your answer was probably cut off because it was too long. Call page_write again now with a shorter page, and write the page only in the call, not in your thoughts. You can add more with page_edit after that.";
+
 export const TOOLS = [
   {
     name: "page_write",
@@ -357,6 +361,10 @@ export const callTool = (deps: Deps, call: ToolCall) =>
 
     const args = decoded.value;
     const id = args.artifact ?? "";
+
+    if (call.name === "page_write" && (args.artifact === undefined || args.html === undefined)) {
+      return fail(CUT_CALL);
+    }
 
     if (!isArtifactId(id)) return fail("Give the artifact's id.");
 

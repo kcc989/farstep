@@ -5552,6 +5552,7 @@ input.search-input:focus {
   color: inherit;
   gap: 12px;
   text-align: left;
+  text-decoration: none;
 }
 
 .ctx-row-icon {
