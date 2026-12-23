@@ -92,6 +92,9 @@ flowchart LR
 15. What deploys Farstep itself stays with the person who runs the setup: the browser sign-in in
     an Alchemy profile in their home folder, or the API token they pasted, in the copy's `.env`.
     Who can read those files can change the account.
+16. A container cannot write under `.claude/` in the project's files, because hooks, plugins and
+    settings there run in every thread. Agents change them only with `customize`
+    ([agent-tools.md](agent-tools.md)), which asks a person for all that runs by itself.
 
 ## Canary
 

@@ -1,3 +1,8 @@
+import {
+  type AgentEdit,
+  type AgentEditAction,
+  INSTRUCTIONS_TARGET,
+} from "@farstep/contract/AgentEdit";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Api as ApiGroup } from "@farstep/contract/Api";
 import {
@@ -130,6 +135,7 @@ import {
 } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as PageProjects from "./lib/PageProject.ts";
@@ -411,6 +417,15 @@ const validPath = (raw: string) => {
   return path === null
     ? Effect.fail(new Invalid({ message: `"${raw}" is not a valid file path.` }))
     : Effect.succeed(path);
+};
+
+const refuse = (reason: string) => ({ ok: false as const, reason });
+
+/** A path in the `.claude` folder, however it is written. One that is not valid is no path at all. */
+const inClaudeDir = (raw: string) => {
+  const path = normalizeFilePath(raw);
+
+  return path === CLAUDE_DIR || path?.startsWith(`${CLAUDE_DIR}/`) === true;
 };
 
 /** What a project answers for one automation: it, why it was not saved, or null for no such one. */
@@ -1833,7 +1848,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ? Effect.succeed(null)
               : owner().environment(info.environmentId),
           saveEnvironment: (next) => owner().saveEnvironment(next, {}),
-          saveInstructions: (instructions) => project.update({ instructions }),
           approve,
           ask: (question, options) => stub.askOwner(question, options),
           react: (emoji, on) => stub.agentReact(emoji, on),
@@ -1865,6 +1879,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
           {
             change,
             owner: ownerTools,
+            edits: {
+              customize: (asked) =>
+                customize(
+                  info,
+                  { id: threadId, title: self.title, worker: self.kind === "worker" },
+                  asked,
+                ),
+              read: (target, everywhere) =>
+                Effect.flatMap(editScope(info, everywhere), (scope) =>
+                  scope === null ? Effect.succeed(null) : targetText(scope, target),
+                ),
+              list: Effect.gen(function* () {
+                const { files } = yield* project.storage();
+
+                return {
+                  targets: files.flatMap((file) =>
+                    file.path.startsWith(`${CLAUDE_DIR}/`) ? [file.path] : [],
+                  ),
+                  edits: yield* project.agentEdits(),
+                };
+              }),
+            },
             submitReview: (result) => project.submitReview(threadId, result),
             submitProof: (given) =>
               Effect.gen(function* () {
@@ -2801,11 +2837,164 @@ export default class Api extends Cloudflare.Worker<Api>()(
         )
           return denied("a reviewer cannot change the project's files");
 
-        return yield* filesHttp(
-          props.projectId,
-          decodeURIComponent(url.pathname.slice("/files".length)),
-          false,
-        );
+        const path = decodeURIComponent(url.pathname.slice("/files".length));
+
+        // Skills, hooks and settings change how every thread runs, so a workspace cannot write
+        // them here: `customize` records each change, and asks for what a person must decide.
+        if (request.method !== "GET" && inClaudeDir(path))
+          return HttpServerResponse.text(
+            "Files under .claude/ change only with the customize tool of the project server.\n",
+            { status: 403 },
+          );
+
+        return yield* filesHttp(props.projectId, path, false);
+      });
+
+    /* ---------- changes by agents to how agents work ---------- */
+
+    /** Whose storage an edit changes: the project's, or the person's general one. */
+    const editScope = (project: ProjectInfo, everywhere: boolean) =>
+      !everywhere
+        ? Effect.succeed(project.id)
+        : Effect.map(spaceOfProject(project.id), (space) =>
+            // A shared project belongs to no one person, so nothing general goes with it.
+            space === Spaces.TEAM_SPACE ? null : ProjectId.make(Spaces.generalScope(space)),
+          );
+
+    /** What is there now; null when there is nothing. */
+    const targetText = (scope: string, target: string) =>
+      target === INSTRUCTIONS_TARGET
+        ? projects
+            .getByName(scope)
+            .get()
+            .pipe(Effect.map((project) => project.instructions || null))
+        : bucket.get(fileKey(scope, target)).pipe(
+            Effect.flatMap((object) => (object === null ? Effect.succeed(null) : object.text())),
+            Effect.orDie,
+          );
+
+    /** Put `text` there. A string is why it was refused. */
+    const writeTarget = (scope: string, target: string, text: string | null) =>
+      target === INSTRUCTIONS_TARGET
+        ? projects
+            .getByName(scope)
+            .update({ instructions: text ?? "" })
+            .pipe(Effect.as(null))
+        : (text === null ? deleteFiles(scope, target) : storeText(scope, target, text)).pipe(
+            Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
+          );
+
+    /** An agent changes how agents work, or proposes it when a person must agree first. */
+    const customize = (
+      project: ProjectInfo,
+      thread: { readonly id: string; readonly title: string; readonly worker: boolean },
+      { target, after, reason, everywhere }: AgentEdits.Request,
+    ) =>
+      Effect.gen(function* () {
+        const scope = yield* editScope(project, everywhere);
+
+        if (scope === null)
+          return refuse("a shared project has no changes for every project: leave out everywhere");
+
+        const stub = projects.getByName(scope);
+        const before = yield* targetText(scope, target);
+
+        if (before === after) return refuse("it is like this already");
+
+        if ((before ?? "").length > AgentEdits.TEXT_LIMIT)
+          return refuse("the text that is there is too long to keep for Undo");
+
+        const problem = target.endsWith("/settings.json")
+          ? AgentEdits.settingsProblem(before, after)
+          : null;
+
+        const refused = problem ?? (yield* projects.getByName(project.id).countAgentEdit());
+
+        if (refused !== null) return refuse(refused);
+
+        const asks = AgentEdits.asksOf(target, after, before, everywhere);
+
+        const edit: AgentEdit = {
+          id: newId("edt"),
+          at: Date.now(),
+          threadId: thread.id,
+          threadTitle: thread.title,
+          title: AgentEdits.titleOf(target),
+          target,
+          reason,
+          asks,
+          state: asks === null ? "applied" : "proposed",
+          patch: AgentEdits.patchOf(before, after),
+        };
+
+        // The record comes first: no change is without its Undo.
+        yield* stub.addAgentEdit(edit, { before, after });
+
+        if (asks === null) {
+          const why = yield* writeTarget(scope, target, after);
+
+          if (why !== null) {
+            yield* stub.moveAgentEdit(edit.id, "applied", "undone");
+
+            return refuse(why);
+          }
+        }
+
+        const note = Entry.cases.Notice.make({
+          id: "",
+          at: 0,
+          text: `${asks === null ? "Changed" : "Proposed"}: ${edit.title}. ${reason}`,
+          edit: { projectId: everywhere ? GENERAL_SCOPE : project.id, editId: edit.id },
+        });
+
+        yield* threads.getByName(thread.id).note(note);
+
+        // People read the project chat, and may never open the worker's thread.
+        if (thread.worker) yield* threads.getByName(project.orchestratorId).note(note);
+
+        return { ok: true as const, edit };
+      });
+
+    /** A person answers a proposal, or takes a change back. */
+    const decideEdit = (scope: string, id: string, action: AgentEditAction) =>
+      Effect.gen(function* () {
+        const stub = projects.getByName(scope);
+        const found = yield* stub.agentEdit(id);
+
+        if (found === null) return yield* notFound("change", id);
+
+        const { target } = found.edit;
+        const { before, after } = found.texts;
+        const undo = action === "undo";
+        const from = undo ? "applied" : "proposed";
+
+        const move = (to: AgentEdit["state"]) =>
+          stub
+            .moveAgentEdit(id, from, to)
+            .pipe(
+              Effect.flatMap((moved) =>
+                moved === null
+                  ? Effect.fail(new Invalid({ message: "Someone decided this already." }))
+                  : Effect.succeed(moved),
+              ),
+            );
+
+        if (action === "dismiss") return yield* move("dismissed");
+
+        // Someone may have changed the same text since. That work is not overwritten.
+        if ((yield* targetText(scope, target)) !== (undo ? after : before))
+          return yield* new Invalid({
+            message: `${found.edit.title} changed since then, so this would overwrite newer text. Edit it by hand.`,
+          });
+
+        const moved = yield* move(undo ? "undone" : "applied");
+        const why = yield* writeTarget(scope, target, undo ? before : after);
+
+        if (why === null) return moved;
+
+        yield* stub.moveAgentEdit(id, moved.state, from);
+
+        return yield* new Invalid({ message: why });
       });
 
     /* ---------- RPC handlers ---------- */
@@ -5009,6 +5198,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListCustomizations: (payload) =>
             storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.customization())),
+
+          ListAgentEdits: (payload) =>
+            storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.agentEdits())),
+
+          DecideAgentEdit: (payload) =>
+            storageOf(payload.projectId).pipe(
+              Effect.andThen(decideEdit(payload.projectId, payload.editId, payload.action)),
+            ),
 
           WriteTextFile: (payload) =>
             Effect.gen(function* () {

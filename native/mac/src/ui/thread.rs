@@ -24,8 +24,8 @@ use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
-    ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck, ThreadKind, ThreadState,
-    ThreadSummary,
+    AgentEditRef, ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck,
+    ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
@@ -72,7 +72,7 @@ enum Block<'a> {
         server: &'a str,
         tool: &'a str,
     },
-    Notice(&'a str),
+    Notice(&'a str, Option<&'a AgentEditRef>),
     /// An agent asked to run a tool, and the answer when there is one.
     Approval {
         approval_id: &'a str,
@@ -177,7 +177,7 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 blocks.push((id, Block::Input(mcp_input::Request { input_id, server, tool, requests, done })))
             }
             Entry::McpApp { app_id, server, tool, .. } => blocks.push((id, Block::App { app_id, server, tool })),
-            Entry::Notice { text, .. } => blocks.push((id, Block::Notice(text))),
+            Entry::Notice { text, edit, .. } => blocks.push((id, Block::Notice(text, edit.as_ref()))),
             Entry::Approval { approval_id, tool, input, .. } => blocks.push((
                 id,
                 Block::Approval { approval_id, tool, input, done: decided.get(approval_id.as_str()).copied() },
@@ -665,7 +665,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             }
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
-            Block::Notice(text) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
+            Block::Notice(text, Some(at)) => super::edits::card(s, p, at, text),
+            Block::Notice(text, None) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
             Block::Approval { approval_id, tool, input, done } => {
                 let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
                 approval_card(s, p, approval_id, tool, input, done)

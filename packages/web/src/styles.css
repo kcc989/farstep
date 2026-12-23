@@ -2395,6 +2395,95 @@ select:focus {
   gap: 16px;
 }
 
+.agent-edits {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* A change that an agent made to how agents work: why, the lines, and the way back. */
+.agent-edit {
+  display: flex;
+  max-width: 680px;
+  flex-direction: column;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-group);
+  gap: 8px;
+}
+
+.agent-edits .agent-edit {
+  max-width: none;
+}
+
+.agent-edit-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.agent-edit-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.agent-edit-title {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-edit-sub,
+.agent-edit-asks,
+.agent-edit-foot {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.agent-edit-sub.signal {
+  color: var(--signal);
+}
+
+.agent-edit p {
+  margin: 0;
+}
+
+.agent-edit-reason {
+  color: var(--ink-2);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.agent-edit-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.agent-edit-more {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  font: inherit;
+}
+
+.agent-edit-more:hover {
+  color: var(--ink);
+}
+
+.agent-edit-lines {
+  max-height: 360px;
+  overflow: auto;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+}
+
 .plug-page > .segmented {
   align-self: flex-start;
 }
