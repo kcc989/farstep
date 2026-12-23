@@ -5,9 +5,11 @@ import { DOCS, REPOSITORY } from "../install";
 interface Props {
   title: string;
   description: string;
+  /** The header lies on top of the first section, which is dark. */
+  over?: boolean;
 }
 
-const { title, description } = Astro.props;
+const { title, description, over = false } = Astro.props;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const picture = new URL("/share.png", Astro.site);
 ---
@@ -30,7 +32,7 @@ const picture = new URL("/share.png", Astro.site);
     <meta property="og:image" content={picture} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Farstep: coding agents that run in your own cloud" />
+    <meta property="og:image:alt" content="Close your laptop. Your coding agents keep working." />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -38,7 +40,7 @@ const picture = new URL("/share.png", Astro.site);
     <style is:inline set:html={cssVariables()} />
   </head>
   <body>
-    <header class="wrap">
+    <header class:list={["wrap", { over }]}>
       <a class="brand" href="/">
         <img src="/favicon.svg" alt="" width="28" height="28" />
         Farstep

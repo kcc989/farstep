@@ -1,252 +1,159 @@
 ---
+import Compare from "../components/Compare.astro";
+import Hero from "../components/Hero.astro";
 import Install from "../components/Install.astro";
 import Page from "../components/Page.astro";
 import Shot from "../components/Shot.astro";
 import { DOCS, PROMPT, REPOSITORY } from "../install";
-
-const places = [
-  ["Your code, chats, files and memory", "Your Cloudflare account, and GitHub if you use it"],
-  ["The containers agents work in", "Your Cloudflare account"],
-  ["The model", "Your Claude, ChatGPT or Google Antigravity plan, or your API key"],
-  ["GitHub and Linear tokens", "A proxy that agents cannot read"],
-  ["Farstep's servers", "There are none"],
-] as const;
-
-const more = [
-  [
-    "Context that stays",
-    "Instructions, files and memory go with every thread of a project.",
-    "/use/memory/",
-  ],
-  [
-    "Limits you set",
-    "Choose what agents may run, what asks you first, and which hosts they can reach.",
-    "/agents/controls/",
-  ],
-  ["Skills and MCP", "Add skills, and connect the tools your team uses over MCP.", "/connect/mcp/"],
-  [
-    "GitHub, or no GitHub",
-    "Use your repositories, or keep new code in Farstep on Cloudflare.",
-    "/connect/git-hosts/",
-  ],
-  ["Issues and Linear", "Track work in the project, or connect Linear.", "/connect/linear/"],
-  [
-    "Web, Mac and phone",
-    "One server behind all of them. Start on one and go on with another.",
-    "/reference/apps/",
-  ],
-] as const;
 ---
 
 <Page
-  title="Farstep: coding agents that run in your own cloud"
-  description="Open source. Farstep runs many coding agents at the same time on your Cloudflare account, with the Claude or ChatGPT plan you already have."
+  title="Farstep: coding agents that keep working when your laptop is closed"
+  description="Open source. Each task gets its own agent and branch, in your own Cloudflare account, on the Claude or ChatGPT plan you already pay for."
+  over
 >
-  <section class="hero">
-    <div class="wrap">
-      <h1>Coding agents that run in your own cloud</h1>
-      <p class="lead">
-        Write what you want done. Farstep gives each task its own agent, runs them at the same time
-        on your Cloudflare account, and brings you changes to review. It uses the Claude or ChatGPT
-        plan you already have.
-      </p>
-      <Install id="hero" />
-      <p class="needs">
-        Free and <a href={REPOSITORY}>open source</a>. You need Cloudflare's $5 a month Workers
-        plan. The install takes about 10 minutes.
-      </p>
-    </div>
-    <div class="stage">
-      <div class="wrap">
-        <div class="frame wide">
-          <Shot
-            name="chat"
-            width={1280}
-            height={740}
-            eager
-            alt="A project chat in Farstep. One message asks for three things, and a thread works on each: one is ready to merge, one has a question and one is still working."
-          />
-        </div>
-        <div class="frame phone small-only">
-          <Shot
-            name="phone"
-            width={390}
-            height={760}
-            eager
-            alt="The same project chat on a phone: one message, and a thread for each of its three tasks."
-          />
-        </div>
-      </div>
+  <Hero />
+
+  <section class="wrap wide">
+    <h2>One message, a thread for each task</h2>
+    <p class="intro">
+      Start with two or three. You step in only when one has a question or a pull request.
+    </p>
+    <div class="frame">
+      <Shot
+        name="threads"
+        width={1015}
+        height={555}
+        alt="The Farstep app. One message asks for three things, a thread works on each, and a panel lists what is ready to merge."
+      />
     </div>
   </section>
 
-  <section class="wrap pair">
-    <div>
-      <h2>Review the change, not the chat</h2>
-      <p>
-        Each thread works on its own branch and stops when its change is ready. Read the diff,
-        comment on a line, and the agent fixes it. Review agents can read it before you do.
-      </p>
-      <p>Agents cannot merge into your main branch unless you allow it.</p>
-    </div>
-    <div class="frame">
-      <Shot
-        name="review"
-        width={587}
-        height={556}
-        alt="The review pane: a diff of a search query, with a comment from a review agent on one line."
-      />
+  <section class="forest answer">
+    <div class="wrap pair">
+      <div>
+        <h2>Answer from your phone</h2>
+        <p>
+          When an agent needs a decision, your phone tells you. Tap an answer and it goes on. Agents
+          work in the cloud, so your laptop can stay closed.
+        </p>
+      </div>
+      <div class="phone">
+        <Shot
+          name="question"
+          width={390}
+          height={458}
+          alt="An agent on a phone asks how long people should stay signed in, with three answers to pick from."
+        />
+      </div>
     </div>
   </section>
 
   <section class="wrap pair flip">
     <div>
-      <h2>Close your laptop</h2>
+      <h2>Merge only what you like</h2>
       <p>
-        Agents run in containers on Cloudflare, so work goes on when you leave. You get a
-        notification when a thread is ready or has a question.
+        Read the diff, comment on a line, and the agent fixes it. Agents cannot merge into your main
+        branch unless you allow it.
       </p>
-      <p>Open Farstep on your phone, answer, and put it back in your pocket.</p>
     </div>
-    <div class="frame phone">
+    <div class="frame">
       <Shot
-        name="question"
-        width={390}
-        height={760}
-        alt="A thread on a phone. The agent found why sign-in fails on Safari and asks how long people should stay signed in."
+        name="review"
+        width={587}
+        height={528}
+        alt="A diff with a comment from a review agent on one line."
       />
     </div>
   </section>
 
-  <section class="band">
-    <div class="wrap">
-      <h2>It is yours, all of it</h2>
-      <p class="intro">
-        Farstep is not a service you sign up for. You install your own copy, and nobody else runs
-        it.
-      </p>
-      <dl>
-        {places.map(([what, where]) => (
-          <div>
-            <dt>{what}</dt>
-            <dd>{where}</dd>
-          </div>
-        ))}
-      </dl>
-    </div>
-  </section>
-
-  <section class="wrap cost">
+  <section class="wrap">
     <h2>What it costs</h2>
     <div class="sums">
       <p>
         <strong>$0</strong> to Farstep. No seats, no credits, no markup on models.
       </p>
       <p>
-        <strong>$5</strong> a month to Cloudflare, plus what you use above the plan's allowance.
-        That is mostly container time while agents work. With light use by one person, the bill
-        stays near $5.
+        <strong>$5</strong> a month to Cloudflare, plus use above the plan's allowance. That is
+        mostly container time while agents work. With light use by one person, the bill stays near
+        $5.
       </p>
       <p>
-        <strong>Your plan</strong> pays for the model, within its limits. Or use an API key and pay
-        for what you use.
+        <strong>Your plan</strong> pays for the model. Agents share its normal limits, so start with
+        two or three tasks at a time. An API key works too.
       </p>
     </div>
-    <a class="more" href={`${DOCS}/deploy/usage/#what-cloudflare-bills`}>
-      How Cloudflare bills it
-    </a>
+    <a href={`${DOCS}/deploy/usage/#what-cloudflare-bills`}>How Cloudflare bills it</a>
   </section>
 
-  <section class="wrap">
-    <h2>Also in the box</h2>
-    <ul class="list">
-      {more.map(([name, text, path]) => (
-        <li>
-          <h3>
-            <a href={`${DOCS}${path}`}>{name}</a>
-          </h3>
-          <p>{text}</p>
-        </li>
-      ))}
-    </ul>
+  <section class="band">
+    <div class="wrap">
+      <h2>In your account, not ours</h2>
+      <Compare />
+      <h3 class="none">Farstep's servers: there are none.</h3>
+      <p class="after">
+        Your code goes to your own Cloudflare account, your Git host and the model provider you
+        choose. None of it comes to us. You decide what agents may run and which hosts they reach.{" "}
+        <a href={`${DOCS}/deploy/security/`}>Read the security page</a>
+      </p>
+    </div>
   </section>
 
-  <section class="wrap setup" id="install">
+  <section class="wrap questions">
+    <h2>Before you install</h2>
     <div>
-      <h2>Install your copy</h2>
-      <Install id="setup" />
+      <h3 id="cloudflare">I have never used Cloudflare. What do I need?</h3>
+      <p>
+        Cloudflare is the company whose machines your agents run on. Make an account, choose the
+        Workers Paid plan ($5 a month), and turn on R2, its file storage. The installer does the
+        rest.
+      </p>
+      <h3>Can I really use my Claude or ChatGPT plan?</h3>
+      <p>
+        Yes. A Claude plan runs Claude Code itself. ChatGPT Plus and Pro work through their Codex
+        access. Your plan's limits and terms apply.{" "}
+        <a href={`${DOCS}/agents/models/`}>Compare the options</a>.
+      </p>
+      <h3>What does it do to my Cloudflare account?</h3>
+      <p>
+        It adds its own Workers, containers, storage and repositories, all with the name you choose.{" "}
+        <code>npx farstep remove</code> shows what it will delete, and asks first.
+      </p>
+      <h3>Can my team use it?</h3>
+      <p>
+        Yes. Invite people to your copy and share projects. Shared projects run on your
+        organization's API keys, not on a person's plan.{" "}
+        <a href={`${DOCS}/use/sharing/`}>How sharing works</a>.
+      </p>
+      <h3>How finished is it?</h3>
+      <p>
+        It is new and changes often. Read each change before you merge it. If something breaks,{" "}
+        <a href={`${REPOSITORY}/issues`}>open an issue</a>.
+      </p>
+    </div>
+  </section>
+
+  <section class="forest install-now" id="install">
+    <div class="wrap columns">
+      <div>
+        <h2>Give it your first list tonight</h2>
+        <Install id="setup" />
+        <p class="needs">
+          On Windows, or without a terminal?{" "}
+          <a href={`${DOCS}/start/deploy/`}>Deploy from a GitHub fork</a>.
+        </p>
+        <details>
+          <summary>Read the prompt for your coding agent</summary>
+          <pre tabindex="0">{PROMPT}</pre>
+        </details>
+      </div>
       <ol>
-        <li>Run the command on macOS or Linux, with git and Node 20 or newer.</li>
-        <li>
-          Approve the sign-in on Cloudflare's own page. You need the Workers Paid plan and R2 turned
-          on.
-        </li>
+        <li>In your Cloudflare account, choose Workers Paid and turn on R2.</li>
+        <li>Run the command. You need git and Node 20 or newer.</li>
+        <li>Approve the sign-in on Cloudflare's own page.</li>
         <li>Open the link it prints. That makes you the owner.</li>
-        <li>Connect your Claude or ChatGPT plan, and write your first task.</li>
+        <li>Connect your Claude or ChatGPT plan, and write your list.</li>
       </ol>
-      <p class="needs">
-        On Windows, or without a terminal?{" "}
-        <a href={`${DOCS}/start/deploy/`}>Deploy from a GitHub fork</a>.
-      </p>
-    </div>
-    <details>
-      <summary>Read the prompt for your coding agent</summary>
-      <pre tabindex="0">{PROMPT}</pre>
-    </details>
-  </section>
-
-  <section class="wrap faq">
-    <h2>Questions</h2>
-    <div>
-      <details>
-        <summary>Can I really use my Claude or ChatGPT plan?</summary>
-        <p>
-          Yes. A Claude plan runs Claude Code itself, in the thread's container. A ChatGPT Plus or
-          Pro plan works through its Codex access. Google Antigravity plans, OpenRouter and
-          Anthropic API keys work too. Your plan's own limits and terms apply.
-          <a href={`${DOCS}/agents/models/`}>Compare them</a>.
-        </p>
-      </details>
-      <details>
-        <summary>Can an agent read my keys?</summary>
-        <p>
-          GitHub and Linear tokens, your network secrets and API keys stay outside the container.
-          There is one exception: Claude and Antigravity run their own command line tool, so that
-          sign-in is in the container with the agent. If this matters for a project, use ChatGPT or
-          an API key there.
-          <a href={`${DOCS}/deploy/security/`}>Read the security page</a>.
-        </p>
-      </details>
-      <details>
-        <summary>How is this different from a hosted coding agent?</summary>
-        <p>
-          You run it. The code, the chats and the containers are in your account, you can choose a
-          model from more than one company, and you can change the source. You also look after it:
-          you install updates, with one command, and Cloudflare bills you.
-        </p>
-      </details>
-      <details>
-        <summary>Can my team use it?</summary>
-        <p>
-          Yes. Invite people to your copy and share projects with them. Shared projects run on your
-          organization's API keys, not on a person's plan.
-          <a href={`${DOCS}/use/sharing/`}>How sharing works</a>.
-        </p>
-      </details>
-      <details>
-        <summary>How finished is it?</summary>
-        <p>
-          Farstep is new and changes often. Read each change before you merge it, and update to get
-          fixes. If something breaks, <a href={`${REPOSITORY}/issues`}>open an issue</a>.
-        </p>
-      </details>
-      <details>
-        <summary>How do I remove it?</summary>
-        <p>
-          Run <code>npx farstep remove</code>. It shows what it will delete and asks you to confirm.
-          <a href={`${DOCS}/deploy/update/#remove`}>What stays behind</a>.
-        </p>
-      </details>
     </div>
   </section>
 </Page>
