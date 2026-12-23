@@ -24,6 +24,7 @@ import {
   toHostname,
 } from "../packages/server/src/lib/DeployConfig.ts";
 import { buildImages, type Images } from "./cloud-build.ts";
+import { claimedAt } from "./claimed.ts";
 import { type Extra, scopesFor } from "./cloudflare-sign-in.ts";
 import { placeTokens, SECRETS } from "./vault-tokens.ts";
 
@@ -629,7 +630,7 @@ if (vault === undefined) {
   say(`  Cost ${cost === "on" ? "on" : "off"}, deploys ${deploys === "on" ? "on" : "off"}.`);
 }
 
-// 15. Find the web Worker and print the claim link.
+// 15. Find the web Worker. A deployment without an owner needs the claim link.
 const web = canCheck ? (await workersOf("web"))[0] : undefined;
 
 const workersDevUrl =
@@ -638,21 +639,31 @@ const workersDevUrl =
 // A new custom domain can take a few minutes for its certificate.
 const webUrl = domain === "" ? workersDevUrl : `https://${domain}`;
 
+const claimed = await claimedAt([...new Set([webUrl, workersDevUrl])]);
+
 say(`\n${bold("✓ Deployed.")}`);
 
-say(`\n  Open this link to claim it. The device you open it on becomes the owner:`);
+if (claimed === true) {
+  say(`\n    ${bold(webUrl)}`);
+} else {
+  say(
+    claimed === null && ours
+      ? `\n  If this copy has no owner yet, open this link to claim it. The device you open it on\n  becomes the owner:`
+      : `\n  Open this link to claim it. The device you open it on becomes the owner:`,
+  );
 
-say(`\n    ${bold(`${webUrl}/#claim=${claimCode}`)}`);
+  say(`\n    ${bold(`${webUrl}/#claim=${claimCode}`)}`);
 
-say(`\n  Or open ${webUrl} and paste the claim code: ${claimCode}`);
+  say(`\n  Or open ${webUrl} and paste the claim code: ${claimCode}`);
 
-if (domain !== "")
-  say(`  A new domain's certificate can take a few minutes. Until then use ${workersDevUrl}.`);
+  if (domain !== "")
+    say(`  A new domain's certificate can take a few minutes. Until then use ${workersDevUrl}.`);
 
-say(
-  `  Then follow the welcome flow: sign in to a model provider, and choose the Cloudflare account that your projects deploy to. See docs/self-host.md.`,
-);
+  say(
+    `  Then follow the welcome flow: sign in to a model provider, and choose the Cloudflare account that your projects deploy to. See docs/self-host.md.`,
+  );
 
-say(
-  `  To let agents work in GitHub and Linear, connect your own apps under Settings > Tools (docs/github.md, docs/linear.md).`,
-);
+  say(
+    `  To let agents work in GitHub and Linear, connect your own apps under Settings > Tools (docs/github.md, docs/linear.md).`,
+  );
+}
