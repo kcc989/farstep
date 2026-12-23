@@ -1,0 +1,411 @@
+/* Colors, fonts and corners are the app's tokens (packages/design/src/Tokens.ts). */
+
+:root {
+  /* The Forest green, a little darker so that white text on it is easy to read. */
+  --action: color-mix(in srgb, var(--primary) 86%, black);
+  --action-hover: color-mix(in srgb, var(--primary) 74%, black);
+  --gap: clamp(5rem, 11vw, 9rem);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--sheet);
+  color: var(--prose);
+  font-family: var(--font-sans);
+  font-size: 1.125rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.wrap {
+  width: min(100% - 2.5rem, 70rem);
+  margin-inline: auto;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+h1 {
+  max-width: 11.5em;
+  font-size: clamp(2.625rem, 6.4vw, 4.5rem);
+  line-height: 1.02;
+  letter-spacing: -0.035em;
+}
+
+h2 {
+  font-size: clamp(1.875rem, 3.8vw, 2.75rem);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+h3 {
+  font-size: 1.125rem;
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--ink);
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-color: currentColor;
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+}
+
+/* ---- top and bottom ---- */
+
+header,
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  font-size: 1rem;
+}
+
+header {
+  position: relative;
+  z-index: 1;
+  padding-block: 1.25rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--ink);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+}
+
+nav a {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+nav a:hover {
+  color: var(--ink);
+}
+
+nav .button,
+nav .button:hover {
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-button);
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 500;
+}
+
+footer {
+  flex-wrap: wrap;
+  margin-top: var(--gap);
+  padding-block: 2rem 3rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+/* ---- hero: the logo's three steps, large, with the app on them ---- */
+
+.hero {
+  position: relative;
+  padding-top: clamp(2.5rem, 6vw, 5rem);
+}
+
+.lead {
+  max-width: 35rem;
+  margin-block: 1.5rem 2rem;
+  font-size: clamp(1.125rem, 1.7vw, 1.3125rem);
+  line-height: 1.45;
+}
+
+.needs {
+  max-width: 30rem;
+  margin-top: 1rem;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+}
+
+.needs a {
+  color: inherit;
+}
+
+.stage {
+  position: relative;
+  margin-top: clamp(3rem, 6vw, 4.5rem);
+  padding-bottom: clamp(2.5rem, 6vw, 5rem);
+}
+
+.stage::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -21rem 0 0;
+  background: var(--primary);
+  clip-path: polygon(0 27rem, 34% 27rem, 34% 17rem, 67% 17rem, 67% 0, 100% 0, 100% 100%, 0 100%);
+}
+
+.frame {
+  overflow: hidden;
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--e2);
+}
+
+.phone {
+  width: min(100%, 20rem);
+  margin-inline: auto;
+  border-radius: 2rem;
+}
+
+.small-only {
+  display: none;
+}
+
+/* ---- sections ---- */
+
+.hero ~ section {
+  margin-top: var(--gap);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  align-items: center;
+  gap: 3rem clamp(3rem, 8vw, 6.5rem);
+}
+
+.pair.flip > :first-child {
+  order: 1;
+}
+
+.pair.flip {
+  grid-template-columns: 7fr 5fr;
+}
+
+.pair p,
+.intro {
+  max-width: 32rem;
+  margin-top: 1.25rem;
+}
+
+.pair p + p {
+  margin-top: 1rem;
+}
+
+.band {
+  padding-block: clamp(4rem, 8vw, 6.5rem);
+  background: var(--canvas);
+}
+
+dl {
+  margin: 3rem 0 0;
+}
+
+dl div {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  gap: 0.125rem clamp(1.5rem, 4vw, 3rem);
+  padding-block: 1.125rem;
+  border-top: 1px solid var(--line);
+}
+
+dt {
+  color: var(--ink-2);
+}
+
+dd {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.sums {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2rem clamp(2rem, 5vw, 4rem);
+  margin-block: 2.5rem 2rem;
+}
+
+.sums strong {
+  display: block;
+  margin-bottom: 0.5rem;
+  color: var(--ink);
+  font-size: 2.25rem;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  column-gap: clamp(3rem, 8vw, 6.5rem);
+  margin: 2.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li {
+  padding-block: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.list p {
+  margin-top: 0.25rem;
+  color: var(--ink-2);
+}
+
+.setup {
+  scroll-margin-top: 2rem;
+}
+
+.setup .install {
+  margin-top: 1.75rem;
+}
+
+.setup ol {
+  max-width: 38rem;
+  margin: 2rem 0 0;
+  padding-left: 1.5rem;
+}
+
+.setup li {
+  padding-left: 0.375rem;
+}
+
+.setup li + li {
+  margin-top: 0.625rem;
+}
+
+.setup details {
+  margin-top: 2rem;
+}
+
+pre {
+  max-height: 26rem;
+  margin: 1rem 0 0;
+  padding: 1.25rem;
+  overflow: auto;
+  border-radius: var(--radius-card);
+  background: var(--sunken);
+  box-shadow: var(--shadow-group);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+summary {
+  color: var(--ink);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.faq {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  gap: 2rem clamp(3rem, 8vw, 6.5rem);
+}
+
+.faq details {
+  padding-block: 1.125rem;
+  border-top: 1px solid var(--line);
+}
+
+.faq details p {
+  margin-top: 0.75rem;
+}
+
+.missing {
+  padding-block: 8rem;
+}
+
+.missing p {
+  margin-top: 1.5rem;
+}
+
+@media (max-width: 52rem) {
+  body {
+    font-size: 1.0625rem;
+  }
+
+  .pair,
+  .pair.flip,
+  .faq,
+  .sums,
+  .list,
+  dl div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pair.flip > :first-child {
+    order: 0;
+  }
+
+  .stage::before {
+    inset: 0;
+    clip-path: polygon(0 9rem, 34% 9rem, 34% 4.5rem, 67% 4.5rem, 67% 0, 100% 0, 100% 100%, 0 100%);
+  }
+}
+
+@media (max-width: 36rem) {
+  .wide {
+    display: none;
+  }
+
+  .small-only {
+    display: block;
+  }
+
+  .stage {
+    padding-top: 2.5rem;
+  }
+
+  header nav {
+    gap: 1rem;
+  }
+}

@@ -32,6 +32,7 @@ jobs:
       HAS_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
       HAS_CHECK_TOKEN: ${{ secrets.FARSTEP_TOKEN != '' }}
       FARSTEP_DOCS_DOMAIN: ${{ vars.FARSTEP_DOCS_DOMAIN || (github.repository_owner == 'kcc989' && 'docs.farstep.dev' || '') }}
+      FARSTEP_SITE_DOMAIN: ${{ vars.FARSTEP_SITE_DOMAIN || (github.repository_owner == 'kcc989' && 'farstep.dev' || '') }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -55,6 +56,8 @@ jobs:
         run: bun run test
       - name: Docs site (fails on a broken link)
         run: bun run --cwd packages/docs build
+      - name: Public site
+        run: bun run --cwd packages/site build
 
       # Also on a pull request, so that a token that no longer finds it fails before the merge.
       - name: Find the Cloudflare account
@@ -144,3 +147,11 @@ jobs:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: bun run --cwd packages/docs deploy --stage prod --yes
+
+      # The public site (packages/site/alchemy.run.ts), by the same rule: FARSTEP_SITE_DOMAIN.
+      - name: Publish the public site
+        if: ${{ !cancelled() && steps.deploy.outcome == 'success' && env.FARSTEP_SITE_DOMAIN != '' }}
+        env:
+          CI: "true"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bun run --cwd packages/site deploy --stage prod --yes

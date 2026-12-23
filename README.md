@@ -57,6 +57,7 @@ Stack: TypeScript strict, Effect 4, Effect RPC, Effect UI, Alchemy v2, oxlint, o
 - `packages/cli`: a second client on the same contract
 - `packages/install`: the `farstep` npm package (`npx farstep`): install, update and remove a copy
 - `packages/docs`: the user docs site (Astro Starlight), deployed on its own with `bun run --cwd packages/docs deploy`
+- `packages/site`: the public site at farstep.dev (Astro), deployed on its own with `bun run --cwd packages/site deploy`. It takes the install prompt from this file
 - `packages/design`: design tokens, the only place colors and type live
 
 ## First use
