@@ -70,8 +70,9 @@ watches the default branch after it, up to an hour. When its checks or deploy fa
 
 ## Limits
 
-- A GitHub Actions workflow with write access can merge by itself. `.github/**` always asks at first,
-  so an agent cannot add such a workflow without a person.
+- The rule is about merges. GitHub runs a workflow from any branch as soon as it is pushed, and that
+  workflow gets the secrets of the repository. Keep a secret that matters in a GitHub environment
+  that only the default branch can use. `.github/**` always asks at first, but only before a merge.
 - For a repository stored in Farstep, the list of changed files comes from git in the thread's
   container. An agent that breaks its own git could hide a path. On GitHub the list comes from GitHub.
 - The guard knows the default branch that the project has saved. When it gets a new name on the host,
