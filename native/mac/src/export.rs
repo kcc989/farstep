@@ -140,6 +140,7 @@ mod tests {
                 unanswered: None,
                 forwarded: None,
                 reactions: None,
+                relayed: None,
             },
             Entry::ToolCall {
                 id: "2".into(),

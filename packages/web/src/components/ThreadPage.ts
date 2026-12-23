@@ -2786,7 +2786,14 @@ const approvalCard = (
 ) =>
   ApprovalCard(h, {
     key: `appr-${entry.approvalId}`,
-    props: { threadId, approvalId: entry.approvalId, tool: entry.tool, input: entry.input, done },
+    props: {
+      threadId,
+      approvalId: entry.approvalId,
+      tool: entry.tool,
+      input: entry.input,
+      reason: entry.reason ?? null,
+      done,
+    },
   });
 
 const modelPicker = (
