@@ -108,7 +108,8 @@ flowchart LR
     project chat waits for a yes, with its message in view, and `farstep.project.send` shows
     the text before each send. A message of an MCP App (`ui/message`) shows its text too, and
     goes through `SendMcpAppMessage`: the server puts the App's name on it, keeps its source
-    as "app", and never reads it as a command. `change_merge` still follows the merge rule, whatever a
+    as "app", and never reads it as a command. A tool call from an App's page follows the
+    chat's controls, and "ask" puts the question in the chat. `change_merge` still follows the merge rule, whatever a
     message says.
 18. An agent does not change the default branch of a project repository by itself. `Egress` refuses
     its merges, ref changes and pushes there on every Git host, and a stored repository refuses the push.

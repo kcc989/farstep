@@ -3727,6 +3727,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Effect.map(meta, (current) => current.context?.mcpTools?.[server] ?? null),
         append: (entry) => append(entry),
         enqueue: (requestId, text, shown) => enqueue("tool-result", requestId, text, shown),
+        gateApp: (appId, server, tool, input) => approvals.gateApp(appId, server, tool, input),
         schedulePoll: (afterMs) =>
           mcpPoll.schedule("poll", { after: afterMs, payload: null }).pipe(Effect.ignore),
         roots: meta.pipe(
