@@ -42,6 +42,9 @@ const DOCS = "packages/docs/src/content/docs";
 /** Players at the same time. Each one has its own window, on the one deployment. */
 const AT_ONCE = 6;
 
+/** All of them must fail for a failure. One more player when a fix is refused for it (fix.yml). */
+const PLAYS = Number(process.env["FARSTEP_PLAYS"] ?? "2");
+
 /** No new play starts after this much, in US dollars. A usual run costs a few cents. */
 const MAX_USD = Number(process.env["FARSTEP_PLAY_USD"] ?? "2");
 
@@ -94,7 +97,7 @@ const playTwice = async (
   const plays: Array<Played> = [];
 
   // A pass is a pass. What did not pass is played again by a player who does not know of it.
-  while (plays.length < 2 && plays.at(-1)?.result !== "passed" && spent.usd < MAX_USD)
+  while (plays.length < PLAYS && plays.at(-1)?.result !== "passed" && spent.usd < MAX_USD)
     plays.push(
       await play(browser, scenario).catch((error: Error): Played => ({
         result: "blocked",
