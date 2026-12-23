@@ -100,7 +100,7 @@ flowchart LR
     the text before each send. `change_merge` still follows the merge rule, whatever a
     message says.
 18. An agent does not change the default branch of a project repository by itself. `Egress` refuses
-    its merges, ref changes and pushes there on GitHub, and a stored repository refuses the push.
+    its merges, ref changes and pushes there on every Git host, and a stored repository refuses the push.
     A merge needs a person, the project's merge rule or a grant, and only a person changes the
     rule or gives a grant (see [merging](merging.md)).
 

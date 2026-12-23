@@ -85,7 +85,13 @@ export default defineConfig({
         },
         {
           label: "Connect your tools",
-          items: ["connect/github", "connect/cloudflare", "connect/linear", "connect/mcp"],
+          items: [
+            "connect/github",
+            "connect/git-hosts",
+            "connect/cloudflare",
+            "connect/linear",
+            "connect/mcp",
+          ],
         },
         {
           label: "Run a deployment",

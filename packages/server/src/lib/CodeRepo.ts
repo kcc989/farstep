@@ -62,6 +62,8 @@ export interface RefUpdate {
 export interface PushCommands {
   readonly updates: ReadonlyArray<RefUpdate>;
   readonly complete: boolean;
+  /** It carries push options (`git push -o`), which some hosts take as orders. */
+  readonly options?: boolean;
 }
 
 const decoder = new TextDecoder();
@@ -75,20 +77,24 @@ const UPDATE = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) (\S+)$/;
 export const receiveCommands = (bytes: Uint8Array): PushCommands => {
   const updates: Array<RefUpdate> = [];
   let offset = 0;
+  let options = false;
 
   while (offset + 4 <= bytes.length) {
     const size = Number.parseInt(decoder.decode(bytes.subarray(offset, offset + 4)), 16);
 
     if (Number.isNaN(size)) return { updates, complete: false };
 
-    if (size === 0) return { updates, complete: true };
+    if (size === 0) return { updates, complete: true, options };
 
     if (size < 4 || offset + size > bytes.length) return { updates, complete: false };
 
-    const line = decoder
+    const [command, abilities = ""] = decoder
       .decode(bytes.subarray(offset + 4, offset + size))
-      .split("\0")[0]
-      ?.trimEnd();
+      .split("\0");
+
+    const line = command?.trimEnd();
+
+    options ||= /(?:^|\s)push-options(?:\s|$)/.test(abilities);
 
     offset += size;
 

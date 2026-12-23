@@ -12,7 +12,7 @@ Only a person loosens the rule or gives a grant. The server enforces this:
   needs a person's sign-in. No agent, automation or page has a tool for them.
 - An agent can ask with `merge_grant`. The tool is in `ALWAYS_ASKED`, so the person answers a card
   each time, and "allow in this chat" is not offered. The card shows the end time.
-- `Egress` refuses an agent's own change of a project repository's default branch on GitHub
+- `Egress` refuses an agent's own change of a project repository's default branch on GitHub or GitLab
   (`lib/MergeGuard.ts`): a merge or a ref change by REST or GraphQL, a file write with no branch,
   and a push. The thread's own steps carry the system key and pass. Stored repositories already
   refused such a push.

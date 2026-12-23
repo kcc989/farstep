@@ -16,6 +16,7 @@ import {
 } from "@farstep/contract/Preferences";
 import { Environment } from "@farstep/contract/Environment";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
+import { GitHostInfo } from "@farstep/contract/GitHosts";
 import { LinearWorkspace } from "@farstep/contract/Linear";
 import {
   CredentialId,
@@ -114,6 +115,11 @@ export const LinearAuthRecord = Schema.Struct({
 
 export type LinearAuthRecord = typeof LinearAuthRecord.Type;
 
+/** A connected Git host; the token sealed by the data key. */
+export const GitHostRecord = Schema.Struct({ ...GitHostInfo.fields, token: Schema.String });
+
+export type GitHostRecord = typeof GitHostRecord.Type;
+
 /** Which thread works on a Linear agent session. */
 export const LinearSessionLink = Schema.Struct({
   projectId: Schema.String,
@@ -154,6 +160,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         ids(key).pipe(
           Effect.flatMap((list) => kv.put(Ids, key, list.includes(id) ? list : [...list, id])),
         );
+
+      const gitHosts = kv
+        .get(Schema.Array(GitHostRecord), "git-hosts")
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<GitHostRecord> => [])));
 
       const removeId = (key: string, id: string) =>
         ids(key).pipe(
@@ -429,6 +439,31 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               Effect.map(Option.filter((value) => Date.now() - value.at < GITHUB_START_MS)),
               Effect.map(Option.getOrNull),
             ),
+
+        /* ---------- Git hosts beside github.com ---------- */
+
+        gitHosts: () => gitHosts,
+
+        saveGitHost: (record: GitHostRecord) =>
+          gitHosts.pipe(
+            Effect.flatMap((all) =>
+              kv.put(Schema.Array(GitHostRecord), "git-hosts", [
+                ...all.filter((host) => host.address !== record.address),
+                record,
+              ]),
+            ),
+          ),
+
+        forgetGitHost: (address: string) =>
+          gitHosts.pipe(
+            Effect.flatMap((all) =>
+              kv.put(
+                Schema.Array(GitHostRecord),
+                "git-hosts",
+                all.filter((host) => host.address !== address),
+              ),
+            ),
+          ),
 
         /* ---------- Cloudflare: tokens from before the Vault Worker ---------- */
 

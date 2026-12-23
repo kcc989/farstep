@@ -88,6 +88,8 @@ export interface Host {
   /** The paths of all files at a branch, tag or commit. */
   readonly files: (slug: string, ref: string) => Answer<ReadonlyArray<string>>;
   readonly ci: (slug: string, sha: string) => Answer<CommitCi>;
+  /** The log of a check's job; null when it cannot be read with this caller's access. */
+  readonly jobLog: (slug: string, job: string) => Answer<string | null>;
   /** Run the failed ones of these checks again. False: none of them can run again. */
   readonly rerun: (slug: string, checks: ReadonlyArray<Check>) => Answer<boolean>;
   /**

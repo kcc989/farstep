@@ -205,7 +205,7 @@ export const NewProjectDialog = Html.component({
         $.evolve({
           repos: (repos) => [...repos.filter((item) => item.slug !== repository.slug), repository],
           picking: false,
-          name: $.model.named ? $.model.name : (repository.slug.split("/")[1] ?? ""),
+          name: $.model.named ? $.model.name : (repository.slug.split("/").at(-1) ?? ""),
           named: true,
           error: null,
         }),
@@ -365,8 +365,8 @@ export const NewProjectDialog = Html.component({
                     }),
                     codeChoice(h, {
                       icon: "book",
-                      title: "On GitHub",
-                      text: "Work on repositories you already have there.",
+                      title: "On a Git host",
+                      text: "Work on repositories you have on GitHub or GitLab.",
                       on: model.picking || model.repos.length > 0,
                       press: Message.ToggledPicker(),
                     }),

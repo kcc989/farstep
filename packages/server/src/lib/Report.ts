@@ -57,7 +57,7 @@ export const TOOL = {
 
 const REPORT_FENCE = /```farstep-report\s*([\s\S]*?)```/;
 
-const PR_URL = /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/;
+const PR_URL = /https:\/\/[^\s)]+\/(?:pull|-\/merge_requests)\/\d+/;
 
 /** The text a worker shows, without its report block. */
 export const withoutReportBlock = (text: string) => text.replace(REPORT_FENCE, "").trim();
