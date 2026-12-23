@@ -13,6 +13,7 @@ on:
       - scripts/acceptance.ts
       - scripts/test-deploy.ts
       - scripts/test-stage.ts
+      - scripts/first-run.ts
       - scripts/play.ts
       - scripts/play/**
       - scripts/vault-tokens.ts
