@@ -453,6 +453,9 @@ export interface GitHubRequest {
   readonly write: boolean;
 }
 
+/** Whether a GraphQL request changes something. One that cannot be read may. */
+export const mutates = (query: string | null) => query === null || GRAPHQL_MUTATION.test(query);
+
 const GRAPHQL_MUTATION = /^\s*(?:#[^\n]*\n\s*)*mutation\b/;
 
 /**
@@ -479,8 +482,7 @@ export const classify = (
 
   const owner = parts[0] === "repos" ? (parts[1] ?? null) : null;
 
-  if (parts[0] === "graphql" && method === "POST")
-    return { owner, write: graphqlQuery === null || GRAPHQL_MUTATION.test(graphqlQuery) };
+  if (parts[0] === "graphql" && method === "POST") return { owner, write: mutates(graphqlQuery) };
 
   return { owner, write: method !== "GET" && method !== "HEAD" };
 };

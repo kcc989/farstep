@@ -65,9 +65,19 @@ import {
   isTextFile,
   normalizeFilePath,
   type ProjectFile,
+  GITHUB,
+  type GitServer,
+  isOnGitHub,
   repositoryHost,
+  serverOf,
   tabNameOf,
 } from "@farstep/contract/Project";
+import {
+  addressIn,
+  addressProblem,
+  repositoriesIn,
+  repositoriesProblem,
+} from "@farstep/contract/GitHosts";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
 import { MAX_REVIEW_AGENTS, type Proof, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
@@ -150,7 +160,7 @@ import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
 import type * as ChangeTools from "./lib/ChangeTools.ts";
-import * as GitHubHost from "./lib/GitHubHost.ts";
+import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
@@ -173,7 +183,7 @@ import {
   InterceptProps,
   UpcallBody,
 } from "./lib/Props.ts";
-import Owner, { type LinearAppRecord } from "./Owner.ts";
+import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
 import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
@@ -276,6 +286,22 @@ const forward = (request: globalThis.Request, headers: Headers) =>
       HttpServerResponse.text("farstep egress: upstream failed\n", { status: 502 }),
     ),
   );
+
+/** The query of a GraphQL request, or null when there is none to read. */
+const graphqlQuery = (request: globalThis.Request, url: URL) =>
+  url.pathname.endsWith("/graphql") && request.method === "POST"
+    ? Effect.tryPromise(() => request.clone().text()).pipe(
+        Effect.map((text) =>
+          Schema.decodeUnknownOption(
+            Schema.fromJsonString(Schema.Struct({ query: Schema.String })),
+          )(text).pipe(
+            Option.map((body) => body.query),
+            Option.getOrNull,
+          ),
+        ),
+        Effect.orElseSucceed(() => null),
+      )
+    : Effect.succeed(null);
 
 /** Where MCP authorization servers redirect after an OAuth sign-in. */
 /** How long after an answer the owner may want a suggested next message. */
@@ -872,9 +898,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const project = yield* projects.getByName(projectId).get();
 
             const repository = project.repositories.find(
-              (repo) =>
-                repositoryHost(repo) === "github" &&
-                repo.slug.toLowerCase() === merge.slug.toLowerCase(),
+              (repo) => isOnGitHub(repo) && repo.slug.toLowerCase() === merge.slug.toLowerCase(),
             );
 
             if (project.deploys !== true || repository?.defaultBranch !== merge.branch) return;
@@ -1030,16 +1054,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /**
-     * Put GitHub auth on a request to github.com or its API, within the chat's
-     * controls. Returns a refusal, or null to send the request on. The App's
-     * token wins; without one, an environment token set above stays.
+     * Put the auth of a Git host on a request to it, within the chat's controls. Returns a
+     * refusal, or null to send the request on. `sign` makes the header; when it has none, an
+     * environment token set above stays.
      */
-    const githubAuth = (
+    const gitAuth = (
       props: Extract<InterceptProps, { _tag: "Egress" }>,
-      request: globalThis.Request,
       url: URL,
       headers: Headers,
-      primaryOwner: string | null,
+      write: boolean,
+      sign: Effect.Effect<string | null, never, RuntimeContext>,
     ) =>
       Effect.gen(function* () {
         const key = props.systemKey ?? null;
@@ -1051,43 +1075,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         headers.delete(GITHUB_SYSTEM_HEADER);
 
-        const query =
-          url.hostname === "api.github.com" &&
-          url.pathname === "/graphql" &&
-          request.method === "POST"
-            ? yield* Effect.tryPromise(() => request.clone().text()).pipe(
-                Effect.map((text) =>
-                  Schema.decodeUnknownOption(
-                    Schema.fromJsonString(Schema.Struct({ query: Schema.String })),
-                  )(text).pipe(
-                    Option.map((body) => body.query),
-                    Option.getOrNull,
-                  ),
-                ),
-                Effect.orElseSucceed(() => null),
-              )
-            : null;
+        if (write && props.ci !== undefined) return denied("a pipeline cannot change a Git host");
 
-        const kind = GitHubApp.classify(request.method, url, query);
-
-        if (kind === null) return null;
-
-        if (kind.write && props.ci !== undefined) return denied("a pipeline cannot change GitHub");
-
-        if (kind.write && props.reviewer === true) return denied("a reviewer cannot change GitHub");
+        if (write && props.reviewer === true) return denied("a reviewer cannot change a Git host");
 
         const access =
           system || props.threadId === null
             ? { read: true, write: "allow" as const }
             : yield* threads.getByName(props.threadId).githubAccess();
 
-        if (kind.write && access.write !== "allow") {
+        if (write && access.write !== "allow") {
           yield* Effect.logInfo(
-            `egress: GitHub write refused for ${props.threadId}: ${url.pathname}`,
+            `egress: Git host write refused for ${props.threadId}: ${url.hostname}${url.pathname}`,
           );
 
           return denied(
-            "GitHub changes are off for this chat (Agent controls: Change GitHub). Ask the owner to do it or to allow it.",
+            "Changes on GitHub and other Git hosts are off for this chat (Agent controls: Change GitHub). Ask the owner to do it or to allow it.",
           );
         }
 
@@ -1102,14 +1105,80 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return null;
         }
 
-        const token = yield* githubToken(kind.owner ?? primaryOwner);
+        const signed = yield* sign;
 
-        if (token !== null)
-          headers.set("authorization", GitHubApp.authorization(url.hostname, token));
+        if (signed !== null) headers.set("authorization", signed);
         // No token anywhere: send the request bare, so public data still works.
         else if (placeholder) headers.delete("authorization");
 
         return null;
+      });
+
+    /** github.com and its API: the App's token. */
+    const githubAuth = (
+      props: Extract<InterceptProps, { _tag: "Egress" }>,
+      request: globalThis.Request,
+      url: URL,
+      headers: Headers,
+      primaryOwner: string | null,
+    ) =>
+      Effect.gen(function* () {
+        const query = url.hostname === "api.github.com" ? yield* graphqlQuery(request, url) : null;
+
+        const kind = GitHubApp.classify(request.method, url, query);
+
+        if (kind === null) return null;
+
+        return yield* gitAuth(
+          props,
+          url,
+          headers,
+          kind.write,
+          githubToken(kind.owner ?? primaryOwner).pipe(
+            Effect.map((token) =>
+              token === null ? null : GitHubApp.authorization(url.hostname, token),
+            ),
+          ),
+        );
+      });
+
+    /** A Git host that an admin connected, by its address. */
+    const gitHostAt = (address: string) =>
+      Effect.map(owner().gitHosts(), (all) => all.find((host) => host.address === address) ?? null);
+
+    /** Another Git host of the project: the token that an admin gave, for its repositories only. */
+    const gitHostAuth = (
+      props: Extract<InterceptProps, { _tag: "Egress" }>,
+      request: globalThis.Request,
+      url: URL,
+      headers: Headers,
+      host: GitHostRecord,
+      repositories: ReadonlyArray<Repository>,
+    ) =>
+      Effect.gen(function* () {
+        const query = yield* graphqlQuery(request, url);
+
+        const { write, auth } = GitServers.classify(
+          host,
+          GitServers.slugsOn(host, repositories),
+          request.method,
+          url,
+          GitHubApp.mutates(query),
+        );
+
+        return yield* gitAuth(
+          props,
+          url,
+          headers,
+          write,
+          auth === null
+            ? Effect.succeed(null)
+            : unseal(host.token).pipe(
+                Effect.map((token) =>
+                  token === null ? null : GitServers.authorization(host, auth, token),
+                ),
+              ),
+        );
       });
 
     /* ---------- Linear ---------- */
@@ -1304,10 +1373,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return {
           environment,
           deploys: project.deploys === true,
-          repoOwner:
-            project.repositories
-              .find((repo) => repositoryHost(repo) === "github")
-              ?.slug.split("/")[0] ?? null,
+          repositories: project.repositories,
+          repoOwner: project.repositories.find(isOnGitHub)?.slug.split("/")[0] ?? null,
         };
       });
 
@@ -1424,6 +1491,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
           url.hostname === Linear.API_HOST &&
           (yield* owner().linearAuth()) !== null;
 
+        // The hosts of the project's own repositories are open to it, like github.com.
+        const gitHost =
+          url.protocol === "https:" &&
+          (place?.repositories ?? []).some(
+            (repo) => !isOnGitHub(repo) && serverOf(repo)?.address === url.hostname,
+          )
+            ? yield* gitHostAt(url.hostname)
+            : null;
+
         // A deploy step of a project that deploys to the connected account.
         const deploying =
           props.ci === "deploy" && place?.deploys === true && url.hostname === Checks.DEPLOY_HOST;
@@ -1448,6 +1524,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (
           !linearHost &&
+          gitHost === null &&
           cloudflare === null &&
           !readsKnownPage &&
           !hostAllowed(policy, url.hostname, props.extraHosts)
@@ -1518,12 +1595,31 @@ export default class Api extends Cloudflare.Worker<Api>()(
             if (refused !== null) return refused;
           }
 
+          if (gitHost !== null) {
+            const refused = yield* gitHostAuth(
+              props,
+              request,
+              url,
+              headers,
+              gitHost,
+              place?.repositories ?? [],
+            );
+
+            if (refused !== null) return refused;
+          }
+
           if (linearHost) {
             const refused = yield* linearAuth(props, request, headers);
 
             if (refused !== null) return refused;
           }
         }
+
+        // The thread's own git and gh send its key to every host: it is for this proxy only.
+        headers.delete(GITHUB_SYSTEM_HEADER);
+
+        if (props.systemKey != null && headers.get("authorization")?.includes(props.systemKey))
+          headers.delete("authorization");
 
         const response = yield* forward(request, headers);
 
@@ -1697,17 +1793,30 @@ export default class Api extends Cloudflare.Worker<Api>()(
      */
     const githubJobLog = (
       access: Effect.Effect<{ readonly read: boolean }, never, RuntimeContext>,
+      server: GitServer,
       slug: string,
       job: string,
     ) =>
       Effect.gen(function* () {
-        const token = (yield* access).read ? yield* githubToken(slug.split("/")[0] ?? "") : null;
+        if (!(yield* access).read) return null;
+
+        const host = server.address === GITHUB.address ? null : yield* gitHostAt(server.address);
+
+        const token =
+          server.address === GITHUB.address
+            ? yield* githubToken(slug.split("/")[0] ?? "")
+            : host === null
+              ? null
+              : yield* unseal(host.token);
 
         if (token === null) return null;
 
         return yield* Effect.tryPromise(async () => {
           const first = await fetch(
-            `https://api.github.com${GitHubWork.repoPath(slug)}/actions/jobs/${encodeURIComponent(job)}/logs`,
+            GitServers.apiUrl(
+              server,
+              `${GitHubWork.repoPath(slug)}/actions/jobs/${encodeURIComponent(job)}/logs`,
+            ),
             {
               headers: { authorization: `Bearer ${token}`, "user-agent": "farstep" },
               redirect: "manual",
@@ -1759,23 +1868,38 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const approve = (tool: string, input: string) =>
           stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input);
 
-        const onGithub = info.repositories
-          .filter((repo) => repositoryHost(repo) === "github")
-          .map((repo) => repo.slug);
+        /** The repositories whose issues are on GitHub. */
+        const onGithub = info.repositories.filter(isOnGitHub).map((repo) => repo.slug);
 
         /** A stored repository's pipelines. Its name comes from a change of this project. */
         const pipelinesOf = (name: string) => pipelineOf(info.id, name).pipe(Effect.orDie);
 
-        const askGithub: GitHubWork.Call = (method, path, content) =>
-          stub.githubRequest(method, path, content);
+        const askAt =
+          (server: GitServer): GitHubWork.Call =>
+          (method, path, content) =>
+            stub.gitRequest(server, method, path, content);
 
-        const github = GitHubHost.make(askGithub);
+        const askGithub = askAt(GITHUB);
+
+        const remotes = info.repositories.flatMap((repo) => {
+          const server = serverOf(repo);
+
+          return server === null
+            ? []
+            : [
+                {
+                  slug: repo.slug,
+                  host: GitServers.hostOf(server, askAt(server), (slug, job) =>
+                    githubJobLog(stub.githubAccess(), server, slug, job),
+                  ),
+                },
+              ];
+        });
 
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
-          remotes: onGithub.map((slug) => ({ slug, host: github })),
-          jobLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
+          remotes,
           open: (title, content, repository) => stub.openChange(title, content, repository),
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
@@ -3028,6 +3152,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (repo === undefined) return yield* notFound("repository", name);
 
+        if (repositoryHost(repo) === "github" && !isOnGitHub(repo))
+          return yield* new Invalid({
+            message: `The checks of ${name} run on ${serverOf(repo)?.address ?? "its Git host"}, not in Farstep.`,
+          });
+
         const store =
           repositoryHost(repo) === "github"
             ? CloudflareAccounts.githubStore(projectId, repo.slug)
@@ -3418,6 +3547,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       "StartGitHubApp",
       "RefreshGitHub",
       "ForgetGitHubApp",
+      "ConnectGitHost",
+      "ForgetGitHost",
       "SaveLinearApp",
       "StartLinearSignIn",
       "MovedLinearApp",
@@ -3741,6 +3872,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const id = payload.id ?? ProjectId.make(newId("prj"));
               const mine = yield* Spaces.space;
+              const problem = repositoriesProblem(payload.repositories);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
 
               const project = yield* projects.getByName(id).init({
                 id,
@@ -3820,8 +3954,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.instructions !== undefined) patch.instructions = payload.instructions;
 
-              if (payload.repositories !== undefined) patch.repositories = payload.repositories;
-
               if (payload.environmentId !== undefined) patch.environmentId = payload.environmentId;
 
               if (payload.model !== undefined) patch.model = payload.model;
@@ -3850,6 +3982,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
               );
 
               const before = yield* stub.get();
+
+              if (payload.repositories !== undefined) {
+                // An app from before the other Git hosts sends the list back without them.
+                patch.repositories = payload.repositories.map((repo) => {
+                  const known = before.repositories.find((item) => item.slug === repo.slug);
+
+                  return repo.host === undefined &&
+                    repo.server === undefined &&
+                    known?.server !== undefined
+                    ? { ...repo, server: known.server }
+                    : repo;
+                });
+
+                const problem = repositoriesProblem(patch.repositories);
+
+                if (problem !== null) return yield* new Invalid({ message: problem });
+              }
+
               const project = yield* stub.update(patch);
 
               if (payload.deploys !== undefined || payload.repositories !== undefined)
@@ -5695,6 +5845,83 @@ export default class Api extends Cloudflare.Worker<Api>()(
             owner()
               .forgetGithubApp()
               .pipe(Effect.tap(() => Effect.sync(() => githubTokens.clear()))),
+
+          ListGitHosts: () =>
+            owner()
+              .gitHosts()
+              .pipe(Effect.map((all) => all.map(({ token: _token, ...info }) => info))),
+
+          ConnectGitHost: (payload) =>
+            Effect.gen(function* () {
+              const address = addressIn(payload.address);
+              const token = payload.token.trim();
+              const problem = addressProblem(address);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              if (!/^[\w.-]{16,400}$/.test(token))
+                return yield* new Invalid({ message: "That is not an access token." });
+
+              const server = { kind: payload.kind, address };
+
+              const account = yield* GitServers.accountOf(server, token).pipe(
+                Effect.mapError(({ message }) => new Invalid({ message })),
+              );
+
+              const info = { ...server, account, connectedAt: Date.now() };
+
+              yield* owner().saveGitHost({ ...info, token: yield* seal(token) });
+
+              return info;
+            }),
+
+          ForgetGitHost: (payload) => owner().forgetGitHost(payload.address),
+
+          ListGitHostRepos: () =>
+            Effect.gen(function* () {
+              const all = yield* owner().gitHosts();
+
+              return yield* Effect.forEach(
+                all,
+                (host) =>
+                  Effect.gen(function* () {
+                    const server = { kind: host.kind, address: host.address };
+                    const token = yield* unseal(host.token);
+
+                    if (token === null)
+                      return { server, repositories: [], problem: "Its token cannot be read." };
+
+                    return yield* GitServers.listRepositories(server, token).pipe(
+                      Effect.match({
+                        onSuccess: (repositories) => ({ server, repositories, problem: null }),
+                        onFailure: ({ message }) => ({
+                          server,
+                          repositories: [],
+                          problem: message,
+                        }),
+                      }),
+                    );
+                  }),
+                { concurrency: 4 },
+              );
+            }),
+
+          FindGitHostRepo: (payload) =>
+            Effect.gen(function* () {
+              const host = yield* gitHostAt(payload.address);
+
+              if (host === null)
+                return yield* new Invalid({ message: `${payload.address} is not connected.` });
+
+              const [named] = repositoriesIn(`https://${host.address}/${payload.slug}`, [host]);
+              const token = yield* unseal(host.token);
+
+              return named === undefined || token === null
+                ? null
+                : yield* GitServers.findRepository(host, token, named.slug).pipe(
+                    Effect.mapError(({ message }) => new Invalid({ message })),
+                  );
+            }),
 
           GetLinear: (_payload, { headers }) => linearStatus(headers),
 

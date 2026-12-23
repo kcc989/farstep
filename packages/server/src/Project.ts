@@ -31,7 +31,9 @@ import {
   STORAGE_QUOTA_BYTES,
   type ProjectStorage,
   Repository,
+  isOnGitHub,
   repositoryHost,
+  serverOf,
   tabOf,
 } from "@farstep/contract/Project";
 import type {
@@ -245,7 +247,7 @@ const linearReplyFor = (
 
 /** The GitHub repositories of a project, as owner/name. */
 const githubOf = (repositories: ReadonlyArray<Repository>) =>
-  repositories.flatMap((repo) => (repositoryHost(repo) === "github" ? [repo.slug] : []));
+  repositories.flatMap((repo) => (isOnGitHub(repo) ? [repo.slug] : []));
 
 const titleOf = (text: string) => {
   const line = text.split("\n")[0]?.trim() ?? "";
@@ -995,7 +997,7 @@ This project is shared, so it has no general memory: use only the project scope,
           const repos = project.repositories
             .map(
               (repo) =>
-                `- ${repo.slug} (default branch ${repo.defaultBranch}${repositoryHost(repo) === "farstep" ? ", stored in Farstep, not on GitHub" : ""})`,
+                `- ${repo.slug} (default branch ${repo.defaultBranch}${repositoryHost(repo) === "farstep" ? ", stored in Farstep, not on a Git host" : isOnGitHub(repo) ? "" : `, on ${serverOf(repo)?.address ?? ""}`})`,
             )
             .join("\n");
 

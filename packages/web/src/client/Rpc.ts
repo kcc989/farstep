@@ -1080,6 +1080,52 @@ export class ForgetGitHubApp extends UiRpc.CommandService<ForgetGitHubApp>()(
   { group: Api, client: ApiClient, tag: "ForgetGitHubApp", invalidates: () => [GitHubTag] },
 ) {}
 
+/* The other Git hosts: GitHub Enterprise and GitLab. */
+
+export const GitHostsTag = Query.Tag("git-hosts");
+
+export class ListGitHosts extends UiRpc.QueryService<ListGitHosts>()("farstep/ListGitHosts", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListGitHosts",
+  tags: [GitHostsTag],
+  staleTime: "30 seconds",
+}) {}
+
+export class ConnectGitHost extends UiRpc.CommandService<ConnectGitHost>()(
+  "farstep/ConnectGitHost",
+  { group: Api, client: ApiClient, tag: "ConnectGitHost", invalidates: () => [GitHostsTag] },
+) {}
+
+export class ForgetGitHost extends UiRpc.CommandService<ForgetGitHost>()("farstep/ForgetGitHost", {
+  group: Api,
+  client: ApiClient,
+  tag: "ForgetGitHost",
+  invalidates: () => [GitHostsTag],
+}) {}
+
+export class ListGitHostRepos extends UiRpc.QueryService<ListGitHostRepos>()(
+  "farstep/ListGitHostRepos",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListGitHostRepos",
+    tags: [GitHostsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class FindGitHostRepo extends UiRpc.QueryService<FindGitHostRepo>()(
+  "farstep/FindGitHostRepo",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "FindGitHostRepo",
+    tags: [GitHostsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
 /* Linear. */
 
 export const LinearTag = Query.Tag("linear");

@@ -138,12 +138,12 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
     parts.push(
       "New review comments:",
       ...comments.map((comment) => `- ${describe(comment)}`),
-      "Make the changes the comments ask for when they are right. If one is unclear, wrong or larger than this pull request, do not change the code for it; reply on GitHub to say why.",
+      "Make the changes the comments ask for when they are right. If one is unclear, wrong or larger than this pull request, do not change the code for it; reply to it to say why.",
     );
   }
 
   parts.push(
-    `Commit on this branch; your changes are pushed when the turn ends. Do not merge. End every comment you post on GitHub with ${MARKER} on its own line.`,
+    `Commit on this branch; your changes are pushed when the turn ends. Do not merge. End every comment you post there with ${MARKER} on its own line.`,
   );
 
   const notice = [

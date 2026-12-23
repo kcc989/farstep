@@ -29,7 +29,10 @@ import {
   codeForkRemote,
   codeRemote,
   Repository,
+  type GitServer,
   repositoryHost,
+  serverOf,
+  GITHUB,
 } from "@farstep/contract/Project";
 import {
   Attachment,
@@ -107,7 +110,7 @@ import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import { type Host, type PullAt, pullAt } from "./lib/GitHost.ts";
-import * as GitHubHost from "./lib/GitHubHost.ts";
+import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -716,7 +719,11 @@ const linearPrompt = (
 };
 
 /** What an agent must know about the repositories in its workspace. */
-const codePrompt = (repos: ReadonlyArray<Repository>, worker: boolean) => {
+const codePrompt = (
+  repos: ReadonlyArray<Repository>,
+  worker: boolean,
+  controls: EffectiveControls,
+) => {
   const places = WorkTree.placesOf(repos);
   const stored = repos.filter(isStored);
 
@@ -740,7 +747,29 @@ const codePrompt = (repos: ReadonlyArray<Repository>, worker: boolean) => {
           "Your checkout of such a repository is your thread's own copy: the remote `origin` is that copy, and the remote `base` is the project's repository, which you can read but not change. Commit on your branch. Your work is pushed to your copy for you at the end of each turn, and the owner reads and merges the change in the app. When a turn starts and when it ends, newer work on the default branch of `base` is merged into your branch for you if it merges cleanly, so files can change between turns. When it does not merge cleanly, run `git fetch base`, merge the default branch of `base`, fix the conflicts and commit.",
         ];
 
-  return [...several, ...farstep].filter((line) => line !== "").join("\n");
+  const access = githubAccess(controls);
+
+  const hosts = GitServers.serversOf(repos)
+    .filter((server) => server.address !== GITHUB.address)
+    .flatMap((server) => {
+      const slugs = GitServers.slugsOn(server, repos);
+
+      return [
+        `# ${server.kind === "gitlab" ? "GitLab" : "GitHub Enterprise"} at ${server.address}`,
+        access.read
+          ? `${slugs.join(", ")} ${slugs.length === 1 ? "is" : "are"} there, not on github.com. The network proxy signs git in to ${slugs.length === 1 ? "it" : "them"}. ${
+              server.kind === "gitlab"
+                ? `For issues, merge requests and pipelines, call ${GitServers.apiUrl(server, `/projects/${encodeURIComponent(slugs[0] ?? "")}/...`)} with curl and no token: the proxy adds it, for these projects only. Write the path of the project like that, not its number. \`gh\` does not work there.`
+                : `Put GH_HOST=${server.address} before each \`gh\` command for ${slugs.length === 1 ? "it" : "them"}.`
+            } Never print, ask for or set a token.`
+          : "Access to it is turned off for this chat.",
+        access.read && access.write !== "allow"
+          ? "It is read-only for this chat: do not comment, review, open issues or merge requests yourself; tell the owner what you would do and ask."
+          : "",
+      ];
+    });
+
+  return [...several, ...farstep, ...hosts].filter((line) => line !== "").join("\n");
 };
 
 /** The kept diff of a stored repository's change; before a thread had several, `change-diff`. */
@@ -1224,6 +1253,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const systemEnv = systemKey.pipe(
         Effect.map((key) => ({
           GH_TOKEN: key,
+          GH_ENTERPRISE_TOKEN: key,
           GIT_CONFIG_COUNT: "1",
           GIT_CONFIG_KEY_0: "http.extraHeader",
           GIT_CONFIG_VALUE_0: `${GITHUB_SYSTEM_HEADER}: ${key}`,
@@ -1453,6 +1483,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // gh needs some token to run; Egress swaps the placeholder for the real one.
           const exports = [
             `export GH_TOKEN="\${GH_TOKEN:-${GITHUB_PLACEHOLDER}}"\n`,
+            `export GH_ENTERPRISE_TOKEN="\${GH_ENTERPRISE_TOKEN:-${GITHUB_PLACEHOLDER}}"\n`,
             `export LINEAR_API_KEY="\${LINEAR_API_KEY:-${Linear.PLACEHOLDER}}"\n`,
             ...(current.context?.envVars ?? []).map(
               ({ name, value }) => `export ${name}=${quote(value)}\n`,
@@ -1766,7 +1797,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           {
             key: "code-host",
             workspace: true,
-            text: codePrompt(current.context?.repositories ?? [], kind === "worker"),
+            text: codePrompt(current.context?.repositories ?? [], kind === "worker", controls),
           },
           {
             key: "cards",
@@ -2137,7 +2168,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.gen(function* () {
           if (known !== undefined && known.url !== null && known.state === "open") return known.url;
 
-          const host = systemHostOf(repo);
+          const host = hostOf("system", repo);
           const open = yield* host.find(repo.slug, change.branch);
 
           if (open !== null) return open.url;
@@ -3353,7 +3384,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * system (a step the owner asked for), they do not.
        */
       const callAs =
-        (who: "agent" | "system"): GitHubWork.Call =>
+        (who: "agent" | "system", server: GitServer): GitHubWork.Call =>
         (method, path, body) =>
           Effect.gen(function* () {
             const current = yield* meta;
@@ -3364,8 +3395,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               extraHosts: [],
             };
 
-            const plain = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
-              headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
+            const plain = HttpClientRequest.make(method)(GitServers.apiUrl(server, path), {
+              headers: {
+                accept:
+                  server.kind === "gitlab" ? "application/json" : "application/vnd.github+json",
+                "user-agent": "farstep",
+              },
             });
 
             const key = who === "system" ? yield* systemKey : null;
@@ -3390,15 +3425,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           );
 
-      const githubCall = callAs("agent");
+      /** The Git hosts of the project's repositories, for the agent or for the system. */
+      const hostsFor = (who: "agent" | "system", current: Meta): ReadonlyArray<Host> =>
+        GitServers.serversOf(current.context?.repositories ?? []).map((server) =>
+          GitServers.hostOf(server, callAs(who, server)),
+        );
 
-      /** The Git hosts, as the agent and as the system. */
-      const agentHosts: ReadonlyArray<Host> = [GitHubHost.make(githubCall)];
-      const systemHosts: ReadonlyArray<Host> = [GitHubHost.make(callAs("system"))];
+      /** The host of a repository that is not stored in Farstep. */
+      const hostOf = (who: "agent" | "system", repo: Repository) => {
+        const server = serverOf(repo) ?? GITHUB;
 
-      /** The host of a repository that is not stored in Farstep, as the agent. */
-      const hostOf = (_repo: Repository) => GitHubHost.make(githubCall);
-      const systemHostOf = (_repo: Repository) => GitHubHost.make(callAs("system"));
+        return GitServers.hostOf(server, callAs(who, server));
+      };
 
       const landMethod = kv
         .get(MergeMethodSetting, LAND_METHOD)
@@ -3628,7 +3666,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.gen(function* () {
           if (change.url === null) return yield* landStored(current, change, head);
 
-          const pull = pullAt(systemHosts, change.url);
+          const pull = pullAt(hostsFor("system", current), change.url);
 
           if (pull !== null) return yield* landPull(change, pull, head);
 
@@ -3745,7 +3783,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const readDiff = (current: Meta, repository: string | undefined) =>
         Effect.gen(function* () {
           const change = changeIn(current, repository);
-          const pull = pullAt(agentHosts, change?.url ?? null);
+          const pull = pullAt(hostsFor("agent", current), change?.url ?? null);
 
           if (pull !== null)
             return { diff: yield* pull.host.pullDiff(pull.slug, pull.number), problem: null };
@@ -3768,7 +3806,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (branch === null) return { diff: null, problem: "This thread has no branch yet." };
 
-          const diff = yield* hostOf(primary).branchDiff(
+          const diff = yield* hostOf("agent", primary).branchDiff(
             primary.slug,
             primary.defaultBranch,
             branch,
@@ -3842,10 +3880,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** One look at the pull requests for auto-fix; queues a turn when CI failed or a review came in. */
       const autoFixOnce = Effect.gen(function* () {
-        const { summary } = yield* meta;
+        const first = yield* meta;
+        const { summary } = first;
+        const hosts = hostsFor("agent", first);
 
         const pulls = changesOf(summary).flatMap((change) => {
-          const found = change.state === "open" ? pullAt(agentHosts, change.url) : null;
+          const found = change.state === "open" ? pullAt(hosts, change.url) : null;
 
           return found === null ? [] : [{ change, found }];
         });
@@ -4336,9 +4376,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** What this chat's agent may do in Linear, for the MCP gateway and egress proxy. */
         linearAccess: () => meta.pipe(Effect.map((current) => linearAccess(controlsOf(current)))),
 
-        /** What this chat's agent may do on GitHub, for the egress proxy. */
-        githubRequest: (method: GitHubWork.Method, path: string, body: Schema.JsonObject | null) =>
-          githubCall(method, path, body),
+        /** A request to a Git host's API as this chat's agent. */
+        gitRequest: (
+          server: GitServer,
+          method: GitHubWork.Method,
+          path: string,
+          body: Schema.JsonObject | null,
+        ) => callAs("agent", server)(method, path, body),
+
+        /** What this chat's agent may do on GitHub and the other Git hosts, for the egress proxy. */
 
         githubAccess: () => meta.pipe(Effect.map((current) => githubAccess(controlsOf(current)))),
 
@@ -4968,7 +5014,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (allowed.length === 0)
               return notOpened(
-                "GitHub changes are off for this chat. Ask the owner to allow them.",
+                "Changes on Git hosts are off for this chat (Agent controls: Change GitHub). Ask the owner to allow them.",
               );
 
             const env = yield* systemEnv;
@@ -5525,8 +5571,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** CI checks on the pull request, read through Egress so the GitHub token stays there. */
         checks: () =>
           Effect.gen(function* () {
-            const pulls = changesOf((yield* meta).summary).flatMap(({ url }) => {
-              const found = pullAt(agentHosts, url);
+            const now = yield* meta;
+            const hosts = hostsFor("agent", now);
+
+            const pulls = changesOf(now.summary).flatMap(({ url }) => {
+              const found = pullAt(hosts, url);
 
               return found === null ? [] : [found];
             });
@@ -5583,7 +5632,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (primary === undefined || repositoryHost(primary) !== "github") return [];
 
-            const read = (ref: string) => hostOf(primary).files(primary.slug, ref);
+            const read = (ref: string) => hostOf("agent", primary).files(primary.slug, ref);
 
             // The branch exists only once the agent has pushed it.
             const main = read(primary.defaultBranch);
@@ -5600,7 +5649,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.succeed({
                 diff: null,
                 problem:
-                  "The diff could not be read. The branch may not be pushed yet, or GitHub access is off for this thread.",
+                  "The diff could not be read. The branch may not be pushed yet, or access to the Git host is off for this thread.",
               }),
             ),
           ),

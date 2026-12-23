@@ -3,6 +3,7 @@ import {
   codeRemote,
   type Repository,
   repositoryHost,
+  serverOf,
 } from "@farstep/contract/Project";
 import type { ThreadChange } from "@farstep/contract/Thread";
 import * as Box from "./Box.ts";
@@ -40,10 +41,11 @@ export const placesOf = (repos: ReadonlyArray<Repository>): ReadonlyArray<Place>
 const pathOf = (place: Place) => `/workspace/${quote(place.dir)}`;
 
 /** The remote a workspace clones: the Git host, or the proxy's for a repository stored in Farstep. */
-export const remoteOf = (repo: Repository) =>
-  repositoryHost(repo) === "farstep"
-    ? codeRemote(repo.slug)
-    : `https://github.com/${repo.slug}.git`;
+export const remoteOf = (repo: Repository) => {
+  const server = serverOf(repo);
+
+  return server === null ? codeRemote(repo.slug) : `https://${server.address}/${repo.slug}.git`;
+};
 
 const isStored = (repo: Repository) => repositoryHost(repo) === "farstep";
 
