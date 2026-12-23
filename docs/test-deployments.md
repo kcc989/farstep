@@ -13,14 +13,17 @@ bun scripts/test-deploy.ts down test-hv2k9-3fa1
 bun scripts/test-deploy.ts sweep                    # remove those whose hours are over
 ```
 
-In GitHub, a run on `main` uses the secrets of the environment `prod`, and a run on a branch
-those of the environment `test`. The code of the branch can read these, so `test` holds only model
-keys with a spend limit, and `FARSTEP_TEST_TOKEN`. Set up both in Settings > Environments, and let
-`prod` be used only by the branch `main`.
+In GitHub, a run on `main` uses the secrets of the environment `prod`. Make it in Settings >
+Environments, and let only the branch `main` use it. A run on a branch uses the repository secrets,
+and the code of the branch can read those. So keep only a model key with a spend limit there, such
+as `OPENROUTER_API_KEY`, and `FARSTEP_TEST_TOKEN` if you want it.
+
+A branch run also names the environment `test`, which GitHub makes by itself. Its secrets, if you add
+any, come before those of the repository.
 
 A branch gets no Cloudflare token. Its requests go through [the test guard](#the-test-guard).
-Without the guard, a branch needs the secret `CLOUDFLARE_API_TOKEN` in `test`. Then add yourself
-there as a required reviewer, and read the change before you approve a run.
+Without the guard, a branch needs a `CLOUDFLARE_API_TOKEN` in `test`. Then add yourself there as a
+required reviewer, and read the change before you approve a run.
 
 To start one: put the label `diag` on a pull request, or Actions > **Test deployment** > Run
 workflow, with the settings as JSON. Runs do not wait for each other.
@@ -118,7 +121,7 @@ production.
 The time at which a deployment may be removed is part of its name, `test-<time>-<random>`. Every
 run on `main` first removes the ones whose time is over, and so does a schedule every six hours.
 
-To keep a deployment from GitHub, add the secret `FARSTEP_TEST_TOKEN` to the environment: it becomes the
+To keep a deployment from GitHub, add the secret `FARSTEP_TEST_TOKEN` to the repository: it becomes the
 owner token. The log of a run is public, so a token made there is never shown.
 
 Not removed: the previews of projects that deployed from the test deployment, and the logs that
