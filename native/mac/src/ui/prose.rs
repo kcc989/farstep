@@ -334,7 +334,7 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
 }
 
 /// `.code-comment` and the others, for the light and the dark sheet.
-fn color_of(kind: Kind, p: &Palette) -> rune::Color {
+pub fn color_of(kind: Kind, p: &Palette) -> rune::Color {
     let dark = p.sheet.rgb & 0xff < 0x80;
     let pick = |light: u32, night: u32| rune::Color::srgb(if dark { night } else { light });
     match kind {

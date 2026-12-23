@@ -66,15 +66,20 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
         .children(actions)
 }
 
+/// `severityMark`.
+pub fn severity_word(severity: Severity, p: &Palette) -> (&'static str, rune::Color) {
+    match severity {
+        Severity::High => ("High", p.danger.c()),
+        Severity::Medium => ("Medium", p.ink.c()),
+        Severity::Low => ("Low", p.ink3.c()),
+    }
+}
+
 /// `.finding`: the severity, the title and the place of one finding.
 fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
     let key = (review.id.clone(), finding.id.clone());
     let expanded = s.reviews.expanded.as_ref() == Some(&key);
-    let (word, ink) = match finding.severity {
-        Severity::High => ("High", p.danger.c()),
-        Severity::Medium => ("Medium", p.ink.c()),
-        Severity::Low => ("Low", p.ink3.c()),
-    };
+    let (word, ink) = severity_word(finding.severity, p);
     let closed = finding.status != FindingStatus::Open;
     let file = finding.path.rsplit('/').next().unwrap_or(&finding.path);
     let head = row()
@@ -338,7 +343,8 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El>
                 .child(label(format!("−{}", change.deletions.0), small, p.danger.c())),
         )
         .children(findings(s, p, thread))
-        .children(super::merging::when_ready(s, p, thread));
+        .children(super::merging::when_ready(s, p, thread))
+        .child(row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread)));
     Some(elevate(card, p.e1))
 }
 
