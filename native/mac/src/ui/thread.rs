@@ -79,6 +79,8 @@ enum Block<'a> {
         approval_id: &'a str,
         tool: &'a str,
         input: &'a str,
+        /// Why auto mode stopped the call; none when a rule asked.
+        reason: Option<&'a str>,
         done: Option<EntryApprovalDoneDecision>,
     },
     /// The agent's own question to the owner (`ask_owner`), with choices to press.
@@ -181,9 +183,15 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             }
             Entry::McpApp { app_id, server, tool, .. } => blocks.push((id, Block::App { app_id, server, tool })),
             Entry::Notice { text, edit, .. } => blocks.push((id, Block::Notice(text, edit.as_ref()))),
-            Entry::Approval { approval_id, tool, input, .. } => blocks.push((
+            Entry::Approval { approval_id, tool, input, reason, .. } => blocks.push((
                 id,
-                Block::Approval { approval_id, tool, input, done: decided.get(approval_id.as_str()).copied() },
+                Block::Approval {
+                    approval_id,
+                    tool,
+                    input,
+                    reason: reason.as_deref(),
+                    done: decided.get(approval_id.as_str()).copied(),
+                },
             )),
             _ => {}
         }
@@ -731,9 +739,9 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(text, Some(at)) => super::edits::card(s, p, at, text),
             Block::Notice(text, None) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
-            Block::Approval { approval_id, tool, input, done } => {
+            Block::Approval { approval_id, tool, input, reason, done } => {
                 let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
-                approval_card(s, p, approval_id, tool, input, done)
+                approval_card(s, p, approval_id, tool, input, reason, done)
             }
             Block::Question { input_id, text, choices, done } => {
                 let done = done.or_else(|| s.inputs.get(input_id)?.sent.then_some(EntryMcpInputDoneAction::Accept));
@@ -854,6 +862,7 @@ fn approval_card(
     approval_id: &str,
     tool: &str,
     input: &str,
+    reason: Option<&str>,
     done: Option<EntryApprovalDoneDecision>,
 ) -> El {
     use EntryApprovalDoneDecision::{Always, Deny, Once};
@@ -888,7 +897,9 @@ fn approval_card(
     let [once, always, deny, hint] = if plan {
         ["Approve", "", "Change the plan", "What to change"]
     } else {
-        ["Allow once", "Allow in this chat", "Deny", "What to do instead (optional)"]
+        // A yes to a call that auto mode stopped is for calls like it, not for the whole tool.
+        let always = if reason.is_some() { "Allow calls like this" } else { "Allow in this chat" };
+        ["Allow once", always, "Deny", "What to do instead (optional)"]
     };
     let asked = if plan {
         col()
@@ -965,6 +976,7 @@ fn approval_card(
     let head = row().gap(10.0).items_center().child(lock).child(label(heading, sans(14.0, 21.0, 600.0), ink));
     elevate(col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
         .child(head)
+        .children(reason.map(|text| label(text, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().w_full()))
         .child(asked)
         .child(buttons)
 }

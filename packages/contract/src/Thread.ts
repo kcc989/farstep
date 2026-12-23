@@ -467,6 +467,8 @@ export const Entry = Schema.TaggedUnion({
     author: Schema.optionalKey(Author),
     /** People wrote to each other: the agent read it and did not reply. */
     unanswered: Schema.optionalKey(Schema.Boolean),
+    /** Not a person's own words: where they came from (a `MessageSource`), such as "schedule". */
+    relayed: Schema.optionalKey(Schema.String),
     forwarded: Schema.optionalKey(Forwarded),
     reactions,
   },
@@ -557,7 +559,7 @@ export const Entry = Schema.TaggedUnion({
     inputId: Schema.String,
     action: Schema.Literals(["accept", "decline", "cancel"]),
   },
-  /** A tool call waits for the owner's approval (an "ask" rule, or a tool that always asks). */
+  /** A tool call waits for the owner: an "ask" rule, a tool that always asks, or auto mode. */
   Approval: {
     id: Schema.String,
     at: Schema.Number,
@@ -565,6 +567,8 @@ export const Entry = Schema.TaggedUnion({
     /** Tool key, such as `bash` or `mcp__github__create_issue`. */
     tool: Schema.String,
     input: Schema.String,
+    /** Why auto mode stopped the call. Missing when a rule asks. */
+    reason: Schema.optionalKey(Schema.String),
   },
   /** The owner answered an Approval (or it was dropped). */
   ApprovalDone: {
