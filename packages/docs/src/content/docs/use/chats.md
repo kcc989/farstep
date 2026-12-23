@@ -33,7 +33,7 @@ Your own [skills and commands](/agents/skills/) are in the same list.
 
 ## Write while the agent works
 
-A message you send while the agent works waits for the end of its turn. You can edit it, remove it, or press **Send now** to stop the current turn and run your message next.
+A message you send while the agent works reaches it after its current step, so you can correct its course without a stop. Until the agent has it, you can edit it, remove it, or press **Send now** to stop the current turn and run your message next. On Antigravity, and for a command that starts with `/`, the message waits for the end of the turn.
 
 Press Esc to stop the agent.
 

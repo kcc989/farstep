@@ -27,7 +27,7 @@ const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
     (
         "Chat",
         &[
-            ("Return", "Send. While the agent works, the message waits"),
+            ("Return", "Send. An agent at work reads it after its current step"),
             ("⇧Return", "New line"),
             ("↑", "Edit the last message, in an empty box"),
             ("/", "Skills and commands"),

@@ -150,6 +150,8 @@ const Line = Schema.Struct({
   is_error: Schema.optional(Schema.Boolean),
   result: Schema.optional(Schema.String),
   code: Schema.optional(Schema.Number),
+  /** `chat-turn` puts this on a result that is not the turn's last one. */
+  farstep_more: Schema.optional(Schema.Boolean),
   message: Schema.optional(
     Schema.Struct({
       content: Schema.optional(Schema.Union([Schema.String, Schema.Array(Block)])),
@@ -408,7 +410,8 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         );
       }
 
-      if (line.type === "result") {
+      // The CLI goes on with a message that joined the turn while it wrote this answer.
+      if (line.type === "result" && line.farstep_more !== true) {
         const failed = line.is_error === true || line.status === "error";
         const error = failed ? (line.result ?? stringOf(line.error)) : null;
 
@@ -842,6 +845,24 @@ const cliAdapter =
           answered === undefined ? tailed : Stream.fromIterable(answered),
         );
 
+        /**
+         * Only a turn on the open process takes a message. A container from an older image
+         * answers with its usage and an error, and the message then waits for a turn of its own.
+         */
+        const join = (input: TurnInput) =>
+          Effect.gen(function* () {
+            if (turnId === "" || answered !== undefined) return false;
+
+            const files = yield* fetchAttachments(host, input);
+            const prompt = `${input.text}${attachmentNote(files)}`;
+
+            const given = yield* host.sh(
+              `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}`,
+            );
+
+            return given.exitCode === 0;
+          }).pipe(Effect.catch(() => Effect.succeed(false)));
+
         const session: AgentSession = {
           start: host.ensureContainer.pipe(Effect.asVoid),
           send: launch,
@@ -878,7 +899,7 @@ const cliAdapter =
           answer: Effect.sync(() => lastText),
         };
 
-        return session;
+        return spec.chat === null ? session : { ...session, join };
       }),
   });
 

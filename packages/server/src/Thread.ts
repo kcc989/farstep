@@ -279,6 +279,9 @@ export const TurnContext = Schema.Struct({
 
 export type TurnContext = typeof TurnContext.Type;
 
+/** How often a waiting message is offered to an agent in the middle of a step. */
+const OFFER_EVERY = "3 seconds";
+
 const Queued = Schema.Struct({
   requestId: Schema.String,
   /** Read it with `sourceOf`: messages stored before this field have none. */
@@ -2659,8 +2662,33 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           compacted = compacting;
 
-          yield* session.stream.pipe(
+          /** The tool calls with no result yet. */
+          const open = new Set<string>();
+
+          // A message that comes during a long step goes to the agent then, not one step late.
+          // The pause leaves its sender time to take it back or to send it at once.
+          const offerDuringSteps = Effect.gen(function* () {
+            let seen: string | undefined;
+
+            while (true) {
+              yield* Effect.sleep(OFFER_EVERY);
+
+              const next = (yield* meta).queue[0]?.requestId;
+
+              // Once the agent has it, the thread must know, also when the turn ends just then.
+              if (next !== undefined && next === seen && open.size > 0)
+                yield* Effect.uninterruptible(joinWaiting(session, turn));
+
+              seen = next;
+            }
+          });
+
+          const reading = session.stream.pipe(
             Stream.runForEach((event) => {
+              if (AgentEvent.guards.ToolCall(event)) open.add(event.callId);
+
+              if (AgentEvent.guards.ToolResult(event)) open.delete(event.callId);
+
               // The agent of a dropped turn talks until its stop arrives. Its cost still counts.
               if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
 
@@ -2684,6 +2712,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               );
             }),
           );
+
+          yield* session.join === undefined ? reading : Effect.raceFirst(reading, offerDuringSteps);
 
           // A failed or stopped turn may not have reached the model: the next one tells it again.
           // A summary keeps the first prompt only, so what came later is told again too.
