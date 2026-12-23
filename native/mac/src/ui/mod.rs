@@ -12,6 +12,7 @@ pub(crate) mod controls;
 mod environment;
 mod flat;
 mod general;
+mod goals;
 mod home;
 mod integrations;
 mod issues;

@@ -14,6 +14,10 @@ not copied here. Agents can read and write both kinds with their tools
   also close, reopen, edit or delete an issue at any time.
 - An issue whose thread was resolved without a merge is open again and offers
   **Start again**.
+- An issue can have criteria (what must be true when it is done) and issues that
+  must close first. The project chat's agent sets both when it plans a goal
+  (docs/goals.md), and the open row shows them. **Start work** does not wait for
+  other issues: only a goal does.
 
 ## Changes
 

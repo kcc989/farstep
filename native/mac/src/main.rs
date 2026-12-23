@@ -22,6 +22,7 @@ mod drafts;
 mod export;
 mod files;
 mod generated;
+mod goals;
 mod integrations;
 mod issues;
 mod keys;
@@ -153,6 +154,13 @@ const SCENES: &[Scene] = &[
     ("context", |s| {
         open(s, Route::Project("proj_farstep".into()));
         context::show_now(s, &app::client(), None);
+    }),
+    // The project chat with its goal open, and with the form of the goal.
+    ("goal", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        if s.data.goal.as_ref().is_some_and(|goal| !goals::is_open(s, goal)) {
+            goals::toggle(s);
+        }
     }),
     // The project chat with its Issues tab, and with an issue open in it.
     ("issues", |s| {
