@@ -343,7 +343,7 @@ const row = (
           ),
         toggle(
           h,
-          `${automation.title} is on`,
+          automation.title,
           automation.enabled,
           Message.ClickedSwitch({ id: automation.id, enabled: !automation.enabled }),
         ),
