@@ -128,6 +128,15 @@ const SCENES: &[Scene] = &[
         s.reviews.expanded =
             s.data.reviews.first().and_then(|review| Some((review.id.clone(), review.findings.first()?.id.clone())));
     }),
+    // A change that failed a scenario, with that scenario open.
+    ("proof-open", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        s.reviews.expanded = s
+            .data
+            .reviews
+            .iter()
+            .find_map(|review| Some((review.id.clone(), reviews::proof_of(review).first()?.id.clone())));
+    }),
     ("general", |s| open_window(s, Route::ProjectSettings("proj_farstep".into()))),
     ("project-memory", |s| open_window(s, Route::ProjectMemory("proj_farstep".into()))),
     ("environment", |s| open_window(s, Route::Environment("proj_farstep".into()))),
