@@ -63,11 +63,11 @@ export const isGeneralScope = (id: string) =>
 
 /**
  * What the whole deployment shares, kept in the first space's Owner object:
- * share links, the GitHub App, the Linear app, the Cloudflare account for deploys, the provider model lists
+ * share links, the GitHub App, the Linear app, the provider model lists
  * and the old claim.
  */
 const INSTANCE_METHOD =
-  /^(cloudflare|saveCloudflare|forgetCloudflare|shareByToken|shareOf|saveShare|removeShare|providerModels|saveProviderModels|defaultLists|takeDueLists|saveDefaultList|claim|claimed|verify)$|^(github|saveGithub|moveGithub|forgetGithub|noteGithub|startGithub|takeGithub|linear|saveLinear|moveLinear|signOutLinear|forgetLinear|setLinear|noteLinear|startLinear|takeLinear|linkLinear)/;
+  /^(cloudflare|forgetCloudflare|shareByToken|shareOf|saveShare|removeShare|providerModels|saveProviderModels|defaultLists|takeDueLists|saveDefaultList|claim|claimed|verify)$|^(github|saveGithub|moveGithub|forgetGithub|noteGithub|startGithub|takeGithub|linear|saveLinear|moveLinear|signOutLinear|forgetLinear|setLinear|noteLinear|startLinear|takeLinear|linkLinear)/;
 
 export const isInstanceMethod = (name: string) => INSTANCE_METHOD.test(name);
 

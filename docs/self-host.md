@@ -78,15 +78,16 @@ bun run setup
 Both ways run the same setup. It stops, and changes nothing, when the account
 already has a Farstep with that name that this folder did not deploy.
 
-`setup` first asks how to sign in. The default opens the Cloudflare sign-in
+`setup` first asks two questions about your account: may Farstep show what it costs, and
+may your projects deploy there. The default for both is no. Then it asks how to sign in. The default opens the Cloudflare sign-in
 in your browser (Alchemy's OAuth login, the same device-code flow as
 Cloudflare's own CLI). It asks only for what Farstep uses: Workers, containers,
 R2, Artifacts, AI Gateway, Secrets Store (for the deploy's own state), DNS and
-routes for your own domain, Access, and what the tokens for the cost page and
-for your projects' deploys can hold (KV, D1, Queues, analytics). The list is
-`SCOPES` in `scripts/cloudflare-sign-in.ts`. Approve it and pick
+routes for your own domain, and Access. Only if you answered yes, it also asks to
+create API tokens, and for what those tokens can hold (analytics for the cost; KV, D1
+and Queues for deploys). The lists are `SCOPES` and `EXTRA_SCOPES` in `scripts/cloudflare-sign-in.ts`. Approve it and pick
 the account. The sign-in stays on your machine in an Alchemy profile
-with the name of the copy, not in `.env`. Or paste an API token instead. Then `setup` creates a workers.dev subdomain if the account has none,
+with the name of the copy, not in `.env`. Or paste an API token instead, which `setup` keeps in `.env`. Then `setup` creates a workers.dev subdomain if the account has none,
 checks that R2 is on, asks whether to turn on Cloudflare Access and whether to
 use your own domain, makes a claim
 code, saves all of it in `.env` (git ignores it) and deploys. The first deploy
@@ -191,8 +192,10 @@ project environment still works.
 ## The Cloudflare account for projects
 
 Farstep can put your projects live on Cloudflare. The setup asks if they may use the
-account that runs Farstep, and makes a token for it. It also makes a token that only
-reads usage, for the cost on the Usage page. This works with the browser sign-in, or with
+account that runs Farstep, and if it may show the cost on the Usage page. For each yes it makes
+a token and puts it on the `Vault` Worker, not in `.env`. Tokens that an older setup kept in
+`.env` move there at the next `npx farstep update`. To change an answer, set `FARSTEP_COST` or
+`FARSTEP_DEPLOYS` to `on` or `off` in `.env` and run the setup again. This works with the browser sign-in, or with
 an API token that has Account API Tokens: Edit. If Cloudflare refuses, the setup goes on.
 
 You can also connect an account in the app, this one or another. In the welcome flow, or in Settings > Tools >
