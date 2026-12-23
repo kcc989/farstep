@@ -67,19 +67,58 @@ flowchart LR
 9. An artifact's page is untrusted code. It holds no token and has no network API. The
    `Project` DO makes its MCP calls: only tools the page declares, that the controls do not
    deny, and that the owner allowed for that page.
-10. The Cloudflare token for deploys is sealed in the first space's `Owner` DO. `Egress`
-    adds it only to a request from a deploy step to `api.cloudflare.com`, in a project
-    that has deploys on. An agent's container and a check never get it. A deploy step runs
-    the code of the default branch, so who can merge can use what the token allows. Each person
-    on the deployment can turn deploys on in their own projects.
-11. The Cloudflare token for the cost on the Usage page is a second one, sealed in the same
-    `Owner` DO. It has one permission, Account Analytics: Read. Only the Api uses it, to ask
-    `api.cloudflare.com/client/v4/graphql`, and only admins see the answer or change the token.
-12. The installer can make both tokens in the deployment's own account: `FARSTEP_USAGE_TOKEN`,
-    and `FARSTEP_DEPLOY_TOKEN` when the person allows deploys. They are Worker secrets, saved in
-    `.env` like the claim code, and items 10 and 11 hold for them too. A deploy token can change
-    every Worker in the account, Farstep too, so the installer asks first and the default is no.
-    An account that an admin connects in the app goes before the installer's.
+10. A web page can come from anyone. The web fetch tool opens only addresses that the agent did
+    not write itself, or allowed hosts, and a small model with no tools and no project data reads
+    the page. A host that is open to this tool stays closed to commands and the browser.
+11. The Cloudflare tokens are in the `Vault` Worker and nowhere else. It is a Worker of its own
+    (`Vault.ts`, `vault/worker.ts`) with its own key, its own storage and no address. Only the
+    Api is bound to it. The Api can ask for the status, the cost or a deploy step's request to be
+    sent, and no answer has a token in it. So a fault in the rest of Farstep cannot read a token.
+    One exception: a token that an admin pastes in the app passes through the Api one time.
+12. The Vault adds the deploy token only to a request to `api.cloudflare.com` that `Egress` sends
+    on from a deploy step, in a project that has deploys on. An agent's container and a check
+    never get it. A deploy step runs the code of the default branch, so who can merge can use what
+    the token allows. Each person on the deployment can turn deploys on in their own projects.
+    The preview of a change runs code that nobody merged. So the Api marks its requests, and the
+    Vault lets them pass `lib/PreviewGate.ts` first: they reach only names with the preview's own
+    prefix, production's storage is replaced by empty storage, and all else is refused. The step
+    cannot take the mark off. A preview gets the project's test keys, never a production secret.
+13. A deploy step cannot use the token against Farstep. The Vault refuses a request that names one
+    of Farstep's own Workers or buckets, binds to one, takes over its domain, or changes the
+    `alchemy-state-store` Worker, the workers.dev subdomain or API tokens
+    (`lib/VaultGuard.ts`). It knows the resources that the token of the installer or of the link
+    in the app can change. If a person adds other permissions to a pasted token, such as Access or
+    DNS, the Vault does not guard those. Another Farstep in the same account is not guarded.
+14. The token for the cost on the Usage page is a second one, with one permission, Account
+    Analytics: Read. The Vault asks `api.cloudflare.com/client/v4/graphql` with it. Only admins
+    see the answer or change the token.
+    The deploy token also has Workers Observability: Edit, because Cloudflare wants it for a
+    query of the logs. The Vault uses it for one question: the errors of Workers that the
+    project's own pipelines deployed. The answer has no header, query string or visitor data.
+15. The installer can make both tokens in the deployment's own account. It asks first, the default
+    is no, and only a yes makes the sign-in ask for the permission to create tokens. It puts them
+    on the Vault Worker as secrets, straight to Cloudflare: they are not in `.env` and not in
+    Alchemy's state. A later deploy replaces a token whose permissions are not those of the code
+    (`scripts/vault-tokens.ts`), also from GitHub Actions (`scripts/deploy-tokens.ts`), if the deploy's
+    own token may make tokens. That right is as strong as the account, so it is not a default. An account that an admin connects in the app goes before the installer's.
+16. What deploys Farstep itself stays with the person who runs the setup: the browser sign-in in
+    an Alchemy profile in their home folder, or the API token they pasted, in the copy's `.env`.
+    Who can read those files can change the account.
+17. A container cannot write under `.claude/` in the project's files, because hooks, plugins and
+    settings there run in every thread. Agents change them only with `customize`
+    ([agent-tools.md](agent-tools.md)), which asks a person before each change that later agents read or run.
+18. A message in the person's name needs their eyes first. A button that an agent adds to the
+    project chat waits for a yes, with its message in view, and `farstep.project.send` shows
+    the text before each send. A message of an MCP App (`ui/message`) shows its text too, and
+    goes through `SendMcpAppMessage`: the server puts the App's name on it, keeps its source
+    as "app", and never reads it as a command. A tool call from an App's page follows the
+    chat's controls, and "ask" puts the question in the chat. `change_merge` still follows the merge rule, whatever a
+    message says.
+19. An agent does not change the default branch of a repository by itself. `Egress` lets it write on
+    a Git host only what a list allows, and only in the project's repositories, and a stored
+    repository refuses the push. The key of a git step in the workspace cannot merge.
+    A merge needs a person, the project's merge rule or a grant, and only a person changes the
+    rule or gives a grant (see [merging](merging.md)).
 
 ## Canary
 
@@ -105,7 +144,8 @@ An outer gate in front of the app's own sign-in (see [people.md](people.md)), on
   `FARSTEP_ACCESS_EMAIL` (allow); any service token of the account (non_identity). CORS preflights
   pass through.
 - **`<name>` public callbacks**: hostname rules (they win over Worker rules)
-  that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*` and the MCP Apps
+  that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*`, `/hooks/*` (error
+  reports; the key in the path is the check, and an agent gets the text as data) and the MCP Apps
   sandbox page on the Api host. Each checks its own secret or serves static HTML.
 
 The browser reaches the Api through the web Worker at `/api` (a service
@@ -136,5 +176,5 @@ of the project they come from.
 
 Turning it on: Zero Trust enabled on the account, the deploy token given
 **Access: Apps and Policies Edit**, a service token made in Zero Trust for the
-apps, then the repo variable set and a deploy run. Diag stages stay without
+apps, then the repo variable set and a deploy run. Test deployments stay without
 Access (they don't set the variable).

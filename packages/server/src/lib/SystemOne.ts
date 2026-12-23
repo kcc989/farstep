@@ -1,4 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { withoutReportBlock } from "./Report.ts";
 import { RouteAction, type RouteDecision } from "./Routing.ts";
 import type { ShadowRecord } from "@farstep/contract/SystemOne";
 import type { WorkerReport } from "@farstep/contract/Thread";
@@ -10,16 +11,18 @@ import * as Schema from "effect/Schema";
 /**
  * System One: Decide (Clef 2) and Extract (Clairic) on Workers AI, through
  * AI Gateway. Each has an LLM baseline on the thread's own credential:
- * the orchestrator's routing block and the worker's report block.
+ * the orchestrator's thread tool calls and the worker's report.
  *
  * A backend is adopted only after it beats the baseline on at least 200
  * labeled real examples, on accuracy and latency, with zero false approvals
- * for auto-approve. Until then it runs in shadow: both answers are recorded
- * for the eval set and the baseline acts. See docs/system-one.md.
+ * for auto-approve. Until then the baseline always acts. A person can turn the
+ * trial on for their own space: then both answers are recorded there, for the
+ * eval set. It is off by default. See docs/system-one.md.
  */
 export const ADOPTED = { decide: false, extract: false } as const;
 
-export const Gateway = Cloudflare.AI.Gateway("SystemOne", { collectLogs: true });
+/** No gateway logs: the text of a turn stays in the space of the person who turned the trial on. */
+export const Gateway = Cloudflare.AI.Gateway("SystemOne", { collectLogs: false });
 
 export const AiBinding = Cloudflare.AI.QueryGateway(Gateway);
 
@@ -69,52 +72,6 @@ const run = (ai: Ai, model: string, input: ClairicInput | ClefInput) =>
   });
 
 /* ---------- Extract: the worker report ---------- */
-
-const ReportBlock = Schema.Struct({
-  outcome: Schema.Literals(["done", "blocked", "failed"]),
-  summary: Schema.optional(Schema.String),
-  prUrl: Schema.optional(Schema.NullOr(Schema.String)),
-  testsPassed: Schema.optional(Schema.NullOr(Schema.Number)),
-  testsFailed: Schema.optional(Schema.NullOr(Schema.Number)),
-  failureCause: Schema.optional(Schema.NullOr(Schema.String)),
-});
-
-const REPORT_FENCE = /```farstep-report\s*([\s\S]*?)```/;
-
-const PR_URL = /https:\/\/github\.com\/[^\s)]+\/pull\/\d+/;
-
-/** The text a worker shows, without its report block. */
-export const withoutReportBlock = (text: string) => text.replace(REPORT_FENCE, "").trim();
-
-/** Baseline: the report block the worker's own model writes at the end of its turn. */
-export const baselineReport = (summary: string): WorkerReport => {
-  const block = Option.fromNullishOr(REPORT_FENCE.exec(summary)?.[1]).pipe(
-    Option.flatMap((json) => Schema.decodeUnknownOption(Schema.fromJsonString(ReportBlock))(json)),
-  );
-
-  const prose = withoutReportBlock(summary);
-
-  return Option.match(block, {
-    onNone: () => ({
-      outcome: "done",
-      summary: prose,
-      prUrl: PR_URL.exec(prose)?.[0] ?? null,
-      branch: null,
-      testsPassed: null,
-      testsFailed: null,
-      failureCause: null,
-    }),
-    onSome: (value) => ({
-      outcome: value.outcome,
-      summary: value.summary ?? prose,
-      prUrl: value.prUrl ?? PR_URL.exec(prose)?.[0] ?? null,
-      branch: null,
-      testsPassed: value.testsPassed ?? null,
-      testsFailed: value.testsFailed ?? null,
-      failureCause: value.failureCause ?? null,
-    }),
-  });
-};
 
 const Answer = Schema.Struct({ value: Schema.optional(Schema.NullOr(Schema.Json)) });
 
@@ -183,10 +140,13 @@ const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     return { result, ms: Date.now() - start };
   });
 
-/** The report that acts, plus the shadow record of the other path. */
-export const extractReport = (ai: Ai, input: { summary: string; tail: string }) =>
+/** Run Clairic in shadow next to the report that acted. */
+export const shadowReport = (
+  ai: Ai,
+  input: { readonly summary: string; readonly tail: string },
+  baseline: WorkerReport,
+) =>
   Effect.gen(function* () {
-    const baseline = baselineReport(input.summary);
     const { result, ms } = yield* timed(clairicReport(ai, input.summary, input.tail));
 
     const shadow: ShadowRecord = {
@@ -201,9 +161,7 @@ export const extractReport = (ai: Ai, input: { summary: string; tail: string }) 
       label: null,
     };
 
-    const report = ADOPTED.extract && Result.isSuccess(result) ? { ...result.success } : baseline;
-
-    return { report, shadow };
+    return shadow;
   });
 
 /* ---------- Decide: orchestrator routing ---------- */
@@ -213,9 +171,7 @@ export {
   RouteAction,
   RouteDecision,
   parseMessageBlocks,
-  parseRouteBlocks,
   withoutMessageBlocks,
-  withoutRouteBlock,
 } from "./Routing.ts";
 
 export interface ThreadBrief {

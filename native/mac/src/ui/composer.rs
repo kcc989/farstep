@@ -10,7 +10,7 @@ use crate::app::{
     stage_files, start_voice, stop_thread,
 };
 use crate::beside::on_side;
-use crate::generated::contract::{ContextUsage, ThreadState};
+use crate::generated::contract::{ContextUsage, ThreadKind, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::keys::in_box;
@@ -55,14 +55,21 @@ fn send_button(p: &Palette, enabled: bool) -> El {
     el().size(32.0, 32.0).radius(999.0).fill(fill).center().child(icon(&icons::ARROW_UP_W24, 16.0, ink))
 }
 
+/// Whether the open thread has a workspace, where `!` runs a command.
+fn has_workspace(s: &State) -> bool {
+    s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Worker)
+}
+
 /// Everything a message can take with it: files, skills, resources, and which tools are on.
 fn plus_menu(s: &mut State, tx: &mut Tx) {
+    let worker = has_workspace(s);
     let menu = PopupMenu::new()
         .items([
             PopupItem::new("files", "Files or images…"),
             PopupItem::new("skills", "Skills and commands  /"),
             PopupItem::new("resources", "Files and resources  @"),
         ])
+        .items(worker.then(|| PopupItem::new("shell", "Run a command  !")))
         .separator()
         .item(PopupItem::new("tools", "Tools and connections"));
     let right = s.right;
@@ -71,6 +78,7 @@ fn plus_menu(s: &mut State, tx: &mut Tx) {
             Some("files") => pick_files(s, tx),
             Some("skills") => start(s, tx, "/"),
             Some("resources") => start(s, tx, "@"),
+            Some("shell") => start(s, tx, "!"),
             Some("tools") => s.tools_open = true,
             _ => {}
         });
@@ -83,7 +91,7 @@ fn start(s: &mut State, tx: &mut Tx, sign: &str) {
     let text = match (typed.is_empty(), sign) {
         (true, _) => sign.to_owned(),
         // A command stands at the start of a message.
-        (false, "/") => format!("/{typed}"),
+        (false, "/" | "!") => format!("{sign}{typed}"),
         (false, _) => format!("{typed} {sign}"),
     };
     s.set_draft(text);
@@ -226,6 +234,11 @@ fn foot(s: &State, p: &Palette) -> El {
     let mut foot = row().w_full().h(28.0).mt(6.0).px(8.0).gap(2.0).items_center();
     if let Some(reason) = &s.send_error {
         foot = foot.child(label(reason.as_str(), sans(12.5, 18.75, 400.0), p.danger.c()).pl(8.0).shrink().truncate());
+    }
+    let typed = s.draft.text.trim_start();
+    if s.send_error.is_none() && has_workspace(s) && typed.starts_with('!') && !typed.starts_with("![") {
+        let hint = "Runs in the workspace. The agent sees the output.";
+        foot = foot.child(label(hint, sans(12.5, 18.75, 400.0), p.ink3.c()).pl(8.0).shrink().truncate());
     }
     foot = foot.child(el().grow(1.0));
     if s.route == Route::Home {

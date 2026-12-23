@@ -30,6 +30,8 @@ export const ThreadView = Schema.Struct({
   entries: Schema.Array(Entry),
   /** The answer being written: its entry, and whether its text has stopped for a while. */
   live: Schema.NullOr(Schema.Struct({ entryId: Schema.String, quiet: Schema.Boolean })),
+  /** The title of the page the agent writes now. */
+  making: Schema.optional(Schema.String),
 });
 
 export type ThreadView = typeof ThreadView.Type;
@@ -210,6 +212,7 @@ export const shownView = (paced: Paced): ThreadView => {
 
 const sameView = (one: ThreadView, other: ThreadView) =>
   one.summary === other.summary &&
+  one.making === other.making &&
   one.live?.entryId === other.live?.entryId &&
   one.live?.quiet === other.live?.quiet &&
   one.entries.length === other.entries.length &&
@@ -305,6 +308,9 @@ export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
   ThreadEvent.match(event, {
     Summary: ({ thread }) => ({ ...view, summary: thread }),
     Appended: ({ entry }) => {
+      if (view.making !== undefined && !Entry.guards.User(entry))
+        return applyEvent({ ...view, making: undefined }, event);
+
       const index = view.entries.findIndex((existing) => existing.id === entry.id);
 
       if (index === -1) return { ...view, entries: [...view.entries, entry] };
@@ -313,7 +319,7 @@ export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
         ? view
         : { ...view, entries: view.entries.with(index, entry) };
     },
-    Delta: () => view,
+    Delta: ({ making }) => (view.making === making ? view : { ...view, making }),
     Rewound: ({ from }) => {
       const index = view.entries.findIndex((entry) => entry.id === from);
 
@@ -383,7 +389,7 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
               events,
               Option.match(kept, {
                 onNone: () => empty,
-                onSome: (transcript) => ({ ...transcript, live: null }),
+                onSome: (transcript) => ({ ...transcript, live: null, making: undefined }),
               }),
               (view) => {
                 news = view;

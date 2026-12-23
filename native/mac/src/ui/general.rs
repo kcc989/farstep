@@ -126,14 +126,11 @@ pub fn view(s: &State, p: &Palette) -> El {
             list_box(p, repo_rows)
         });
 
-    window_page([
-        head,
-        name_field,
-        instructions,
-        repositories,
-        role_setting(s, p, Role::Orchestrator),
-        role_setting(s, p, Role::Thread),
-    ])
+    let mut parts = vec![head, name_field, instructions, repositories];
+    parts.extend(super::principles::setting(s, p));
+    parts.extend(super::merging::settings(s, p));
+    parts.extend([role_setting(s, p, Role::Orchestrator), role_setting(s, p, Role::Thread)]);
+    window_page(parts)
 }
 
 fn role_of(s: &State, role: Role) -> &RoleModel {

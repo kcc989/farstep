@@ -29,6 +29,8 @@ concurrency:
 
 jobs:
   eval:
+    # The keys of the models: from main, or after a person approves the run (docs/test-deployments.md).
+    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

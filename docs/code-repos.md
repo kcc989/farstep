@@ -2,7 +2,9 @@
 
 A project's code can live on GitHub or in the deployment itself. A stored
 repository is a git repository in Cloudflare Artifacts, in the namespace
-`<name>-code` (`farstep-code` by default). It needs no GitHub account or App.
+`<name>-code` (`farstep-code` by default). A stage other than `prod` has its own,
+`<name>-code-<stage>`, so a test never touches the code of production.
+It needs no GitHub account or App.
 
 ## Add one
 
@@ -35,7 +37,7 @@ lifecycle). The project's repository changes only when you merge.
   enters a container.
 - Only the thread itself can push to its copy. Other threads and pipelines of
   the project can read it. Nothing an agent does reaches the project's
-  repository: only the thread's own merge step (with its system key) writes it.
+  repository: only Farstep's own merge writes it, from a container that no agent uses (`Merges.ts`).
 - Artifacts does not keep a copy up to date, so the thread does. When a turn
   starts and when it ends, newer work on the default branch of `base` is merged
   into the thread's branch, if nothing is uncommitted and it merges cleanly. The
@@ -46,9 +48,15 @@ lifecycle). The project's repository changes only when you merge.
 - At the end of a worker turn the thread pushes its branch to its copy and
   records a **change request**: commits, files, lines and the diff against the
   default branch of the repository. It takes the place of a pull request.
+- A thread has its branch in every repository of its project (`lib/WorkTree.ts`).
+  At the end of a turn each one with commits gets its own change: a pull request
+  or a change request. `ThreadSummary.changes` lists them; read it with
+  `changesOf`. The copy of a repository beside the first one is made at the first
+  push, so a repository that the thread only reads costs nothing.
 - The thread shows a change card. **View changes** opens the diff. **Merge**
   (or `/land`) makes a fresh clone of the repository, fetches the branch from
-  the copy, squashes it into the default branch, pushes, removes the copy and
+  the copy, puts it into the default branch (as one commit, or the way that the project's
+  **Merge method** says), pushes, removes the copy and
   resolves the thread. A change that does not merge cleanly goes back to the
   agent, once, to fix the conflicts; you look at the result and merge again.
   Nothing reaches the repository before that.
@@ -61,7 +69,7 @@ lifecycle). The project's repository changes only when you merge.
 - Deleting a thread or a project removes the copies.
 
 `bun scripts/acceptance.ts copies` tests all of this on a real deployment, with
-no model (the Diag workflow runs it).
+no model ([test deployments](test-deployments.md) run it).
 
 Threads made before the copies pushed branches to the repository itself. They
 keep working: a checkout that exists goes on as it was (an agent's push to the

@@ -1,6 +1,11 @@
 import * as Schema from "effect/Schema";
-import { IssueId, ThreadId } from "./Ids.ts";
-import type { ThreadSummary } from "./Thread.ts";
+import { GoalId, IssueId, ThreadId } from "./Ids.ts";
+import { type Changed, changesOf, type ThreadSummary } from "./Thread.ts";
+
+/** What must be true for an issue to be done. */
+export const IssueCriterion = Schema.Struct({ id: Schema.String, text: Schema.String });
+
+export type IssueCriterion = typeof IssueCriterion.Type;
 
 /**
  * A note of work to do in a project: a bug, an idea, a task. It is kept by the
@@ -16,6 +21,11 @@ export const Issue = Schema.Struct({
   state: Schema.Literals(["open", "closed"]),
   /** The thread that works on it, or worked on it last. */
   threadId: Schema.NullOr(ThreadId),
+  /** The goal it is a step of. */
+  goalId: Schema.optional(GoalId),
+  criteria: Schema.optional(Schema.Array(IssueCriterion)),
+  /** Numbers of the issues that must be closed before a goal starts this one. */
+  blockedBy: Schema.optional(Schema.Array(Schema.Number)),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
 });
@@ -35,11 +45,32 @@ export const issueProblem = (title: string, body: string) =>
         ? `Keep the description under ${ISSUE_BODY_LIMIT} characters.`
         : null;
 
+/** Texts as criteria. One that was there already keeps its id. */
+export const withIds = (
+  texts: ReadonlyArray<string>,
+  before: ReadonlyArray<IssueCriterion> = [],
+): ReadonlyArray<IssueCriterion> => {
+  let last = Math.max(0, ...before.map((item) => Number(item.id.slice(1)) || 0));
+
+  return texts.map((text) => {
+    const same = before.find((item) => item.text === text);
+
+    if (same !== undefined) return { id: same.id, text };
+
+    last += 1;
+
+    return { id: `c${last}`, text };
+  });
+};
+
 /** The first message of the thread that takes an issue. */
-export const issueTask = (issue: Pick<Issue, "number" | "title" | "body">) =>
+export const issueTask = (issue: Pick<Issue, "number" | "title" | "body" | "criteria">) =>
   [
     `Work on issue #${issue.number}: ${issue.title}`,
     issue.body.trim(),
+    issue.criteria === undefined || issue.criteria.length === 0
+      ? ""
+      : `It is done when:\n${issue.criteria.map((item) => `- ${item.text}`).join("\n")}`,
     "Make the change this issue asks for. If the issue is not clear enough to start, ask first.",
   ]
     .filter((part) => part !== "")
@@ -75,10 +106,6 @@ export const sortIssues = (issues: ReadonlyArray<Issue>) =>
         : b.updatedAt - a.updatedAt,
   );
 
-/**
- * Whether a thread has a change that is not merged yet: a change request on a
- * repository stored in Farstep, or a pull request.
- */
-export const hasOpenChange = (thread: Pick<ThreadSummary, "state" | "change" | "prUrl">) =>
-  thread.state !== "Resolved" &&
-  (thread.change === undefined ? thread.prUrl !== null : thread.change.state === "open");
+/** Whether a thread has a change that is not merged yet, in any repository. */
+export const hasOpenChange = (thread: Changed & Pick<ThreadSummary, "state">) =>
+  thread.state !== "Resolved" && changesOf(thread).some((change) => change.state === "open");

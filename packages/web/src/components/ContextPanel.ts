@@ -1,4 +1,5 @@
 import { Invalid } from "@farstep/contract/Errors";
+import type { ArtifactSummary } from "@farstep/contract/Artifact";
 import { ProjectId } from "@farstep/contract/Ids";
 import {
   isCodeRepoName,
@@ -6,7 +7,9 @@ import {
   type ProjectFile,
   Repository,
   RepositoryHost,
+  isOnGitHub,
   repositoryHost,
+  serverOf,
 } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -17,16 +20,19 @@ import {
   CreateCodeRepo,
   DeleteFile,
   GetProject,
+  ListArtifacts,
   ListFiles,
   PinFile,
   UpdateProject,
   WriteTextFile,
 } from "../client/Rpc.ts";
+import { AppRoute } from "../routes.ts";
 import { icon, type IconName, spinner } from "../ui/Icons.ts";
 import { type Entry, entriesIn, filesMatching, type FileSort, formatBytes } from "../ui/Files.ts";
 import { ago } from "../ui/View.ts";
 import { FileThumb, fileView, hasThumb } from "./FileView.ts";
 import { RepoPicker } from "./Repositories.ts";
+import { FocusField } from "./Focus.ts";
 
 /** Drag type for a file row dragged onto the Pinned zone. */
 const PATH_TYPE = "application/x-farstep-path";
@@ -188,7 +194,7 @@ const instructionsCard = (h: H, instructions: string, editing: boolean, draft: s
             ),
         );
 
-const HOST_LABEL = { github: "GitHub", farstep: "Store in Farstep" } as const;
+const HOST_LABEL = { github: "Git host", farstep: "Store in Farstep" } as const;
 
 const reposCard = (
   h: H,
@@ -212,7 +218,9 @@ const reposCard = (
     repos.length === 0 && !editing
       ? h.span
           .class("ctx-card-text ctx-placeholder")
-          .children("Add repositories every thread can read: from GitHub, or stored in Farstep.")
+          .children(
+            "Add repositories every thread can read: from GitHub or GitLab, or stored in Farstep.",
+          )
       : h.ul.class("ctx-repos").children(
           repos.map((repo) =>
             h.li
@@ -223,9 +231,11 @@ const reposCard = (
                 repositoryHost(repo) === "farstep"
                   ? h.span
                       .class("ctx-repo-host")
-                      .attr("title", "This repository is stored in Farstep, not on GitHub")
+                      .attr("title", "This repository is stored in Farstep, not on a Git host")
                       .children("Farstep")
-                  : null,
+                  : isOnGitHub(repo)
+                    ? null
+                    : h.span.class("ctx-repo-host").children(serverOf(repo)?.address ?? ""),
                 h.span.class("ctx-repo-branch").children(repo.defaultBranch),
                 h.button
                   .class("icon-button ctx-small ctx-hover")
@@ -269,7 +279,7 @@ const reposCard = (
                   h.input
                     .attr("aria-label", "Repository name")
                     .attr("placeholder", "name, such as field-notes")
-                    .attr("autofocus", "autofocus")
+                    .onMount(FocusField())
                     .value(draft)
                     .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
                   h.input
@@ -555,6 +565,43 @@ const pinnedZone = (h: H, pinned: ReadonlyArray<ProjectFile>, over: boolean) =>
       ),
   );
 
+/** The pages the agents made. The chat has a card for each, but a card scrolls away. */
+const pagesSection = (
+  h: H,
+  projectId: string,
+  pages: ReadonlyArray<ArtifactSummary>,
+  now: number,
+) =>
+  pages.length === 0
+    ? null
+    : h.section.class("ctx-section").children(
+        h.h3.class("ctx-label").children("Pages"),
+        h.ul.class("ctx-list ctx-pages").children(
+          pages
+            .toSorted((a, b) => b.updatedAt - a.updatedAt)
+            .map((page) =>
+              h.li
+                .key(page.id)
+                .class("ctx-row")
+                .children(
+                  h.a
+                    .class("ctx-row-open")
+                    .attr(
+                      "href",
+                      AppRoute.Artifact.href({ params: { projectId, artifactId: page.id } }),
+                    )
+                    .children(
+                      h.span.class("ctx-row-icon").children(icon(h, "artifact", 16)),
+                      h.span
+                        .class("ctx-row-text")
+                        .children(h.span.class("ctx-row-name").children(page.title)),
+                      h.span.class("ctx-row-time").children(agoText(page.updatedAt, now)),
+                    ),
+                ),
+            ),
+        ),
+      );
+
 /** Where a new note is saved: Markdown, unless the name says something else. */
 const notePath = (name: string) =>
   name.slice(name.lastIndexOf("/") + 1).includes(".") ? name : `${name}.md`;
@@ -654,6 +701,10 @@ const ContextPanelNoDeps = Html.component({
   queries: {
     project: {
       query: GetProject,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+    pages: {
+      query: ListArtifacts,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
     storage: {
@@ -903,7 +954,7 @@ const ContextPanelNoDeps = Html.component({
             .attr("type", "search")
             .attr("aria-label", "Search files")
             .attr("placeholder", model.folder === "" ? "Search files" : `Search in ${model.folder}`)
-            .attr("autofocus", "autofocus")
+            .onMount(FocusField())
             .value(model.query)
             .on("input", ({ value }) => Message.ChangedQuery({ value }))
             .on("keydown", ({ key }) => (key === "Escape" ? Message.ToggledSearch() : undefined)),
@@ -932,6 +983,14 @@ const ContextPanelNoDeps = Html.component({
             h,
             files.filter((file) => file.pinned),
             model.over === "pin",
+          )
+        : null,
+      top
+        ? pagesSection(
+            h,
+            h.props.projectId,
+            AsyncResult.getOrElse(h.queries.pages, () => []),
+            h.props.now,
           )
         : null,
       h.section
@@ -985,6 +1044,7 @@ export const ContextPanel = ContextPanelNoDeps.pipe(
   Component.provide([
     GetProject.layer,
     ListFiles.layer,
+    ListArtifacts.layer,
     UpdateProject.layer,
     CreateCodeRepo.layer,
     WriteTextFile.layer,

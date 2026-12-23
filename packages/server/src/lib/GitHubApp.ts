@@ -5,6 +5,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { mutationsOf } from "./GraphQl.ts";
 
 /**
  * The GitHub App side of the GitHub integration: the manifest that makes the App,
@@ -307,10 +308,19 @@ export interface InstallationToken {
   readonly expiresAt: number;
 }
 
-export const installationToken = (jwt: string, installationId: number) =>
+/** What a token is limited to. Without it, a token has all that the installation has. */
+interface TokenLimits {
+  readonly repositories?: ReadonlyArray<string>;
+  readonly repository_ids?: ReadonlyArray<number>;
+  readonly permissions: Readonly<Record<string, string>>;
+}
+
+export const installationToken = (jwt: string, installationId: number, limits?: TokenLimits) =>
   githubFetch(`/app/installations/${installationId}/access_tokens`, {
     method: "POST",
     bearer: jwt,
+    headers: limits === undefined ? {} : { "content-type": "application/json" },
+    body: limits === undefined ? null : JSON.stringify(limits),
   }).pipe(
     decodeJson(AccessToken),
     Effect.map((value): InstallationToken => ({
@@ -399,6 +409,78 @@ export const reaches = (jwt: string, slug: string) =>
     Effect.map((answer) => answer !== null),
   );
 
+const Permissions = Schema.Struct({
+  permissions: Schema.Record(Schema.String, Schema.String),
+});
+
+const RepositoryId = Schema.Struct({ id: Schema.Number });
+
+/** The ids of the repositories that this installation reaches. Old names of renamed ones work. */
+const idsReached = (jwt: string, installationId: number, slugs: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const { token } = yield* installationToken(jwt, installationId);
+
+    const found = yield* Effect.forEach(
+      slugs,
+      (slug) =>
+        Effect.gen(function* () {
+          const at = yield* githubFetch(`${repoPath(slug)}/installation`, {
+            method: "GET",
+            bearer: jwt,
+          }).pipe(decodeJson(RepositoryId), Effect.catch(orMissing));
+
+          if (at?.id !== installationId) return [];
+
+          const { id } = yield* githubFetch(repoPath(slug), reader(token)).pipe(
+            decodeJson(RepositoryId),
+          );
+
+          return [id];
+        }),
+      { concurrency: 4 },
+    );
+
+    return found.flat();
+  });
+
+/**
+ * A token for a project's threads: it reaches only these repositories, all of one owner. It can
+ * change workflow files only with `workflows`, because a pushed workflow runs with the
+ * repository's secrets before anyone merges it. Null when the App reaches none of them.
+ */
+export const projectToken = (
+  jwt: string,
+  installationId: number,
+  slugs: ReadonlyArray<string>,
+  workflows: boolean,
+) =>
+  Effect.gen(function* () {
+    const granted = yield* githubFetch(`/app/installations/${installationId}`, {
+      method: "GET",
+      bearer: jwt,
+    }).pipe(decodeJson(Permissions));
+
+    const permissions = Object.fromEntries(
+      Object.entries(granted.permissions).filter(([name]) => workflows || name !== "workflows"),
+    );
+
+    // GitHub takes the names without the owner, and refuses all when it does not know one.
+    return yield* installationToken(jwt, installationId, {
+      repositories: slugs.map((slug) => slug.split("/")[1] ?? ""),
+      permissions,
+    }).pipe(
+      Effect.catch((error) =>
+        error.status !== 422
+          ? Effect.fail(error)
+          : Effect.flatMap(idsReached(jwt, installationId, slugs), (ids) =>
+              ids.length === 0
+                ? Effect.succeed(null)
+                : installationToken(jwt, installationId, { repository_ids: ids, permissions }),
+            ),
+      ),
+    );
+  });
+
 /** The installation for a repository owner, matched without case. */
 export const installationFor = (
   installations: ReadonlyArray<GitHubInstallation>,
@@ -453,7 +535,8 @@ export interface GitHubRequest {
   readonly write: boolean;
 }
 
-const GRAPHQL_MUTATION = /^\s*(?:#[^\n]*\n\s*)*mutation\b/;
+/** Whether a GraphQL request changes something. One that cannot be read may. */
+export const mutates = (query: string | null) => query === null || mutationsOf(query)?.length !== 0;
 
 /**
  * The owner and whether a request to a token host changes something. Git pushes
@@ -479,8 +562,7 @@ export const classify = (
 
   const owner = parts[0] === "repos" ? (parts[1] ?? null) : null;
 
-  if (parts[0] === "graphql" && method === "POST")
-    return { owner, write: graphqlQuery === null || GRAPHQL_MUTATION.test(graphqlQuery) };
+  if (parts[0] === "graphql" && method === "POST") return { owner, write: mutates(graphqlQuery) };
 
   return { owner, write: method !== "GET" && method !== "HEAD" };
 };
@@ -502,6 +584,46 @@ const MergeEvent = Schema.Struct({
   }),
   repository: Schema.Struct({ full_name: Schema.String }),
 });
+
+/** What happened to a pull request that has, or gets, a preview. */
+export interface PullEvent {
+  readonly slug: string;
+  readonly branch: string;
+  readonly sha: string;
+  readonly open: boolean;
+}
+
+const PullEventBody = Schema.Struct({
+  action: Schema.Literals(["opened", "reopened", "synchronize", "closed"]),
+  pull_request: Schema.Struct({
+    head: Schema.Struct({
+      ref: Schema.String,
+      sha: Schema.String,
+      repo: Schema.NullOr(Schema.Struct({ full_name: Schema.String })),
+    }),
+  }),
+  repository: Schema.Struct({ full_name: Schema.String }),
+});
+
+/**
+ * New commits of a pull request, or its end. Null for anything else, and for one from
+ * another repository: anyone can open that, and its code must not run with the project's keys.
+ */
+export const pullEventOf = (event: string, body: string): PullEvent | null => {
+  if (event !== "pull_request") return null;
+
+  const found = Option.getOrNull(
+    Schema.decodeUnknownOption(Schema.fromJsonString(PullEventBody))(body),
+  );
+
+  const slug = found?.repository.full_name ?? "";
+
+  if (found === null || found.pull_request.head.repo?.full_name !== slug) return null;
+
+  const { ref, sha } = found.pull_request.head;
+
+  return { slug, branch: ref, sha, open: found.action !== "closed" };
+};
 
 /** The merge a webhook delivery tells of, or null. */
 export const mergeOf = (event: string, body: string): Merge | null =>

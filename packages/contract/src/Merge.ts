@@ -1,0 +1,205 @@
+import * as Schema from "effect/Schema";
+import { ThreadId } from "./Ids.ts";
+import { PRINCIPLES_FILES } from "./Principles.ts";
+import { Author } from "./Thread.ts";
+
+/**
+ * How finished changes get into the default branch. A project has a merge rule: ask a
+ * person each time, or merge by itself when conditions hold. A person can also give a
+ * grant, which ends by itself. Changes that may merge go through a queue, one at a time
+ * for each repository. Only a person changes a rule or gives a grant: agents have no
+ * tool for it, and a request of an agent for a grant is a question to the person.
+ */
+
+export const MergeRule = Schema.Struct({
+  /** ask: a person says yes to each merge. auto: Farstep merges what meets the conditions. */
+  mode: Schema.Literals(["ask", "auto"]),
+  /** A change with no checks at all asks. Checks that failed or still run always stop a merge. */
+  needsChecks: Schema.Boolean,
+  /** A change asks until the verifier ran the commit that its thread finished, and all passed. */
+  needsProof: Schema.Boolean,
+  /** Added and removed lines together. Null: any size. */
+  maxLines: Schema.NullOr(Schema.Number),
+  /** A change with a file that fits one of these patterns asks. */
+  askPaths: Schema.Array(Schema.String),
+});
+
+export type MergeRule = typeof MergeRule.Type;
+
+/** Where a mistake costs most, or could change the rules by which the next change is judged. */
+export const DEFAULT_ASK_PATHS: ReadonlyArray<string> = [
+  "**/migrations/**",
+  "**/auth/**",
+  ".github/**",
+  ".gitlab-ci.yml",
+  ".farstep/**",
+  "REVIEW.md",
+  ...PRINCIPLES_FILES,
+];
+
+export const DEFAULT_MERGE_RULE: MergeRule = {
+  mode: "ask",
+  needsChecks: true,
+  needsProof: false,
+  maxLines: 1000,
+  askPaths: DEFAULT_ASK_PATHS,
+};
+
+const MAX_ASK_PATHS = 50;
+const ASK_PATH_LIMIT = 200;
+
+/** Why a rule cannot be saved, or null. */
+export const mergeRuleProblem = (rule: MergeRule): string | null => {
+  if (rule.maxLines !== null && (!Number.isSafeInteger(rule.maxLines) || rule.maxLines < 1))
+    return "The size limit must be a whole number of lines, 1 or more.";
+
+  if (rule.askPaths.length > MAX_ASK_PATHS) return `Keep to ${MAX_ASK_PATHS} paths.`;
+
+  return rule.askPaths.some((path) => path.length > ASK_PATH_LIMIT)
+    ? `Keep each path under ${ASK_PATH_LIMIT} characters.`
+    : null;
+};
+
+/** The rule of the project, and of the repositories that have their own (by slug). */
+export const MergeRules = Schema.Struct({
+  project: MergeRule,
+  repositories: Schema.Record(Schema.String, MergeRule),
+});
+
+export type MergeRules = typeof MergeRules.Type;
+
+export const DEFAULT_MERGE_RULES: MergeRules = { project: DEFAULT_MERGE_RULE, repositories: {} };
+
+export const mergeRuleOf = (rules: MergeRules, repository: string): MergeRule =>
+  rules.repositories[repository] ?? rules.project;
+
+/** Until `until`, finished changes merge without a question. */
+export const MergeGrant = Schema.Struct({
+  /** Unix milliseconds. */
+  until: Schema.Number,
+  /** Also changes that touch the paths that always ask. */
+  allPaths: Schema.Boolean,
+  /** Who gave it; null outside shared projects. */
+  by: Schema.NullOr(Author),
+  at: Schema.Number,
+});
+
+export type MergeGrant = typeof MergeGrant.Type;
+
+export const MAX_GRANT_MS = 24 * 60 * 60_000;
+
+/** Why a grant cannot be given, or null. */
+export const grantProblem = (until: number, now: number): string | null =>
+  !Number.isFinite(until) || until <= now
+    ? "The end time is in the past."
+    : until - now > MAX_GRANT_MS
+      ? "A grant can last 24 hours at most. For longer, change the merge rule."
+      : null;
+
+export const grantHolds = (grant: MergeGrant | null, now: number): grant is MergeGrant =>
+  grant !== null && now < grant.until;
+
+/** What an agent asks for with its `merge_grant` tool, as the question to the person holds it. */
+export const GrantRequest = Schema.Struct({ until: Schema.String, allPaths: Schema.Boolean });
+
+export type GrantRequest = typeof GrantRequest.Type;
+
+export const GRANT_TOOL = "merge_grant";
+
+/** Who or what allowed a merge. */
+export const MergeAllowed = Schema.TaggedUnion({
+  /** A person pressed Merge, or Merge when ready. */
+  Person: { by: Schema.NullOr(Author) },
+  /** An agent asked, and a person said yes to exactly this content. */
+  Approval: { head: Schema.String, patch: Schema.NullOr(Schema.String) },
+  Rule: {},
+  Grant: { by: Schema.NullOr(Author), until: Schema.Number },
+});
+
+export type MergeAllowed = typeof MergeAllowed.Type;
+
+/** What allowed it, in the words that the app shows. */
+export const allowedLabel = (allowed: MergeAllowed) =>
+  MergeAllowed.match(allowed, {
+    Person: ({ by }) => (by === null ? "Merged by hand" : `Merged by ${by.name}`),
+    Approval: () => "Approved in the chat",
+    Rule: () => "Allowed by the merge rule",
+    Grant: ({ by }) =>
+      by === null ? "Allowed by a time grant" : `Allowed by the time grant of ${by.name}`,
+  });
+
+export const QueuedMerge = Schema.Struct({
+  /** The thread and the repository of the change. */
+  id: Schema.String,
+  threadId: ThreadId,
+  title: Schema.String,
+  repository: Schema.String,
+  /**
+   * waiting: for its place, or for a review. merging: it is brought up to date, its checks run
+   * again, and it merges. fixing: its thread repairs a conflict or failed checks.
+   */
+  state: Schema.Literals(["waiting", "merging", "fixing"]),
+  /** What it does or waits for, in one line. */
+  note: Schema.String,
+  allowed: MergeAllowed,
+  at: Schema.Number,
+});
+
+export type QueuedMerge = typeof QueuedMerge.Type;
+
+/** A finished change that the rule or the grant did not let through: a person decides. */
+export const HeldMerge = Schema.Struct({
+  threadId: ThreadId,
+  repository: Schema.String,
+  head: Schema.String,
+  reason: Schema.String,
+  /** A review or the verifier can answer this: the change is looked at again when one ends. */
+  forReview: Schema.Boolean,
+});
+
+export type HeldMerge = typeof HeldMerge.Type;
+
+export const MergeRecord = Schema.Struct({
+  id: Schema.String,
+  threadId: ThreadId,
+  title: Schema.String,
+  repository: Schema.String,
+  /** The commit on the default branch; null when the host did not say. */
+  commit: Schema.NullOr(Schema.String),
+  allowed: MergeAllowed,
+  at: Schema.Number,
+  /** The checks and the deploy of the default branch after it. unknown: none, or not seen. */
+  after: Schema.Literals(["pending", "passed", "failed", "unknown"]),
+  /** What failed, for "failed". */
+  problem: Schema.NullOr(Schema.String),
+  /** The thread that reverts it, once there is one. */
+  revertThreadId: Schema.NullOr(ThreadId),
+  /** A person saw the failure and lets the queue go on. */
+  dismissed: Schema.Boolean,
+});
+
+export type MergeRecord = typeof MergeRecord.Type;
+
+/** A merge that broke the default branch, and nothing fixed it yet: merges with no person wait. */
+export const isBroken = (record: Pick<MergeRecord, "after" | "dismissed">) =>
+  record.after === "failed" && !record.dismissed;
+
+export const Merges = Schema.Struct({
+  rules: MergeRules,
+  /** Null when there is none, or when it ended. */
+  grant: Schema.NullOr(MergeGrant),
+  queue: Schema.Array(QueuedMerge),
+  held: Schema.Array(HeldMerge),
+  /** The last merges, newest first. */
+  records: Schema.Array(MergeRecord),
+});
+
+export type Merges = typeof Merges.Type;
+
+export const EMPTY_MERGES: Merges = {
+  rules: DEFAULT_MERGE_RULES,
+  grant: null,
+  queue: [],
+  held: [],
+  records: [],
+};

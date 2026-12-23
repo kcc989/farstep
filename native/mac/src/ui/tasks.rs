@@ -124,7 +124,12 @@ fn pr_chip(s: &State, p: &Palette) -> Option<El> {
                 let _ = tx.open_url_redacted(&url);
             })
         }
-        None => chip,
+        None => {
+            let first = crate::review::repositories(thread).first().map(|&name| name.to_owned());
+            chip.hover_fill(p.sunken.c())
+                .help("Review changes")
+                .on_press(move |s: &mut State| crate::review::open(s, first.clone()))
+        }
     })
 }
 
@@ -138,7 +143,11 @@ fn status(s: &State, p: &Palette) -> Option<El> {
     Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_end().children(tasks).children(chip))
 }
 
-pub fn over_composer(s: &State, p: &Palette) -> Vec<El> {
+/// `room`: a thread can open beside the chat.
+pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
     let jump = s.far_up.then(|| jump(s, p));
-    [jump, status(s, p)].into_iter().flatten().collect()
+    [jump, super::goals::card(s, p, room), super::principles::offer(s, p, room), status(s, p)]
+        .into_iter()
+        .flatten()
+        .collect()
 }

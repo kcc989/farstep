@@ -93,6 +93,10 @@ export const AuthConfig = Schema.Struct({
   passkey: Schema.Boolean,
   magicLink: Schema.Boolean,
   providers: Schema.Array(OAuthProvider),
+  /** The deployment's other web addresses, where this browser may be signed in already. */
+  addresses: Schema.optional(Schema.Array(Schema.String)),
+  /** This address may take over a sign-in from another one (POST /sign-in-code there). */
+  carry: Schema.optional(Schema.Boolean),
 });
 
 export type AuthConfig = typeof AuthConfig.Type;

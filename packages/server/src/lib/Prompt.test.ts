@@ -27,6 +27,11 @@ it("gives each agent only what it can use", () => {
   expect(chat).not.toContain("# GitHub");
   expect(chat).not.toContain("# Code");
 
+  const reads = Prompt.render(Prompt.sections({ ...agent, reads: true }, own));
+
+  expect(reads).toContain("read the project's code");
+  expect(reads).not.toContain("has no workspace");
+
   const worker = Prompt.render(Prompt.sections({ ...agent, kind: "worker", workspace: true }, own));
 
   expect(worker).toContain("# GitHub");
@@ -67,4 +72,21 @@ it("tells a running conversation only what changed", () => {
 
 it("sends the first threads of a project to a chat that started with none", () => {
   expect(Prompt.changes([threads()], [threads('- t1 "One" [Working]')])).toContain('- t1 "One"');
+});
+
+const nowOf = (timeZone: string | null) =>
+  Prompt.sections(
+    {
+      kind: "worker",
+      model: "m",
+      workspace: true,
+      now: new Date("2026-12-23T01:30:00Z"),
+      timeZone,
+    },
+    [],
+  ).at(-1)?.text;
+
+it("gives the date of the person's own zone", () => {
+  expect(nowOf("America/Los_Angeles")).toContain("Tuesday 2026-12-22 in the owner's time zone");
+  expect(nowOf(null)).toContain("Wednesday 2026-12-23 (UTC)");
 });

@@ -7,7 +7,7 @@ use super::controls::switch;
 use super::general::select_box;
 use super::mcp::{events, monogram, short_url, status_text};
 use super::parts::{icon, label, list_box, page_head, quiet_button, segmented, settings_scroll};
-use super::{mcp, skills};
+use super::{edits, mcp, skills};
 use crate::app::{Route, State};
 use crate::beside::go;
 use crate::generated::contract::{McpConnection, McpConnectionStatus, McpGatewayServer, Project, ProjectKind};
@@ -44,11 +44,17 @@ fn scope(s: &State, p: &Palette, project_id: Option<&str>, part: Part) -> El {
 pub fn view(s: &State, p: &Palette, project_id: Option<&str>, part: Part) -> El {
     let head =
         page_head(p, "Plugins", "What agents can use besides their own tools.", Some(scope(s, p, project_id, part)));
-    let parts = [(Part::Connections, "Connections"), (Part::Skills, "Skills"), (Part::Plugins, "Plugins and hooks")];
+    let parts = [
+        (Part::Connections, "Connections"),
+        (Part::Skills, "Skills"),
+        (Part::Plugins, "Plugins and hooks"),
+        (Part::Changes, "Changes by agents"),
+    ];
     let tabs = row().w_full().child(segmented(p, &parts, part, pick_part));
     let body = match (part, project_id) {
         (Part::Connections, None) => mcp::view(s, p),
         (Part::Connections, Some(_)) => project_connections(s, p),
+        (Part::Changes, _) => edits::view(s, p, project_id),
         (Part::Skills | Part::Plugins, _) => skills::view(s, p, project_id.is_none(), part),
     };
     settings_scroll("plugins-page", [head, tabs, col().w_full().gap(16.0).children(body)])

@@ -2,42 +2,78 @@ import * as Schema from "effect/Schema";
 import { ProjectId, ThreadId } from "./Ids.ts";
 import { Author, ThreadKind } from "./Thread.ts";
 
-/** What started a run. */
-export const RunTrigger = Schema.Literals([
-  /** The owner sent a message. */
-  "message",
+/**
+ * Where a message to an agent came from. Whoever sends the message says so, and it is kept
+ * with the message; only "person" is a person's own message in the app.
+ */
+export const MessageSource = Schema.Literals([
+  "person",
+  "linear",
   /** The project chat routed work to this thread. */
   "route",
-  /** Another thread of the project sent a message. */
+  /** Another thread of the project: a message, or a thread that it started. */
   "thread",
   "schedule",
-  /** An MCP event the project subscribes to. */
+  /** An event: one that an automation listens to, or an MCP event the project subscribes to. */
+  "event",
+  /** Work on an issue started. */
+  "issue",
+  "auto-fix",
+  /** The change conflicts with newer work. */
+  "conflict",
+  /** A review agent's work, or what it found. */
+  "review",
+  /** A pipeline ended, or the CI that the agent waited for. */
+  "checks",
+  "reminder",
+  /** The owner answered a tool approval. */
+  "approval",
+  /** The owner answered the agent's question. */
+  "answer",
+  "reaction",
+  /** An MCP tool result that arrived after its turn ended. */
+  "tool-result",
+  /** The page of an MCP App wrote it, and a person agreed to send it. */
+  "app",
+]);
+
+export type MessageSource = typeof MessageSource.Type;
+
+/** What started a run, in the words that every released client can read. */
+export const RunTrigger = Schema.Literals([
+  "message",
+  "route",
+  "thread",
+  "schedule",
   "event",
   "linear",
   "auto-fix",
-  /** The owner answered a tool approval. */
   "approval",
-  /** An MCP tool result that arrived after its turn ended. */
   "tool-result",
 ]);
 
 export type RunTrigger = typeof RunTrigger.Type;
 
-const TRIGGER_PREFIXES: ReadonlyArray<readonly [string, RunTrigger]> = [
-  ["sched:", "schedule"],
-  ["evt:", "event"],
-  ["linear:", "linear"],
-  ["autofix:", "auto-fix"],
-  ["appr-", "approval"],
-  ["route:", "route"],
-  ["relay:", "thread"],
-  ["mcp:", "tool-result"],
-  ["mcptask:", "tool-result"],
-];
-
-/** The trigger a turn's request id names. An id with no known prefix is an owner message. */
-export const triggerOf = (requestId: string): RunTrigger =>
-  TRIGGER_PREFIXES.find(([prefix]) => requestId.startsWith(prefix))?.[1] ?? "message";
+/** The nearest trigger, for clients that do not read a run's `source`. */
+export const TRIGGER_OF: Record<MessageSource, RunTrigger> = {
+  person: "message",
+  linear: "linear",
+  route: "route",
+  thread: "thread",
+  schedule: "schedule",
+  event: "event",
+  issue: "message",
+  "auto-fix": "auto-fix",
+  conflict: "auto-fix",
+  review: "auto-fix",
+  checks: "auto-fix",
+  reminder: "schedule",
+  approval: "approval",
+  answer: "message",
+  reaction: "message",
+  "tool-result": "tool-result",
+  app: "message",
+};
 
 export const RunOutcome = Schema.Literals(["completed", "stopped", "interrupted", "failed"]);
 
@@ -63,6 +99,8 @@ export const Run = Schema.Struct({
   threadTitle: Schema.String,
   threadKind: ThreadKind,
   trigger: RunTrigger,
+  /** Where the message that started it came from. Missing on runs from before it was kept. */
+  source: Schema.optionalKey(MessageSource),
   /** Who started it, in a shared project. Missing for work that started by itself. */
   author: Schema.optionalKey(Author),
   /** The start of the text that began the run. */

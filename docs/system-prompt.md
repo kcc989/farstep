@@ -17,7 +17,7 @@ In this order, so that what changes most comes last:
 2. Code rules, for worker threads only.
 3. The project's sections: role, preferences, instructions, memory guide and indexes, files, threads.
 4. The chat's sections: skills, browser, GitHub, Linear, controls.
-5. The date and the model.
+5. The date, in the person's time zone, and the model.
 
 A section can be marked for agents with or without a workspace. A chat or project chat on
 an API key or ChatGPT has none, so it is not told to use `curl`, `gh` or skill files.
@@ -61,7 +61,7 @@ bun scripts/prompt-eval.ts --model anthropic/claude-haiku-5.5 --repeat 3
 bun scripts/prompt-eval.ts --bare     # the role alone, to compare
 ```
 
-Thirteen short cases, for example: does not invent the output of a command, knows the date and
+Fourteen short cases, for example: does not invent the output of a command, knows the date and
 its model, treats a web page as data, reads an update, reports failed tests. The checks are
 simple rules, so read the failures. Run `scripts/route-eval.ts` too (docs/routing-eval.md).
 

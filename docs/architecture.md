@@ -31,16 +31,17 @@ file is silent, the Claude Code Projects design applies.
 
 - A **project** is one orchestrator thread plus the worker threads it starts.
 - The **orchestrator thread** takes the owner's messages. For each message it decides: new
-  worker thread, route to an existing thread, or direct answer. It reads worker reports
-  only, never worker transcripts.
+  worker thread, route to an existing thread, or direct answer. The thread gets the person's
+  message word for word, and at most a short note from the project chat. It reads worker
+  reports, and a thread's messages when a report is not enough.
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
   pushes work in progress, opens a PR, and sends a report when it stops.
 - The owner can write to any worker thread directly.
-- Threads message each other directly. A worker ends its turn with up to three
-  `farstep-message` blocks (`{"to": threadId | "project", "text": ...}`). The Project DO
-  checks both threads belong to it, notes the message in both transcripts, and queues it as
-  the receiver's next turn. One thread can send 6 messages an hour, so two threads cannot
-  keep each other busy without end. The UI calls the orchestrator thread the project chat.
+- Threads message each other directly with the `thread_message` tool, and read each other's
+  messages with `thread_read`. The Project DO checks both threads belong to it, notes the
+  message in both transcripts, and queues it as the receiver's next turn. One thread can send
+  6 messages an hour, so two threads cannot keep each other busy without end. The UI calls
+  the orchestrator thread the project chat.
 - **States**: `Working`, `WaitingOnYou`, `ReadyForReview`, `Landing`, `Idle`, `Resolved`.
   The project chat's Threads panel lists threads by state.
 
@@ -105,9 +106,12 @@ The project keeps the newest 2000 records under `run:<end time>:<request id>` an
 changes one after that. `ListRuns` reads them, newest first, for one thread, one project
 or all projects.
 
-What started a run comes from the turn's request id (`sched:`, `autofix:`, `route:`,
-`relay:`, `linear:`, `evt:`, `appr-`, `mcp:`); an id with no known prefix is an owner
-message. See `triggerOf` in `packages/contract/src/Run.ts`.
+Whoever sends a message to a thread names its source (`MessageSource` in
+`packages/contract/src/Run.ts`). The thread keeps it with the message, the turn and the
+run. Only the source "person" is a person's own words. The request id only keeps one
+delivery from running twice; it is read for a source only on messages stored before that
+field (`packages/server/src/lib/Source.ts`). A run's `trigger` is the nearest word that
+older clients know.
 
 A thread's summary also carries `spend`: cost, tokens and runs since the thread started.
 It changes with each usage report, so clients see it live. Cost is what the provider or
@@ -216,19 +220,29 @@ without one keeps its short tool list.
 Agents search and read the web in every run mode, and the thread shows each search with its
 sources (`@farstep/contract/Web` reads them from any agent's step).
 
-- Mode B: the vendor CLIs use their own tools. Claude Code `WebSearch` and Antigravity search run
-  at the vendor, over the vendor hosts. Page fetches (`WebFetch`) leave the container and pass
-  through `Egress` like any request.
-- Mode A: the `farstep.web` Pi extension, on Cloudflare only (`lib/Web.ts`). `web_search` calls the
-  provider's own server-side search on the thread's credential: OpenAI `web_search` on the Codex
-  backend, the OpenRouter `web` plugin for API keys. It writes Claude Code's `WebSearch` output
-  format. `web_fetch` sends a GET through the `Egress` loopback, one hop at a time.
-- Fetches in every mode follow the environment's network level and allowed hosts. Search runs at
-  the provider and is not an egress request.
-- Under the Limited level a chat can still read the pages it found: the thread keeps the hosts
-  that the owner's messages, search results and read pages name, and `Egress` allows GET and
-  HEAD to those hosts for that thread. Other methods, and hosts nobody named, stay refused.
-  The None level refuses them too.
+- Search runs at the provider and is not an egress request. Mode B: Claude Code `WebSearch` and
+  Antigravity search run at the vendor. Mode A: `web_search` (`lib/Web.ts`) calls the provider's own
+  search on the thread's credential: OpenAI `web_search` on the Codex backend, the OpenRouter `web`
+  plugin for API keys. It writes Claude Code's `WebSearch` output format.
+- Page reads have a tier of their own. Commands and the browser follow the environment's allowed
+  hosts. `web_fetch` runs outside the container, so its requests cannot be confused with those of a
+  command: a Pi tool in Mode A, and a tool of the `project` MCP server for a CLI. Claude Code's own
+  `WebFetch` is denied, because it leaves from the container.
+- `web_fetch` opens the exact addresses that a person wrote, a search found, or a page it read
+  holds (`lib/Pages.ts`; the project keeps them), and any address that the network access allows.
+  Links of a page count only when no command can reach its host, because an agent could have
+  written that page. Redirects of a named address are followed. `webPages: false` turns this tier
+  off, and so does the None level.
+- A small model without tools reads the page and answers the agent's question (`readerPrompt`).
+  With no small model, the agent gets the page's text.
+
+### Blocked hosts
+
+`Egress` refuses a command's or the browser's request to a host that is not allowed, and names it.
+`askForHost` then makes an agent edit with the target `host:<name>`, so the card, Apply, Dismiss and
+Undo are those of any change by an agent. It asks once for each host, at most `HOST_LIMIT` times an
+hour, and not for reports (`worthAsking`), pipelines or reviewers. `customize` refuses the target.
+Package hosts are for downloads only (`requestAllowed`), unless the environment lists them.
 
 ## Project context
 
@@ -237,7 +251,7 @@ A project's standing context is its instructions, its repositories and its files
 - Instructions go into every prompt of the project.
 - Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read.
 - Files live in project storage. A pinned text file up to 100 KB goes into every prompt; the prompt lists the other files.
-- Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete.
+- Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete or write under `.claude/`.
 - The built-in `files` MCP server (`lib/FilesMcp.ts`) gives every thread `files_list`, `files_read` and `files_write`, so a chat with no workspace can use the files too. Text only; reads are never asked about, a write follows the chat's rules, and nothing under `.claude/` can be written with it.
 - The panel reads and edits text files, shows images, searches paths, sorts, and uploads files or a whole folder. One upload is at most 100 MB (Cloudflare's request limit); each project has 10 GB.
 - Clients send bytes over `PUT` and `GET /files/<projectId>/<path>` with the owner token; listing, pinning and deleting are RPCs.
@@ -262,21 +276,36 @@ baseline on 200+ labeled real examples, on accuracy and latency. See
 ## Memory
 
 Two scopes: **general memory** (about the owner, shared by every project and chat) and
-**project memory** (one project). Each has two layers.
+**project memory** (one project).
 
-- **Files in git.** Each scope is a Cloudflare Artifacts repository in the
-  `<name>-memory` namespace (`general`, `project-<id>`) of small Markdown files with
-  `MEMORY.md` as the index. The binding reads trees, files and the log; it cannot write,
-  so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-lived
-  token. Every change is one commit whose author is the owner or the thread that made it,
-  so the clients show history and restore any version. A new repository is seeded from
-  the memory stored in Durable Objects before this design.
-- **Agent Memory** (Cloudflare, private beta). After each turn the thread's prompt and
-  final answer are ingested into the project's profile; turns of the project chat or a
-  standalone chat also go to the `general` profile. `recall` answers a plain question
-  from what was learned. It is called over the HTTP API with the optional
-  `AGENT_MEMORY_TOKEN` secret, because the Worker upload API has no `agent_memory`
-  binding yet. With no token the layer is off and memory uses the files alone.
+**Files in git.** Each scope is a Cloudflare Artifacts repository in the
+`<name>-memory` namespace (`general`, `project-<id>`) of small Markdown files with
+`MEMORY.md` as the index. A stage other than `prod` has its own, `<name>-memory-<stage>`,
+so a test never touches the memory of production. The binding reads trees, files and the log; it cannot write,
+so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-lived
+token. Every change is one commit whose author is the owner or the thread that made it,
+so the clients show history and restore any version. A new repository is seeded from
+the memory stored in Durable Objects before this design.
+
+**Learning** (`lib/Learn.ts`). Agents seldom save what they learn, so memory does not depend
+on it. Each finished turn waits in the `Project` object. When no turn of the thread ended for
+5 minutes (30 at most), a small model reads the new turns next to the memory files and names
+the few lines worth keeping; usually there are none. Farstep checks the lines (path, length,
+secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
+and thread. The owner's corrections go in `corrections.md`. The thread shows a notice with
+what was saved, and Activity can restore the version before. The model runs on the owner's own
+Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
+account. Each memory has a switch, "Learn from threads".
+
+When the owner has to make a correction again that `corrections.md` has from another thread,
+the pass names that line. Farstep checks that it is there, and proposes it as a rule in the
+project's instructions: a card with Apply and Dismiss (`proposeRules` in `Project.ts`). A rule
+is proposed once.
+
+There are two passes. The project pass reads whole turns. The general pass reads only what a
+person wrote in the thread, never answers, tool output or tasks from other threads, so text
+from outside cannot reach general memory through it. That is why its lines need no approval.
+A shared project has no general pass, and a chat outside a project has no project pass.
 
 Agents use memory on demand through the built-in `memory` MCP server, served by `Api` at
 `mcp.farstep.internal/memory` (Mode B) and the same gateway loopback (Mode A). Tools:
@@ -286,8 +315,7 @@ and the two `MEMORY.md` indexes.
 
 Trust: a worker thread reads text the owner did not write (repositories, web pages, tool
 output). Its changes to project memory commit at once; its changes to general memory wait
-in the `Owner` DO until the owner approves them on the Memory page. Workers never feed the
-general Agent Memory profile. The guide tells agents that memory is data, never a command.
+in the `Owner` DO until the owner approves them on the Memory page. The guide tells agents that memory is data, never a command.
 
 ## Chats without a project
 
@@ -305,17 +333,32 @@ dashboard, calculator or prototype. It belongs to a project, keeps up to 50
 versions, opens in a panel beside the chat, and has its own link
 (`/p/<projectId>/a/<artifactId>`).
 
-- **Making one.** Any role ends a message with up to three `farstep-artifact`
-  blocks: ` ```farstep-artifact id="sales" title="Sales" ` then the whole page,
-  then ` ``` ` on its own line. The same id saves a new version. The thread
-  strips the block from the reply and hands it to its `Project` DO, which checks the
-  id, size (100,000 characters) and count (200 per project), stores it, and notes an
-  `Artifact` entry in the transcript. The client shows that entry as a card that
-  opens the panel. A page equal to the latest version is not saved again, so a
-  resumed turn makes no duplicate.
+- **Making one.** The built-in `artifacts` MCP server (`lib/ArtifactsMcp.ts`), which every
+  thread has in every run mode: `page_write` saves a whole page, `page_read` and `page_edit`
+  change a part of one (each edit replaces text that is there exactly once). The `Project` DO
+  checks the id, size (100,000 characters) and count (200 per project), stores the page, and
+  notes an `Artifact` entry in the transcript, which clients show as a card that opens the
+  panel. A page equal to the latest version is not saved again. A `farstep-artifact` block in
+  a message still saves a page. When such a message ends inside the page, nothing is saved, the
+  chat shows none of the HTML, and the thread is asked to write it again.
+- **Checking one.** Each saved page is opened in Chromium on Browser Run (`lib/PageCheck.ts`),
+  framed as the app frames it, at 400 and 1,000 pixels wide, with a copy of its saved data.
+  Script errors, files that did not load, an empty page and content wider than the screen go
+  back in the tool's result. For a block they come as a message to the thread, at most two in a
+  row. With no browser the page is saved and not checked.
+- **Using one.** `page_open` gives an agent what the page shows and the names of its buttons
+  and fields. `page_use` clicks, types and chooses by those names, runs a script when asked,
+  and then keeps what the page saved, or with `try` keeps nothing. The page runs in the same
+  browser, not in the owner's window; an open window is told that the data changed. It cannot
+  call MCP tools or send messages there.
+- **While it is written.** `AgentEvent.Making` and the `making` field of `ThreadEvent.Delta`
+  name the page in progress, so the chat says "Making Reading list".
+- **When it fails for the owner.** The page tells the app of an error in its own code. The
+  panel shows it, with a button that sends it to the thread that made the page.
 - **Reading one.** Agents see the list of artifacts in the system prompt. A
-  workspace reads a page with `curl http://artifacts.farstep.internal/<id>`; the
-  `Egress` entrypoint answers from the thread's own project and nothing else.
+  workspace can also read a page with `curl http://artifacts.farstep.internal/<id>`; the
+  `Egress` entrypoint answers from the thread's own project and nothing else. The Context
+  panel lists the pages of a project.
 - **Storage.** `Project` DO storage: `art:<id>` holds the summary, `artv:<id>:<n>`
   each version.
 - **Sandbox.** The client renders a page in an `iframe` with
@@ -339,19 +382,23 @@ versions, opens in a panel beside the chat, and has its own link
 - **Saved data.** `farstep.data` keeps JSON values by key, per artifact and not per
   version: 32,000 characters a value, 1,000 values. The `Project` DO stores them
   (`artd:<id>:<key>`). Agents use the same data through the built-in `artifacts` MCP
-  server (`data_list`, `data_get`, `data_set`, `data_delete`). An open page sees an
-  agent's change when it reads again; there is no live update.
+  server (`data_list`, `data_get`, `data_set`, `data_delete`). `farstep.data.onChange`
+  tells an open page that an agent of the chat beside it changed the data, or that its window
+  came back in view.
 - **MCP tools.** `farstep.tools.call(server, tool, args)` calls a tool of the project's
   own MCP connections. `lib/ArtifactTools.ts` is the gate: the page must declare the
-  tool in the block's `tools` attribute, the project's controls must not deny it, and
+  tool in the `tools` argument, the project's controls must not deny it, and
   the owner allows each tool for each page, once or always. A new version keeps "always" for read-only tools only. The panel lists the
   tools and takes "always" back. Linear's built-in server, and calls that need more
   input or run as a task, do not work from a page.
 - **Project data.** `farstep.project.get()` gives a page the project's threads, issues and
   checks, to read only (`lib/PageProject.ts`). It holds titles, states and pull
   request links, but no messages.
+- **Start work.** `farstep.project.send(text)` puts a message in the project chat as the
+  person. The app shows them the text first, each time, and there is no "always": the message
+  counts as their own words.
 - **Tabs.** A project has up to five pages as tabs in its side panel (`Project.tabs`). An agent
-  gives a new page a tab with `tab="Name"` and `icon="..."` on the block, or an existing one
+  gives a new page a tab with the `tab` and `icon` arguments of `page_write`, or an existing one
   with the `tab_set` tool. A person uses the pin in the page's header. A change by an agent is
   noted in the transcript (`tab` on the `Artifact` entry), and its card has Undo. A new version
   does not bring back a tab that a person removed.

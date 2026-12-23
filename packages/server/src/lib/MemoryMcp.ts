@@ -3,7 +3,6 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type * as AgentMemory from "./AgentMemory.ts";
 import type * as Git from "./Git.ts";
 import * as Memory from "./Memory.ts";
 import type * as MemoryRepo from "./MemoryRepo.ts";
@@ -33,11 +32,6 @@ export interface Deps {
   ) => Effect.Effect<MemoryRepo.Repo, MemoryRepo.MemoryError, RuntimeContext>;
   readonly author: MemoryRepo.Author;
   readonly propose: (change: PendingMemory) => Effect.Effect<void, never, RuntimeContext>;
-  /** Agent Memory's answer from one scope's profile; null when it is off or has nothing. */
-  readonly recall: (
-    scope: Memory.MemoryScope,
-    query: string,
-  ) => Effect.Effect<AgentMemory.RecallResult | null>;
 }
 
 const scopeProperty: PropertySchema = {
@@ -91,7 +85,7 @@ export const TOOLS = [
   ),
   tool(
     "memory_recall",
-    'Ask memory a question in plain language, such as "how does the owner want pull requests?". Answers from what earlier threads learned, then from the files.',
+    'Ask memory a question in plain language, such as "how does the owner want pull requests?". Returns the lines that fit the question best.',
     {
       query: { type: "string" },
       scope: { ...scopeProperty, description: "Omit to ask both." },
@@ -302,7 +296,9 @@ const history = (deps: Deps, scope: Memory.MemoryScope, path: string | undefined
 
 const missing = (field: string) => fail(`Give ${field}.`);
 
-/** Agent Memory's answers from each scope, then matching file lines. */
+const RECALL_LIMIT = 12;
+
+/** The file lines that fit the question best. */
 const recallAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefined) =>
   Effect.gen(function* () {
     const scopes: ReadonlyArray<Memory.MemoryScope> = only === undefined ? deps.scopes : [only];
@@ -310,17 +306,16 @@ const recallAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefin
     const parts: Array<string> = [];
 
     for (const scope of scopes) {
-      const answer = yield* deps.recall(scope, query);
+      const repo = yield* deps.open(scope);
+      const hits = Memory.rank(scope, yield* repo.files, query, RECALL_LIMIT);
 
-      if (answer !== null && answer.answer.trim() !== "")
-        parts.push(`${scope} memory recalls: ${answer.answer.trim()}`);
+      if (hits.length > 0)
+        parts.push(
+          `Lines in ${scope} memory:\n${hits.map((hit) => `${hit.path}:${hit.line}: ${hit.text}`).join("\n")}`,
+        );
     }
 
-    const lines = yield* searchAll(deps, query, only);
-
-    parts.push(lines.isError ? lines.text : `Matching file lines:\n${lines.text}`);
-
-    return ok(parts.join("\n\n"));
+    return ok(parts.length === 0 ? "Memory has nothing on that." : parts.join("\n\n"));
   });
 
 /** A tools/call request: the tool's name and its arguments as the model wrote them. */

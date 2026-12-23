@@ -6,6 +6,7 @@ import { Html } from "effect/ui/html";
 import { GetProject } from "../client/Rpc.ts";
 import { AppRoute, ProjectSection } from "../routes.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
+import { AutomationsPage } from "./Automations.ts";
 import { DeploysPage } from "./Cloudflare.ts";
 import { ProjectControlsPage } from "./Controls.ts";
 import { EnvironmentPage } from "./Environment.ts";
@@ -13,7 +14,6 @@ import { ProjectMemoryPage } from "./Memory.ts";
 import { ProjectPeoplePage } from "./ProjectPeople.ts";
 import { ProjectSettingsPage } from "./ProjectSettings.ts";
 import { ReviewAgentsPage } from "./ReviewAgents.ts";
-import { SchedulesPage } from "./Schedules.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedSection: { section: ProjectSection },
@@ -33,7 +33,7 @@ const sections: Record<ProjectSection, { readonly label: string; readonly glyph:
   projectControls: { label: "Agent controls", glyph: "sliders" },
   reviewAgents: { label: "Review agents", glyph: "search" },
   deploys: { label: "Deploys", glyph: "rocket" },
-  schedules: { label: "Scheduled tasks", glyph: "clock" },
+  automations: { label: "Automations", glyph: "bolt" },
 };
 
 /** Shows a section in place of the last one, so Back leaves the window. */
@@ -55,8 +55,8 @@ const show = (section: ProjectSection, projectId: string) => {
       return Navigation.ReviewAgents.replace(to);
     case "deploys":
       return Navigation.Deploys.replace(to);
-    case "schedules":
-      return Navigation.Schedules.replace(to);
+    case "automations":
+      return Navigation.Automations.replace(to);
   }
 };
 
@@ -101,7 +101,7 @@ export const ProjectSettingsWindow = Html.component({
         projectControls: () => ProjectControlsPage(h, options),
         reviewAgents: () => ReviewAgentsPage(h, options),
         deploys: () => DeploysPage(h, options),
-        schedules: () => SchedulesPage(h, options),
+        automations: () => AutomationsPage(h, options),
       };
 
       return h.div.class("sheet-layer").children(

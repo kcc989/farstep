@@ -67,13 +67,15 @@ The file cannot import other files or packages. A step has Node, npm, bun and gi
 | `push`  | A thread pushes its branch at the end of a turn, or you merge a change          |
 | `merge` | You merge a change into the default branch. Actions on `push` run then as well. |
 
-For code on GitHub, Farstep acts on merges only, and only if [deploys are on](/connect/cloudflare/) for the project.
+For a change that is not merged, the action named `deploy` runs too, and deploys a [preview](/connect/cloudflare/#previews).
+
+For code on GitHub, Farstep acts on merges and previews only, and only if [deploys are on](/connect/cloudflare/) for the project.
 
 You can also run any action yourself: press its **Run** button on the checks page.
 
 Farstep does not see a push from your own machine, so run the action yourself after one. To open the checks page, go to **Project settings > General**, find the repository and press **Checks**.
 
-A failed check does not stop a merge. Look at the thread's card before you merge.
+A failed check does not stop the **Merge** button. Look at the thread's card before you press it. **Merge when ready** and the [merge rule](/use/review/#let-finished-changes-merge-by-themselves) wait for the checks.
 
 ## What agents do with the results
 

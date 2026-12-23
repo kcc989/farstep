@@ -20,9 +20,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { RESOURCE_PREFIX, SANDBOX_SOURCE } from "../packages/server/src/lib/DeployConfig.ts";
+import { REGISTRY, published } from "./cloud-build/registry.ts";
 
 const CF = "https://api.cloudflare.com/client/v4";
-const REGISTRY = "registry.cloudflare.com";
 const CONTEXT = join(import.meta.dirname, "../packages/server/workspace");
 const PARTS = join(import.meta.dirname, "cloud-build");
 
@@ -56,6 +56,14 @@ export interface Target {
   readonly accountId: string;
   readonly stage: string;
   readonly say: (text: string) => void;
+  /**
+   * Looks in the registry for a test that has no token (scripts/test-guard). It can use finished
+   * images and make none: whoever can push one can replace those of production.
+   */
+  readonly find?: (
+    workspaceTag: string,
+    sandboxTag: string,
+  ) => Promise<readonly [string | undefined, string | undefined]>;
 }
 
 interface Answer<T> {
@@ -155,32 +163,6 @@ const registryAuth = async ({ call }: Api, permissions: ReadonlyArray<"pull" | "
   );
 
   return Buffer.from(`${credentials.username ?? "v1"}:${credentials.password}`).toString("base64");
-};
-
-/** The image by digest, or undefined when the registry does not have it. */
-const published = async (auth: string, repository: string, tag: string) => {
-  const response = await fetch(`https://${REGISTRY}/v2/${repository}/manifests/${tag}`, {
-    method: "HEAD",
-    headers: {
-      authorization: `Basic ${auth}`,
-      accept: [
-        "application/vnd.oci.image.index.v1+json",
-        "application/vnd.oci.image.manifest.v1+json",
-        "application/vnd.docker.distribution.manifest.list.v2+json",
-        "application/vnd.docker.distribution.manifest.v2+json",
-      ].join(", "),
-    },
-    signal: AbortSignal.timeout(30_000),
-  });
-
-  if (response.status === 404) return undefined;
-
-  const digest = response.headers.get("docker-content-digest");
-
-  if (!response.ok || digest === null)
-    throw new Error(`The container registry answered HTTP ${response.status} for ${repository}.`);
-
-  return `${REGISTRY}/${repository}@${digest}`;
 };
 
 /** Deletes the temporary Worker with its container application, if they are there. */
@@ -316,6 +298,8 @@ const runBuild = async (target: Target, builder: Builder, request: BuildRequest)
 
 const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
+const ref = ([repo, tag]: readonly [string, string]) => `${REGISTRY}/${repo}:${tag}`;
+
 /** Makes sure that both images are in the account's registry. */
 export const buildImages = async (target: Target): Promise<Images> => {
   const cloudflare = api(target);
@@ -325,6 +309,8 @@ export const buildImages = async (target: Target): Promise<Images> => {
   const sandbox = [repository("sandbox"), SANDBOX_SOURCE.split(":").at(-1) ?? "latest"] as const;
 
   const look = async () => {
+    if (target.find !== undefined) return target.find(workspace[1], sandbox[1]);
+
     const auth = await registryAuth(cloudflare, ["pull"]);
 
     return Promise.all([published(auth, ...workspace), published(auth, ...sandbox)]);
@@ -337,6 +323,11 @@ export const buildImages = async (target: Target): Promise<Images> => {
 
     return { workspace: before[0], sandbox: before[1] };
   }
+
+  if (target.find !== undefined)
+    throw new Error(
+      "The workspace image of this change is not in the account, and a test cannot make it. Start a test deployment on main after the merge, or from a machine with a token (docs/test-deployments.md).",
+    );
 
   const name = `${RESOURCE_PREFIX}-image-builder-${target.stage.toLowerCase()}`;
 
@@ -368,7 +359,6 @@ export const buildImages = async (target: Target): Promise<Images> => {
 
     const builder = await createBuilder(cloudflare, name);
     const auth = await registryAuth(cloudflare, ["pull", "push"]);
-    const ref = ([repo, tag]: readonly [string, string]) => `${REGISTRY}/${repo}:${tag}`;
 
     await runBuild(target, builder, {
       files: [

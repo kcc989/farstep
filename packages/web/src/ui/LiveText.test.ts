@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { steadyMarkdown } from "./LiveText.ts";
+import { clipMarkdown, steadyMarkdown } from "./LiveText.ts";
 
 test("a marker that is half written does not show", () => {
   const shown = [
@@ -20,4 +20,19 @@ test("a marker that is half written does not show", () => {
   ];
 
   expect(shown.map(([text = ""]) => steadyMarkdown(text))).toEqual(shown.map(([, want]) => want));
+});
+
+test("a clipped answer ends at a word and leaves no marker open", () => {
+  const clipped = [
+    ["Fixed `lib/Fences.ts` today", 40, "Fixed `lib/Fences.ts` today"],
+    ["Fixed `lib/Fences.ts` today", 12, "Fixed…"],
+    ["Run `bun run test` first", 12, "Run `bun run`…"],
+    ["This is **very important** news", 17, "This is **very**…"],
+    ["abcdefghij", 4, "abcd…"],
+    ["```ts\na\n```\nand more", 14, "```ts\na\n```\n\n…"],
+  ] as const;
+
+  expect(clipped.map(([text, max]) => clipMarkdown(text, max))).toEqual(
+    clipped.map(([, , want]) => want),
+  );
 });

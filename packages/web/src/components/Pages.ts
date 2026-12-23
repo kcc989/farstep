@@ -6,6 +6,7 @@ import {
   offerFor,
   offersOf,
 } from "@farstep/contract/Credential";
+import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
@@ -24,23 +25,28 @@ import {
   GetPreferences,
   GetProject,
   ListCredentials,
+  ListCustomizations,
   GetMe,
   ListProjects,
   UpdateProject,
 } from "../client/Rpc.ts";
 import { stagedFiles } from "./Attachments.ts";
-import { ComposerFocus, PlusMenu } from "./Composer.ts";
-import { holdChat, newProjectId, takeChat } from "../client/PendingChat.ts";
+import { ComposerFocus, PlusMenu, slashMenu } from "./Composer.ts";
+import { newChatRows, replaceToken, SlashItem, tokenOf } from "../ui/Slash.ts";
+import { holdChat, newProjectId, sentChat, takeChat } from "../client/PendingChat.ts";
 import {
   doneSteps,
+  FIRST_STEPS,
   isFresh,
+  keepFirstMessage,
+  keepStep,
+  laterStepsFor,
   MarkOnboarding,
   OnboardingMark,
   readOnboarding,
   type SetupFacts,
-  type SetupStep,
+  SetupStep,
   doneCount,
-  stepsFor,
 } from "../client/Onboarding.ts";
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
@@ -103,6 +109,9 @@ export const newChatOptions = (
 
 const NewChatMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
+  MovedSlash: { delta: Schema.Number },
+  PickedSlash: { item: SlashItem },
+  ClosedSlash: {},
   /** choice is the picker's model as "credentialId|model", or "" when there is none. */
   SubmittedDraft: { choice: Schema.String },
   PickedModel: { value: Schema.String },
@@ -115,6 +124,7 @@ const NewChatMessage = UiSchema.TaggedEnum({
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   /** The credentials or chats loaded: a fresh deployment opens the welcome flow once. */
   LoadedSetup: {},
+  OpenedSetup: { step: SetupStep },
   ClosedSetupCard: {},
 });
 
@@ -122,6 +132,8 @@ export const NewChatPage = Html.component({
   name: "NewChatPage",
   model: Schema.Struct({
     draft: Schema.String,
+    slashIndex: Schema.Number,
+    slashClosed: Schema.Boolean,
     files: Schema.Array(StagedFile),
     dragging: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
@@ -138,6 +150,14 @@ export const NewChatPage = Html.component({
       onChange: () => NewChatMessage.LoadedSetup(),
     },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    // Only read when the person types a `/`.
+    customizations: {
+      query: ListCustomizations,
+      args: ({ model }) =>
+        tokenOf(model.draft)?.kind === "slash"
+          ? { projectId: ProjectId.make(GENERAL_SCOPE) }
+          : undefined,
+    },
     me: { query: GetMe, args: () => ({}) },
     // Only read while the welcome flow is not done on this device.
     projects: {
@@ -166,6 +186,8 @@ export const NewChatPage = Html.component({
   .make({
     init: () => ({
       draft: "",
+      slashIndex: 0,
+      slashClosed: false,
       files: [],
       dragging: false,
       error: null,
@@ -173,7 +195,13 @@ export const NewChatPage = Html.component({
       onboarding: readOnboarding(),
     }),
     update: {
-      ChangedDraft: ($, { text }) => $.evolve({ draft: text }),
+      ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
+      MovedSlash: ($, { delta }) => $.evolve({ slashIndex: (index) => Math.max(0, index + delta) }),
+      PickedSlash: ($, { item }) =>
+        SlashItem.guards.Insert(item)
+          ? $.evolve({ draft: replaceToken($.model.draft, item.text), slashIndex: 0 })
+          : $.model,
+      ClosedSlash: ($) => $.evolve({ slashClosed: true }),
       PickedModel: ($, { value }) =>
         $.evolve({ picked: value }).run(SaveNewChatModel.make({ value }).pipe(Command.asNoop)),
       /** Open the new chat's page at once; that page makes the chat and sends the message. */
@@ -181,6 +209,20 @@ export const NewChatPage = Html.component({
         const text = $.model.draft.trim();
 
         if (text === "" && $.model.files.length === 0) return $.model;
+
+        // Nothing can answer yet: go to the model step, and keep the words for the chat step.
+        // Files cannot come along, so with files the person stays here and is told.
+        if (AsyncResult.getOrElse($.queries.credentials, () => null)?.length === 0) {
+          if ($.model.files.length > 0)
+            return $.evolve({ error: "Connect a model first, then send this." });
+
+          keepFirstMessage(text);
+          keepStep("model");
+
+          return $.run(
+            Navigation.Welcome.push({}).pipe(Command.map(() => NewChatMessage.Navigated())),
+          );
+        }
 
         const projectId = newProjectId();
 
@@ -220,6 +262,7 @@ export const NewChatPage = Html.component({
           linear: null,
           cloudflare: null,
           preferences: null,
+          member: null,
         });
 
         // The welcome page marks this device "seen", so Home opens it only once.
@@ -228,6 +271,13 @@ export const NewChatPage = Html.component({
               Navigation.Welcome.replace({}).pipe(Command.map(() => NewChatMessage.Navigated())),
             )
           : $.model;
+      },
+      OpenedSetup: ($, { step }) => {
+        keepStep(step);
+
+        return $.run(
+          Navigation.Welcome.push({}).pipe(Command.map(() => NewChatMessage.Navigated())),
+        );
       },
       ClosedSetupCard: ($) =>
         $.evolve({ onboarding: "done" }).run(
@@ -248,20 +298,29 @@ export const NewChatPage = Html.component({
 
       const submit = NewChatMessage.SubmittedDraft({ choice: current });
 
+      // Null until the list is there.
+      const customizations = AsyncResult.match(h.queries.customizations, {
+        onInitial: () => null,
+        onFailure: () => null,
+        onSuccess: ({ value }) => value.items,
+      });
+
+      const rows = model.slashClosed ? [] : newChatRows(model.draft, customizations ?? []);
+      const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
+
+      const hasNone = model.draft === "/" && customizations !== null && rows.length === 0;
+
       return h.section.class("page new-chat").children(
         model.onboarding === "seen"
-          ? setupCard(
-              h,
-              stepsFor(AsyncResult.getOrElse(h.queries.me, () => null)?.member.role ?? null),
-              {
-                credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
-                projects: AsyncResult.getOrElse(h.queries.projects, () => null),
-                github: AsyncResult.getOrElse(h.queries.github, () => null),
-                linear: AsyncResult.getOrElse(h.queries.linear, () => null),
-                cloudflare: AsyncResult.getOrElse(h.queries.cloudflare, () => null),
-                preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
-              },
-            )
+          ? setupCard(h, {
+              credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
+              projects: AsyncResult.getOrElse(h.queries.projects, () => null),
+              github: AsyncResult.getOrElse(h.queries.github, () => null),
+              linear: AsyncResult.getOrElse(h.queries.linear, () => null),
+              cloudflare: AsyncResult.getOrElse(h.queries.cloudflare, () => null),
+              preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
+              member: AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null,
+            })
           : null,
         h.div.class("new-chat-mark").children(mark(h, 52)),
         h.h1.class("new-chat-title").children("What can I help with?"),
@@ -276,11 +335,23 @@ export const NewChatPage = Html.component({
               .on("dragleave", NewChatMessage.DraggedOver({ over: false }))
               .on("drop", ({ files }) => NewChatMessage.AddedFiles({ files }))
               .children(
+                hasNone && !model.slashClosed
+                  ? h.p
+                      .class("slash-none")
+                      .children(
+                        "You have no skills or commands yet. Add them in ",
+                        h.a.attr("href", AppRoute.Plugins.href()).children("Plugins"),
+                        ".",
+                      )
+                  : null,
+                rows.length === 0
+                  ? null
+                  : slashMenu(h, rows, active, (item) => NewChatMessage.PickedSlash({ item })),
                 stagedFiles(h, model.files, (file) => NewChatMessage.RemovedFile({ file })),
                 h.div.class("composer-row").children(
                   PlusMenu(h, {
                     key: "plus",
-                    props: { projectId: null, threadId: null },
+                    props: { projectId: null, threadId: null, shell: false },
                     onEmit: {
                       Files: ({ files }) => NewChatMessage.AddedFiles({ files }),
                       Started: () => NewChatMessage.AddedFiles({ files: [] }),
@@ -302,8 +373,22 @@ export const NewChatPage = Html.component({
                     )
                     .on(
                       "keydown",
-                      ({ key, shift, composing }) =>
-                        key === "Enter" && !shift && !composing ? submit : undefined,
+                      ({ key, shift, composing }) => {
+                        const row = rows[active];
+
+                        if (row !== undefined && !composing) {
+                          if (key === "ArrowDown") return NewChatMessage.MovedSlash({ delta: 1 });
+
+                          if (key === "ArrowUp") return NewChatMessage.MovedSlash({ delta: -1 });
+
+                          if (key === "Escape") return NewChatMessage.ClosedSlash();
+
+                          if ((key === "Enter" && !shift) || key === "Tab")
+                            return NewChatMessage.PickedSlash({ item: row.item });
+                        }
+
+                        return key === "Enter" && !shift && !composing ? submit : undefined;
+                      },
                       { preventDefault: true },
                     ),
                   hasVoiceInput(hearsWith(credentials))
@@ -365,6 +450,7 @@ export const NewChatPage = Html.component({
   .pipe(
     Component.provide([
       ListCredentials.layer,
+      ListCustomizations.layer,
       GetModelSettings.layer,
       ListProjects.layer,
       GetGitHub.layer,
@@ -375,17 +461,22 @@ export const NewChatPage = Html.component({
     ]),
   );
 
-/** "Finish setting up" on Home, after the welcome flow was opened and left before the end. */
-const setupCard = (
-  h: Html.H<typeof NewChatMessage.Type>,
-  steps: ReadonlyArray<SetupStep>,
-  facts: SetupFacts,
-) => {
+/** On Home, after the welcome flow was opened: what is next, until all is done or it is closed. */
+const setupCard = (h: Html.H<typeof NewChatMessage.Type>, facts: SetupFacts) => {
+  // A card that changes its mind as answers arrive is noise.
+  if (facts.credentials === null || facts.projects === null || facts.member === null) return null;
+
   const done = doneSteps(facts);
+  const steps = [...FIRST_STEPS, ...laterStepsFor(facts.member.role)];
+  const next = steps.find((step) => !done.has(step));
+
+  if (next === undefined) return null;
+
+  const first = FIRST_STEPS.includes(next);
+
+  if (!first && Object.values(facts).includes(null)) return null;
 
   const count = doneCount(steps, done);
-
-  if (count === steps.length) return null;
 
   return h.div.class("setup-card").children(
     h.span
@@ -395,18 +486,15 @@ const setupCard = (
     h.div
       .class("setup-card-text")
       .children(
-        h.span.class("setup-card-title").children("Finish setting up Farstep"),
         h.span
-          .class("setup-card-meta")
-          .children(
-            done.has("model")
-              ? `${count} of ${steps.length} steps done`
-              : "Connect a model so chats can answer",
-          ),
+          .class("setup-card-title")
+          .children(first ? "Finish setting up Farstep" : "Get more from Farstep"),
+        h.span.class("setup-card-meta").children(`Next: ${stepNext[next]}`),
       ),
-    h.a
+    h.button
       .class("button button-small", !done.has("model") && "button-primary")
-      .attr("href", AppRoute.Welcome.href())
+      .attr("type", "button")
+      .on("click", NewChatMessage.OpenedSetup({ step: next }))
       .children("Continue"),
     h.button
       .class("icon-button")
@@ -416,6 +504,16 @@ const setupCard = (
       .children(icon(h, "close", 15)),
   );
 };
+
+/** What a step gives, for the card on Home. */
+const stepNext = {
+  model: "connect a model, so chats can answer",
+  account: "add a passkey, so you can sign in again",
+  chat: "send your first message",
+  tools: "connect GitHub or Linear, so agents can open pull requests",
+  deploys: "choose where your projects go live",
+  you: "tell agents how you like to work",
+} as const satisfies Record<SetupStep, string>;
 
 /* ---------- Chat: a conversation, opened at once for a new one ---------- */
 
@@ -452,7 +550,10 @@ export const ChatPage = Html.component({
   .make({
     init: ($) => {
       const held = takeChat($.props.projectId);
-      const pending = held === null ? null : { text: held.text, files: held.files };
+
+      const pending =
+        held === null ? null : { text: held.text, files: held.files, requestId: held.requestId };
+
       const choice = held?.choice ?? "";
 
       const model = {
@@ -584,12 +685,21 @@ const nextStep = (
 };
 
 const sendFirst = (projectId: string, threadId: ThreadId, pending: PendingMessage) =>
-  SendWithFiles.make({ projectId, threadId, text: pending.text, files: pending.files }).pipe(
-    Command.map((result) =>
-      result.ok
-        ? ChatMessage.Sent()
-        : ChatMessage.Failed({ reason: result.error ?? "The message could not be sent." }),
-    ),
+  SendWithFiles.make({
+    projectId,
+    threadId,
+    text: pending.text,
+    files: pending.files,
+    requestId: pending.requestId,
+  }).pipe(
+    Command.map((result) => {
+      if (!result.ok)
+        return ChatMessage.Failed({ reason: result.error ?? "The message could not be sent." });
+
+      sentChat(projectId);
+
+      return ChatMessage.Sent();
+    }),
   );
 
 /* ---------- Projects: the project list ---------- */

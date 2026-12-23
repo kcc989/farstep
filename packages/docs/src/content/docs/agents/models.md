@@ -47,6 +47,8 @@ If a sign-in stops working, threads that use it wait for you. Sign in again and 
 
 **Settings > Models** is one list of models for all your sign-ins. Every model menu shows it in your order. The first 8 models show at once, and the rest are under **More models**.
 
+The list starts with the newest models that your sign-ins offer, such as the newest Claude Opus. Farstep reads what they offer once a day (Antigravity: once), so a newer version joins the list on its own if your version of Farstep can run it. Models that you sorted or added stay, and models that you removed stay out.
+
 - **Add**: press **Add model** and search all your providers. You can also type a model id.
 - **Sort**: drag a model, or use its arrows.
 - **Remove**: press the cross. Threads that use the model keep it.
@@ -60,6 +62,6 @@ If a sign-in stops working, threads that use it wait for you. Sign in again and 
 | A project's chat    | **Project settings > General > Orchestrator model** |
 | One thread          | The picker below its message box                    |
 
-**Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model.
+**Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model. **Default** is medium on an API key or ChatGPT, and the vendor's own default in Claude Code.
 
 To see what is left on each plan, open [Usage](/deploy/usage/).

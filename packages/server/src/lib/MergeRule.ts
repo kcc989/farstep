@@ -1,0 +1,70 @@
+import { grantHolds, MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract/Merge";
+import { fits } from "./ReviewAgents.ts";
+
+/** What the rule looks at in one change. */
+export interface Facts {
+  /** Every path it touches, also the old name of a moved file. Null: not all could be read. */
+  readonly files: ReadonlyArray<string> | null;
+  /** Added and removed lines. Null: not known. */
+  readonly lines: number | null;
+  /** The verifier ran this commit, and all of it passed (`proofState`). */
+  readonly proved: boolean;
+}
+
+/** Why a change without proof waits. A review that ends can answer it. */
+export const NO_PROOF =
+  'Nothing shows that it works yet, and the merge rule needs proof. Press "Check that it works" on the change.';
+
+export type Verdict =
+  | { readonly allowed: MergeAllowed; readonly reason?: undefined }
+  | { readonly allowed: null; readonly reason: string };
+
+const asks = (reason: string): Verdict => ({ allowed: null, reason });
+
+/** Whether anything but a person can allow a merge now. */
+export const open = (rule: MergeRule, grant: MergeGrant | null, now: number) =>
+  rule.mode === "auto" || grantHolds(grant, now);
+
+/** Why the paths of a change need a person, or null. */
+const pathProblem = (rule: MergeRule, files: Facts["files"]) => {
+  const patterns = rule.askPaths.filter((path) => path.trim() !== "");
+
+  if (patterns.length === 0) return null;
+
+  if (files === null) return "The change is too large to read whole, so its paths are not known.";
+
+  const found = files.find((file) => fits(patterns, [file]));
+
+  return found === undefined ? null : `It changes ${found}, which always asks.`;
+};
+
+/**
+ * Whether a finished change may merge with no question. The person who gave a grant looked at
+ * no single change, so the paths that always ask still ask, unless the grant names them too.
+ */
+export const decide = (
+  rule: MergeRule,
+  grant: MergeGrant | null,
+  facts: Facts,
+  now: number,
+): Verdict => {
+  if (!open(rule, grant, now)) return asks("The merge rule asks you each time.");
+
+  const path = pathProblem(rule, facts.files);
+
+  if (grantHolds(grant, now) && (path === null || grant.allPaths))
+    return { allowed: MergeAllowed.cases.Grant.make({ by: grant.by, until: grant.until }) };
+
+  if (path !== null) return asks(path);
+
+  if (rule.maxLines !== null && facts.lines === null)
+    return asks("Its size is not known, and the merge rule has a size limit.");
+
+  if (rule.maxLines !== null && facts.lines !== null && facts.lines > rule.maxLines)
+    return asks(`It changes ${facts.lines} lines. The merge rule allows ${rule.maxLines}.`);
+
+  // Last: the other reasons need a person whatever a new check says.
+  if (rule.needsProof && !facts.proved) return asks(NO_PROOF);
+
+  return { allowed: MergeAllowed.cases.Rule.make({}) };
+};

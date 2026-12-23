@@ -5,18 +5,21 @@ import {
   type GitHubRepositories,
   type GitHubRepository,
   type GitHubStatus,
-  slugIn,
 } from "@farstep/contract/GitHub";
-import { Repository } from "@farstep/contract/Project";
+import { type Named, repositoriesIn } from "@farstep/contract/GitHosts";
+import { GITHUB, GitServer, Repository } from "@farstep/contract/Project";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
+import type { View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  FindGitHostRepo,
   FindGitHubRepo,
   GetGitHub,
   GetMe,
+  ListGitHostRepos,
   ListGitHubRepos,
   StartGitHubApp,
 } from "../client/Rpc.ts";
@@ -33,8 +36,8 @@ const PickerMessage = UiSchema.TaggedEnum({
   Started: { url: Schema.NullOr(Schema.String) },
   ChangedQuery: { value: Schema.String },
   Moved: { index: Schema.Number },
-  Picked: { slug: Schema.String, branch: Schema.String },
-  ClickedFind: { slug: Schema.String },
+  Picked: { repository: Repository },
+  ClickedFind: { server: GitServer, slug: Schema.String },
   ClickedClose: {},
 });
 
@@ -50,17 +53,37 @@ type H = Html.H<PickerMsg>;
 /** More rows than this are not read by anyone: the person types instead. */
 const SHOWN = 60;
 
-const matching = (repositories: ReadonlyArray<GitHubRepository>, query: string) => {
-  const words = (slugIn(query) ?? query).toLowerCase().split(/\s+/);
+/** A repository and the Git host it is on. */
+interface Row {
+  readonly server: GitServer;
+  readonly repo: GitHubRepository;
+}
 
-  return repositories.filter((repo) => {
-    const text = `${repo.slug} ${repo.description ?? ""}`.toLowerCase();
+const isGitHub = (server: GitServer) => server.address === GITHUB.address;
+
+/** What people call the host. */
+const hostLabel = (server: GitServer) => (isGitHub(server) ? "GitHub" : server.address);
+
+const matching = (rows: ReadonlyArray<Row>, query: string, named: Named | undefined) => {
+  const words = (named?.slug ?? query).toLowerCase().split(/\s+/);
+
+  return rows.filter(({ server, repo }) => {
+    const text = `${repo.slug} ${repo.description ?? ""} ${hostLabel(server)}`.toLowerCase();
 
     return words.every((word) => text.includes(word));
   });
 };
 
 const sameSlug = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+const isRow = (row: Row, { server, slug }: Named) =>
+  row.server.address === server.address && sameSlug(row.repo.slug, slug);
+
+/** What the project keeps. github.com is the host that is not written down. */
+const pickedOf = (server: GitServer, slug: string, defaultBranch: string) =>
+  PickerMessage.Picked({
+    repository: isGitHub(server) ? { slug, defaultBranch } : { slug, defaultBranch, server },
+  });
 
 const outside = (h: H, href: string, label: string, primary = false) =>
   h.a
@@ -127,19 +150,23 @@ const connect = (
 
 const repoRow = (
   h: H,
-  repo: GitHubRepository,
+  { server, repo }: Row,
   options: { readonly selected: boolean; readonly added: boolean; readonly note: string | null },
 ) => {
-  const [owner = "", name = ""] = repo.slug.split("/");
+  const cut = repo.slug.lastIndexOf("/") + 1;
+
+  const about = [isGitHub(server) ? null : server.address, options.note ?? repo.description]
+    .filter((part) => part !== null && part !== "")
+    .join(" · ");
 
   return h.button
-    .key(repo.slug)
+    .key(`${server.address}/${repo.slug}`)
     .class("repo-row", options.selected && "selected")
     .attr("type", "button")
     .attr("role", "option")
     .attr("aria-selected", options.selected ? "true" : "false")
     .disabled(options.added)
-    .on("click", PickerMessage.Picked({ slug: repo.slug, branch: repo.defaultBranch }))
+    .on("click", pickedOf(server, repo.slug, repo.defaultBranch))
     .children(
       h.span
         .class("repo-row-glyph")
@@ -150,10 +177,11 @@ const repoRow = (
         .children(
           h.span
             .class("repo-row-name")
-            .children(h.span.class("repo-row-owner").children(`${owner}/`), name),
-          options.note === null && repo.description === null
-            ? null
-            : h.span.class("repo-row-sub").children(options.note ?? repo.description ?? ""),
+            .children(
+              h.span.class("repo-row-owner").children(repo.slug.slice(0, cut)),
+              repo.slug.slice(cut),
+            ),
+          about === "" ? null : h.span.class("repo-row-sub").children(about),
         ),
       h.span
         .class("repo-row-meta")
@@ -177,11 +205,31 @@ const notFound = (h: H, slug: string, status: GitHubStatus) => {
         ? h.button
             .class("repo-link")
             .attr("type", "button")
-            .on("click", PickerMessage.Picked({ slug, branch: "main" }))
+            .on("click", pickedOf(GITHUB, slug, "main"))
             .children("Add it anyway")
         : outside(h, install.manageUrl, "Change access"),
     );
 };
+
+/** What stands below the list while a repository is looked up by name, and after. */
+const lookupNote = <A, E>(
+  h: H,
+  host: string,
+  result: AsyncResult.AsyncResult<A | null, E>,
+  missing: View.Input<PickerMsg>,
+) =>
+  AsyncResult.match(result, {
+    onInitial: () => h.p.class("repo-note").children(`Looking on ${host}`),
+    onFailure: ({ cause }) => {
+      const error = Cause.squash(cause);
+
+      return h.p
+        .class("repo-note bad")
+        .attr("role", "alert")
+        .children(error instanceof Invalid ? error.message : `${host} could not be read.`);
+    },
+    onSuccess: ({ value }) => (value === null ? missing : null),
+  });
 
 const NO_REPOS: GitHubRepositories = { repositories: [], truncated: [], failed: [] };
 
@@ -195,8 +243,8 @@ export const RepoPicker = Html.component({
   model: Schema.Struct({
     query: Schema.String,
     index: Schema.Number,
-    /** The owner/name to look up on GitHub, once asked for. */
-    find: Schema.NullOr(Schema.String),
+    /** The repository to look up on its host, once asked for. */
+    find: Schema.NullOr(Schema.Struct({ server: GitServer, slug: Schema.String })),
     /** Making the App: "asked" while the link is on its way. */
     start: Schema.Literals(["none", "asked", "ready", "failed"]),
     startUrl: Schema.NullOr(Schema.String),
@@ -217,7 +265,16 @@ export const RepoPicker = Html.component({
     },
     found: {
       query: FindGitHubRepo,
-      args: ({ model }) => (model.find === null ? undefined : { slug: model.find }),
+      args: ({ model }) =>
+        model.find === null || !isGitHub(model.find.server) ? undefined : { slug: model.find.slug },
+    },
+    hosted: { query: ListGitHostRepos, args: () => ({}) },
+    foundOnHost: {
+      query: FindGitHostRepo,
+      args: ({ model }) =>
+        model.find === null || isGitHub(model.find.server)
+          ? undefined
+          : { address: model.find.server.address, slug: model.find.slug },
     },
   },
 })
@@ -246,11 +303,9 @@ export const RepoPicker = Html.component({
         $.evolve({ start: url === null ? ("failed" as const) : ("ready" as const), startUrl: url }),
       ChangedQuery: ($, { value }) => $.evolve({ query: value, index: 0, find: null }),
       Moved: ($, { index }) => $.evolve({ index }),
-      ClickedFind: ($, { slug }) => $.evolve({ find: slug, index: 0 }),
-      Picked: ($, { slug, branch }) =>
-        $.evolve({ query: "", index: 0, find: null }).emit(
-          PickerEvents.Picked({ repository: { slug, defaultBranch: branch } }),
-        ),
+      ClickedFind: ($, { server, slug }) => $.evolve({ find: { server, slug }, index: 0 }),
+      Picked: ($, { repository }) =>
+        $.evolve({ query: "", index: 0, find: null }).emit(PickerEvents.Picked({ repository })),
       ClickedClose: ($) => $.emit(PickerEvents.Closed()),
     },
     view: (h, model) => {
@@ -267,59 +322,89 @@ export const RepoPicker = Html.component({
           onSuccess: () => false,
         });
 
-      const found: GitHubLookup | null =
-        model.find === null ? null : AsyncResult.getOrElse(h.queries.found, () => null);
+      const hosted = AsyncResult.getOrElse(h.queries.hosted, () => []);
 
-      const matches = matching(listed.repositories, model.query);
+      const all: ReadonlyArray<Row> = [
+        ...listed.repositories.map((repo) => ({ server: GITHUB, repo })),
+        ...hosted.flatMap(({ server, repositories }) =>
+          repositories.map((repo) => ({ server, repo })),
+        ),
+      ];
+
+      const onGitHub: GitHubLookup | null =
+        model.find === null || !isGitHub(model.find.server)
+          ? null
+          : AsyncResult.getOrElse(h.queries.found, () => null);
+
+      const onHost =
+        model.find === null || isGitHub(model.find.server)
+          ? null
+          : AsyncResult.getOrElse(h.queries.foundOnHost, () => null);
+
+      const found: Row | null =
+        onGitHub !== null
+          ? { server: GITHUB, repo: onGitHub.repository }
+          : onHost !== null && model.find !== null
+            ? { server: model.find.server, repo: onHost }
+            : null;
+
+      const named = repositoriesIn(
+        model.query,
+        hosted.map(({ server }) => server),
+      );
+
+      const isListed = (row: Row) =>
+        all.some((other) => isRow(other, { server: row.server, slug: row.repo.slug }));
 
       const rows =
-        found === null ||
-        listed.repositories.some((repo) => sameSlug(repo.slug, found.repository.slug))
-          ? matches.slice(0, SHOWN)
-          : [found.repository];
+        found === null || isListed(found)
+          ? matching(all, model.query, named[0]).slice(0, SHOWN)
+          : [found];
 
-      const typed = slugIn(model.query);
-
-      /** A whole name that the list does not have: GitHub may know it. */
+      /** Whole names that the lists do not have: their hosts may know them. */
       const unknown =
-        typed !== null &&
-        model.find === null &&
-        !loading &&
-        !listed.repositories.some((repo) => sameSlug(repo.slug, typed))
-          ? typed
-          : null;
+        model.find === null && !loading
+          ? named.filter((item) => !all.some((row) => isRow(row, item)))
+          : [];
 
       const isTaken = (slug: string) => h.props.taken.some((item) => sameSlug(item, slug));
-      const count = rows.length + (unknown === null ? 0 : 1);
+      const count = rows.length + unknown.length;
       const index = Math.min(model.index, Math.max(0, count - 1));
 
       const choose = () => {
         const row = rows[index];
 
         if (row !== undefined)
-          return isTaken(row.slug)
+          return isTaken(row.repo.slug)
             ? undefined
-            : PickerMessage.Picked({ slug: row.slug, branch: row.defaultBranch });
+            : pickedOf(row.server, row.repo.slug, row.repo.defaultBranch);
 
-        return unknown === null ? undefined : PickerMessage.ClickedFind({ slug: unknown });
+        const item = unknown[index - rows.length];
+
+        return item === undefined ? undefined : PickerMessage.ClickedFind(item);
       };
 
       const lookup =
         model.find === null
           ? null
-          : AsyncResult.match(h.queries.found, {
-              onInitial: () => h.p.class("repo-note").children("Looking on GitHub"),
-              onFailure: ({ cause }) => {
-                const error = Cause.squash(cause);
-
-                return h.p
-                  .class("repo-note bad")
-                  .attr("role", "alert")
-                  .children(error instanceof Invalid ? error.message : "GitHub could not be read.");
-              },
-              onSuccess: ({ value }) =>
-                value === null && status !== null ? notFound(h, model.find ?? "", status) : null,
-            });
+          : isGitHub(model.find.server)
+            ? lookupNote(
+                h,
+                "GitHub",
+                h.queries.found,
+                status === null ? null : notFound(h, model.find.slug, status),
+              )
+            : lookupNote(
+                h,
+                model.find.server.address,
+                h.queries.foundOnHost,
+                h.p
+                  .class("repo-note")
+                  .attr("role", "status")
+                  .children(
+                    `The token for ${model.find.server.address} cannot see ${model.find.slug}. Check the name, or what the token may read.`,
+                  ),
+              );
 
       const failedAccounts = listed.failed.join(", ");
 
@@ -332,7 +417,7 @@ export const RepoPicker = Html.component({
               "placeholder",
               connected ? "Search repositories" : "owner/name of a public repository",
             )
-            .attr("aria-label", "Search repositories, or paste a GitHub address")
+            .attr("aria-label", "Search repositories, or paste the address of one")
             .attr("autocomplete", "off")
             .attr("spellcheck", "false")
             .attr("data-1p-ignore", "")
@@ -391,35 +476,37 @@ export const RepoPicker = Html.component({
               .attr("role", "listbox")
               .attr("aria-label", "Repositories")
               .children(
-                rows.map((repo, at) =>
-                  repoRow(h, repo, {
+                rows.map((row, at) =>
+                  repoRow(h, row, {
                     selected: at === index,
-                    added: isTaken(repo.slug),
+                    added: isTaken(row.repo.slug),
                     note:
-                      found !== null &&
-                      !found.connected &&
-                      sameSlug(found.repository.slug, repo.slug)
+                      onGitHub !== null &&
+                      !onGitHub.connected &&
+                      isRow(row, { server: GITHUB, slug: onGitHub.repository.slug })
                         ? "Agents can read it. To push, install the App on it."
                         : null,
                   }),
                 ),
-                unknown === null
-                  ? null
-                  : h.button
-                      .key("find")
-                      .class("repo-row", index === rows.length && "selected")
-                      .attr("type", "button")
-                      .attr("role", "option")
-                      .attr("aria-selected", index === rows.length ? "true" : "false")
-                      .on("click", PickerMessage.ClickedFind({ slug: unknown }))
-                      .children(
-                        h.span.class("repo-row-glyph").children(icon(h, "search", 15)),
-                        h.span
-                          .class("repo-row-text")
-                          .children(
-                            h.span.class("repo-row-name").children(`Find ${unknown} on GitHub`),
-                          ),
-                      ),
+                unknown.map((item, at) =>
+                  h.button
+                    .key(`find ${item.server.address}`)
+                    .class("repo-row", index === rows.length + at && "selected")
+                    .attr("type", "button")
+                    .attr("role", "option")
+                    .attr("aria-selected", index === rows.length + at ? "true" : "false")
+                    .on("click", PickerMessage.ClickedFind(item))
+                    .children(
+                      h.span.class("repo-row-glyph").children(icon(h, "search", 15)),
+                      h.span
+                        .class("repo-row-text")
+                        .children(
+                          h.span
+                            .class("repo-row-name")
+                            .children(`Find ${item.slug} on ${hostLabel(item.server)}`),
+                        ),
+                    ),
+                ),
               ),
         lookup,
         connected && !loading && count === 0 && model.find === null
@@ -428,12 +515,20 @@ export const RepoPicker = Html.component({
               .children(
                 model.query === ""
                   ? "The App may not use any repository yet."
-                  : "Nothing matches. Type owner/name to look on all of GitHub.",
+                  : "Nothing matches. Type owner/name to find one by name.",
               )
           : null,
         listed.failed.length === 0
           ? null
           : h.p.class("repo-note").children(`GitHub did not answer for ${failedAccounts}.`),
+        hosted
+          .filter(({ problem }) => problem !== null)
+          .map(({ server, problem }) =>
+            h.p
+              .key(server.address)
+              .class("repo-note")
+              .children(problem ?? ""),
+          ),
         listed.truncated.length === 0
           ? null
           : h.p
@@ -460,6 +555,8 @@ export const RepoPicker = Html.component({
       GetMe.layer,
       ListGitHubRepos.layer,
       FindGitHubRepo.layer,
+      ListGitHostRepos.layer,
+      FindGitHostRepo.layer,
       StartGitHubApp.layer,
     ]),
   );

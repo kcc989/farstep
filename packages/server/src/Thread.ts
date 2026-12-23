@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { PullRequestCheck, WorkspaceSize } from "@farstep/contract/Api";
+import type { PullRequestCheck } from "@farstep/contract/Api";
 import {
   Controls,
   type ControlsPatch,
@@ -7,6 +7,7 @@ import {
   mcpToolKey,
   patchControls,
   githubAccess,
+  WORKFLOW_PUSH,
   linearAccess,
   PROXY_KEYS,
   resolveControls,
@@ -20,12 +21,26 @@ import {
   type BrowserInput,
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
+import { DEFAULT_SIZE, WorkspaceSize } from "@farstep/contract/Environment";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { codeForkRemote, codeRemote, Repository, repositoryHost } from "@farstep/contract/Project";
+import { CommitAuthor, DEFAULT_COMMIT } from "@farstep/contract/Preferences";
+import {
+  CONTEXT_HOST,
+  MergeMethod as MergeMethodSetting,
+  codeForkRemote,
+  codeRemote,
+  Repository,
+  type GitServer,
+  repositoryHost,
+  serverOf,
+  GITHUB,
+} from "@farstep/contract/Project";
 import {
   Attachment,
+  attachmentPath,
+  Forwarded,
+  MAX_ATTACHMENTS,
   Author,
-  type ChangeRequest,
   Entry,
   NO_SPEND,
   RESUMED_NOTICE,
@@ -38,16 +53,21 @@ import {
   type McpInputAnswer,
   type WorkerReport,
   compactCommand,
+  shellCommand,
   isEmoji,
   type Reaction,
   autoFixes,
+  changeAt,
+  changesOf,
+  mainChangeOf,
+  sameRepo,
+  withChanges,
+  type ThreadChange,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -76,26 +96,33 @@ import {
   type PiConversationId,
   type PiEntryId,
   type PiHost,
+  type StoppedAnswer,
   sample,
 } from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
+import Merges from "./Merges.ts";
 import Owner from "./Owner.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as Box from "./lib/Box.ts";
-import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
+import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
+import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
+import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import { CheckSummary } from "@farstep/contract/Checks";
+import { type Host, type PullAt, pullAt } from "./lib/GitHost.ts";
+import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
-import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
+import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { REACT_TOOL } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
@@ -109,20 +136,33 @@ import * as Artifacts from "./lib/Artifacts.ts";
 import * as McpThread from "./lib/McpThread.ts";
 import {
   GITHUB_PLACEHOLDER,
-  GITHUB_SYSTEM_HEADER,
+  type GitCaller,
   InterceptProps,
+  STEP_HEADER,
   UpcallBody,
   vendorHosts,
 } from "./lib/Props.ts";
+import * as WorkTree from "./lib/WorkTree.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import * as MergeMethod from "./lib/MergeMethod.ts";
+import { type After, MergeResult, type Ticket } from "./lib/MergeQueue.ts";
+import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as Prompt from "./lib/Prompt.ts";
-import * as Routing from "./lib/Routing.ts";
+import * as Conversation from "./lib/Conversation.ts";
 import * as Draft from "./lib/Draft.ts";
+import * as Routing from "./lib/Routing.ts";
+import * as Share from "./lib/Share.ts";
 import * as Runs from "./lib/Runs.ts";
+import type { DiffScope } from "@farstep/contract/Review";
+import { MessageSource } from "@farstep/contract/Run";
+import * as Report from "./lib/Report.ts";
+import { sourceOf } from "./lib/Source.ts";
+import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
+import * as Pages from "./lib/Pages.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
-import { isFetchTool, isKnownWebHost, isSearchTool, linkedHosts } from "@farstep/contract/Web";
+import { isSearchTool } from "@farstep/contract/Web";
 import { ProjectFiles } from "./Storage.ts";
 import { Workspace } from "./Workspace.ts";
 
@@ -150,12 +190,18 @@ interface WakeHooks {
 
 /** Merges this thread's change, once the merge job exists. `head`: only that commit. */
 interface LandHooks {
-  run: (head: string | null) => Effect.Effect<boolean, never, RuntimeContext>;
+  run: Effect.Effect<boolean, never, RuntimeContext>;
+  /** Look at the merge again in a minute. */
+  again: Effect.Effect<void, never, RuntimeContext>;
+  /** The same after this time. */
+  look: (afterMs: number) => Effect.Effect<void, never, RuntimeContext>;
 }
 
-/** Request ids that Farstep makes: such a message is not the owner's own. */
-export const MACHINE_REQUEST =
-  /^(?:relay|route|sched|agent|issue|github-issue|evt|linear|autofix|review|appr|mcp|wake|ci|ask|react)[:-]/;
+/** The report that the agent gave in the running turn. */
+const REPORTED = "reported";
+
+/** The workspace setup prints this before the name of a repository that it could not check out. */
+const NOT_READY = "farstep-not-ready:";
 
 /** The message that has the agent's 👀, until the agent answers. */
 const SEEN_ON = "react:seen";
@@ -165,11 +211,29 @@ const REACTED_IN = "react:turn";
 
 const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
 
-/** The commit whose merge the owner approved, for the end of this turn. */
+/** A merge waits for the end of this turn. */
 const LAND_AFTER = "land-after";
 
-/** The commit that the running merge may take; none when the owner pressed Merge. */
-const LAND_HEAD = "land-head";
+/** The answer that was stopped last, for the next message to an agent on the Pi harness. */
+const PI_STOPPED = "pi:stopped";
+
+/** The changes that an agent asked to merge and the owner approved; none: merge all. */
+const LAND_ONLY = "land-only";
+
+/** An approval holds for one commit of the change to one repository. */
+const Approved = Schema.Array(Schema.Struct({ repository: Schema.String, head: Schema.String }));
+
+/** How the project wants the merge done (`MergeMethod`), as it was when it was asked for. */
+const LAND_METHOD = "land-method";
+
+/** A merge is on, until this time. It outlives the state "Landing", which a turn replaces. */
+const LAND_UNTIL = "land-until";
+
+/** How long a merge may wait for GitHub's checks. */
+const LAND_MS = 2 * 60 * 60_000;
+
+/** A command that writes without a pause has no save with all its files. */
+const SAVE_TRIES = 3;
 
 /** Standing context the project hands a thread with each message. */
 export const TurnContext = Schema.Struct({
@@ -187,6 +251,11 @@ export const TurnContext = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /** The size of the project's workspaces. */
+  size: Schema.optionalKey(WorkspaceSize),
+  /** The zone of the person the thread works for, and who its commits are by. */
+  timeZone: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  commit: Schema.optionalKey(CommitAuthor),
   /** Environment variables, exported in every command the agent runs. */
   envVars: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
@@ -213,18 +282,29 @@ export const TurnContext = Schema.Struct({
   ),
   /** Settings and project layers of agent controls; the chat's own layer goes on top. */
   controls: Schema.optionalKey(Schema.Array(Controls)),
+  /** The space that keeps the System One trial's records. Null: the trial is off. */
+  trial: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /** The space of the project, whose credentials the thread may use. Missing on older contexts. */
+  space: Schema.optionalKey(Schema.String),
   /** Only for a reviewer: the commit that its workspace shows. */
   review: Schema.optionalKey(ReviewAgents.Target),
 });
 
 export type TurnContext = typeof TurnContext.Type;
 
+/** How often a waiting message is offered to an agent in the middle of a step. */
+const OFFER_EVERY = "3 seconds";
+
 const Queued = Schema.Struct({
   requestId: Schema.String,
+  /** Read it with `sourceOf`: messages stored before this field have none. */
+  source: Schema.optional(MessageSource),
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   /** In a shared project: who wrote it, or whose work it carries on. */
   author: Schema.optionalKey(Author),
+  /** `text` is a person's message to the project chat. */
+  forwarded: Schema.optionalKey(Forwarded),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
 });
@@ -233,9 +313,11 @@ type Queued = typeof Queued.Type;
 
 const Turn = Schema.Struct({
   requestId: Schema.String,
+  source: Schema.optional(MessageSource),
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   author: Schema.optionalKey(Author),
+  forwarded: Schema.optionalKey(Forwarded),
   /** Deliveries of this turn so far; above zero means resume. */
   attempt: Schema.Number,
   /** Retryable adapter failures in a row. */
@@ -254,10 +336,14 @@ const Turn = Schema.Struct({
 
 type Turn = typeof Turn.Type;
 
-const WebHosts = Schema.Array(Schema.String);
+/** What the probe's workspace asks `customize` for: words, a hook and a button. */
+const PROBE_SKILL = "---\nname: probe\ndescription: For the probe.\n---\n\nDo nothing.\n";
 
-/** The newest hosts kept for a chat's page reads. */
-const MAX_WEB_HOSTS = 500;
+const PROBE_HOOKS = JSON.stringify({
+  hooks: { Stop: [{ hooks: [{ type: "command", command: "true" }] }] },
+});
+
+const PROBE_BUTTONS = JSON.stringify([{ label: "Probe", message: "Do nothing." }]);
 
 const Meta = Schema.Struct({
   summary: ThreadSummary,
@@ -283,15 +369,55 @@ const Meta = Schema.Struct({
   controls: Schema.optionalKey(Controls),
   /** What people wrote to each other since the last turn, for the next one. */
   heard: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Commands that people ran with `!` since the last turn, with their output, for the next one. */
+  ran: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Emoji that people put on the agent's messages since the last turn, for the next one. */
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
+  /** The forwarded part of the message that a rewind removed, for the one that replaces it. */
+  rewoundForward: Schema.optionalKey(Forwarded),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
   autoFix: Schema.optionalKey(AutoFix.Seen),
+  /** The same for each repository, once it handled something there. */
+  autoFixOf: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ repository: Schema.String, seen: AutoFix.Seen })),
+  ),
 });
 
 type Meta = typeof Meta.Type;
+
+const isStored = (repo: Repository) => repositoryHost(repo) === "farstep";
+
+const seenOf = (current: Meta, repository: string) =>
+  current.autoFixOf?.find((item) => sameRepo(item.repository, repository))?.seen ??
+  current.autoFix ??
+  AutoFix.fresh(Date.now());
+
+const withSeen = (current: Meta, repository: string, seen: AutoFix.Seen): Meta => ({
+  ...current,
+  autoFixOf: [
+    ...(current.autoFixOf ?? []).filter((item) => !sameRepo(item.repository, repository)),
+    { repository, seen },
+  ],
+});
+
+/** The names that `change` tools know a thread's own changes by (ChangeTools.refOf). */
+const refsOf = (summary: ThreadSummary) =>
+  changesOf(summary).flatMap((change) => {
+    if (change.url === null) return [summary.id, `${summary.id}:${change.repository}`];
+
+    const at = changeAt(change.url);
+
+    return at === null ? [] : [`${at.repository}#${at.number}`];
+  });
+
+/** Repositories in a sentence. */
+const namesOf = (changes: ReadonlyArray<{ readonly repository: string }>) =>
+  changes.map((change) => change.repository).join(" and ");
+
+/** The verifier: the reviewer that has a shell and runs the change. */
+const runsChange = (current: Meta) => current.context?.review?.runs === true;
 
 export const ThreadInit = Schema.Struct({
   id: ThreadId,
@@ -309,6 +435,13 @@ export type EntryDraft = DistributiveOmit<Entry, "id" | "at">;
 
 /** Why `change_open` did nothing, as its result. */
 const notOpened = (text: string) => ({ text, isError: true });
+
+/** The commit that a merge left on the base, when the host says. */
+const mergeCommitOf = ({ host, slug, number }: PullAt) =>
+  host.pull(slug, number).pipe(
+    Effect.map((pull) => pull.mergeCommit),
+    Effect.orElseSucceed(() => null),
+  );
 
 /** What `ci_status` answers over MCP. */
 const CiAnswer = Schema.Struct({
@@ -328,6 +461,10 @@ const UPCALL_TRIES = 3;
 /** What the chat shows when a turn ends with no text from the model and no error. */
 export const NO_REPLY_NOTICE =
   "The model ended the turn without a reply. Send the message again, or choose another model.";
+
+/** The project chat reads the project's code, in a workspace that starts when it first does. */
+const readsCode = (current: Meta) =>
+  current.summary.kind === "orchestrator" && (current.context?.repositories ?? []).length > 0;
 
 const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`;
 
@@ -356,6 +493,10 @@ const forkable = (entry: Entry) =>
 
 const CARRY_LIMIT = 60_000;
 
+/** Entries in one storage read, and the most reads, when another agent reads this thread. */
+const READ_PAGE = 200;
+const READ_PAGES = 10;
+
 /** The conversation as text, one item for each entry that says something. */
 const conversationLines = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry): ReadonlyArray<string> =>
@@ -366,7 +507,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
           : Team.withAuthor(value.text, value.author),
       ],
       Assistant: (value) => [
-        `You: ${value.text}`,
+        `${value.shell === true ? "Output of the owner's command" : "You"}: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
         ...(value.reactions ?? []).map(
           (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
         ),
@@ -398,7 +539,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
  */
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
-  why: "rewound" | "forked" | "switched" | "restarted",
+  why: "rewound" | "rewoundFiles" | "forked" | "switched" | "restarted",
 ) => {
   const lines = conversationLines(entries);
 
@@ -414,6 +555,8 @@ export const carryOf = (
 const Suggestion = Schema.Struct({ after: Schema.String, text: Schema.NullOr(Schema.String) });
 
 const CARRY_HEADS = {
+  rewoundFiles:
+    "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. The files are back as they were at that point too, in a new commit on your branch.",
   rewound:
     "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. Files and branches were not changed.",
   forked:
@@ -449,6 +592,15 @@ const RESTED_KEY = "box:rested";
 
 /** Marks a workspace whose clones and setup are done. A restored one has it. */
 const READY_FILE = "/var/farstep/ready";
+
+/** Shell: what runs after this is the project's setup, which is not a git step of Farstep. */
+const NO_STEP = "unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0";
+
+/** Why the verifier's result cannot be taken now. */
+const proofRefused = (problem: string) => ({ ok: false as const, problem });
+
+/** What the verifier's result must cover, read from git at the start of its turn. */
+const SCENARIOS_KEY = "scenarios";
 
 /** The key of a thread's provider session: a new key is a new session with no earlier turns. */
 const sessionKeyOf = (choice: ModelChoice, generation: number) =>
@@ -493,9 +645,32 @@ const askedIn = (turn: Turn) => ({
   attachments: [turn, ...(turn.joined ?? [])].flatMap((item) => item.attachments ?? []),
 });
 
+/** The forwarded part of a message, for a copy of it. */
+const passedOn = (forwarded: Forwarded | undefined) =>
+  forwarded === undefined ? {} : { forwarded };
+
 /** A message as the agent reads it. Only a person's own words carry their name. */
-const spoken = (item: Pick<Queued, "requestId" | "text" | "author">) =>
-  MACHINE_REQUEST.test(item.requestId) ? item.text : Team.withAuthor(item.text, item.author);
+const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
+  if (item.forwarded !== undefined)
+    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded.note);
+
+  return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
+};
+
+/** The command of a message with `!`. Only a person runs one, and only where a workspace is. */
+const shellIn = (
+  current: Meta,
+  item: Pick<Queued, "requestId" | "source" | "text" | "forwarded">,
+) =>
+  current.summary.kind === "worker" && sourceOf(item) === "person" && item.forwarded === undefined
+    ? shellCommand(item.text)
+    : null;
+
+/** Says that the marks of this entry are from before a command with `!`, not an agent's turn. */
+const shellMarkKey = (seq: number) => `shell-mark:${seq}`;
+
+/** The commands with `!` that a thread keeps for its next turn. */
+const RAN_LIMIT = 10;
 
 /** The messages between people that a thread keeps for its next turn. */
 const HEARD_LIMIT = 100;
@@ -507,25 +682,14 @@ const slug = (text: string) =>
     .replaceAll(/^-+|-+$/g, "")
     .slice(0, 40);
 
-const stateOfReport = (report: WorkerReport): ThreadState => {
-  if (report.outcome === "done") return report.prUrl === null ? "Idle" : "ReadyForReview";
+const stateOfReport = (report: WorkerReport, changes: ReadonlyArray<ThreadChange>): ThreadState => {
+  if (report.outcome === "done")
+    return changes.some((change) => change.state === "open") ? "ReadyForReview" : "Idle";
 
   return "WaitingOnYou";
 };
 
-const waitingReasonOf = (report: WorkerReport) => {
-  if (report.outcome === "blocked") return report.summary;
-
-  if (report.outcome === "failed") return `Failed: ${report.failureCause ?? report.summary}`;
-
-  return null;
-};
-
 const quote = Box.quote;
-
-/** Prints the saved branch, or GitHub's default when the repository has no such branch. */
-const baseOf = (saved: string) =>
-  `git ls-remote --exit-code --heads origin ${quote(saved)} >/dev/null && echo ${quote(saved)} || git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\\(.*\\)\tHEAD$|\\1|p'`;
 
 /** The skills section without the skills this chat turned off (one `- name: …` line each). */
 const skillsFor = (prompt: string, controls: EffectiveControls) =>
@@ -572,7 +736,8 @@ const githubPrompt = (controls: EffectiveControls) => {
 
   return [
     "# GitHub",
-    "The `gh` CLI and git are signed in to GitHub through the network proxy. Never print, ask for or set a token. Use `gh issue list/view/comment`, `gh pr view/diff/checks/review/comment` and `gh api` for issues, pull requests and reviews.",
+    "The `gh` CLI and git are signed in to GitHub through the network proxy. Never print, ask for or set a token. Use `gh issue list/view/comment`, `gh pr view/diff/checks/review/comment` and `gh api` for issues, pull requests and reviews. They reach the repositories of this project, and public data of others.",
+    "A push that changes a file in `.github/workflows` needs the owner's yes, because workflows run with the repository's secrets, so your own `git push` of one is refused. Commit it and call `change_open`: it asks the owner. When they said yes, call it again and change nothing in between.",
     access.write === "allow"
       ? ""
       : "GitHub is read-only for this chat: do not comment, review, open issues or pull requests yourself; tell the owner what you would do and ask.",
@@ -605,66 +770,74 @@ const linearPrompt = (
     .join("\n");
 };
 
-/** owner/repo and number from a GitHub pull request URL. */
-const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
+/** What an agent must know about the repositories in its workspace. */
+const codePrompt = (
+  repos: ReadonlyArray<Repository>,
+  worker: boolean,
+  controls: EffectiveControls,
+) => {
+  const places = WorkTree.placesOf(repos);
+  const stored = repos.filter(isStored);
 
-const GithubPull = Schema.Struct({ head: Schema.Struct({ sha: Schema.String }) });
+  const several =
+    places.length < 2
+      ? []
+      : [
+          "# The repositories in your workspace",
+          ...places.map((place) => `- ${place.repo.slug} in /workspace/${place.dir}`),
+          worker
+            ? `You start in the first one, and the setup script ran there. Your branch is checked out in each. When the task needs work in more than one, do it: commit in each repository that you change, on that branch. Farstep pushes them and opens one change for each at the end of your turn. Leave the others as they are, and say in your report which change must be merged first, if the order matters.`
+            : "",
+        ];
 
-const GithubCheckRun = Schema.Struct({
-  name: Schema.String,
-  status: Schema.String,
-  conclusion: Schema.NullOr(Schema.String),
-  started_at: Schema.NullOr(Schema.String),
-  completed_at: Schema.NullOr(Schema.String),
-});
+  const farstep =
+    stored.length === 0
+      ? []
+      : [
+          "# Repositories stored in Farstep",
+          `These repositories are not on a Git host: ${stored.map((repo) => `${repo.slug} (default branch ${repo.defaultBranch})`).join(", ")}. Their git remote goes through the network proxy, which signs in for you. Never use \`gh\` for them: they have no pull requests or issues.`,
+          "Your checkout of such a repository is your thread's own copy: the remote `origin` is that copy, and the remote `base` is the project's repository, which you can read but not change. Commit on your branch. Your work is pushed to your copy for you at the end of each turn, and the owner reads and merges the change in the app. When a turn starts and when it ends, newer work on the default branch of `base` is merged into your branch for you if it merges cleanly, so files can change between turns. When it does not merge cleanly, run `git fetch base`, merge the default branch of `base`, fix the conflicts and commit.",
+        ];
 
-const GithubCheckRuns = Schema.Struct({ check_runs: Schema.Array(GithubCheckRun) });
+  const access = githubAccess(controls);
 
-const checkOf = (run: typeof GithubCheckRun.Type): PullRequestCheck => {
-  const finished = run.status === "completed";
+  const hosts = GitServers.serversOf(repos)
+    .filter((server) => server.address !== GITHUB.address)
+    .flatMap((server) => {
+      const slugs = GitServers.slugsOn(server, repos);
 
-  const state = !finished
-    ? "pending"
-    : run.conclusion === "success"
-      ? "success"
-      : run.conclusion === "failure" ||
-          run.conclusion === "timed_out" ||
-          run.conclusion === "cancelled" ||
-          run.conclusion === "action_required"
-        ? "failure"
-        : "neutral";
+      return [
+        `# ${server.kind === "gitlab" ? "GitLab" : "GitHub Enterprise"} at ${server.address}`,
+        access.read
+          ? `${slugs.join(", ")} ${slugs.length === 1 ? "is" : "are"} there, not on github.com. The network proxy signs git in to ${slugs.length === 1 ? "it" : "them"}. ${
+              server.kind === "gitlab"
+                ? `For issues, merge requests and pipelines, call ${GitServers.apiUrl(server, `/projects/${encodeURIComponent(slugs[0] ?? "")}/...`)} with curl and no token: the proxy adds it, for these projects only. Write the path of the project like that, not its number. \`gh\` does not work there.`
+                : `Put GH_HOST=${server.address} before each \`gh\` command for ${slugs.length === 1 ? "it" : "them"}.`
+            } Never print, ask for or set a token.`
+          : "Access to it is turned off for this chat.",
+        access.read && access.write !== "allow"
+          ? "It is read-only for this chat: do not comment, review, open issues or merge requests yourself; tell the owner what you would do and ask."
+          : "",
+      ];
+    });
 
-  const seconds =
-    finished && run.started_at !== null && run.completed_at !== null
-      ? Math.max(0, Math.round((Date.parse(run.completed_at) - Date.parse(run.started_at)) / 1000))
-      : null;
-
-  return { name: run.name, state, seconds };
+  return [...several, ...farstep, ...hosts].filter((line) => line !== "").join("\n");
 };
 
-const repoDir = (repo: Repository) => repo.slug.split("/").at(-1) ?? "repo";
+/**
+ * The files at the start of a turn: a git mark (WorkTree.mark) for each repository. Keyed by
+ * the last entry of that moment, so a rewind finds the one from before its message.
+ */
+const Marks = Schema.Record(Schema.String, Schema.String);
+const MARKS = "mark:";
+const marksKey = (seq: number) => `${MARKS}${String(seq).padStart(10, "0")}`;
 
-/** The remote a workspace clones: GitHub, or the proxy's host for a repository stored in Farstep. */
-const repoRemote = (repo: Repository) =>
-  repositoryHost(repo) === "farstep"
-    ? codeRemote(repo.slug)
-    : `https://github.com/${repo.slug}.git`;
+/** What the last turn changed in a repository, for when its workspace is not up. */
+const turnDiffKey = (repository: string) => `turn-diff:${repository}`;
 
-/** What an agent must know about repositories that are stored in Farstep, not on GitHub. */
-const codePrompt = (repos: ReadonlyArray<Repository>) => {
-  const stored = repos.filter((repo) => repositoryHost(repo) === "farstep");
-
-  if (stored.length === 0) return "";
-
-  return [
-    "# Repositories stored in Farstep",
-    `These repositories are not on GitHub: ${stored.map((repo) => `${repo.slug} (default branch ${repo.defaultBranch})`).join(", ")}. Their git remote goes through the network proxy, which signs in for you. Never use \`gh\` for them: they have no pull requests, issues or CI.`,
-    "Your checkout of the repository you work in is your thread's own copy: the remote `origin` is that copy, and the remote `base` is the project's repository, which you can read but not change. Commit on your branch. Your work is pushed to your copy for you at the end of each turn, and the owner reads and merges the change in the app. When a turn starts and when it ends, newer work on the default branch of `base` is merged into your branch for you if it merges cleanly, so files can change between turns. When it does not merge cleanly, run `git fetch base`, merge the default branch of `base`, fix the conflicts and commit.",
-  ].join("\n");
-};
-
-const DIFF_MARK = "--farstep-change-diff--";
-const CHANGE_DIFF_LIMIT = 300_000;
+/** The kept diff of a stored repository's change; before a thread had several, `change-diff`. */
+const OLD_DIFF = "change-diff";
+const diffKey = (repository: string) => `${OLD_DIFF}:${repository}`;
 
 const StoredDiff = Schema.Struct({ patch: Schema.String, truncated: Schema.Boolean });
 
@@ -678,6 +851,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
   Effect.gen(function* () {
     const box = yield* Workspace;
     const credentials = yield* Credential;
+    const merges = yield* Merges;
     const sandboxOf = yield* CodeMode.makeSandbox;
     const ai = yield* SystemOne.AiBinding;
     const owners = yield* Owner;
@@ -699,13 +873,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
     const shIn = (script: string, env?: Readonly<Record<string, string>>) =>
       Box.sh(
         box,
-        `cd ${WORKSPACE_CWD} && { [ ! -r ${ENV_FILE} ] || . ${ENV_FILE}; } && ${script}`,
+        // The login shell sets its own PATH, which has none of the image's commands.
+        `export PATH="/opt/farstep/bin:/root/.local/bin:$PATH"; cd ${WORKSPACE_CWD} && { [ ! -r ${ENV_FILE} ] || . ${ENV_FILE}; } && ${script}`,
         env,
       ).pipe(
         Effect.map((out) => ({ exitCode: out.exitCode, output: `${out.stdout}${out.stderr}` })),
         Effect.mapError(
           (cause) => new AdapterError({ message: `exec: ${String(cause)}`, retryable: true }),
         ),
+      );
+
+    /** The last turn's changes in one repository, read from the workspace. */
+    const readTurnDiff = (place: WorkTree.Place, branch: string, mark: string) =>
+      shIn(WorkTree.since(place, branch, mark)).pipe(
+        Effect.map(({ output }) => ({
+          patch: output.slice(0, WorkTree.DIFF_LIMIT),
+          truncated: output.length > WorkTree.DIFF_LIMIT,
+        })),
       );
 
     const grantOf = (credentialId: string) =>
@@ -741,11 +925,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         readonly promptKey: string;
       } | null = null;
 
+      /** The agent at work on the turn. `live` can go before the turn ends, as for a new model. */
+      let active: Pick<AgentSession, "stop"> | null = null;
+
+      /** Held while the agent is asked to take a waiting message, so nobody takes it back then. */
+      const offering = yield* Semaphore.make(1);
+
+      /** Counts the times this thread left its workspace for good: an older save is not kept. */
+      let boxAge = 0;
+
       /** The provider summarized the conversation in this turn: later prompt updates may be gone. */
       let compacted = false;
       // The answer the model is writing now. In memory only: a restart loses the partial
       // text, and the finished entry still arrives.
       let writing: Draft.Draft | null = null;
+      // The title of the page in it that is not whole yet, as the watchers know it.
+      let makingPage: string | null = null;
       // The turn the owner stopped, resolved or rewound last: what its agent still says is not shown.
       let dropped: string | null = null;
 
@@ -780,6 +975,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // One setup at a time: a second caller (tool calls of one turn run together) waits
       // for the clones of the first, and then finds the work done.
       const boxLock = yield* Semaphore.make(1);
+
+      /** Held while a rewind brings files back, so no turn starts on files that still change. */
+      const filesLock = yield* Semaphore.make(1);
 
       /** When a person or a turn last used the workspace. */
       let usedAt = 0;
@@ -823,7 +1021,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         if (entry === undefined) return yield* Effect.die(new Error("no default entrypoint"));
 
-        return yield* entry({ props });
+        return Box.withHost(yield* entry({ props }));
       });
 
       /** Tell the project something. Best effort for summaries: the project also reads them. */
@@ -840,7 +1038,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }).pipe(Effect.ignore);
 
       /**
-       * Tell the project something the turn depends on (a route, a message to a thread).
+       * Tell the project something the turn depends on (such as a message to a thread).
        * A refusal or an error is tried again; false when the project never took it.
        */
       const upcallChecked = (projectId: string, what: string, message: UpcallBody) =>
@@ -864,12 +1062,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
         );
 
-      const setSummary = (patch: Partial<ThreadSummary>) =>
+      /** Ask the project something and wait for its answer. Undefined: there was none. */
+      const upcallAsk = (projectId: string, message: UpcallBody) =>
+        Effect.gen(function* () {
+          const project = yield* loopback(InterceptProps.cases.Upcall.make({ projectId }));
+          const body = yield* Schema.encodeEffect(Schema.fromJsonString(UpcallBody))(message);
+
+          const response = yield* project.fetch(
+            HttpClientRequest.post("https://farstep.internal/upcall").pipe(
+              HttpClientRequest.bodyText(body, "application/json"),
+            ),
+          );
+
+          return response.status >= 300 ? undefined : yield* response.text;
+        }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+
+      const changeSummary = (change: (summary: ThreadSummary) => ThreadSummary) =>
         Effect.gen(function* () {
           const current = yield* meta;
 
           const summary = withWaiting(
-            { ...current.summary, ...patch, updatedAt: Date.now() },
+            { ...change(current.summary), updatedAt: Date.now() },
             current.queue,
           );
 
@@ -880,43 +1093,51 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return summary;
         });
 
-      /** Web tool calls still running, by call id: their results name hosts the agent may read. */
-      const webCalls = new Set<string>();
+      const setSummary = (patch: Partial<ThreadSummary>) =>
+        changeSummary((summary) => ({ ...summary, ...patch }));
 
-      const rememberHosts = (text: string) =>
+      /** Set what the thread changed, in all its repositories, together with other fields. */
+      const setChanges = (
+        changes: ReadonlyArray<ThreadChange>,
+        patch: Partial<ThreadSummary> = {},
+      ) => changeSummary((summary) => withChanges({ ...summary, ...patch }, changes));
+
+      /** Set something of the change to one repository. */
+      const editChange = (repository: string, patch: Partial<ThreadChange>) =>
+        changeSummary((summary) =>
+          withChanges(
+            summary,
+            changesOf(summary).map((change) =>
+              sameRepo(change.repository, repository) ? { ...change, ...patch } : change,
+            ),
+          ),
+        );
+
+      /** The input of each web search that still runs, by call id. */
+      const searches = new Map<string, string>();
+
+      /** What a search found may be read (see Pages.ts), at once: a fetch often comes next. */
+      const noteSearch = (entry: Entry) =>
         Effect.gen(function* () {
-          const found = text === "" ? [] : linkedHosts(text);
+          if (Entry.guards.ToolCall(entry) && isSearchTool(entry.name))
+            searches.set(entry.callId, entry.input);
 
-          if (found.length === 0) return;
+          if (!Entry.guards.ToolResult(entry)) return;
 
-          const known = Option.getOrElse(
-            yield* kv.get(WebHosts, "web:hosts"),
-            (): ReadonlyArray<string> => [],
-          );
+          const input = searches.get(entry.callId);
 
-          const fresh = found.filter((host) => !known.includes(host));
+          if (input === undefined) return;
 
-          if (fresh.length > 0)
-            yield* kv.put(WebHosts, "web:hosts", [...known, ...fresh].slice(-MAX_WEB_HOSTS));
+          searches.delete(entry.callId);
+          yield* notePages(Pages.foundBy(input, entry.output));
         });
 
-      /**
-       * Hosts the owner's messages, search results and read pages name. Under the Limited
-       * network level the agent may read (GET) these hosts, so a search can open its results.
-       */
-      const noteWebHosts = (entry: Entry) =>
-        Effect.gen(function* () {
-          if (Entry.guards.ToolCall(entry)) {
-            if (isSearchTool(entry.name) || isFetchTool(entry.name)) webCalls.add(entry.callId);
-
-            return;
-          }
-
-          if (Entry.guards.User(entry)) return yield* rememberHosts(entry.text);
-
-          if (Entry.guards.ToolResult(entry) && webCalls.delete(entry.callId))
-            yield* rememberHosts(entry.output);
-        });
+      const notePages = (urls: ReadonlyArray<string>) =>
+        urls.length === 0
+          ? Effect.void
+          : Effect.flatMap(meta, ({ summary }) =>
+              upcallAsk(summary.projectId, UpcallBody.cases.Pages.make({ urls: [...urls] })),
+            ).pipe(Effect.asVoid);
 
       const append = (draft: EntryDraft) =>
         Effect.gen(function* () {
@@ -928,7 +1149,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           writing = null;
           yield* kv.put(Entry, entryKey(seq), entry);
           yield* saveMeta({ ...current, seq });
-          yield* noteWebHosts(entry);
+          yield* noteSearch(entry);
           yield* PubSub.publish(events, ThreadEvent.cases.Appended.make({ entry }));
 
           return entry;
@@ -1068,13 +1289,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The effective credential and model: the thread override, else the project's. */
       const choiceOf = (current: Meta) => current.override ?? current.context?.model ?? null;
 
+      /** Whether the thread's space has this credential now: not another space's, not deleted. */
+      const mayUse = (current: Meta, credentialId: string) => {
+        const space = current.context?.space;
+
+        return space === undefined
+          ? Effect.succeed(true)
+          : owners
+              .getByName(space)
+              .credentialIds()
+              .pipe(Effect.map((ids) => ids.some((id) => id === credentialId)));
+      };
+
       /** Settings, then project, then this chat. */
       const controlsOf = (current: Meta): EffectiveControls =>
         resolveControls(
           ...(current.context?.controls ?? []),
           current.controls ?? null,
           // Last, so that no setting of the project or the chat gives a reviewer more.
-          current.summary.kind === "reviewer" ? ReviewAgents.REVIEW_CONTROLS : null,
+          current.summary.kind !== "reviewer"
+            ? null
+            : runsChange(current)
+              ? ReviewAgents.VERIFY_CONTROLS
+              : ReviewAgents.REVIEW_CONTROLS,
         );
 
       /** The project's MCP servers this chat may use. The memory server is always on. */
@@ -1089,32 +1326,35 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         );
       };
 
+      /** The git steps that run in the workspace now, by their keys, with what each may push. */
+      const steps = new Map<string, NonNullable<GitCaller["step"]>>();
+
       /**
-       * This thread's own key for system steps (clone, push, open and merge the PR).
-       * Egress lets requests that carry it past the chat's GitHub controls. Agent
-       * commands never get it: it goes only on the env of the thread's own execs.
+       * Run a git step of Farstep in the agent's workspace. Its env has a key that lets it read
+       * the project's repositories and push the thread's own branch, whatever the chat's
+       * controls say. The agent can read that env, so the key ends with the step, and nothing
+       * that the agent may not get goes on it: Farstep merges and calls a host's API from here.
        */
-      const systemKey = Effect.gen(function* () {
-        const saved = yield* kv.get(Schema.String, "system-key");
+      const asStep = <A, E, R>(
+        step: (env: Readonly<Record<string, string>>) => Effect.Effect<A, E, R>,
+        workflows: NonNullable<GitCaller["step"]>["workflows"] = null,
+      ) =>
+        Effect.acquireUseRelease(
+          Effect.gen(function* () {
+            const key = `farstep-step-${crypto.randomUUID()}`;
 
-        if (Option.isSome(saved)) return saved.value;
+            steps.set(key, { branch: (yield* meta).summary.branch, workflows });
 
-        const key = `farstep-system-${crypto.randomUUID().replaceAll("-", "")}`;
-
-        yield* kv.put(Schema.String, "system-key", key);
-
-        return key;
-      });
-
-      /** Env for the thread's own GitHub steps: gh sends the key as its token, git as a header. */
-      const systemEnv = systemKey.pipe(
-        Effect.map((key) => ({
-          GH_TOKEN: key,
-          GIT_CONFIG_COUNT: "1",
-          GIT_CONFIG_KEY_0: "http.extraHeader",
-          GIT_CONFIG_VALUE_0: `${GITHUB_SYSTEM_HEADER}: ${key}`,
-        })),
-      );
+            return key;
+          }),
+          (key) =>
+            step({
+              GIT_CONFIG_COUNT: "1",
+              GIT_CONFIG_KEY_0: "http.extraHeader",
+              GIT_CONFIG_VALUE_0: `${STEP_HEADER}: ${key}`,
+            }),
+          (key) => Effect.sync(() => steps.delete(key)),
+        );
 
       const egress = (
         projectId: string,
@@ -1132,7 +1372,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               extraHosts: [...vendorHosts[provider]],
               snapshotWrite,
               credentialId: choiceOf(current)?.credentialId ?? null,
-              systemKey: yield* systemKey,
               reviewer: current.summary.kind === "reviewer",
             }),
           );
@@ -1142,83 +1381,70 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const storedPrimary = (current: Meta) => {
         const primary = current.context?.repositories[0];
 
-        return primary !== undefined && repositoryHost(primary) === "farstep" ? primary : null;
+        return primary !== undefined && isStored(primary) ? primary : null;
       };
 
+      /** The repositories in the workspace, first the one that a worker starts in. */
+      const placesIn = (current: Meta) => WorkTree.placesOf(current.context?.repositories ?? []);
+
       const prepareWorkspace = (current: Meta) => {
-        const repos = current.context?.repositories ?? [];
-        const primary = repos[0];
+        const places = placesIn(current);
+        const [first, ...others] = places;
         const branch = current.summary.branch;
-        const base = current.baseBranch ?? "";
-
-        const writes =
-          primary !== undefined && branch !== null && current.summary.kind === "worker";
-
-        const stored = writes ? storedPrimary(current) : null;
-
-        // A worker clones its own copy of the stored repository it works in; all else is read.
-        const clones = repos
-          .map(
-            (repo) =>
-              `[ -d /workspace/${quote(repoDir(repo))}/.git ] || git clone -q ${quote(repo === stored ? codeForkRemote(repo.slug, current.summary.id) : repoRemote(repo))} /workspace/${quote(repoDir(repo))}`,
-          )
-          .join("\n");
-
-        const from = current.baseThread ?? "";
-
-        /**
-         * The branch to start on, in a stored repository. `origin` is the thread's copy (the
-         * repository itself in a checkout from before the copies), `base` the repository.
-         * In order: the thread's own branch, the same branch in the repository (pushed before
-         * the copies), the branch of the thread this one was forked from, the default branch.
-         */
-        const storedCheckout =
-          stored === null || branch === null
-            ? ""
-            : [
-                `git remote get-url base >/dev/null 2>&1 || git remote add base ${quote(codeRemote(stored.slug))}`,
-                "git fetch -q base",
-                `if git ls-remote --exit-code --heads origin ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(branch)}`,
-                `elif git ls-remote --exit-code --heads base ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} base/${quote(branch)}`,
-                `elif [ -n ${quote(base)} ] && [ -n ${quote(from)} ] && git fetch -q ${quote(codeForkRemote(stored.slug, from === "" ? "none" : from))} ${quote(base)} 2>/dev/null; then git checkout -q -B ${quote(branch)} FETCH_HEAD`,
-                `elif [ -n ${quote(base)} ] && git ls-remote --exit-code --heads base ${quote(base)} >/dev/null; then git checkout -q -B ${quote(branch)} base/${quote(base)}`,
-                `else git checkout -q -B ${quote(branch)} base/${quote(stored.defaultBranch)}; fi`,
-              ].join("\n");
 
         // Threads that do not write code still get the project's repositories to read.
-        if (primary === undefined || branch === null || current.summary.kind !== "worker") {
-          return systemEnv.pipe(
-            Effect.flatMap((env) =>
-              Box.sh(
-                box,
-                [
-                  "mkdir -p /workspace/scratch /var/farstep",
-                  // Above the checkout, so a CLI takes no settings from the reviewed code.
-                  `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
-                  clones,
-                  `touch ${READY_FILE}`,
-                ].join("\n"),
-                env,
-              ),
+        if (first === undefined || branch === null || current.summary.kind !== "worker") {
+          return asStep((env) =>
+            Box.sh(
+              box,
+              [
+                "mkdir -p /workspace/scratch /var/farstep",
+                // Above the checkout, so a CLI takes no settings from the reviewed code.
+                `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
+                ...places.map(WorkTree.clone),
+                // The setup runs on the default branch, before the change is on the disk.
+                ...(runsChange(current) && first !== undefined
+                  ? [
+                      "set -e",
+                      `cd /workspace/${quote(first.dir)}`,
+                      NO_STEP,
+                      ...SetupCache.setupLines({
+                        environmentId: current.context?.environmentId ?? null,
+                        script: current.context?.setupScript ?? "",
+                        inputs: current.context?.cacheInputs ?? "",
+                      }),
+                    ]
+                  : []),
+                `touch ${READY_FILE}`,
+              ].join("\n"),
+              env,
             ),
           );
         }
 
-        return Effect.flatMap(systemEnv, (env) =>
+        const worker: WorkTree.Worker = {
+          threadId: current.summary.id,
+          branch,
+          baseBranch: current.baseBranch ?? null,
+          baseThread: current.baseThread ?? null,
+        };
+
+        const changed = changesOf(current.summary).map((change) => change.repository);
+
+        return asStep((env) =>
           Box.sh(
             box,
             [
               "set -e",
               "mkdir -p /workspace /var/farstep",
-              clones,
-              `cd /workspace/${quote(repoDir(primary))}`,
+              // The work can go on without a repository beside the first one, so the agent hears it.
+              ...others.map(
+                (place) =>
+                  `( ${WorkTree.checkout(place, worker, changed.includes(place.repo.slug))} ) || echo ${quote(`${NOT_READY}${place.repo.slug}`)}`,
+              ),
+              `{ ${WorkTree.checkout(first, worker, true)}; } || exit 1`,
               `echo "$PWD" > /var/farstep/cwd`,
-              'git config --global user.name "Farstep"',
-              'git config --global user.email "farstep@users.noreply.github.com"',
-              "git fetch -q origin",
-              storedCheckout !== ""
-                ? storedCheckout
-                : `if git ls-remote --exit-code --heads origin ${quote(branch)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(branch)}; elif [ -n ${quote(base)} ] && git ls-remote --exit-code --heads origin ${quote(base)} >/dev/null; then git checkout -q -B ${quote(branch)} origin/${quote(base)}; else git checkout -q -B ${quote(branch)} "origin/$(${baseOf(primary.defaultBranch)})"; fi`,
+              NO_STEP,
               ...SetupCache.setupLines({
                 environmentId: current.context?.environmentId ?? null,
                 script: current.context?.setupScript ?? "",
@@ -1232,31 +1458,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       };
 
       /**
-       * Take newer work of the project's repository into the thread's branch, when the
+       * Take newer work of a stored repository into the thread's branch, when the
        * branch is checked out, has nothing uncommitted and merges cleanly. All else stays
-       * as it is: the change then says that it is behind or has conflicts (readChange).
+       * as it is: the change then says that it is behind or has conflicts.
        */
-      const followBase = (current: Meta) =>
+      const followBase = (current: Meta, { repo, dir }: WorkTree.Place) =>
         Effect.gen(function* () {
-          const primary = storedPrimary(current);
           const { branch, kind } = current.summary;
 
-          if (primary === null || branch === null || kind !== "worker") return;
+          if (!isStored(repo) || branch === null || kind !== "worker") return;
 
-          const base = `base/${quote(primary.defaultBranch)}`;
+          const base = `base/${quote(repo.defaultBranch)}`;
 
-          const out = yield* shIn(
-            [
-              "git remote get-url base >/dev/null 2>&1 || exit 0",
-              `git fetch -q base ${quote(primary.defaultBranch)} || exit 0`,
-              `N=$(git rev-list --count HEAD..${base})`,
-              '[ "$N" -gt 0 ] || exit 0',
-              `[ "$(git branch --show-current)" = ${quote(branch)} ] || exit 0`,
-              '[ -z "$(git status --porcelain)" ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0',
-              `if git merge -q --no-edit --no-verify ${base} >/dev/null 2>&1; then echo "followed:$N"; else git merge --abort; fi`,
-            ].join("\n"),
-            yield* systemEnv,
-          );
+          const script = [
+            `cd /workspace/${quote(dir)} 2>/dev/null || exit 0`,
+            "git remote get-url base >/dev/null 2>&1 || exit 0",
+            `git fetch -q base ${quote(repo.defaultBranch)} || exit 0`,
+            `N=$(git rev-list --count HEAD..${base})`,
+            '[ "$N" -gt 0 ] || exit 0',
+            `[ "$(git branch --show-current)" = ${quote(branch)} ] || exit 0`,
+            '[ -z "$(git status --porcelain)" ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0',
+            `if git merge -q --no-edit --no-verify ${base} >/dev/null 2>&1; then echo "followed:$N"; else git merge --abort; fi`,
+          ].join("\n");
+
+          const out = yield* asStep((env) => shIn(script, env));
 
           const taken = Number(/followed:(\d+)/.exec(out.output)?.[1] ?? "0");
 
@@ -1265,7 +1490,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Entry.cases.Notice.make({
                 id: "",
                 at: 0,
-                text: `Took in ${taken} new ${taken === 1 ? "commit" : "commits"} from ${primary.defaultBranch}.`,
+                text: `Took in ${taken} new ${taken === 1 ? "commit" : "commits"} from ${repo.defaultBranch}${placesIn(current).length > 1 ? ` of ${repo.slug}` : ""}.`,
               }),
             );
         }).pipe(
@@ -1281,14 +1506,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (target === undefined || (!started && turn === followed)) return;
 
-          const out = yield* Box.sh(
-            box,
-            ReviewAgents.checkout(
-              target,
-              repoDir(target.repository),
-              baseOf(target.repository.defaultBranch),
+          const out = yield* asStep((env) =>
+            Box.sh(
+              box,
+              ReviewAgents.checkout(
+                target,
+                WorkTree.placesOf([target.repository])[0]?.dir ?? "repo",
+                WorkTree.defaultOf(target.repository.defaultBranch),
+              ),
+              env,
             ),
-            yield* systemEnv,
           );
 
           if (out.exitCode !== 0)
@@ -1296,6 +1523,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               message: `The change could not be checked out: ${`${out.stdout}${out.stderr}`.trim().slice(0, 400)}`,
               retryable: true,
             });
+
+          if (target.runs === true) {
+            // Kept here, not in the workspace: the code that runs there must not edit the list.
+            const scenarios = Acceptance.scenariosOf(out.stdout);
+
+            yield* kv.put(Schema.Array(Acceptance.Scenario), SCENARIOS_KEY, scenarios);
+            yield* Box.sh(
+              box,
+              `printf %s ${quote(Acceptance.listText(scenarios))} > ${ReviewAgents.REVIEW_DIR}/scenarios.md`,
+            );
+          }
 
           followed = turn;
         });
@@ -1305,14 +1543,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const current = yield* meta;
         const turn = current.turn?.requestId ?? null;
 
-        if (turn === null || turn === followed || storedPrimary(current) === null) return;
+        // The project chat answers from the code as it is now. It has no work of its own there.
+        if (current.summary.kind === "orchestrator" && turn !== null && turn !== followed) {
+          yield* asStep((env) =>
+            Box.sh(
+              box,
+              placesIn(current)
+                .map(({ dir }) => `git -C /workspace/${quote(dir)} pull -q --ff-only`)
+                .join("\n"),
+              env,
+            ),
+          );
+          followed = turn;
+
+          return;
+        }
+
+        const stored = placesIn(current).filter((place) => isStored(place.repo));
+
+        if (turn === null || turn === followed || stored.length === 0) return;
 
         // Kept in storage too: a turn that resumes must not find its files moved.
         const saved = yield* state.storage.get<string>("followed").pipe(Effect.orDie);
 
         if (saved !== turn) {
           yield* state.storage.put("followed", turn).pipe(Effect.orDie);
-          yield* followBase(current);
+          yield* Effect.forEach(stored, (place) => followBase(current, place), { discard: true });
         }
 
         followed = turn;
@@ -1339,6 +1595,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // gh needs some token to run; Egress swaps the placeholder for the real one.
           const exports = [
             `export GH_TOKEN="\${GH_TOKEN:-${GITHUB_PLACEHOLDER}}"\n`,
+            `export GH_ENTERPRISE_TOKEN="\${GH_ENTERPRISE_TOKEN:-${GITHUB_PLACEHOLDER}}"\n`,
             `export LINEAR_API_KEY="\${LINEAR_API_KEY:-${Linear.PLACEHOLDER}}"\n`,
             ...(current.context?.envVars ?? []).map(
               ({ name, value }) => `export ${name}=${quote(value)}\n`,
@@ -1361,7 +1618,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ]),
           );
 
-          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(JSON.stringify({ mcpServers: agyServers }))} > ${AGY_MCP_FILE} && printf %s ${quote(exports)} > ${ENV_FILE}`;
+          const commit = current.context?.commit ?? DEFAULT_COMMIT;
+
+          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(JSON.stringify({ mcpServers: agyServers }))} > ${AGY_MCP_FILE} && printf %s ${quote(exports)} > ${ENV_FILE} && git config --global user.name ${quote(commit.name)} && git config --global user.email ${quote(commit.email)}`;
 
           // The project's .claude folder: skills, agents, commands, hooks and plugins.
           const sync =
@@ -1419,10 +1678,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               ),
               context: yield* loopback(
-                InterceptProps.cases.Context.make({ projectId: current.summary.projectId }),
+                InterceptProps.cases.Context.make({
+                  projectId: current.summary.projectId,
+                  reviewer: current.summary.kind === "reviewer" ? current.summary.id : undefined,
+                }),
               ),
             },
-            probeSize,
+            probeSize ?? Box.sizeFor(current.context?.size ?? DEFAULT_SIZE, saved?.bytes ?? 0),
             saved !== null && saved.image === image ? saved.id : undefined,
           );
 
@@ -1458,6 +1720,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ),
               ),
             );
+
+            const missing = made.stdout
+              .split("\n")
+              .flatMap((line) =>
+                line.startsWith(NOT_READY) ? [line.slice(NOT_READY.length)] : [],
+              );
+
+            if (missing.length > 0)
+              yield* append(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: `Not in the workspace, because the checkout failed: ${missing.join(", ")}.\n${made.stderr.slice(-2000)}`,
+                }),
+              );
 
             if (made.exitCode !== 0) {
               yield* append(
@@ -1495,6 +1772,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const piHost: PiHost = {
           threadId: current.summary.id,
+          readsCode: readsCode(current),
           hooks: current.context?.claude?.hooks ?? [],
           agents: current.context?.claude?.agents ?? [],
           conversations: {
@@ -1508,6 +1786,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               state.storage.get<PiEntryId | null>(`pi:cur:${turnId}`).pipe(Effect.orDie),
             put: (turnId, entryId) =>
               state.storage.put(`pi:cur:${turnId}`, entryId).pipe(Effect.orDie),
+          },
+          stopped: {
+            get: state.storage.get<StoppedAnswer>(PI_STOPPED).pipe(Effect.orDie),
+            put: (answer) =>
+              (answer === null
+                ? state.storage.delete(PI_STOPPED)
+                : state.storage.put(PI_STOPPED, answer)
+              ).pipe(Effect.asVoid, Effect.orDie),
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
@@ -1533,25 +1819,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             search: (query) =>
               grantOf(credentialId).pipe(
                 Effect.flatMap((grant) => Web.search(grant, choiceOf(current)?.model ?? "", query)),
-                // Known at once, so a fetch right after the search is not refused.
-                Effect.tap(rememberHosts),
+                // Before the transcript has the result: a program may fetch right after.
+                Effect.tap((output) => notePages(Pages.foundBy(JSON.stringify({ query }), output))),
                 Effect.catch((error) => Effect.succeed(`Web search failed: ${error.message}`)),
               ),
-            fetch: (url) =>
-              loopback(
-                InterceptProps.cases.Egress.make({
-                  projectId: current.summary.projectId,
-                  threadId: current.summary.id,
-                  extraHosts: [],
-                }),
-              ).pipe(
-                Effect.flatMap((proxy) => Web.fetchPage(proxy, url, render)),
-                Effect.catch((error) =>
-                  Effect.succeed(
-                    `Fetch failed: ${error instanceof Web.WebError ? error.message : String(error)}`,
-                  ),
-                ),
-              ),
+            fetch: (url, question) =>
+              upcallAsk(
+                current.summary.projectId,
+                UpcallBody.cases.ReadPage.make({ threadId: current.summary.id, url, question }),
+              ).pipe(Effect.map((answer) => answer ?? "Fetch failed: Farstep could not read it.")),
           },
           runPromise: (effect) => Effect.runPromiseWith(runtime)(effect),
           readFile: (path) =>
@@ -1623,13 +1899,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           {
             key: "browser",
             // The browser lives in the workspace, and the agent drives it with a shell command.
-            text: kind === "worker" && decide(controls, "bash") !== "deny" ? BROWSER_PROMPT : "",
+            text:
+              (kind === "worker" || runsChange(current)) && decide(controls, "bash") !== "deny"
+                ? BROWSER_PROMPT
+                : "",
+          },
+          {
+            key: "repositories",
+            text:
+              readsCode(current) && decide(controls, "read") !== "deny"
+                ? [
+                    "# The project's code",
+                    "You can read it here, on the default branch as it is now:",
+                    ...placesIn(current).map(
+                      ({ repo, dir }) => `- ${repo.slug} in /workspace/${dir}`,
+                    ),
+                  ].join("\n")
+                : "",
           },
           { key: "github", workspace: true, text: githubPrompt(controls) },
           {
             key: "code-host",
             workspace: true,
-            text: codePrompt(current.context?.repositories ?? []),
+            text: codePrompt(current.context?.repositories ?? [], kind === "worker", controls),
           },
           {
             key: "cards",
@@ -1643,7 +1935,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { key: "controls", text: controlsPrompt(controls) },
         ];
 
-        return Prompt.sections({ kind, model, workspace, now: new Date() }, own);
+        return Prompt.sections(
+          {
+            kind,
+            model,
+            workspace,
+            reads: readsCode(current) && decide(controls, "read") !== "deny",
+            runs: runsChange(current),
+            now: new Date(),
+            timeZone: current.context?.timeZone ?? null,
+          },
+          own,
+        );
       };
 
       const toldAt = (key: string) => kv.get(Prompt.Told, key).pipe(Effect.map(Option.getOrNull));
@@ -1670,7 +1973,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Without a system prompt of its own, the CLI gets the current one with each message.
           if (live !== null && live.key === liveKey && keepsPrompt(live.provider)) return live;
 
-          const info = yield* credentials.getByName(choice.credentialId).info();
+          const info = (yield* mayUse(current, choice.credentialId))
+            ? yield* credentials.getByName(choice.credentialId).info()
+            : null;
 
           if (info === null) {
             return yield* new AdapterError({
@@ -1706,6 +2011,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const context: SessionContext = {
             threadId: current.summary.id,
             kind: current.summary.kind,
+            runs: runsChange(current),
             model: choice.model,
             credentialId: choice.credentialId,
             systemPrompt: Prompt.render(keepsPrompt(info.provider) ? told.first : now),
@@ -1763,6 +2069,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             "run",
             Runs.start({
               requestId: turn.requestId,
+              source: sourceOf(turn),
               author: turn.author,
               text: turn.text,
               model: choice?.model ?? "unknown",
@@ -1851,11 +2158,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const recordEvent = (event: AgentEvent) =>
         AgentEvent.match(event, {
           TextDelta: () => Effect.void,
+          Making: () => Effect.void,
           Usage: (value) => recordUsage(value),
           Text: (value) => {
             const text = Draft.shown(value.text);
 
             writing = null;
+            makingPage = null;
 
             return Effect.andThen(
               text === ""
@@ -1867,6 +2176,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Thinking: (value) =>
             append(Entry.cases.Thinking.make({ id: "", at: 0, text: value.text })),
           ToolCall: (value) => {
+            makingPage = null;
+
+            // Its draft had no text yet: the next text belongs to an entry after this call.
+            if (writing?.sent === "") writing = null;
+
             // The emoji on the message shows it: a step would say it twice.
             if (value.name === REACT_CALL) {
               reactCalls.add(value.callId);
@@ -1932,14 +2246,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }).pipe(Effect.asVoid);
 
       /** Show partial text to the watchers. Nothing is stored. */
-      const recordDelta = (text: string) =>
+      const recordDelta = (text: string, inTool?: string | null) =>
         Effect.gen(function* () {
           const before = writing ?? { entryId: String((yield* meta).seq + 1), raw: "", sent: "" };
           const [next, send] = Draft.grow(before, text);
 
           writing = next;
 
-          if (send === "") return;
+          const page = inTool ?? Draft.making(next.raw);
+
+          if (send === "" && page === makingPage) return;
+
+          makingPage = page;
 
           yield* PubSub.publish(
             events,
@@ -1947,143 +2265,224 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               entryId: next.entryId,
               text: send,
               offset: next.sent.length - send.length,
+              ...(page === null ? undefined : { making: page }),
             }),
           );
         });
 
-      const record = (event: AgentEvent) =>
-        AgentEvent.guards.TextDelta(event)
-          ? recordDelta(event.text)
+      const record = (event: AgentEvent) => {
+        if (AgentEvent.guards.TextDelta(event)) return recordDelta(event.text);
+
+        return AgentEvent.guards.Making(event)
+          ? recordDelta("", event.title)
           : Effect.andThen(
               changeRun((draft) => Runs.note(draft, event)),
               recordEvent(event),
             );
+      };
 
       // Auto-fix queues turns, so the turn code reaches its job through this holder.
       const autoFixArm: AutoFixHooks = { run: Effect.void, stop: Effect.void };
 
       // The same for a merge that the agent asked for and the owner approved.
-      const landArm: LandHooks = { run: () => Effect.succeed(false) };
+      const landArm: LandHooks = {
+        run: Effect.succeed(false),
+        again: Effect.void,
+        look: () => Effect.void,
+      };
 
-      /** Commit and push work in progress; git is the durable store. */
-      const pushWork = (current: Meta) =>
-        Effect.gen(function* () {
-          const branch = current.summary.branch;
+      const noted = (text: string) => append(Entry.cases.Notice.make({ id: "", at: 0, text }));
 
-          if (branch === null || (current.context?.repositories.length ?? 0) === 0) return null;
-
-          const stored = storedPrimary(current) !== null;
-
-          const commit = [
-            "git add -A",
-            `git diff --cached --quiet && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || git commit -q -m ${quote(`WIP: ${current.summary.title}`)}`,
-          ].join("\n");
-
-          // The owner reads, and the checks test, the work on top of the newest base.
-          if (stored) {
-            yield* shIn(commit, yield* systemEnv);
-            yield* followBase(current);
-          }
-
-          const out = yield* shIn(
-            [
-              commit,
-              `git push -q origin HEAD:refs/heads/${quote(branch)} 2>&1 || echo "push failed"`,
-              stored
-                ? "true"
-                : `gh pr view ${quote(branch)} --json url -q .url 2>/dev/null || true`,
-            ].join("\n"),
-            yield* systemEnv,
-          );
-
-          const url = /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(out.output)?.[0] ?? null;
-
-          return url;
-        }).pipe(Effect.catch(() => Effect.succeed(null)));
+      /** How to open a pull request, and whether the turn that wants it still counts. */
+      interface Draft {
+        readonly title: string;
+        readonly body: string;
+        readonly still: Effect.Effect<boolean, never, RuntimeContext>;
+      }
 
       /**
-       * The thread's change to a repository stored in Farstep: its pushed branch
-       * against the default branch. The diff is kept for the owner to read. Null
-       * when the branch has no commit of its own, or the repository is on GitHub.
+       * The pull request of a branch: the one that the thread knows, one that is open for the
+       * branch, one that the agent named and that is on the same commit, or a new one.
        */
-      const readChange = (current: Meta) =>
+      const pullFor = (
+        repo: Repository,
+        change: ThreadChange,
+        known: ThreadChange | undefined,
+        named: string | null,
+        draft: Draft | null,
+      ) =>
         Effect.gen(function* () {
-          const primary = storedPrimary(current);
-          const branch = current.summary.branch;
+          if (known !== undefined && known.url !== null && known.state === "open") return known.url;
 
-          if (primary === null || branch === null) return null;
+          const host = hostOf("system", repo);
+          const open = yield* host.find(repo.slug, change.branch);
 
-          // The change is against the project's repository: `base`, or `origin` in a
-          // checkout from before threads had their own copies.
-          const base = `"$B/"${quote(primary.defaultBranch)}`;
+          if (open !== null) return open.url;
 
-          const out = yield* shIn(
-            [
-              "B=origin; git remote get-url base >/dev/null 2>&1 && B=base",
-              `git fetch -q "$B" ${quote(primary.defaultBranch)}`,
-              `git rev-list --count ${base}..HEAD`,
-              `git rev-parse HEAD`,
-              `if git merge-base --is-ancestor ${base} HEAD; then echo base:current; elif git merge-tree --write-tree HEAD ${base} >/dev/null 2>&1; then echo base:behind; else echo base:conflict; fi`,
-              `echo "patch:$(git diff ${base}...HEAD | git patch-id --stable | cut -d' ' -f1)"`,
-              `git diff --shortstat ${base}...HEAD`,
-              `echo ${DIFF_MARK}`,
-              `git diff ${base}...HEAD | head -c ${CHANGE_DIFF_LIMIT + 1}`,
-            ].join("\n"),
-            yield* systemEnv,
-          );
+          const other = named === null ? null : host.parse(named);
 
-          const [head = "", patch = ""] = out.output.split(`${DIFF_MARK}\n`);
-          const commits = Number(head.split("\n")[0]?.trim() ?? "");
-          const sha = head.split("\n")[1]?.trim() ?? "";
+          if (other !== null && sameRepo(other.slug, repo.slug)) {
+            const pull = yield* host.pull(other.slug, other.number);
 
-          if (!Number.isSafeInteger(commits) || commits === 0) return null;
+            if (pull.head === change.head) return pull.url;
+          }
 
-          yield* kv.put(StoredDiff, "change-diff", {
-            patch: patch.slice(0, CHANGE_DIFF_LIMIT),
-            truncated: patch.length > CHANGE_DIFF_LIMIT,
+          if (draft === null || !(yield* draft.still)) return null;
+
+          const made = yield* host.openPull(repo.slug, {
+            title: draft.title,
+            body: draft.body,
+            branch: change.branch,
+            base: change.base,
           });
 
-          const against = /^base:(current|behind|conflict)$/m.exec(head)?.[1];
+          return made.url;
+        });
 
-          const change: ChangeRequest = {
-            repository: primary.slug,
-            branch,
-            base: primary.defaultBranch,
-            commits,
-            ...CodeRepo.shortStat(head),
-            state: "open",
-            baseState:
-              against === "conflict" || against === "behind" ? against : ("current" as const),
-          };
+      interface Shipped {
+        /** Null: there is no change to this repository to show yet. */
+        readonly change: ThreadChange | null;
+        /** What did not work, in words. */
+        readonly problem: string | null;
+      }
 
-          const patchId = /^patch:([0-9a-f]{40,64})$/m.exec(head)?.[1];
-          const known = patchId === undefined ? change : { ...change, patch: patchId };
-
-          return /^[0-9a-f]{40,64}$/.test(sha) ? { ...known, head: sha } : known;
-        }).pipe(Effect.catch(() => Effect.succeed(null)));
-
-      /** The commit the thread pushed last, for a pull request on GitHub. Null when not known. */
-      const readPrHead = shIn("git rev-parse HEAD").pipe(
-        Effect.map((out) => /^[0-9a-f]{40,64}$/m.exec(out.output)?.[0] ?? null),
-        Effect.catch(() => Effect.succeed(null)),
-      );
-
-      const openPr = (current: Meta, report: WorkerReport) =>
+      /**
+       * Push the branch. GitHub refuses changed workflow files, because a workflow runs with the
+       * repository's secrets as soon as it is pushed. Then the owner is asked, once for each
+       * commit, and with their yes exactly that commit goes out.
+       */
+      const pushWork = (place: WorkTree.Place, branch: string) =>
         Effect.gen(function* () {
-          const primary = current.context?.repositories[0];
-          const branch = current.summary.branch;
+          const push = (workflows: NonNullable<GitCaller["step"]>["workflows"]) =>
+            asStep((env) => shIn(WorkTree.push(place, branch), env), workflows).pipe(
+              Effect.map((out) => WorkTree.workOf(place.repo, branch, out.output)),
+            );
 
-          if (primary === undefined || branch === null) return null;
+          const work = yield* push(null);
+          const file = WorkTree.refusedWorkflow(work?.problem ?? null);
+          const head = work?.change.head;
 
-          if (repositoryHost(primary) === "farstep") return null;
+          if (work === null || file === null || head === undefined) return work;
 
-          const out = yield* shIn(
-            `gh pr create --head ${quote(branch)} --base "$(${baseOf(primary.defaultBranch)})" --title ${quote(current.summary.title)} --body ${quote(report.summary.slice(0, 60_000))} 2>&1 || true`,
-            yield* systemEnv,
+          const repository = place.repo.slug;
+          const askedKey = `workflow-asked:${repository.toLowerCase()}`;
+          const asked = Option.getOrNull(yield* kv.get(Schema.String, askedKey));
+
+          const verdict = yield* approvals.approve(
+            WORKFLOW_PUSH,
+            JSON.stringify({ repository, branch, commit: head, file }),
+            asked !== head,
           );
 
-          return /https:\/\/github\.com\/\S+\/pull\/\d+/.exec(out.output)?.[0] ?? null;
-        }).pipe(Effect.catch(() => Effect.succeed(null)));
+          // A push that fails after a yes may ask again.
+          yield* kv.put(Schema.String, askedKey, verdict.ok ? "" : head);
+
+          if (verdict.ok) return yield* push({ repository, head });
+
+          return {
+            ...work,
+            problem: `it changes ${file}. A workflow can use the repository's secrets, so the owner must approve this push first. ${verdict.message}`,
+          };
+        });
+
+      /** Commit, push and propose the work in one repository. */
+      const shipOne = (
+        current: Meta,
+        branch: string,
+        place: WorkTree.Place,
+        named: string | null,
+        draft: Draft | null,
+      ) =>
+        Effect.gen(function* () {
+          const { repo } = place;
+
+          const known = changesOf(current.summary).find((item) =>
+            sameRepo(item.repository, repo.slug),
+          );
+
+          const before: Shipped = { change: known ?? null, problem: null };
+          const kept = yield* shIn(WorkTree.commit(place, branch, current.summary.title));
+
+          if (!/^work$/m.test(kept.output)) return before;
+
+          // The owner reads, and the checks test, the work on top of the newest base.
+          yield* followBase(current, place);
+
+          const work = yield* pushWork(place, branch);
+
+          if (work === null) return before;
+
+          if (work.problem !== null)
+            return { ...before, problem: `The push to ${repo.slug} failed: ${work.problem}` };
+
+          const { change, patch } = work;
+
+          // A branch keeps its commits after a merge: they are no new change.
+          if (known?.state === "merged" && (known.head === change.head || change.files === 0))
+            return before;
+
+          if (isStored(repo)) {
+            yield* kv.put(StoredDiff, diffKey(repo.slug), {
+              patch: patch.slice(0, WorkTree.DIFF_LIMIT),
+              truncated: patch.length > WorkTree.DIFF_LIMIT,
+            });
+
+            return { change, problem: null };
+          }
+
+          return yield* pullFor(repo, change, known, named, draft).pipe(
+            Effect.map((url): Shipped => ({
+              change: url === null ? null : { ...change, url },
+              problem: null,
+            })),
+            Effect.catchTag("HostRefused", (refused) =>
+              Effect.succeed({
+                ...before,
+                problem: `The change to ${repo.slug} is pushed, but not open for review: ${refused.message}`,
+              }),
+            ),
+          );
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning(`thread: ${place.repo.slug} not shipped`, cause).pipe(
+              Effect.as({
+                change:
+                  changesOf(current.summary).find((item) =>
+                    sameRepo(item.repository, place.repo.slug),
+                  ) ?? null,
+                problem: `The work in ${place.repo.slug} could not be pushed.`,
+              }),
+            ),
+          ),
+        );
+
+      /**
+       * Commit and push the work in progress, in every repository that has some: git is the
+       * durable store. With a draft, each change that is not open yet gets its pull request.
+       * `named`: a pull request that the agent spoke of.
+       */
+      const ship = (current: Meta, named: string | null, draft: Draft | null) =>
+        Effect.gen(function* () {
+          const { branch } = current.summary;
+          const places = branch === null ? [] : placesIn(current);
+
+          const shipped = yield* Effect.forEach(places, (place) =>
+            shipOne(current, branch ?? "", place, named, draft),
+          );
+
+          // A repository that left the project keeps its change.
+          const gone = changesOf(current.summary).filter(
+            (change) => !places.some((place) => sameRepo(place.repo.slug, change.repository)),
+          );
+
+          return {
+            changes: [
+              ...shipped.flatMap(({ change }) => (change === null ? [] : [change])),
+              ...gone,
+            ],
+            problems: shipped.flatMap(({ problem }) => (problem === null ? [] : [problem])),
+          };
+        });
 
       /** Hand the turn's farstep-message blocks to the project, which delivers them. */
       const relayMessages = (current: Meta, output: string, turn: Turn) =>
@@ -2115,14 +2514,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { discard: true },
         );
 
-      /** Hand the finished turn to the project, which feeds it to Agent Memory. */
+      /** Hand the finished turn to the project, whose memory learns from it. */
       const learnTurn = (current: Meta, turn: Turn, answer: string) =>
         upcall(
           current.summary.projectId,
           UpcallBody.cases.Turn.make({
             threadId: current.summary.id,
             user: askedIn(turn).text,
-            assistant: SystemOne.withoutMessageBlocks(SystemOne.withoutReportBlock(answer)),
+            person: [turn, ...(turn.joined ?? [])]
+              .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
+              .join("\n\n"),
+            assistant: SystemOne.withoutMessageBlocks(Report.withoutReportBlock(answer)),
           }),
         );
 
@@ -2164,6 +2566,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             text: item.text,
             attachments: [...(item.attachments ?? [])],
             ...Runs.authored(item.author),
+            ...passedOn(item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
@@ -2173,12 +2576,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        */
       const joinWaiting = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
-          const next = (yield* meta).queue[0];
+          const waits = yield* meta;
+          const next = waits.queue[0];
 
           if (session.join === undefined || next?.waiting !== true) return;
 
           // A command is a turn of its own.
-          if (next.text.startsWith("/")) return;
+          if (next.text.startsWith("/") || shellIn(waits, next) !== null) return;
 
           const taken = yield* session.join({
             text: spoken(next),
@@ -2188,145 +2592,363 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!taken) return;
 
+          // A report from before this message says nothing about it.
+          yield* kv.remove(REPORTED);
+
           const now = yield* meta;
+
+          // The turn was stopped meanwhile: the message stays, for a turn of its own.
+          if (now.turn?.requestId !== turn.requestId) return;
 
           yield* saveMeta({
             ...now,
             queue: now.queue.filter((item) => item.requestId !== next.requestId),
-            turn:
-              now.turn?.requestId === turn.requestId
-                ? { ...now.turn, joined: [...(now.turn.joined ?? []), next] }
-                : now.turn,
+            turn: { ...now.turn, joined: [...(now.turn.joined ?? []), next] },
           });
           yield* showWaited(next);
-        });
+        }).pipe(Semaphore.withPermit(offering));
+
+      /** The System One trial, for a person who turned it on: record what Clairic would report. */
+      const tryExtract = (current: Meta, summary: string, baseline: WorkerReport) =>
+        Effect.gen(function* () {
+          const space = current.context?.trial ?? null;
+
+          if (space === null || !(yield* owners.getByName(space).trial())) return;
+
+          const shadow = yield* SystemOne.shadowReport(
+            ai,
+            {
+              summary,
+              tail: (yield* entriesAfter(Math.max(0, current.seq - 40), 40))
+                .map((entry) =>
+                  Entry.match(entry, {
+                    User: (value) => `user: ${value.text}`,
+                    Assistant: (value) => `assistant: ${value.text}`,
+                    Thinking: () => "",
+                    ToolCall: (value) => `tool ${value.name}: ${value.input.slice(0, 400)}`,
+                    ToolResult: (value) => `result: ${value.output.slice(0, 800)}`,
+                    Routed: () => "",
+                    Message: (value) =>
+                      `${value.direction === "in" ? "from" : "to"} thread ${value.title}: ${value.text.slice(0, 400)}`,
+                    Report: () => "",
+                    StateChanged: () => "",
+                    Artifact: (value) => `saved artifact ${value.artifactId}: ${value.title}`,
+                    Notice: (value) => `notice: ${value.text}`,
+                    McpInput: (value) => `${value.server} asked the owner for input`,
+                    McpInputDone: (value) => `owner input: ${value.action}`,
+                    Approval: (value) => `asked the owner to approve ${value.tool}`,
+                    ApprovalDone: (value) => `owner approval: ${value.decision}`,
+                    McpApp: (value) => `${value.server} app shown for ${value.tool}`,
+                  }),
+                )
+                .filter((line) => line !== "")
+                .join("\n"),
+            },
+            baseline,
+          );
+
+          yield* owners.getByName(space).recordShadow(shadow);
+        }).pipe(Effect.ignore);
+
+      /** What the agent reported in this turn with `work_report`, or null. */
+      const reportedIn = (turn: Turn) =>
+        kv
+          .get(Report.Kept, REPORTED)
+          .pipe(
+            Effect.map((kept) =>
+              Option.isSome(kept) && kept.value.requestId === turn.requestId
+                ? kept.value.report
+                : null,
+            ),
+          );
 
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
-          const pushedPr = yield* pushWork(current);
+          const answer = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
+          const extracted = Report.reportOf(yield* reportedIn(turn), answer);
 
-          const { report: extracted, shadow } = yield* SystemOne.extractReport(ai, {
-            summary: raw?.summary ?? "",
-            tail: (yield* entriesAfter(Math.max(0, current.seq - 40), 40))
-              .map((entry) =>
-                Entry.match(entry, {
-                  User: (value) => `user: ${value.text}`,
-                  Assistant: (value) => `assistant: ${value.text}`,
-                  Thinking: () => "",
-                  ToolCall: (value) => `tool ${value.name}: ${value.input.slice(0, 400)}`,
-                  ToolResult: (value) => `result: ${value.output.slice(0, 800)}`,
-                  Routed: () => "",
-                  Message: (value) =>
-                    `${value.direction === "in" ? "from" : "to"} thread ${value.title}: ${value.text.slice(0, 400)}`,
-                  Report: () => "",
-                  StateChanged: () => "",
-                  Artifact: (value) => `saved artifact ${value.artifactId}: ${value.title}`,
-                  Notice: (value) => `notice: ${value.text}`,
-                  McpInput: (value) => `${value.server} asked the owner for input`,
-                  McpInputDone: (value) => `owner input: ${value.action}`,
-                  Approval: (value) => `asked the owner to approve ${value.tool}`,
-                  ApprovalDone: (value) => `owner approval: ${value.decision}`,
-                  McpApp: (value) => `${value.server} app shown for ${value.tool}`,
-                }),
-              )
-              .filter((line) => line !== "")
-              .join("\n"),
-          });
+          const { changes, problems } = yield* ship(
+            current,
+            extracted.prUrl,
+            extracted.outcome === "done"
+              ? {
+                  title: current.summary.title,
+                  body: extracted.summary.slice(0, 60_000),
+                  still: stands(turn),
+                }
+              : null,
+          );
 
-          yield* owners.getByName("owner").recordShadow(shadow).pipe(Effect.ignore);
+          const pulls = changes.filter((change) => change.url !== null);
 
-          let report: WorkerReport = {
-            ...extracted,
-            branch: current.summary.branch,
-            prUrl: extracted.prUrl ?? pushedPr,
-          };
-
-          if (!(yield* stands(turn))) return;
-
-          if (report.outcome === "done" && report.prUrl === null) {
-            report = { ...report, prUrl: yield* openPr(current, report) };
-          }
-
-          const change = yield* readChange(current);
-          const prHead = change === null && report.prUrl !== null ? yield* readPrHead : null;
+          yield* keepTurnDiffs(current);
 
           if (!(yield* stands(turn))) {
-            // The pull request is open all the same: the thread keeps its link.
-            if (report.prUrl !== null) yield* setSummary({ prUrl: report.prUrl });
+            // The pull requests are open all the same: the thread keeps their links.
+            if (pulls.length > 0) yield* setChanges(changes);
 
             return;
           }
 
-          const result: Partial<ThreadSummary> =
-            change === null
-              ? { report, prUrl: report.prUrl }
-              : { report, prUrl: report.prUrl, change };
+          const report: WorkerReport = {
+            ...extracted,
+            branch: current.summary.branch,
+            prUrl: mainChangeOf(pulls)?.url ?? extracted.prUrl,
+          };
 
-          const summary = yield* setSummary(prHead === null ? result : { ...result, prHead });
+          yield* Effect.forEach(problems, noted, { discard: true });
 
-          if (summary.autoFix === true && summary.prUrl !== null) yield* autoFixArm.run;
+          const summary = yield* setChanges(changes, { report });
+
+          if (autoFixes(summary) && pulls.some((change) => change.state === "open"))
+            yield* autoFixArm.run;
 
           if (!(yield* stands(turn))) return;
 
-          yield* setState(stateOfReport(report), waitingReasonOf(report));
+          yield* setState(stateOfReport(report, changes), Report.waitingReasonOf(report));
 
           if (!(yield* stands(turn))) return;
 
-          yield* relayMessages(current, raw?.summary ?? "", turn);
-          yield* learnTurn(current, turn, raw?.summary ?? "");
+          yield* relayMessages(current, answer, turn);
+          yield* learnTurn(current, turn, answer);
+          yield* tryExtract(current, answer, extracted);
         });
 
-      /** After an orchestrator turn: hand its routing blocks to the project. */
+      /** After an orchestrator turn. Its tool calls started and continued threads already. */
       const finishOrchestratorTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const raw = yield* session.report.pipe(Effect.catch(() => Effect.succeed(null)));
-          const text = raw?.summary ?? "";
-          const routes = Routing.parseRouteBlocks(text);
+          const answer = yield* session.answer.pipe(Effect.catch(() => Effect.succeed("")));
 
           if (!(yield* stands(turn))) return;
 
-          const asked = askedIn(turn);
-          let routed = true;
+          // The answer is out: the chat is idle before anything learns from the turn.
+          yield* setState("Idle");
 
-          if (routes.length > 0 || Routing.hasRouteBlock(text)) {
-            routed = yield* upcallChecked(
-              current.summary.projectId,
-              "route upcall",
-              UpcallBody.cases.Route.make({
-                threadId: current.summary.id,
-                requestId: turn.requestId,
-                message: asked.text,
-                decisions: routes.length > 0 ? routes : [Routing.ANSWER],
-                attachments: asked.attachments,
-                ...Runs.authored(turn.author),
+          yield* upcall(
+            current.summary.projectId,
+            UpcallBody.cases.Routed.make({
+              threadId: current.summary.id,
+              requestId: turn.requestId,
+              message: askedIn(turn).text,
+            }),
+          );
+
+          yield* learnTurn(current, turn, answer);
+        });
+
+      /** Keep the files as a turn finds them, so the owner can come back to them. */
+      const markFiles = (current: Meta, seq: number) =>
+        Effect.gen(function* () {
+          const { branch, kind } = current.summary;
+
+          if (kind !== "worker" || branch === null) return;
+
+          const marks: Record<string, string> = {};
+          const up = yield* box.running;
+
+          for (const place of placesIn(current)) {
+            const change = changesOf(current.summary).find((item) =>
+              sameRepo(item.repository, place.repo.slug),
+            );
+
+            // With no workspace up, the files are those of the last push.
+            const mark = up
+              ? WorkTree.markOf((yield* shIn(WorkTree.mark(place, branch))).output)
+              : (change?.head ?? WorkTree.NO_WORK);
+
+            if (mark !== null) marks[place.repo.slug] = mark;
+          }
+
+          yield* kv.put(Marks, marksKey(seq), marks);
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("thread: files not marked", cause)),
+          Semaphore.withPermit(filesLock),
+        );
+
+      /**
+       * The files from before the owner message `from`. Null when they are not known, as for a
+       * message that joined a turn in the middle of its work.
+       */
+      const marksBefore = (from: number) =>
+        Effect.gen(function* () {
+          const [found] = yield* kv.list(Marks, MARKS, { start: marksKey(from), limit: 1 });
+
+          if (found === undefined) return null;
+
+          const [key, marks] = found;
+          const between = yield* entriesUpTo(Number(key.slice(MARKS.length)));
+
+          return between.some(
+            (entry) =>
+              Number(entry.id) > from &&
+              (Entry.guards.ToolCall(entry) || Entry.guards.Assistant(entry)),
+          )
+            ? null
+            : marks;
+        });
+
+      /** The marks of the agent's last turn that started. A command with `!` is not one. */
+      const lastMarks = Effect.gen(function* () {
+        for (const [key, marks] of yield* kv.list(Marks, MARKS, { reverse: true, limit: 50 })) {
+          const command = yield* state.storage
+            .get<boolean>(shellMarkKey(Number(key.slice(MARKS.length))))
+            .pipe(Effect.orDie);
+
+          if (command !== true) return marks;
+        }
+
+        return null;
+      });
+
+      /** Keep what the turn changed: the workspace stops when nobody uses it. */
+      const keepTurnDiffs = (current: Meta) =>
+        Effect.gen(function* () {
+          const { branch } = current.summary;
+          const marks = yield* lastMarks;
+
+          if (branch === null || marks === null) return;
+
+          for (const place of placesIn(current)) {
+            const mark = marks[place.repo.slug];
+
+            if (mark !== undefined && (yield* box.running))
+              yield* kv.put(
+                StoredDiff,
+                turnDiffKey(place.repo.slug),
+                yield* readTurnDiff(place, branch, mark),
+              );
+          }
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("thread: turn diff not kept", cause)),
+        );
+
+      /** Bring a worker's files back to `marks` and push them. True when they are back. */
+      const bringBack = (marks: typeof Marks.Type) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const { branch } = current.summary;
+          const choice = choiceOf(current);
+
+          const info =
+            choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+          if (branch === null || info === null) return false;
+
+          yield* ensureContainer(info.provider);
+
+          let failed = false;
+
+          for (const place of placesIn(current)) {
+            const mark = marks[place.repo.slug];
+
+            const merged = changesOf(current.summary).some(
+              (change) => sameRepo(change.repository, place.repo.slug) && change.state === "merged",
+            );
+
+            // Merged work is in the default branch now: a rewind does not take it out there.
+            if (mark === undefined || merged) continue;
+
+            const out = yield* asStep((env) => shIn(WorkTree.goBack(place, branch, mark), env));
+
+            if (WorkTree.wentBack(out.output) === "failed") failed = true;
+          }
+
+          const { changes } = yield* ship(current, null, null);
+
+          yield* setChanges(changes);
+
+          return !failed;
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: files did not go back", cause).pipe(Effect.as(false)),
+          ),
+          Semaphore.withPermit(filesLock),
+        );
+
+      /** The state that a turn found, for one that did no work. */
+      const settleBack = (report: WorkerReport | null, changes: ReadonlyArray<ThreadChange>) =>
+        report === null
+          ? setState("Idle")
+          : setState(stateOfReport(report, changes), Report.waitingReasonOf(report));
+
+      /** Run a person's command in the workspace. The agent reads the output with the next message. */
+      const runShell = (turn: Turn, command: string) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const choice = choiceOf(current);
+
+          const info =
+            choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+          // It can have done its work before the crash, so it does not run twice.
+          if (turn.attempt > 0) {
+            yield* append(
+              Entry.cases.Notice.make({
+                id: "",
+                at: 0,
+                text: "The connection to the workspace broke while the command ran. It may have finished. Run it again if you need the output.",
               }),
             );
+
+            yield* settleBack(current.summary.report, changesOf(current.summary));
+
+            return;
           }
+
+          active = { stop: shIn(ShellCommand.STOP).pipe(Effect.ignore) };
+
+          yield* ensureContainer(info?.provider ?? "openrouter-key");
 
           if (!(yield* stands(turn))) return;
 
-          // A route that did not start is said in the chat: the answer alone would promise work.
-          if (!routed) {
-            const reason = "The threads for this message did not start. Send the message again.";
+          yield* state.storage.put(shellMarkKey(current.seq), true).pipe(Effect.orDie);
+          yield* markFiles(current, current.seq);
 
-            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
-            yield* setState("WaitingOnYou", reason);
-          }
-          // The answer is out: the chat is idle before memory learns from the turn.
-          else yield* setState("Idle");
+          const now = yield* meta;
 
-          yield* learnTurn(current, turn, Routing.withoutRouteBlock(text));
+          if (now.turn?.requestId !== turn.requestId) return;
+
+          yield* saveMeta({ ...now, turn: { ...now.turn, attempt: 1 } });
+
+          const { exitCode, output } = yield* shIn(ShellCommand.run(command));
+
+          // A stopped command says so with the stop.
+          if (!(yield* stands(turn))) return;
+
+          const ran = { command, exitCode, output };
+
+          yield* append(
+            Entry.cases.Assistant.make({
+              id: "",
+              at: 0,
+              text: ShellCommand.shown(ran),
+              shell: true,
+            }),
+          );
+
+          const after = yield* meta;
+
+          yield* saveMeta({
+            ...after,
+            ran: [...(after.ran ?? []), ShellCommand.told(ran)].slice(-RAN_LIMIT),
+          });
+          yield* settleBack(after.summary.report, changesOf(after.summary));
         });
 
       /** Run the current turn to its end, or resume it after a crash. */
       const runTurn = (turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
+          const shell = shellIn(current, turn);
+
+          if (shell !== null) return yield* runShell(turn, shell);
+
           const { session, provider, promptKey } = yield* sessionFor(current);
+
+          active = session;
 
           const compacting = compactCommand(turn.text) !== null;
 
@@ -2350,6 +2972,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const grantedAt = turn.grantedAt ?? Date.now();
 
           if (choice !== null) {
+            if (!(yield* mayUse(current, choice.credentialId)))
+              return yield* new CredentialRejected({
+                reason: "This model account is not in Settings any more. Choose another model.",
+              });
+
             yield* grantOf(choice.credentialId).pipe(
               Effect.mapError((error) => new CredentialRejected({ reason: error.message })),
             );
@@ -2366,8 +2993,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             turn: { ...turn, attempt: turn.attempt + 1, startSeq, update, grantedAt },
           });
 
-          if (turn.attempt === 0) yield* session.send(input);
-          else {
+          if (turn.attempt === 0) {
+            yield* markFiles(current, startSeq);
+            yield* session.send(input);
+          } else {
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
             yield* changeRun((draft) => ({ ...draft, resumes: draft.resumes + 1 }));
             yield* session.resume(input);
@@ -2393,8 +3022,33 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           compacted = compacting;
 
-          yield* session.stream.pipe(
+          /** The tool calls with no result yet. */
+          const open = new Set<string>();
+
+          // A message that comes during a long step goes to the agent then, not one step late.
+          // The pause leaves its sender time to take it back or to send it at once.
+          const offerDuringSteps = Effect.gen(function* () {
+            let seen: string | undefined;
+
+            while (true) {
+              yield* Effect.sleep(OFFER_EVERY);
+
+              const next = (yield* meta).queue[0]?.requestId;
+
+              // Once the agent has it, the thread must know, also when the turn ends just then.
+              if (next !== undefined && next === seen && open.size > 0)
+                yield* Effect.uninterruptible(joinWaiting(session, turn));
+
+              seen = next;
+            }
+          });
+
+          const reading = session.stream.pipe(
             Stream.runForEach((event) => {
+              if (AgentEvent.guards.ToolCall(event)) open.add(event.callId);
+
+              if (AgentEvent.guards.ToolResult(event)) open.delete(event.callId);
+
               // The agent of a dropped turn talks until its stop arrives. Its cost still counts.
               if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
 
@@ -2418,6 +3072,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               );
             }),
           );
+
+          yield* session.join === undefined ? reading : Effect.raceFirst(reading, offerDuringSteps);
 
           // A failed or stopped turn may not have reached the model: the next one tells it again.
           // A summary keeps the first prompt only, so what came later is told again too.
@@ -2448,13 +3104,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // `/compact` changes only the context: no report, push or memory, and the state goes back.
           // The same for an emoji as the whole answer; a delivery before this one may have worked.
           if (compacting || (silent && reacted && !worked && turn.attempt === 0)) {
-            const report = current.summary.report;
-
-            yield* report === null
-              ? setState("Idle")
-              : setState(stateOfReport(report), waitingReasonOf(report));
-
-            return;
+            return yield* settleBack(current.summary.report, changesOf(current.summary));
           }
 
           const done = (yield* meta).turn ?? turn;
@@ -2473,7 +3123,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const saveBox = (current: Meta) =>
         Effect.gen(function* () {
           const from = Date.now();
+          const age = boxAge;
           const made = yield* Box.snapshot(box, current.summary.id);
+
+          // The project was shared meanwhile: these are files of the time before.
+          if (age !== boxAge) return;
 
           yield* state.storage.put(SNAP_KEY, made).pipe(Effect.orDie);
           yield* Box.sh(box, Box.MARK_SAVED).pipe(Effect.ignore);
@@ -2526,7 +3180,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // A workspace without the mark was never set up (a merge started it): a save of it
           // would replace the save that has the agent's work.
-          if (!saved && ready.exitCode === 0) yield* saveBox(yield* meta);
+          if (!saved && ready.exitCode === 0) {
+            let whole = false;
+
+            // A command that still runs can write during a save, which takes seconds.
+            for (let tries = 0; !whole && tries < SAVE_TRIES; tries++) {
+              yield* saveBox(yield* meta);
+
+              // Someone came: the workspace stays up, so nothing is lost.
+              if (usedAt > from || needsBox(yield* meta)) return false;
+
+              whole = (yield* Box.use(box)).saved;
+            }
+          }
 
           return yield* Effect.gen(function* () {
             // A save takes seconds: a message or a person can have come.
@@ -2595,15 +3261,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           turn = {
             requestId: next.requestId,
+            source: sourceOf(next),
             text: next.text,
             attachments: next.attachments ?? [],
             ...Runs.authored(next.author),
+            ...passedOn(next.forwarded),
             attempt: 0,
             failures: 0,
           };
 
-          // `/compact` leaves the carry for the next real message.
-          if (compactCommand(next.text) !== null) {
+          // `/compact` and `!` leave the carry for the next real message.
+          if (compactCommand(next.text) !== null || shellIn(current, next) !== null) {
             yield* saveMeta({ ...current, turn, queue: rest });
 
             if (next.waiting === true) yield* showWaited(next);
@@ -2669,6 +3337,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (hears && (now.heard ?? []).length > 0)
               turn = { ...turn, prefix: `${turn.prefix ?? ""}${Team.heardBlock(now.heard ?? [])}` };
 
+            if (hears)
+              turn = {
+                ...turn,
+                prefix: `${turn.prefix ?? ""}${ShellCommand.block(now.ran ?? [])}`,
+              };
+
             const news = hears ? (now.reacted ?? []) : [];
 
             if (news.length > 0) {
@@ -2688,20 +3362,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               turn,
               queue: now.queue.slice(1),
               heard: hears ? [] : (now.heard ?? []),
+              ran: hears ? [] : (now.ran ?? []),
               reacted: hears ? [] : (now.reacted ?? []),
             });
 
             if (next.waiting === true) yield* showWaited(next);
           }
 
+          // The project was told of the message: a stop or a resolve can have come meanwhile.
+          if (!(yield* stands(turn))) return true;
+
           yield* openRun(turn);
         }
 
         if (current.summary.state !== "Working") yield* setState("Working");
 
+        if (!(yield* stands(turn))) return true;
+
         const began = Date.now();
 
         const ended = yield* runTurn(turn).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              active = null;
+            }),
+          ),
           Effect.as(true),
           // A defect in a turn (storage, a library, a bug) is tried again like an adapter
           // failure, and after MAX_FAILURES the chat says so. Unbounded, the thread would
@@ -2804,11 +3489,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* setState("WaitingOnYou", question.question.slice(0, 300));
           }
 
-          const head = yield* state.storage.get<string>(LAND_AFTER).pipe(Effect.orDie);
+          const landNext = yield* state.storage.get<string>(LAND_AFTER).pipe(Effect.orDie);
 
-          if (head !== undefined && idle) {
+          if (landNext !== undefined && idle) {
             yield* state.storage.delete(LAND_AFTER).pipe(Effect.ignore);
-            yield* landArm.run(head);
+            yield* landArm.run;
           }
         }
 
@@ -2835,7 +3520,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         by: string | null = null,
       ) =>
         Effect.gen(function* () {
-          const running = live?.session;
+          const running = active ?? live?.session;
 
           // The stop is saved before the agent hears of it, so no new work starts in between.
           yield* dropTurn(queueOf);
@@ -2939,7 +3624,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const kickWarm = warm.schedule("open", { after: 0, payload: null }).pipe(Effect.ignore);
 
       /** Queue a turn from inside the thread (an MCP result that arrived later). */
-      const enqueue = (requestId: string, text: string, shown: Entry) =>
+      const enqueue = (source: MessageSource, requestId: string, text: string, shown: Entry) =>
         Effect.gen(function* () {
           const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
 
@@ -2952,7 +3637,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (current.summary.state === "Resolved") return;
 
-          yield* saveMeta({ ...current, queue: [...current.queue, { requestId, text }] });
+          yield* saveMeta({ ...current, queue: [...current.queue, { requestId, source, text }] });
           yield* kick;
         });
 
@@ -2963,7 +3648,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
         append: (entry) => append(entry),
-        enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
+        enqueue: (requestId, text, shown) => enqueue("approval", requestId, text, shown),
       });
 
       // The wake jobs are made before what they run, so they read it here.
@@ -3023,7 +3708,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         kv,
         now: () => Date.now(),
         append: (entry) => append(entry),
-        enqueue: (requestId, text, shown) => enqueue(requestId, text, shown),
+        enqueue,
         scheduleReminder: (id, afterMs) =>
           reminderJob.schedule(id, { after: afterMs, payload: { id } }).pipe(Effect.orDie),
         startCi: ciJob.schedule("ci", { every: "1 minute", payload: null }).pipe(Effect.orDie),
@@ -3031,15 +3716,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ciNow,
         autoFixes: (change) =>
           meta.pipe(
-            Effect.map(({ summary }) => {
-              const [, repo = "", number = ""] = PR_URL.exec(summary.prUrl ?? "") ?? [];
-
-              // A change stored in Farstep goes by its thread's id.
-              return (
-                autoFixes(summary) &&
-                change === (summary.prUrl === null ? summary.id : `${repo}#${number}`)
-              );
-            }),
+            Effect.map(({ summary }) => autoFixes(summary) && refsOf(summary).includes(change)),
           ),
       });
 
@@ -3071,13 +3748,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         allowed: (server) =>
           Effect.map(meta, (current) => current.context?.mcpTools?.[server] ?? null),
         append: (entry) => append(entry),
-        enqueue,
+        enqueue: (requestId, text, shown) => enqueue("tool-result", requestId, text, shown),
+        gateApp: (appId, server, tool, input) => approvals.gateApp(appId, server, tool, input),
         schedulePoll: (afterMs) =>
           mcpPoll.schedule("poll", { after: afterMs, payload: null }).pipe(Effect.ignore),
         roots: meta.pipe(
           Effect.map((current) =>
-            (current.context?.repositories ?? []).map((repo) => ({
-              uri: `file:///workspace/${repoDir(repo)}`,
+            placesIn(current).map(({ repo, dir }) => ({
+              uri: `file:///workspace/${dir}`,
               name: repo.slug,
             })),
           ),
@@ -3090,7 +3768,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (choice === null)
               return yield* new McpThread.McpThreadError({ message: "No model is set." });
 
-            const info = yield* credentials.getByName(choice.credentialId).info();
+            const info = (yield* mayUse(current, choice.credentialId))
+              ? yield* credentials.getByName(choice.credentialId).info()
+              : null;
 
             if (
               info === null ||
@@ -3123,72 +3803,238 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       polling.run = mcp.pollTasks.pipe(Effect.ignore);
 
       /**
-       * Land the thread's pull request: merge it when GitHub allows, else turn on
-       * auto-merge and check again each minute. Merged → Resolved; refused →
-       * Waiting on you with GitHub's reason.
+       * One GitHub API request through this chat's Egress, which adds the token. The answer
+       * comes back whatever its status. As the agent, the chat's controls apply; as the
+       * system (a step the owner asked for), they do not.
        */
+      const callAs =
+        (who: "agent" | "system", server: GitServer): GitHubWork.Call =>
+        (method, path, body) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            const props = {
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            };
+
+            const request = HttpClientRequest.make(method)(GitServers.apiUrl(server, path), {
+              headers: {
+                accept:
+                  server.kind === "gitlab" ? "application/json" : "application/vnd.github+json",
+                "user-agent": "farstep",
+              },
+            });
+
+            const proxy = yield* loopback(
+              InterceptProps.cases.Egress.make({ ...props, system: who === "system" }),
+            );
+
+            const response = yield* proxy.fetch(
+              body === null
+                ? request
+                : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
+            );
+
+            return { status: response.status, text: yield* response.text };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
+            ),
+          );
+
+      /** The Git hosts of the project's repositories, for the agent or for the system. */
+      const hostsFor = (who: "agent" | "system", current: Meta): ReadonlyArray<Host> =>
+        GitServers.serversOf(current.context?.repositories ?? []).map((server) =>
+          GitServers.hostOf(server, callAs(who, server)),
+        );
+
+      /** The host of a repository that is not stored in Farstep. */
+      const hostOf = (who: "agent" | "system", repo: Repository) => {
+        const server = serverOf(repo) ?? GITHUB;
+
+        return GitServers.hostOf(server, callAs(who, server));
+      };
+
+      const landMethod = kv
+        .get(MergeMethodSetting, LAND_METHOD)
+        .pipe(Effect.map(Option.getOrElse(() => "auto" as const)));
+
+      /**
+       * Whether the owner's merge is still wanted: they can resolve or rewind the thread under
+       * it. The state "Landing" is not enough: a merge from the queue shows it too.
+       */
+      const landWanted = state.storage.get<number>(LAND_UNTIL).pipe(
+        Effect.orDie,
+        Effect.map((until) => until !== undefined),
+      );
+
+      const landOver = state.storage.delete([LAND_UNTIL, LAND_ONLY]).pipe(Effect.orDie);
+
+      const showRefused = (reason: string) =>
+        Effect.gen(function* () {
+          // A message waits, and its turn takes the state: the reason must not go with it.
+          if ((yield* meta).queue.length > 0)
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: reason }));
+
+          yield* setState("WaitingOnYou", reason);
+        });
+
+      /** The merge ended without a merge. A thread that the owner resolved meanwhile stays so. */
+      const landFailed = (reason: string) =>
+        Effect.gen(function* () {
+          if (!(yield* landWanted)) return;
+
+          yield* landOver;
+          yield* showRefused(reason);
+        });
+
+      /** The changes that were asked for are in. A message sent during the merge still gets its answer. */
+      const landed = Effect.gen(function* () {
+        const wanted = yield* landWanted;
+
+        yield* landOver;
+
+        if (wanted) yield* closeLanded;
+      });
+
+      /** A merge ended with the change in: what the thread does next. */
+      const closeLanded = Effect.gen(function* () {
+        // An agent asked to merge one change, and another one still waits for the owner.
+        const rest = changesOf((yield* meta).summary).some((change) => change.state === "open");
+
+        if ((yield* meta).queue.length > 0) {
+          yield* setState("Idle");
+          yield* kick;
+
+          return;
+        }
+
+        if (rest) {
+          yield* setState("ReadyForReview");
+
+          return;
+        }
+
+        yield* setState("Resolved");
+        yield* dropBox;
+      });
+
+      /**
+       * The owner's merge is done. The project hears it before the thread shows it: a thread
+       * that is resolved tells no more.
+       */
+      const mergedByOwner = (change: ThreadChange, commit: string | null) =>
+        Effect.gen(function* () {
+          const { summary } = yield* meta;
+
+          yield* upcallChecked(
+            summary.projectId,
+            "merge upcall",
+            UpcallBody.cases.MergeEnded.make({
+              threadId: summary.id,
+              repository: change.repository,
+              ticket: null,
+              head: change.head ?? "",
+              result: MergeResult.cases.Merged.make({ commit }),
+            }),
+          );
+          yield* markMerged(change);
+        });
+
+      /** One change is in. The others of the thread may still wait. */
+      const markMerged = (change: ThreadChange) =>
+        Effect.gen(function* () {
+          const summary = yield* editChange(change.repository, { state: "merged" });
+
+          yield* noted(
+            changesOf(summary).length > 1
+              ? `Merged the change to ${change.repository}.`
+              : "Merged.",
+          );
+        });
+
+      /** What became of one change: "waiting" is for its host, "stopped" ends the merge. */
+      type Landed = "merged" | "waiting" | "stopped";
+
       /**
        * Merge the thread's change into the default branch of a repository stored
-       * in Farstep: one squashed commit from a fresh clone of the repository, pushed
-       * with the thread's own key. The branch comes from the thread's own copy (or
+       * in Farstep, the way the project prefers, from a fresh clone of the repository in a
+       * container that no agent uses. The branch comes from the thread's own copy (or
        * from the repository itself, for a thread from before the copies), and the
-       * copy is removed after the merge. A change that does not merge cleanly goes
-       * back to the owner.
+       * copy is removed after the merge. The exit code says what stopped it: 4 a conflict,
+       * 5 a push that the repository did not take, 6 another commit than `head`.
        */
-      const landChange = (
-        current: Meta,
-        change: ChangeRequest,
-        env: Record<string, string>,
-        head: string | null,
-      ) =>
+      const mergeStored = (current: Meta, change: ThreadChange, head: string | null) =>
         Effect.gen(function* () {
+          const by = current.context?.commit ?? DEFAULT_COMMIT;
           const message = `${current.summary.title}\n\n${current.summary.report?.summary.slice(0, 4000) ?? ""}`;
           const copy = codeForkRemote(change.repository, current.summary.id);
 
-          const out = yield* Box.sh(
-            box,
-            [
-              "rm -rf /tmp/farstep-land",
-              `git clone -q ${quote(codeRemote(change.repository))} /tmp/farstep-land 2>&1 || exit 3`,
-              "cd /tmp/farstep-land",
-              `git checkout -q -B ${quote(change.base)} ${quote(`origin/${change.base}`)} 2>&1 || exit 3`,
-              `git fetch -q ${quote(copy)} ${quote(change.branch)} 2>/dev/null || git fetch -q origin ${quote(change.branch)} 2>&1 || exit 3`,
-              head === null
-                ? "true"
-                : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
-              "git merge -q --squash FETCH_HEAD >/dev/null 2>&1 || exit 4",
-              `git diff --cached --quiet || git -c user.name=Farstep -c user.email=farstep@farstep.internal commit -q -m ${quote(message)} 2>&1 || exit 3`,
-              `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
-              `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
-              `curl -s -o /dev/null -X DELETE -H "$GIT_CONFIG_VALUE_0" ${quote(copy)} || true`,
-              "cd / && rm -rf /tmp/farstep-land",
-            ].join("\n"),
-            env,
-          );
+          const script = [
+            `git clone -q ${quote(codeRemote(change.repository))} /tmp/farstep-land 2>&1 || exit 3`,
+            "cd /tmp/farstep-land",
+            `git checkout -q -B ${quote(change.base)} ${quote(`origin/${change.base}`)} 2>&1 || exit 3`,
+            `git fetch -q ${quote(copy)} ${quote(change.branch)} 2>/dev/null || git fetch -q origin ${quote(change.branch)} 2>&1 || exit 3`,
+            head === null ? "true" : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
+            ...MergeMethod.gitSteps(
+              MergeMethod.localWay(yield* landMethod),
+              `git -c user.name=${quote(by.name)} -c user.email=${quote(by.email)}`,
+              quote(change.base),
+              quote(message),
+            ),
+            `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
+            'echo "merged:$(git rev-parse HEAD)"',
+            `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
+            `curl -s -o /dev/null -X DELETE ${quote(copy)} || true`,
+          ].join("\n");
 
-          if (out.exitCode === 0) {
-            yield* setSummary({ change: { ...change, state: "merged" } });
-            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Merged." }));
-            yield* setState("Resolved");
-            yield* dropBox;
+          const out = yield* merges.getByName(current.summary.id).run({
+            projectId: current.summary.projectId,
+            threadId: current.summary.id,
+            size: current.context?.size,
+            script,
+          });
 
-            return;
+          return {
+            exitCode: out.exitCode,
+            commit: /^merged:([0-9a-f]{40,64})$/m.exec(out.stdout)?.[1] ?? null,
+            detail: `${out.stdout}${out.stderr}`.trim().slice(0, 400),
+          };
+        });
+
+      /** The owner's merge of a stored change. One that does not go in cleanly comes back to them. */
+      const landStored = (current: Meta, change: ThreadChange, head: string | null) =>
+        Effect.gen(function* () {
+          const { exitCode, commit, detail } = yield* mergeStored(current, change, head);
+
+          if (exitCode === 0) {
+            yield* mergedByOwner(change, commit);
+
+            return "merged" as const;
           }
 
-          const detail = `${out.stdout}${out.stderr}`.trim().slice(0, 400);
+          if (exitCode === 4) {
+            yield* editChange(change.repository, { baseState: "conflict" });
 
-          if (out.exitCode === 4) {
-            yield* setSummary({ change: { ...change, baseState: "conflict" } });
+            const places = placesIn(current);
+            const place = places.find((item) => sameRepo(item.repo.slug, change.repository));
+            const where = places.length > 1 ? ` in /workspace/${place?.dir ?? ""}` : "";
 
             // Once for each state of the branch: a second try with the same commits is the owner's.
             const requestId = `conflict:${change.head ?? change.branch}`;
             const asked = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
 
             if (asked !== true) {
+              if (!(yield* landWanted)) return "stopped" as const;
+
+              yield* landOver;
               yield* setState("Idle");
               yield* enqueue(
+                "conflict",
                 requestId,
-                `The owner tried to merge your change, but it conflicts with newer work on ${change.base}. Run \`git fetch base\`, merge \`base/${change.base}\` into your branch (in a checkout with no remote \`base\`, use \`origin\`), fix the conflicts so that both changes keep their purpose, run the checks and commit. The owner then looks at the result and merges again.`,
+                `The owner tried to merge your change, but it conflicts with newer work on ${change.base}${where}. Run \`git fetch base\`, merge \`base/${change.base}\` into your branch (in a checkout with no remote \`base\`, use \`origin\`), fix the conflicts so that both changes keep their purpose, run the checks and commit. The owner then looks at the result and merges again.`,
                 Entry.cases.Notice.make({
                   id: "",
                   at: 0,
@@ -3196,7 +4042,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               );
 
-              return;
+              return "stopped" as const;
             }
           }
 
@@ -3211,143 +4057,374 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ],
           ]);
 
-          yield* setState(
-            "WaitingOnYou",
-            why.get(out.exitCode) ??
-              `The merge did not finish: ${detail || `exit ${out.exitCode}`}`,
+          const reason =
+            why.get(exitCode) ?? `The merge did not finish: ${detail || `exit ${exitCode}`}`;
+
+          yield* landFailed(
+            changesOf(current.summary).length > 1 ? `${change.repository}: ${reason}` : reason,
           );
+
+          return "stopped" as const;
         });
+
+      /** One try to merge a pull request on its host. */
+      const landPull = (change: ThreadChange, found: PullAt, head: string | null) =>
+        Effect.gen(function* () {
+          const { host } = found;
+          const pull = yield* host.pull(found.slug, found.number);
+
+          if (pull.state === "closed") {
+            yield* landFailed(`The ${host.noun} ${pull.url} was closed without merging.`);
+
+            return "stopped" as const;
+          }
+
+          const outcome =
+            pull.state === "merged"
+              ? ("merged" as const)
+              : yield* host.merge(pull, yield* landMethod, head);
+
+          if (outcome === "merged") yield* mergedByOwner(change, yield* mergeCommitOf(found));
+
+          return outcome;
+        }).pipe(
+          Effect.catchTag("HostRefused", (refused) =>
+            landFailed(
+              `${found.host.name} refused to merge the change to ${found.slug}: ${refused.message}`,
+            ).pipe(Effect.as("stopped" as const)),
+          ),
+        );
+
+      /** One try to merge one change. */
+      const landOne = (current: Meta, change: ThreadChange, head: string | null) =>
+        Effect.gen(function* () {
+          if (change.url === null) return yield* landStored(current, change, head);
+
+          const pull = pullAt(hostsFor("system", current), change.url);
+
+          if (pull !== null) return yield* landPull(change, pull, head);
+
+          yield* landFailed(`Farstep cannot merge ${change.url}.`);
+
+          return "stopped" as const;
+        });
+
+      /** The open changes to merge, each with the one commit that may be merged, or null for any. */
+      const toLand = (current: Meta) =>
+        kv.get(Approved, LAND_ONLY).pipe(
+          Effect.map((only) =>
+            changesOf(current.summary)
+              .filter((change) => change.state === "open")
+              .map((change) => ({
+                change,
+                head: Option.isNone(only)
+                  ? null
+                  : only.value.find((item) => sameRepo(item.repository, change.repository))?.head,
+              }))
+              .flatMap(({ change, head }) => (head === undefined ? [] : [{ change, head }])),
+          ),
+        );
 
       const landOnce = Effect.gen(function* () {
         const current = yield* meta;
-        const url = current.summary.prUrl;
-        const change = current.summary.change;
-        const open = change !== undefined && change.state === "open" ? change : null;
+        const wanted = yield* toLand(current);
 
-        if (current.summary.state !== "Landing" || (url === null && open === null))
+        if (!(yield* landWanted)) {
+          yield* landOver;
+
+          // Nothing merges it any more, so it must not look so.
+          if (current.summary.state === "Landing") yield* setState("ReadyForReview");
+
           return "done" as const;
+        }
 
-        // Landing arms its own egress, so the next turn arms the agent's again.
-        prepared = null;
+        // The last look merged them and did not get to say so.
+        if (wanted.length === 0) {
+          yield* landed;
 
-        yield* touch;
-        yield* Box.start(box, {
-          egress: yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-              systemKey: yield* systemKey,
-            }),
-          ),
-          mcp: yield* loopback(
-            InterceptProps.cases.Mcp.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-            }),
-          ),
+          return "done" as const;
+        }
+
+        // A turn works on the change, or is about to: the merge goes on after it.
+        if (current.turn !== null || current.queue.length > 0) return "again" as const;
+
+        // A turn between two looks left its own state.
+        if (current.summary.state !== "Landing" && current.summary.state !== "WaitingOnYou")
+          yield* setState("Landing");
+
+        const outcomes: Array<Landed> = [];
+
+        // In order: a change that does not merge stops the ones after it.
+        for (const { change, head } of wanted) {
+          const outcome = yield* landOne(current, change, head);
+
+          if (outcome === "stopped") return "done" as const;
+
+          outcomes.push(outcome);
+        }
+
+        if (outcomes.includes("waiting")) return "again" as const;
+
+        yield* landed;
+
+        return "done" as const;
+      });
+
+      /** Keep what a push said about the change to one repository. */
+      const keepWork = (repo: Repository, url: string | null, { change, patch }: WorkTree.Work) =>
+        Effect.gen(function* () {
+          if (isStored(repo))
+            yield* kv.put(StoredDiff, diffKey(repo.slug), {
+              patch: patch.slice(0, WorkTree.DIFF_LIMIT),
+              truncated: patch.length > WorkTree.DIFF_LIMIT,
+            });
+
+          yield* editChange(repo.slug, { ...change, url });
         });
 
-        const github = yield* systemEnv;
-        const head = (yield* state.storage.get<string>(LAND_HEAD).pipe(Effect.orDie)) ?? null;
+      /** Bring a change up to date with its base, in the thread's own checkout. */
+      const followFor = (change: ThreadChange) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const { branch } = current.summary;
 
-        if (url === null) {
-          if (open !== null) yield* landChange(current, open, github, head);
+          const place = placesIn(current).find((item) =>
+            sameRepo(item.repo.slug, change.repository),
+          );
 
-          return "done" as const;
-        }
+          if (place === undefined || branch === null || change.head === undefined)
+            return {
+              state: "failed" as const,
+              reason: `${change.repository} is not in the project any more.`,
+            };
 
-        const status = yield* Box.sh(
-          box,
-          `gh pr view ${quote(url)} --json state -q .state`,
-          github,
+          // No model runs: the key names the hosts that the workspace may reach.
+          yield* ensureContainer("openrouter-key");
+
+          const { head } = change;
+          const out = yield* asStep((env) => shIn(WorkTree.catchUp(place, branch, head), env));
+          const said = WorkTree.caughtUp(out.output);
+
+          switch (said) {
+            case "current":
+            case "later":
+              return { state: said };
+            case "conflict":
+              yield* editChange(change.repository, { baseState: "conflict" });
+
+              return { state: said, base: change.base || place.repo.defaultBranch };
+            case "updated":
+            case "moved": {
+              const work = yield* pushWork(place, branch);
+
+              if (work === null || work.problem !== null)
+                return {
+                  state: "failed" as const,
+                  reason: `The change could not be brought up to date: ${work?.problem ?? "it has no commits."}`,
+                };
+
+              yield* keepWork(place.repo, change.url, work);
+
+              return said === "moved"
+                ? { state: said }
+                : { state: said, head: work.change.head ?? "" };
+            }
+
+            case "branch":
+            case "dirty":
+            case null:
+              return {
+                state: "failed" as const,
+                reason: `The change could not be brought up to date: the workspace has other work in ${change.repository}.`,
+              };
+          }
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: change not brought up to date", cause).pipe(
+              Effect.as({ state: "later" as const }),
+            ),
+          ),
         );
 
-        const prState = status.stdout.trim();
+      /** The checks of one commit, as the system: the chat's controls are about the agent. */
+      const checksOf = (
+        repository: string,
+        url: string | null,
+        sha: string,
+      ): Effect.Effect<After | null, never, RuntimeContext> =>
+        Effect.gen(function* () {
+          const { projectId } = (yield* meta).summary;
+          const pull = pullAt(hostsFor("system", yield* meta), url);
 
-        if (prState === "MERGED") {
-          yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: "Merged." }));
-          yield* setState("Resolved");
-          yield* dropBox;
+          const { state: found, checks } =
+            pull === null
+              ? yield* Schema.decodeUnknownEffect(Schema.fromJsonString(CheckSummary))(
+                  yield* upcallAsk(
+                    projectId,
+                    UpcallBody.cases.CommitChecks.make({ repository, sha }),
+                  ),
+                )
+              : yield* pull.host.ci(pull.slug, sha);
 
-          return "done" as const;
-        }
+          return {
+            state: found,
+            text: checks
+              .filter((check) => check.state === "failure")
+              .map((check) => `- ${check.name} failed`)
+              .join("\n"),
+          };
+        }).pipe(Effect.catch(() => Effect.succeed(null)));
 
-        if (prState === "CLOSED") {
-          yield* setState("WaitingOnYou", "The pull request was closed without merging.");
+      /** One try to merge exactly this commit, for the merge queue. */
+      const mergeQueued = (
+        change: ThreadChange,
+        commit: string,
+      ): Effect.Effect<MergeTicket.Merging, never, RuntimeContext> =>
+        Effect.gen(function* () {
+          if (change.url === null) {
+            const out = yield* mergeStored(yield* meta, change, commit);
 
-          return "done" as const;
-        }
+            switch (out.exitCode) {
+              case 0:
+                return { state: "merged" as const, commit: out.commit };
+              case 4:
+                return { state: "conflict" as const, base: change.base };
+              case 6:
+                return { state: "moved" as const };
+              default:
+                return {
+                  state: "refused" as const,
+                  reason: `The merge did not finish: ${out.detail || `exit ${out.exitCode}`}`,
+                };
+            }
+          }
 
-        const only = head === null ? "" : ` --match-head-commit ${quote(head)}`;
+          const found = pullAt(hostsFor("system", yield* meta), change.url);
 
-        const merged = yield* Box.sh(
-          box,
-          `gh pr merge ${quote(url)} --squash --delete-branch${only} 2>&1 || gh pr merge ${quote(url)} --squash --auto${only} 2>&1`,
-          github,
+          if (found === null)
+            return { state: "refused" as const, reason: `Farstep cannot merge ${change.url}.` };
+
+          const pull = yield* found.host.pull(found.slug, found.number);
+
+          if (pull.state === "merged")
+            return { state: "merged" as const, commit: pull.mergeCommit };
+
+          if (pull.state !== "open")
+            return {
+              state: "refused" as const,
+              reason: `The ${found.host.noun} ${pull.url} is ${pull.state === "draft" ? "a draft" : "closed"}.`,
+            };
+
+          // `now`: the host must not merge it later, when a grant can be over.
+          const outcome = yield* found.host.merge(pull, yield* landMethod, commit, true);
+
+          return outcome === "waiting"
+            ? { state: "waiting" as const }
+            : { state: "merged" as const, commit: yield* mergeCommitOf(found) };
+        }).pipe(
+          Effect.catchTag("HostRefused", (refused) =>
+            Effect.succeed({
+              state: "refused" as const,
+              reason: `The merge of the change to ${change.repository} was refused: ${refused.message}`,
+            }),
+          ),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: queued merge failed", cause).pipe(
+              Effect.as({ state: "waiting" as const }),
+            ),
+          ),
         );
 
-        if (merged.exitCode !== 0) {
-          const reason = `${merged.stdout}${merged.stderr}`.trim().slice(0, 400);
+      const queued = MergeTicket.make({
+        kv,
+        now: () => Date.now(),
+        thread: Effect.gen(function* () {
+          const { summary, turn, queue } = yield* meta;
 
-          yield* setState("WaitingOnYou", `GitHub refused the merge: ${reason}`);
+          return { summary, busy: turn !== null || queue.length > 0 || (yield* landWanted) };
+        }),
+        follow: followFor,
+        checks: (change, commit) => checksOf(change.repository, change.url, commit),
+        mayMerge: (ticket) =>
+          Effect.gen(function* () {
+            const { summary } = yield* meta;
 
-          return "done" as const;
-        }
+            const answer = yield* upcallAsk(
+              summary.projectId,
+              UpcallBody.cases.MayMerge.make({
+                threadId: summary.id,
+                repository: ticket.repository,
+                ticket: ticket.id,
+              }),
+            );
 
-        return "again" as const;
+            return answer === "" ? null : answer;
+          }),
+        merge: mergeQueued,
+        ended: (ticket, head, result) =>
+          Effect.gen(function* () {
+            const { summary } = yield* meta;
+
+            return yield* upcallChecked(
+              summary.projectId,
+              "merge upcall",
+              UpcallBody.cases.MergeEnded.make({
+                threadId: summary.id,
+                repository: ticket.repository,
+                ticket: ticket.id,
+                head,
+                result,
+              }),
+            );
+          }),
+        showLanding: (on) => Effect.asVoid(setState(on ? "Landing" : "ReadyForReview")),
+        finish: (change) => Effect.andThen(markMerged(change), closeLanded),
+        refused: showRefused,
+        later: (after) => landArm.look(after),
       });
 
       const landing = yield* Alchemy.makeCallback(
         "land",
-        // Checks can take a while: look again each minute for up to two hours.
-        // If the object is evicted meanwhile, the job is redelivered and starts over.
+        // Checks can take a while: look again each minute for up to two hours. Each look is a
+        // job of its own, because an object runs one job at a time: a turn runs between two.
         Effect.fn(function* () {
-          let outcome = yield* landOnce;
+          if (yield* queued.look) return;
 
-          for (let round = 0; outcome === "again" && round < 120; round++) {
-            yield* Effect.sleep("1 minute");
-            outcome = yield* landOnce;
-          }
+          if ((yield* landOnce) === "done") return;
 
-          if (outcome === "again")
-            yield* setState("WaitingOnYou", "The pull request did not merge within two hours.");
+          const now = Date.now();
+          const until = yield* state.storage.get<number>(LAND_UNTIL).pipe(Effect.orDie);
+
+          // A merge from before this key.
+          if (until === undefined)
+            yield* state.storage.put(LAND_UNTIL, now + LAND_MS).pipe(Effect.orDie);
+
+          const { turn, queue } = yield* meta;
+
+          if (until !== undefined && now > until && turn === null && queue.length === 0)
+            return yield* landFailed("The pull request did not merge within two hours.");
+
+          yield* landArm.again;
         }, Effect.orDie),
       );
 
-      /** A GitHub API reader for one repository, through Egress so the token stays there. */
-      const githubRepo = (current: Meta, repo: string) =>
+      /** The change to a repository, or the one that stands for all. */
+      const changeIn = (current: Meta, repository: string | undefined) => {
+        const changes = changesOf(current.summary);
+
+        return repository === undefined
+          ? mainChangeOf(changes)
+          : changes.find((change) => sameRepo(change.repository, repository));
+      };
+
+      const storedDiffOf = (repository: string) =>
         Effect.gen(function* () {
-          const proxy = yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-            }),
+          const kept = yield* kv.get(StoredDiff, diffKey(repository));
+
+          return Option.getOrElse(
+            Option.isSome(kept) ? kept : yield* kv.get(StoredDiff, OLD_DIFF),
+            () => ({ patch: "", truncated: false }),
           );
-
-          const client = HttpClient.make((request) => proxy.fetch(request)).pipe(
-            HttpClient.filterStatusOk,
-          );
-
-          return <S extends Schema.Top>(schema: S, path: string) =>
-            client
-              .get(`https://api.github.com/repos/${repo}/${path}`, {
-                headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
-              })
-              .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)));
-        });
-
-      /** A GitHub API reader for the thread's pull request. */
-      const githubOf = (current: Meta) =>
-        Effect.gen(function* () {
-          const match = PR_URL.exec(current.summary.prUrl ?? "");
-
-          if (match === null) return null;
-
-          const [, repo = "", number = ""] = match;
-
-          return { repo, number, get: yield* githubRepo(current, repo) };
         });
 
       /**
@@ -3355,33 +4432,51 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * after a merge deletes the branch); without one, the branch against the
        * repository's default branch.
        */
-      const readDiff = (current: Meta) =>
+      /** What the last turn changed. Read from the workspace, where work in progress is too. */
+      const turnDiff = (current: Meta, repository: string | undefined) =>
         Effect.gen(function* () {
-          const github = yield* githubOf(current);
+          const { branch } = current.summary;
+          const places = placesIn(current);
+          const wanted = repository ?? changeIn(current, undefined)?.repository;
 
-          if (github !== null) {
-            const pull = yield* github.get(Diff.GitHubPull, `pulls/${github.number}`);
+          const place =
+            wanted === undefined
+              ? places[0]
+              : places.find((item) => sameRepo(item.repo.slug, wanted));
 
-            const pages = yield* Effect.forEach(
-              Array.from({ length: Diff.MAX_PAGES }, (_, index) => index + 1),
-              (page) =>
-                github.get(
-                  Schema.Array(Diff.GitHubFile),
-                  `pulls/${github.number}/files?per_page=${Diff.PAGE}&page=${page}`,
-                ),
-              { concurrency: "unbounded" },
-            );
+          if (place === undefined || branch === null)
+            return { diff: null, problem: "This thread has no repository." };
 
-            return { diff: Diff.ofPull(github.repo, pull, pages.flat()), problem: null };
-          }
+          const mark = (yield* lastMarks)?.[place.repo.slug];
+
+          const kept =
+            mark !== undefined && (yield* box.running)
+              ? yield* readTurnDiff(place, branch, mark)
+              : Option.getOrNull(yield* kv.get(StoredDiff, turnDiffKey(place.repo.slug)));
+
+          if (kept === null)
+            return { diff: null, problem: "The last turn's changes are not known yet." };
+
+          const change = { repository: place.repo.slug, base: "your last message", branch };
+
+          return { diff: Diff.ofPatch(change, kept.patch, kept.truncated), problem: null };
+        }).pipe(
+          Effect.catch(() =>
+            Effect.succeed({ diff: null, problem: "The workspace did not answer. Try again." }),
+          ),
+        );
+
+      const readDiff = (current: Meta, repository: string | undefined) =>
+        Effect.gen(function* () {
+          const change = changeIn(current, repository);
+          const pull = pullAt(hostsFor("agent", current), change?.url ?? null);
+
+          if (pull !== null)
+            return { diff: yield* pull.host.pullDiff(pull.slug, pull.number), problem: null };
 
           // A repository stored in Farstep: the diff the thread kept at its last push.
-          const change = current.summary.change;
-
-          if (change !== undefined) {
-            const stored = yield* kv
-              .get(StoredDiff, "change-diff")
-              .pipe(Effect.map(Option.getOrElse(() => ({ patch: "", truncated: false }))));
+          if (change !== undefined && change.url === null) {
+            const stored = yield* storedDiffOf(change.repository);
 
             return { diff: Diff.ofPatch(change, stored.patch, stored.truncated), problem: null };
           }
@@ -3397,116 +4492,112 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (branch === null) return { diff: null, problem: "This thread has no branch yet." };
 
-          const base = primary.defaultBranch;
-          const get = yield* githubRepo(current, primary.slug);
-
-          const compare = yield* get(
-            Diff.GitHubCompare,
-            `compare/${Diff.refPath(base)}...${Diff.refPath(branch)}`,
-          ).pipe(
-            // The repository may not have the saved branch; HEAD is its default.
-            Effect.catch(() => get(Diff.GitHubCompare, `compare/HEAD...${Diff.refPath(branch)}`)),
+          const diff = yield* hostOf("agent", primary).branchDiff(
+            primary.slug,
+            primary.defaultBranch,
+            branch,
           );
 
-          return { diff: Diff.ofCompare(primary.slug, base, branch, compare), problem: null };
+          return { diff, problem: null };
         });
 
-      /** One look at the pull request for auto-fix; queues a turn when CI failed or a review came in. */
+      /** One look at one pull request for auto-fix. "stop": it is merged or closed. */
+      const autoFixPull = (current: Meta, change: ThreadChange, found: PullAt) =>
+        Effect.gen(function* () {
+          const { host } = found;
+          const { repository } = change;
+          const seen = seenOf(current, repository);
+          const pull = yield* host.pull(found.slug, found.number);
+
+          const [ci, remarks] = yield* Effect.all(
+            [host.ci(found.slug, pull.head), host.remarks(found.slug, found.number, seen.since)],
+            { concurrency: 2 },
+          );
+
+          const decision = AutoFix.decide({ pull, checks: ci.checks, remarks }, seen, pull.url);
+
+          // The host took its time: the owner may have turned this off, resolved the thread or written.
+          const now = yield* meta;
+
+          if (!autoFixes(now.summary) || now.summary.state === "Resolved") return "stop" as const;
+
+          if (
+            seenOf(now, repository).since !== seen.since ||
+            now.turn !== null ||
+            now.queue.length > 0 ||
+            now.summary.state === "Landing"
+          )
+            return "again" as const;
+
+          const keep = (next: AutoFix.Seen) =>
+            meta.pipe(Effect.flatMap((latest) => saveMeta(withSeen(latest, repository, next))));
+
+          const gaveUp = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and CI still fails${changesOf(now.summary).length > 1 ? ` in ${repository}` : ""}.`;
+
+          return yield* Match.valueTags(decision, {
+            // Someone merged it on the host.
+            Stop: ({ reason }) =>
+              (reason === "merged" ? markMerged(change) : Effect.void).pipe(
+                Effect.as("stop" as const),
+              ),
+            Wait: (wait) => keep(wait.seen).pipe(Effect.as("again" as const)),
+            GiveUp: (giveUp) =>
+              Effect.gen(function* () {
+                yield* keep(giveUp.seen);
+                yield* noted(gaveUp);
+                yield* setState("WaitingOnYou", gaveUp);
+
+                return "again" as const;
+              }),
+            Fix: (fix) =>
+              Effect.gen(function* () {
+                yield* keep(fix.seen);
+                yield* enqueue(
+                  "auto-fix",
+                  fix.requestId,
+                  fix.prompt,
+                  Entry.cases.Notice.make({ id: "", at: 0, text: fix.notice }),
+                );
+
+                return "again" as const;
+              }),
+          });
+        }).pipe(Effect.catch(() => Effect.succeed("again" as const)));
+
+      /** One look at the pull requests for auto-fix; queues a turn when CI failed or a review came in. */
       const autoFixOnce = Effect.gen(function* () {
-        const current = yield* meta;
+        const first = yield* meta;
+        const { summary } = first;
+        const hosts = hostsFor("agent", first);
 
-        if (
-          current.summary.autoFix !== true ||
-          current.summary.kind !== "worker" ||
-          current.summary.state === "Resolved" ||
-          current.summary.prUrl === null
-        ) {
-          return "stop" as const;
-        }
+        const pulls = changesOf(summary).flatMap((change) => {
+          const found = change.state === "open" ? pullAt(hosts, change.url) : null;
 
-        // Look again after the running turn (or the merge) ends.
-        if (
-          current.turn !== null ||
-          current.queue.length > 0 ||
-          current.summary.state === "Working" ||
-          current.summary.state === "Landing"
-        ) {
-          return "again" as const;
-        }
-
-        const github = yield* githubOf(current);
-
-        if (github === null) return "stop" as const;
-
-        const seen = current.autoFix ?? AutoFix.fresh(Date.now());
-        const since = encodeURIComponent(seen.since);
-        const pull = yield* github.get(AutoFix.Pull, `pulls/${github.number}`);
-
-        const [runs, reviewComments, issueComments, reviews] = yield* Effect.all(
-          [
-            github.get(AutoFix.CheckRuns, `commits/${pull.head.sha}/check-runs?per_page=100`),
-            github.get(
-              Schema.Array(AutoFix.ReviewComment),
-              `pulls/${github.number}/comments?since=${since}&per_page=100`,
-            ),
-            github.get(
-              Schema.Array(AutoFix.IssueComment),
-              `issues/${github.number}/comments?since=${since}&per_page=100`,
-            ),
-            github.get(Schema.Array(AutoFix.Review), `pulls/${github.number}/reviews?per_page=100`),
-          ],
-          { concurrency: "unbounded" },
-        );
-
-        const decision = AutoFix.decide(
-          { pull, runs: runs.check_runs, reviewComments, issueComments, reviews },
-          seen,
-          current.summary.prUrl,
-        );
-
-        // GitHub took its time: the owner may have turned this off, resolved the thread or written.
-        const now = yield* meta;
-
-        if (now.summary.autoFix !== true || now.summary.state === "Resolved")
-          return "stop" as const;
-
-        if (
-          now.autoFix?.since !== current.autoFix?.since ||
-          now.turn !== null ||
-          now.queue.length > 0 ||
-          now.summary.state === "Landing"
-        )
-          return "again" as const;
-
-        const keep = (next: AutoFix.Seen) =>
-          meta.pipe(Effect.flatMap((latest) => saveMeta({ ...latest, autoFix: next })));
-
-        const gaveUp = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and CI still fails.`;
-
-        return yield* Match.valueTags(decision, {
-          Stop: () => Effect.succeed("stop" as const),
-          Wait: (wait) => keep(wait.seen).pipe(Effect.as("again" as const)),
-          GiveUp: (giveUp) =>
-            Effect.gen(function* () {
-              yield* keep(giveUp.seen);
-              yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: gaveUp }));
-              yield* setState("WaitingOnYou", gaveUp);
-
-              return "again" as const;
-            }),
-          Fix: (fix) =>
-            Effect.gen(function* () {
-              yield* keep(fix.seen);
-              yield* enqueue(
-                fix.requestId,
-                fix.prompt,
-                Entry.cases.Notice.make({ id: "", at: 0, text: fix.notice }),
-              );
-
-              return "again" as const;
-            }),
+          return found === null ? [] : [{ change, found }];
         });
-      }).pipe(Effect.catch(() => Effect.succeed("again" as const)));
+
+        if (!autoFixes(summary) || summary.kind !== "worker" || summary.state === "Resolved")
+          return "stop" as const;
+
+        let next: "stop" | "again" = "stop";
+
+        for (const { change, found } of pulls) {
+          const current = yield* meta;
+
+          // Look again after the running turn (or the merge) ends.
+          if (
+            current.turn !== null ||
+            current.queue.length > 0 ||
+            current.summary.state === "Working" ||
+            current.summary.state === "Landing"
+          )
+            return "again" as const;
+
+          if ((yield* autoFixPull(current, change, found)) === "again") next = "again";
+        }
+
+        return next;
+      });
 
       const autoFixJob = yield* Alchemy.makeCallback(
         "autofix",
@@ -3523,72 +4614,44 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       autoFixArm.run = armAutoFix;
       autoFixArm.stop = autoFixJob.cancel("watch").pipe(Effect.ignore);
 
-      /** Start the merge of this thread's change. False: there is nothing to merge. */
-      const landNow = (head: string | null) =>
-        Effect.gen(function* () {
-          const current = yield* meta;
+      /** Start the merge of this thread's changes. False: there is nothing to merge. */
+      const landNow = Effect.gen(function* () {
+        const current = yield* meta;
+        const wanted = (yield* toLand(current)).map(({ change }) => change);
 
-          const change = current.summary.change;
-          const pr = current.summary.prUrl !== null;
+        if (current.summary.kind !== "worker" || wanted.length === 0) return false;
 
-          if (current.summary.kind !== "worker" || (!pr && change?.state !== "open")) return false;
-
-          yield* append(
-            Entry.cases.Notice.make({
-              id: "",
-              at: 0,
-              text: pr
-                ? "Landing the pull request."
-                : `Merging the change into ${change?.base ?? "the default branch"}.`,
-            }),
-          );
-          yield* head === null
-            ? state.storage.delete(LAND_HEAD).pipe(Effect.ignore)
-            : state.storage.put(LAND_HEAD, head).pipe(Effect.orDie);
-          yield* setState("Landing");
-          yield* landing.schedule("land", { after: 0, payload: null }).pipe(Effect.orDie);
+        // The agent still works on the change: the merge starts when its turn ends.
+        if (current.turn !== null || current.queue.length > 0) {
+          yield* state.storage.put(LAND_AFTER, "").pipe(Effect.orDie);
+          yield* noted("The merge starts when the agent is done.");
 
           return true;
-        });
+        }
+
+        const [first] = wanted;
+
+        yield* noted(
+          wanted.length > 1
+            ? `Merging the changes to ${namesOf(wanted)}.`
+            : first?.url === null
+              ? `Merging the change into ${first.base}.`
+              : "Landing the pull request.",
+        );
+        yield* state.storage.put(LAND_UNTIL, Date.now() + LAND_MS).pipe(Effect.orDie);
+        yield* setState("Landing");
+        yield* landing.schedule("land", { after: 0, payload: null }).pipe(Effect.orDie);
+
+        return true;
+      });
 
       landArm.run = landNow;
-
-      /**
-       * One GitHub API request for the agent, through this chat's Egress: its controls,
-       * network access and token apply. The answer comes back whatever its status.
-       */
-      const githubCall = (
-        method: "GET" | "POST" | "PATCH" | "PUT",
-        path: string,
-        body: Schema.JsonObject | null,
-      ) =>
-        Effect.gen(function* () {
-          const current = yield* meta;
-
-          const proxy = yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-            }),
-          );
-
-          const request = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
-            headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
-          });
-
-          const response = yield* proxy.fetch(
-            body === null
-              ? request
-              : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
-          );
-
-          return { status: response.status, text: yield* response.text };
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
-          ),
-        );
+      landArm.look = (after) =>
+        landing
+          // `progress`: a look that plans the next one is not a failed try, so no backoff.
+          .schedule("land", { after, payload: null, progress: Date.now() })
+          .pipe(Effect.orDie);
+      landArm.again = Effect.suspend(() => landArm.look(60_000));
 
       return {
         init: (args: ThreadInit) =>
@@ -3638,9 +4701,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           text: string,
           requestId: string,
           context: TurnContext,
-          shown?: EntryDraft,
-          attachments: ReadonlyArray<Attachment> = [],
-          author?: Author,
+          shown: EntryDraft | undefined,
+          attachments: ReadonlyArray<Attachment>,
+          author: Author | undefined,
+          source: MessageSource,
+          forwarded?: Forwarded,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -3650,9 +4715,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
 
             // The owner's own words answer open questions, and let the thread wake itself again.
-            if (shown === undefined && !MACHINE_REQUEST.test(requestId)) yield* selfWake.ownerWrote;
+            if (source === "person") yield* selfWake.ownerWrote;
 
             const before = yield* meta;
+
+            // An edited or repeated message keeps what the project chat added to it.
+            const passed = passedOn(
+              forwarded ?? (source === "person" ? before.rewoundForward : undefined),
+            );
 
             // An owner message waits for the turn before it, and can be taken back until then.
             const waiting =
@@ -3667,6 +4737,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     text,
                     attachments: [...attachments],
                     ...Runs.authored(author),
+                    ...passed,
                   }),
               );
             }
@@ -3674,17 +4745,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const model = current.override ?? context.model;
 
+            const { rewoundForward: _used, ...rest } = current;
+
             yield* saveMeta({
-              ...current,
+              ...rest,
               context,
               queue: [
                 ...current.queue,
                 {
                   requestId,
+                  source,
                   text,
                   attachments: [...attachments],
                   waiting,
                   ...Runs.authored(author),
+                  ...passed,
                 },
               ],
             });
@@ -3806,6 +4881,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               queue: [
                 {
                   requestId,
+                  source: "reaction",
                   text: Reactions.answerText(news, entry),
                   ...Runs.authored(author),
                 },
@@ -3814,6 +4890,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* kick;
 
             return true;
+          }),
+
+        /** Keep the agent's report until its turn ends; the last one counts. A string is why not. */
+        keepReport: (report: Report.Submitted) =>
+          Effect.gen(function* () {
+            const { turn } = yield* meta;
+
+            if (turn === null) return "No turn runs.";
+
+            yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
+
+            return null;
           }),
 
         /** The agent's emoji on the message of the running turn. A string is why not. */
@@ -3826,7 +4914,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (turn === null) return "No turn runs.";
 
-            if (MACHINE_REQUEST.test(turn.requestId) && (turn.joined ?? []).length === 0)
+            if (sourceOf(turn) !== "person" && (turn.joined ?? []).length === 0)
               return "No person's message started this turn, so there is none to react to.";
 
             const recent = yield* entriesAfter(Math.max(0, current.seq - 500), 500);
@@ -3877,6 +4965,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
 
             live = null;
+            boxAge++;
 
             const said = yield* entriesUpTo(current.seq);
 
@@ -3974,14 +5063,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** What this chat's agent may do in Linear, for the MCP gateway and egress proxy. */
         linearAccess: () => meta.pipe(Effect.map((current) => linearAccess(controlsOf(current)))),
 
-        /** What this chat's agent may do on GitHub, for the egress proxy. */
-        githubRequest: (
-          method: "GET" | "POST" | "PATCH" | "PUT",
+        /** A request to a Git host's API as this chat's agent. */
+        gitRequest: (
+          server: GitServer,
+          method: GitHubWork.Method,
           path: string,
           body: Schema.JsonObject | null,
-        ) => githubCall(method, path, body),
+        ) => callAs("agent", server)(method, path, body),
 
-        githubAccess: () => meta.pipe(Effect.map((current) => githubAccess(controlsOf(current)))),
+        /**
+         * What a request of this chat may do on GitHub and the other Git hosts, for the egress
+         * proxy. `key` is the one that the request came with, if any.
+         */
+        gitCaller: (key: string | null) =>
+          meta.pipe(
+            Effect.map((current): GitCaller => ({
+              ...githubAccess(controlsOf(current)),
+              step: key === null ? null : (steps.get(key) ?? null),
+            })),
+          ),
 
         setControls: (patch: ControlsPatch) =>
           Effect.gen(function* () {
@@ -4128,10 +5228,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          * may try again gives a `noteId`, and the entry is added once.
          */
         /** Something happened that this chat's agent must look at: run a turn on it. */
-        wake: (requestId: string, text: string, notice: string, context: TurnContext) =>
+        wake: (
+          source: MessageSource,
+          requestId: string,
+          text: string,
+          notice: string,
+          context: TurnContext,
+        ) =>
           Effect.gen(function* () {
             yield* saveMeta({ ...(yield* meta), context });
             yield* enqueue(
+              source,
               requestId,
               text,
               Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
@@ -4144,38 +5251,49 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const { summary } = current;
 
+            const { repository, sha } = ended.pipeline;
+            const change = changeIn(current, repository);
+
+            // The merge queue can wait for these checks.
+            yield* queued.lookNow;
+
             if (
-              summary.change?.state !== "open" ||
+              change?.state !== "open" ||
+              // A pull request's checks run on its Git host. Only its preview is built here.
+              (change.url !== null && ended.pipeline.state !== "failure") ||
               summary.state === "Resolved" ||
               summary.state === "Landing" ||
               !autoFixes(summary)
             )
               return;
 
-            const seen = current.autoFix ?? AutoFix.fresh(Date.now());
-            const { sha } = ended.pipeline;
+            const seen = seenOf(current, repository);
 
             yield* Lifecycle.ThreadStep.match(
-              Lifecycle.forThread(ended, { head: summary.change.head, seen }),
+              Lifecycle.forThread(ended, { head: change.head, seen }),
               {
                 Wait: () => Effect.void,
                 Passed: () =>
-                  saveMeta({ ...current, autoFix: { ...seen, rounds: 0, failedSha: null } }),
+                  saveMeta(withSeen(current, repository, { ...seen, rounds: 0, failedSha: null })),
                 GiveUp: () =>
                   Effect.gen(function* () {
                     const text = `Auto-fix tried ${AutoFix.MAX_CI_ROUNDS} times and the checks still fail.`;
 
-                    yield* saveMeta({ ...current, autoFix: { ...seen, failedSha: sha } });
+                    yield* saveMeta(withSeen(current, repository, { ...seen, failedSha: sha }));
                     yield* append(Entry.cases.Notice.make({ id: "", at: 0, text }));
                     yield* setState("WaitingOnYou", text);
                   }),
                 Fix: ({ text, notice }) =>
                   Effect.gen(function* () {
-                    yield* saveMeta({
-                      ...current,
-                      autoFix: { ...seen, failedSha: sha, rounds: seen.rounds + 1 },
-                    });
+                    yield* saveMeta(
+                      withSeen(current, repository, {
+                        ...seen,
+                        failedSha: sha,
+                        rounds: seen.rounds + 1,
+                      }),
+                    );
                     yield* enqueue(
+                      "auto-fix",
                       Lifecycle.requestIdOf(ended),
                       text,
                       Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
@@ -4198,9 +5316,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* append(draft);
           }),
 
-        /** Queue work that Farstep asks of the agent, shown as a notice. Once for each id. */
+        /** Queue what a review agent found, shown as a notice. Once for each id. */
         ask: (requestId: string, text: string, notice: string) =>
-          enqueue(requestId, text, Entry.cases.Notice.make({ id: "", at: 0, text: notice })),
+          enqueue(
+            "review",
+            requestId,
+            text,
+            Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+          ),
 
         /** Tell the owner in the chat why it waits, when no turn runs. */
         waitForOwner: (reason: string) =>
@@ -4241,13 +5364,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ? []
                   : [ThreadEvent.cases.Rewound.make({ from: String(current.rewoundFrom) })]),
                 ...replay.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
-                ...(writing === null || writing.sent === ""
+                ...(writing === null || (writing.sent === "" && makingPage === null)
                   ? []
                   : [
                       ThreadEvent.cases.Delta.make({
                         entryId: writing.entryId,
                         text: writing.sent,
                         offset: 0,
+                        ...(makingPage === null ? undefined : { making: makingPage }),
                       }),
                     ]),
               ];
@@ -4315,14 +5439,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* setSummary({});
 
             return true;
-          }),
+          }).pipe(Semaphore.withPermit(offering)),
 
         resolve: () =>
           Effect.gen(function* () {
-            const running = live?.session;
+            const running = active ?? live?.session;
 
             live = null;
 
+            yield* state.storage.delete([LAND_UNTIL, LAND_ONLY]).pipe(Effect.ignore);
             yield* dropTurn(() => []);
             yield* Effect.all(
               [
@@ -4331,6 +5456,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ],
               { concurrency: 2, discard: true },
             );
+            // The queue must hear that this change does not merge now.
+            yield* queued.lookNow;
             yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
             yield* dropBox;
           }),
@@ -4344,7 +5471,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Stop everything and wipe this thread's storage. The thread no longer exists after. */
         erase: () =>
           Effect.gen(function* () {
-            if (live !== null) yield* live.session.stop;
+            yield* (active ?? live?.session)?.stop ?? Effect.void;
 
             live = null;
 
@@ -4365,9 +5492,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /**
          * Drop the owner message `entryId` and everything after it, stop any work, and start a
          * new provider session that gets the earlier turns. Null when the id is not an owner
-         * message; else the dropped message's text.
+         * message; else the dropped message's text. With `files`, a worker's files go back too.
          */
-        rewind: (entryId: string) =>
+        rewind: (entryId: string, files: boolean) =>
           Effect.gen(function* () {
             const from = Number(entryId);
 
@@ -4377,38 +5504,61 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (Option.isNone(target) || !Entry.guards.User(target.value)) return null;
 
-            const running = live?.session;
+            const running = active ?? live?.session;
+
+            const marks = files ? yield* marksBefore(from) : null;
 
             live = null;
 
+            yield* state.storage.delete([LAND_UNTIL, LAND_ONLY]).pipe(Effect.ignore);
             yield* dropTurn(() => []);
 
             const kept = yield* entriesUpTo(from - 1);
 
             yield* dropEntriesFrom(from);
 
-            const current = yield* meta;
+            const later = yield* kv.list(Marks, MARKS, { start: marksKey(from) });
 
-            yield* saveMeta({
+            for (const [key] of later) yield* kv.remove(key);
+
+            const { rewoundForward: _older, ...current } = yield* meta;
+            const { forwarded } = target.value;
+
+            const rewound: Meta = {
               ...current,
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
               carry: carryOf(kept, "rewound"),
+              ran: [],
               reacted: (current.reacted ?? []).filter((item) => Number(item.entryId) < from),
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
-            });
-            yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
-            yield* append(
-              Entry.cases.Notice.make({
-                id: "",
-                at: 0,
-                text: "Rewound to an earlier message. Files and branches did not change.",
-              }),
+            };
+
+            yield* saveMeta(
+              forwarded === undefined ? rewound : { ...rewound, rewoundForward: forwarded },
             );
+            yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
             yield* Effect.all([setState("Idle"), running?.stop ?? Effect.void], {
               concurrency: 2,
               discard: true,
             });
+
+            const back = marks !== null && (yield* bringBack(marks));
+
+            if (back) {
+              const now = yield* meta;
+
+              if (now.carry !== undefined)
+                yield* saveMeta({ ...now, carry: carryOf(kept, "rewoundFiles") });
+            }
+
+            yield* noted(
+              back
+                ? "Rewound to an earlier message. The files went back too. The later work stays in the branch's history."
+                : files && (yield* meta).summary.kind === "worker"
+                  ? "Rewound to an earlier message. The files could not go back, so they did not change."
+                  : "Rewound to an earlier message. Files and branches did not change.",
+            );
 
             return target.value.text;
           }),
@@ -4448,13 +5598,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Another change went into the repository: this one is behind until its next turn or its merge. */
         baseMoved: (repository: string) =>
           Effect.gen(function* () {
-            const change = (yield* meta).summary.change;
+            const change = changeIn(yield* meta, repository);
 
-            if (change?.repository !== repository || change.state !== "open") return;
+            if (change === undefined || change.state !== "open") return;
 
             if (change.baseState === "behind" || change.baseState === "conflict") return;
 
-            yield* setSummary({ change: { ...change, baseState: "behind" } });
+            yield* editChange(repository, { baseState: "behind" });
           }),
 
         /**
@@ -4475,7 +5625,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const readyMs = Date.now() - startedAt;
             const current = yield* meta;
 
-            const followMs = yield* timed(followBase(current));
+            const followMs = yield* timed(
+              Effect.forEach(placesIn(current), (place) => followBase(current, place), {
+                discard: true,
+              }),
+            );
+
             const seen = yield* shIn("git ls-files");
 
             for (const [path, content] of Object.entries(files))
@@ -4483,7 +5638,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 `mkdir -p "$(dirname ${quote(path)})" && printf %s ${quote(content)} > ${quote(path)}`,
               );
 
-            yield* pushWork(current);
+            const { changes } = yield* ship(current, null, null);
 
             // As an agent would try it, without the thread's key: must be refused.
             // After the commit, so that there is something to push.
@@ -4491,15 +5646,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `git push -q base HEAD:${quote(storedPrimary(current)?.defaultBranch ?? "main")} 2>&1 && echo pushed-default || true`,
             );
 
-            const change = yield* readChange(current);
-
-            if (change !== null) yield* setSummary({ change });
-
+            yield* setChanges(changes);
             yield* setState("ReadyForReview");
 
             return {
               threadId: current.summary.id,
-              change,
+              change: changes.find((change) => change.url === null) ?? null,
               files: seen.output.split("\n").filter((line) => line !== ""),
               defaultBranchOpen: direct.output.includes("pushed-default"),
               readyMs,
@@ -4507,91 +5659,149 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             };
           }),
 
-        /** Merge the thread's pull request (the owner's Land action). */
-        land: () => landNow(null),
+        /** Merge all the thread's open changes (the owner's Land action). */
+        land: (method: MergeMethodSetting) =>
+          kv
+            .put(MergeMethodSetting, LAND_METHOD, method)
+            .pipe(
+              Effect.andThen(kv.remove(LAND_ONLY)),
+              Effect.andThen(queued.drop),
+              Effect.andThen(landNow),
+            ),
 
-        /**
-         * A merge that an agent asked for and the owner approved, of exactly the commit
-         * `head`. This thread's own merge waits for the end of its turn. A string is why not.
-         */
-        landApproved: (head: string, own: boolean) =>
+        /** Merge one change for the project's queue. False: the thread works on something now. */
+        takeTicket: (ticket: Ticket, method: MergeMethodSetting) =>
           Effect.gen(function* () {
-            const current = yield* meta;
+            const taken = yield* queued.take(ticket);
 
-            if (own) {
-              yield* state.storage.put(LAND_AFTER, head).pipe(Effect.orDie);
+            if (taken) yield* kv.put(MergeMethodSetting, LAND_METHOD, method);
 
-              return null;
-            }
-
-            if (current.turn !== null || current.queue.length > 0)
-              return "that thread is working now. Try again when it is done.";
-
-            return (yield* landNow(head)) ? null : "that thread has nothing to merge.";
+            return taken;
           }),
 
-        /** Push the agent's commits and open the change of this thread for review. */
-        openChange: (title: string, body: string) =>
+        /** The ticket can be gone: look at it now. */
+        lookAtTicket: () => queued.lookNow,
+
+        /** The checks of a commit on a Git host, such as the one that a merge left. */
+        commitChecks: (repository: string, commit: string) =>
+          meta.pipe(
+            Effect.flatMap(({ summary }) =>
+              checksOf(
+                repository,
+                changesOf(summary).find((change) => sameRepo(change.repository, repository))?.url ??
+                  null,
+                commit,
+              ),
+            ),
+          ),
+
+        /** Merge a change that no thread made. The owner approved it at this commit. */
+        mergePull: (repository: string, number: number, head: string, method: MergeMethodSetting) =>
           Effect.gen(function* () {
             const current = yield* meta;
-            const branch = current.summary.branch;
-            const primary = current.context?.repositories[0];
 
-            if (branch === null || primary === undefined)
-              return notOpened("This thread has no repository, so it has no change to open.");
+            if (githubAccess(controlsOf(current)).write === "deny")
+              return { isError: true, text: "This chat may not write to a Git host." };
 
-            const onGithub = repositoryHost(primary) === "github";
+            const repo = current.context?.repositories.find((item) => item.slug === repository);
 
-            if (onGithub && githubAccess(controlsOf(current)).write !== "allow")
-              return notOpened(
-                "GitHub changes are off for this chat. Ask the owner to allow them.",
-              );
+            if (repo === undefined || serverOf(repo) === null)
+              return { isError: true, text: `${repository} is not on a Git host of this project.` };
 
-            const out = yield* shIn(
-              [
-                `[ -z "$(git status --porcelain --untracked-files=no)" ] || exit 9`,
-                `git push -q origin HEAD:refs/heads/${quote(branch)} 2>&1 || exit 5`,
-              ].join("\n"),
-              yield* systemEnv,
+            const host = hostOf("system", repo);
+
+            const outcome = yield* host.merge(yield* host.pull(repository, number), method, head);
+
+            return {
+              isError: false,
+              text:
+                outcome === "merged"
+                  ? "Merged."
+                  : `${host.name} merges it by itself when its checks and reviews allow.`,
+            };
+          }).pipe(
+            Effect.catchTag("HostRefused", (refused) =>
+              Effect.succeed({ isError: true, text: `Not merged: ${refused.message}` }),
+            ),
+          ),
+
+        /**
+         * Push the agent's commits and open a change for each repository that has some, or for
+         * one of them.
+         */
+        openChange: (title: string, body: string, repository: string | null) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const { branch } = current.summary;
+
+            const places = placesIn(current).filter(
+              (place) => repository === null || sameRepo(place.repo.slug, repository),
             );
 
-            if (out.exitCode === 9)
-              return notOpened("There are changes that are not committed. Commit them first.");
+            if (branch === null || places.length === 0)
+              return notOpened(
+                repository === null
+                  ? "This thread has no repository, so it has no change to open."
+                  : `${repository} is not a repository of this project.`,
+              );
 
-            if (out.exitCode !== 0)
-              return notOpened(`The push failed: ${out.output.trim().slice(-600) || out.exitCode}`);
+            const mayWrite = githubAccess(controlsOf(current)).write === "allow";
+            const allowed = places.filter((place) => mayWrite || isStored(place.repo));
 
-            if (!onGithub) {
-              const change = yield* readChange(current);
+            if (allowed.length === 0)
+              return notOpened(
+                "Changes on Git hosts are off for this chat (Agent controls: Change GitHub). Ask the owner to allow them.",
+              );
 
-              if (change === null) return notOpened("The branch has no commits of its own yet.");
+            const unsaved = yield* Effect.filter(allowed, (place) =>
+              shIn(WorkTree.dirty(place, branch)).pipe(
+                Effect.map((out) => /^dirty$/m.test(out.output)),
+              ),
+            );
 
-              yield* setSummary({ change });
+            if (unsaved.length > 0)
+              return notOpened(
+                `There are changes that are not committed in ${unsaved.map((place) => place.repo.slug).join(" and ")}. Commit them first.`,
+              );
 
-              return {
-                text: `The change request is open: ${change.files} files, +${change.insertions} -${change.deletions}, ${change.branch} into ${change.base}. Its text for the owner is your report at the end of this turn.`,
-                isError: false,
-              };
-            }
+            const known = changesOf(current.summary);
 
-            if (current.summary.prUrl !== null)
-              return { text: `Pushed to ${current.summary.prUrl}.`, isError: false };
+            const shipped = yield* Effect.forEach(allowed, (place) =>
+              shipOne(current, branch, place, null, { title, body, still: Effect.succeed(true) }),
+            );
 
-            const answer = yield* githubCall("POST", `${GitHubWork.repoPath(primary.slug)}/pulls`, {
-              title,
-              body,
-              head: branch,
-              base: primary.defaultBranch,
+            const opened = shipped.flatMap(({ change }) => (change === null ? [] : [change]));
+            const problems = shipped.flatMap(({ problem }) => (problem === null ? [] : [problem]));
+
+            const others = known.filter(
+              (item) => !opened.some((change) => sameRepo(change.repository, item.repository)),
+            );
+
+            // The first repository's change stays first.
+            const order = placesIn(current).map((place) => place.repo.slug);
+
+            if (opened.length > 0)
+              yield* setChanges(
+                [...opened, ...others].toSorted(
+                  (a, b) => order.indexOf(a.repository) - order.indexOf(b.repository),
+                ),
+              );
+
+            const lines = opened.map((change) => {
+              const size = `${change.files} files, +${change.insertions} -${change.deletions}, ${change.branch} into ${change.base}`;
+
+              if (change.url === null)
+                return `The change request to ${change.repository} is open: ${size}. Its text for the owner is your report at the end of this turn.`;
+
+              return known.some((item) => item.url === change.url)
+                ? `Pushed to ${change.url}.`
+                : `Opened ${change.url} (${size}).`;
             });
 
-            const url = /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(answer.text)?.[0];
+            if (opened.length === 0 && problems.length === 0)
+              return notOpened("The branch has no commits of its own yet.");
 
-            if (answer.status !== 201 || url === undefined)
-              return notOpened(`GitHub answered ${answer.status}: ${answer.text.slice(0, 600)}`);
-
-            yield* setSummary({ prUrl: url });
-
-            return { text: `Opened ${url}.`, isError: false };
+            return { text: [...lines, ...problems].join("\n"), isError: problems.length > 0 };
           }).pipe(
             Effect.catch((error) =>
               Effect.succeed({
@@ -4600,6 +5810,156 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               }),
             ),
           ),
+
+        /**
+         * What the running turn was asked, for the work it hands to a thread. `words` is what
+         * people wrote, empty when Farstep or a thread started the turn. Null between turns.
+         */
+        asked: () =>
+          meta.pipe(
+            Effect.map(({ turn }) =>
+              turn === null
+                ? null
+                : {
+                    requestId: turn.requestId,
+                    words: [turn, ...(turn.joined ?? [])]
+                      .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
+                      .join("\n\n"),
+                    attachments: askedIn(turn).attachments,
+                    author: turn.author,
+                  },
+            ),
+          ),
+
+        /** The newest messages before entry `before`, for an agent of another thread. */
+        conversation: (before: number | null) =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            let end = Math.min(before ?? seq + 1, seq + 1);
+            const lines: Array<Conversation.Line> = [];
+
+            for (let page = 0; page < READ_PAGES && end > 1; page += 1) {
+              const start = Math.max(0, end - 1 - READ_PAGE);
+              const last = end;
+              const entries = yield* entriesAfter(start, READ_PAGE);
+
+              lines.unshift(
+                ...Conversation.linesOf(entries.filter((entry) => Number(entry.id) < last)),
+              );
+              end = start + 1;
+
+              if (Conversation.newest(lines).full) break;
+            }
+
+            const { kept, full } = Conversation.newest(lines);
+
+            return {
+              text: kept.map((line) => line.text).join("\n\n"),
+              /** Where the next read goes on, or null at the start of the thread. */
+              before: full ? (kept[0]?.id ?? null) : end > 1 ? end : null,
+            };
+          }),
+
+        /** Copy a file from the workspace to project storage, to show it. */
+        storeShared: (path: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const choice = choiceOf(current);
+
+            const info =
+              choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+            if (
+              current.summary.kind !== "worker" &&
+              !runsChange(current) &&
+              inThread(info?.provider)
+            )
+              return {
+                ok: false as const,
+                reason: "This chat has no workspace: give the path of a project file.",
+              };
+
+            const name = path.split("/").at(-1) ?? "file";
+            const id = crypto.randomUUID().slice(0, 8);
+            const stored = attachmentPath(current.summary.id, id, name);
+            const out = yield* shIn(Share.uploadScript(path, stored));
+
+            return out.exitCode === 0
+              ? { ok: true as const, path: stored }
+              : { ok: false as const, reason: Share.problemOf(path, out) };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({ ok: false as const, reason: `${path}: ${String(error)}` }),
+            ),
+          ),
+
+        /** What the verifier must play, or why its result cannot be taken now. */
+        proofFor: (given: Acceptance.Submission) =>
+          Effect.gen(function* () {
+            const target = (yield* meta).context?.review;
+
+            if (target === undefined) return proofRefused("This thread has no change to check.");
+
+            const saved = yield* kv.get(Schema.Array(Acceptance.Scenario), SCENARIOS_KEY);
+
+            if (Option.isNone(saved))
+              return proofRefused("The acceptance checks were not read yet.");
+
+            const problem = Acceptance.submissionProblem(saved.value, given);
+
+            if (problem !== null) return proofRefused(problem);
+
+            // Proof is about one commit, so that commit must be what is on the disk.
+            const at = yield* Box.sh(
+              box,
+              `git -C /workspace/${quote(WorkTree.placesOf([target.repository])[0]?.dir ?? "repo")} rev-parse HEAD`,
+            );
+
+            return at.stdout.trim() === target.head
+              ? { ok: true as const, scenarios: saved.value }
+              : proofRefused(
+                  `The checkout is not at ${target.head}. Go back to that commit and play the scenarios there.`,
+                );
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed(proofRefused(`The workspace did not answer: ${String(error)}`)),
+            ),
+          ),
+
+        /** The agent shows files in the chat. A string is why not. */
+        agentShare: (files: ReadonlyArray<Attachment>, note: string) =>
+          Effect.gen(function* () {
+            if ((yield* meta).turn === null) return "No turn runs.";
+
+            yield* append(
+              Entry.cases.Assistant.make({
+                id: "",
+                at: 0,
+                text: note,
+                attachments: [...files],
+              }),
+            );
+
+            return null;
+          }),
+
+        /** The files that the agent showed since the newest message to it. */
+        sharedLately: () =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+
+            const asked = recent.findLastIndex(
+              (entry) =>
+                Entry.guards.User(entry) ||
+                (Entry.guards.Message(entry) && entry.direction === "in"),
+            );
+
+            return recent
+              .slice(asked + 1)
+              .flatMap((entry) => (Entry.guards.Assistant(entry) ? (entry.attachments ?? []) : []))
+              .slice(-MAX_ATTACHMENTS);
+          }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
         approveCall: (tool: string, input: string) => approvals.approve(tool, input),
@@ -4623,12 +5983,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (current.summary.kind !== "worker") return current.summary;
 
             // Turning it on starts fresh: only comments and CI runs from now on count.
-            yield* saveMeta({ ...current, autoFix: AutoFix.fresh(Date.now()) });
+            yield* saveMeta({ ...current, autoFix: AutoFix.fresh(Date.now()), autoFixOf: [] });
 
             const summary = yield* setSummary({ autoFix: on });
 
             if (!on) yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
-            else if (summary.prUrl !== null) yield* armAutoFix;
+            else if (changesOf(summary).some((change) => change.url !== null)) yield* armAutoFix;
 
             return summary;
           }),
@@ -4671,14 +6031,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         browserInput: (event: BrowserInput) =>
           touchOften.pipe(Effect.andThen(BrowserBox.input(box, event))),
 
-        /** May this chat's agent read the host under the Limited network level? See noteWebHosts. */
-        readsHost: (host: string) =>
-          kv.get(WebHosts, "web:hosts").pipe(
-            Effect.map((known) =>
-              isKnownWebHost(
-                Option.getOrElse(known, () => []),
-                host,
-              ),
+        /** Fetch a web page for the web fetch tool. `named`: see Props.ts. */
+        fetchPage: (url: string, named: boolean) =>
+          Effect.gen(function* () {
+            const { summary } = yield* meta;
+
+            const proxy = yield* loopback(
+              InterceptProps.cases.Egress.make({
+                projectId: summary.projectId,
+                threadId: summary.id,
+                extraHosts: [],
+                page: named,
+              }),
+            );
+
+            const page = yield* Web.fetchPage(proxy, url, render);
+
+            return { ok: true as const, page };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({
+                ok: false as const,
+                reason: error instanceof Web.WebError ? error.message : String(error),
+              }),
             ),
           ),
 
@@ -4784,6 +6159,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.catch(() => Effect.succeed("")),
             );
 
+            // A workspace cannot write hooks as a file, and `customize` is the way in.
+            const callProject = (id: number, name: string, args: Schema.JsonObject) =>
+              `curl -s --max-time 90 -H 'content-type: application/json' --data ${quote(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                }),
+              )} http://${Box.MCP_HOST}/${PROJECT_SERVER}`;
+
+            const customize = (id: number, target: string, content: string) =>
+              `${callProject(id, CUSTOMIZE_TOOL, {
+                target,
+                content,
+                reason: "The probe asks for it.",
+              })} >/dev/null || true`;
+
+            const claudeWriteStatus = yield* Box.sh(
+              box,
+              [
+                customize(1, ".claude/skills/probe/SKILL.md", PROBE_SKILL),
+                customize(2, ".claude/settings.json", PROBE_HOOKS),
+                customize(3, BUTTONS_TARGET, PROBE_BUTTONS),
+                `${callProject(4, "automation_create", {
+                  title: "Probe",
+                  prompt: "Do nothing.",
+                  event: "deploy.failed",
+                })} >/dev/null || true`,
+                `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X PUT --data '{}' http://${CONTEXT_HOST}/files/.claude/settings.json || true`,
+              ].join("\n"),
+            ).pipe(
+              Effect.map((out) => Number(out.stdout.trim()) || 0),
+              Effect.catch(() => Effect.succeed(0)),
+            );
+
             const search = yield* Box.sh(
               box,
               [
@@ -4806,6 +6217,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const listed = yield* status(listedHost);
             const unlisted = yield* status(unlistedHost);
+
+            // The project's instructions name the host's front page, and nothing names the other.
+            const pageTry = yield* Effect.forEach(["", "?made=up"], (query, index) =>
+              Box.sh(
+                box,
+                `${callProject(5 + index, FETCH_TOOL.name, {
+                  url: `https://${unlistedHost}/${query}`,
+                  question: "What is this site for?",
+                })} || true`,
+              ).pipe(Effect.map((out) => out.stdout.slice(0, 2000))),
+            );
 
             // A turn's output path with a writer that is known to flush: five lines, a second apart.
             const probeTurn = `probe-${startedAt}`;
@@ -4893,12 +6315,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               restartMs,
               agyTry,
               programTry,
+              claudeWriteStatus,
               canaryFound: search.stdout
                 .split("\n")
                 .map((line) => line.trim())
                 .filter((line) => line !== ""),
               listedStatus: listed.status,
               unlistedStatus: unlisted.status,
+              pageTry,
               unlistedDeniedByProxy: unlisted.denied,
               streamLagMs: [...arrivals].map((at) => at - firstArrival),
               speed: {
@@ -4918,19 +6342,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** CI checks on the pull request, read through Egress so the GitHub token stays there. */
         checks: () =>
           Effect.gen(function* () {
-            const github = yield* githubOf(yield* meta);
+            const now = yield* meta;
+            const hosts = hostsFor("agent", now);
 
-            if (github === null) return [];
+            const pulls = changesOf(now.summary).flatMap(({ url }) => {
+              const found = pullAt(hosts, url);
 
-            const pull = yield* github.get(GithubPull, `pulls/${github.number}`);
+              return found === null ? [] : [found];
+            });
 
-            const runs = yield* github.get(
-              GithubCheckRuns,
-              `commits/${pull.head.sha}/check-runs?per_page=100`,
+            const lists = yield* Effect.forEach(
+              pulls,
+              ({ host, slug: name, number }) =>
+                Effect.gen(function* () {
+                  const pull = yield* host.pull(name, number);
+                  const ci = yield* host.ci(name, pull.head);
+
+                  return ci.checks.map((check): PullRequestCheck => ({
+                    name: check.name,
+                    state: check.state,
+                    seconds: check.seconds,
+                    repository: name,
+                  }));
+                }).pipe(Effect.orElseSucceed((): ReadonlyArray<PullRequestCheck> => [])),
+              { concurrency: 4 },
             );
 
-            return runs.check_runs.map(checkOf);
-          }).pipe(Effect.catch(() => Effect.succeed([]))),
+            return lists.flat();
+          }),
 
         /** The conversation as text, for a model that only reads it. */
         conversationText: () =>
@@ -4964,40 +6403,45 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (primary === undefined || repositoryHost(primary) !== "github") return [];
 
-            const get = yield* githubRepo(current, primary.slug);
-
-            const read = (ref: string) =>
-              get(Diff.GitHubTree, `git/trees/${Diff.refPath(ref)}?recursive=1`);
+            const read = (ref: string) => hostOf("agent", primary).files(primary.slug, ref);
 
             // The branch exists only once the agent has pushed it.
             const main = read(primary.defaultBranch);
             const branch = current.summary.branch;
 
-            const tree = yield* branch === null
-              ? main
-              : read(branch).pipe(Effect.catch(() => main));
-
-            return Diff.filesOfTree(tree);
+            return yield* branch === null ? main : read(branch).pipe(Effect.catch(() => main));
           }).pipe(Effect.catch(() => Effect.succeed([]))),
 
+        /** The files on the default branch of a repository on a Git host; null: it cannot be read. */
+        pathsOf: (repo: Repository) =>
+          hostOf("system", repo)
+            .files(repo.slug, repo.defaultBranch)
+            .pipe(Effect.catch(() => Effect.succeed(null))),
+
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
-        diff: () =>
+        diff: (repository?: string, scope?: DiffScope) =>
           meta.pipe(
-            Effect.flatMap(readDiff),
+            Effect.flatMap((current) =>
+              scope === "turn" ? turnDiff(current, repository) : readDiff(current, repository),
+            ),
             Effect.catch(() =>
               Effect.succeed({
                 diff: null,
                 problem:
-                  "The diff could not be read. The branch may not be pushed yet, or GitHub access is off for this thread.",
+                  "The diff could not be read. The branch may not be pushed yet, or access to the Git host is off for this thread.",
               }),
             ),
           ),
 
-        /** The diff of the thread's change request, as last pushed. */
-        changeDiff: () =>
-          kv
-            .get(StoredDiff, "change-diff")
-            .pipe(Effect.map(Option.getOrElse(() => ({ patch: "", truncated: false })))),
+        /** The diff of a change request of the thread, as last pushed. */
+        changeDiff: (repository?: string) =>
+          Effect.gen(function* () {
+            const change = changeIn(yield* meta, repository);
+
+            return change === undefined
+              ? { patch: "", truncated: false }
+              : yield* storedDiffOf(change.repository);
+          }),
 
         /** A paused turn (or queued work) waiting on the owner runs again. */
         resume: () =>

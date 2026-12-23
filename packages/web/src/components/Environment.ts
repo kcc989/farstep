@@ -1,4 +1,12 @@
-import { Environment, NetworkAccess, NetworkSecret, parseEnv } from "@farstep/contract/Environment";
+import {
+  DEFAULT_SIZE,
+  Environment,
+  NetworkAccess,
+  NetworkSecret,
+  parseEnv,
+  SIZE_LABEL,
+  WorkspaceSize,
+} from "@farstep/contract/Environment";
 import { EnvironmentId, ProjectId } from "@farstep/contract/Ids";
 import { PACKAGE_MANAGER_HOSTS } from "@farstep/contract/Network";
 import { Project } from "@farstep/contract/Project";
@@ -15,8 +23,6 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
-
-const IMAGE = "farstep/workspace";
 
 /** The GitHub token is one secret to the owner, two to the proxy: git over HTTPS and the REST API. */
 const GITHUB = "GITHUB_TOKEN";
@@ -56,10 +62,12 @@ const emptySecret: typeof SecretDraft.Type = {
 
 const Draft = Schema.Struct({
   name: Schema.String,
+  size: WorkspaceSize,
   setup: Schema.String,
   envVars: Schema.String,
   network: NetworkAccess,
   packageManagers: Schema.Boolean,
+  webPages: Schema.Boolean,
   /** The package-manager list is shown. */
   showList: Schema.Boolean,
   hosts: Schema.Array(Schema.String),
@@ -76,12 +84,17 @@ const Draft = Schema.Struct({
 
 type Draft = typeof Draft.Type;
 
+const WEB_PAGES_NOTE =
+  "Agents can read a page that you, a search or a page they read named. Commands and the browser reach only the hosts above, and package managers are for downloads only.";
+
 const draftOf = (environment: Environment | null): Draft => ({
   name: environment?.name ?? "Default",
+  size: environment?.size ?? DEFAULT_SIZE,
   setup: environment?.setupScript ?? "",
   envVars: environment?.envVars ?? "",
   network: environment?.network ?? "limited",
   packageManagers: environment?.packageManagers ?? true,
+  webPages: environment?.webPages ?? true,
   showList: false,
   hosts: environment?.allowedHosts ?? [],
   hostDraft: "",
@@ -95,10 +108,12 @@ const draftOf = (environment: Environment | null): Draft => ({
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
+  PickedSize: { size: WorkspaceSize },
   ChangedSetup: { value: Schema.String },
   ChangedEnvVars: { value: Schema.String },
   PickedNetwork: { network: NetworkAccess },
   ToggledPackageManagers: { on: Schema.Boolean },
+  ToggledWebPages: { on: Schema.Boolean },
   ToggledList: {},
   ChangedHostDraft: { value: Schema.String },
   SubmittedHost: {},
@@ -344,10 +359,12 @@ const EnvironmentEditor = Html.component({
     init: ($) => draftOf($.props.environment),
     update: {
       ChangedName: ($, { value }) => $.evolve({ name: value }),
+      PickedSize: ($, { size }) => $.evolve({ size }),
       ChangedSetup: ($, { value }) => $.evolve({ setup: value }),
       ChangedEnvVars: ($, { value }) => $.evolve({ envVars: value }),
       PickedNetwork: ($, { network }) => $.evolve({ network }),
       ToggledPackageManagers: ($, { on }) => $.evolve({ packageManagers: on }),
+      ToggledWebPages: ($, { on }) => $.evolve({ webPages: on }),
       ToggledList: ($) => $.evolve({ showList: (shown) => !shown }),
       ChangedHostDraft: ($, { value }) => $.evolve({ hostDraft: value }),
       SubmittedHost: ($) => {
@@ -443,11 +460,12 @@ const EnvironmentEditor = Html.component({
             id: environment === null ? null : environment.id,
             projectId: $.props.project.id,
             name: $.model.name.trim() || "Default",
-            image: environment?.image ?? IMAGE,
+            size: $.model.size,
             setupScript: $.model.setup,
             envVars: $.model.envVars,
             network: $.model.network,
             packageManagers: $.model.packageManagers,
+            webPages: $.model.webPages,
             allowedHosts: $.model.hosts,
             secrets: [...($.model.github ? githubSecrets : []), ...$.model.secrets],
             secretValues: values,
@@ -511,19 +529,30 @@ const EnvironmentEditor = Html.component({
         ),
 
         h.div.class("field-pair").children(
-          h.label
-            .class("field")
-            .children(
-              h.span.class("field-label").children("Image"),
-              h.select
-                .attr("aria-label", "Image")
-                .children(
+          h.label.class("field").children(
+            h.span.class("field-label").children("Workspace size"),
+            h.select
+              .attr("aria-label", "Workspace size")
+              .on("change", ({ value }) =>
+                Message.PickedSize({
+                  size: WorkspaceSize.literals.find((size) => size === value) ?? DEFAULT_SIZE,
+                }),
+              )
+              .children(
+                WorkspaceSize.literals.map((size) =>
                   h.option
-                    .attr("value", IMAGE)
-                    .selected(true)
-                    .children("farstep/workspace · Debian, Node 22, git, gh"),
+                    .key(size)
+                    .attr("value", size)
+                    .selected(size === model.size)
+                    .children(`${SIZE_LABEL[size]}${size === DEFAULT_SIZE ? " (default)" : ""}`),
                 ),
-            ),
+              ),
+            h.span
+              .class("setting-sub")
+              .children(
+                "Larger workspaces cost more. A workspace takes a new size at its next start.",
+              ),
+          ),
           h.label.class("field").children(
             h.span.class("field-label").children("Name"),
             h.input.value(model.name).on("input", ({ value }) => Message.ChangedName({ value })),
@@ -670,6 +699,14 @@ const EnvironmentEditor = Html.component({
                         .on("input", ({ value }) => Message.ChangedHostDraft({ value })),
                     ),
                 ),
+                h.label.class("check-row").children(
+                  h.input
+                    .attr("type", "checkbox")
+                    .prop("checked", model.webPages)
+                    .on("change", ({ checked }) => Message.ToggledWebPages({ on: checked })),
+                  h.span.children("Read web pages of other hosts"),
+                ),
+                h.p.class("muted small").children(WEB_PAGES_NOTE),
               ),
         ),
 

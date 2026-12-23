@@ -68,6 +68,7 @@ const index: ReadonlyArray<Entry> = [
   entry("models", "Model list", "default order picker"),
   entry("models", "How long agents think", "effort thinking reasoning"),
   entry("tools", "GitHub", "integrations repositories pull requests"),
+  entry("tools", "Other Git hosts", "integrations gitlab github enterprise repositories"),
   entry("tools", "Linear", "integrations issues"),
   entry("tools", "Cloudflare", "integrations deploys"),
   entry("tools", "Run commands", "agent controls permissions bash allow ask"),

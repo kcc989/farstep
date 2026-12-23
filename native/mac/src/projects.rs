@@ -9,9 +9,8 @@ use rune::{FileDialogOptions, TextEdit, Tx};
 use crate::app::{Route, State, Update, navigate, new_chat_options, run_jobs};
 use crate::files::{Staged, on_disk, put, safe_file_name};
 use crate::generated::contract::{
-    CreateCodeRepo, CreateCodeRepoPayload, CreateProject, CreateProjectPayload, EmptyPayload, GetModelSettings,
-    ListCredentials, ModelChoice, Project, Repository, RepositoryHost, SendMessage, SendMessagePayload, UpdateProject,
-    UpdateProjectPayload,
+    CreateCodeRepo, CreateCodeRepoPayload, CreateProject, CreateProjectPayload, ListCredentials, ModelChoice, Project,
+    Repository, RepositoryHost, SendMessage, SendMessagePayload, UpdateProject, UpdateProjectPayload,
 };
 use crate::integrations::error_text;
 use crate::layer::Layer;
@@ -101,7 +100,7 @@ impl Form {
     /// Adds a picked repository. A project with no name yet takes the repository's.
     pub fn add(&mut self, repo: Repository) {
         if self.name.text.trim().is_empty() {
-            self.name = TextEdit::new(repo.slug.split_once('/').map_or("", |(_, name)| name));
+            self.name = TextEdit::new(repo.slug.rsplit('/').next().unwrap_or_default());
         }
         self.error = None;
         self.repos.push(repo);
@@ -145,9 +144,9 @@ pub fn fresh(s: &mut State) {
     // Not every page has the models.
     run_jobs(s, |client, send| {
         let credentials = client.call::<ListCredentials>(&());
-        let settings = client.call::<GetModelSettings>(&EmptyPayload {});
+        let settings = crate::models::load(client);
         if let Ok(credentials) = credentials {
-            send(Update::Models(credentials, settings.ok()));
+            send(Update::Models(credentials, settings));
         }
     });
 }
@@ -249,6 +248,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
     client
         .call::<UpdateProject>(&UpdateProjectPayload {
             deploys: None,
+            merge_method: None,
             project_id: form.id.clone(),
             name: Some(Some(name)),
             instructions: None,
@@ -317,7 +317,8 @@ mod tests {
 
     #[test]
     fn a_picked_repository_names_a_project_that_has_no_name() {
-        let repo = |slug: &str| Repository { slug: slug.into(), default_branch: "main".into(), host: None };
+        let repo =
+            |slug: &str| Repository { slug: slug.into(), default_branch: "main".into(), host: None, server: None };
         let mut form = Form::new(None);
         assert!(form.id.len() == 24 && form.id != Form::new(None).id);
         form.add(repo("acme/app"));

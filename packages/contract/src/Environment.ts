@@ -20,11 +20,42 @@ export const NetworkAccess = Schema.Literals(["none", "limited", "full"]);
 
 export type NetworkAccess = typeof NetworkAccess.Type;
 
-/** An environment is a template: image, setup script, variables, network access, secrets. */
+/** How large a workspace is. The names are Cloudflare's instance types. */
+export const WorkspaceSize = Schema.Literals([
+  "basic",
+  "standard-1",
+  "standard-2",
+  "standard-3",
+  "standard-4",
+]);
+
+export type WorkspaceSize = typeof WorkspaceSize.Type;
+
+/**
+ * On the speed probe the vendor CLI started as fast on this size as on "standard-2"; only
+ * "standard-4" was faster (1.3 s against 2 to 3 s), at three times the memory cost.
+ */
+export const DEFAULT_SIZE: WorkspaceSize = "standard-1";
+
+/** What each size has: https://developers.cloudflare.com/containers/platform/limits/ */
+export const SIZE_LABEL = {
+  basic: "1/4 vCPU, 1 GB memory, 4 GB disk",
+  "standard-1": "1/2 vCPU, 4 GB memory, 8 GB disk",
+  "standard-2": "1 vCPU, 6 GB memory, 12 GB disk",
+  "standard-3": "2 vCPU, 8 GB memory, 16 GB disk",
+  "standard-4": "4 vCPU, 12 GB memory, 20 GB disk",
+} as const satisfies Record<WorkspaceSize, string>;
+
+/** Every deployment has one workspace image (FARSTEP_WORKSPACE_IMAGE). Projects add to it with a setup script. */
+export const WORKSPACE_IMAGE_NAME = "farstep/workspace";
+
+/** An environment is a template: size, setup script, variables, network access, secrets. */
 export const Environment = Schema.Struct({
   id: EnvironmentId,
   name: Schema.String,
+  /** Always WORKSPACE_IMAGE_NAME. Mac apps from before the size setting cannot read an environment without it. */
   image: Schema.String,
+  size: WorkspaceSize.pipe(Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_SIZE))),
   setupScript: Schema.String,
   /** Environment variables in .env format. Agents can read them; use a secret for keys. */
   envVars: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
@@ -33,6 +64,8 @@ export const Environment = Schema.Struct({
   packageManagers: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   /** Limited only: hosts beyond the package-manager list. */
   allowedHosts: Schema.Array(Schema.String),
+  /** Limited only: the web fetch tool also reads pages of other hosts that were named to it. */
+  webPages: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
   /** Secret values are write-only; clients see names and hosts only. */
   secrets: Schema.Array(NetworkSecret),
 });

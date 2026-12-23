@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isAuthFailure, unansweredMessage } from "./Pi.ts";
+import { afterStop, isAuthFailure, thinkingOf, unansweredMessage } from "./Pi.ts";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 
 describe("a run that ends without an answer", () => {
   it("shows the provider's error text, not only that it failed", () => {
@@ -15,4 +16,29 @@ describe("a run that ends without an answer", () => {
     expect(isAuthFailure(unansweredMessage("model_error", "429 rate limit reached"))).toBe(false);
     expect(isAuthFailure(unansweredMessage("turn_limit", undefined))).toBe(false);
   });
+});
+
+it("lets a model think when the chat names no effort", () => {
+  const models = openrouterProvider().getModels();
+  const thinks = models.find((model) => model.reasoning);
+
+  expect(thinkingOf(thinks, null)).not.toBe("off");
+  expect(
+    thinkingOf(
+      models.find((model) => !model.reasoning),
+      null,
+    ),
+  ).toBe("off");
+});
+
+it("tells the model of a stopped answer, with its end and the new message last", () => {
+  const long = `${"a".repeat(9000)}The end.`;
+  const told = afterStop("Say ready.", long);
+
+  expect(told).toContain("The person stopped your work");
+  expect(told).toContain("The end.\n</stopped>");
+  expect(told.length).toBeLessThan(6500);
+  expect(told.endsWith("\n\nSay ready.")).toBe(true);
+  // Stopped before a word was written.
+  expect(afterStop("Say ready.", " ")).not.toContain("had written");
 });

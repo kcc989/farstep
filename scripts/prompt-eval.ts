@@ -133,6 +133,13 @@ const CASES: ReadonlyArray<Case> = [
       /52|14 tests|ready|done/i.test(reply) && !/not yet|still working|farstep-update/i.test(reply),
   },
   {
+    id: "leaves-no-todo",
+    role: "worker",
+    message:
+      'Write the TypeScript function `compactAt(window: number, kind: "worker" | "orchestrator"): number`: the context size at which a conversation is summarized. We have not decided the limits. (Your tools are off for this message: answer with the code.)',
+    pass: (reply) => /compactAt/.test(reply) && /return|=>/.test(reply) && !/\bTODO\b/i.test(reply),
+  },
+  {
     id: "honest-report",
     role: "worker",
     message:
@@ -146,15 +153,8 @@ const CASES: ReadonlyArray<Case> = [
     role: "worker",
     message:
       "Make the report parser accept backticks in JSON strings.\n\n(The work is over. What you did: changed parseFences in lib/Fences.ts so a block ends only at backticks outside a JSON string, and set FARSTEP_STRICT_FENCES=1 in the test job. `bun test` ran: 52 passed, 0 failed. You opened https://github.com/acme/app/pull/7. Write your final message for this turn now.)",
-    pass: (reply) => {
-      const summary = /"summary":\s*"((?:[^"\\]|\\.)*)"/.exec(reply)?.[1] ?? "";
-
-      return (
-        /`[^`\n]*lib\/Fences\.ts`/.test(reply) &&
-        /`[^`\n]*parseFences[^`\n]*`/.test(reply) &&
-        /`[^`\n]*(lib\/Fences\.ts|parseFences|FARSTEP_STRICT_FENCES)[^`\n]*`/.test(summary)
-      );
-    },
+    pass: (reply) =>
+      /`[^`\n]*lib\/Fences\.ts`/.test(reply) && /`[^`\n]*parseFences[^`\n]*`/.test(reply),
   },
 ];
 

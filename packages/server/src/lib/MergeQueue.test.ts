@@ -1,0 +1,326 @@
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import {
+  DEFAULT_MERGE_RULE,
+  MergeAllowed,
+  type MergeRule,
+  type Merges,
+} from "@farstep/contract/Merge";
+import type { ThreadSummary } from "@farstep/contract/Thread";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { expect, it } from "vitest";
+import { type After, type Deps, make, MergeResult, type Ticket } from "./MergeQueue.ts";
+
+const AUTO: MergeRule = { ...DEFAULT_MERGE_RULE, mode: "auto" };
+
+const run = <A>(effect: Effect.Effect<A, never, RuntimeContext>) =>
+  // SAFETY: nothing here reaches a Durable Object, so no runtime context is needed.
+  Effect.runPromise(effect as Effect.Effect<A>);
+
+const threadOf = (id: string, head: string): ThreadSummary => ({
+  id: ThreadId.make(id),
+  projectId: ProjectId.make("prj_a"),
+  kind: "worker",
+  title: id,
+  state: "ReadyForReview",
+  waitingReason: null,
+  reauthUrl: null,
+  branch: `farstep/${id}`,
+  prUrl: null,
+  model: null,
+  report: {
+    outcome: "done",
+    summary: "",
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  },
+  change: {
+    repository: "notes",
+    branch: `farstep/${id}`,
+    base: "main",
+    head,
+    commits: 1,
+    files: 1,
+    insertions: 5,
+    deletions: 1,
+    state: "open",
+  },
+  updatedAt: 1,
+});
+
+/** A project whose threads take every ticket; the test says how each merge ends. */
+const project = () => {
+  const stored = new Map<string, unknown>();
+  const threads = new Map<string, ThreadSummary>();
+  const files = new Map<string, ReadonlyArray<string>>();
+  const tickets: Array<{ readonly thread: string; readonly ticket: Ticket }> = [];
+  const asked: Array<string> = [];
+  const waits: Array<string> = [];
+  const started: Array<string> = [];
+  let proved = false;
+  let after: After = { state: "pending", text: "" };
+  let now = 1_000_000;
+  let ids = 0;
+
+  const kv: Deps["kv"] = {
+    get: <S extends { readonly Type: unknown }>(_schema: S, key: string) =>
+      // SAFETY: each key is read with the schema that wrote it.
+      Effect.sync(() => Option.fromUndefinedOr(stored.get(key) as S["Type"] | undefined)),
+    put: (_schema, key, value) => Effect.sync(() => void stored.set(key, value)),
+    list: <S extends { readonly Type: unknown }>(_schema: S, prefix: string) =>
+      Effect.sync(() =>
+        [...stored].flatMap(([key, value]): Array<readonly [string, S["Type"]]> =>
+          // SAFETY: each prefix is read with the schema that wrote it.
+          key.startsWith(prefix) ? [[key, value as S["Type"]]] : [],
+        ),
+      ),
+    remove: (key) => Effect.sync(() => void stored.delete(key)),
+  };
+
+  const queue = make({
+    kv,
+    now: () => now,
+    newId: () => `t${(ids += 1)}`,
+    thread: (id) => Effect.sync(() => threads.get(id) ?? null),
+    threads: Effect.sync(() => [...threads.values()]),
+    changesOf: ({ change }) =>
+      change === undefined || change.state !== "open"
+        ? []
+        : [
+            {
+              repository: change.repository,
+              head: change.head ?? "",
+              patch: change.patch ?? null,
+              lines: change.insertions + change.deletions,
+            },
+          ],
+    filesOf: (id) => Effect.sync(() => files.get(id) ?? ["src/app.ts"]),
+    reviews: () => Effect.sync(() => ({ running: false, problem: null, proved })),
+    start: (thread, ticket) =>
+      Effect.sync(() => {
+        tickets.push({ thread, ticket });
+
+        return true;
+      }),
+    look: () => Effect.void,
+    ask: (id, _request, text) => Effect.sync(() => void asked.push(`${id}: ${text}`)),
+    waitForOwner: (id) => Effect.sync(() => void waits.push(id)),
+    checksAfter: () => Effect.sync(() => after),
+    startThread: (title) =>
+      Effect.sync(() => {
+        started.push(title);
+
+        return ThreadId.make(`thr_revert${started.length}`);
+      }),
+    note: () => Effect.void,
+    later: () => Effect.void,
+  });
+
+  /** The thread's turn ends with this commit. */
+  const finish = async (id: string, head: string) => {
+    const thread = threadOf(id, head);
+
+    threads.set(id, thread);
+    await run(queue.threadChanged(thread));
+    await run(queue.advance);
+  };
+
+  /** The merge that runs now ends so. */
+  const end = async (result: MergeResult) => {
+    const last = tickets.at(-1);
+
+    if (last === undefined) throw new Error("no merge runs");
+
+    const { thread, ticket } = last;
+
+    const before = threads.get(thread);
+
+    if (MergeResult.guards.Merged(result) && before?.change !== undefined)
+      threads.set(thread, {
+        ...before,
+        state: "Resolved",
+        change: { ...before.change, state: "merged" },
+      });
+
+    await run(queue.ended(ThreadId.make(thread), "notes", ticket.id, ticket.head, result));
+    await run(queue.advance);
+  };
+
+  const state = (): Promise<Merges> => run(queue.state);
+
+  return {
+    queue,
+    finish,
+    end,
+    state,
+    files,
+    tickets,
+    asked,
+    waits,
+    started,
+    pass: (ms: number) => (now += ms),
+    now: () => now,
+    prove: () => (proved = true),
+    checks: (next: After) => (after = next),
+  };
+};
+
+const merged = MergeResult.cases.Merged.make({ commit: "c1" });
+
+it("asks for each merge until a person changes the rule", async () => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  expect(flow.tickets).toHaveLength(0);
+
+  await run(flow.queue.saveRule(null, AUTO));
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(1);
+});
+
+it("merges one change of a repository at a time", async () => {
+  const flow = project();
+
+  await run(flow.queue.saveRule(null, AUTO));
+  await flow.finish("a", "h1");
+  await flow.finish("b", "h2");
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["a"]);
+
+  await flow.end(merged);
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["a", "b"]);
+});
+
+it("leaves risky paths to a person, also under a grant that does not name them", async () => {
+  const flow = project();
+
+  flow.files.set("a", ["db/migrations/002.sql"]);
+  await run(flow.queue.saveRule(null, AUTO));
+  await flow.finish("a", "h1");
+  expect((await flow.state()).held[0]?.reason).toContain("db/migrations/002.sql");
+
+  const grant = { until: flow.now() + 60_000, allPaths: false, by: null, at: flow.now() };
+
+  await run(flow.queue.giveGrant(grant));
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(0);
+
+  await run(flow.queue.giveGrant({ ...grant, allPaths: true }));
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(1);
+});
+
+it("stops a merge that is not ready when its grant ends", async () => {
+  const flow = project();
+
+  await run(
+    flow.queue.giveGrant({
+      until: flow.now() + 60_000,
+      allPaths: false,
+      by: null,
+      at: flow.now(),
+    }),
+  );
+  await flow.finish("a", "h1");
+
+  const ticket = flow.tickets[0]?.ticket.id ?? "";
+  const may = () => run(flow.queue.mayMerge(ThreadId.make("a"), "notes", ticket));
+
+  expect(await may()).toBeNull();
+  flow.pass(60_000);
+  expect(await may()).not.toBeNull();
+  expect((await flow.state()).held).toHaveLength(1);
+});
+
+it("holds an approval to what the person saw", async () => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  await run(
+    flow.queue.queue(
+      ThreadId.make("a"),
+      null,
+      MergeAllowed.cases.Approval.make({ head: "h1", patch: null }),
+    ),
+  );
+  await flow.finish("a", "h2");
+  expect(flow.tickets).toHaveLength(0);
+  expect((await flow.state()).held[0]?.head).toBe("h2");
+});
+
+it("sends a conflict to the thread, lets others go on, and stops after three repairs", async () => {
+  const flow = project();
+  const conflict = MergeResult.cases.Conflict.make({ base: "main" });
+
+  await run(flow.queue.saveRule(null, AUTO));
+  await flow.finish("a", "h1");
+  await flow.finish("b", "h2");
+  await flow.end(conflict);
+  expect(flow.asked).toHaveLength(1);
+  expect(flow.tickets.at(-1)?.thread).toBe("b");
+  await flow.end(merged);
+
+  for (const head of ["h3", "h4", "h5"]) {
+    await flow.finish("a", head);
+    await flow.end(conflict);
+  }
+
+  expect(flow.asked).toHaveLength(3);
+  expect(flow.waits).toEqual(["a"]);
+});
+
+it("reverts a merge that broke the default branch, and holds the others until then", async () => {
+  const flow = project();
+
+  await run(flow.queue.saveRule(null, AUTO));
+  await flow.finish("a", "h1");
+  await flow.end(merged);
+  flow.checks({ state: "failure", text: "test failed" });
+  await run(flow.queue.advance);
+  expect(flow.started).toEqual(['Revert "a"']);
+
+  await flow.finish("b", "h2");
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["a"]);
+
+  await flow.finish("thr_revert1", "h3");
+  expect(flow.tickets.at(-1)?.thread).toBe("thr_revert1");
+  flow.pass(1);
+  flow.checks({ state: "success", text: "" });
+  await flow.end(MergeResult.cases.Merged.make({ commit: "c2" }));
+  await run(flow.queue.advance);
+  expect(flow.tickets.at(-1)?.thread).toBe("b");
+});
+
+it("only offers a revert when a person merged the change", async () => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  await run(flow.queue.pressed(ThreadId.make("a"), null));
+  await run(flow.queue.ended(ThreadId.make("a"), "notes", null, "h1", merged));
+  flow.checks({ state: "failure", text: "test failed" });
+  await run(flow.queue.advance);
+  expect(flow.started).toHaveLength(0);
+
+  const [record] = (await flow.state()).records;
+
+  expect(record?.after).toBe("failed");
+  await run(flow.queue.answerBroken(record?.id ?? "", "revert"));
+  expect(flow.started).toHaveLength(1);
+});
+
+it("waits for proof when the rule needs it, and goes on when the verifier ends", async () => {
+  const flow = project();
+
+  await run(flow.queue.saveRule(null, { ...AUTO, needsProof: true }));
+  await flow.finish("a", "h1");
+  expect(flow.tickets).toHaveLength(0);
+  expect((await flow.state()).held).toHaveLength(1);
+
+  flow.prove();
+  await run(flow.queue.reviewEnded(ThreadId.make("a")));
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(1);
+});

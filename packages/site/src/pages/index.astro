@@ -1,0 +1,126 @@
+---
+import Hero from "../components/Hero.astro";
+import Install from "../components/Install.astro";
+import Page from "../components/Page.astro";
+import Shot from "../components/Shot.astro";
+import { DOCS, PROMPT, REPOSITORY } from "../install";
+
+const parts = [
+  ["Containers", "Each task works in a container of its own, on its own branch."],
+  ["Workers and Durable Objects", "The app, the server, and the state of each chat and thread."],
+  ["R2 and Artifacts", "Project files, agent memory, and code that you keep on Cloudflare."],
+] as const;
+
+const yours = [
+  [
+    "Skills and commands",
+    "Farstep reads the .claude files you have, for every provider.",
+    "/agents/skills/",
+  ],
+  ["Tools", "Connect GitHub, GitLab, Linear and your MCP servers.", "/connect/mcp/"],
+  [
+    "Rules",
+    "Choose what agents may do, what asks you first, and which hosts they reach.",
+    "/agents/controls/",
+  ],
+  [
+    "Habits",
+    "Correct an agent twice, and it can save the rule. You see the change, with Undo.",
+    "/agents/skills/#changes-by-agents",
+  ],
+  [
+    "Machine",
+    "Choose the size of the containers, and write the script that sets them up.",
+    "/agents/environments/",
+  ],
+] as const;
+---
+
+<Page
+  title="Farstep: coding agents on Cloudflare, with any model"
+  description="Open source coding agents that run in your own Cloudflare account. Use Claude, ChatGPT, Google Antigravity or any model on OpenRouter, and set them up your way."
+  over
+>
+  <Hero />
+
+  <section class="wrap">
+    <h2>All of it runs on Cloudflare</h2>
+    <p class="intro">
+      Farstep has no servers. One command puts your copy in your own Cloudflare account. Your code
+      goes only there, to your Git host and to the model provider you choose.{" "}
+      <a href={`${DOCS}/deploy/security/`}>Security</a>
+    </p>
+    <ul class="list">
+      {parts.map(([name, text]) => (
+        <li>
+          <strong>{name}</strong>
+          <p>{text}</p>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <section class="wrap">
+    <h2>Change the model any time</h2>
+    <p class="intro">
+      Use one model for the chat and another for the code, or pick one for each thread. Add any
+      model on OpenRouter. <a href={`${DOCS}/agents/models/`}>Plans and keys that work</a>
+    </p>
+    <div class="frame wide">
+      <Shot
+        name="models"
+        width={1015}
+        height={760}
+        alt="The Farstep app with the model menu open. It lists Claude, Gemini and GPT models."
+      />
+    </div>
+  </section>
+
+  <section class="wrap">
+    <h2>Make it yours</h2>
+    <ul class="list">
+      {yours.map(([name, text, path]) => (
+        <li>
+          <a href={`${DOCS}${path}`}>{name}</a>
+          <p>{text}</p>
+        </li>
+      ))}
+      <li>
+        <a href={REPOSITORY}>Source code</a>
+        <p>All of it is Apache 2.0. Fork it and change anything.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section class="forest install-now" id="install">
+    <div class="wrap columns">
+      <div>
+        <h2>Put it on your Cloudflare account</h2>
+        <Install id="setup" />
+        <p class="needs">
+          On Windows, or without a terminal?{" "}
+          <a href={`${DOCS}/start/deploy/`}>Deploy from a GitHub fork</a>.
+        </p>
+        <details>
+          <summary>Read the prompt for your coding agent</summary>
+          <pre tabindex="0">{PROMPT}</pre>
+        </details>
+      </div>
+      <div>
+        <ol>
+          <li>In your Cloudflare account, choose Workers Paid and turn on R2.</li>
+          <li>
+            Run the command, and approve the sign-in on Cloudflare's own page. You need git and Node
+            20 or newer.
+          </li>
+          <li>Open the link it prints, and connect a model.</li>
+        </ol>
+        <p class="needs">
+          It takes about 10 minutes. Cloudflare costs $5 a month, plus{" "}
+          <a href={`${DOCS}/deploy/usage/#what-cloudflare-bills`}>use above the plan's allowance</a>
+          . <code>npx farstep remove</code> takes it out again.
+        </p>
+      </div>
+    </div>
+  </section>
+</Page>

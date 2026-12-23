@@ -8,12 +8,13 @@ import { ApiClient } from "./ApiClient.ts";
 
 /**
  * "Sign in with OpenRouter": OAuth PKCE, https://openrouter.ai/docs/use-cases/oauth-pkce.
- * OpenRouter sends the owner back to the Credentials page with a code; the
- * page swaps it for a key and saves the key through the normal sign-in.
+ * OpenRouter sends the owner back to the page they left, Settings > Models or the welcome
+ * flow, with a code; the page swaps it for a key and saves the key through the normal sign-in.
  */
 const VERIFIER_KEY = "farstep.openrouter.verifier";
 const RENEW_KEY = "farstep.openrouter.renew";
-const CALLBACK_PATH = "/settings";
+const WELCOME_PATH = "/welcome";
+const SETTINGS_PATH = "/settings";
 
 const base64Url = (bytes: Uint8Array) =>
   btoa(String.fromCodePoint(...bytes))
@@ -26,7 +27,7 @@ const challengeOf = async (verifier: string) =>
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
   );
 
-/** Go to OpenRouter's consent page. It returns to the Credentials page. */
+/** Go to OpenRouter's consent page. It returns to this page. */
 export const StartOpenRouter = Command.make(
   "farstep/StartOpenRouter",
   /** The credential to replace, or "" for a new one. */
@@ -40,7 +41,9 @@ export const StartOpenRouter = Command.make(
 
       const url = new URL("https://openrouter.ai/auth");
 
-      url.searchParams.set("callback_url", `${globalThis.location.origin}${CALLBACK_PATH}`);
+      const back = globalThis.location.pathname === WELCOME_PATH ? WELCOME_PATH : SETTINGS_PATH;
+
+      url.searchParams.set("callback_url", `${globalThis.location.origin}${back}`);
       url.searchParams.set("code_challenge", await challengeOf(verifier));
       url.searchParams.set("code_challenge_method", "S256");
 
@@ -66,7 +69,11 @@ const exchange = (code: string, verifier: string) =>
 /** The code OpenRouter sent back, once: the URL is cleaned as it is read. */
 const takeReturn = Effect.sync(() => {
   const url = new URL(globalThis.location.href);
-  const code = url.pathname === CALLBACK_PATH ? url.searchParams.get("code") : null;
+
+  const code = [SETTINGS_PATH, WELCOME_PATH].includes(url.pathname)
+    ? url.searchParams.get("code")
+    : null;
+
   const verifier = sessionStorage.getItem(VERIFIER_KEY);
   const renew = sessionStorage.getItem(RENEW_KEY) ?? "";
 

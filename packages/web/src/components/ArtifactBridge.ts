@@ -33,6 +33,8 @@ export const ToolQuestion = Schema.Struct({
   server: Schema.String,
   tool: Schema.String,
   argsJson: Schema.String,
+  /** Set when the page wants to send this to the project chat, not to call a tool. */
+  message: Schema.NullOr(Schema.String),
 });
 
 export type ToolQuestion = typeof ToolQuestion.Type;
@@ -41,6 +43,8 @@ export const BridgeEvent = UiSchema.TaggedEnum({
   Question: { question: ToolQuestion },
   /** The owner allowed the tool from now on, and the server saved it. */
   Allowed: { server: Schema.String, tool: Schema.String },
+  /** The page's own code failed. The text comes from the page. */
+  Failed: { text: Schema.String },
 });
 
 export type BridgeEvent = typeof BridgeEvent.Type;
@@ -50,6 +54,12 @@ const PageMessage = Schema.Struct({
   id: Schema.Number,
   op: Schema.String,
   params: Schema.Json,
+});
+
+/** What the page says of its own faults (ArtifactPage.ts). */
+const FaultMessage = Schema.Struct({
+  farstep: Schema.Literal(1),
+  fault: Schema.Struct({ kind: Schema.String, text: Schema.String }),
 });
 
 const KeyParams = Schema.Struct({ key: Schema.String });
@@ -68,8 +78,16 @@ const CallParams = Schema.Struct({
   argsJson: Schema.String,
 });
 
+const SendParams = Schema.Struct({ text: Schema.String });
+
+/** The longest message a page may send: the person has to be able to read it. */
+const MESSAGE_LIMIT = 4000;
+
 /** The longest arguments one call may have: the owner has to be able to read them. */
 const ARGS_LIMIT = 100_000;
+
+/** The name of `farstep.project.send` where a tool has its own. */
+const SEND = "project.send";
 
 /** After this many denials of one tool, the page gets no more questions until it is opened again. */
 const DENIAL_LIMIT = 3;
@@ -136,6 +154,8 @@ export class ArtifactHost extends Context.Service<
       call: typeof CallParams.Type,
       grant: ArtifactToolGrant,
     ) => Effect.Effect<ArtifactToolReply, BridgeError>;
+    /** Sends a message to the project chat, as the person. */
+    readonly send: (target: Target, text: string) => Effect.Effect<void, BridgeError>;
     readonly tools: (
       target: Target,
     ) => Effect.Effect<ReadonlyArray<ArtifactToolState>, BridgeError>;
@@ -152,6 +172,17 @@ export class ArtifactHost extends Context.Service<
         data: (target, request) => api.ArtifactData({ ...ids(target), request }).pipe(unreachable),
         call: (target, call, grant) =>
           api.CallArtifactTool({ ...ids(target), ...call, grant }).pipe(unreachable),
+        send: (target, text) =>
+          api.GetProject({ projectId: ids(target).projectId }).pipe(
+            Effect.flatMap((project) =>
+              api.SendMessage({
+                threadId: project.orchestratorId,
+                text,
+                requestId: crypto.randomUUID(),
+              }),
+            ),
+            unreachable,
+          ),
         tools: (target) =>
           api.GetArtifact({ ...ids(target), version: null }).pipe(
             Effect.map((view) => view.tools),
@@ -162,13 +193,17 @@ export class ArtifactHost extends Context.Service<
   );
 }
 
-/** Answers the messages of the page in this frame, and reports its questions. */
+/** Answers the messages of the page in this frame, and reports its questions and its faults. */
 export const ArtifactBridge = Mount.makeStream(
   "ArtifactBridge",
   {
     args: {
       projectId: Schema.String,
       artifactId: Schema.String,
+      /** The page has the bridge. Another page gets no answers: only its faults are read. */
+      bridge: Schema.Boolean,
+      /** Goes up when an agent changed the saved data. */
+      dataRevision: Schema.Number,
       /** The owner's answer to the last question. */
       answer: Schema.NullOr(
         Schema.Struct({
@@ -206,6 +241,47 @@ export const ArtifactBridge = Mount.makeStream(
         const run = (call: typeof CallParams.Type, grant: ArtifactToolGrant) =>
           host.call(target, call, grant).pipe(Semaphore.withPermit(requests));
 
+        /** Shows the person a question and waits for the answer. */
+        const question = (asked: Omit<ToolQuestion, "callId">) =>
+          Effect.gen(function* () {
+            const callId = crypto.randomUUID();
+            const answer = yield* Deferred.make<ArtifactToolGrant>();
+
+            waiting.set(callId, answer);
+            Queue.offerUnsafe(queue, BridgeEvent.Question({ question: { callId, ...asked } }));
+
+            const grant = yield* Deferred.await(answer);
+
+            waiting.delete(callId);
+
+            return grant;
+          });
+
+        /** Send a message of the page to the project chat, if the person agrees to its text. */
+        const say = (text: string) =>
+          Effect.gen(function* () {
+            const denied = denials.get(SEND) ?? 0;
+
+            const refusal = new BridgeError({
+              code: "denied",
+              message: "The message was not sent.",
+            });
+
+            if (denied >= DENIAL_LIMIT) return yield* refusal;
+
+            const grant = yield* question({ server: "", tool: SEND, argsJson: "", message: text });
+
+            if (grant === "none") {
+              denials.set(SEND, denied + 1);
+
+              return yield* refusal;
+            }
+
+            yield* host.send(target, text);
+
+            return { sent: true };
+          }).pipe(Semaphore.withPermit(questions));
+
         /** Ask the owner about one call, then run it or not. One question at a time. */
         const ask = (call: typeof CallParams.Type) =>
           Effect.gen(function* () {
@@ -225,15 +301,7 @@ export const ArtifactBridge = Mount.makeStream(
 
             if (denied >= DENIAL_LIMIT) return yield* refusal;
 
-            const callId = crypto.randomUUID();
-            const answer = yield* Deferred.make<ArtifactToolGrant>();
-
-            waiting.set(callId, answer);
-            Queue.offerUnsafe(queue, BridgeEvent.Question({ question: { callId, ...call } }));
-
-            const grant = yield* Deferred.await(answer);
-
-            waiting.delete(callId);
+            const grant = yield* question({ ...call, message: null });
 
             if (grant === "none") {
               denials.set(name, denied + 1);
@@ -277,6 +345,17 @@ export const ArtifactBridge = Mount.makeStream(
 
               case "project.get":
                 return yield* data({ op: "project" });
+              case "project.send": {
+                const text = (yield* paramsOf(SendParams, params)).text.trim();
+
+                return yield* text === "" || text.length > MESSAGE_LIMIT
+                  ? new BridgeError({
+                      code: "invalid",
+                      message: `A message has 1 to ${MESSAGE_LIMIT} characters.`,
+                    })
+                  : say(text);
+              }
+
               case "tools.list":
                 return (yield* host.tools(target)).map(({ server, tool, state }) => ({
                   server,
@@ -305,8 +384,49 @@ export const ArtifactBridge = Mount.makeStream(
             }
           });
 
+        const faults = Schema.decodeUnknownOption(FaultMessage);
+
+        yield* Stream.fromEventListener<MessageEvent>(window, "message").pipe(
+          Stream.filter((event) => event.source === frame.contentWindow),
+          Stream.runForEach((event) =>
+            Effect.sync(() => {
+              const found = Option.getOrNull(faults(event.data));
+
+              // A file that did not load can be the reader's own network or ad filter.
+              if (found?.fault.kind === "script")
+                Queue.offerUnsafe(
+                  queue,
+                  BridgeEvent.Failed({ text: found.fault.text.slice(0, 300) }),
+                );
+            }),
+          ),
+          Effect.forkScoped,
+        );
+
+        if (!args.bridge) return yield* Effect.never;
+
+        let revision = args.dataRevision;
+
+        /** The page reads its data again, when it listens (`farstep.data.onChange`). */
+        const tellChanged = Effect.sync(() =>
+          frame.contentWindow?.postMessage({ farstep: 1, event: "data" }, "*"),
+        );
+
+        // Another device can have changed the data while this one was out of sight.
+        yield* Stream.fromEventListener(window.document, "visibilitychange").pipe(
+          Stream.filter(() => window.document.visibilityState === "visible"),
+          Stream.runForEach(() => tellChanged),
+          Effect.forkScoped,
+        );
+
         yield* changes.pipe(
-          Stream.runForEach(({ answer }) => {
+          Stream.runForEach(({ answer, dataRevision }) => {
+            if (dataRevision !== revision) {
+              revision = dataRevision;
+
+              return tellChanged;
+            }
+
             const open = answer === null ? undefined : waiting.get(answer.callId);
 
             return answer === null || open === undefined

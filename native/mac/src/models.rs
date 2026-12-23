@@ -3,11 +3,13 @@
 
 use rune::TextEdit;
 
-use crate::app::{State, Update, model_name, navigate, provider_name, run_job, suggested_models};
+use crate::app::{State, Update, model_name, navigate, provider_name, run_job};
 use crate::generated::contract::{
-    ClaudeChats, Credential, CredentialStatus, ListProviderModels, ListProviderModelsPayload, ModelChoice, ModelEntry,
-    ModelSettings, Provider, ProviderModels, ProviderModelsSource, SaveModelSettings, SaveModelSettingsPayload,
+    ClaudeChats, Credential, CredentialStatus, EmptyPayload, GetModelSettings, ListModelEfforts, ListProviderModels,
+    ListProviderModelsPayload, ModelChoice, ModelEntry, ModelSettings, Provider, ProviderModels, ProviderModelsSource,
+    SaveModelSettings, SaveModelSettingsPayload,
 };
+use crate::rpc::Client;
 
 /// `Provider.literals`, the order that new models join the list in.
 const PROVIDERS: [Provider; 5] = [
@@ -67,16 +69,32 @@ pub fn key_of(model: &str) -> String {
     model.rsplit('/').next().unwrap_or(model).to_lowercase().replace('.', "-")
 }
 
+/// The default list, which the server chooses from what the providers offer now.
+fn defaults_of(settings: &ModelSettings) -> impl Iterator<Item = &ModelEntry> + Clone {
+    settings.defaults.iter().flatten().flatten()
+}
+
+/// Reads the owner's changes to the model list, with the default list they change.
+pub fn load(client: &Client) -> Option<ModelSettings> {
+    let mut settings = client.call::<GetModelSettings>(&EmptyPayload {}).ok()?;
+    if settings.defaults.is_none() {
+        // A server older than this app sends no defaults, but names them all with their efforts.
+        let known = client.call::<ListModelEfforts>(&EmptyPayload {}).ok()?;
+        let entries = known.into_iter().map(|item| ModelEntry { provider: item.provider, model: item.model });
+        settings.defaults = Some(Some(entries.collect()));
+    }
+    Some(settings)
+}
+
 /// The models of the owner's list that a provider runs (`pickerModels`).
 fn shown_by(settings: &ModelSettings, provider: Provider) -> Vec<String> {
     let mut models: Vec<String> = Vec::new();
     for twin in twins(provider) {
-        let defaults = suggested_models(twin).iter().map(|model| (*model).to_owned());
-        let added = settings.added.iter().filter(|entry| entry.provider == twin).map(|entry| entry.model.clone());
-        for model in defaults.chain(added) {
-            let hidden = settings.hidden.iter().any(|entry| entry.provider == twin && entry.model == model);
-            if !hidden && !models.contains(&model) {
-                models.push(model);
+        // A model that the owner put in order stays when the provider's defaults move on.
+        let own = defaults_of(settings).chain(&settings.added).chain(settings.favorites.iter().flatten().flatten());
+        for entry in own.filter(|entry| entry.provider == twin) {
+            if !settings.hidden.contains(entry) && !models.contains(&entry.model) {
+                models.push(entry.model.clone());
             }
         }
     }
@@ -113,19 +131,15 @@ pub fn list_of(settings: &ModelSettings) -> Vec<Listed> {
 /// The settings that make `list` the owner's list (`withList`).
 fn with_list(settings: &ModelSettings, list: &[Listed]) -> ModelSettings {
     let entries: Vec<ModelEntry> = list.iter().flat_map(|item| item.runs.clone()).collect();
-    let is_default = |entry: &&ModelEntry| suggested_models(entry.provider).contains(&entry.model.as_str());
-    let hidden = PROVIDERS
-        .iter()
-        .flat_map(|&provider| {
-            suggested_models(provider).iter().map(move |model| ModelEntry { provider, model: (*model).to_owned() })
-        })
-        .filter(|entry| !list.iter().any(|item| item.key == key_of(&entry.model)))
-        .collect();
+    // What was taken out before stays out, also while it is not a default.
+    let fresh = defaults_of(settings).filter(|entry| !settings.hidden.contains(entry));
+    let hidden = settings.hidden.iter().chain(fresh);
     ModelSettings {
-        added: entries.iter().filter(|entry| !is_default(entry)).cloned().collect(),
-        hidden,
+        added: entries.iter().filter(|entry| !defaults_of(settings).any(|own| own == *entry)).cloned().collect(),
+        hidden: hidden.filter(|entry| !list.iter().any(|item| item.key == key_of(&entry.model))).cloned().collect(),
         favorites: Some(Some(entries)),
         claude_chats: settings.claude_chats,
+        defaults: settings.defaults.clone(),
     }
 }
 
@@ -142,7 +156,8 @@ pub struct Offer {
 
 /// What the pickers offer: each model of the list that a working credential runs (`offersOf`).
 pub fn offers(settings: Option<&ModelSettings>, credentials: &[Credential]) -> Vec<Offer> {
-    let empty = ModelSettings { added: Vec::new(), hidden: Vec::new(), favorites: None, claude_chats: None };
+    let empty =
+        ModelSettings { added: Vec::new(), hidden: Vec::new(), favorites: None, claude_chats: None, defaults: None };
     let working: Vec<&Credential> =
         credentials.iter().filter(|credential| credential.status != CredentialStatus::Failed).collect();
     list_of(settings.unwrap_or(&empty))
@@ -397,6 +412,14 @@ mod tests {
             hidden: vec![entry(Provider::AnthropicKey, "claude-haiku-5-5")],
             favorites: Some(Some(vec![entry(Provider::OpenrouterKey, "z-ai/glm-5")])),
             claude_chats: None,
+            defaults: Some(Some(vec![
+                entry(Provider::ClaudeSubscription, "claude-opus-5-5"),
+                entry(Provider::ClaudeSubscription, "claude-sonnet-5-5"),
+                entry(Provider::ClaudeSubscription, "claude-haiku-5-5"),
+                entry(Provider::AnthropicKey, "claude-opus-5-5"),
+                entry(Provider::AnthropicKey, "claude-sonnet-5-5"),
+                entry(Provider::AnthropicKey, "claude-haiku-5-5"),
+            ])),
         }
     }
 

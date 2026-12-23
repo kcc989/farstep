@@ -63,10 +63,11 @@ export default defineConfig({
             "use/threads",
             "use/review",
             "use/issues",
+            "use/goals",
             "use/context",
             "use/memory",
             "use/artifacts",
-            "use/schedules",
+            "use/automations",
             "use/browser",
             "use/sharing",
             "use/shortcuts",
@@ -84,7 +85,13 @@ export default defineConfig({
         },
         {
           label: "Connect your tools",
-          items: ["connect/github", "connect/cloudflare", "connect/linear", "connect/mcp"],
+          items: [
+            "connect/github",
+            "connect/git-hosts",
+            "connect/cloudflare",
+            "connect/linear",
+            "connect/mcp",
+          ],
         },
         {
           label: "Run a deployment",

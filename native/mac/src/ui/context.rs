@@ -10,7 +10,7 @@ use super::prose::prose_sized;
 use crate::app::{Route, State, ago};
 use crate::context::{self, Entry, Kind, Panel, Sort};
 use crate::files::MAX_FILE_BYTES;
-use crate::generated::contract::{ProjectFile, ProjectStorage, Repository};
+use crate::generated::contract::{ArtifactSummary, ProjectFile, ProjectStorage, Repository};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
@@ -388,6 +388,29 @@ fn pinned(p: &Palette, files: &[ProjectFile]) -> El {
     col().w_full().gap(8.0).child(label("Pinned", sans(12.5, 18.75, 500.0), p.ink3.c())).child(zone)
 }
 
+/// The pages the agents made (`pagesSection`). The chat has a card for each, but a card scrolls away.
+fn pages(p: &Palette, pages: &[ArtifactSummary], now: f64) -> El {
+    let rows = pages.iter().map(|page| {
+        let id = page.id.clone();
+        row()
+            .key(format!("ctx-page-{id}"))
+            .w_full()
+            .py(10.0)
+            .gap(12.0)
+            .items_center()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+            .border_layout()
+            .child(el().size(32.0, 40.0).center().child(icon(&icons::ARTIFACT, 16.0, p.ink2.c())))
+            .child(
+                label(&page.title, sans(13.5, 20.25, 500.0), p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate(),
+            )
+            .child(label(ago_text(page.updated_at.0, now), sans(12.0, 18.0, 400.0), p.ink3.c()).w(TIME))
+            .on_press(move |s: &mut State| crate::page::show_listed(s, id.clone()))
+    });
+    let head = label("Pages", sans(12.5, 18.75, 500.0), p.ink3.c());
+    col().w_full().child(head).child(col().w_full().children(rows))
+}
+
 fn note_form(p: &Palette, now: &Panel, name: &TextEdit, body: &TextEdit) -> El {
     card(p)
         .gap(10.0)
@@ -420,6 +443,7 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
     }
     if now.folder.is_empty() && !searching {
         out.extend([instructions_card(s, p), repos_card(s, p), pinned(p, files)]);
+        out.extend((!now.pages.is_empty()).then(|| pages(p, &now.pages, s.now)));
     }
     let mut entries = if searching {
         context::matching(files, &now.folder, query, now.sort)

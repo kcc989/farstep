@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { AgentEdit, AgentEditAction } from "./AgentEdit.ts";
 import { Rpc, RpcGroup } from "effect/rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import {
@@ -10,7 +11,7 @@ import {
   ArtifactToolReply,
   ArtifactView,
 } from "./Artifact.ts";
-import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog } from "./Checks.ts";
+import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog, Preview } from "./Checks.ts";
 import {
   AuthStep,
   Credential,
@@ -25,11 +26,24 @@ import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.t
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
 import { PlanUsage, TeamSpend, UsageRow } from "./Usage.ts";
-import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
+import {
+  Environment,
+  NetworkAccess,
+  NetworkSecret,
+  SetupCache,
+  WorkspaceSize,
+} from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
-import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
-import { CloudflareConnected, CloudflareCost, CloudflareStatus } from "./Cloudflare.ts";
+import { GitHostInfo, GitHostRepositories } from "./GitHosts.ts";
+import { GitHubLookup, GitHubRepositories, GitHubRepository, GitHubStatus } from "./GitHub.ts";
+import {
+  CloudflareConnected,
+  CloudflareCost,
+  CloudflareStatus,
+  PreviewKey,
+  PreviewKeyKind,
+} from "./Cloudflare.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -37,11 +51,15 @@ import {
   EnvironmentId,
   McpConnectionId,
   ProjectId,
+  AutomationId,
   ScheduledTaskId,
+  GoalId,
   IssueId,
   ThreadId,
 } from "./Ids.ts";
 import {
+  GitServer,
+  MergeMethod,
   CodeRepoAccess,
   McpConnection,
   McpEventSubscription,
@@ -58,10 +76,27 @@ import {
   ProjectStorage,
   Repository,
 } from "./Project.ts";
-import { MAX_REVIEW_COMMENTS, MAX_REVIEW_TEXT, ReviewComment, ThreadDiff } from "./Review.ts";
+import {
+  DiffScope,
+  MAX_REVIEW_COMMENTS,
+  MAX_REVIEW_TEXT,
+  ReviewComment,
+  ThreadDiff,
+} from "./Review.ts";
 import { Review, ReviewAgent } from "./ReviewAgent.ts";
+import {
+  Automation,
+  AutomationDraft,
+  AutomationList,
+  AutomationRun,
+  Routine,
+  ProjectEvent,
+} from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
+import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
+import { Principles, PrinciplesAnswer } from "./Principles.ts";
 import { Issue } from "./Issue.ts";
+import { MergeRule, Merges } from "./Merge.ts";
 import {
   AuthSettings,
   Device,
@@ -136,6 +171,7 @@ const UpdateProject = Rpc.make("UpdateProject", {
     icon: Schema.optional(ProjectIcon),
     hue: Schema.optional(ProjectHue),
     deploys: Schema.optional(Schema.Boolean),
+    mergeMethod: Schema.optional(MergeMethod),
   },
   success: Project,
   error: ApiError,
@@ -297,6 +333,53 @@ const DeleteThread = Rpc.make("DeleteThread", {
   error: ApiError,
 });
 
+/** The merge rule, the grant, the queue and the last merges of a project. */
+const GetMerges = Rpc.make("GetMerges", {
+  payload: { projectId: ProjectId },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Save the project's merge rule, or one repository's own. A null rule: it follows the project. */
+const SaveMergeRule = Rpc.make("SaveMergeRule", {
+  payload: {
+    projectId: ProjectId,
+    repository: Schema.NullOr(Schema.String),
+    rule: Schema.NullOr(MergeRule),
+  },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Merge finished changes without a question until `until`. Null ends the grant now. */
+const GrantMerges = Rpc.make("GrantMerges", {
+  payload: {
+    projectId: ProjectId,
+    until: Schema.NullOr(Schema.Number),
+    allPaths: Schema.Boolean,
+  },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Merge a thread's changes when they are ready (`on`), or take them out of the queue. */
+const QueueMerge = Rpc.make("QueueMerge", {
+  payload: { threadId: ThreadId, on: Schema.Boolean },
+  success: Merges,
+  error: ApiError,
+});
+
+/** After a merge that broke the default branch: start a thread that reverts it, or go on. */
+const AnswerBrokenMerge = Rpc.make("AnswerBrokenMerge", {
+  payload: {
+    projectId: ProjectId,
+    recordId: Schema.String,
+    answer: Schema.Literals(["revert", "dismiss"]),
+  },
+  success: Merges,
+  error: ApiError,
+});
+
 /**
  * Make a repository stored in Farstep and add it to the project. With `importUrl`
  * it starts as a copy of that public git remote; without, with one first commit.
@@ -321,9 +404,9 @@ const GetCodeRepoAccess = Rpc.make("GetCodeRepoAccess", {
   error: ApiError,
 });
 
-/** The diff of a thread's change request, as the thread last pushed it. */
+/** The diff of a thread's change request, as the thread last pushed it. `repository`: which of its changes. */
 const GetChangeDiff = Rpc.make("GetChangeDiff", {
-  payload: { threadId: ThreadId },
+  payload: { threadId: ThreadId, repository: Schema.optional(Schema.String) },
   success: ChangeDiff,
   error: ApiError,
 });
@@ -348,6 +431,38 @@ const ListChecks = Rpc.make("ListChecks", {
 const ListActions = Rpc.make("ListActions", {
   payload: { projectId: ProjectId, repository: Schema.String },
   success: Schema.Array(Action),
+  error: ApiError,
+});
+
+/** The preview of a thread's change, to `repository` when it has several; null: it has none. */
+const GetPreview = Rpc.make("GetPreview", {
+  payload: { threadId: ThreadId, repository: Schema.optional(Schema.String) },
+  success: Schema.NullOr(Preview),
+  error: ApiError,
+});
+
+/** The test keys that previews of a project's changes get. */
+const ListPreviewKeys = Rpc.make("ListPreviewKeys", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(PreviewKey),
+  error: ApiError,
+});
+
+const SavePreviewKey = Rpc.make("SavePreviewKey", {
+  payload: {
+    projectId: ProjectId,
+    name: Schema.String,
+    kind: PreviewKeyKind,
+    value: Schema.String,
+    limitUsd: Schema.NullOr(Schema.Number),
+  },
+  success: Schema.Array(PreviewKey),
+  error: ApiError,
+});
+
+const DeletePreviewKey = Rpc.make("DeletePreviewKey", {
+  payload: { projectId: ProjectId, name: Schema.String },
+  success: Schema.Array(PreviewKey),
   error: ApiError,
 });
 
@@ -426,12 +541,19 @@ export const ProbeResult = Schema.Struct({
   programTry: Schema.optional(Schema.String),
   /** What the Antigravity CLI prints for a turn's command with no sign-in: shows a refused flag. */
   agyTry: Schema.optional(Schema.String),
+  /**
+   * HTTP status of a write to `.claude/settings.json` in the project's files, which the
+   * context host refuses. The probe also calls `customize` for a skill and for a hook.
+   */
+  claudeWriteStatus: Schema.optional(Schema.Number),
   /** HTTP status of a request to the listed host, from inside the container. */
   listedStatus: Schema.Number,
   /** HTTP status of a request to an unlisted host; the proxy should answer 403. */
   unlistedStatus: Schema.Number,
   /** Whether that 403 carried the proxy's x-farstep-denied header. */
   unlistedDeniedByProxy: Schema.Boolean,
+  /** What the web fetch tool said of a page of that host that was named, and of one that was not. */
+  pageTry: Schema.optional(Schema.Array(Schema.String)),
   /**
    * When each of five lines, written one second apart to a turn log, reached the
    * thread: milliseconds after the first. Live output gives about 0, 1000, 2000...
@@ -488,11 +610,13 @@ export const PullRequestCheck = Schema.Struct({
   state: Schema.Literals(["pending", "success", "failure", "neutral"]),
   /** Seconds the check ran, when it finished. */
   seconds: Schema.NullOr(Schema.Number),
+  /** The repository of the pull request; a thread can have one in each. */
+  repository: Schema.optional(Schema.String),
 });
 
 export type PullRequestCheck = typeof PullRequestCheck.Type;
 
-/** CI checks on the thread's pull request; empty when there is none or GitHub cannot be read. */
+/** CI checks on the thread's pull requests; empty when there is none or GitHub cannot be read. */
 const ListPullRequestChecks = Rpc.make("ListPullRequestChecks", {
   payload: { threadId: ThreadId },
   success: Schema.Array(PullRequestCheck),
@@ -521,7 +645,13 @@ const ListRepoFiles = Rpc.make("ListRepoFiles", {
 });
 
 const GetThreadDiff = Rpc.make("GetThreadDiff", {
-  payload: { threadId: ThreadId },
+  payload: {
+    threadId: ThreadId,
+    /** Which of the thread's changes; missing: the first that is open. */
+    repository: Schema.optional(Schema.String),
+    /** `turn`: only what changed since the last message, also while the agent works. */
+    scope: Schema.optional(DiffScope),
+  },
   success: ThreadDiff,
   error: ApiError,
 });
@@ -536,6 +666,8 @@ const SendReview = Rpc.make("SendReview", {
     requestId: Schema.String,
     comments: Schema.Array(ReviewComment).check(Schema.isMaxLength(MAX_REVIEW_COMMENTS)),
     note: Schema.String.check(Schema.isMaxLength(MAX_REVIEW_TEXT)),
+    /** The repository that the comments are on; missing: the thread's first open change. */
+    repository: Schema.optional(Schema.String),
   },
   success: Schema.Void,
   error: ApiError,
@@ -592,17 +724,6 @@ const SetAutoFix = Rpc.make("SetAutoFix", {
   success: ThreadSummary,
   error: ApiError,
 });
-
-/** The sizes a workspace can have; the probe can start one of each to compare them. */
-export const WorkspaceSize = Schema.Literals([
-  "basic",
-  "standard-1",
-  "standard-2",
-  "standard-3",
-  "standard-4",
-]);
-
-export type WorkspaceSize = typeof WorkspaceSize.Type;
 
 const ProbeContainer = Rpc.make("ProbeContainer", {
   payload: {
@@ -739,10 +860,15 @@ const ForkThread = Rpc.make("ForkThread", {
 /**
  * Stop the thread and drop the owner message `entryId` and everything after it. The agent
  * starts a new session that gets the earlier conversation. Answers the dropped message, to
- * edit and send again. Files and branches do not change.
+ * edit and send again. With `files`, a worker's files go back too: the branch gets a new
+ * commit with the state from before that message, so nothing is lost. A notice says how it went.
  */
 const RewindThread = Rpc.make("RewindThread", {
-  payload: { threadId: ThreadId, entryId: Schema.String },
+  payload: {
+    threadId: ThreadId,
+    entryId: Schema.String,
+    files: Schema.optional(Schema.Boolean),
+  },
   success: Schema.Struct({ text: Schema.String }),
   error: ApiError,
 });
@@ -808,6 +934,19 @@ const MemoryHistory = Rpc.make("MemoryHistory", {
   error: ApiError,
 });
 
+/** Whether Farstep saves lasting facts from threads that went quiet. On unless turned off. */
+const GetMemoryLearning = Rpc.make("GetMemoryLearning", {
+  payload: { projectId: Schema.NullOr(ProjectId) },
+  success: Schema.Boolean,
+  error: ApiError,
+});
+
+const SetMemoryLearning = Rpc.make("SetMemoryLearning", {
+  payload: { projectId: Schema.NullOr(ProjectId), on: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** A file as it was at one commit; null if it did not exist then. */
 const ReadMemoryVersion = Rpc.make("ReadMemoryVersion", {
   payload: { projectId: Schema.NullOr(ProjectId), path: Schema.String, commit: Schema.String },
@@ -825,6 +964,12 @@ const GetPreferences = Rpc.make("GetPreferences", {
 const SavePreferences = Rpc.make("SavePreferences", {
   payload: { preferences: Preferences },
   success: Schema.Void,
+  error: ApiError,
+});
+
+/** An app opened on a device in this time zone. Agents use it while the person set none. */
+const NoteTimeZone = Rpc.make("NoteTimeZone", {
+  payload: { timeZone: Schema.String },
   error: ApiError,
 });
 
@@ -939,6 +1084,20 @@ const ListCustomizations = Rpc.make("ListCustomizations", {
   error: ApiError,
 });
 
+/** What agents changed or proposed in how agents work, newest first. */
+const ListAgentEdits = Rpc.make("ListAgentEdits", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(AgentEdit),
+  error: ApiError,
+});
+
+/** Let a proposed change take effect, turn it down, or undo one that took effect. */
+const DecideAgentEdit = Rpc.make("DecideAgentEdit", {
+  payload: { projectId: ProjectId, editId: Schema.String, action: AgentEditAction },
+  success: AgentEdit,
+  error: ApiError,
+});
+
 /** Create or replace a text file, such as a note written in the app. */
 const WriteTextFile = Rpc.make("WriteTextFile", {
   payload: { projectId: ProjectId, path: Schema.String, content: Schema.String },
@@ -946,7 +1105,78 @@ const WriteTextFile = Rpc.make("WriteTextFile", {
   error: ApiError,
 });
 
-// Scheduled tasks
+// Automations: agent work that starts at a time or on an event.
+
+const ListAutomations = Rpc.make("ListAutomations", {
+  payload: { projectId: ProjectId },
+  success: AutomationList,
+  error: ApiError,
+});
+
+/** The ready-made automations that fit the project's code and that it does not have yet. */
+const ListRoutines = Rpc.make("ListRoutines", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(Routine),
+  error: ApiError,
+});
+
+/** Create (`automationId` null) or change an automation. Fails Invalid with the reason. */
+const SaveAutomation = Rpc.make("SaveAutomation", {
+  payload: {
+    projectId: ProjectId,
+    automationId: Schema.NullOr(AutomationId),
+    draft: AutomationDraft,
+    /** With `automationId` null: the routine that it was made from. */
+    routine: Schema.optional(Schema.String),
+  },
+  success: Automation,
+  error: ApiError,
+});
+
+const SetAutomationEnabled = Rpc.make("SetAutomationEnabled", {
+  payload: { projectId: ProjectId, automationId: AutomationId, enabled: Schema.Boolean },
+  success: Automation,
+  error: ApiError,
+});
+
+const DeleteAutomation = Rpc.make("DeleteAutomation", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Start one run now, with no event. */
+const RunAutomation = Rpc.make("RunAutomation", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Automation,
+  error: ApiError,
+});
+
+/** The last runs of an automation, also those that a limit stopped, newest first. */
+const ListAutomationRuns = Rpc.make("ListAutomationRuns", {
+  payload: { projectId: ProjectId, automationId: AutomationId },
+  success: Schema.Array(AutomationRun),
+  error: ApiError,
+});
+
+/** What happened in the project lately, newest first. */
+const ListProjectEvents = Rpc.make("ListProjectEvents", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(ProjectEvent),
+  error: ApiError,
+});
+
+/**
+ * The address where a service posts errors from production. It holds a secret. `reset`: make
+ * a new one; the old one stops working.
+ */
+const GetErrorAddress = Rpc.make("GetErrorAddress", {
+  payload: { projectId: ProjectId, reset: Schema.Boolean },
+  success: Schema.Struct({ url: Schema.String }),
+  error: ApiError,
+});
+
+// Scheduled tasks: automations with a schedule, for clients from before automations.
 
 const ListScheduledTasks = Rpc.make("ListScheduledTasks", {
   payload: { projectId: ProjectId },
@@ -1020,6 +1250,53 @@ const DeleteIssue = Rpc.make("DeleteIssue", {
 const StartIssue = Rpc.make("StartIssue", {
   payload: { projectId: ProjectId, issueId: IssueId },
   success: Issue,
+  error: ApiError,
+});
+
+// Goals: an outcome that a project works toward until its criteria are met.
+
+/** The goal that the project works on now or worked on last; null when there is none to show. */
+const GetGoal = Rpc.make("GetGoal", {
+  payload: { projectId: ProjectId },
+  success: Schema.NullOr(Goal),
+  error: ApiError,
+});
+
+/**
+ * A person writes a goal (`goalId` null) or changes one: its outcome, criteria and limits.
+ * With `start`, a proposed or paused goal also starts.
+ */
+const SaveGoal = Rpc.make("SaveGoal", {
+  payload: {
+    projectId: ProjectId,
+    goalId: Schema.NullOr(GoalId),
+    outcome: Schema.String,
+    criteria: Schema.Array(Schema.String),
+    limits: GoalLimits,
+    start: Schema.Boolean,
+  },
+  success: Goal,
+  error: ApiError,
+});
+
+const ActOnGoal = Rpc.make("ActOnGoal", {
+  payload: { projectId: ProjectId, goalId: GoalId, action: GoalAction },
+  success: Schema.NullOr(Goal),
+  error: ApiError,
+});
+
+// Principles: PRODUCT.md, DESIGN.md and SECURITY.md, drafted when a person wants them.
+
+const GetPrinciples = Rpc.make("GetPrinciples", {
+  payload: { projectId: ProjectId },
+  success: Principles,
+  error: ApiError,
+});
+
+/** "draft": a thread writes them and opens a change. "no": Farstep does not offer it again. */
+const AnswerPrinciples = Rpc.make("AnswerPrinciples", {
+  payload: { projectId: ProjectId, answer: PrinciplesAnswer },
+  success: Principles,
   error: ApiError,
 });
 
@@ -1187,12 +1464,15 @@ const SaveEnvironment = Rpc.make("SaveEnvironment", {
     /** The project it is for. A shared project's environment belongs to the organization. */
     projectId: Schema.optional(ProjectId),
     name: Schema.String,
-    image: Schema.String,
+    /** Left out by older apps: a saved environment keeps its size. */
+    size: Schema.optional(WorkspaceSize),
     setupScript: Schema.String,
     envVars: Schema.String,
     network: NetworkAccess,
     packageManagers: Schema.Boolean,
     allowedHosts: Schema.Array(Schema.String),
+    /** Left out by older apps: a saved environment keeps what it has. */
+    webPages: Schema.optional(Schema.Boolean),
     secrets: Schema.Array(NetworkSecret),
     /** New secret values by name. Omitted names keep their stored value. */
     secretValues: Schema.Record(Schema.String, Schema.String),
@@ -1321,6 +1601,41 @@ const ForgetGitHubApp = Rpc.make("ForgetGitHubApp", {
   error: ApiError,
 });
 
+/** The Git hosts beside github.com: GitHub Enterprise Server and GitLab. */
+const ListGitHosts = Rpc.make("ListGitHosts", {
+  payload: {},
+  success: Schema.Array(GitHostInfo),
+  error: ApiError,
+});
+
+/** Check an access token on its host and keep it, sealed. A new token for a host replaces the old one. */
+const ConnectGitHost = Rpc.make("ConnectGitHost", {
+  payload: { ...GitServer.fields, token: Schema.String },
+  success: GitHostInfo,
+  error: ApiError,
+});
+
+/** Forget a host's token. It stays valid on the host until a person deletes it there. */
+const ForgetGitHost = Rpc.make("ForgetGitHost", {
+  payload: { address: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** The repositories that the hosts' tokens reach, read now. */
+const ListGitHostRepos = Rpc.make("ListGitHostRepos", {
+  payload: {},
+  success: Schema.Array(GitHostRepositories),
+  error: ApiError,
+});
+
+/** Find one repository on a connected host; null when its token cannot see it. */
+const FindGitHostRepo = Rpc.make("FindGitHostRepo", {
+  payload: { address: Schema.String, slug: Schema.String },
+  success: Schema.NullOr(GitHubRepository),
+  error: ApiError,
+});
+
 // Linear
 
 /** The Linear app, its workspace and the URLs to paste in Linear. */
@@ -1446,6 +1761,22 @@ const McpAppRequest = Rpc.make("McpAppRequest", {
   error: ApiError,
 });
 
+/**
+ * Send a message that the page of an MCP App wrote, after the person read it and agreed. The
+ * chat shows which app it is from, and it is never a command. A client must not send an App's
+ * text with SendMessage, which is for the person's own words.
+ */
+const SendMcpAppMessage = Rpc.make("SendMcpAppMessage", {
+  payload: {
+    threadId: ThreadId,
+    appId: Schema.String,
+    text: Schema.String,
+    requestId: Schema.String,
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** Prompts, resources and templates of a thread's MCP servers, for the composer's / and @ menus. */
 const ListMcpCatalog = Rpc.make("ListMcpCatalog", {
   payload: { threadId: ThreadId },
@@ -1525,6 +1856,15 @@ const ListNotifications = Rpc.make("ListNotifications", {
 });
 
 // System One eval set
+
+const GetShadow = Rpc.make("GetShadow", { success: Schema.Boolean, error: ApiError });
+
+/** Turn the caller's System One trial on or off. Off deletes its records. */
+const SetShadow = Rpc.make("SetShadow", {
+  payload: { on: Schema.Boolean },
+  success: Schema.Void,
+  error: ApiError,
+});
 
 const ListShadow = Rpc.make("ListShadow", {
   payload: { kind: Schema.Literals(["extract", "decide"]), limit: Schema.Number },
@@ -1657,12 +1997,21 @@ export class Api extends RpcGroup.make(
   StarThread,
   DeleteThread,
   LandThread,
+  GetMerges,
+  SaveMergeRule,
+  GrantMerges,
+  QueueMerge,
+  AnswerBrokenMerge,
   CreateCodeRepo,
   GetCodeRepoAccess,
   GetChangeDiff,
   GetChecks,
   ListChecks,
   ListActions,
+  GetPreview,
+  ListPreviewKeys,
+  SavePreviewKey,
+  DeletePreviewKey,
   ListPipelines,
   GetPipeline,
   GetPipelineLog,
@@ -1704,9 +2053,12 @@ export class Api extends RpcGroup.make(
   DeleteMemory,
   MemoryHistory,
   ReadMemoryVersion,
+  GetMemoryLearning,
+  SetMemoryLearning,
   ListPendingMemory,
   GetPreferences,
   SavePreferences,
+  NoteTimeZone,
   GetModelSettings,
   SaveModelSettings,
   ListModelEfforts,
@@ -1726,9 +2078,20 @@ export class Api extends RpcGroup.make(
   ForgetArtifactTool,
   ListFiles,
   ListCustomizations,
+  ListAgentEdits,
+  DecideAgentEdit,
   WriteTextFile,
   PinFile,
   DeleteFile,
+  ListAutomations,
+  ListRoutines,
+  SaveAutomation,
+  SetAutomationEnabled,
+  DeleteAutomation,
+  RunAutomation,
+  ListAutomationRuns,
+  ListProjectEvents,
+  GetErrorAddress,
   ListScheduledTasks,
   SaveScheduledTask,
   PauseScheduledTask,
@@ -1739,6 +2102,11 @@ export class Api extends RpcGroup.make(
   SetIssueState,
   DeleteIssue,
   StartIssue,
+  GetGoal,
+  SaveGoal,
+  ActOnGoal,
+  GetPrinciples,
+  AnswerPrinciples,
   ListCredentials,
   ListTeamCredentials,
   StartAuth,
@@ -1761,6 +2129,11 @@ export class Api extends RpcGroup.make(
   ListGitHubRepos,
   FindGitHubRepo,
   ForgetGitHubApp,
+  ListGitHosts,
+  ConnectGitHost,
+  ForgetGitHost,
+  ListGitHostRepos,
+  FindGitHostRepo,
   GetLinear,
   SaveLinearApp,
   StartLinearSignIn,
@@ -1776,6 +2149,7 @@ export class Api extends RpcGroup.make(
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,
+  SendMcpAppMessage,
   ListMcpCatalog,
   GetMcpPrompt,
   CompleteMcpArgument,
@@ -1785,6 +2159,8 @@ export class Api extends RpcGroup.make(
   ListMcpEventSubscriptions,
   WatchNotifications,
   ListNotifications,
+  GetShadow,
+  SetShadow,
   ListShadow,
   LabelShadow,
   GetMe,

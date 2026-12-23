@@ -7,6 +7,8 @@ import type {
   Message,
   OAuthCredential,
   TextContent,
+  Api,
+  Model,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -34,9 +36,23 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { arr, obj, opt, str, unsafe, type Schema as PiSchema } from "@earendil-works/pi-schema";
+import {
+  arr,
+  bool,
+  num,
+  obj,
+  opt,
+  str,
+  unsafe,
+  type Schema as PiSchema,
+} from "@earendil-works/pi-schema";
 import { CARDS_SERVER } from "@farstep/contract/Card";
-import { decide, mcpToolKey, type EffectiveControls } from "@farstep/contract/Controls";
+import {
+  decide,
+  mcpToolKey,
+  type Effort,
+  type EffectiveControls,
+} from "@farstep/contract/Controls";
 import { frontmatter } from "@farstep/contract/Customization";
 import { CONTEXT_HOST, isTextFile, PINNED_TEXT_LIMIT } from "@farstep/contract/Project";
 import {
@@ -44,7 +60,6 @@ import {
   IMAGE_INLINE_BYTES,
   IMAGE_TYPES,
   type Attachment,
-  type WorkerReport,
 } from "@farstep/contract/Thread";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
@@ -61,7 +76,10 @@ import { WORK_RULES } from "../lib/Prompt.ts";
 import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
+import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
+import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
+import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
 import {
   AdapterError,
   AgentEvent,
@@ -87,6 +105,8 @@ export interface SubagentInfo {
 
 /** What the Thread DO gives a Mode A adapter. */
 export interface PiHost {
+  /** A project chat whose project has code to read. */
+  readonly readsCode: boolean;
   /** The conversation of each generation after the first (which uses the root conversation). */
   readonly conversations: {
     readonly get: (
@@ -109,6 +129,11 @@ export interface PiHost {
       turnId: string,
       entryId: EntryRecord["id"] | null,
     ) => Effect.Effect<void, never, RuntimeContext>;
+  };
+  /** The answer that a person stopped last, until the next message told the model of it. */
+  readonly stopped: {
+    readonly get: Effect.Effect<StoppedAnswer | undefined, never, RuntimeContext>;
+    readonly put: (answer: StoppedAnswer | null) => Effect.Effect<void, never, RuntimeContext>;
   };
   /** The DO's native SQLite storage, for the Pi Durable harness. */
   readonly storage: Parameters<typeof openDurableObjectSqliteStorage>[0];
@@ -157,13 +182,41 @@ export interface PiHost {
   /** Web tools on Cloudflare: provider search on this credential, fetch through Egress. */
   readonly web: {
     readonly search: (query: string) => Effect.Effect<string, never, RuntimeContext>;
-    readonly fetch: (url: string) => Effect.Effect<string, never, RuntimeContext>;
+    readonly fetch: (url: string, question: string) => Effect.Effect<string, never, RuntimeContext>;
   };
   /** Run an Effect from a Pi tool callback. */
   readonly runPromise: <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) => Promise<A>;
   /** The bytes of a project file, or null when it is gone. */
   readonly readFile: (path: string) => Effect.Effect<Uint8Array | null, never, RuntimeContext>;
 }
+
+/** An answer cut off by Stop, or by a message sent at once. */
+export interface StoppedAnswer {
+  /** A rewound chat starts a new conversation, and the stop is not part of that one. */
+  readonly generation: number;
+  /** What the person saw of it. */
+  readonly text: string;
+}
+
+/** The most text of a stopped answer that goes back to the model: its end counts. */
+const STOPPED_TEXT_LIMIT = 6000;
+
+/**
+ * The harness leaves a stopped answer out of the model's context. The model would then see
+ * two messages with no answer between them, and do the stopped one again.
+ */
+export const afterStop = (text: string, stopped: string) => {
+  const kept = stopped.trim().slice(-STOPPED_TEXT_LIMIT);
+
+  return [
+    "<stopped>",
+    "The person stopped your work on the message before this one. Do not go on with that work, and do not start it again, unless the message below asks for it.",
+    ...(kept === "" ? [] : ["The end of what you had written, which the person can see:", kept]),
+    "</stopped>",
+    "",
+    text,
+  ].join("\n");
+};
 
 /**
  * A user message with its attachments as content parts: small images as image
@@ -248,6 +301,12 @@ const textOf = (message: Message) =>
       : message.content
     : "";
 
+/** What a tool gave, for the transcript: a picture is named, so its result does not look empty. */
+const shownOf = (message: Message) =>
+  message.role === "toolResult" && message.content.some((part) => part.type === "image")
+    ? `${textOf(message)}[The model got the picture.]`
+    : textOf(message);
+
 /** Map one Pi transcript entry to agent events. `window` is the model's context window. */
 /** The part of the harness's live document that holds the answer in progress. */
 const LivePartial = EffectSchema.Struct({
@@ -259,6 +318,8 @@ const LivePartial = EffectSchema.Struct({
             EffectSchema.Struct({
               type: EffectSchema.String,
               text: EffectSchema.optional(EffectSchema.String),
+              name: EffectSchema.optional(EffectSchema.String),
+              arguments: EffectSchema.optional(EffectSchema.Json),
             }),
           ),
         }),
@@ -278,6 +339,20 @@ export const partialText = (live: ConversationView["docs"][string] | undefined):
         .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
         .join(""),
   });
+
+const Titled = EffectSchema.Struct({ title: EffectSchema.String });
+
+/** The title of the page that the model writes now, in a call of `page_write`, or null. */
+export const partialPage = (live: ConversationView["docs"][string] | undefined): string | null => {
+  const part = Option.getOrNull(decodeLivePartial(live))?.generation?.message?.content.at(-1);
+
+  if (part?.type !== "toolCall" || part.name?.endsWith(PAGE_WRITE) !== true) return null;
+
+  return Option.match(EffectSchema.decodeUnknownOption(Titled)(part.arguments), {
+    onNone: () => A_PAGE,
+    onSome: ({ title }) => title || A_PAGE,
+  });
+};
 
 const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
   (record.model ?? []).flatMap((message): ReadonlyArray<AgentEvent> => {
@@ -325,7 +400,7 @@ const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<Age
       return [
         AgentEvent.cases.ToolResult.make({
           callId: message.toolCallId,
-          output: textOf(message).slice(0, 20_000),
+          output: shownOf(message).slice(0, 20_000),
           isError: message.isError,
         }),
       ];
@@ -375,8 +450,10 @@ type Settled =
 
 const text = (value: string): ToolText => ({ output: [{ type: "text" as const, text: value }] });
 
-/** A tool's result: text for the model, and its value for a program that called the tool. */
-type ToolText = Omit<ToolExecutionResult, "output"> & { readonly output: Array<TextContent> };
+/** A tool's result: text or a picture for the model, and its value for a program that called it. */
+type ToolText = Omit<ToolExecutionResult, "output"> & {
+  readonly output: Array<TextContent | ImageContent>;
+};
 
 /** Whether a program (code mode) makes this call: Pi names those `<call>/c<number>`. */
 const fromProgram = (api: { readonly callId: string }) => programOf(api) !== undefined;
@@ -495,7 +572,7 @@ const guarded = async (
   if (blocked !== null) return notRun(api, `a PreToolUse hook blocked it: ${blocked}`);
 
   const result = await run();
-  const output = result.output.map((part) => part.text).join("");
+  const output = result.output.map((part) => (part.type === "text" ? part.text : "")).join("");
 
   const feedback = await toolHook(host, "PostToolUse", key, {
     tool_input: toolInput,
@@ -504,7 +581,10 @@ const guarded = async (
 
   return feedback === null
     ? result
-    : { ...result, ...text(`${output}\n\nPostToolUse hook: ${feedback}`) };
+    : {
+        ...result,
+        output: [...result.output, { type: "text", text: `\n\nPostToolUse hook: ${feedback}` }],
+      };
 };
 
 /** The workspace tools' controls keys. */
@@ -518,7 +598,7 @@ const WORKSPACE_KEYS = {
 /** Tools the controls turn off are left out, so the model never sees them. */
 const offered = (controls: EffectiveControls, key: string) => decide(controls, key) !== "deny";
 
-/** Search for an agent that has no shell: a reviewer. The others search with bash. */
+/** Search for agents that read code without a shell. The others search with bash. */
 const searchTools = (host: PiHost) =>
   defineExtension({
     name: "farstep.search",
@@ -544,15 +624,14 @@ const searchTools = (host: PiHost) =>
       }),
       defineTool({
         name: "glob",
-        description: "List files under a folder whose name fits a pattern such as *.ts.",
+        description:
+          "List the files under a folder whose path fits a pattern, such as **/* for all, *.ts at any depth or src/**/*.ts. node_modules is left out.",
         parameters: obj({ pattern: str(), path: str() }),
         replay: "safe",
         execute: async (args, api) =>
           guarded(host, api, "read", JSON.stringify(args), async () => {
             const result = await host.runPromise(
-              host.sh(
-                `find ${quoteSh(args.path)} \\( -name .git -o -name node_modules \\) -prune -o -type f -name ${quoteSh(args.pattern)} -print | head -500`,
-              ),
+              host.sh(WorkspaceTools.globScript(args.pattern, args.path)),
             );
 
             return text(result.output === "" ? "No match." : result.output);
@@ -561,71 +640,98 @@ const searchTools = (host: PiHost) =>
     ],
   });
 
-const codingTools = (host: PiHost, controls: EffectiveControls) => {
+/** Tells the model that a call failed, with the same text. */
+const failedWhen = (failed: boolean, result: ToolText): ToolText =>
+  failed ? { ...result, isError: true } : result;
+
+/** `sees`: the model takes pictures as input. `only`: the tools to give, when not all. */
+const codingTools = (
+  host: PiHost,
+  controls: EffectiveControls,
+  sees: boolean,
+  only: ReadonlyArray<string> | null = null,
+) => {
   const shell = (script: string) => host.runPromise(host.sh(script));
+
+  const lookAt = async (path: string, mimeType: string): Promise<ToolText> => {
+    if (!sees) return text(WorkspaceTools.BLIND);
+
+    const { exitCode, output } = await shell(WorkspaceTools.imageScript(path));
+
+    return exitCode === 0
+      ? { output: [{ type: "image", data: output.trim(), mimeType }] }
+      : failedWhen(true, text(output));
+  };
 
   const tools = [
     defineTool({
       name: "bash",
-      description:
-        "Run a shell command in the workspace (/workspace). Returns combined output and exit code.",
-      parameters: obj({ command: str() }),
+      description: `Run a bash command in the workspace. Each call is a new shell that starts in the same folder: for a worker thread, its repository. Returns the exit code and the output. It stops after timeout_seconds (${WorkspaceTools.COMMAND_SECONDS.usual} when not given, ${WorkspaceTools.COMMAND_SECONDS.most} at most). Start a server or a watcher in the background with "&"; it keeps running for later calls. To search code use \`rg\`.`,
+      parameters: obj({ command: str(), timeout_seconds: opt(num()) }),
       execute: async (args, api) =>
-        guarded(host, api, "bash", JSON.stringify(args), async () => {
-          const result = await shell(args.command);
-
-          return text(`exit ${result.exitCode}\n${result.output.slice(-30_000)}`);
-        }),
+        guarded(host, api, "bash", JSON.stringify(args), async () =>
+          text(
+            WorkspaceTools.commandText(
+              await shell(WorkspaceTools.commandScript(args.command, args.timeout_seconds)),
+              args.timeout_seconds,
+            ),
+          ),
+        ),
     }),
     defineTool({
       name: "read",
-      description: "Read a text file from the workspace.",
-      parameters: obj({ path: str() }),
+      description:
+        "Read a file from the workspace. Text comes with line numbers, which are not part of the file; a folder gives its names; a long file comes in parts, so give offset (the first line) and limit to read on. A picture (png, jpg, gif, webp), such as a screenshot, is shown to you.",
+      parameters: obj({ path: str(), offset: opt(num()), limit: opt(num()) }),
       replay: "safe",
       execute: async (args, api) =>
         guarded(host, api, "read", JSON.stringify(args), async () => {
-          const result = await shell(`cat -- ${quoteSh(args.path)}`);
+          const picture = WorkspaceTools.imageTypeOf(args.path);
 
-          return text(result.output.slice(0, 60_000));
+          if (picture !== null) return lookAt(args.path, picture);
+
+          const result = await shell(WorkspaceTools.readScript(args.path, args.offset, args.limit));
+
+          return failedWhen(result.exitCode !== 0, text(result.output));
         }),
     }),
     defineTool({
       name: "write",
-      description: "Write a whole text file in the workspace, creating directories.",
+      description:
+        "Write a whole text file in the workspace, creating directories. To change part of a file, use edit.",
       parameters: obj({ path: str(), content: str() }),
       replay: "safe",
       execute: async (args, api) =>
         guarded(host, api, "edit", JSON.stringify(args), async () => {
-          const encoded = btoa(String.fromCodePoint(...new TextEncoder().encode(args.content)));
-
           const result = await shell(
-            `mkdir -p "$(dirname -- ${quoteSh(args.path)})" && printf %s ${quoteSh(encoded)} | base64 -d > ${quoteSh(args.path)}`,
+            WorkspaceTools.writeScript(args.path, Base64.encode(args.content)),
           );
 
-          return text(result.exitCode === 0 ? "written" : result.output);
+          return result.exitCode === 0 ? text("written") : failedWhen(true, text(result.output));
         }),
     }),
     defineTool({
       name: "edit",
-      description: "Replace one exact occurrence of old_text with new_text in a file.",
-      parameters: obj({ path: str(), old_text: str(), new_text: str(), note: opt(str()) }),
+      description:
+        "Replace old_text with new_text in a file. old_text must be the exact text of the file, without line numbers, and be there once; set replace_all to change every place.",
+      parameters: obj({
+        path: str(),
+        old_text: str(),
+        new_text: str(),
+        replace_all: opt(bool()),
+      }),
       execute: async (args, api) =>
         guarded(host, api, "edit", JSON.stringify(args), async () => {
-          const script = `python3 - ${quoteSh(args.path)} <<'PY'
-import sys, json
-p = sys.argv[1]
-old, new = json.loads(${JSON.stringify(JSON.stringify([args.old_text, args.new_text]))})
-s = open(p).read()
-n = s.count(old)
-if n != 1:
-    print(f"old_text found {n} times"); sys.exit(1)
-open(p, "w").write(s.replace(old, new))
-print("edited")
-PY`;
+          const result = await shell(
+            WorkspaceTools.editScript(
+              args.path,
+              args.old_text,
+              args.new_text,
+              args.replace_all === true,
+            ),
+          );
 
-          const result = await shell(script);
-
-          return text(result.output);
+          return failedWhen(result.exitCode !== 0, text(result.output));
         }),
     }),
   ];
@@ -633,6 +739,8 @@ PY`;
   return defineExtension({
     name: "farstep.workspace",
     tools: tools.filter((tool) => {
+      if (only !== null && !only.includes(tool.name)) return false;
+
       const known = Object.entries(WORKSPACE_KEYS).find(([name]) => name === tool.name)?.[1];
 
       return known === undefined || offered(controls, known);
@@ -676,13 +784,12 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
       }),
       defineTool({
         name: "web_fetch",
-        description:
-          "Fetch one web page (https) and return it as text. Use it to read the pages a search found: search summaries are short and can be out of date. It reaches pages that a search result or the user named, and hosts the environment's network settings allow.",
-        parameters: obj({ url: str() }),
+        description: FETCH_TOOL.description,
+        parameters: obj({ url: str(), question: str() }),
         replay: "safe",
         execute: async (args, api) =>
           guarded(host, api, "web_fetch", JSON.stringify(args), async () =>
-            text(await host.runPromise(host.web.fetch(args.url))),
+            text(await host.runPromise(host.web.fetch(args.url, args.question))),
           ),
       }),
     ].filter((tool) => offered(controls, tool.name)),
@@ -1118,6 +1225,14 @@ export const completeOnce = (
 
 const quoteSh = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
+/**
+ * How long the model thinks. Pi reads no level as "off" and asks the provider for no thinking
+ * at all, so a chat with no effort of its own names one: agents that did not think answered
+ * from memory where they had to look something up.
+ */
+export const thinkingOf = (model: Model<Api> | undefined, effort: Effort | null) =>
+  model === undefined ? effort : clampThinkingLevel(model, effort ?? "medium");
+
 /** Mode A: the loop, transcript and queue live in the Thread DO, in Pi Durable. */
 export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
   provider,
@@ -1129,8 +1244,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const models = modelsFor(provider, host);
 
       const registry = createRegistry();
-      const workspace = codingTools(host, context.controls);
       const model = models.getModel(providerId, context.model);
+      const sees = model?.input.includes("image") === true;
+      const workspace = codingTools(host, context.controls, sees);
       const window = model?.contextWindow ?? null;
       const groups = yield* mcpGroups(host, context.controls);
       const deferred = ToolSearch.deferredServers(groups, window);
@@ -1163,6 +1279,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const extensions = [
         ...(worker ? [workspace, planTools] : []),
         ...(context.kind === "reviewer" ? [workspace, searchTools(host)] : []),
+        ...(context.kind === "orchestrator" && host.readsCode && offered(context.controls, "read")
+          ? [codingTools(host, context.controls, sees, ["read"]), searchTools(host)]
+          : []),
         mcp,
         ...(search === null ? [] : [search]),
         web,
@@ -1213,9 +1332,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       if (context.generation > 0 && known !== conversation.id)
         yield* host.conversations.put(context.generation, conversation.id);
 
-      const effort = context.controls.effort;
-
-      // The chat's effort, as the model's nearest thinking level; unset follows the model default.
+      // The chat's effort, as the model's nearest thinking level.
       // The extensions too: a conversation keeps the list it was made with, and tool search
       // comes and goes with the connected servers.
       yield* Effect.tryPromise({
@@ -1223,8 +1340,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           conversation.configure(
             {
               extensions,
-              thinkingLevel:
-                effort === null || model === undefined ? effort : clampThinkingLevel(model, effort),
+              thinkingLevel: thinkingOf(model, context.controls.effort),
             },
             ctx,
           ),
@@ -1255,6 +1371,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       /** The turn this session reads for, and whether its cursor is the one in storage. */
       let activeTurn = "";
+      /** An idle session is stopped too, when its thread is resolved: no answer is cut then. */
+      let answering = false;
 
       /**
        * Start reading after the newest entry. One read from the newest end: a page from the
@@ -1291,6 +1409,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       // keeps the newest copy here, and each poll sends on what is new.
       let partial = "";
       let partialSent = "";
+      /** The page in progress, and what the thread was told of it. */
+      let page: string | null = null;
+      let pageSent: string | null = null;
       /** Partial text went out and was then taken back: wait for the entry before more. */
       let partialHeld = false;
       let watching: ConversationWatch | undefined;
@@ -1301,7 +1422,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         const handle = await conversation.watch(ctx, { min: 1 });
 
         handle.start((call) => {
-          if (call.kind === "value") partial = partialText(call.value.docs["pi.live"]);
+          if (call.kind === "value") {
+            partial = partialText(call.value.docs["pi.live"]);
+            page = partialPage(call.value.docs["pi.live"]);
+          }
 
           return Promise.resolve();
         });
@@ -1315,10 +1439,20 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         partial = "";
         partialSent = "";
         partialHeld = false;
+        page = null;
+        pageSent = null;
         await handle?.stop().catch(() => undefined);
       });
 
       /** The new part of the answer in progress, after the entries of this poll went out. */
+      const pageEvents = (): ReadonlyArray<AgentEvent> => {
+        if (page === pageSent) return [];
+
+        pageSent = page;
+
+        return [AgentEvent.cases.Making.make({ title: page })];
+      };
+
       const partialEvents = (wroteText: boolean): ReadonlyArray<AgentEvent> => {
         const now = partial;
 
@@ -1439,18 +1573,25 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
                 ? input.text
                 : `${input.text}\n\n<hook-context>\n${hooked.context}\n</hook-context>`;
 
+            const cut = await host.runPromise(host.stopped.get);
             const expanded = await host.runPromise(host.mcp.expand(prompt));
+
+            const told =
+              cut?.generation === context.generation ? afterStop(expanded, cut.text) : expanded;
 
             const submission = await conversation.submit(
               {
                 type: "input",
-                content: userContent(expanded, await filesOf(input)),
+                content: userContent(told, await filesOf(input)),
                 requestId: input.requestId,
               },
               ctx,
             );
 
             submissionId = submission.id;
+            answering = true;
+
+            if (cut !== undefined) await host.runPromise(host.stopped.put(null));
           },
           catch: (cause) =>
             new AdapterError({ message: `submit: ${String(cause)}`, retryable: true }),
@@ -1548,7 +1689,12 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         ),
         Stream.flatMap(([entries, done]) => {
           const written = entries.flatMap((entry) => eventsOf(entry, window));
-          const events = [...written, ...partialEvents(written.some(AgentEvent.guards.Text))];
+
+          const events = [
+            ...written,
+            ...partialEvents(written.some(AgentEvent.guards.Text)),
+            ...pageEvents(),
+          ];
 
           const end = Option.match(done, {
             onNone: (): ReadonlyArray<AgentEvent> => [],
@@ -1578,6 +1724,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         Stream.tap((event) =>
           Effect.sync(() => {
             if (AgentEvent.guards.Text(event)) lastText = event.text;
+
+            if (AgentEvent.guards.TurnEnded(event)) answering = false;
           }),
         ),
         Stream.mapEffect((event) =>
@@ -1628,16 +1776,13 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           }),
         stream,
         join,
-        stop: Effect.promise(() => conversation.abort(ctx)).pipe(Effect.ignore),
-        report: Effect.sync((): WorkerReport => ({
-          outcome: "done",
-          summary: lastText,
-          prUrl: null,
-          branch: null,
-          testsPassed: null,
-          testsFailed: null,
-          failureCause: null,
-        })),
+        // The text is read before the abort: the harness drops it then.
+        stop: Effect.suspend(() =>
+          answering
+            ? host.stopped.put({ generation: context.generation, text: partial })
+            : Effect.void,
+        ).pipe(Effect.andThen(Effect.promise(() => conversation.abort(ctx))), Effect.ignore),
+        answer: Effect.sync(() => lastText),
       };
 
       return session;

@@ -14,6 +14,7 @@ import { CredentialsTag, DeleteCredential, ListCredentials, WarmSignIn } from ".
 import { icon, spinner } from "../ui/Icons.ts";
 import { settingsRow, settingsSection } from "../ui/Settings.ts";
 import { providerLogo, providerName } from "../ui/View.ts";
+import { FocusField } from "./Focus.ts";
 
 /** What each credential is, in the words of the plan the owner pays for. */
 const providerAbout: Record<Provider, string> = {
@@ -351,7 +352,7 @@ export const AuthFlow = Html.component({
                   h.input
                     .attr("type", need.secret ? "password" : "text")
                     .attr("autocomplete", "off")
-                    .attr("autofocus", "")
+                    .onMount(FocusField())
                     .attr("aria-label", need.prompt)
                     .attr("placeholder", need.prompt)
                     .value(model.answer)

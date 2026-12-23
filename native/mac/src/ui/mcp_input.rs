@@ -33,7 +33,7 @@ fn change<'a>(s: &'a mut State, input_id: &str) -> &'a mut Answering {
 }
 
 /// `.check-row`: a checkbox and its name.
-fn check(p: &Palette, name: &str, on: bool) -> El {
+pub fn check(p: &Palette, name: &str, on: bool) -> El {
     let mark = el().size(16.0, 16.0).center().radius(4.0);
     let mark = if on {
         mark.fill(p.primary.c()).child(icon(&icons::CHECK_W24, 12.0, p.on_primary.c()))

@@ -173,6 +173,8 @@ export const rowsOf = (
   customizations: ReadonlyArray<Customization>,
   worker: boolean,
   mentions: Mentions = NO_MENTIONS,
+  /** A project's chat, which can plan a goal. */
+  goals = false,
 ): ReadonlyArray<MenuRow> => {
   const token = tokenOf(draft);
 
@@ -230,6 +232,15 @@ export const rowsOf = (
         item: SlashItem.cases.Builtin.make({ name: builtin.name }),
       });
 
+  if (goals && matches(token.query, "goal"))
+    rows.push({
+      key: "b:goal",
+      label: "/goal [outcome]",
+      detail: "Work toward an outcome until it is met",
+      group: "Farstep",
+      item: SlashItem.cases.Insert.make({ text: "Goal: " }),
+    });
+
   if (matches(token.query, "compact"))
     rows.push({
       key: "b:compact",
@@ -262,6 +273,27 @@ export const rowsOf = (
     }
 
   return rows.slice(0, 50);
+};
+
+/** The `/` menu before a chat exists: the person's own commands and skills, and no built-ins. */
+export const newChatRows = (
+  draft: string,
+  customizations: ReadonlyArray<Customization>,
+): ReadonlyArray<MenuRow> => {
+  const token = tokenOf(draft);
+
+  if (token?.kind !== "slash") return [];
+
+  const starts = draft.slice(0, token.start).trim() === "";
+
+  return customizations
+    .flatMap((item) =>
+      (item.kind === "skill" || (starts && item.kind === "command")) &&
+      matches(token.query, item.name, item.description)
+        ? [customizationRow(item)]
+        : [],
+    )
+    .slice(0, 50);
 };
 
 /** The draft with the menu's token replaced by `text`. */

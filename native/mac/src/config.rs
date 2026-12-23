@@ -2,9 +2,15 @@
 //! `~/Library/Application Support/farstep/config.json` on macOS, `$XDG_CONFIG_HOME/farstep`
 //! (or `~/.config/farstep`) elsewhere. A build for a renamed deployment (`FARSTEP_LEGACY_NAME`
 //! at build time) also reads the file in the old name's folder until it saves a new one.
+//!
+//! The Mac can be signed in to several deployments. The one in use is at the top of the file, as
+//! when there was only one, and the rest are under `others`. Each keeps its drafts, cache and
+//! messages in a folder of its own (`Deployment::id`). `deployments.rs` changes between them.
+//!
 //! `FARSTEP_API_URL`, `FARSTEP_TOKEN` and `FARSTEP_ACCESS_CLIENT_ID` /
 //! `FARSTEP_ACCESS_CLIENT_SECRET` win over it.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -14,7 +20,14 @@ pub const DEFAULT_API: &str = "http://localhost:8787";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Config {
+pub struct Deployment {
+    /// Names the folder that holds what is kept of it. The first one has none: its files are
+    /// beside the config, where they were before there could be more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// What the person calls it; without a name it goes by its address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,6 +46,17 @@ pub struct Config {
     /// The model a new chat starts on, as `credentialId|model`: the last pick on Home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_chat_model: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    /// The deployment in use.
+    #[serde(flatten)]
+    pub here: Deployment,
+    /// The other deployments that this Mac knows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<Deployment>,
     /// The person turned off "Suggest the next message" on this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_suggestions: Option<bool>,
@@ -75,42 +99,12 @@ pub fn read() -> Config {
 }
 
 pub fn write(config: &Config) -> std::io::Result<()> {
-    let path = path().ok_or_else(|| std::io::Error::other("no home folder"))?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, serde_json::to_vec_pretty(config).map_err(std::io::Error::other)?)
-}
-
-/// `drafts.json` beside the config: the text of each message that is not sent, by chat.
-pub fn read_drafts() -> BTreeMap<String, String> {
-    let bytes = path().and_then(|path| std::fs::read(path.with_file_name("drafts.json")).ok());
-    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
-}
-
-pub fn write_drafts(drafts: &BTreeMap<String, String>) -> std::io::Result<()> {
-    let path = path().ok_or_else(|| std::io::Error::other("no home folder"))?.with_file_name("drafts.json");
-    if drafts.is_empty() && !path.exists() {
-        return Ok(());
-    }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, serde_json::to_vec_pretty(drafts).map_err(std::io::Error::other)?)
-}
-
-/// `cache.json` beside the config (`cache.rs`).
-fn cache_path() -> Option<PathBuf> {
-    Some(path()?.with_file_name("cache.json"))
-}
-
-pub fn read_cache() -> Option<Vec<u8>> {
-    std::fs::read(cache_path()?).ok()
+    put(path(), &serde_json::to_vec_pretty(config).map_err(std::io::Error::other)?)
 }
 
 /// Puts the new file in place at once, so that a quit in the middle leaves the old one whole.
-pub fn write_cache(bytes: &[u8]) -> std::io::Result<()> {
-    let path = cache_path().ok_or_else(|| std::io::Error::other("no home folder"))?;
+fn put(path: Option<PathBuf>, bytes: &[u8]) -> std::io::Result<()> {
+    let path = path.ok_or_else(|| std::io::Error::other("no home folder"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -119,9 +113,98 @@ pub fn write_cache(bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(new, path)
 }
 
-/// The folder `transcripts` beside the config (`transcripts.rs`).
+thread_local! {
+    /// The deployment that a job off the UI thread was started for.
+    static PINNED: RefCell<Option<Deployment>> = const { RefCell::new(None) };
+}
+
+/// The deployment that this thread talks to: the one its job was started for, else the one in use.
+pub fn here() -> Deployment {
+    PINNED.with_borrow(Clone::clone).unwrap_or_else(|| read().here)
+}
+
+/// Runs `job` off the UI thread. All it sends goes to the deployment in use now, also when the
+/// person changes to another one before it ends.
+pub fn spawn(job: impl FnOnce() + Send + 'static) {
+    let here = here();
+    std::thread::spawn(move || {
+        PINNED.set(Some(here));
+        job();
+    });
+}
+
+/// Runs `act` for `deployment`, whichever is in use.
+pub fn on<T>(deployment: Deployment, act: impl FnOnce() -> T) -> T {
+    let before = PINNED.replace(Some(deployment));
+    let done = act();
+    PINNED.set(before);
+    done
+}
+
+/// This thread's deployment as the file has it now: other than `here` once the person signed out.
+/// `None` when it is gone from this Mac.
+pub fn saved_here() -> Option<Deployment> {
+    let (id, saved) = (here().id, read());
+    std::iter::once(saved.here).chain(saved.others).find(|deployment| deployment.id == id)
+}
+
+/// The folder of what is kept of this thread's deployment.
+fn folder() -> Option<PathBuf> {
+    let beside = path()?.parent()?.to_path_buf();
+    Some(match here().id {
+        Some(id) => beside.join("deployments").join(id),
+        None => beside,
+    })
+}
+
+/// `drafts.json` in the deployment's folder: the text of each message that is not sent, by chat.
+pub fn read_drafts() -> BTreeMap<String, String> {
+    let bytes = drafts_path().and_then(|path| std::fs::read(path).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+fn drafts_path() -> Option<PathBuf> {
+    Some(folder()?.join("drafts.json"))
+}
+
+pub fn write_drafts(drafts: &BTreeMap<String, String>) -> std::io::Result<()> {
+    let path = drafts_path();
+    if drafts.is_empty() && !path.as_ref().is_some_and(|path| path.exists()) {
+        return Ok(());
+    }
+    put(path, &serde_json::to_vec_pretty(drafts).map_err(std::io::Error::other)?)
+}
+
+/// `reviews.json` in the deployment's folder: the comments that wait to be sent, by change.
+fn reviews_path() -> Option<PathBuf> {
+    Some(folder()?.join("reviews.json"))
+}
+
+pub fn read_reviews() -> BTreeMap<String, crate::review::Waiting> {
+    let bytes = reviews_path().and_then(|path| std::fs::read(path).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn write_reviews(reviews: &BTreeMap<String, crate::review::Waiting>) -> std::io::Result<()> {
+    put(reviews_path(), &serde_json::to_vec_pretty(reviews).map_err(std::io::Error::other)?)
+}
+
+/// `cache.json` in the deployment's folder (`cache.rs`).
+fn cache_path() -> Option<PathBuf> {
+    Some(folder()?.join("cache.json"))
+}
+
+pub fn read_cache() -> Option<Vec<u8>> {
+    std::fs::read(cache_path()?).ok()
+}
+
+pub fn write_cache(bytes: &[u8]) -> std::io::Result<()> {
+    put(cache_path(), bytes)
+}
+
+/// The folder `transcripts` in the deployment's folder (`transcripts.rs`).
 pub fn transcripts_dir() -> Option<PathBuf> {
-    Some(path()?.with_file_name("transcripts"))
+    Some(folder()?.join("transcripts"))
 }
 
 pub fn remove_cache() {
@@ -133,14 +216,27 @@ pub fn remove_cache() {
     }
 }
 
+/// Deletes all that is kept of this thread's deployment, the drafts too.
+pub fn remove_kept() {
+    remove_cache();
+    for path in [drafts_path(), reviews_path()].into_iter().flatten() {
+        let _gone = std::fs::remove_file(path);
+    }
+    if here().id.is_some()
+        && let Some(dir) = folder()
+    {
+        let _gone = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// The Api's base URL.
 pub fn api_url() -> String {
-    env("API_URL").or_else(|| read().api_url).unwrap_or_else(|| DEFAULT_API.into())
+    env("API_URL").or_else(|| here().api_url).unwrap_or_else(|| DEFAULT_API.into())
 }
 
 /// Cloudflare Access service token headers for every Api request; empty when none is set.
 pub fn access_headers() -> Vec<(&'static str, String)> {
-    let saved = read();
+    let saved = here();
     let id = env("ACCESS_CLIENT_ID").or(saved.access_client_id).unwrap_or_default();
     let secret = env("ACCESS_CLIENT_SECRET").or(saved.access_client_secret).unwrap_or_default();
     if !id.is_empty() && !secret.is_empty() {
@@ -165,7 +261,7 @@ pub fn access_expiry(token: &str) -> Option<i64> {
 
 /// The saved Access sign-in: whether it still lasts, and when it runs out (Unix seconds).
 pub fn access_signed_in() -> Option<(bool, i64)> {
-    let exp = access_expiry(read().access_token.as_deref()?)?;
+    let exp = access_expiry(here().access_token.as_deref()?)?;
     Some((exp > now_s(), exp))
 }
 
@@ -199,11 +295,11 @@ fn base64url(text: &str) -> Option<Vec<u8>> {
 /// dev Api. The Api does not know it, so other servers need it saved once.
 pub fn web_url() -> Option<String> {
     env("WEB_URL")
-        .or_else(|| read().web_url)
+        .or_else(|| here().web_url)
         .or_else(|| (api_url() == DEFAULT_API).then(|| "http://localhost:5173".into()))
 }
 
 /// The owner token. The local dev Api takes `devtoken`, so that is the fallback there.
 pub fn token() -> Option<String> {
-    env("TOKEN").or_else(|| read().token).or_else(|| (api_url() == DEFAULT_API).then(|| "devtoken".into()))
+    env("TOKEN").or_else(|| here().token).or_else(|| (api_url() == DEFAULT_API).then(|| "devtoken".into()))
 }

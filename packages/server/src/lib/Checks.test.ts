@@ -1,12 +1,13 @@
 import type { Pipeline } from "@farstep/contract/Checks";
 import { describe, expect, it } from "vitest";
 import { compile } from "../ci/CiFile.ts";
-import { accountFor, wantsToken } from "./CloudflareAccount.ts";
+import { accountFor, previewOf, uploadedWorker, wantsToken } from "./CloudflareAccount.ts";
 import {
   defaultSteps,
   deployedTo,
   endState,
   endStep,
+  previewOf as previewState,
   readLabel,
   shownCommand,
   startStep,
@@ -118,8 +119,59 @@ describe("pushedBranches", () => {
   });
 });
 
-const deployOf = (packageJson: string | null, wrangler: boolean) =>
-  defaultSteps(packageJson, null, { wrangler })?.deploy?.command;
+const deployOf = (packageJson: string | null, tool: "wrangler" | "cf" | null) =>
+  defaultSteps(packageJson, null, { tool })?.deploy?.command;
+
+const worker = (method: string, path: string) =>
+  uploadedWorker(method, new URL(`https://api.cloudflare.com/client/v4/accounts/a${path}`));
+
+describe("a preview", () => {
+  const farstep = { slug: "shop", defaultBranch: "main", host: "farstep" } as const;
+  const github = { slug: "acme/shop", defaultBranch: "main", host: "github" } as const;
+  const change = { deploys: true, repository: farstep, branch: "farstep/x", fork: "thr_1" };
+
+  it("belongs to a change, never to the default branch or a project without deploys", () => {
+    expect(previewOf(change)).toBe("thr_1");
+    expect(previewOf({ ...change, repository: github, fork: null })).toBe("farstep/x");
+    expect(previewOf({ ...change, fork: null })).toBeNull();
+    expect(previewOf({ ...change, branch: "main" })).toBeNull();
+    expect(previewOf({ ...change, deploys: false })).toBeNull();
+  });
+
+  it("is ready only while it serves the newest commit", () => {
+    const step = { name: "deploy", kind: "preview", command: "wrangler deploy" } as const;
+    const running = startStep([], step, 1);
+    const served = { sha: SHA, addresses: ["https://a.workers.dev"], left: [] };
+
+    const newest = (over: Partial<Pipeline>): Pipeline => ({
+      id: "p",
+      repository: "shop",
+      sha: SHA,
+      branch: "farstep/x",
+      trigger: "push",
+      state: "running",
+      steps: running,
+      note: null,
+      createdAt: 1,
+      startedAt: 1,
+      endedAt: null,
+      ...over,
+    });
+
+    const steps = endStep(running, { name: "deploy", success: true, exitCode: 0 }, 2);
+
+    expect(previewState(newest({}), served).state).toBe("building");
+    expect(previewState(newest({ state: "success", steps }), served).state).toBe("ready");
+    expect(previewState(newest({ state: "success", steps, sha: "b" }), served).state).toBe("none");
+  });
+
+  it("knows which request uploads a Worker", () => {
+    expect(worker("PUT", "/workers/scripts/shop")).toBe("shop");
+    expect(worker("POST", "/workers/scripts/shop/versions")).toBe("shop");
+    expect(worker("GET", "/workers/scripts/shop")).toBeNull();
+    expect(worker("PUT", "/workers/scripts/shop/subdomain")).toBeNull();
+  });
+});
 
 describe("a deploy", () => {
   const repository = { slug: "shop", defaultBranch: "main" };
@@ -141,12 +193,13 @@ describe("a deploy", () => {
     expect(account({ deploys: undefined })).toBeNull();
   });
 
-  it("without a CI file, uses the deploy script, else Wrangler, else nothing", () => {
-    expect(deployOf('{"scripts":{"deploy":"alchemy deploy"}}', true)).toBe("npm run deploy");
-    expect(deployOf("{}", true)).toBe("npx --yes wrangler deploy");
-    expect(deployOf("{}", false)).toBeUndefined();
+  it("without a CI file, uses the deploy script, else the tool with a file, else nothing", () => {
+    expect(deployOf('{"scripts":{"deploy":"alchemy deploy"}}', "wrangler")).toBe("npm run deploy");
+    expect(deployOf("{}", "wrangler")).toBe("npx --yes wrangler deploy");
+    expect(deployOf("{}", "cf")).toBe("npx --yes cf deploy");
+    expect(deployOf("{}", null)).toBeUndefined();
     // Plain files with a Wrangler file: nothing to install.
-    expect(defaultSteps(null, null, { wrangler: true })?.install).toBeNull();
+    expect(defaultSteps(null, null, { tool: "wrangler" })?.install).toBeNull();
     expect(defaultSteps('{"scripts":{"deploy":"x","test":"y"}}', null)?.deploy).toBeNull();
   });
 
@@ -155,7 +208,7 @@ describe("a deploy", () => {
       "Deployed shop triggers (0.48 sec)",
       "  https://shop.acme.workers.dev",
       "  shop.example.com (custom domain)",
-      "  www.example.com/* (zone name: example.com)",
+      "|    www.example.com/* (zone name: example.com)",
       "See https://developers.cloudflare.com/workers for help",
     ].join("\n");
 

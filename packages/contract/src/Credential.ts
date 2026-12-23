@@ -49,15 +49,6 @@ export const ModelChoice = Schema.Struct({
 
 export type ModelChoice = typeof ModelChoice.Type;
 
-/** Each provider's part of the model list when the owner has changed nothing. */
-export const DEFAULT_MODELS: Record<Provider, ReadonlyArray<string>> = {
-  "claude-subscription": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-  "codex-subscription": ["gpt-5-codex"],
-  "antigravity-subscription": ["gemini-3-pro"],
-  "openrouter-key": ["anthropic/claude-sonnet-5.5", "openai/gpt-5", "google/gemini-3-pro"],
-  "anthropic-key": ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
-};
-
 export const ModelEntry = Schema.Struct({ provider: Provider, model: Schema.String });
 
 export type ModelEntry = typeof ModelEntry.Type;
@@ -81,6 +72,9 @@ export type ClaudeChats = typeof ClaudeChats.Type;
  * models (default or added) they took out. `favorites` holds the order: these models come
  * first, in this order. Read the list with `modelList` and change it with `withList`.
  *
+ * `defaults` is the default list. The server chooses it from what each provider offers now
+ * and sends it with the settings; it is never saved.
+ *
  * Clients older than an optional field save without it; the server then keeps the saved value.
  */
 export const ModelSettings = Schema.Struct({
@@ -89,6 +83,7 @@ export const ModelSettings = Schema.Struct({
   favorites: Schema.optional(Schema.Array(ModelEntry)),
   /** Missing is "key": it starts at once, and the subscription is left for work on code. */
   claudeChats: Schema.optional(ClaudeChats),
+  defaults: Schema.optional(Schema.Array(ModelEntry)),
 });
 
 export type ModelSettings = typeof ModelSettings.Type;
@@ -130,11 +125,13 @@ const twins = (provider: Provider): ReadonlyArray<Provider> =>
 const sameEntry = (a: ModelEntry) => (b: ModelEntry) =>
   a.provider === b.provider && a.model === b.model;
 
+/** A model that the owner put in order stays when the provider's defaults move on. */
 const ownModels = (settings: ModelSettings, provider: Provider): ReadonlyArray<string> => [
-  ...new Set([
-    ...DEFAULT_MODELS[provider],
-    ...settings.added.filter((entry) => entry.provider === provider).map((entry) => entry.model),
-  ]),
+  ...new Set(
+    [...(settings.defaults ?? []), ...settings.added, ...(settings.favorites ?? [])].flatMap(
+      (entry) => (entry.provider === provider ? [entry.model] : []),
+    ),
+  ),
 ];
 
 /** Every model a provider runs that the settings name, in the list or not. */
@@ -217,15 +214,16 @@ export const withList = (
   list: ReadonlyArray<ListedModel>,
 ): ModelSettings => {
   const entries = list.flatMap((item) => item.runs);
+  const defaults = settings.defaults ?? [];
 
   return {
     ...settings,
-    added: entries.filter((entry) => !DEFAULT_MODELS[entry.provider].includes(entry.model)),
-    hidden: Provider.literals.flatMap((provider) =>
-      DEFAULT_MODELS[provider]
-        .map((model): ModelEntry => ({ provider, model }))
-        .filter((entry) => !list.some((item) => item.key === modelKey(entry.model))),
-    ),
+    added: entries.filter((entry) => !defaults.some(sameEntry(entry))),
+    // What was taken out before stays out, also while it is not a default.
+    hidden: [
+      ...settings.hidden,
+      ...defaults.filter((entry) => !settings.hidden.some(sameEntry(entry))),
+    ].filter((entry) => !list.some((item) => item.key === modelKey(entry.model))),
     favorites: entries,
   };
 };

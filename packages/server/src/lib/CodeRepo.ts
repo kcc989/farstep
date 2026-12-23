@@ -1,8 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { RESOURCE_PREFIX } from "./DeployConfig.ts";
+import { RESOURCE_PREFIX, artifactsNamespace } from "./DeployConfig.ts";
 import * as Git from "./Git.ts";
 
 /**
@@ -18,9 +19,11 @@ import * as Git from "./Git.ts";
  * repository itself; for them an agent's push to the default branch is refused.
  */
 
-export const Namespace = Cloudflare.Artifacts.Namespace("Code", {
-  namespace: `${RESOURCE_PREFIX}-code`,
-});
+export const Namespace = Effect.flatMap(Stage, (stage) =>
+  Cloudflare.Artifacts.Namespace("Code", {
+    namespace: artifactsNamespace(RESOURCE_PREFIX, "code", stage),
+  }),
+);
 
 export const Binding = Cloudflare.Artifacts.ReadWriteNamespace(Namespace);
 
@@ -62,6 +65,8 @@ export interface RefUpdate {
 export interface PushCommands {
   readonly updates: ReadonlyArray<RefUpdate>;
   readonly complete: boolean;
+  /** It carries push options (`git push -o`), which some hosts take as orders. */
+  readonly options?: boolean;
 }
 
 const decoder = new TextDecoder();
@@ -75,20 +80,24 @@ const UPDATE = /^([0-9a-f]{40,64}) ([0-9a-f]{40,64}) (\S+)$/;
 export const receiveCommands = (bytes: Uint8Array): PushCommands => {
   const updates: Array<RefUpdate> = [];
   let offset = 0;
+  let options = false;
 
   while (offset + 4 <= bytes.length) {
     const size = Number.parseInt(decoder.decode(bytes.subarray(offset, offset + 4)), 16);
 
     if (Number.isNaN(size)) return { updates, complete: false };
 
-    if (size === 0) return { updates, complete: true };
+    if (size === 0) return { updates, complete: true, options };
 
     if (size < 4 || offset + size > bytes.length) return { updates, complete: false };
 
-    const line = decoder
+    const [command, abilities = ""] = decoder
       .decode(bytes.subarray(offset + 4, offset + size))
-      .split("\0")[0]
-      ?.trimEnd();
+      .split("\0");
+
+    const line = command?.trimEnd();
+
+    options ||= /(?:^|\s)push-options(?:\s|$)/.test(abilities);
 
     offset += size;
 
@@ -154,6 +163,25 @@ export const find = (client: Client, name: string) =>
   client.get(name).pipe(
     Effect.catchIf(isCode("NOT_FOUND"), () => Effect.succeed(null)),
     Effect.mapError(failed(`open ${name}`)),
+  );
+
+/** The paths of the files on a branch; null when the repository or the branch is not there. */
+export const pathsOf = (client: Client, name: string, branch: string) =>
+  find(client, name).pipe(
+    Effect.flatMap((repo) =>
+      repo === null
+        ? Effect.succeed(null)
+        : Effect.tryPromise({
+            try: () => repo.raw.readTree({ ref: branch, recursive: true }),
+            catch: failed(`list ${name}`),
+          }),
+    ),
+    Effect.map((tree) =>
+      tree === null
+        ? null
+        : tree.entries.flatMap((entry) => (entry.type === "blob" ? [entry.path] : [])),
+    ),
+    Effect.catch(() => Effect.succeed(null)),
   );
 
 const FORK_POLLS = 40;

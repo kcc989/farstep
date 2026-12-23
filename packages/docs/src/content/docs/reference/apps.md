@@ -15,7 +15,9 @@ The Mac app is a native app for macOS 13 or later.
 
 1. On the web, open **Settings > General > Mac app** and press **Download for Mac**.
 2. Open the download and move Farstep to Applications.
-3. Back on the web, press **Open in Mac app**. This connects the app to your server and signs you in. The app asks before it saves anything.
+3. Back on the web, press **Open**. This connects the app to your server and signs you in. The app asks before it saves anything.
+
+To use more than one deployment, press **Open** in each one's **Settings > General > Mac app**, or press your name at the bottom left of the app and choose **Add a deployment**. The same menu switches between them and signs out of each one. Each deployment has its own sign-in, chats and drafts. **Settings > Account > Deployments** renames them.
 
 The app updates itself. It installs a new version when you quit, or after 15 minutes with no use. Press **Update** at the bottom of the sidebar to install at once.
 

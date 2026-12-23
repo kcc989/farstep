@@ -20,7 +20,7 @@ describe("the tokens the installer makes", () => {
   it("keeps the deploy token inside the one account, its zones too", () => {
     const { policies } = tokenRequest("deploys", "farstep", ACCOUNT);
 
-    expect(policies.map((policy) => policy.permission_groups.length)).toEqual([6, 2]);
+    expect(policies.map((policy) => policy.permission_groups.length)).toEqual([7, 2]);
 
     for (const { resources } of policies)
       expect(Object.keys(resources)).toEqual([`com.cloudflare.api.account.${ACCOUNT}`]);

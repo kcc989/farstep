@@ -1,11 +1,13 @@
-import type { Issue } from "@farstep/contract/Issue";
+import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
-import { EnvironmentId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { MergeAllowed } from "@farstep/contract/Merge";
+import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
-import { sumUp } from "./ChangeTools.ts";
+import * as GitHubHost from "./GitHubHost.ts";
+import { sumUp } from "./GitHubCi.ts";
 import { changed } from "./OwnerTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
 import { callTool, toolsFor, type Caller, type Deps } from "./ProjectMcp.ts";
@@ -45,6 +47,18 @@ const GITHUB_ISSUE = {
 };
 
 const SHA = "a".repeat(40);
+const PREVIEW_URL = "https://pr-notes.acme.workers.dev";
+
+const STORED: Omit<ThreadChange, "repository" | "url"> = {
+  branch: "b",
+  base: "main",
+  head: SHA,
+  commits: 1,
+  files: 1,
+  insertions: 1,
+  deletions: 0,
+  state: "open",
+};
 
 /** What GitHub answers, by a part of the path. The first that fits wins. */
 const GITHUB = new Map<string, object>([
@@ -66,6 +80,8 @@ const GITHUB = new Map<string, object>([
   [
     "/pulls/9",
     {
+      number: 9,
+      node_id: "PR_9",
       title: "Add search",
       body: null,
       state: "open",
@@ -83,11 +99,13 @@ const ENVIRONMENT: Environment = {
   id: EnvironmentId.make("env_1"),
   name: "Default",
   image: "",
+  size: "standard-1",
   setupScript: "",
   envVars: "MODE=quiet-value",
   network: "limited",
   packageManagers: true,
   allowedHosts: ["api.example.com"],
+  webPages: true,
   secrets: [
     { name: "STRIPE_KEY", host: "api.stripe.com", header: "authorization", template: "{secret}" },
   ],
@@ -114,12 +132,19 @@ const setup = (caller: Caller, off = false) => {
 
   const approvals: Array<string> = [];
   const landed: Array<string> = [];
+  const proposed: Array<string> = [];
+  const acts: Array<string> = [];
+  const previews: Array<string> = [];
   const unused = Effect.die("not used in this test");
 
   const threads = Effect.succeed([
     thread("thr_chat", "orchestrator"),
     thread("thr_a", "worker"),
     { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
+    withChanges(thread("thr_two", "worker"), [
+      { ...STORED, repository: "notes", url: null },
+      { ...STORED, repository: "acme/app", url: "https://github.com/acme/app/pull/10" },
+    ]),
   ]);
 
   const github: Deps["github"] = (method, path) =>
@@ -133,69 +158,121 @@ const setup = (caller: Caller, off = false) => {
         : { status: 200, text: JSON.stringify(found) };
     });
 
+  const change: Deps["change"] = {
+    caller: caller.threadId,
+    threads,
+    remotes: [
+      {
+        slug: "acme/app",
+        host: GitHubHost.make(github, "github.com", () => Effect.succeed("log")),
+      },
+    ],
+    open: () => unused,
+    storedDiff: () => unused,
+    approve: (_tool, input) =>
+      Effect.sync(() => {
+        approvals.push(input);
+
+        return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
+      }),
+    mergeProblem: () => Effect.succeed("The merge rule asks each time."),
+    queueMerge: (id, repository, allowed) =>
+      Effect.sync(() => {
+        landed.push(
+          `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}`,
+        );
+
+        return null;
+      }),
+    mergePull: () => unused,
+    reviews: () => Effect.succeed([]),
+    checks: () => unused,
+    pipeline: () => unused,
+    pipelineLog: () => unused,
+    startPipeline: () => unused,
+    watch: () => Effect.succeed(null),
+  };
+
   const deps: Deps = {
     submitReview: () => Effect.succeed(null),
+    submitProof: () => Effect.succeed(null),
+    report: () => Effect.succeed(null),
     refusal: (tool) =>
-      Effect.succeed(tool === "mcp__project__issue_start" && off ? "Turned off." : null),
-    change: {
-      caller: caller.threadId,
-      threads,
-      githubRepos: ["acme/app"],
-      github,
-      githubLog: () => Effect.succeed("log"),
-      open: () => unused,
-      storedDiff: () => unused,
-      approve: (_tool, input) =>
+      Effect.succeed(
+        ["mcp__project__issue_start", "web_fetch"].includes(tool) && off ? "Turned off." : null,
+      ),
+    readPage: (url, question) => Effect.succeed(`${url}: ${question}`),
+    change,
+    preview: {
+      now: () => 0,
+      change,
+      previewOf: (repository, line) =>
         Effect.sync(() => {
-          approvals.push(input);
+          previews.push(`${repository} ${line}`);
 
-          return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
+          return { state: "ready", sha: SHA, addresses: [PREVIEW_URL], left: [], note: null };
         }),
-      land: (id, head) =>
+      deployed: unused,
+      errors: () => Effect.succeed([]),
+    },
+    goals: {
+      goal: Effect.succeed(null),
+      propose: (draft) =>
         Effect.sync(() => {
-          landed.push(`${id} ${head}`);
+          proposed.push(draft.outcome);
 
           return null;
         }),
-      reviews: () => Effect.succeed([]),
-      checks: () => unused,
-      pipeline: () => unused,
-      pipelineLog: () => unused,
-      startPipeline: () => unused,
-      watch: () => Effect.succeed(null),
+      pause: () => Effect.succeed(null),
+      submit: () => Effect.succeed(null),
+      join: Effect.succeed({ ok: true, id: GoalId.make("goal_1") }),
+      again: (number) => Effect.succeed(number === 99),
     },
     owner: {
       now: () => 0,
       remind: () => unused,
-      schedules: unused,
-      createSchedule: () => unused,
-      pauseSchedule: () => unused,
-      deleteSchedule: () => unused,
+      grantMerges: () => unused,
+      timeZone: Effect.succeed(null),
+      automations: unused,
+      saveAutomation: () => unused,
+      setAutomation: () => unused,
+      deleteAutomation: () => unused,
+      automationRuns: () => unused,
       project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,
-      saveInstructions: () => unused,
       approve: () => unused,
       ask: () => unused,
       react: () => unused,
+      share: (paths) =>
+        Effect.succeed(paths.includes("/tmp/none.png") ? "/tmp/none.png does not exist." : null),
     },
+    edits: { customize: () => unused, read: () => unused, list: unused },
     threads,
-    start: (title) =>
+    act: (id, action) => Effect.sync(() => void acts.push(`${action} ${id}`)),
+    rename: (id, title) => Effect.sync(() => void acts.push(`rename ${id} ${title}`)),
+    start: (title, _task, wanted) =>
       Effect.sync(() => {
         if (started.length === 1) return { ok: false, reason: "the limit" };
 
-        started.push(title);
+        started.push([title, wanted.model, wanted.effort].filter(Boolean).join(" "));
 
         return { ok: true, id: "thr_new", title };
       }),
+    conversation: (id, before) =>
+      Effect.succeed({ text: `Owner: hello from ${id}`, before: before === null ? 7 : null }),
     message: (to) => Effect.succeed(to === "thr_a" ? null : "no such thread"),
     issues: Effect.sync(() => issues),
-    createIssue: (draft) =>
+    createIssue: (draft, goalId) =>
       Effect.sync(() => {
         const issue: Issue = {
           id: IssueId.make(`iss_${issues.length + 1}`),
           number: issues.length + 1,
-          ...draft,
+          title: draft.title,
+          body: draft.body,
+          goalId,
+          criteria: withIds(draft.criteria ?? []),
+          blockedBy: draft.blockedBy ?? [],
           state: "open",
           threadId: null,
           createdAt: 0,
@@ -210,19 +287,23 @@ const setup = (caller: Caller, off = false) => {
     githubRepos: ["acme/app"],
     github,
     startGithubIssue: (key, title) => Effect.succeed({ ok: true, id: key, title }),
-    saveIssue: patch,
+    saveIssue: (number, { criteria, ...draft }) =>
+      patch(number, criteria === undefined ? draft : { ...draft, criteria: withIds(criteria) }),
     setIssueState: (number, state) => patch(number, { state }),
     startIssue: () => Effect.succeed({ ok: true, id: "thr_new", title: "New" }),
   };
 
-  const call = (name: string, args: Readonly<Record<string, string | number>> = {}) =>
+  const call = (
+    name: string,
+    args: Readonly<Record<string, string | number | boolean | ReadonlyArray<string | number>>> = {},
+  ) =>
     Effect.runPromise(
       callTool(deps, caller, { name, arguments: args }).pipe(
         Effect.provideService(RuntimeContext, testContext),
       ),
     );
 
-  return { approvals, call, issues, landed, requests, started };
+  return { acts, approvals, call, issues, landed, previews, proposed, requests, started };
 };
 
 it("tells the agent at once when a thread did not start", async () => {
@@ -238,13 +319,112 @@ it("tells the agent at once when a thread did not start", async () => {
   expect((await call("thread_message", { to: "thr_x", text: "Hi" })).isError).toBe(true);
 });
 
-it("keeps thread starts and messages from the project chat, which routes with blocks", async () => {
+it("takes a report from a worker only, and refuses one with a wrong outcome", async () => {
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+  const report = { outcome: "done", summary: "Fixed." };
+
+  expect((await worker.call("work_report", report)).isError).toBe(false);
+  expect((await worker.call("work_report", { ...report, outcome: "ok" })).isError).toBe(true);
+
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+
+  expect((await chat.call("work_report", report)).isError).toBe(true);
+});
+
+it("lets the project chat hand out work with no text of its own", async () => {
   const caller: Caller = { threadId: "thr_chat", kind: "orchestrator" };
   const { call, started } = setup(caller);
 
-  expect(toolsFor(caller).map((tool) => tool.name)).not.toContain("thread_start");
-  expect((await call("thread_start", { title: "A", task: "B" })).isError).toBe(true);
-  expect(started).toEqual([]);
+  expect((await call("thread_start", { title: "Read report blocks" })).isError).toBe(false);
+  expect(started).toEqual(["Read report blocks"]);
+  expect((await call("thread_message", { to: "thr_a", note: "The second ask." })).isError).toBe(
+    false,
+  );
+
+  const tools = toolsFor(caller);
+
+  expect(tools.map((tool) => tool.name)).not.toContain("change_open");
+  expect(JSON.stringify(tools)).not.toContain("farstep-message");
+});
+
+it("lets only the project chat stop, resolve, reopen and rename threads", async () => {
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+
+  // The thread is idle and open, so these two have nothing to do.
+  await chat.call("thread_update", { threadId: "thr_a", action: "stop" });
+  await chat.call("thread_update", { threadId: "thr_a", action: "reopen" });
+  expect(chat.acts).toEqual([]);
+
+  await chat.call("thread_update", { threadId: "thr_a", action: "resolve", title: "Dark mode" });
+  expect(chat.acts).toEqual(["rename thr_a Dark mode", "resolve thr_a"]);
+  expect((await chat.call("thread_update", { threadId: "thr_chat", action: "stop" })).isError).toBe(
+    true,
+  );
+  expect((await chat.call("thread_update", { threadId: "thr_a" })).isError).toBe(true);
+
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect(
+    (await worker.call("thread_update", { threadId: "thr_pr", action: "resolve" })).isError,
+  ).toBe(true);
+});
+
+it("passes on the model and effort only for the project chat", async () => {
+  const wanted = { title: "Fix login", task: "Do it.", model: "opus", effort: "high" };
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  await chat.call("thread_start", wanted);
+  await worker.call("thread_start", wanted);
+  expect(chat.started).toEqual(["Fix login opus high"]);
+  expect(worker.started).toEqual(["Fix login"]);
+});
+
+it("reads what was written in another thread, in pieces", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+  const first = await call("thread_read", { threadId: "thr_pr" });
+
+  expect(first.text).toContain("Owner: hello from thr_pr");
+  expect(first.text).toContain("before 7");
+  expect((await call("thread_read", { threadId: "thr_pr", before: 7 })).text).not.toContain(
+    "older",
+  );
+  expect((await call("thread_read", { threadId: "thr_none" })).isError).toBe(true);
+});
+
+it("says that nothing was shown when a file is not there", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await call("share_files", { paths: ["/tmp/page.png"] })).isError).toBe(false);
+  expect((await call("share_files", { paths: ["/tmp/none.png"] })).text).toContain("Nothing");
+  expect((await call("share_files", {})).isError).toBe(true);
+});
+
+it("lets the project chat plan a goal, and a checker only judge", async () => {
+  const chat: Caller = { threadId: "thr_chat", kind: "orchestrator" };
+  const { call, issues, proposed } = setup(chat);
+
+  expect((await call("goal_propose", { outcome: "Ship it", criteria: [" "] })).isError).toBe(true);
+  expect((await call("goal_propose", { outcome: "Ship it", criteria: ["It runs"] })).isError).toBe(
+    false,
+  );
+  expect(proposed).toEqual(["Ship it"]);
+
+  await call("issue_create", { title: "First", goal: true, criteria: ["It runs"] });
+  await call("issue_create", { title: "Second", goal: true, blockedBy: [1] });
+
+  expect(issues[0]).toMatchObject({ goalId: "goal_1", criteria: [{ id: "c1", text: "It runs" }] });
+  expect(issues[1]?.blockedBy).toEqual([1]);
+
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await worker.call("goal_propose", { outcome: "A", criteria: ["B"] })).isError).toBe(true);
+  expect((await worker.call("goal_check", {})).isError).toBe(true);
+
+  const names = toolsFor({ threadId: "thr_a", kind: "worker", checks: true }).map((t) => t.name);
+
+  expect(names).toContain("goal_check");
+  expect(names).not.toContain("goal_propose");
 });
 
 it("changes only the parts of an issue that the call gives", async () => {
@@ -299,7 +479,16 @@ it("merges only after the owner approved exactly the commit that has green check
   expect(approvals[0]).toContain(SHA);
 
   expect((await call("change_merge", { change: "thr_pr" })).isError).toBe(false);
-  expect(landed).toEqual([`thr_pr ${SHA}`]);
+  expect(landed).toEqual([`thr_pr acme/app ${SHA}`]);
+});
+
+it("asks which change is meant when a thread has several", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+  const vague = await call("change_read", { change: "thr_two" });
+
+  expect(vague.isError).toBe(true);
+  expect(vague.text).toContain("thr_two:notes, acme/app#10");
+  expect((await call("change_list", {})).text).toContain("thr_two:notes");
 });
 
 it("reads one state from many checks", () => {
@@ -339,8 +528,34 @@ it("holds the chat's controls for an agent that asks no one, and gives a plain c
   expect(names).not.toContain("settings_update");
 });
 
+it("gives a CLI agent the web fetch tool, under the chat's web rule", async () => {
+  const caller = { threadId: "thr_a", kind: "worker", cli: true } as const;
+  const page = { url: "https://a.dev/", question: "What is it?" };
+
+  expect((await setup(caller).call("web_fetch", page)).text).toBe("https://a.dev/: What is it?");
+  expect((await setup(caller, true).call("web_fetch", page)).text).toBe("Turned off.");
+  expect(toolsFor({ ...caller, cli: false }).some((tool) => tool.name === "web_fetch")).toBe(false);
+});
+
 it("a reviewer can only read checks and give its result", () => {
   const names = toolsFor({ threadId: "thr_r", kind: "reviewer" }).map((tool) => tool.name);
 
   expect(names).toEqual(["review_submit", "ci_status", "ci_log"]);
+});
+
+const verifierAt = (head: string) =>
+  setup({ threadId: "thr_v", kind: "reviewer", runs: { change: "thr_two:notes", head } });
+
+it("the verifier gets the preview of its own change, only at the commit that it checks", async () => {
+  const same = verifierAt(SHA);
+
+  // It cannot name another change, and not production.
+  expect((await same.call("preview_read", { change: "thr_pr" })).text).toContain(PREVIEW_URL);
+  expect(same.previews).toEqual(["notes thr_two"]);
+  expect((await same.call("app_errors", { app: "production" })).text).toContain("pr-notes");
+
+  const other = await verifierAt("b".repeat(40)).call("preview_read");
+
+  expect(other.text).toContain("no preview");
+  expect(other.text).not.toContain(PREVIEW_URL);
 });

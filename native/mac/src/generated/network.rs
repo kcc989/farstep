@@ -4,27 +4,12 @@
 /// The "Allow package managers" hosts, by group: (group name, hosts).
 pub const PACKAGE_MANAGER_HOSTS: &[(&str, &[&str])] = &[
     (
-        "Anthropic services",
-        &[
-            "api.anthropic.com",
-            "docs.claude.com",
-            "platform.claude.com",
-            "code.claude.com",
-            "claude.ai",
-            "claude.com",
-            "support.claude.com",
-            "anthropic.com",
-            "www.anthropic.com",
-        ],
-    ),
-    (
         "Version control",
         &[
             "npm.pkg.github.com",
             "pkg-npm.githubusercontent.com",
             "avatars.githubusercontent.com",
             "camo.githubusercontent.com",
-            "gist.github.com",
             "gitlab.com",
             "www.gitlab.com",
             "registry.gitlab.com",
@@ -53,33 +38,20 @@ pub const PACKAGE_MANAGER_HOSTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "Cloud platforms",
+        "SDK downloads",
         &[
-            "cloud.google.com",
-            "accounts.google.com",
-            "gcloud.google.com",
-            "*.googleapis.com",
-            "azure.com",
-            "portal.azure.com",
-            "microsoft.com",
-            "www.microsoft.com",
-            "*.microsoftonline.com",
+            "dl.google.com",
+            "packages.cloud.google.com",
             "packages.microsoft.com",
             "dotnet.microsoft.com",
+            "builds.dotnet.microsoft.com",
             "dot.net",
-            "visualstudio.com",
-            "dev.azure.com",
-            "*.amazonaws.com",
-            "*.api.aws",
-            "oracle.com",
-            "www.oracle.com",
             "java.com",
             "www.java.com",
             "java.net",
             "www.java.net",
             "download.oracle.com",
             "yum.oracle.com",
-            "*.r2.cloudflarestorage.com",
         ],
     ),
     (
@@ -227,6 +199,15 @@ pub const PACKAGE_MANAGER_HOSTS: &[(&str, &[&str])] = &[
     (
         "Development tools",
         &[
+            "downloads.sourceforge.net",
+            "*.dl.sourceforge.net",
+            "packagecloud.io",
+            "fonts.googleapis.com",
+            "fonts.gstatic.com",
+            "json-schema.org",
+            "www.json-schema.org",
+            "json.schemastore.org",
+            "www.schemastore.org",
             "dl.k8s.io",
             "pkgs.k8s.io",
             "k8s.io",
@@ -250,27 +231,7 @@ pub const PACKAGE_MANAGER_HOSTS: &[(&str, &[&str])] = &[
             "binaries.prisma.sh",
         ],
     ),
-    (
-        "Monitoring, mirrors and schemas",
-        &[
-            "http-intake.logs.datadoghq.com",
-            "*.datadoghq.com",
-            "*.datadoghq.eu",
-            "api.honeycomb.io",
-            "sourceforge.net",
-            "*.sourceforge.net",
-            "packagecloud.io",
-            "*.packagecloud.io",
-            "fonts.googleapis.com",
-            "fonts.gstatic.com",
-            "json-schema.org",
-            "www.json-schema.org",
-            "json.schemastore.org",
-            "www.schemastore.org",
-            "*.modelcontextprotocol.io",
-        ],
-    ),
 ];
 
 /// Cloudflare's form for a new token, with the name and the permissions filled in.
-pub const CLOUDFLARE_TOKEN_URL: &str = "https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_kv_storage%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22queues%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%5D&name=Farstep";
+pub const CLOUDFLARE_TOKEN_URL: &str = "https://dash.cloudflare.com/?to=/:account/api-tokens&permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_kv_storage%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22workers_r2%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22d1%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22queues%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22workers_routes%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22account_analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%2282c075da3f4647a2a03becd0fe240f8a%22%2C%22type%22%3A%22edit%22%7D%5D&name=Farstep";

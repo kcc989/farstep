@@ -26,6 +26,12 @@ pub enum Layer {
     NewProject(Box<crate::projects::Form>),
     /// A chat to delete, by id and name.
     Delete(String, String),
+    /// The menu of the person who uses the app, at the foot of the sidebar: everything that belongs
+    /// to them and not to one project. `leaving` is the deployment (`Deployment::id`) that asks
+    /// for a yes before this Mac signs out of it.
+    User {
+        leaving: Option<Option<String>>,
+    },
     /// The icon and color of a project, by id.
     Look(String),
 }
@@ -239,35 +245,28 @@ pub fn row_menu(tx: &mut Tx, anchor: &str, project: &Project) {
     });
 }
 
-/// The menu of the person who uses the app, at the foot of the sidebar: everything that belongs to
-/// them and not to one project.
-pub fn user_menu(tx: &mut Tx, anchor: &str) {
-    let keyed = |id: &str, title: &str, keys: &str| {
-        let item = PopupItem::new(id, title);
-        match keys.parse() {
-            Ok(keys) => item.key_equivalent(keys),
-            Err(_) => item,
-        }
-    };
-    let menu = PopupMenu::new()
-        .item(keyed("settings", "Settings", "mod+,"))
-        .item(PopupItem::new("plugins", "Plugins"))
-        .item(PopupItem::new("usage", "Usage"))
-        .item(keyed("keys", "Keyboard shortcuts", "mod+/"))
-        .separator()
-        .item(PopupItem::new("sign-out", "Sign out"));
-    tx.popup_menu(menu, anchor, |s: &mut State, picked, _| match picked {
-        Some("settings") => crate::window::open_settings(s),
-        Some("plugins") => go(s, Route::Plugins(None, crate::plugins::Part::Connections)),
-        Some("usage") => go(s, Route::Usage),
-        Some("keys") => s.layer = Some(Layer::Keys),
-        Some("sign-out") => {
-            // Account says that it is signed out, and how to sign in again.
-            go(s, Route::Account);
-            crate::app::sign_out(s);
-        }
-        _ => {}
-    });
+/// Add a deployment, in the menu of the person: its form on Account.
+pub fn add_deployment(s: &mut State, tx: &mut Tx) {
+    s.layer = None;
+    go(s, Route::Account);
+    if s.account.form != Some(crate::account::Form::Deployment) {
+        crate::account::toggle(s, crate::account::Form::Deployment);
+    }
+    tx.focus("deployment-address", false);
+}
+
+/// Signs out of the deployment `id`, in the menu of the person. The menu stays while it still
+/// lists others.
+pub fn leave_deployment(s: &mut State, id: Option<String>) {
+    s.layer = None;
+    // The last one: Account says that it is signed out, and how to sign in again.
+    if s.deployments.len() < 2 {
+        go(s, Route::Account);
+    }
+    crate::deployments::sign_out(s, id);
+    if s.deployments.len() > 1 {
+        s.layer = Some(Layer::User { leaving: None });
+    }
 }
 
 pub fn is_chat(project: &Project) -> bool {
@@ -285,6 +284,7 @@ pub fn pin(s: &mut State, id: String, pinned: bool) {
     project.pinned = Some(Some(pinned));
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id,
         name: None,
         instructions: None,
@@ -323,6 +323,7 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
     crate::window::tell_page(s);
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id.to_owned(),
         name: None,
         instructions: None,
@@ -349,6 +350,7 @@ pub fn rename_chat(s: &mut State) {
     chat.name.clone_from(&name);
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id,
         name: Some(Some(name)),
         instructions: None,

@@ -61,7 +61,7 @@ export const ControlsView = Schema.Struct({
 export type ControlsView = typeof ControlsView.Type;
 
 export interface EffectiveControls {
-  /** Null: the model's default effort. */
+  /** Null: the default, which is medium, or the vendor's own in its CLI. */
   readonly effort: Effort | null;
   readonly webSearch: boolean;
   readonly skills: boolean;
@@ -93,12 +93,17 @@ export const LINEAR_KEYS: ReadonlyArray<string> = ["linear", "linear_write"];
 /** Every key that Farstep's proxies enforce instead of the CLI. */
 export const PROXY_KEYS: ReadonlyArray<string> = [...GITHUB_KEYS, ...LINEAR_KEYS];
 
+/** The question before a push that changes GitHub workflow files. No tool has this name. */
+export const WORKFLOW_PUSH = "mcp__project__workflow_push";
+
 /**
- * Tools the owner is asked about each time, whatever the controls say: a merge and a change
- * of the project's settings. There is no "allow in this chat" for them.
+ * Tools the owner is asked about each time, whatever the controls say: a merge, a time to
+ * merge without a question, and a change of the project's settings. There is no "allow in this chat" for them.
  */
 export const ALWAYS_ASKED_LABELS = new Map([
+  [WORKFLOW_PUSH, "Push a change to GitHub workflow files"],
   ["mcp__project__change_merge", "Merge this change"],
+  ["mcp__project__merge_grant", "Merge finished changes without asking"],
   ["mcp__project__settings_update", "Change the project's settings"],
 ]);
 

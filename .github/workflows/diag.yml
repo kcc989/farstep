@@ -1,10 +1,9 @@
-name: Diag
+name: Test deployment
 
-# A throwaway stage for checks that need a real deployment: the egress probe and
-# a Claude sign-in round trip with an invalid code. Runs on a pull request
-# labelled "diag", or by hand. The stage is destroyed at the end, pass or fail.
-# It runs again on a push only when the push touches the server, the contract,
-# the acceptance script or the deploy; adding another label does not run it.
+# A whole new Farstep for one test, removed at the end, pass or fail (docs/test-deployments.md).
+# Runs on a pull request labelled "diag", or by hand with settings. It runs again on a push only
+# when the push touches the server, the contract, the test scripts or the deploy; adding another
+# label does not run it. Every run has its own deployment, so runs do not wait for each other.
 on:
   pull_request:
     types: [labeled, synchronize]
@@ -12,31 +11,66 @@ on:
       - packages/server/**
       - packages/contract/**
       - scripts/acceptance.ts
+      - scripts/test-deploy.ts
+      - scripts/test-stage.ts
+      - scripts/first-run.ts
+      - scripts/play.ts
+      - scripts/play/**
+      - scripts/vault-tokens.ts
       - scripts/cloud-build.ts
       - scripts/cloud-build/**
       - alchemy.run.ts
       - bun.lock
       - .github/workflows/diag.yml
   workflow_dispatch:
+    inputs:
+      config:
+        description: 'Settings as JSON, such as {"keep": true, "hours": 4}. Empty: deploy, run all checks, remove.'
+        type: string
+        default: ""
+      issues:
+        description: "Write what the plays find to the issues of the repository (only from main)."
+        type: boolean
+        default: false
+  # Removes what a stopped run left, and kept deployments whose hours are over.
+  # The one at night also plays the web app and writes what it finds to the issues.
+  schedule:
+    - cron: "17 1,13,19 * * *"
+    - cron: "17 7 * * *"
 
 permissions:
   contents: read
+  issues: read
+
+# A new push to a pull request stops its older run, which still removes its deployment.
+concurrency:
+  group: test-deployment-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
-  diag:
+  test:
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' && vars.FARSTEP_NAME != '') ||
       (github.event.action == 'labeled' && github.event.label.name == 'diag') ||
       (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'diag'))
+    # Main uses the secrets of prod. A branch can use only those of test, because its own code
+    # gets them. With FARSTEP_TEST_GUARD, a branch has no Cloudflare token (docs/test-deployments.md).
+    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'test' }}
     runs-on: ubuntu-latest
-    concurrency: deploy-diag
-    timeout-minutes: 30
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+      # GitHub signs who this job is, for the test guard.
+      id-token: write
     env:
       CI: "true"
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
+      FARSTEP_TEST_GUARD: ${{ github.ref != 'refs/heads/main' && vars.FARSTEP_TEST_GUARD || '' }}
+      CLOUDFLARE_API_TOKEN: ${{ (github.ref == 'refs/heads/main' || vars.FARSTEP_TEST_GUARD == '') && secrets.CLOUDFLARE_API_TOKEN || '' }}
       FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
-      HAS_MODEL_KEY: ${{ secrets.OPENROUTER_API_KEY != '' }}
+      # The deploys of the day, with nothing to play: they only remove what is over.
+      SWEEP_ONLY: ${{ github.event_name == 'schedule' && github.event.schedule != '17 7 * * *' }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -48,73 +82,72 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
+      - name: Find the Cloudflare account
+        if: env.FARSTEP_TEST_GUARD == ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash "$GITHUB_WORKSPACE/.github/cloudflare-account.sh"
+      - name: Remove test deployments whose time is over
+        if: env.FARSTEP_TEST_GUARD == ''
+        continue-on-error: ${{ github.event_name != 'schedule' }}
+        run: bun scripts/test-deploy.ts sweep
       # As `npx farstep` does it: the images are built in the Cloudflare account, and the
       # deploy has no Docker. The deploy after a merge (ci.yml) is the one that uses Docker.
       - name: Take Docker away
+        if: env.SWEEP_ONLY != 'true'
         run: |
           sudo systemctl stop docker.socket docker.service
           ! docker info
-      - name: Build the images in the account
-        run: bun scripts/cloud-build.ts --stage diag | tee -a "$GITHUB_ENV"
-      - name: Deploy (stage diag)
-        run: bun alchemy deploy --stage diag --yes
-      - name: Find the diag Api and claim it
-        run: |
-          name=$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts" \
-            | jq -r --arg prefix "$(echo "$FARSTEP_NAME" | tr A-Z a-z)" '.result[].id | select(startswith($prefix + "-api-diag-"))' | head -1)
-          sub=$(curl -fsS -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
-            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain')
-          token=$(openssl rand -hex 24)
-          echo "::add-mask::$token"
-          echo "FARSTEP_API=https://$name.$sub.workers.dev" >> "$GITHUB_ENV"
-          echo "FARSTEP_TOKEN=$token" >> "$GITHUB_ENV"
-          for i in 1 2 3 4 5 6; do
-            curl -fsS -X POST -H "authorization: Bearer $token" "https://$name.$sub.workers.dev/claim" && break
-            sleep 10
-          done
-      # A new workers.dev address answers 404 from some locations for a while after the first
-      # request passes. The checks start when 20 requests in a row passed.
-      - name: Wait for the address to settle
-        run: |
-          ok=0
-          for i in $(seq 1 120); do
-            if [ "$(curl -s -o /dev/null -w '%{http_code}' "$FARSTEP_API/health")" = "200" ]; then ok=$((ok + 1)); else ok=0; fi
-            [ "$ok" -ge 20 ] && break
-            sleep 1
-          done
-          echo "passed in a row: $ok"
-      # With the OPENROUTER_API_KEY secret, the deploy check below gets a real reply from a model.
-      - name: Store a model key
-        if: env.HAS_MODEL_KEY == 'true'
+      - name: Deploy, check, remove
+        if: env.SWEEP_ONLY != 'true'
         env:
+          CONFIG: ${{ github.event_name == 'schedule' && '{"checks":[{"name":"scenarios"},{"name":"search"}]}' || inputs.config }}
+          # With this secret, the deploy check gets a real reply from a model.
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-        run: bun scripts/acceptance.ts key
-      # The same check CI runs after a prod deploy: send, turn, live entries, reply, chat deleted.
-      - name: Deploy check
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # The owner token of a deployment that is kept: the log is public, so none is printed.
+          FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
+          # To read the issues that hold scenarios.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/test-deploy.ts run --config "$CONFIG"
+      # GitHub gives a stopped run no time for its own removal, and lets its deploy go on. So the
+      # deploy is ended first: else it makes new things while the old ones are removed.
+      - name: Remove after a stop
+        if: cancelled() && env.FARSTEP_TEST_STAGE != ''
+        run: |
+          pkill -KILL -x bun || true
+          sleep 2
+          bun scripts/test-deploy.ts down "$FARSTEP_TEST_STAGE"
+      - uses: actions/upload-artifact@v4
         if: always()
+        with:
+          name: test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Apart from the run, so that nothing that plays the app can write to the repository.
+  issues:
+    needs: test
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'schedule' && github.event.schedule == '17 7 * * *') || inputs.issues)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+      - run: bun scripts/play.ts issues
         env:
-          FARSTEP_DEBUG: "1"
-        run: bun scripts/acceptance.ts smoke
-      - name: Egress probe
-        run: bun scripts/acceptance.ts probe
-        continue-on-error: true
-      # Checks for stored repositories: pipelines on Cloudflare's CI SDK, from a pushed CI file to logs.
-      - name: Pipeline on a stored repository
-        if: always()
-        run: bun scripts/acceptance.ts pipeline
-      # The copies of a stored repository: clone, push, checks and merge from real workspaces.
-      - name: Threads on their own copies
-        if: always()
-        run: bun scripts/acceptance.ts copies
-      - name: Workspace start time per size
-        run: bun scripts/acceptance.ts speed
-        continue-on-error: true
-      - name: Claude sign-in round trip
-        run: bun scripts/acceptance.ts signin
-      - name: Antigravity sign-in round trip
-        if: always()
-        run: bun scripts/acceptance.ts signin-agy
-      - name: Destroy (stage diag)
-        if: always()
-        run: bun alchemy destroy --stage diag --yes
+          GITHUB_TOKEN: ${{ github.token }}

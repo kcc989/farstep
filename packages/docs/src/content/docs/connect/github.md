@@ -28,6 +28,10 @@ To let the App use more repositories, press **Change access** in the same list.
 
 Agents use git and the `gh` command as usual. Farstep adds a token that lasts one hour after each request leaves the container. To limit agents, set **Read GitHub** and **Change GitHub** in [Agent controls](/agents/controls/).
 
+The token reaches only the repositories of the agent's project. To let an agent work on another one, add it to the project.
+
+A push that changes a GitHub Actions workflow waits for you, because a workflow can use the repository's secrets before you merge it. The agent asks in its thread, and your yes is good for that one commit.
+
 :::note
 Every person on your deployment can use the repositories that the App is installed on. Install it only on repositories that everyone may use.
 :::

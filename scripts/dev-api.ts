@@ -10,9 +10,23 @@
  */
 import { readFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
+import {
+  asksOf,
+  buttonsIn,
+  buttonsText,
+  patchOf,
+  titleOf,
+} from "../packages/server/src/lib/AgentEdits.ts";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
-import { type Review, REVIEW_PRESETS, type ReviewAgent } from "@farstep/contract/ReviewAgent";
+import {
+  type Review,
+  REVIEW_PRESETS,
+  type ReviewAgent,
+  VERIFIER,
+} from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
+import { EMPTY_MERGES, MergeAllowed, type Merges } from "@farstep/contract/Merge";
+import { addressIn, addressProblem, type GitHostInfo } from "@farstep/contract/GitHosts";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
 import {
@@ -21,6 +35,12 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
+import {
+  type AgentEdit,
+  BUTTONS_TARGET,
+  HOST_TARGET,
+  INSTRUCTIONS_TARGET,
+} from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -33,10 +53,13 @@ import {
   CloudflareConnected,
   type CloudflareCost,
   type CloudflareStatus,
+  type PreviewKey,
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
+import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
+import * as PreviewKeys from "../packages/server/src/lib/PreviewKeys.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
 import {
   ArtifactId,
@@ -61,7 +84,8 @@ import {
   EnvironmentId,
   McpConnectionId,
   ProjectId,
-  ScheduledTaskId,
+  GoalId,
+  AutomationId,
   IssueId,
   ThreadId,
 } from "@farstep/contract/Ids";
@@ -91,21 +115,36 @@ import {
   tabNameOf,
   withTab,
 } from "@farstep/contract/Project";
+import * as Goals from "../packages/server/src/lib/Goals.ts";
+import * as Routines from "../packages/server/src/lib/Routines.ts";
+import { cleanGoal, DEFAULT_LIMITS, type GoalAction, goalProblem } from "@farstep/contract/Goal";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
 import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
 import type { Run } from "@farstep/contract/Run";
-import { type ScheduledTask, scheduleProblem } from "@farstep/contract/Schedule";
+import {
+  type Automation,
+  automationProblem,
+  type AutomationRun,
+  EVENT_KINDS,
+  type ProjectEvent,
+  Trigger,
+} from "@farstep/contract/Automation";
+import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
+  type Attachment,
   Entry,
   type Notification,
   sharedEntriesOf,
+  shellCommand,
   ThreadEvent,
   type ThreadShare,
   type ThreadSummary,
   type WaitingMessage,
+  withChanges,
+  mcpAppMessage,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -148,6 +187,16 @@ const devRepo = (
   description,
   pushedAt: Date.now() - hours * 3_600_000,
 });
+
+let devHosts: ReadonlyArray<GitHostInfo> = [];
+
+const DEV_HOSTED: GitHubRepository = {
+  slug: "platform/web/storefront",
+  defaultBranch: "main",
+  private: true,
+  description: "The shop",
+  pushedAt: Date.now() - 3 * 60 * 60_000,
+};
 
 const DEV_REPOS: ReadonlyArray<GitHubRepository> = [
   devRepo("kcc989/farstep", 1, "Cloud agents on your own Cloudflare account", false),
@@ -228,10 +277,12 @@ const environments: Array<Environment> = [
     id: EnvironmentId.make("env_default"),
     name: "Default",
     image: "farstep/workspace",
+    size: "standard-1",
     setupScript: "bun install",
     envVars: "NODE_ENV=development\nLOG_LEVEL=debug",
     network: "limited",
     packageManagers: true,
+    webPages: true,
     allowedHosts: ["api.openai.com"],
     secrets: [
       {
@@ -276,6 +327,12 @@ const projects: Array<Project> = [
     },
     createdAt: now - 2 * 24 * 60 * MINUTE,
     tabs: [{ artifactId: "release", name: "Release", icon: "rocket" }],
+    buttons: [
+      {
+        label: "Fix failed checks",
+        message: "Look at every open change with a failed check and fix it.",
+      },
+    ],
   },
   ...[
     { key: "proj_notes", name: "Field notes", icon: "book" as const, hue: "teal" as const },
@@ -354,6 +411,9 @@ if (process.env["FARSTEP_DEV_FRESH"] === "1") {
 const GENERAL = "general";
 
 /** Dev history: commits per scope, newest first, each with the file's content then. */
+/** The memory scopes that do not learn from threads. */
+const memoryLearningOff = new Set<string>();
+
 const memoryHistory = new Map<
   string,
   Array<MemoryVersion & { readonly path: string; readonly content: string | null }>
@@ -647,6 +707,14 @@ const filesOf = (key: string) => {
   return fresh;
 };
 
+/** The picture that the thread `thr_safari` shows with `share_files`. */
+const SHARED_SHOT = {
+  path: "attachments/thr_safari/5d1e0c77-export.png",
+  name: "export.png",
+  contentType: "image/png",
+  size: 48_200,
+};
+
 const putFile = (key: string, rawPath: string, bytes: Uint8Array, contentType: string) => {
   const path = normalizeFilePath(rawPath);
 
@@ -667,48 +735,148 @@ const putFile = (key: string, rawPath: string, bytes: Uint8Array, contentType: s
   return file;
 };
 
-const schedules: Array<ScheduledTask> = [
+putFile(
+  projectId,
+  SHARED_SHOT.path,
+  readFileSync(new URL("../native/mac/assets/dmg/background@2x.png", import.meta.url)),
+  SHARED_SHOT.contentType,
+);
+
+const madeBefore = {
+  target: "thread" as const,
+  maxPerDay: 20,
+  lastThreadId: null,
+  lastError: null,
+};
+
+const automations: Array<Automation> = [
   {
-    id: ScheduledTaskId.make("sch_triage"),
+    ...madeBefore,
+    id: AutomationId.make("preset-failed-deploy"),
+    title: "Look into failed deploys",
+    prompt: "Tell the owner what failed. If the fix is clear, start a thread to fix it.",
+    on: Trigger.cases.Event.make({
+      event: "deploy.failed",
+      where: [{ fact: "trigger", like: "merge" }],
+    }),
+    target: "chat",
+    enabled: true,
+    by: "farstep",
+    createdAt: now - 12 * 24 * 60 * MINUTE,
+    runs: 2,
+    lastRunAt: now - 26 * 60 * MINUTE,
+  },
+  {
+    ...madeBefore,
+    id: AutomationId.make("auto_bugs"),
+    title: "Reproduce new bugs",
+    prompt: "Write a failing test for the bug. If you cannot reproduce it, say what is missing.",
+    on: Trigger.cases.Event.make({
+      event: "issue.opened",
+      where: [{ fact: "title", like: "*bug*" }],
+    }),
+    enabled: true,
+    by: "agent",
+    createdAt: now - 4 * 24 * 60 * MINUTE,
+    runs: 5,
+    lastRunAt: now - 42 * MINUTE,
+    lastThreadId: ThreadId.make("thr_retry"),
+  },
+  {
+    ...madeBefore,
+    id: AutomationId.make("sch_triage"),
     title: "Triage new issues",
     prompt: "Read issues opened since the last run, label them and reply to the clear ones.",
-    cron: "0 9 * * 1-5",
-    timeZone: "America/New_York",
-    paused: false,
+    on: Trigger.cases.Schedule.make({ cron: "0 9 * * 1-5", timeZone: "America/New_York" }),
+    enabled: true,
+    by: "person",
     createdAt: now - 3 * 24 * 60 * MINUTE,
     runs: 6,
     lastRunAt: now - 6 * 60 * MINUTE,
-    lastThreadId: null,
-    lastError: null,
   },
   {
-    id: ScheduledTaskId.make("sch_deps"),
+    ...madeBefore,
+    id: AutomationId.make("sch_deps"),
     title: "Update dependencies",
     prompt: "Bump patch versions, run the checks, open one pull request.",
-    cron: "0 7 * * 1",
-    timeZone: "UTC",
-    paused: true,
-    createdAt: now - 9 * 24 * 60 * MINUTE,
+    on: Trigger.cases.Schedule.make({ cron: "0 7 * * 1", timeZone: "UTC" }),
+    enabled: false,
+    by: "person",
+    createdAt: now - 2 * 24 * 60 * MINUTE,
     runs: 1,
     lastRunAt: now - 6 * 24 * 60 * MINUTE,
-    lastThreadId: null,
-    lastError: null,
   },
 ];
 
-const scheduleOf = (taskId: string) => {
-  const task = schedules.find((item) => item.id === taskId);
+const automationRuns: Array<AutomationRun> = [
+  {
+    id: "run_3",
+    automationId: AutomationId.make("auto_bugs"),
+    at: now - 12 * MINUTE,
+    cause: "Issue #15 opened: Bug: the retry test waits for real time",
+    outcome: "skipped",
+    reason:
+      "Its own work led to this event. It did not run again, so that it does not go in circles.",
+    threadId: null,
+  },
+  {
+    id: "run_2",
+    automationId: AutomationId.make("auto_bugs"),
+    at: now - 42 * MINUTE,
+    cause: "Issue #14 opened: Bug: a call is not tried again after a timeout",
+    outcome: "started",
+    reason: null,
+    threadId: ThreadId.make("thr_retry"),
+  },
+  {
+    id: "run_1",
+    automationId: AutomationId.make("auto_bugs"),
+    at: now - 27 * 60 * MINUTE,
+    cause: "Issue #11 opened: Bug: search is empty after a rename",
+    outcome: "failed",
+    reason: "Could not start the run",
+    threadId: null,
+  },
+];
 
-  return task === undefined
-    ? Effect.fail(new NotFound({ what: "scheduled task", id: taskId }))
-    : Effect.succeed(task);
+const projectEvents: ReadonlyArray<ProjectEvent> = [
+  ["issue.opened", "Issue #15 opened: Bug: the retry test waits for real time", 12],
+  ["checks.passed", "Checks of notes at 4f1c2aa passed", 31],
+  ["change.opened", "Change opened: Retry calls that time out", 33],
+  ["thread.finished", '"Retry calls that time out" reported: done', 33],
+  ["issue.opened", "Issue #14 opened: Bug: a call is not tried again after a timeout", 42],
+  ["deploy.finished", "Deployed notes at 91be0d3", 190],
+].map(([name, title, ago]) => ({
+  id: `event_${ago}_${name}`,
+  name: String(name),
+  title: String(title),
+  text: "",
+  url: null,
+  threadId: null,
+  facts: {},
+  at: now - Number(ago) * MINUTE,
+  chain: [],
+}));
+
+let principles: Principles = {
+  offer: process.env["FARSTEP_DEV_PRINCIPLES"] === "offer",
+  threadId: null,
 };
 
-const replaceSchedule = (next: ScheduledTask) => {
-  const index = schedules.findIndex((item) => item.id === next.id);
+const automationOf = (automationId: string) =>
+  Effect.suspend(() => {
+    const found = automations.find((item) => item.id === automationId);
 
-  if (index === -1) schedules.push(next);
-  else schedules.splice(index, 1, next);
+    return found === undefined
+      ? Effect.fail(new NotFound({ what: "automation", id: automationId }))
+      : Effect.succeed(found);
+  });
+
+const replaceAutomation = (next: Automation) => {
+  const index = automations.findIndex((item) => item.id === next.id);
+
+  if (index === -1) automations.push(next);
+  else automations.splice(index, 1, next);
 
   return next;
 };
@@ -745,6 +913,133 @@ const issues: Array<Issue> = [
     updatedAt: now - 24 * 60 * MINUTE,
   },
 ];
+
+/** The project's goal. `FARSTEP_DEV_GOAL` picks its state: proposed, active, paused or done. */
+const goalId = GoalId.make("goal_import");
+
+const goalIssue = (
+  number: number,
+  title: string,
+  threadId: string | null,
+  extra: Partial<Issue> = {},
+): Issue => ({
+  id: IssueId.make(`iss_goal_${number}`),
+  number,
+  title,
+  body: "",
+  state: "open",
+  threadId: threadId === null ? null : ThreadId.make(threadId),
+  goalId,
+  createdAt: now - 90 * MINUTE,
+  updatedAt: now - 12 * MINUTE,
+  ...extra,
+});
+
+const goalPick = process.env["FARSTEP_DEV_GOAL"] ?? "none";
+
+const sampleGoal = (): Goals.Stored => {
+  const draft = Goals.create(
+    goalId,
+    projectId,
+    {
+      outcome: "People can move their notes into Farstep from any other app, without our help.",
+      criteria: [
+        "A CSV file with 10,000 lines imports without an error.",
+        "A Markdown folder keeps its folders and links.",
+        "A failed line is listed with its reason, and the rest still imports.",
+        "The docs show each import with a picture.",
+      ],
+      limits: DEFAULT_LIMITS,
+    },
+    now - 95 * MINUTE,
+  );
+
+  if (goalPick === "proposed") return draft;
+
+  const checked = new Map([
+    [
+      "c1",
+      {
+        result: "passed" as const,
+        evidence: "Imported a file of 10,000 lines in the running app: 10,000 notes, no error.",
+      },
+    ],
+    [
+      "c3",
+      {
+        result: "failed" as const,
+        evidence: "A line with no title stops the import. The lines after it are missing.",
+      },
+    ],
+  ]);
+
+  const criteria = draft.criteria.map((item) => ({ ...item, ...checked.get(item.id) }));
+
+  const active: Goals.Stored = {
+    ...Goals.started(draft),
+    replan: null,
+    criteria,
+    threadIds: ["thr_kill", "thr_csv"],
+    otherUsd: 3.4,
+    workedMs: 74 * MINUTE,
+    best: 1,
+  };
+
+  if (goalPick === "paused")
+    return Goals.paused(
+      { ...active, otherUsd: 22.61 },
+      "It spent $25.03, and its limit is $25.00.",
+    );
+
+  return goalPick === "done"
+    ? {
+        ...active,
+        state: "done",
+        criteria: criteria.map((item) => ({
+          ...item,
+          result: "passed" as const,
+          evidence: item.evidence === "" ? "Seen in the running app." : item.evidence,
+        })),
+      }
+    : active;
+};
+
+let goal: Goals.Stored | null = goalPick === "none" ? null : sampleGoal();
+
+if (goal !== null && goal.state !== "proposed")
+  issues.push(
+    goalIssue(4, "Read CSV files in pieces", null, { state: "closed" }),
+    goalIssue(5, "List the lines that failed", "thr_kill", {
+      criteria: [{ id: "c1", text: "Each failed line shows its number and reason." }],
+    }),
+    goalIssue(6, "Import a Markdown folder", "thr_csv"),
+    goalIssue(7, "Write the import docs", null, { blockedBy: [5, 6] }),
+  );
+
+const afterAction = (before: Goals.Stored, action: GoalAction): Goals.Stored => {
+  switch (action) {
+    case "pause":
+      return Goals.paused(before, null);
+    case "resume":
+      return Goals.started(before);
+    case "stop":
+      return { ...before, state: "stopped", reason: null };
+    case "finish":
+      return { ...before, state: "done", reason: null };
+    case "dismiss":
+      return { ...before, dismissed: true };
+  }
+};
+
+const goalView = () =>
+  goal === null || goal.dismissed
+    ? null
+    : Goals.view(
+        goal,
+        issues,
+        [...threads.values()].map((item) => item.summary),
+        Date.now(),
+      );
 
 const issueOf = (issueId: string) => {
   const issue = issues.find((item) => item.id === issueId);
@@ -809,6 +1104,8 @@ const sampleRoutes = [
     ms: 520,
   },
 ];
+
+let trial = true;
 
 let shadow: ReadonlyArray<ShadowEntry> = sampleRoutes.map((sample, index) => ({
   key: `shadow:decide:${String(index).padStart(15, "0")}:dev`,
@@ -980,6 +1277,7 @@ addThread(
         testsFailed: 0,
         failureCause: null,
       },
+      attachments: [SHARED_SHOT],
     }),
     Entry.cases.User.make({
       id: "e7",
@@ -999,8 +1297,124 @@ addThread(
       at: now - 1 * MINUTE,
       text: "The side panel now has a Release tab: the threads and issues that are open, and whether their checks passed.",
     }),
+    Entry.cases.Notice.make({
+      id: "e10",
+      at: now - 1 * MINUTE,
+      text: "Proposed: Project instructions.",
+      edit: { projectId, editId: "edt_rule" },
+    }),
+    Entry.cases.Notice.make({
+      id: "e11",
+      at: now - 1 * MINUTE,
+      text: "Proposed: Buttons in the project chat.",
+      edit: { projectId, editId: "edt_button" },
+    }),
+    Entry.cases.Notice.make({
+      id: "e12",
+      at: now - 1 * MINUTE,
+      text: "Blocked: api.example.com",
+      edit: { projectId, editId: "edt_host" },
+    }),
   ],
 );
+
+/** What agents changed in how agents work: one that waits, and one that took effect. */
+const agentEdits = new Map<
+  string,
+  Array<{ edit: AgentEdit; readonly before: string | null; readonly after: string | null }>
+>();
+
+const EDIT_STATE = { undo: "undone", apply: "applied", dismiss: "dismissed" } as const;
+
+const agentEditsOf = (key: string) => agentEdits.get(key) ?? [];
+
+const agentEdit = (
+  editId: string,
+  target: string,
+  reason: string,
+  before: string | null,
+  after: string,
+  minutes: number,
+  applied = false,
+) => {
+  const asks = asksOf(target, after, before, false);
+
+  return {
+    before,
+    after,
+    edit: {
+      id: editId,
+      at: now - minutes * MINUTE,
+      threadId: "thr_safari",
+      threadTitle: "Fix Safari export button",
+      title: titleOf(target),
+      target,
+      reason,
+      asks,
+      state: asks === null || applied ? ("applied" as const) : ("proposed" as const),
+      patch: patchOf(before, after),
+    },
+  };
+};
+
+const blockedHost = agentEdit(
+  "edt_host",
+  `${HOST_TARGET}api.example.com`,
+  "An agent tried to reach api.example.com, and the network access blocked it.",
+  null,
+  "api.example.com",
+  1,
+);
+
+agentEdits.set("proj_farstep", [
+  {
+    ...blockedHost,
+    edit: {
+      ...blockedHost.edit,
+      asks: "Commands and the browser can then read from api.example.com and send data to it, in each project with the environment “Default”.",
+      state: "proposed",
+    },
+  },
+  agentEdit(
+    "edt_rule",
+    INSTRUCTIONS_TARGET,
+    "You closed a change with the words that research belongs in the project files, and asked the same again today.",
+    "Use Bun, not npm.\nKeep pull requests small.\n",
+    "Use Bun, not npm.\nKeep pull requests small.\nSave research and notes in the project files, not in a pull request.\n",
+    2,
+  ),
+  agentEdit(
+    "edt_button",
+    BUTTONS_TARGET,
+    "You asked for the release notes by hand on each of the last three Fridays.",
+    buttonsText([
+      {
+        label: "Fix failed checks",
+        message: "Look at every open change with a failed check and fix it.",
+      },
+    ]),
+    buttonsText([
+      {
+        label: "Fix failed checks",
+        message: "Look at every open change with a failed check and fix it.",
+      },
+      {
+        label: "Write release notes",
+        message: "Write the release notes for everything merged since the last tag.",
+      },
+    ]) ?? "",
+    4,
+  ),
+  agentEdit(
+    "edt_skill",
+    ".claude/skills/release-notes/SKILL.md",
+    "You asked for release notes in this form three times this month.",
+    null,
+    "---\nname: release-notes\ndescription: Write release notes from merged changes.\n---\n\n1. List the changes merged since the last tag.\n2. Group them: new, better, fixed.\n3. Write one plain sentence for each.\n",
+    30,
+    true,
+  ),
+]);
 
 addThread(
   summary("thr_safari", "Fix Safari export button", "ReadyForReview", 3, {
@@ -1011,7 +1425,8 @@ addThread(
     Entry.cases.User.make({
       id: "s1",
       at: now - 40 * MINUTE,
-      text: "The export button does nothing on Safari.",
+      text: "The export button does nothing on Safari. Can you look?",
+      forwarded: { note: "This is the export of notes, not the usage export from PR 9." },
     }),
     Entry.cases.Thinking.make({
       id: "s2",
@@ -1143,6 +1558,12 @@ addThread(
       id: "s7",
       at: now - 3 * MINUTE,
       text: "Fixed. Safari ignores `click()` on an anchor that is not in the document, so the link is now appended first and removed after.\n\n```ts\ndocument.body.append(link);\nlink.click();\nlink.remove();\n```\n\nOpened [PR 12](https://github.com/kcc989/farstep/pull/12). All 48 tests pass.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "s7p",
+      at: now - 3 * MINUTE,
+      text: "The export in WebKit after the fix.",
+      attachments: [SHARED_SHOT],
     }),
     Entry.cases.Artifact.make({
       id: "s8",
@@ -1670,7 +2091,7 @@ addThread(
 
 const DEMO_APP = `<!doctype html><html><body style="font-family:system-ui,sans-serif;margin:0;padding:16px">
 <h3 style="margin:0 0 8px">WEB board</h3><ul id="list"></ul>
-<button id="more">Load more</button><p id="status"></p>
+<button id="more">Load more</button> <button id="ask">Plan the week</button><p id="status"></p>
 <script>
 let next = 1;
 const pending = new Map();
@@ -1693,6 +2114,10 @@ window.addEventListener("message", (event) => {
 document.getElementById("more").addEventListener("click", async () => {
   const result = await send("tools/call", { name: "show_board", arguments: { team: "WEB", page: 2 } });
   document.getElementById("status").textContent = JSON.stringify(result).slice(0, 120);
+});
+document.getElementById("ask").addEventListener("click", async () => {
+  const result = await send("ui/message", { role: "user", content: [{ type: "text", text: "Plan the week for WEB-12, WEB-13 and WEB-14." }] });
+  document.getElementById("status").textContent = JSON.stringify(result);
 });
 send("ui/initialize", { appCapabilities: {}, clientInfo: { name: "demo", version: "1" }, protocolVersion: "2026-01-26" })
   .then(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*"));
@@ -1782,6 +2207,53 @@ addThread(
     }),
   ],
 );
+
+/** One thread that changed two repositories, on two hosts. */
+const both = withChanges(
+  summary("thr_two", "Rename the notes endpoint", "ReadyForReview", 4, {
+    branch: "farstep/rename-notes-endpoint",
+  }),
+  [
+    {
+      repository: "kcc989/farstep",
+      branch: "farstep/rename-notes-endpoint",
+      base: "main",
+      head: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+      commits: 1,
+      files: 3,
+      insertions: 21,
+      deletions: 9,
+      state: "open",
+      url: "https://github.com/kcc989/farstep/pull/18",
+    },
+    {
+      repository: "field-notes",
+      branch: "farstep/rename-notes-endpoint",
+      base: "main",
+      head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+      commits: 1,
+      files: 2,
+      insertions: 12,
+      deletions: 2,
+      state: "open",
+      baseState: "behind",
+      url: null,
+    },
+  ],
+);
+
+addThread(both, [
+  Entry.cases.User.make({
+    id: "two1",
+    at: now - 20 * MINUTE,
+    text: "Rename the notes endpoint in the service and in the app.",
+  }),
+  Entry.cases.Assistant.make({
+    id: "two2",
+    at: now - 4 * MINUTE,
+    text: "The endpoint has its new name in both repositories. Merge the service first.",
+  }),
+]);
 
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
@@ -1905,6 +2377,22 @@ const reply = (threadId: string, text: string) =>
     yield* Effect.sleep("1200 millis");
 
     const thread = threads.get(threadId);
+    const command = thread?.summary.kind === "worker" ? shellCommand(text) : null;
+
+    // No workspace here: the output is made up.
+    if (command !== null) {
+      yield* append(
+        threadId,
+        Entry.cases.Assistant.make({
+          id: id("e"),
+          at: Date.now(),
+          text: `\`\`\`text\n(${command})\n 12 pass\n 1 fail\n\`\`\`\n\nExit code 1.`,
+          shell: true,
+        }),
+      );
+
+      return yield* setState(threadId, "Idle");
+    }
 
     const conversation = projects.some(
       (project) => project.orchestratorId === threadId && project.kind === "conversation",
@@ -2093,6 +2581,76 @@ const devPageProject = (key: string) => {
   );
 };
 
+/** Merging per project, made at the first read. */
+const merges = new Map<string, Merges>();
+
+const keepMerges = (key: string, next: Merges) => {
+  merges.set(key, next);
+
+  return next;
+};
+
+const mergesOf = (key: string): Merges => merges.get(key) ?? keepMerges(key, sampleMerges(key));
+
+const sampleMerges = (key: string): Merges => {
+  const has = (thread: string) => threads.get(thread)?.summary.projectId === key;
+
+  if (!has("thr_csv") || !has("thr_safari")) return EMPTY_MERGES;
+
+  return {
+    ...EMPTY_MERGES,
+    queue: [
+      {
+        id: "thr_safari:kcc989/farstep",
+        threadId: ThreadId.make("thr_safari"),
+        title: "Fix Safari export button",
+        repository: "kcc989/farstep",
+        state: "merging",
+        note: "Brings it up to date and runs its checks",
+        allowed: MergeAllowed.cases.Rule.make({}),
+        at: now - 4 * MINUTE,
+      },
+    ],
+    held: [
+      {
+        threadId: ThreadId.make("thr_csv"),
+        repository: "field-notes",
+        head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+        reason: "It changes src/auth/session.ts, which always asks.",
+        forReview: false,
+      },
+    ],
+    records: [
+      {
+        id: "merge-2",
+        threadId: ThreadId.make("thr_csv"),
+        title: "Cache the font files",
+        repository: "field-notes",
+        commit: "4a436bc",
+        allowed: MergeAllowed.cases.Rule.make({}),
+        at: now - 12 * MINUTE,
+        after: "failed",
+        problem: "deploy: exited with 1",
+        revertThreadId: null,
+        dismissed: false,
+      },
+      {
+        id: "merge-1",
+        threadId: ThreadId.make("thr_safari"),
+        title: "Shorten the release notes",
+        repository: "kcc989/farstep",
+        commit: "1ef44c2",
+        allowed: MergeAllowed.cases.Person.make({ by: null }),
+        at: now - 50 * MINUTE,
+        after: "passed",
+        problem: null,
+        revertThreadId: null,
+        dismissed: false,
+      },
+    ],
+  };
+};
+
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
     const next = withConnections({ ...project, ...patch });
@@ -2271,6 +2829,22 @@ let devices: Array<Device> = [
 let passkeys: Array<Passkey> = [
   { id: "pk1", name: "iCloud Keychain", createdAt: Date.now() - 86_400_000 },
 ];
+
+// The person who just claimed a deployment has no name and no passkey.
+if (process.env["FARSTEP_DEV_FRESH"] === "1") {
+  passkeys = [];
+  members = members.map((item) =>
+    item.id === "u1"
+      ? {
+          ...item,
+          name: "Owner",
+          email: "u1@users.farstep.invalid",
+          passkeys: 0,
+          providers: [],
+        }
+      : item,
+  );
+}
 
 const providers = new Map<OAuthProvider, string>([["github", "Iv1.0123456789abcdef"]]);
 
@@ -2514,7 +3088,11 @@ const devChecks = (repository: string, sha: string) => {
   return found === undefined ? noChecks(repository, sha) : summaryOf(found);
 };
 
-let devReviewAgents: ReadonlyArray<ReviewAgent> = REVIEW_PRESETS;
+let devPreviewKeys: ReadonlyArray<PreviewKey> = [
+  { name: "OPENROUTER_KEY", kind: "openrouter", limitUsd: 2, updatedAt: DEV_T0 },
+];
+
+let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS];
 
 addThread(
   {
@@ -2596,6 +3174,77 @@ let devReviews: ReadonlyArray<Review> = [
       },
     ],
   }),
+  devReview("thr_safari", {
+    id: "thr_safari:verify",
+    agentId: VERIFIER.id,
+    agentName: VERIFIER.name,
+    summary: "I started the app and exported two lists. Both files open.",
+    proofHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+    proof: [
+      {
+        id: "export/export-a-list",
+        title: "Export a list as a file",
+        text: "Open a list and press Export. A CSV file downloads, with one line for each row.",
+        source: "project",
+        result: "passed",
+        notes:
+          "I opened Books and pressed Export. The file has a header and 12 lines, as the list.",
+        output: "$ wc -l books.csv\n13 books.csv",
+        shots: [SHARED_SHOT],
+      },
+      {
+        id: "own-1",
+        title: "Export in Safari",
+        text: "With the user agent of Safari, press Export. The file downloads and the button works again.",
+        source: "task",
+        result: "passed",
+        notes: "I set the user agent of Safari 19. The file came after one press.",
+        output: "content-disposition: attachment; filename=books.csv",
+        shots: [],
+      },
+    ],
+  }),
+  devReview("thr_csv", {
+    id: "thr_csv:verify",
+    agentId: VERIFIER.id,
+    agentName: VERIFIER.name,
+    head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    summary: "The import works for a normal file and loses a row for one kind of file.",
+    proofHead: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    proof: [
+      {
+        id: "import/quoted",
+        title: "Import a title with a comma",
+        text: 'Choose a file with the title "Milk, eggs" in quotes. The list shows the whole title.',
+        source: "change",
+        result: "failed",
+        notes:
+          'I imported a file with one line: "Milk, eggs",buy today. Expected the title Milk, eggs. The list shows the title "Milk and the text eggs", buy today.',
+        output: '$ bun src/main.ts\n"Milk  | eggs", buy today\n1 notes',
+        shots: [],
+      },
+      {
+        id: "own-1",
+        title: "Import from a shared drive",
+        text: "Pick a file from the connected drive. Its notes are in the list.",
+        source: "task",
+        result: "blocked",
+        notes: "The drive needs a sign-in, and this workspace has no key for it.",
+        output: "",
+        shots: [],
+      },
+      {
+        id: "import/import-a-file",
+        title: "Import a file",
+        text: "Choose a CSV file with 3 notes. All 3 are in the list, in the order of the file.",
+        source: "project",
+        result: "passed",
+        notes: "I put 3 notes in notes.csv and started the app. It shows 3 notes, in order.",
+        output: "$ bun src/main.ts\n3 notes",
+        shots: [],
+      },
+    ],
+  }),
   devReview("thr_csv", { summary: "The import keeps every row, and the tests cover empty lines." }),
   devReview("thr_csv", {
     id: "thr_csv:slop",
@@ -2607,6 +3256,33 @@ let devReviews: ReadonlyArray<Review> = [
     endedAt: null,
   }),
 ];
+
+/** Give the sample agent a message, or let it wait for the running turn. */
+const sendMessage = (
+  {
+    threadId,
+    text,
+    requestId,
+    attachments,
+  }: Omit<WaitingMessage, "attachments" | "author"> & {
+    readonly threadId: ThreadId;
+    readonly attachments?: ReadonlyArray<Attachment> | undefined;
+  },
+  headers: Readonly<Record<string, string | undefined>>,
+) =>
+  Effect.gen(function* () {
+    const thread = yield* threadOf(threadId);
+    const { sharing } = yield* projectOf(thread.summary.projectId);
+    const by = me(callerId(headers));
+    const base = { requestId, text, attachments: attachments ?? [] };
+
+    const message: WaitingMessage =
+      sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
+
+    if (answering.has(threadId) || thread.summary.state === "Working")
+      yield* setWaiting(threadId, [...waitingOf(threadId), message]);
+    else yield* take(threadId, message);
+  });
 
 const handlers = Api.toLayer({
   ListProjects: (_, { headers }) =>
@@ -2671,7 +3347,8 @@ const handlers = Api.toLayer({
     Effect.gen(function* () {
       const project = yield* projectOf(key);
       const by = callerId(headers);
-      const model = teamModel(project.model, teamCredentials);
+      const settings = { ...modelSettings, defaults: defaultsOf([]) };
+      const model = teamModel(project.model, teamCredentials, settings);
 
       if (model === null)
         return yield* new Invalid({
@@ -2681,7 +3358,7 @@ const handlers = Api.toLayer({
 
       return yield* patchProject(key, {
         model,
-        orchestratorModel: teamModel(modelOf(project, "orchestrator"), teamCredentials),
+        orchestratorModel: teamModel(modelOf(project, "orchestrator"), teamCredentials, settings),
         gateway: {
           servers: keepConnections
             ? project.mcp.map((item) => ({ connectionId: item.id, tools: null, userId: by }))
@@ -2747,20 +3424,12 @@ const handlers = Api.toLayer({
     Effect.sleep("600 millis").pipe(
       Effect.as({ text: "Find out why the lamp log stops on the ninth of March." }),
     ),
-  SendMessage: ({ threadId, text, requestId, attachments }, { headers }) =>
-    Effect.gen(function* () {
-      const thread = yield* threadOf(threadId);
-      const { sharing } = yield* projectOf(thread.summary.projectId);
-      const by = me(callerId(headers));
-      const base = { requestId, text, attachments: attachments ?? [] };
-
-      const message: WaitingMessage =
-        sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
-
-      if (answering.has(threadId) || thread.summary.state === "Working")
-        yield* setWaiting(threadId, [...waitingOf(threadId), message]);
-      else yield* take(threadId, message);
-    }),
+  SendMessage: (payload, { headers }) => sendMessage(payload, headers),
+  SendMcpAppMessage: ({ threadId, text, requestId }, { headers }) =>
+    sendMessage(
+      { threadId, text: mcpAppMessage("linear", text), requestId, attachments: [] },
+      headers,
+    ),
   StopThread: ({ threadId }) => interrupt(threadId),
   // The dev server has no workspaces to start.
   WarmThread: () => Effect.void,
@@ -2823,6 +3492,72 @@ const handlers = Api.toLayer({
         Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
       );
     }),
+  GetMerges: ({ projectId: key }) => Effect.sync(() => mergesOf(key)),
+  SaveMergeRule: ({ projectId: key, repository, rule }) =>
+    Effect.sync(() => {
+      const all = mergesOf(key);
+      const { [repository ?? ""]: _old, ...others } = all.rules.repositories;
+
+      return keepMerges(key, {
+        ...all,
+        rules:
+          repository === null
+            ? { ...all.rules, project: rule ?? all.rules.project }
+            : {
+                ...all.rules,
+                repositories: rule === null ? others : { ...others, [repository]: rule },
+              },
+      });
+    }),
+  GrantMerges: ({ projectId: key, until, allPaths }) =>
+    Effect.sync(() =>
+      keepMerges(key, {
+        ...mergesOf(key),
+        grant: until === null ? null : { until, allPaths, by: null, at: Date.now() },
+      }),
+    ),
+  QueueMerge: ({ threadId, on }) =>
+    Effect.gen(function* () {
+      const { summary: thread } = yield* threadOf(threadId);
+      const all = mergesOf(thread.projectId);
+      const repository = thread.change?.repository ?? "kcc989/farstep";
+      const others = all.queue.filter((item) => item.threadId !== threadId);
+
+      return keepMerges(thread.projectId, {
+        ...all,
+        held: all.held.filter((item) => item.threadId !== threadId),
+        queue: on
+          ? [
+              ...others,
+              {
+                id: `${threadId}:${repository}`,
+                threadId,
+                title: thread.title,
+                repository,
+                state: "waiting",
+                note: "Waits for its place",
+                allowed: MergeAllowed.cases.Person.make({ by: null }),
+                at: Date.now(),
+              },
+            ]
+          : others,
+      });
+    }),
+  AnswerBrokenMerge: ({ projectId: key, recordId, answer }) =>
+    Effect.sync(() => {
+      const all = mergesOf(key);
+
+      return keepMerges(key, {
+        ...all,
+        records: all.records.map((record) =>
+          record.id !== recordId
+            ? record
+            : answer === "dismiss"
+              ? { ...record, dismissed: true }
+              : { ...record, revertThreadId: ThreadId.make("thr_safari") },
+        ),
+      });
+    }),
   CreateCodeRepo: ({ projectId: key, name, fresh }) =>
     Effect.gen(function* () {
       const project = yield* projectOf(key);
@@ -2858,6 +3593,34 @@ const handlers = Api.toLayer({
   GetChecks: ({ repository, sha }) => Effect.succeed(devChecks(repository, sha)),
   ListChecks: ({ commits }) =>
     Effect.succeed(commits.map((commit) => devChecks(commit.repository, commit.sha))),
+  GetPreview: ({ threadId }) =>
+    Effect.succeed(
+      threadId === "thr_csv" || threadId === "thr_safari"
+        ? {
+            state: threadId === "thr_csv" ? ("ready" as const) : ("building" as const),
+            sha: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+            addresses: ["https://fsp-3f9a1c7b20de-field-notes.example.workers.dev"],
+            left: [],
+            note: null,
+          }
+        : null,
+    ),
+  ListPreviewKeys: () => Effect.sync(() => devPreviewKeys),
+  SavePreviewKey: ({ name, kind, value, limitUsd }) =>
+    Effect.suspend(() => {
+      const problem = PreviewKeys.problemOf({ name, kind, value, limitUsd });
+
+      if (problem !== null) return Effect.fail(new Invalid({ message: problem }));
+
+      devPreviewKeys = [
+        ...devPreviewKeys.filter((key) => key.name !== name),
+        { name, kind, limitUsd, updatedAt: Date.now() },
+      ];
+
+      return Effect.succeed(devPreviewKeys);
+    }),
+  DeletePreviewKey: ({ name }) =>
+    Effect.sync(() => (devPreviewKeys = devPreviewKeys.filter((key) => key.name !== name))),
   ListActions: (payload) =>
     Effect.map(projectOf(payload.projectId), (project): ReadonlyArray<Action> =>
       payload.repository === "field-notes"
@@ -2998,7 +3761,7 @@ const handlers = Api.toLayer({
       "packages/web/src/components/Sidebar.ts",
       "packages/server/src/Thread.ts",
     ]),
-  GetThreadDiff: ({ threadId }) =>
+  GetThreadDiff: ({ threadId, scope }) =>
     Effect.map(threadOf(threadId), (thread) =>
       thread.summary.branch === null
         ? { diff: null, problem: "This thread has no branch yet." }
@@ -3008,7 +3771,7 @@ const handlers = Api.toLayer({
               base: "main",
               head: thread.summary.branch,
               headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
-              files: SAMPLE_DIFF,
+              files: scope === "turn" ? SAMPLE_DIFF.slice(0, 1) : SAMPLE_DIFF,
               truncated: false,
               url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
             },
@@ -3076,7 +3839,7 @@ const handlers = Api.toLayer({
 
       return { projectId: source.summary.projectId, threadId: fork };
     }),
-  RewindThread: ({ threadId, entryId }) =>
+  RewindThread: ({ threadId, entryId, files: back }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
       const index = thread.entries.findIndex((entry) => entry.id === entryId);
@@ -3092,7 +3855,10 @@ const handlers = Api.toLayer({
         Entry.cases.Notice.make({
           id: id("e"),
           at: Date.now(),
-          text: "Rewound to an earlier message. Files and branches did not change.",
+          text:
+            back === true
+              ? "Rewound to an earlier message. The files went back too. The later work stays in the branch's history."
+              : "Rewound to an earlier message. Files and branches did not change.",
         }),
       );
       yield* setState(threadId, "Idle");
@@ -3285,6 +4051,13 @@ const handlers = Api.toLayer({
         .filter((item) => path === null || item.path === path)
         .map(({ commit, at, author, message }) => ({ commit, at, author, message })),
     ),
+  GetMemoryLearning: ({ projectId: scope }) =>
+    Effect.sync(() => !memoryLearningOff.has(scope ?? GENERAL)),
+  SetMemoryLearning: ({ projectId: scope, on }) =>
+    Effect.sync(() => {
+      if (on) memoryLearningOff.delete(scope ?? GENERAL);
+      else memoryLearningOff.add(scope ?? GENERAL);
+    }),
   ReadMemoryVersion: ({ projectId: scope, commit }) =>
     Effect.sync(
       () =>
@@ -3353,11 +4126,11 @@ const handlers = Api.toLayer({
       ];
     }),
 
-  GetModelSettings: () => Effect.sync(() => modelSettings),
+  GetModelSettings: () => Effect.sync(() => ({ ...modelSettings, defaults: defaultsOf([]) })),
   ListModelEfforts: () =>
     Effect.sync(() =>
       Provider.literals.flatMap((provider) =>
-        knownModels(modelSettings, provider).map((model) => ({
+        knownModels({ ...modelSettings, defaults: defaultsOf([]) }, provider).map((model) => ({
           provider,
           model,
           efforts: effortsOf(provider, model),
@@ -3374,7 +4147,7 @@ const handlers = Api.toLayer({
     Effect.sync(() =>
       provider === "antigravity-subscription"
         ? {
-            models: [{ id: "gemini-3-pro", name: null }],
+            models: catalog(provider),
             source: "catalog" as const,
             note: "this provider has no model list",
             checkedAt: Date.now() - 3_600_000,
@@ -3443,8 +4216,9 @@ const handlers = Api.toLayer({
     ),
   SavePreferences: ({ preferences: next }) =>
     Effect.sync(() => {
-      preferences = next;
+      preferences = { ...preferences, ...next };
     }),
+  NoteTimeZone: () => Effect.void,
   ResolvePendingMemory: ({ id: changeId, approve }) =>
     Effect.sync(() => {
       const index = pendingMemory.findIndex((item) => item.id === changeId);
@@ -3488,6 +4262,44 @@ const handlers = Api.toLayer({
         version: String(all.length),
       };
     }),
+  ListAgentEdits: ({ projectId: key }) =>
+    Effect.sync(() => agentEditsOf(key).map(({ edit }) => edit)),
+  DecideAgentEdit: ({ projectId: key, editId, action }) =>
+    Effect.gen(function* () {
+      const found = agentEditsOf(key).find(({ edit }) => edit.id === editId);
+
+      if (found === undefined) return yield* missing("change", editId);
+
+      const { before, after } = found;
+      const { target } = found.edit;
+
+      if (action !== "dismiss") {
+        const text = action === "undo" ? before : after;
+
+        if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
+        else if (target === BUTTONS_TARGET) yield* patchProject(key, { buttons: buttonsIn(text) });
+        else if (target.startsWith(HOST_TARGET)) {
+          const host = target.slice(HOST_TARGET.length);
+
+          for (const [index, environment] of environments.entries())
+            environments[index] = {
+              ...environment,
+              allowedHosts: [
+                ...environment.allowedHosts.filter((item) => item !== host),
+                ...(text === null ? [] : [host]),
+              ],
+            };
+        } else if (text === null) filesOf(key).delete(target);
+        else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
+      }
+
+      found.edit = {
+        ...found.edit,
+        state: EDIT_STATE[action],
+      };
+
+      return found.edit;
+    }),
   WriteTextFile: ({ projectId: key, path, content }) =>
     Effect.sync(() => {
       putFile(key, path, new TextEncoder().encode(content), "text/markdown");
@@ -3505,42 +4317,71 @@ const handlers = Api.toLayer({
       for (const item of store.keys())
         if (item === path || item.startsWith(`${path}/`)) store.delete(item);
     }),
-  ListScheduledTasks: () => Effect.succeed(schedules),
-  SaveScheduledTask: ({ taskId, title, prompt, cron, timeZone }) =>
+  ListAutomations: () =>
+    Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: Routines.IDEAS })),
+  // The sample project is a web app with tests and docs, and no CI file.
+  ListRoutines: () =>
+    Effect.sync(() =>
+      Routines.offered(["code", "tests", "web", "docs", "dependencies"], automations),
+    ),
+  SaveAutomation: ({ automationId, draft, routine }) =>
     Effect.gen(function* () {
-      const problem = scheduleProblem(cron, timeZone, Date.now());
+      const problem = automationProblem(draft, Date.now());
 
       if (problem !== null) return yield* new Invalid({ message: problem });
 
-      const existing = taskId === null ? null : yield* scheduleOf(taskId);
+      const existing = automationId === null ? null : yield* automationOf(automationId);
 
-      return replaceSchedule({
-        id: ScheduledTaskId.make(id("sch")),
-        paused: false,
+      return replaceAutomation({
+        ...madeBefore,
+        id:
+          routine === undefined ? AutomationId.make(id("auto")) : Routines.automationIdOf(routine),
+        enabled: true,
+        by: "person",
         createdAt: Date.now(),
         runs: 0,
         lastRunAt: null,
-        lastThreadId: null,
-        lastError: null,
         ...existing,
-        title,
-        prompt,
-        cron,
-        timeZone,
+        ...draft,
       });
     }),
-  PauseScheduledTask: ({ taskId, paused }) =>
-    Effect.map(scheduleOf(taskId), (task) => replaceSchedule({ ...task, paused })),
-  DeleteScheduledTask: ({ taskId }) =>
+  SetAutomationEnabled: ({ automationId, enabled }) =>
+    Effect.map(automationOf(automationId), (item) => replaceAutomation({ ...item, enabled })),
+  DeleteAutomation: ({ automationId }) =>
     Effect.sync(() => {
-      const index = schedules.findIndex((item) => item.id === taskId);
+      const index = automations.findIndex((item) => item.id === automationId);
 
-      if (index !== -1) schedules.splice(index, 1);
+      if (index !== -1) automations.splice(index, 1);
     }),
-  RunScheduledTask: ({ taskId }) =>
-    Effect.map(scheduleOf(taskId), (task) =>
-      replaceSchedule({ ...task, runs: task.runs + 1, lastRunAt: Date.now() }),
-    ),
+  RunAutomation: ({ automationId }) =>
+    Effect.map(automationOf(automationId), (item) => {
+      const at = Date.now();
+
+      automationRuns.unshift({
+        id: id("run"),
+        automationId,
+        at,
+        cause: "Run by hand",
+        outcome: "started",
+        reason: null,
+        threadId: ThreadId.make("thr_retry"),
+      });
+
+      return replaceAutomation({ ...item, runs: item.runs + 1, lastRunAt: at });
+    }),
+  ListAutomationRuns: ({ automationId }) =>
+    Effect.sync(() => automationRuns.filter((item) => item.automationId === automationId)),
+  ListProjectEvents: () => Effect.succeed(projectEvents),
+  GetErrorAddress: ({ projectId: key, reset }) =>
+    Effect.succeed({
+      url: `https://api.example.com/hooks/${key}/${(reset ? "b" : "a").repeat(64)}`,
+    }),
+  // For clients from before automations; no client in this repository calls them.
+  ListScheduledTasks: () => Effect.succeed([]),
+  SaveScheduledTask: () => new Invalid({ message: "Use automations." }),
+  PauseScheduledTask: () => new Invalid({ message: "Use automations." }),
+  DeleteScheduledTask: () => Effect.void,
+  RunScheduledTask: () => new Invalid({ message: "Use automations." }),
   ListIssues: () => Effect.sync(() => sortIssues(issues)),
   SaveIssue: ({ issueId, title, body }) =>
     Effect.gen(function* () {
@@ -3586,6 +4427,42 @@ const handlers = Api.toLayer({
       ]);
 
       return replaceIssue({ ...issue, threadId: started.id, updatedAt: Date.now() });
+    }),
+  // `FARSTEP_DEV_PRINCIPLES=offer` shows the card in the project chat.
+  GetPrinciples: () => Effect.sync(() => principles),
+  AnswerPrinciples: ({ answer }) =>
+    Effect.sync(() => {
+      principles = {
+        offer: false,
+        threadId: answer === "draft" ? ThreadId.make("thr_retry") : null,
+      };
+
+      return principles;
+    }),
+  GetGoal: (payload) => Effect.sync(() => (payload.projectId === projectId ? goalView() : null)),
+  SaveGoal: ({ goalId: given, start, ...draft }) =>
+    Effect.gen(function* () {
+      const clean = cleanGoal(draft);
+      const problem = goalProblem(clean);
+
+      if (problem !== null) return yield* new Invalid({ message: problem });
+
+      const saved =
+        given === null || goal === null
+          ? Goals.create(GoalId.make(id("goal")), projectId, clean, Date.now())
+          : Goals.edited(goal, clean);
+
+      goal = start && saved.state !== "active" ? Goals.started(saved) : saved;
+
+      const saw = goalView();
+
+      return saw ?? (yield* new NotFound({ what: "goal", id: goal.id }));
+    }),
+  ActOnGoal: ({ action }) =>
+    Effect.sync(() => {
+      if (goal !== null) goal = afterAction(goal, action);
+
+      return goalView();
     }),
   ListCredentials: (_, { headers }) =>
     Effect.succeed(callerId(headers) === "u1" ? credentials : []),
@@ -3654,9 +4531,23 @@ const handlers = Api.toLayer({
       if (index >= 0) saved.splice(index, 1);
     }),
   ListEnvironments: () => Effect.succeed(environments),
-  SaveEnvironment: ({ id: key, secretValues: _values, projectId: _project, ...rest }) =>
+  SaveEnvironment: ({
+    id: key,
+    secretValues: _values,
+    projectId: _project,
+    size,
+    webPages,
+    ...rest
+  }) =>
     Effect.sync(() => {
-      const environment: Environment = { id: key ?? EnvironmentId.make(id("env")), ...rest };
+      const environment: Environment = {
+        id: key ?? EnvironmentId.make(id("env")),
+        image: "farstep/workspace",
+        size: size ?? "standard-1",
+        webPages: webPages ?? true,
+        ...rest,
+      };
+
       const index = environments.findIndex((item) => item.id === environment.id);
 
       if (index >= 0) environments.splice(index, 1, environment);
@@ -3764,6 +4655,35 @@ const handlers = Api.toLayer({
 
       return repository === undefined ? null : { repository, connected: own !== undefined };
     }),
+  ListGitHosts: () => Effect.sync(() => devHosts),
+  ConnectGitHost: ({ kind, address, token }) =>
+    Effect.gen(function* () {
+      const problem = addressProblem(addressIn(address));
+
+      if (problem !== null) return yield* new Invalid({ message: problem });
+
+      if (token.length < 16) return yield* new Invalid({ message: "That is not an access token." });
+
+      const info = { kind, address: addressIn(address), account: "robin", connectedAt: Date.now() };
+
+      devHosts = [...devHosts.filter((host) => host.address !== info.address), info];
+
+      return info;
+    }),
+  ForgetGitHost: ({ address }) =>
+    Effect.sync(() => {
+      devHosts = devHosts.filter((host) => host.address !== address);
+    }),
+  ListGitHostRepos: () =>
+    Effect.sync(() =>
+      devHosts.map(({ kind, address }) => ({
+        server: { kind, address },
+        repositories: [DEV_HOSTED],
+        problem: null,
+      })),
+    ),
+  FindGitHostRepo: ({ slug }) =>
+    Effect.sync(() => (slug === "platform/tools/runner" ? { ...DEV_HOSTED, slug } : null)),
   ForgetGitHubApp: () =>
     Effect.sync(() => {
       devGithub = NO_GITHUB;
@@ -3986,6 +4906,13 @@ const handlers = Api.toLayer({
     }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
+  GetShadow: () => Effect.sync(() => trial),
+  SetShadow: ({ on }) =>
+    Effect.sync(() => {
+      trial = on;
+
+      if (!on) shadow = [];
+    }),
   ListShadow: ({ kind, limit }) =>
     Effect.succeed(shadow.filter(({ record }) => record.kind === kind).slice(-limit)),
   LabelShadow: ({ key, label }) =>
@@ -4158,9 +5085,12 @@ Bun.serve({
         Response.json({
           claimed: owner !== null,
           needsCode: claimCode !== "",
-          passkey: true,
+          // FARSTEP_DEV_ADDRESS: an address this browser used before. FARSTEP_DEV_NEW_ADDRESS=1: this one is new.
+          passkey: process.env["FARSTEP_DEV_NEW_ADDRESS"] !== "1",
+          carry: process.env["FARSTEP_DEV_NEW_ADDRESS"] !== "1",
+          addresses: [process.env["FARSTEP_DEV_ADDRESS"] ?? ""].filter((item) => item !== ""),
           magicLink: process.env["FARSTEP_EMAIL_FROM"] !== undefined,
-          providers: [...providers.keys()],
+          providers: process.env["FARSTEP_DEV_NEW_ADDRESS"] === "1" ? [] : [...providers.keys()],
         }),
       );
 
@@ -4215,6 +5145,10 @@ Bun.serve({
 
     if (url.pathname !== "/health" && !authorized(request))
       return withCors(new Response("Unauthorized\n", { status: 401 }));
+
+    // Carry the sign-in to another address (here: any).
+    if (url.pathname === "/sign-in-code" && request.method === "POST")
+      return withCors(Response.json({ code: "dev" }));
 
     const filePath = /^\/files\/([^/]+)\/(.+)$/.exec(url.pathname);
 

@@ -37,7 +37,7 @@ has to put the right files in the container.
 | Subagents            | `.claude/agents/*.md` (tools, model, skills, hooks); built-in Explore/Plan                                                                                   | Worker threads are the Farstep version of subagents; custom agent files not passed                 | Part   |
 | Slash commands       | `.claude/commands/*.md`, built-ins, MCP prompts as commands                                                                                                  | `/` menu: `.claude/commands`, skills, MCP prompts (PR 50, 48)                                      | Have   |
 | Hooks                | `settings.json` hooks (PreToolUse, PostToolUse, Stop, SessionStart, …)                                                                                       | Mode B all events; Mode A PreToolUse and PostToolUse (PR 65)                                       | Part   |
-| Memory               | `CLAUDE.md` + auto memory; claude.ai memory                                                                                                                  | git-backed general + project memory, memory MCP tools, Agent Memory recall (PR 30)                 | Have   |
+| Memory               | `CLAUDE.md` + auto memory; claude.ai memory                                                                                                                  | git-backed general + project memory, memory MCP tools (PR 30)                                      | Have   |
 | Output styles        | `/output-style`                                                                                                                                              | response styles in Preferences (PR 58)                                                             | Have   |
 | Permission modes     | default, acceptEdits, plan, auto, bypass                                                                                                                     | auto only, by choice; per-tool allow/ask/deny; approvals in the thread                             | Part   |
 | Checkpoints / rewind | `/rewind`, Esc Esc                                                                                                                                           | Rewind from a message (PR 51)                                                                      | Have   |
@@ -83,7 +83,7 @@ has to put the right files in the container.
 | Artifacts                     | HTML pages, versions, saved data, MCP tools                           | Have   |
 | Cards in answers              | weather, scores and map cards from live sources (`cards` MCP server)  | Have   |
 | Connectors                    | MCP connections per project                                           | Have   |
-| Scheduled tasks               | cron per project (PR 23)                                              | Have   |
+| Automations                   | schedules and events per project                                      | Have   |
 | Search                        | ⌘K over projects and threads                                          | Have   |
 | File uploads in a message     | none (Context panel only)                                             | Gap    |
 | Images in the composer        | none                                                                  | Gap    |

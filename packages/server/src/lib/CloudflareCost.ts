@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { CloudflareError } from "./CloudflareAccount.ts";
+import { artifactsNamespace } from "./DeployConfig.ts";
 
 /**
  * What this Farstep costs on Cloudflare, this month so far.
@@ -313,7 +314,11 @@ export const linesOf = (
   };
 
   const namespaces = new Set(namespacesOf(at, usage));
-  const repos = new Set([`${at.prefix}-code`, `${at.prefix}-memory`]);
+
+  const repos = new Set([
+    artifactsNamespace(at.prefix, "code", at.stage),
+    artifactsNamespace(at.prefix, "memory", at.stage),
+  ]);
 
   for (const row of usage.workers) {
     const ours = WORKERS.some((id) => isResource(at, id, row.dimensions.scriptName));

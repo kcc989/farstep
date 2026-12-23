@@ -1,6 +1,21 @@
+import {
+  type Automation,
+  type AutomationDraft,
+  automationProblem,
+  type AutomationRun,
+  DEFAULT_MAX_PER_DAY,
+  describeTrigger,
+  EVENT_KINDS,
+  EventName,
+  Target,
+  TARGET_LABEL,
+  Trigger,
+} from "@farstep/contract/Automation";
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
+import { AutomationId } from "@farstep/contract/Ids";
+import { GRANT_TOOL, grantProblem, type GrantRequest } from "@farstep/contract/Merge";
 import type { Project } from "@farstep/contract/Project";
-import { describeCron, scheduleProblem, type ScheduledTask } from "@farstep/contract/Schedule";
+import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -9,25 +24,35 @@ import { fail, ok, tool } from "./ChangeTools.ts";
 
 /**
  * The tools of the `project` server that deal with time, the project's settings and the
- * owner: reminders, scheduled tasks, the environment, and questions.
+ * owner: reminders, automations, the environment, and questions.
  */
-
-type Draft = Pick<ScheduledTask, "title" | "prompt" | "cron" | "timeZone">;
 
 export interface Deps {
   readonly now: () => number;
+  /** The zone of the person the thread works for; null when it is not known. */
+  readonly timeZone: Effect.Effect<string | null, never, RuntimeContext>;
   /** Wake the calling thread later. A string is why not. */
   readonly remind: (
     minutes: number,
     note: string,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
-  readonly schedules: Effect.Effect<ReadonlyArray<ScheduledTask>, never, RuntimeContext>;
-  readonly createSchedule: (draft: Draft) => Effect.Effect<unknown, never, RuntimeContext>;
-  readonly pauseSchedule: (
-    task: ScheduledTask,
-    paused: boolean,
-  ) => Effect.Effect<unknown, never, RuntimeContext>;
-  readonly deleteSchedule: (task: ScheduledTask) => Effect.Effect<unknown, never, RuntimeContext>;
+  readonly automations: Effect.Effect<ReadonlyArray<Automation>, never, RuntimeContext>;
+  /** Null: no such automation. A string is why not. */
+  readonly saveAutomation: (
+    id: AutomationId | null,
+    draft: AutomationDraft,
+  ) => Effect.Effect<Automation | string | null, never, RuntimeContext>;
+  readonly setAutomation: (
+    id: AutomationId,
+    enabled: boolean,
+  ) => Effect.Effect<Automation | string | null, never, RuntimeContext>;
+  /** A string is why not. */
+  readonly deleteAutomation: (
+    id: AutomationId,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  readonly automationRuns: (
+    id: AutomationId,
+  ) => Effect.Effect<ReadonlyArray<AutomationRun>, never, RuntimeContext>;
   readonly project: Effect.Effect<
     Pick<Project, "name" | "instructions" | "repositories">,
     never,
@@ -36,9 +61,13 @@ export interface Deps {
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
-  readonly saveInstructions: (text: string) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
   readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
+  /** Save the grant that a person just confirmed. */
+  readonly grantMerges: (
+    until: number,
+    allPaths: boolean,
+  ) => Effect.Effect<void, never, RuntimeContext>;
   /** Put a question to the owner. A string is why not. */
   readonly ask: (
     question: string,
@@ -49,6 +78,11 @@ export interface Deps {
     emoji: string,
     on: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Show files in the chat, of the workspace or of the project. A string is why not. */
+  readonly share: (
+    paths: ReadonlyArray<string>,
+    note: string,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
 }
 
 const text = { type: "string" };
@@ -56,6 +90,43 @@ const text = { type: "string" };
 export const SETTINGS_TOOL = "settings_update";
 
 export const REACT_TOOL = "react";
+
+const AUTOMATION_FIELDS = {
+  title: text,
+  prompt: {
+    type: "string",
+    description: "The whole task: a run has not seen this chat. It also gets the event's details.",
+  },
+  event: {
+    type: "string",
+    enum: EventName.literals,
+    description: `What starts it, only in a project. The facts to filter on: ${EVENT_KINDS.map((kind) => `${kind.name} (${kind.facts.join(", ")})`).join("; ")}. The fact outcome is done, blocked, failed or "no report" for a thread, and clear or findings for a review. trigger is push, merge or manual. from is team or outside: work from outside the team starts nothing unless you filter on from.`,
+  },
+  where: {
+    type: "object",
+    additionalProperties: text,
+    description:
+      'Only with event: a fact and the text it must be like, such as {"branch": "main", "title": "*crash*"}. * is any text.',
+  },
+  cron: {
+    type: "string",
+    description: "In place of event: five fields, minute first. At most once an hour.",
+  },
+  timeZone: {
+    type: "string",
+    description:
+      "With cron: an IANA name, such as America/New_York. Omit it for the owner's own time zone.",
+  },
+  target: {
+    type: "string",
+    enum: Target.literals,
+    description:
+      "Who gets the prompt: thread (a new thread, the default), chat (the project chat), or same (the thread that the event is about).",
+  },
+  maxPerDay: { type: "number", description: "Runs that events may start in 24 hours. Default 20." },
+};
+
+export const SHARE_TOOL = "share_files";
 
 /** Tools for every chat, also one that belongs to no project. */
 export const CHAT_TOOLS = [
@@ -69,25 +140,37 @@ export const CHAT_TOOLS = [
     ["minutes", "note"],
     false,
   ),
-  tool("schedule_list", "List the scheduled tasks that repeat.", {}, [], true),
   tool(
-    "schedule_create",
-    "Create a task that repeats, only when the owner asked for repeated work. In a project each run is a new thread with the prompt; in a chat, a message to it.",
-    {
-      title: text,
-      prompt: { type: "string", description: "The whole task: a run has not seen this chat." },
-      cron: { type: "string", description: "Five fields, minute first. At most once an hour." },
-      timeZone: { type: "string", description: "IANA name, such as America/New_York." },
-    },
-    ["title", "prompt", "cron", "timeZone"],
+    "automation_list",
+    "List the automations: work that starts by itself at a time or on an event, with ids, whether each is on, and its last run.",
+    {},
+    [],
+    true,
+  ),
+  tool(
+    "automation_create",
+    "Create an automation, when the owner asked for work that repeats or that follows an event, or agreed to your proposal. Give event or cron. Do not create one for what Farstep does already: it sends failed checks of a change to its thread, and the project has review agents. An automation that causes its own event is stopped.",
+    AUTOMATION_FIELDS,
+    ["title", "prompt"],
     false,
   ),
   tool(
-    "schedule_update",
-    "Pause, resume or delete a scheduled task.",
-    { id: text, action: { type: "string", enum: ["pause", "resume", "delete"] } },
+    "automation_update",
+    "Turn an automation on or off, delete it, or change it. With change, give only what changes.",
+    {
+      id: text,
+      action: { type: "string", enum: ["on", "off", "delete", "change"] },
+      ...AUTOMATION_FIELDS,
+    },
     ["id", "action"],
     false,
+  ),
+  tool(
+    "automation_runs",
+    "The last runs of an automation: what started each one, its thread, and why one was skipped or failed.",
+    { id: text },
+    ["id"],
+    true,
   ),
   tool(
     "ask_owner",
@@ -114,6 +197,21 @@ export const CHAT_TOOLS = [
     // It asks no one for approval.
     true,
   ),
+  tool(
+    SHARE_TOOL,
+    "Show files to the owner in this chat: images as pictures, other files as downloads. Use it for screenshots of what you built or found, and for files that the owner asked for. The owner cannot open paths in your workspace, so never only name one.",
+    {
+      paths: {
+        type: "array",
+        items: { type: "string" },
+        description: `1 to ${MAX_ATTACHMENTS} files: paths in your workspace, such as /tmp/page.png, or paths of project files.`,
+      },
+      note: { type: "string", description: "One line on what they show. Optional." },
+    },
+    ["paths"],
+    // Only the people of this chat see it, so it asks no one.
+    true,
+  ),
 ];
 
 export const PROJECT_TOOLS = [
@@ -125,10 +223,27 @@ export const PROJECT_TOOLS = [
     true,
   ),
   tool(
-    SETTINGS_TOOL,
-    "Change the project's instructions or its environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request.",
+    GRANT_TOOL,
+    'Ask the owner for a time in which finished changes merge without a question. Call it only when the owner said so in this chat, such as "merge on your own until 9 PM". They confirm it on a card; it ends by itself. You cannot change the merge rule: the owner does that in Project settings.',
     {
-      instructions: { type: "string", description: "Replaces the project's instructions." },
+      until: {
+        type: "string",
+        description:
+          "The end, as an ISO time with its offset, such as 2027-01-15T21:00:00-05:00. At most 24 hours from now.",
+      },
+      allPaths: {
+        type: "boolean",
+        description:
+          "Also changes to the paths that always ask, such as migrations. Only when the owner named them.",
+      },
+    },
+    ["until"],
+    false,
+  ),
+  tool(
+    SETTINGS_TOOL,
+    "Change the project's environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
       packageManagers: { type: "boolean", description: "Allow the package registries." },
@@ -160,10 +275,14 @@ export const Args = Schema.Struct({
   cron: Schema.optional(Schema.String),
   timeZone: Schema.optional(Schema.String),
   id: Schema.optional(Schema.String),
-  action: Schema.optional(Schema.Literals(["pause", "resume", "delete"])),
+  action: Schema.optional(Schema.Literals(["on", "off", "delete", "change"])),
+  event: Schema.optional(Schema.String),
+  where: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  target: Schema.optional(Target),
+  maxPerDay: Schema.optional(Schema.Finite),
   question: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
-  instructions: Schema.optional(Schema.String),
+  paths: Schema.optional(Schema.Array(Schema.String)),
   setupScript: Schema.optional(Schema.String),
   network: Schema.optional(NetworkAccess),
   packageManagers: Schema.optional(Schema.Boolean),
@@ -175,56 +294,145 @@ export const Args = Schema.Struct({
   reason: Schema.optional(Schema.String),
   emoji: Schema.optional(Schema.String),
   remove: Schema.optional(Schema.Boolean),
+  until: Schema.optional(Schema.String),
+  allPaths: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
 
-/** Scheduled tasks a project may hold before its agents may not add more. */
-const SCHEDULE_LIMIT = 10;
+/** Automations by agents that a project may hold before its agents may not add more. */
+const AGENT_AUTOMATIONS = 10;
 
 const HOUR_MS = 3_600_000;
 
-const createSchedule = (deps: Deps, args: Args) =>
+/** What starts the automation, from the arguments, else as it is now. A string is why not. */
+const triggerOf = (args: Args, now: Trigger | null, zone: string): Trigger | string => {
+  if (args.event !== undefined && args.cron !== undefined) return "Give event or cron, not both.";
+
+  const where = Object.entries(args.where ?? {}).map(([fact, like]) => ({ fact, like }));
+
+  if (args.event !== undefined) return Trigger.cases.Event.make({ event: args.event, where });
+
+  if (args.cron !== undefined)
+    return Trigger.cases.Schedule.make({
+      cron: args.cron.trim().replace(/\s+/g, " "),
+      timeZone: (args.timeZone ?? "").trim() || zone,
+    });
+
+  if (now === null) return "Give an event or a cron schedule.";
+
+  return Trigger.match(now, {
+    Schedule: (schedule): Trigger => ({
+      ...schedule,
+      timeZone: args.timeZone?.trim() ?? schedule.timeZone,
+    }),
+    Event: (event): Trigger => (args.where === undefined ? event : { ...event, where }),
+  });
+};
+
+/** The automation that the arguments ask for. A string is why it is not possible. */
+const draftOf = (
+  deps: Deps,
+  args: Args,
+  now: Automation | null,
+  zone: string,
+): AutomationDraft | string => {
+  const on = triggerOf(args, now?.on ?? null, zone);
+
+  if (Schema.is(Schema.String)(on)) return on;
+
+  const draft: AutomationDraft = {
+    title: (args.title ?? now?.title ?? "").trim().slice(0, 200),
+    prompt: (args.prompt ?? now?.prompt ?? "").trim(),
+    on,
+    target: args.target ?? now?.target ?? "thread",
+    maxPerDay: args.maxPerDay ?? now?.maxPerDay ?? DEFAULT_MAX_PER_DAY,
+  };
+
+  return automationProblem(draft, deps.now(), HOUR_MS) ?? draft;
+};
+
+const automationLine = (automation: Automation) =>
+  `"${automation.title}": ${describeTrigger(automation.on)}. ${TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}`;
+
+const createAutomation = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const draft: Draft = {
-      title: (args.title ?? "").trim().slice(0, 200),
-      prompt: (args.prompt ?? "").trim(),
-      cron: (args.cron ?? "").trim().replace(/\s+/g, " "),
-      timeZone: (args.timeZone ?? "").trim() || "UTC",
-    };
+    const draft = draftOf(deps, args, null, (yield* deps.timeZone) ?? "UTC");
 
-    if (draft.title === "" || draft.prompt === "") return fail("Give a title and a prompt.");
+    if (Schema.is(Schema.String)(draft)) return fail(draft);
 
-    const problem = scheduleProblem(draft.cron, draft.timeZone, deps.now(), HOUR_MS);
+    const made = (yield* deps.automations).filter((automation) => automation.by === "agent");
 
-    if (problem !== null) return fail(problem);
-
-    if ((yield* deps.schedules).length >= SCHEDULE_LIMIT)
+    if (made.length >= AGENT_AUTOMATIONS)
       return fail(
-        `There are ${SCHEDULE_LIMIT} scheduled tasks, which is the limit for agents. Delete one, or ask the owner.`,
+        `Agents made ${AGENT_AUTOMATIONS} automations here, which is their limit. Delete one, or ask the owner.`,
       );
 
-    yield* deps.createSchedule(draft);
+    const saved = yield* deps.saveAutomation(null, draft);
 
-    return ok(`Scheduled "${draft.title}": ${describeCron(draft.cron)}, ${draft.timeZone}.`);
+    if (saved === null) return fail("It was not saved.");
+
+    if (Schema.is(Schema.String)(saved)) return fail(saved);
+
+    return ok(
+      `Created ${automationLine(saved)} (id ${saved.id}).${
+        saved.enabled
+          ? ""
+          : " It is off, because an automation started your work. Tell the owner to turn it on in Project settings > Automations."
+      }`,
+    );
   });
 
-const updateSchedule = (deps: Deps, args: Args) =>
+const updateAutomation = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const task = (yield* deps.schedules).find((item) => item.id === args.id);
+    const found = (yield* deps.automations).find((item) => item.id === args.id);
 
-    if (task === undefined) return fail(`No scheduled task has the id ${args.id ?? ""}.`);
+    if (found === undefined) return fail(`No automation has the id ${args.id ?? ""}.`);
 
     if (args.action === "delete") {
-      yield* deps.deleteSchedule(task);
+      const problem = yield* deps.deleteAutomation(found.id);
 
-      return ok(`Deleted "${task.title}".`);
+      return problem === null ? ok(`Deleted "${found.title}".`) : fail(problem);
     }
 
-    yield* deps.pauseSchedule(task, args.action === "pause");
+    if (args.action === "on" || args.action === "off") {
+      const answer = yield* deps.setAutomation(found.id, args.action === "on");
 
-    return ok(`"${task.title}" is ${args.action === "pause" ? "paused" : "on"}.`);
+      return Schema.is(Schema.String)(answer)
+        ? fail(answer)
+        : ok(`"${found.title}" is ${args.action}.`);
+    }
+
+    const draft = draftOf(deps, args, found, (yield* deps.timeZone) ?? "UTC");
+
+    if (Schema.is(Schema.String)(draft)) return fail(draft);
+
+    const saved = yield* deps.saveAutomation(found.id, draft);
+
+    if (saved === null) return fail("It was deleted meanwhile.");
+
+    return Schema.is(Schema.String)(saved) ? fail(saved) : ok(`Saved ${automationLine(saved)}.`);
   });
+
+const listAutomations = (automations: ReadonlyArray<Automation>) =>
+  automations.length === 0
+    ? "No automations."
+    : automations
+        .map(
+          (item) =>
+            `- ${item.id} ${automationLine(item)}. ${item.lastRunAt === null ? "Never ran" : `Last run ${new Date(item.lastRunAt).toISOString()}`}${item.lastError === null ? "" : ` (${item.lastError})`}`,
+        )
+        .join("\n");
+
+const listRuns = (runs: ReadonlyArray<AutomationRun>) =>
+  runs.length === 0
+    ? "It has not run."
+    : runs
+        .map(
+          (run) =>
+            `- ${new Date(run.at).toISOString()} ${run.outcome}: ${run.cause}${run.threadId === null ? "" : ` (thread ${run.threadId})`}${run.reason === null ? "" : `. ${run.reason}`}`,
+        )
+        .join("\n");
 
 const readSettings = (deps: Deps) =>
   Effect.gen(function* () {
@@ -246,7 +454,7 @@ const readSettings = (deps: Deps) =>
       [
         ...about,
         `Environment: ${environment.name}`,
-        `Network: ${environment.network}${environment.network === "limited" ? `, package registries ${environment.packageManagers ? "allowed" : "blocked"}, allowed hosts: ${environment.allowedHosts.join(", ") || "(none)"}` : ""}`,
+        `Network: ${environment.network}${environment.network === "limited" ? `, package registries ${environment.packageManagers ? "allowed" : "blocked"}, allowed hosts: ${environment.allowedHosts.join(", ") || "(none)"}, web pages of other hosts ${environment.webPages ? "can be read" : "are blocked"}` : ""}`,
         `Variables (names only): ${names.join(", ") || "(none)"}`,
         `Secrets (names and hosts only): ${environment.secrets.map((secret) => `${secret.name} for ${secret.host}`).join(", ") || "(none)"}`,
         `Setup script:\n${environment.setupScript || "(none)"}`,
@@ -311,45 +519,64 @@ export const changed = (environment: Environment, args: Args): Environment | str
 
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const { instructions, ...rest } = args;
-
     const change = {
-      setupScript: rest.setupScript,
-      network: rest.network,
-      packageManagers: rest.packageManagers,
-      addHosts: rest.addHosts,
-      removeHosts: rest.removeHosts,
-      setVariables: rest.setVariables,
+      setupScript: args.setupScript,
+      network: args.network,
+      packageManagers: args.packageManagers,
+      addHosts: args.addHosts,
+      removeHosts: args.removeHosts,
+      setVariables: args.setVariables,
     };
 
-    const touches = Object.values(change).some((value) => value !== undefined);
+    if (Object.values(change).every((value) => value === undefined))
+      return fail("Give at least one change.");
 
-    if (!touches && instructions === undefined) return fail("Give at least one change.");
+    const environment = yield* deps.environment;
 
-    const environment = touches ? yield* deps.environment : null;
-
-    if (touches && environment === null)
+    if (environment === null)
       return fail(
         "The project has no environment of its own. Ask the owner to choose or create one in the project's settings.",
       );
 
-    const next = environment === null ? null : changed(environment, args);
+    const next = changed(environment, args);
 
     if (Schema.is(Schema.String)(next)) return fail(next);
 
     // An environment can serve several projects: the owner sees which one changes.
     const verdict = yield* deps.approve(
       SETTINGS_TOOL,
-      JSON.stringify({ environment: environment?.name, ...change, instructions }),
+      JSON.stringify({ environment: environment.name, ...change }),
     );
 
     if (!verdict.ok) return fail(verdict.message);
 
-    if (next !== null) yield* deps.saveEnvironment(next);
-
-    if (instructions !== undefined) yield* deps.saveInstructions(instructions);
+    yield* deps.saveEnvironment(next);
 
     return ok("Saved. A workspace that runs already keeps its setup; new ones get the change.");
+  });
+
+/** A person's own words can give a grant, but only their answer on the card makes it. */
+const askGrant = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const until = Date.parse(args.until ?? "");
+    const problem = grantProblem(until, deps.now());
+
+    if (problem !== null) return fail(problem);
+
+    const asked: GrantRequest = {
+      until: new Date(until).toISOString(),
+      allPaths: args.allPaths === true,
+    };
+
+    const verdict = yield* deps.approve(GRANT_TOOL, JSON.stringify(asked));
+
+    if (!verdict.ok) return fail(verdict.message);
+
+    yield* deps.grantMerges(until, asked.allPaths);
+
+    return ok(
+      "Done. Until then, finished changes with a report of done go into the merge queue by themselves. You need no change_merge for them.",
+    );
   });
 
 const requestSecret = (deps: Deps, args: Args) =>
@@ -393,29 +620,23 @@ export const call = (deps: Deps, name: string, args: Args) =>
           : fail(problem);
       }
 
-      case "schedule_list": {
-        const tasks = yield* deps.schedules;
+      case "automation_list":
+        return ok(listAutomations(yield* deps.automations));
 
-        return ok(
-          tasks.length === 0
-            ? "No scheduled tasks."
-            : tasks
-                .map(
-                  (task) =>
-                    `- ${task.id} "${task.title}": ${describeCron(task.cron)}, ${task.timeZone}${task.paused ? ", paused" : ""}`,
-                )
-                .join("\n"),
-        );
-      }
+      case "automation_create":
+        return yield* createAutomation(deps, args);
 
-      case "schedule_create":
-        return yield* createSchedule(deps, args);
+      case "automation_update":
+        return yield* updateAutomation(deps, args);
 
-      case "schedule_update":
-        return yield* updateSchedule(deps, args);
+      case "automation_runs":
+        return ok(listRuns(yield* deps.automationRuns(AutomationId.make(args.id ?? ""))));
 
       case "settings_read":
         return yield* readSettings(deps);
+
+      case GRANT_TOOL:
+        return yield* askGrant(deps, args);
 
       case SETTINGS_TOOL:
         return yield* updateSettings(deps, args);
@@ -427,6 +648,22 @@ export const call = (deps: Deps, name: string, args: Args) =>
         const problem = yield* deps.react((args.emoji ?? "").trim(), args.remove !== true);
 
         return problem === null ? ok("Done.") : fail(problem);
+      }
+
+      case SHARE_TOOL: {
+        const paths = [...new Set((args.paths ?? []).map((path) => path.trim()))].filter(
+          (path) => path !== "",
+        );
+
+        if (paths.length === 0) return fail("Give paths.");
+
+        if (paths.length > MAX_ATTACHMENTS) return fail(`Give at most ${MAX_ATTACHMENTS} files.`);
+
+        const problem = yield* deps.share(paths, (args.note ?? "").trim());
+
+        return problem === null
+          ? ok("The owner sees them in this chat now.")
+          : fail(`Nothing was shown. ${problem}`);
       }
 
       default: {

@@ -23,13 +23,14 @@ With Claude and Antigravity, the sign-in is in the thread's container, so an age
 ## What a container can do
 
 - It has no direct internet. Every request goes through the proxy, which checks the host against the [network access](/agents/environments/#network-access) you set.
-- A thread works on its own branch. Agents cannot push to the default branch of code stored in Farstep. On GitHub, use branch protection to be sure of the same.
+- A thread works on its own branch. Agents cannot push to the default branch of your project's repositories, or merge without you or your [merge rule](/use/review/#let-finished-changes-merge-by-themselves). On GitHub, also use branch protection.
 - An [artifact](/use/artifacts/) runs in a sandbox with no network and no access to your session.
 
 ## What you can do
 
 - Install the GitHub App only on the repositories that agents need.
-- Keep network access at **Limited**, and add hosts one at a time.
+- Keep network access at **Limited**, and add hosts one at a time. When an agent needs a host, a card in the chat asks you.
+- For strict projects, turn off **Read web pages of other hosts** in the [environment](/agents/environments/#web-pages).
 - Set tools that change things outside the workspace to **Ask** or **Off** in [Agent controls](/agents/controls/).
 - Do not use Antigravity for work that needs strict [Agent controls](/agents/controls/), because its CLI does not enforce them.
 - Read a change before you merge it.

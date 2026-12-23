@@ -5,6 +5,7 @@ import {
   CI_FILE,
   DEPLOY_ACTION,
   type PipelineTrigger,
+  PREVIEW_ONLY,
 } from "@farstep/contract/Checks";
 import {
   RpcTarget,
@@ -60,10 +61,10 @@ interface Env {
   readonly SANDBOX: DurableObjectNamespace<CiSandbox>;
 }
 
-/** A step's sandbox: which pipeline it belongs to, and whether the step may deploy. */
+/** A step's sandbox: which pipeline it belongs to, and what the step may do. */
 const Assignment = Schema.Struct({
   run: Schema.String,
-  step: Schema.Literals(["check", "deploy"]),
+  step: Checks.StepRole,
 });
 
 type Assignment = typeof Assignment.Type;
@@ -132,7 +133,10 @@ const assigned = (namespace: Env["SANDBOX"], run: string) => {
       value: (name: string) => {
         const id = namespace.idFromName(name);
 
-        kinds.set(id.toString(), name.startsWith("deploy-") ? "deploy" : "check");
+        kinds.set(
+          id.toString(),
+          name.startsWith("deploy-") ? "deploy" : name.startsWith("preview-") ? "preview" : "check",
+        );
 
         return id;
       },
@@ -328,8 +332,10 @@ interface Facts {
   readonly branch: string;
   readonly defaultBranch: string;
   readonly sha: string;
-  /** The commit is in a thread's copy of the repository, which never deploys. */
+  /** The commit is in a thread's copy of the repository, which never deploys to production. */
   readonly fork: boolean;
+  /** Deploy steps deploy a preview of this change. */
+  readonly preview: boolean;
   /** What happened to the repository, or "manual" when somebody started it. */
   readonly event: PipelineTrigger;
 }
@@ -368,7 +374,14 @@ const makeSteps = (job: Job) => {
 
     if (options.deploy === true) deploys = true;
 
-    const kind = setup ? "setup" : options.deploy === true ? "deploy" : "check";
+    const kind = setup
+      ? "setup"
+      : options.deploy === true
+        ? job.preview
+          ? "preview"
+          : "deploy"
+        : "check";
+
     const asked = options.config?.timeout ?? Checks.STEP_MS;
 
     const step = from({
@@ -413,11 +426,13 @@ const remoteRunner = (steps: Steps, from: Runner, job: Job, action: string | nul
   new RemoteRunner(async (raw) => {
     const options = decodeOptions(raw);
 
-    // Only the default branch deploys, whatever the file of another branch says.
+    // Only the default branch deploys, whatever the file of another branch says. A change gets a preview.
     // A file that is one function has its deploy among its checks: asked for the checks, leave it out.
     const onlyChecks = action === null && job.action === CHECKS_ACTION.name;
 
-    if (options.deploy === true && (job.fork || job.branch !== job.defaultBranch || onlyChecks))
+    const elsewhere = (job.fork || job.branch !== job.defaultBranch) && !job.preview;
+
+    if (options.deploy === true && (elsewhere || onlyChecks))
       return remoteRunner(steps, from, job, action);
 
     const result = await steps.start(from, options, { action });
@@ -476,6 +491,7 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       defaultBranch: request.defaultBranch,
       sha: event.payload.sha,
       fork: (request.fork ?? null) !== null,
+      preview: request.preview === true,
       event: request.trigger ?? "push",
     };
 
@@ -553,7 +569,8 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
   /** No CI file: install, then the known scripts of package.json side by side, then after a merge the deploy. */
   async #byDefault(job: Job, source: Source, step: WorkflowStep, steps: Steps, runner: Runner) {
     const deploys =
-      job.accountId !== null && (job.event === "merge" || job.action === DEPLOY_ACTION.name);
+      job.accountId !== null &&
+      (job.preview || job.event === "merge" || job.action === DEPLOY_ACTION.name);
 
     const found = await step.do("read package.json", {}, async () => {
       const first = async (paths: ReadonlyArray<string>) => {
@@ -565,25 +582,38 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       return {
         packageJson: await source.text(job.sha, "package.json"),
         lockfile: await first(Checks.LOCKFILES),
-        wrangler: deploys && (await first(Checks.WRANGLER_FILES)) !== null,
+        tool: !deploys
+          ? null
+          : (await first(Checks.WRANGLER_FILES)) !== null
+            ? ("wrangler" as const)
+            : (await first(Checks.CF_FILES)) !== null
+              ? ("cf" as const)
+              : null,
       };
     });
 
     const plan = Checks.defaultSteps(
       found.packageJson,
       found.lockfile,
-      deploys ? { wrangler: found.wrangler } : null,
+      // Only these tools' files say for sure that the deploy can run as a preview.
+      deploys && (found.tool !== null || !job.preview) ? { tool: found.tool } : null,
     );
 
-    if (plan === null) return;
+    if (plan === null || (job.action === PREVIEW_ONLY && plan.deploy === null)) return;
 
     const installed =
       plan.install === null ? null : await steps.start(runner, plan.install, { setup: true });
 
     const ready: Runner = installed === null ? runner : (next) => installed.runner(next);
 
+    // For a preview alone, only what the deploy sends.
+    const checks =
+      job.action === PREVIEW_ONLY
+        ? plan.checks.filter((check) => check.name === "build")
+        : plan.checks;
+
     const done = await Promise.allSettled(
-      plan.checks.map(async (check) => ({
+      checks.map(async (check) => ({
         name: check.name,
         result: await steps.start(ready, check),
       })),

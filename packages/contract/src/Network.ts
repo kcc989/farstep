@@ -3,13 +3,13 @@
  * through the egress proxy, which allows a host by the environment's level:
  *
  * - none: only GitHub, the vendor CLI's own service and network-secret hosts.
- * - limited: those, plus the package-manager allowlist (when on) and the
- *   environment's own hosts.
+ * - limited: those, plus the environment's own hosts, and downloads from the
+ *   package-manager allowlist (when on).
  * - full: any host.
  *
- * Under limited, a chat's agent may also read (GET or HEAD, never send to) a host
- * that its owner's messages, its search results or a page it read named. The
- * thread keeps that list (`isKnownWebHost` in Web.ts); the proxy asks it.
+ * Reading a web page is a tier of its own (`webPages`): the agent's web fetch tool, which runs
+ * outside the container, reads any page that a person, a search or a page it read has named
+ * (lib/Pages.ts in the server). It never opens such a host to commands or the browser.
  */
 import type { Environment } from "./Environment.ts";
 
@@ -30,22 +30,12 @@ export interface HostGroup {
   readonly hosts: ReadonlyArray<string>;
 }
 
-/** The "Allow package managers" list for Limited, after Claude Code on the web's default list. */
+/**
+ * The "Allow package managers" list for Limited: where installs and builds download from.
+ * No host where anyone can own an address or storage, such as `*.amazonaws.com`: a project
+ * that needs one lists it.
+ */
 export const PACKAGE_MANAGER_HOSTS: ReadonlyArray<HostGroup> = [
-  {
-    name: "Anthropic services",
-    hosts: [
-      "api.anthropic.com",
-      "docs.claude.com",
-      "platform.claude.com",
-      "code.claude.com",
-      "claude.ai",
-      "claude.com",
-      "support.claude.com",
-      "anthropic.com",
-      "www.anthropic.com",
-    ],
-  },
   {
     name: "Version control",
     hosts: [
@@ -53,7 +43,6 @@ export const PACKAGE_MANAGER_HOSTS: ReadonlyArray<HostGroup> = [
       "pkg-npm.githubusercontent.com",
       "avatars.githubusercontent.com",
       "camo.githubusercontent.com",
-      "gist.github.com",
       "gitlab.com",
       "www.gitlab.com",
       "registry.gitlab.com",
@@ -82,33 +71,20 @@ export const PACKAGE_MANAGER_HOSTS: ReadonlyArray<HostGroup> = [
     ],
   },
   {
-    name: "Cloud platforms",
+    name: "SDK downloads",
     hosts: [
-      "cloud.google.com",
-      "accounts.google.com",
-      "gcloud.google.com",
-      "*.googleapis.com",
-      "azure.com",
-      "portal.azure.com",
-      "microsoft.com",
-      "www.microsoft.com",
-      "*.microsoftonline.com",
+      "dl.google.com",
+      "packages.cloud.google.com",
       "packages.microsoft.com",
       "dotnet.microsoft.com",
+      "builds.dotnet.microsoft.com",
       "dot.net",
-      "visualstudio.com",
-      "dev.azure.com",
-      "*.amazonaws.com",
-      "*.api.aws",
-      "oracle.com",
-      "www.oracle.com",
       "java.com",
       "www.java.com",
       "java.net",
       "www.java.net",
       "download.oracle.com",
       "yum.oracle.com",
-      "*.r2.cloudflarestorage.com",
     ],
   },
   {
@@ -256,6 +232,15 @@ export const PACKAGE_MANAGER_HOSTS: ReadonlyArray<HostGroup> = [
   {
     name: "Development tools",
     hosts: [
+      "downloads.sourceforge.net",
+      "*.dl.sourceforge.net",
+      "packagecloud.io",
+      "fonts.googleapis.com",
+      "fonts.gstatic.com",
+      "json-schema.org",
+      "www.json-schema.org",
+      "json.schemastore.org",
+      "www.schemastore.org",
       "dl.k8s.io",
       "pkgs.k8s.io",
       "k8s.io",
@@ -279,26 +264,6 @@ export const PACKAGE_MANAGER_HOSTS: ReadonlyArray<HostGroup> = [
       "binaries.prisma.sh",
     ],
   },
-  {
-    name: "Monitoring, mirrors and schemas",
-    hosts: [
-      "http-intake.logs.datadoghq.com",
-      "*.datadoghq.com",
-      "*.datadoghq.eu",
-      "api.honeycomb.io",
-      "sourceforge.net",
-      "*.sourceforge.net",
-      "packagecloud.io",
-      "*.packagecloud.io",
-      "fonts.googleapis.com",
-      "fonts.gstatic.com",
-      "json-schema.org",
-      "www.json-schema.org",
-      "json.schemastore.org",
-      "www.schemastore.org",
-      "*.modelcontextprotocol.io",
-    ],
-  },
 ];
 
 /** `*.example.com` matches subdomains of example.com, not example.com itself. */
@@ -314,7 +279,7 @@ export const hostMatches = (host: string, pattern: string) => {
 /** The parts of an environment that decide what a container may reach. */
 export type NetworkPolicy = Pick<
   Environment,
-  "network" | "packageManagers" | "allowedHosts" | "secrets"
+  "network" | "packageManagers" | "allowedHosts" | "webPages" | "secrets"
 >;
 
 /** With no environment, a container gets Limited with package managers. */
@@ -322,22 +287,73 @@ export const DEFAULT_POLICY: NetworkPolicy = {
   network: "limited",
   packageManagers: true,
   allowedHosts: [],
+  webPages: true,
   secrets: [],
 };
 
-/** May a container under this policy reach the host? `extra` holds the vendor CLI's own hosts. */
-export const hostAllowed = (policy: NetworkPolicy, host: string, extra: ReadonlyArray<string>) => {
+/** Whether a request with this method only reads. */
+export const isRead = (method: string) =>
+  method === "GET" || method === "HEAD" || method === "OPTIONS";
+
+/** Installs that send something to read: Git's fetch, and npm's check for known faults. */
+const isDownload = (method: string, url: URL) =>
+  isRead(method) ||
+  url.pathname.endsWith("/git-upload-pack") ||
+  url.pathname.startsWith("/-/npm/v1/security/");
+
+const matches = (host: string, patterns: ReadonlyArray<string>) =>
+  patterns.some((pattern) => hostMatches(host, pattern));
+
+/**
+ * May a container under this policy send this request? `extra` holds the vendor CLI's own
+ * hosts. A host of the package-manager list is for downloads only, unless the environment
+ * lists it too.
+ */
+export const requestAllowed = (
+  policy: NetworkPolicy,
+  method: string,
+  url: URL,
+  extra: ReadonlyArray<string>,
+) => {
   if (policy.network === "full") return true;
 
-  const always = [...GITHUB_HOSTS, ...extra, ...policy.secrets.map((secret) => secret.host)];
+  const host = url.hostname;
 
-  if (always.some((pattern) => hostMatches(host, pattern))) return true;
+  if (matches(host, [...GITHUB_HOSTS, ...extra, ...policy.secrets.map((secret) => secret.host)]))
+    return true;
 
   if (policy.network === "none") return false;
 
-  const listed = policy.packageManagers
-    ? [...PACKAGE_MANAGER_HOSTS.flatMap((group) => group.hosts), ...policy.allowedHosts]
-    : policy.allowedHosts;
-
-  return listed.some((pattern) => hostMatches(host, pattern));
+  return (
+    matches(host, policy.allowedHosts) || (isPackageHost(policy, host) && isDownload(method, url))
+  );
 };
+
+/** Whether this policy opens the host for downloads. */
+export const isPackageHost = (policy: NetworkPolicy, host: string) =>
+  policy.packageManagers && PACKAGE_MANAGER_HOSTS.some((group) => matches(host, group.hosts));
+
+/** Hosts that programs report to by themselves. A refusal is no question for the owner. */
+const REPORT_HOSTS: ReadonlyArray<string> = [
+  "*.sentry.io",
+  "*.datadoghq.com",
+  "*.datadoghq.eu",
+  "statsig.anthropic.com",
+  "statsig.com",
+  "*.statsig.com",
+  "*.google-analytics.com",
+  "telemetry.nextjs.org",
+  "telemetry.astro.build",
+  "update.googleapis.com",
+  "clients2.google.com",
+];
+
+/**
+ * Whether the owner is asked about a refused request. Not for reports, nor for the parts of a
+ * page in the browser (`dest` is Sec-Fetch-Dest): only for the page itself.
+ */
+export const worthAsking = (host: string, dest: string | null) =>
+  host.includes(".") &&
+  !/^[\d.]+$/.test(host) &&
+  !matches(host, REPORT_HOSTS) &&
+  (dest === null || dest === "document");

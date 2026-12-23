@@ -62,6 +62,7 @@
           item.append(text, el("span", "badge", state));
           return item;
         };
+        const sent = new Set();
         const show = async () => {
           try {
             const { threads, issues } = await farstep.project.get();
@@ -81,7 +82,23 @@
               ),
             );
             $("issues").replaceChildren(
-              ...open.map((issue) => row(issue.title, `#${issue.number}`, issue.status)),
+              ...open.map((issue) => {
+                const item = row(issue.title, `#${issue.number}`, issue.status);
+                if (issue.threadId === null) {
+                  const start = el("button", "", sent.has(issue.number) ? "Sent" : "Start");
+                  start.disabled = sent.has(issue.number);
+                  start.onclick = () =>
+                    farstep.project
+                      .send(`Start work on issue #${issue.number}: ${issue.title}`)
+                      .then(() => {
+                        sent.add(issue.number);
+                        return show();
+                      })
+                      .catch(() => {});
+                  item.lastChild.replaceWith(start);
+                }
+                return item;
+              }),
             );
             $("problem").hidden = true;
           } catch (error) {

@@ -8,8 +8,8 @@ use super::composer::{almost_full, composer};
 use super::look::project_icon;
 use super::mcp_input;
 use super::parts::{
-    activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button, tool_button,
-    user_message, waiting_messages,
+    activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
+    shared_files, tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose};
 use super::reactions;
@@ -22,9 +22,10 @@ use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submi
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
+use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
-    ArtifactTabChange, Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadKind,
-    ThreadState, ThreadSummary,
+    AgentEditRef, ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck,
+    ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
@@ -37,8 +38,8 @@ use crate::web::steps_live;
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
-    User(&'a str, &'a [Attachment]),
-    Agent(&'a str),
+    User(&'a str, &'a [Attachment], Option<&'a Forwarded>),
+    Agent(&'a str, &'a [Attachment]),
     /// Tool calls and thoughts in a row, folded into one summary line.
     Steps(Vec<Call<'a>>),
     /// A card a `cards` tool returned, in place of that tool's step.
@@ -71,7 +72,7 @@ enum Block<'a> {
         server: &'a str,
         tool: &'a str,
     },
-    Notice(&'a str),
+    Notice(&'a str, Option<&'a AgentEditRef>),
     /// An agent asked to run a tool, and the answer when there is one.
     Approval {
         approval_id: &'a str,
@@ -135,10 +136,12 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             continue;
         }
         match entry {
-            Entry::User { text, attachments, .. } => {
-                blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]))))
+            Entry::User { text, attachments, forwarded, .. } => {
+                blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]), forwarded.as_ref())))
             }
-            Entry::Assistant { text, .. } => blocks.push((id, Block::Agent(text))),
+            Entry::Assistant { text, attachments, .. } => {
+                blocks.push((id, Block::Agent(text, attachments.as_deref().unwrap_or(&[]))))
+            }
             Entry::Thinking { .. } | Entry::ToolCall { .. } => {
                 let call = match entry {
                     Entry::ToolCall { id, call_id, name, input, .. } => Some(Call { id, call_id, name, input }),
@@ -174,7 +177,7 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 blocks.push((id, Block::Input(mcp_input::Request { input_id, server, tool, requests, done })))
             }
             Entry::McpApp { app_id, server, tool, .. } => blocks.push((id, Block::App { app_id, server, tool })),
-            Entry::Notice { text, .. } => blocks.push((id, Block::Notice(text))),
+            Entry::Notice { text, edit, .. } => blocks.push((id, Block::Notice(text, edit.as_ref()))),
             Entry::Approval { approval_id, tool, input, .. } => blocks.push((
                 id,
                 Block::Approval { approval_id, tool, input, done: decided.get(approval_id.as_str()).copied() },
@@ -242,7 +245,42 @@ fn app_card(s: &State, p: &Palette, app_id: &str, server: &str, tool: &str) -> E
     };
     let head = el().w_full().px(14.0).py(10.0).child(label(format!("{server} · {tool}"), meta, p.ink3.c()).truncate());
     let card = col().w_full().max_w(640.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
-    elevate(card, p.card).child(head).child(line()).child(body)
+    let question = frame
+        .and_then(|frame| frame.question.as_ref())
+        .map(|question| col().w_full().child(line()).child(app_question(s, p, app_id, server, &question.text)));
+    elevate(card, p.card).child(head).child(line()).child(body).children(question)
+}
+
+/// The App wants to send a message (`appQuestion`). It takes no focus and no keys: the App picks
+/// the moment.
+fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) -> El {
+    let press = |button: El, name: &str, send: bool| {
+        let id = app_id.to_owned();
+        button
+            .key(s.at(&format!("{name}-{app_id}")))
+            .on_press(move |s: &mut State| crate::mcp_app::answer_question(s, &id, send))
+    };
+    let says = format!("{server} wants to send this message to the agent");
+    let head = row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(icon(&icons::CHAT, 15.0, p.ink.c()))
+        .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0));
+    let buttons = row()
+        .w_full()
+        .gap(8.0)
+        .child(el().grow(1.0))
+        .child(press(quiet_button(p, "Cancel"), "app-cancel", false))
+        .child(press(button(p, "Send", true, 32.0), "app-send", true));
+    let asked = super::page::asked_text(p, text.to_owned(), sans(14.0, 21.0, 400.0));
+    col()
+        .w_full()
+        .padding(14.0)
+        .gap(10.0)
+        .child(head)
+        .child(asked.key(s.at(&format!("app-text-{app_id}"))))
+        .child(buttons)
 }
 
 /// The hosts whose favicons the transcript shows now.
@@ -271,18 +309,23 @@ pub fn state_label(state: ThreadState) -> &'static str {
 }
 
 /// With `split` another chat stands beside this one, and there is no room for the rail.
-pub fn view(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
+pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El {
     let project = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
     let Some(thread) = &s.data.thread else {
         return col().w_full().h_full();
     };
+    // The pane of a review takes the place of the rail, and of the chat where both do not fit.
+    let alone = s.review.is_some() && (split || room <= 660.0);
     col().w_full().h_full().child(header(s, p, project, &thread.project_id, thread, title_at)).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(main(s, p, "Reply to this thread", split))
-            .children((!split).then(|| rail(s, p, project, thread))),
+            .children((!alone).then(|| main(s, p, "Reply to this thread", split)))
+            .children(match &s.review {
+                Some(pane) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
+                None => (!split).then(|| rail(s, p, project, thread)),
+            }),
     )
 }
 
@@ -445,7 +488,13 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         .color(p.ink.c())
         .on_edit(move |s: &mut State| s.side(right).edit_text())
         .on_submit(move |s: &mut State, _| on_side(s, right, submit_edit));
-    let note = "Removes the messages after this one. Files and branches do not change.";
+    let note = "Removes the messages after this one.";
+    let files = matches!(s.route, Route::Thread(..)).then(|| {
+        super::mcp_input::check(p, "Bring the files back to that point too", !s.edit_keeps_files)
+            .pl(4.0)
+            .key("edit-files")
+            .on_press(|s: &mut State| s.edit_keeps_files = !s.edit_keeps_files)
+    });
     let foot = row()
         .w_full()
         .gap(6.0)
@@ -455,6 +504,7 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         .child(button(p, "Send", true, 32.0).key("edit-send").on_press(submit_edit));
     elevate(col().w_full().max_w(640.0).padding(12.0).gap(10.0).radius(18.0).fill(p.raised.c()), p.control)
         .child(input)
+        .children(files)
         .child(foot)
 }
 
@@ -491,12 +541,13 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let mut blocks = blocks_of(&entries);
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(_)));
+    let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(..)));
     let times: std::collections::HashMap<&str, f64> =
         entries.iter().map(|entry| (steady_id(entry), entry_at(entry))).collect();
     let at_of = |id: &str| times.get(id).copied().unwrap_or_default();
     // What the line under the transcript says, for the whole turn (`activityOf`).
     let activity = match blocks.last() {
+        _ if s.data.making.is_some() => crate::web::MAKING,
         _ if live.is_some() => "Writing",
         Some((_, Block::Steps(calls))) => {
             steps_live(calls.iter().rev().find(|call| !results.contains_key(call.call_id)).map(|call| call.name))
@@ -512,7 +563,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::User(..) => Turn::User,
             Block::Steps(_) => Turn::Steps,
             // Text between two steps of one turn: its tools float, so they take no room in the turn.
-            Block::Agent(_) => match blocks.get(index + 1) {
+            Block::Agent(..) => match blocks.get(index + 1) {
                 Some((_, Block::User(..))) => Turn::Answer,
                 _ if last_reply == Some(index) && !working => Turn::Answer,
                 _ => Turn::Text,
@@ -522,7 +573,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .collect();
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
-            Block::User(text, attachments) => {
+            Block::User(text, attachments, forwarded) => {
                 match s.editing.as_ref().filter(|(edited, _)| edited == id) {
                     Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
                     None => {
@@ -530,6 +581,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             let (id, text) = (id.to_owned(), text.to_owned());
                             move |s: &mut State, tx: &mut Tx| {
                                 s.editing = Some((id.clone(), rune::TextEdit::new(text.clone())));
+                                s.edit_keeps_files = false;
                                 tx.focus(s.at("turn-edit"), false);
                             }
                         });
@@ -538,6 +590,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             .items_end()
                             .hover_group()
                             .child(user_message(s, p, text, attachments))
+                            .children(forwarded.map(|forwarded| forwarded_line(p, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
                             .child(
                                 // In the space below the bubble, out of the flow.
@@ -556,7 +609,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     }
                 }
             }
-            Block::Agent(text) => {
+            Block::Agent(text, attachments) => {
                 let newest = last_reply == Some(index) && !working;
                 let again = newest.then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
                 let own = s.data.thread.as_ref().is_none_or(|thread| thread.kind != ThreadKind::Reviewer);
@@ -583,6 +636,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .w_full()
                     .hover_group()
                     .child(if writing { live_prose(text, p) } else { message_prose(s, text, p) })
+                    .children(shared_files(s, p, attachments))
                     .children(reactions::chips(s, p, id, reactions_of(id)))
                     .child(tools)
             }
@@ -660,7 +714,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             }
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
-            Block::Notice(text) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
+            Block::Notice(text, Some(at)) => super::edits::card(s, p, at, text),
+            Block::Notice(text, None) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
             Block::Approval { approval_id, tool, input, done } => {
                 let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
                 approval_card(s, p, approval_id, tool, input, done)
@@ -715,7 +770,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
     let column = col().w_full().max_w(tokens::COMPOSER_WIDTH);
-    let dock = dock(p, split, column.children(over_composer(s, p)).child(composer(s, p, placeholder)));
+    let dock = dock(p, split, column.children(over_composer(s, p, false)).child(composer(s, p, placeholder)));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 
@@ -827,6 +882,8 @@ fn approval_card(
             .max_h(480.0)
             .scroll(ScrollSpec { stick_bottom: false })
             .child(prose(&plan_of(input), p))
+    } else if let Some(text) = super::merging::grant_asked(tool, input) {
+        label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wrap().w_full()
     } else {
         label(input_preview(input), mono(12.5, 18.75, 400.0), p.ink.c())
             .wrap()
@@ -977,15 +1034,37 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
         _ => None,
     });
     s.editing = last;
+    s.edit_keeps_files = false;
     tx.focus(s.at("turn-edit"), false);
     s.editing.is_some()
+}
+
+/// `.msg-forwarded`: under a message that the project chat passed on, with what the chat adds.
+fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
+    let from = label("Forwarded from project chat", sans(12.5, 18.75, 400.0), p.ink3.c());
+    let note = (!forwarded.note.is_empty()).then(|| {
+        label(format!("With a note: {}", forwarded.note), sans(12.5, 18.75, 400.0), p.ink2.c())
+            .shrink()
+            .selectable(true)
+    });
+    col()
+        .mt(6.0)
+        .gap(4.0)
+        .items_end()
+        .child(from)
+        .children(note.map(|note| row().max_w(480.0).justify_end().child(note)))
 }
 
 /// The tool name of a plan in chats from before plan mode was removed (`PLAN_KEY`).
 const PLAN_KEY: &str = "plan";
 
 /// `ALWAYS_ASKED`: tools the owner is asked about each time.
-const ALWAYS_ASKED: [&str; 2] = ["mcp__project__change_merge", "mcp__project__settings_update"];
+const ALWAYS_ASKED: [&str; 4] = [
+    "mcp__project__workflow_push",
+    "mcp__project__change_merge",
+    "mcp__project__settings_update",
+    "mcp__project__merge_grant",
+];
 
 /// Whether a question about `tool` offers "Allow in this chat".
 pub fn has_always(tool: &str) -> bool {
@@ -993,8 +1072,10 @@ pub fn has_always(tool: &str) -> bool {
 }
 
 /// `TOOL_KEYS`, for the approval card's question.
-const TOOL_LABELS: [(&str, &str); 12] = [
+const TOOL_LABELS: [(&str, &str); 14] = [
+    ("mcp__project__workflow_push", "Push a change to GitHub workflow files"),
     ("mcp__project__change_merge", "Merge this change"),
+    ("mcp__project__merge_grant", "Merge finished changes without asking"),
     ("mcp__project__settings_update", "Change the project's settings"),
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
@@ -1010,8 +1091,8 @@ const TOOL_LABELS: [(&str, &str); 12] = [
 
 fn check_note(check: &PullRequestCheck) -> String {
     match check.state {
-        PullRequestCheckState::Pending => "Running".into(),
-        PullRequestCheckState::Failure => "Failed".into(),
+        CheckState::Pending => "Running".into(),
+        CheckState::Failure => "Failed".into(),
         _ => match check.seconds.map(|n| n.0) {
             None => String::new(),
             Some(seconds) if seconds < 60.0 => format!("{seconds}s"),
@@ -1087,9 +1168,9 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
     if !s.data.checks.is_empty() {
         card = card.child(col().mt(2.0).gap(6.0).children(s.data.checks.iter().map(|check| {
             let (glyph, color) = match check.state {
-                PullRequestCheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
-                PullRequestCheckState::Failure => (&icons::CLOSE_W2, p.danger.c()),
-                PullRequestCheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
+                CheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
+                CheckState::Failure => (&icons::CLOSE_W2, p.danger.c()),
+                CheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
                 _ => (&icons::FORWARD_W2, p.ink2.c()),
             };
             row()
@@ -1101,18 +1182,16 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
         })));
     }
     card = card.child(auto_fix_row(p, thread.auto_fix == Some(true))).children(reviews::findings(s, p, thread));
-    let button = |text: &str, primary: bool| {
-        // `flex: 1` from a zero basis: equal widths unless a label needs more.
-        let base = row().grow(1.0).flex_basis(0.0).px(14.0).h(36.0).center().radius(tokens::RADIUS_BUTTON);
-        let text_ink = if primary { p.on_ink.c() } else { p.ink.c() };
-        let body = if primary { base.fill(p.ink.c()) } else { elevate(base.fill(p.raised.c()), p.control) };
-        body.child(label(text, sans(13.0, 16.0, 500.0), text_ink))
-    };
-    let mut actions = row().pt(4.0).gap(8.0);
-    if thread.state == ThreadState::ReadyForReview {
-        actions = actions.child(button("Merge", true));
-    }
-    card = card.child(actions.child(button("View on GitHub", false)));
+    let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));
+    let host = url.to_owned();
+    let view = row().w_full().justify_center().child(
+        label("View on GitHub", sans(12.5, 18.75, 400.0), p.ink3.c()).key("pr-link").on_press(
+            move |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url_redacted(&host);
+            },
+        ),
+    );
+    card = card.children(super::merging::when_ready(s, p, thread)).child(actions).child(view);
     elevate(card, p.e1)
 }
 
@@ -1165,7 +1244,9 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c());
     panel = panel.children(match &thread.pr_url {
         Some(url) => Some(pr_card(s, p, thread, url)),
-        None => reviews::change_card(s, p, thread),
+        // Before there is a pull request, the pushed branch can be reviewed.
+        None => reviews::change_card(s, p, thread)
+            .or_else(|| super::review::openers(p, thread).pop().map(|open| row().w_full().child(open))),
     });
     // Findings can be longer than the window.
     panel.key("rail").scroll(ScrollSpec { stick_bottom: false }).child(facts)

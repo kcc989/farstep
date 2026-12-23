@@ -6,18 +6,18 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 use super::composer::composer;
 use super::look::{glyph, project_icon};
 use super::parts::{
-    activity_line, copy_button, elevate, icon, icon_button, label, link, state_glyph, tool_button, underlined,
-    user_message, waiting_messages, working_dots,
+    activity_line, copy_button, elevate, icon, icon_button, label, link, shared_files, state_glyph, tool_button,
+    underlined, user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
 use super::tasks::over_composer;
 use super::thread::dock;
-use crate::app::{Filter, Route, State, ago, entry_at};
+use crate::app::{Filter, Route, State, ago, entry_at, send_text};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, Reaction, ThreadKind,
-    ThreadState, ThreadSummary, WorkerReport,
+    AgentEditRef, ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection,
+    ProjectButton, Reaction, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -38,16 +38,18 @@ struct Link {
 /// The project chat as people read it (`chatItemsOf`).
 enum Item {
     User(At, String, Vec<Attachment>),
-    Agent(At, String, Vec<Link>),
+    Agent(At, String, Vec<Attachment>, Vec<Link>),
     FromThread {
         at: At,
         thread_id: String,
         title: String,
         text: String,
         report: Option<WorkerReport>,
+        /// What the thread showed in the turn it reports.
+        attachments: Vec<Attachment>,
     },
     Threads(Vec<Link>),
-    Notice(String),
+    Notice(String, Option<AgentEditRef>),
     /// A page got a tab in the side panel or lost it: the entry, the artifact and the change.
     Tab(String, String, ArtifactTabChange),
 }
@@ -61,7 +63,7 @@ struct At {
 fn items_of(entries: &[Entry]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     let hang = |items: &mut Vec<Item>, link: Link| match items.last_mut() {
-        Some(Item::Agent(_, _, links) | Item::Threads(links)) => {
+        Some(Item::Agent(_, _, _, links) | Item::Threads(links)) => {
             if !links.iter().any(|known| known.thread_id == link.thread_id) {
                 links.push(link);
             }
@@ -74,7 +76,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             Entry::User { text, attachments, .. } => {
                 items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default()))
             }
-            Entry::Assistant { text, .. } => {
+            Entry::Assistant { text, attachments, .. } => {
                 let held = match items.last() {
                     Some(Item::Threads(_)) => match items.pop() {
                         Some(Item::Threads(links)) => links,
@@ -82,17 +84,18 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     },
                     _ => Vec::new(),
                 };
-                items.push(Item::Agent(at, text.clone(), held));
+                items.push(Item::Agent(at, text.clone(), attachments.clone().unwrap_or_default(), held));
             }
             Entry::Routed { thread_id, title, .. } => {
                 hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
             }
-            Entry::Report { thread_id, report, .. } => items.push(Item::FromThread {
+            Entry::Report { thread_id, report, attachments, .. } => items.push(Item::FromThread {
                 at,
                 thread_id: thread_id.clone(),
                 title: String::new(),
                 text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
                 report: Some(report.clone()),
+                attachments: attachments.clone().unwrap_or_default(),
             }),
             Entry::Message { direction, thread_id, title, text, .. } => match direction {
                 EntryMessageDirection::In => items.push(Item::FromThread {
@@ -101,12 +104,13 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     title: title.clone(),
                     text: text.clone(),
                     report: None,
+                    attachments: Vec::new(),
                 }),
                 EntryMessageDirection::Out => {
                     hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
                 }
             },
-            Entry::Notice { text, .. } => items.push(Item::Notice(text.clone())),
+            Entry::Notice { text, edit, .. } => items.push(Item::Notice(text.clone(), edit.clone())),
             Entry::Artifact { id, artifact_id, tab: Some(change), .. } => {
                 items.push(Item::Tab(id.clone(), artifact_id.clone(), change.clone()));
             }
@@ -133,8 +137,8 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     let width = sizes::panel(s, window, space);
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
-        let body = if let Some(tab) = page::on_show(s) {
-            super::page::panel(s, p, width, tab)
+        let body = if let Some(id) = page::on_show(s) {
+            super::page::panel(s, p, width, id)
         } else if s.issues.open {
             super::issues::panel(s, p, width, room)
         } else if s.context.open {
@@ -181,7 +185,8 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
 
 /// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel.
 fn panel_head(s: &State, p: &Palette, width: f32, title_at: f32) -> El {
-    let page = page::on_show(s).map(|tab| tab.artifact_id.as_str());
+    // A page with no tab is a part of the Context tab.
+    let page = page::on_show(s).filter(|id| page::tab_of(s, id).is_some());
     let issues = s.issues.open && page.is_none();
     let context = s.context.open && !issues && page.is_none();
     let pages = page::tabs(s);
@@ -295,6 +300,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let items = items_of(&entries);
     let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
     let activity = match entries.last() {
+        _ if s.data.making.is_some() => crate::web::MAKING,
         _ if live => "Writing",
         Some(Entry::ToolCall { name, .. }) => steps_live(Some(name)),
         _ => steps_live(None),
@@ -307,18 +313,19 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         Item::User(at, text, attachments) => {
             message(s, p, &at, reactions_of(&at.id), &text, true, user_message(s, p, &text, &attachments))
         }
-        Item::Agent(at, text, links) => {
+        Item::Agent(at, text, attachments, links) => {
             let mut body = col().w_full().child(if live && newest == Some(index) {
                 live_prose(&text, p)
             } else {
                 message_prose(s, &text, p)
             });
+            body = body.children(shared_files(s, p, &attachments));
             if !links.is_empty() {
                 body = body.child(col().mt(10.0).children(links.iter().map(row_of)));
             }
             message(s, p, &at, reactions_of(&at.id), &text, false, body)
         }
-        Item::FromThread { at, thread_id, title, text, report } => {
+        Item::FromThread { at, thread_id, title, text, report, attachments } => {
             let title = by_id(&thread_id).map(|thread| thread.title.clone()).unwrap_or(if title.is_empty() {
                 "A thread".into()
             } else {
@@ -328,7 +335,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .w_full()
                 .child(opens(from_thread_head(p, &title), &thread_id))
                 .child(el().h(4.0))
-                .child(message_prose(s, &text, p));
+                .child(message_prose(s, &text, p))
+                .children(shared_files(s, p, &attachments));
             if let Some(report) = report {
                 body = body.child(report_meta(p, &report));
             }
@@ -336,11 +344,14 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         }
         Item::Threads(links) => col().children(links.iter().map(row_of)),
         Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, &id, &artifact_id, &change, true),
-        Item::Notice(text) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
+        Item::Notice(text, Some(at)) => super::edits::card(s, p, &at, &text),
+        Item::Notice(text, None) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
     });
 
     let project = s.data.project.as_ref().filter(|_| empty && !working);
     let start = project.map(|project| super::projects::start(s, p, project));
+
+    let buttons = project_buttons(s, p);
 
     // The transcript runs under the dock, pinned to its newest message.
     let scroll = col()
@@ -349,7 +360,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         .h_full()
         .pt(31.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(170.0)
+        .pb(if buttons.is_some() { 216.0 } else { 170.0 })
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(
@@ -361,9 +372,33 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .children(working.then(|| activity_line(s, p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         );
-    let dock =
-        dock(p, split, col().w_full().children(over_composer(s, p)).child(composer(s, p, &format!("Message {name}"))));
-    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
+    let content = col().w_full().children(over_composer(s, p, room)).children(buttons).child(composer(
+        s,
+        p,
+        &format!("Message {name}"),
+    ));
+    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, content))
+}
+
+/// `.composer-buttons`: the project's own buttons. A press sends the button's message.
+fn project_buttons(s: &State, p: &Palette) -> Option<El> {
+    let buttons = s.data.project.as_ref()?.buttons.as_ref()?.as_ref().filter(|buttons| !buttons.is_empty())?;
+    let one = |button: &ProjectButton| {
+        let message = button.message.clone();
+        row()
+            .h(30.0)
+            .px(12.0)
+            .center()
+            .radius(999.0)
+            .fill(p.raised.c())
+            .border(1.0, p.line.c())
+            .hover_fill(p.sunken.c())
+            .child(label(&button.label, sans(13.0, 16.0, 500.0), p.ink2.c()))
+            .help(button.message.clone())
+            .key(s.at(&format!("project-button-{}", button.label)))
+            .on_press(move |s: &mut State| send_text(s, message.clone(), Vec::new()))
+    };
+    Some(row().w_full().mb(8.0).gap(6.0).flex_wrap().children(buttons.iter().map(one)))
 }
 
 /// A message with its toolbar over it while it is hovered (`msgActions`): the time, React,
@@ -570,7 +605,14 @@ fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
             .scroll(ScrollSpec { stick_bottom: false })
             .children(threads.into_iter().map(|thread| panel_row(s, p, thread, room)))
     };
-    col().w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(head).child(body)
+    col()
+        .w(width)
+        .h_full()
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+        .border_layout()
+        .child(head)
+        .children(super::merging::panel(s, p, room))
+        .child(body)
 }
 
 /// `.rail-thread-change`: the open pull request or change request of a thread (`railChange`).

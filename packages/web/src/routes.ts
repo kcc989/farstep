@@ -7,6 +7,8 @@ export const AppRoute = Route.union({
   Projects: Route.make("/projects"),
   Chat: Route.make("/c/:projectId", { params: { projectId: Schema.String } }),
   NewProject: Route.make("/new"),
+  /** Carries this sign-in to another address of the deployment (`?to=<origin>`). */
+  SignInOn: Route.make("/sign-in-on"),
   /** The welcome flow: model, GitHub and Linear, Cloudflare, preferences, first chat. */
   Welcome: Route.make("/welcome"),
   /** Models, by the address that sign-in links and OpenRouter's way back use. */
@@ -53,6 +55,10 @@ export const AppRoute = Route.union({
     params: { projectId: Schema.String },
   }),
   Deploys: Route.make("/p/:projectId/deploys", { params: { projectId: Schema.String } }),
+  Automations: Route.make("/p/:projectId/automations", {
+    params: { projectId: Schema.String },
+  }),
+  /** Automations, by the address from when they were scheduled tasks. */
   Schedules: Route.make("/p/:projectId/schedules", { params: { projectId: Schema.String } }),
   Skills: Route.make("/p/:projectId/skills", { params: { projectId: Schema.String } }),
   Thread: Route.make("/p/:projectId/t/:threadId", {
@@ -88,7 +94,7 @@ export const ProjectSection = Schema.Literals([
   "projectControls",
   "reviewAgents",
   "deploys",
-  "schedules",
+  "automations",
 ]);
 
 export type ProjectSection = typeof ProjectSection.Type;
@@ -154,7 +160,7 @@ export const accountSettingsOf = (route: AppRoute): SettingsPlace | null =>
   settingsPlaces.find(([is]) => is(route))?.[1] ?? null;
 
 /** The parts of the Plugins page. */
-export const PluginsTab = Schema.Literals(["connections", "skills", "plugins"]);
+export const PluginsTab = Schema.Literals(["connections", "skills", "plugins", "changes"]);
 
 export type PluginsTab = typeof PluginsTab.Type;
 
@@ -189,7 +195,7 @@ export const Section = Schema.Literals([
   "plugins",
   "reviewAgents",
   "deploys",
-  "schedules",
+  "automations",
   "projectControls",
   "usage",
   "runs",
@@ -214,6 +220,7 @@ export const focusOf = (
       section: "chat" as const,
     }),
     NewProject: () => ({ projectId: null, threadId: null, section: "newProject" as const }),
+    SignInOn: () => nowhere,
     Welcome: () => ({ projectId: null, threadId: null, section: "none" as const }),
     // The account's settings are a window: the page under it has the focus.
     Settings: () => nowhere,
@@ -296,10 +303,15 @@ export const focusOf = (
       threadId: null,
       section: "deploys" as const,
     }),
+    Automations: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "automations" as const,
+    }),
     Schedules: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "schedules" as const,
+      section: "automations" as const,
     }),
     Thread: ({ params }) => ({
       projectId: params.projectId,
