@@ -8,9 +8,10 @@
  *   … bun scripts/acceptance.ts kill <owner/repo> [runs]
  *   … bun scripts/acceptance.ts probe
  *   … bun scripts/acceptance.ts vault <stage>
+ *   … bun scripts/acceptance.ts seed '<projects as JSON>'
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
- *   OPENROUTER_API_KEY=… bun scripts/acceptance.ts key
+ *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
  *
  * `smoke` is the check CI runs after each deploy (docs/deploy-check.md): one real
  * message per signed-in provider, watched live, in a chat it deletes after.
@@ -36,6 +37,7 @@ import {
   type ThreadSummary,
 } from "@farstep/contract/Thread";
 import { appendFileSync } from "node:fs";
+import { SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
 import * as Deferred from "effect/Deferred";
@@ -44,6 +46,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -84,6 +87,23 @@ if (process.env["FARSTEP_DEBUG"] === "1") {
     return response;
   }, plain);
 }
+
+// For some minutes a new workers.dev address is not known everywhere at Cloudflare, and a place
+// that does not know it answers with a page of its own. The server saw nothing then, so the same
+// request can go again.
+const sendOnce = globalThis.fetch;
+
+globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await sendOnce(...args);
+    const isPage = response.headers.get("content-type")?.startsWith("text/html") ?? false;
+
+    if (attempt === 10 || response.status !== 404 || !isPage || !response.url.startsWith(apiUrl))
+      return response;
+
+    await Bun.sleep(1000);
+  }
+}, sendOnce);
 
 const protocol = RpcClient.layerProtocolHttp({
   url: `${apiUrl}/rpc`,
@@ -541,13 +561,14 @@ const program = Effect.gen(function* () {
     }
 
     case "key": {
-      // Store an OpenRouter key as a credential, so `smoke` on a throwaway stage gets a real reply.
-      const key = process.env["OPENROUTER_API_KEY"] ?? "";
+      // Store a model key as a credential, so `smoke` on a test deployment gets a real reply.
+      const key = process.env["FARSTEP_MODEL_KEY"] ?? "";
+      const provider = repo === "anthropic-key" ? repo : "openrouter-key";
 
-      if (key === "") return yield* Effect.fail(new Error("key: OPENROUTER_API_KEY is not set"));
+      if (key === "") return yield* Effect.fail(new Error("key: FARSTEP_MODEL_KEY is not set"));
 
       const last = yield* client
-        .StartAuth({ provider: "openrouter-key", label: "Deploy check", method: "token" })
+        .StartAuth({ provider, label: "Deploy check", method: "token" })
         .pipe(
           Stream.tap((step) =>
             AuthStep.guards.NeedInput(step)
@@ -562,7 +583,36 @@ const program = Effect.gen(function* () {
       if (!(Option.isSome(last) && AuthStep.guards.Done(last.value)))
         return yield* Effect.fail(new Error("key: the key was not stored"));
 
-      console.log("key: stored");
+      // Only these OpenRouter models are offered, so a test never picks a dearer one.
+      const models = (process.env["FARSTEP_MODELS"] ?? "").split(",").filter((id) => id !== "");
+
+      if (provider === "openrouter-key" && models.length > 0) {
+        const settings = yield* client.GetModelSettings({});
+        const favorites = models.map((model) => ({ provider, model }) as const);
+
+        const hidden = (settings.defaults ?? []).filter(
+          (entry) => entry.provider === provider && !models.includes(entry.model),
+        );
+
+        yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });
+      }
+
+      console.log(`key: stored for ${provider}`);
+
+      return;
+    }
+
+    case "seed": {
+      // The projects that the settings of a test deployment ask for (scripts/test-deploy.ts).
+      const projects = Schema.decodeUnknownSync(Schema.Array(SeedProject))(JSON.parse(repo));
+
+      for (const { name, instructions, code } of projects) {
+        const project = yield* client.CreateProject({ name, instructions, repositories: [] });
+
+        if (code !== undefined) yield* client.CreateCodeRepo({ projectId: project.id, ...code });
+
+        console.log(`seed: ${name} (${project.id})`);
+      }
 
       return;
     }
@@ -1366,10 +1416,22 @@ git push -q origin HEAD:endless`,
       const vaultSecrets = yield* Effect.promise(() => secretsOf(worker));
       const apiSecrets = yield* Effect.promise(() => secretsOf(nameOf("api")));
 
-      // The new version takes a moment to reach the address.
-      yield* Effect.sleep("15 seconds");
+      // The new version takes a moment to reach the address, and the Vault object can keep its old
+      // code for up to 5 minutes after a deploy.
+      const deployedAt = Date.now();
 
-      const status = yield* client.GetCloudflare({});
+      let status = yield* client.GetCloudflare({});
+
+      // An object that is asked every few seconds stays in memory, and then keeps the old code.
+      while (status.account?.name !== "Acceptance" && Date.now() - deployedAt < 5 * MINUTE) {
+        yield* Effect.sleep("20 seconds");
+
+        status = yield* client.GetCloudflare({});
+      }
+
+      console.log(
+        `the new version answered after ${Math.round((Date.now() - deployedAt) / 1000)} s`,
+      );
 
       // The argument is the stage here, not a repository: the project gets only the stored one.
       const project = yield* client.CreateProject({
@@ -1775,7 +1837,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, signin, signin-agy",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

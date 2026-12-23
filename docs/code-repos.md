@@ -2,7 +2,9 @@
 
 A project's code can live on GitHub or in the deployment itself. A stored
 repository is a git repository in Cloudflare Artifacts, in the namespace
-`<name>-code` (`farstep-code` by default). It needs no GitHub account or App.
+`<name>-code` (`farstep-code` by default). A stage other than `prod` has its own,
+`<name>-code-<stage>`, so a test never touches the code of production.
+It needs no GitHub account or App.
 
 ## Add one
 
@@ -67,7 +69,7 @@ lifecycle). The project's repository changes only when you merge.
 - Deleting a thread or a project removes the copies.
 
 `bun scripts/acceptance.ts copies` tests all of this on a real deployment, with
-no model (the Diag workflow runs it).
+no model ([test deployments](test-deployments.md) run it).
 
 Threads made before the copies pushed branches to the repository itself. They
 keep working: a checkout that exists goes on as it was (an agent's push to the

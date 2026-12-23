@@ -169,5 +169,5 @@ of the project they come from.
 
 Turning it on: Zero Trust enabled on the account, the deploy token given
 **Access: Apps and Policies Edit**, a service token made in Zero Trust for the
-apps, then the repo variable set and a deploy run. Diag stages stay without
+apps, then the repo variable set and a deploy run. Test deployments stay without
 Access (they don't set the variable).

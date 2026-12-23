@@ -1,8 +1,9 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { RESOURCE_PREFIX } from "./DeployConfig.ts";
+import { RESOURCE_PREFIX, artifactsNamespace } from "./DeployConfig.ts";
 import * as Git from "./Git.ts";
 
 /**
@@ -18,9 +19,11 @@ import * as Git from "./Git.ts";
  * repository itself; for them an agent's push to the default branch is refused.
  */
 
-export const Namespace = Cloudflare.Artifacts.Namespace("Code", {
-  namespace: `${RESOURCE_PREFIX}-code`,
-});
+export const Namespace = Effect.flatMap(Stage, (stage) =>
+  Cloudflare.Artifacts.Namespace("Code", {
+    namespace: artifactsNamespace(RESOURCE_PREFIX, "code", stage),
+  }),
+);
 
 export const Binding = Cloudflare.Artifacts.ReadWriteNamespace(Namespace);
 

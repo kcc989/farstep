@@ -36,6 +36,11 @@ const requests = (scriptName: string, namespaceId: string, count: number) => ({
   sum: { requests: count },
 });
 
+const push = (repositoryNamespace: string) => ({
+  dimensions: { repositoryNamespace, eventType: "push" },
+  count: 1,
+});
+
 describe("isResource", () => {
   it("tells this deployment from other stages, copies and apps", () => {
     expect(isResource(at, "api", "farstep-api-prod-pses7r5ialkftzbu")).toBe(true);
@@ -90,6 +95,21 @@ describe("linesOf", () => {
 
     expect(line?.used).toBe(15);
     expect(line?.accountUsed).toBe(115);
+  });
+
+  it("counts the repositories of its own stage only", () => {
+    const repoOperations = ["farstep-memory", "farstep-memory-diag", "farstep-code-diag"].map(push);
+
+    const used = (stage: string) =>
+      linesOf(
+        { prefix: "farstep", stage },
+        { ...NONE, repoOperations },
+        new Set(),
+        "2026-12-22",
+      ).find((line) => line.id === "artifacts-operations")?.used ?? 0;
+
+    expect(used("prod")).toBeGreaterThan(0);
+    expect(used("diag")).toBe(2 * used("prod"));
   });
 
   it("averages each day's stored peak over a month", () => {
