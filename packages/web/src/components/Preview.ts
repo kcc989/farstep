@@ -17,8 +17,8 @@ import { segments } from "../ui/Settings.ts";
  */
 
 const HINT: Record<Preview["state"], string> = {
-  building: "Deploying this change",
-  ready: "Runs this change with test data",
+  building: "Deploying the newest commit",
+  ready: "Runs this change",
   failed: "The last deploy failed",
   none: "",
 };
@@ -33,7 +33,7 @@ const hintOf = (preview: Preview) => {
       : "";
 
   return older
-    ? `${HINT[preview.state] || "Not updated"}. This is commit ${preview.sha.slice(0, 7)}.`
+    ? `${HINT[preview.state] || "Not updated"}. ${preview.sha.slice(0, 7)} runs now.`
     : `${HINT[preview.state]}${missing === "" ? "" : `.${missing}`}`;
 };
 
