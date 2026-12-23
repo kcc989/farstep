@@ -1950,7 +1950,12 @@ const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline:
     change.state === "open" ? autoFixRow(h, summary) : null,
     ReviewFindings(h, {
       key: `findings-${summary.id}-${inline ? "inline" : "rail"}`,
-      props: { projectId: summary.projectId, threadId: summary.id, open: change.state === "open" },
+      props: {
+        projectId: summary.projectId,
+        threadId: summary.id,
+        open: change.state === "open",
+        head: change.head ?? null,
+      },
     }),
     h.div
       .class("pr-card-actions")
@@ -2087,6 +2092,7 @@ const prCard = (
         projectId: summary.projectId,
         threadId: summary.id,
         open: summary.prHead !== undefined && summary.state !== "Resolved",
+        head: summary.prHead ?? null,
       },
     }),
     h.div

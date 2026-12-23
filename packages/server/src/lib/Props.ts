@@ -39,7 +39,11 @@ export const InterceptProps = Schema.TaggedUnion({
     clientId: Schema.optional(Schema.String),
   },
   /** Project files for agents, at CONTEXT_HOST: read, list and save. */
-  Context: { projectId: Schema.String },
+  Context: {
+    projectId: Schema.String,
+    /** Set for a review agent: it saves only into this thread's attachments. */
+    reviewer: Schema.optional(Schema.String),
+  },
   /** A thread tells its project that its summary changed (threads never bind the Project DO). */
   Upcall: { projectId: Schema.String },
 });
