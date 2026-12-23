@@ -1,7 +1,7 @@
 import { type EventDraft, OUTSIDE } from "@farstep/contract/Automation";
 import type { Issue } from "@farstep/contract/Issue";
 import { openProblems, type Review } from "@farstep/contract/ReviewAgent";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { changesOf, type ThreadChange, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Ended } from "./Lifecycle.ts";
@@ -20,33 +20,80 @@ const cut = (text: string) => text.trim().slice(0, TEXT_LIMIT);
 
 /* ---------- threads and their changes ---------- */
 
-/** The change of a thread, on either kind of host. */
-const changeOf = ({ change, prUrl, prHead, branch }: ThreadSummary) => {
-  if (change !== undefined)
-    return {
-      open: change.state === "open",
-      merged: change.state === "merged",
-      conflict: change.state === "open" && change.baseState === "conflict",
+/** One change of a thread, on either kind of host. `line` names it for as long as it lives. */
+const stateOf = (change: ThreadChange) => ({
+  open: change.state === "open",
+  merged: change.state === "merged",
+  conflict: change.state === "open" && change.baseState === "conflict",
+  head: change.head ?? "",
+  line: change.url ?? `${change.repository}:${change.branch}`,
+});
+
+/** What happened to one change of a thread. */
+const ofChange = (
+  previous: ThreadSummary | null,
+  next: ThreadSummary,
+  change: ThreadChange,
+): ReadonlyArray<EventDraft> => {
+  const out: Array<EventDraft> = [];
+  const before = previous === null ? [] : changesOf(previous);
+  const known = before.find((item) => item.repository === change.repository);
+  const was = known === undefined ? null : stateOf(known);
+  const now = stateOf(change);
+
+  const event = (name: EventDraft["name"], key: string, title: string): EventDraft => ({
+    threadId: next.id,
+    url: change.url,
+    name,
+    key,
+    title,
+    text: cut(next.report?.summary ?? ""),
+    facts: {
+      title: next.title,
       repository: change.repository,
       branch: change.branch,
-      head: change.head ?? "",
-      url: null,
-      line: `${change.repository}:${change.branch}`,
-    };
+      commit: now.head,
+      from: "team",
+    },
+  });
 
-  if (prUrl === null) return null;
+  const same = was !== null && was.line === now.line;
 
-  return {
-    open: true,
-    // GitHub says so itself, with a webhook.
-    merged: false,
-    conflict: false,
-    repository: /^https:\/\/[^/]+\/([^/]+\/[^/]+)\//.exec(prUrl)?.[1] ?? "",
-    branch: branch ?? "",
-    head: prHead ?? "",
-    url: prUrl,
-    line: prUrl,
-  };
+  // The same change can open again under its name, so its first commit is in the key.
+  if (now.open && !(same && was.open))
+    out.push(
+      event(
+        "change.opened",
+        change.url ?? `${now.line}@${now.head}`,
+        `Change opened: ${next.title}`,
+      ),
+    );
+  else if (now.open && was?.head !== now.head && now.head !== "")
+    out.push(event("change.updated", `${now.line}@${now.head}`, `New commits on: ${next.title}`));
+
+  if (now.conflict && was?.conflict !== true)
+    out.push(
+      event(
+        "change.conflict",
+        `${now.line}@${now.head}:${next.id}:${next.updatedAt}`,
+        `Cannot merge: ${next.title}`,
+      ),
+    );
+
+  // A Git host can say this too, with a webhook: the key is the same.
+  if (now.merged && !(same && was.merged))
+    out.push(event("change.merged", `${now.line}@${now.head}`, `Merged: ${next.title}`));
+
+  // A stored change has no close button: resolving its thread lets it go.
+  if (
+    now.open &&
+    change.url === null &&
+    next.state === "Resolved" &&
+    previous?.state !== "Resolved"
+  )
+    out.push(event("change.closed", `${now.line}@${now.head}`, `Closed: ${next.title}`));
+
+  return out;
 };
 
 /** What a thread's new summary says has happened since the one before it. */
@@ -87,47 +134,7 @@ export const ofThread = (
       facts: { title: next.title },
     });
 
-  const was = previous === null ? null : changeOf(previous);
-  const now = changeOf(next);
-
-  if (now === null) return out;
-
-  const change = (name: EventDraft["name"], key: string, title: string): EventDraft => ({
-    ...about,
-    name,
-    key,
-    title,
-    text: cut(next.report?.summary ?? ""),
-    facts: {
-      title: next.title,
-      repository: now.repository,
-      branch: now.branch,
-      commit: now.head,
-      from: "team",
-    },
-  });
-
-  const same = was !== null && was.line === now.line;
-
-  // The same change can open again under its name, so its first commit is in the key.
-  if (now.open && !(same && was.open))
-    out.push(
-      change("change.opened", now.url ?? `${now.line}@${now.head}`, `Change opened: ${next.title}`),
-    );
-  else if (now.open && was?.head !== now.head && now.head !== "")
-    out.push(change("change.updated", `${now.line}@${now.head}`, `New commits on: ${next.title}`));
-
-  if (now.conflict && was?.conflict !== true)
-    out.push(
-      change("change.conflict", `${now.line}@${now.head}:${at}`, `Cannot merge: ${next.title}`),
-    );
-
-  if (now.merged && was?.merged !== true)
-    out.push(change("change.merged", `${now.line}@${now.head}`, `Merged: ${next.title}`));
-
-  // A stored change has no close button: resolving its thread lets it go.
-  if (now.open && now.url === null && next.state === "Resolved" && previous?.state !== "Resolved")
-    out.push(change("change.closed", `${now.line}@${now.head}`, `Closed: ${next.title}`));
+  out.push(...changesOf(next).flatMap((change) => ofChange(previous, next, change)));
 
   return out;
 };
@@ -233,7 +240,7 @@ export const ofReview = (review: Review, author: ThreadSummary): EventDraft => {
         ...(review.proof ?? []).map((item) => `- [${item.result}] ${item.title}`),
       ].join("\n"),
     ),
-    url: author.prUrl,
+    url: changesOf(author).find((change) => change.repository === review.repository)?.url ?? null,
     threadId: author.id,
     facts: {
       title: author.title,

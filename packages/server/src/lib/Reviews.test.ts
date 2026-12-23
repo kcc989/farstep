@@ -86,7 +86,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const reviews = make({
     kv,
     thread: () => Effect.sync(() => thread),
-    repositories: Effect.succeed([REPO]),
+    repositories: Effect.succeed([REPO, { ...REPO, slug: "site" }]),
     newThreadId: () => ThreadId.make(`thr_reviewer${(made += 1)}`),
     open: (id) => Effect.succeed(summaryOf(id, "reviewer")),
     send: (_id, _agent, _target, text) => Effect.sync(() => void sent.push(text)),
@@ -100,11 +100,12 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   });
 
   /** The author ends a turn with this commit at its tip. */
-  const push = async (head: string, patch: string) => {
+  const push = async (head: string, patch: string, also: ReadonlyArray<string> = []) => {
     const next: ThreadSummary = {
       ...thread,
-      change: {
-        repository: "notes",
+      changes: ["notes", ...also].map((repository) => ({
+        repository,
+        url: null,
         branch: "farstep/add-import",
         base: "main",
         head,
@@ -113,8 +114,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
         files: 1,
         insertions: 1,
         deletions: 0,
-        state: "open",
-      },
+        state: "open" as const,
+      })),
     };
 
     await run(reviews.authorChanged({ ...thread, state: "Working" }, next));
@@ -123,10 +124,12 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   };
 
   /** The reviewer gives its result and ends its turn. */
-  const answer = async (result: Result) => {
-    const problem = await run(reviews.submit("thr_reviewer1", result));
+  const answer = async (result: Result, from = 1) => {
+    const reviewer = `thr_reviewer${from}`;
 
-    await run(reviews.reviewerChanged(summaryOf(ThreadId.make("thr_reviewer1"), "reviewer")));
+    const problem = await run(reviews.submit(reviewer, result));
+
+    await run(reviews.reviewerChanged(summaryOf(ThreadId.make(reviewer), "reviewer")));
     await run(reviews.advance(author));
 
     return problem;
@@ -176,6 +179,21 @@ it("sends high findings back and closes them when the fix holds", async () => {
   expect(await flow.list()).toMatchObject([{ state: "done", head: "c".repeat(40) }]);
 });
 
+it("reviews each repository's change, and sends all findings at once", async () => {
+  const flow = await project();
+
+  await flow.push("a".repeat(40), "p1", ["site"]);
+  expect(flow.sent).toHaveLength(2);
+
+  await flow.answer({ summary: "", findings: [HIGH] }, 1);
+  expect(flow.asked).toHaveLength(0);
+
+  await flow.answer({ summary: "", findings: [HIGH] }, 2);
+  expect(flow.asked).toHaveLength(1);
+  expect(flow.asked[0]).toMatch(/of notes at a{7}[\s\S]*of site at a{7}/);
+  expect((await flow.list()).map((review) => review.repository)).toEqual(["notes", "site"]);
+});
+
 it("stops after three rounds and tells the owner once", async () => {
   const flow = await project();
 
@@ -210,7 +228,9 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   const a = "a".repeat(40);
   const b = "b".repeat(40);
   const c = "c".repeat(40);
-  const state = async (head: string) => proofState(await flow.list(), head, Date.now());
+
+  const state = async (head: string) =>
+    proofState(await flow.list(), { repository: "notes", head }, Date.now());
 
   await flow.push(a, "p1");
   expect(await state(a)).toBe("running");
@@ -243,6 +263,24 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   await flow.answer({ summary: "", findings: [], proof: [played()] });
   expect(await state(c)).toBe("passed");
   expect(await state(a)).toBe("old");
+});
+
+it("keeps a proof for each repository of one thread", async () => {
+  const flow = await project(VERIFIER);
+  const head = "a".repeat(40);
+
+  await flow.push(head, "p1", ["site"]);
+  await flow.answer({ summary: "", findings: [], proof: [played()] }, 1);
+  await flow.answer(
+    { summary: "", findings: [], proof: [played({ result: "failed", notes: "It is empty." })] },
+    2,
+  );
+
+  const reviews = await flow.list();
+
+  expect(proofState(reviews, { repository: "notes", head }, Date.now())).toBe("passed");
+  expect(proofState(reviews, { repository: "site", head }, Date.now())).toBe("failed");
+  expect(flow.asked[0]).toContain("In site:\n\n");
 });
 
 it("keeps the verifier's kind and keeps it in the list", async () => {

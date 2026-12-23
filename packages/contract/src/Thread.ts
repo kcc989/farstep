@@ -108,6 +108,18 @@ export const ChangeRequest = Schema.Struct({
 
 export type ChangeRequest = typeof ChangeRequest.Type;
 
+/**
+ * A worker's change to one repository of its project. A worker can change several, and has
+ * one of these for each.
+ */
+export const ThreadChange = Schema.Struct({
+  ...ChangeRequest.fields,
+  /** Its pull request on the Git host; null for a repository stored in Farstep. */
+  url: Schema.NullOr(Schema.String),
+});
+
+export type ThreadChange = typeof ThreadChange.Type;
+
 /** The diff of a change request. `truncated`: the patch was cut to fit. */
 export const ChangeDiff = Schema.Struct({
   patch: Schema.String,
@@ -178,6 +190,12 @@ export const ThreadSummary = Schema.Struct({
   prHead: Schema.optionalKey(Schema.String),
   /** The change to a repository stored in Farstep, which has no pull requests. */
   change: Schema.optionalKey(ChangeRequest),
+  /**
+   * The changes to all repositories, first the one that the worker starts in. Missing on
+   * older threads: read them with `changesOf`. `prUrl`, `prHead` and `change` show one of
+   * these, for clients that know only one.
+   */
+  changes: Schema.optionalKey(Schema.Array(ThreadChange)),
   model: Schema.NullOr(ModelChoice),
   report: Schema.NullOr(WorkerReport),
   /** Context window use after the last model call; missing before the first one. */
@@ -201,12 +219,74 @@ export const THREAD_TITLE_LIMIT = 200;
 
 export type ThreadSummary = typeof ThreadSummary.Type;
 
+const CHANGE_URL = /^https?:\/\/[^/]+\/(.+?)\/(?:pull|-\/merge_requests)\/(\d+)/;
+
+/** The repository and number in the web address of a pull request, or null. */
+export const changeAt = (url: string) => {
+  const match = CHANGE_URL.exec(url);
+
+  return match === null ? null : { repository: match[1] ?? "", number: Number(match[2]) };
+};
+
+/** What `changesOf` reads. */
+export type Changed = Pick<ThreadSummary, "change" | "changes" | "prHead" | "prUrl"> & {
+  readonly branch?: string | null;
+};
+
+/** The thread's changes, also of a thread from before it could have several. */
+export const changesOf = (summary: Changed): ReadonlyArray<ThreadChange> => {
+  if (summary.changes !== undefined) return summary.changes;
+
+  if (summary.change !== undefined) return [{ ...summary.change, url: null }];
+
+  if (summary.prUrl === null) return [];
+
+  const change: ThreadChange = {
+    repository: changeAt(summary.prUrl)?.repository ?? "",
+    branch: summary.branch ?? "",
+    base: "",
+    commits: 0,
+    files: 0,
+    insertions: 0,
+    deletions: 0,
+    state: "open",
+    url: summary.prUrl,
+  };
+
+  return [summary.prHead === undefined ? change : { ...change, head: summary.prHead }];
+};
+
+/** The one change that stands for all: the first that is open, else the first. */
+export const mainChangeOf = (changes: ReadonlyArray<ThreadChange>) =>
+  changes.find((change) => change.state === "open") ?? changes[0];
+
+/** A summary with these changes, also in the fields for clients that know only one. */
+export const withChanges = (
+  { change: _change, prHead: _prHead, ...rest }: ThreadSummary,
+  changes: ReadonlyArray<ThreadChange>,
+): ThreadSummary => {
+  const main = mainChangeOf(changes);
+  const summary = { ...rest, changes, prUrl: main?.url ?? null };
+
+  if (main === undefined) return summary;
+
+  if (main.url !== null)
+    return main.head === undefined ? summary : { ...summary, prHead: main.head };
+
+  const { url: _url, ...change } = main;
+
+  return { ...summary, change };
+};
+
 /**
- * Whether auto-fix is on. A change stored in Farstep has it on until the owner turns it off;
- * a pull request on GitHub has it off until they turn it on.
+ * Whether auto-fix is on. With only changes stored in Farstep it is on until the owner turns
+ * it off; with a pull request it is off until they turn it on.
  */
-export const autoFixes = (summary: Pick<ThreadSummary, "autoFix" | "change" | "prUrl">) =>
-  summary.autoFix ?? (summary.prUrl === null && summary.change !== undefined);
+export const autoFixes = (summary: Changed & Pick<ThreadSummary, "autoFix">) => {
+  const changes = changesOf(summary);
+
+  return summary.autoFix ?? (changes.length > 0 && changes.every((change) => change.url === null));
+};
 
 /** The Notice a turn shows when it picks up again after its container stopped. */
 export const RESUMED_NOTICE = "Resumed after the container stopped.";

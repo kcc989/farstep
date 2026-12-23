@@ -1,0 +1,231 @@
+import {
+  codeForkRemote,
+  codeRemote,
+  type Repository,
+  repositoryHost,
+} from "@farstep/contract/Project";
+import type { ThreadChange } from "@farstep/contract/Thread";
+import * as Box from "./Box.ts";
+import * as CodeRepo from "./CodeRepo.ts";
+
+/**
+ * The git steps of a worker's repositories. A project can have several, and the worker has
+ * its branch in each one: the first is where it starts, and it may change any of them. The
+ * scripts run in the workspace; Thread.ts runs them and keeps what they say.
+ */
+
+const quote = Box.quote;
+
+/** A repository in the workspace. */
+export interface Place {
+  readonly repo: Repository;
+  /** Its folder under /workspace. */
+  readonly dir: string;
+  /** The one that the worker starts in. */
+  readonly first: boolean;
+}
+
+const nameOf = (repo: Repository) => repo.slug.split("/").at(-1) ?? "repo";
+
+/** Each repository's folder is its name; a second one with the same name gets its owner's too. */
+export const placesOf = (repos: ReadonlyArray<Repository>): ReadonlyArray<Place> =>
+  repos.map((repo, index) => ({
+    repo,
+    dir: repos.slice(0, index).some((other) => nameOf(other) === nameOf(repo))
+      ? repo.slug.replaceAll("/", "-")
+      : nameOf(repo),
+    first: index === 0,
+  }));
+
+const pathOf = (place: Place) => `/workspace/${quote(place.dir)}`;
+
+/** The remote a workspace clones: the Git host, or the proxy's for a repository stored in Farstep. */
+export const remoteOf = (repo: Repository) =>
+  repositoryHost(repo) === "farstep"
+    ? codeRemote(repo.slug)
+    : `https://github.com/${repo.slug}.git`;
+
+const isStored = (repo: Repository) => repositoryHost(repo) === "farstep";
+
+/** Prints the saved branch, or the host's default when the repository has no such branch. */
+export const defaultOf = (saved: string) =>
+  `git ls-remote --exit-code --heads origin ${quote(saved)} >/dev/null && echo ${quote(saved)} || git ls-remote --symref origin HEAD | sed -n 's|^ref: refs/heads/\\(.*\\)\tHEAD$|\\1|p'`;
+
+/** Clone a repository to read, unless it is there. */
+export const clone = (place: Place) =>
+  `{ [ -d ${pathOf(place)}/.git ] || git clone -q ${quote(remoteOf(place.repo))} ${pathOf(place)}; }`;
+
+export interface Worker {
+  readonly threadId: string;
+  readonly branch: string;
+  /** For a thread forked from another one: that thread's branch and id. */
+  readonly baseBranch: string | null;
+  readonly baseThread: string | null;
+}
+
+/** Whether a remote has a branch. */
+const on = (remote: string, name: string) =>
+  `git ls-remote --exit-code --heads ${remote} ${name} >/dev/null`;
+
+/**
+ * Clone a repository and check the worker's branch out in it. `copied`: the thread's own copy
+ * of a stored repository is there, or must be. Without it the copy is made at the first push,
+ * so a repository that the worker only reads costs nothing. Fails when a step fails.
+ */
+export const checkout = (place: Place, worker: Worker, copied: boolean) => {
+  const { repo } = place;
+  const branch = quote(worker.branch);
+  const start = (from: string) => `git checkout -q -B ${branch} ${from}`;
+  const base = worker.baseBranch === null ? null : quote(worker.baseBranch);
+  const at = pathOf(place);
+
+  if (!isStored(repo))
+    return [
+      clone(place),
+      `cd ${at}`,
+      "git fetch -q origin",
+      [
+        `if ${on("origin", branch)}; then ${start(`origin/${branch}`)}`,
+        ...(base === null ? [] : [`elif ${on("origin", base)}; then ${start(`origin/${base}`)}`]),
+        `else ${start(`"origin/$(${defaultOf(repo.defaultBranch)})"`)}; fi`,
+      ].join("; "),
+    ].join(" && ");
+
+  const copy = quote(codeForkRemote(repo.slug, worker.threadId));
+  const store = quote(codeRemote(repo.slug));
+
+  /*
+   * `origin` is the thread's copy (the repository itself in a checkout from before the
+   * copies), `base` the repository. In order: the thread's own branch, the same branch in the
+   * repository (pushed before the copies), the branch of the thread this one was forked from,
+   * the default branch.
+   */
+  const choices = [
+    ...(copied ? [[on("origin", branch), start(`origin/${branch}`)]] : []),
+    [on("base", branch), start(`base/${branch}`)],
+    ...(base === null || worker.baseThread === null
+      ? []
+      : [
+          [
+            `git fetch -q ${quote(codeForkRemote(repo.slug, worker.baseThread))} ${base} 2>/dev/null`,
+            start("FETCH_HEAD"),
+          ],
+        ]),
+    ...(base === null ? [] : [[on("base", base), start(`base/${base}`)]]),
+  ];
+
+  return [
+    `{ [ -d ${at}/.git ] || git clone -q ${copied ? copy : `-o base ${store}`} ${at}; }`,
+    `cd ${at}`,
+    `{ git remote get-url base >/dev/null 2>&1 || git remote add base ${store}; }`,
+    `{ git remote get-url origin >/dev/null 2>&1 || git remote add origin ${copy}; }`,
+    "git fetch -q base",
+    `${choices.map(([when, then], index) => `${index === 0 ? "if" : "elif"} ${when}; then ${then}`).join("; ")}; else ${start(`base/${quote(repo.defaultBranch)}`)}; fi`,
+  ].join(" && ");
+};
+
+/** Go to a repository that the worker may have changed. */
+const enter = ({ repo, dir, first }: Place, branch: string) =>
+  [
+    `cd /workspace/${quote(dir)} 2>/dev/null || exit 0`,
+    "B=origin; git remote get-url base >/dev/null 2>&1 && B=base",
+    `D=${quote(repo.defaultBranch)}; git rev-parse -q --verify "$B/$D" >/dev/null || D=$(git symbolic-ref -q --short "refs/remotes/$B/HEAD" | sed "s|^$B/||")`,
+    // Another branch in a repository beside the first is one that the agent only looks at.
+    first
+      ? "true"
+      : `case "$(git branch --show-current)" in ${quote(branch)}|"$D") ;; *) exit 0;; esac`,
+  ].join("\n");
+
+/** Commit what is not committed. Prints "work" when the repository has work of the thread. */
+export const commit = (place: Place, branch: string, title: string) =>
+  [
+    enter(place, branch),
+    `if [ -z "$(git status --porcelain)" ] && git merge-base --is-ancestor HEAD "$B/$D" 2>/dev/null; then exit 0; fi`,
+    "git add -A",
+    `git diff --cached --quiet && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || git commit -q -m ${quote(`WIP: ${title}`)}`,
+    "echo work",
+  ].join("\n");
+
+/** Whether tracked files have changes that are not committed: then it prints "dirty". */
+export const dirty = (place: Place, branch: string) =>
+  [
+    enter(place, branch),
+    '[ -z "$(git status --porcelain --untracked-files=no)" ] || echo dirty',
+  ].join("\n");
+
+const DIFF_MARK = "--farstep-change-diff--";
+
+export const DIFF_LIMIT = 300_000;
+
+/** Push the branch when it has commits of its own, and print what `workOf` reads. */
+export const push = (place: Place, branch: string) => {
+  const { repo } = place;
+  const stored = isStored(repo);
+
+  return [
+    enter(place, branch),
+    // The saved name can be an old one, so a Git host is asked.
+    stored ? "true" : `N=$(${defaultOf(repo.defaultBranch)}); D=\${N:-$D}`,
+    'git fetch -q "$B" "+refs/heads/$D:refs/remotes/$B/$D" 2>/dev/null',
+    'COMMITS=$(git rev-list --count "$B/$D..HEAD")',
+    '[ "$COMMITS" -gt 0 ] || exit 0',
+    `SAID=$(git -c advice.pushUpdateRejected=false push -q origin HEAD:refs/heads/${quote(branch)} 2>&1) || echo "push:$(echo "$SAID" | tail -n 3 | tr '\\n' ' ')"`,
+    'echo "into:$D"',
+    'echo "commits:$COMMITS"',
+    'echo "head:$(git rev-parse HEAD)"',
+    'git diff --shortstat "$B/$D...HEAD"',
+    ...(stored
+      ? [
+          'if git merge-base --is-ancestor "$B/$D" HEAD; then echo base:current; elif git merge-tree --write-tree HEAD "$B/$D" >/dev/null 2>&1; then echo base:behind; else echo base:conflict; fi',
+          'echo "patch:$(git diff "$B/$D...HEAD" | git patch-id --stable | cut -d" " -f1)"',
+          `echo ${DIFF_MARK}`,
+          `git diff "$B/$D...HEAD" | head -c ${DIFF_LIMIT + 1}`,
+        ]
+      : []),
+  ].join("\n");
+};
+
+export interface Work {
+  /** With no address yet: the thread knows its pull request. */
+  readonly change: ThreadChange;
+  /** The diff, for a stored repository. */
+  readonly patch: string;
+  /** Why the push failed, or null. */
+  readonly problem: string | null;
+}
+
+/** What `push` said, or null when the branch has no commit of its own. */
+export const workOf = (repo: Repository, branch: string, output: string): Work | null => {
+  const cut = output.indexOf(`${DIFF_MARK}\n`);
+  const said = cut === -1 ? output : output.slice(0, cut);
+  const line = (name: string) => new RegExp(`^${name}:(.+)$`, "m").exec(said)?.[1]?.trim() ?? null;
+  const commits = Number(line("commits") ?? "0");
+  const head = line("head");
+  const base = line("into");
+  const stands = line("base");
+  const patch = line("patch");
+
+  if (!Number.isSafeInteger(commits) || commits < 1 || head === null || base === null) return null;
+
+  const change: ThreadChange = {
+    repository: repo.slug,
+    branch,
+    base,
+    head,
+    commits,
+    ...CodeRepo.shortStat(said),
+    state: "open",
+    url: null,
+  };
+
+  const placed: ThreadChange =
+    stands === "current" || stands === "behind" || stands === "conflict"
+      ? { ...change, baseState: stands }
+      : change;
+
+  return {
+    change: patch !== null && /^[0-9a-f]{40,64}$/.test(patch) ? { ...placed, patch } : placed,
+    patch: cut === -1 ? "" : output.slice(cut + DIFF_MARK.length + 1),
+    problem: line("push"),
+  };
+};

@@ -2004,6 +2004,11 @@ button.model-picker {
   gap: 12px;
 }
 
+.pr-autofix:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
 .pr-autofix-text {
   display: flex;
   flex-direction: column;

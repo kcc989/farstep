@@ -210,15 +210,18 @@ const proofCount = (proof: ReadonlyArray<Proof>) => {
 };
 
 /**
- * What the change at `head` can show for itself. Only "passed" is proof. "old": the proof is
+ * What the change to `repository` at `head` can show for itself; a thread can have a change
+ * in each of several repositories. Only "passed" is proof. "old": the proof is
  * about another commit. "incomplete": a scenario could not run, or the run had no result.
  */
 export const proofState = (
   reviews: ReadonlyArray<Review>,
-  head: string,
+  { repository, head }: { readonly repository: string; readonly head: string },
   now: number,
 ): "none" | "running" | "old" | "failed" | "incomplete" | "passed" => {
-  const review = reviews.find((item) => item.agentId === VERIFIER.id);
+  const review = reviews.find(
+    (item) => item.agentId === VERIFIER.id && item.repository === repository,
+  );
 
   if (review === undefined || review.state === "skipped") return "none";
 

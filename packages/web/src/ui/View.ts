@@ -92,6 +92,13 @@ export const modelLabel = (choice: ModelChoice, credentials: ReadonlyArray<Crede
 };
 
 /** The number at the end of a pull request URL. */
+/** The name of the Git host that an address is on. */
+export const hostName = (url: string) => {
+  const host = /^https?:\/\/([^/]+)/.exec(url)?.[1] ?? "the Git host";
+
+  return host === "github.com" ? "GitHub" : host;
+};
+
 export const prNumber = (url: string) => url.split("/").at(-1) ?? "";
 
 const MINUTE = 60_000;

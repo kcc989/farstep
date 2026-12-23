@@ -1,5 +1,10 @@
 import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Checks";
-import { type ChangeDiff, type ChangeRequest, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  changesOf,
+  type ChangeDiff,
+  type ThreadChange,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { mergeProblem, type Review as AgentReview } from "@farstep/contract/ReviewAgent";
 import type { MergeMethod } from "@farstep/contract/Project";
@@ -38,14 +43,22 @@ export interface Deps {
     slug: string,
     job: string,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
-  /** Push the caller's commits and open its change. */
-  readonly open: (title: string, body: string) => Effect.Effect<Result, never, RuntimeContext>;
-  readonly storedDiff: (threadId: string) => Effect.Effect<ChangeDiff, never, RuntimeContext>;
+  /** Push the caller's commits and open its changes: all, or the one to a repository. */
+  readonly open: (
+    title: string,
+    body: string,
+    repository: string | null,
+  ) => Effect.Effect<Result, never, RuntimeContext>;
+  readonly storedDiff: (
+    threadId: string,
+    repository: string,
+  ) => Effect.Effect<ChangeDiff, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
   readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
   /** Merge a thread's change, if its tip is still `head`. A string is why not. */
   readonly land: (
     threadId: string,
+    repository: string,
     head: string,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** How the project prefers to merge. */
@@ -81,7 +94,7 @@ export interface Deps {
 const change = {
   type: "string",
   description:
-    "Which change: a thread id, or owner/name#12 for a GitHub pull request. Omit for this thread's own change.",
+    "Which change: a thread id, or owner/name#12 for a GitHub pull request. Omit for this thread's own change. A thread that changed several repositories has one change for each: change_list and change_open name them.",
 };
 
 /** The JSON Schema of a tool's arguments, by name. */
@@ -135,7 +148,15 @@ export const TOOLS = [
   tool(
     "change_open",
     "Open the change of this thread for review: a GitHub pull request, or a change request when the repository is stored in Farstep. Commit your work first; this pushes the branch. When the change is open already, it pushes and gives the change back.",
-    { title: { type: "string" }, body: { type: "string" } },
+    {
+      title: { type: "string" },
+      body: { type: "string" },
+      repository: {
+        type: "string",
+        description:
+          "Open only the change to this repository. Omit to open one for each repository that you committed to.",
+      },
+    },
     ["title", "body"],
     false,
   ),
@@ -188,6 +209,7 @@ export const Args = Schema.Struct({
   offset: Schema.optional(Schema.Number),
   title: Schema.optional(Schema.String),
   body: Schema.optional(Schema.String),
+  repository: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
   check: Schema.optional(Schema.String),
 });
@@ -202,7 +224,19 @@ export type Target =
       readonly number: number;
       readonly thread: ThreadSummary | undefined;
     }
-  | { readonly host: null; readonly change: ChangeRequest; readonly thread: ThreadSummary };
+  | { readonly host: null; readonly change: ThreadChange; readonly thread: ThreadSummary };
+
+/** A change stored in Farstep, when its thread has several: the thread's id and the repository. */
+const STORED_REF = /^([^:#/\s]+):(\S+)$/;
+
+/** How one of a thread's changes is named, in the answers and in `change` again. */
+const nameOf = (thread: ThreadSummary, item: ThreadChange, hosts: ReadonlyArray<Host>) => {
+  const pull = pullAt(hosts, item.url);
+
+  if (pull !== null) return `${pull.slug}#${pull.number}`;
+
+  return changesOf(thread).length > 1 ? `${thread.id}:${item.repository}` : thread.id;
+};
 
 const PR_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 
@@ -231,23 +265,36 @@ export const targetOf = (deps: Deps, name: string) =>
         host: remote.host,
         slug: remote.slug,
         number: named.number,
-        thread: threads.find((item) => item.prUrl?.toLowerCase() === url),
+        thread: threads.find((item) =>
+          changesOf(item).some((made) => made.url?.toLowerCase() === url),
+        ),
       };
 
       return target;
     }
 
-    const thread = threads.find((item) => item.id === wanted);
+    const [, holder = wanted, repository = null] = STORED_REF.exec(wanted) ?? [];
+    const thread = threads.find((item) => item.id === holder);
 
     if (thread === undefined) return yield* refused(`This project has no thread ${wanted}.`);
 
-    if (thread.change !== undefined) {
-      const target: Target = { host: null, change: thread.change, thread };
+    const all = changesOf(thread);
+    const made = repository === null ? all : all.filter((item) => item.repository === repository);
+    const open = made.filter((item) => item.state === "open");
+    const [only, ...more] = open.length > 0 ? open : made.slice(0, 1);
+
+    if (more.length > 0)
+      return yield* refused(
+        `The thread "${thread.title}" has several changes. Name one: ${open.map((item) => nameOf(thread, item, hosts)).join(", ")}.`,
+      );
+
+    if (only !== undefined && only.url === null) {
+      const target: Target = { host: null, change: only, thread };
 
       return target;
     }
 
-    const own = pullAt(hosts, thread.prUrl);
+    const own = pullAt(hosts, only?.url ?? null);
 
     if (own === null)
       return yield* refused(
@@ -263,7 +310,9 @@ export const targetOf = (deps: Deps, name: string) =>
 
 /** How a change is named in the answers, and in `change` again. */
 export const refOf = (target: Target) =>
-  target.host !== null ? `${target.slug}#${target.number}` : target.thread.id;
+  target.host !== null
+    ? `${target.slug}#${target.number}`
+    : nameOf(target.thread, target.change, []);
 
 type CheckRow = Check;
 
@@ -335,7 +384,9 @@ const list = (deps: Deps) =>
         host.openPulls(slug).pipe(
           Effect.map((rows) =>
             rows.map((row) => {
-              const thread = threads.find((item) => item.prUrl === row.url);
+              const thread = threads.find((item) =>
+                changesOf(item).some((made) => made.url === row.url),
+              );
 
               return `- ${slug}#${row.number} ${row.title}${row.state === "draft" ? " (draft)" : ""}${thread === undefined ? "" : ` (thread ${thread.id})`}`;
             }),
@@ -346,11 +397,12 @@ const list = (deps: Deps) =>
     );
 
     const stored = threads.flatMap((thread) =>
-      thread.change === undefined
-        ? []
-        : [
-            `- ${thread.id} ${thread.title} (${thread.change.repository}, ${thread.change.files} files, +${thread.change.insertions} -${thread.change.deletions})`,
-          ],
+      changesOf(thread)
+        .filter((item) => item.url === null && item.state === "open")
+        .map(
+          (item) =>
+            `- ${nameOf(thread, item, [])} ${thread.title} (${item.repository}, ${item.files} files, +${item.insertions} -${item.deletions})`,
+        ),
     );
 
     const lines = [...stored, ...pulls.flat()];
@@ -373,8 +425,21 @@ const describeRemark = (remark: Remark) => {
   }
 };
 
+const repositoryOf = (target: Target) =>
+  target.host === null ? target.change.repository : target.slug;
+
 const reviewsOf = (deps: Deps, target: Target) =>
-  target.thread === undefined ? Effect.succeed([]) : deps.reviews(target.thread.id);
+  target.thread === undefined
+    ? Effect.succeed([])
+    : deps
+        .reviews(target.thread.id)
+        .pipe(
+          Effect.map((all) =>
+            all.filter(
+              (review) => review.repository.toLowerCase() === repositoryOf(target).toLowerCase(),
+            ),
+          ),
+        );
 
 const read = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
@@ -423,7 +488,7 @@ const diff = (deps: Deps, target: Target, offset: number) =>
     const patch =
       target.host === null
         ? yield* deps
-            .storedDiff(target.thread.id)
+            .storedDiff(target.thread.id, target.change.repository)
             .pipe(Effect.map((found) => `${found.patch}${found.truncated ? "\n(cut here)" : ""}`))
         : yield* target.host
             .pullDiff(target.slug, target.number)
@@ -503,7 +568,7 @@ const merge = (deps: Deps, target: Target) =>
     if (!verdict.ok) return fail(verdict.message);
 
     if (target.thread !== undefined) {
-      const problem = yield* deps.land(target.thread.id, ci.sha);
+      const problem = yield* deps.land(target.thread.id, repositoryOf(target), ci.sha);
 
       if (problem !== null) return fail(`Not merged: ${problem}`);
 
@@ -610,7 +675,7 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
       return title === ""
         ? fail("Give a title.")
-        : yield* deps.open(title.slice(0, 200), args.body ?? "");
+        : yield* deps.open(title.slice(0, 200), args.body ?? "", args.repository?.trim() || null);
     }
 
     const target = yield* targetOf(deps, args.change ?? "");
