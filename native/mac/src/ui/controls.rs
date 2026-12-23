@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use rune::{Align, El, PopupItem, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
+use rune::{Align, El, PopupMenu, ScrollSpec, Side, Tx, col, el, row};
 
 use super::flat;
 use super::parts::{elevate, icon, label, window_head, window_page};
@@ -222,33 +222,16 @@ pub fn chat_effort(s: &State) -> Option<Effort> {
     resolve_controls(s.data.controls.as_ref()?).effort
 }
 
-/// What an effort's row in the model menu is called, apart from the ids of models.
-fn effort_row(effort: Option<Effort>) -> String {
-    format!("effort:{}", effort.map_or("default", effort_id))
-}
-
-fn effort_rows() -> impl Iterator<Item = Option<Effort>> {
+/// The efforts of the model menu below the message box; `None` is the default.
+pub fn chat_efforts() -> impl Iterator<Item = Option<Effort>> {
     std::iter::once(None).chain(EFFORTS.into_iter().map(Some))
 }
 
-/// The efforts, for the model menu below the message box (`effortRow` in `ModelMenu.ts`).
-pub fn effort_menu(s: &State) -> Option<PopupMenu> {
-    s.data.controls.as_ref()?;
-    let current = chat_effort(s);
-    let rows = effort_rows().map(|effort| {
-        let name = effort.map_or("Default", effort_label);
-        PopupItem::new(effort_row(effort), name).checked(effort == current)
-    });
-    Some(PopupMenu::new().items(rows))
-}
-
-/// Saves the picked effort for this chat; false when the row is not an effort.
-pub fn pick_chat_effort(s: &mut State, picked: &str) -> bool {
-    let Some(effort) = effort_rows().find(|effort| effort_row(*effort) == picked) else { return false };
+/// Saves the effort picked for this chat.
+pub fn set_chat_effort(s: &mut State, effort: Option<Effort>) {
     let mut patch = empty_patch();
     patch.effort = Some(effort);
     save_controls(s, patch);
-    true
 }
 
 fn default_effort_text(view: &ControlsView, scope: ControlsScope) -> String {

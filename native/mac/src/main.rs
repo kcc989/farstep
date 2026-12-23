@@ -33,6 +33,7 @@ mod mcp_app;
 mod mcp_input;
 mod memory;
 mod merging;
+mod model_menu;
 mod models;
 mod page;
 mod plugins;

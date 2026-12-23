@@ -1,21 +1,22 @@
 //! Pieces many screens share: icons, state glyphs, the composer, elevations.
 
 use rune::tok::TextStyle;
-use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Shortcut, Tx, canvas, col, el, row, text};
+use rune::{Color, Cycle, El, Icon, LineCap, PopupItem, PopupMenu, Shape, Tx, canvas, col, el, row, text};
 
-use crate::app::{Route, State, effort_label, entry_at, model_name, navigate, provider_name, set_thread_model};
-use crate::app::{inherited_model, new_chat_current, new_chat_options, pick_new_chat_model};
-use crate::beside::{go, on_side};
+use crate::app::{Route, State, effort_label, entry_at, model_name, navigate, provider_name};
+use crate::app::{inherited_model, new_chat_current, new_chat_options};
+use crate::beside::go;
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Effort, Entry, EntryMessageDirection};
 use crate::generated::contract::{ModelChoice, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::model_menu::{Place, is_open, toggle};
 use crate::models::{FRONT, Offer, key_of, offer_for, value_of};
 use crate::theme::{self, sans};
 use crate::ui::context::format_bytes;
-use crate::ui::controls::{chat_effort, effort_menu, pick_chat_effort};
+use crate::ui::controls::chat_effort;
 use crate::ui::look;
 use crate::web::duration;
 
@@ -169,44 +170,6 @@ fn offer_name(offer: &Offer) -> String {
     if offer.account.is_empty() { name } else { format!("{name} ({})", offer.account) }
 }
 
-/// A menu like Claude's (`ModelMenu`): names only, a check on the current one, number keys, the
-/// owner's list in their order with its end under "More models", a muted note at the foot.
-fn model_menu(
-    options: &[Offer],
-    current: &str,
-    default_label: Option<String>,
-    effort: Option<PopupMenu>,
-    note: &str,
-) -> PopupMenu {
-    let mut menu = PopupMenu::new();
-    let front = options.iter().take(FRONT).map(|offer| (offer.value.clone(), offer_name(offer)));
-    let rows = default_label.map(|label| (String::new(), label)).into_iter().chain(front);
-    for (index, (value, title)) in rows.enumerate() {
-        let mut item = PopupItem::new(menu_id(&value), title).checked(value == current);
-        if index < 9
-            && let Ok(shortcut) = (index + 1).to_string().parse::<Shortcut>()
-        {
-            item = item.key_equivalent(shortcut);
-        }
-        menu = menu.item(item);
-    }
-    if options.len() > FRONT {
-        let more = options[FRONT..]
-            .iter()
-            .map(|offer| PopupItem::new(menu_id(&offer.value), offer_name(offer)).checked(offer.value == current));
-        menu = menu.separator().submenu("More models", PopupMenu::new().items(more));
-    }
-    if let Some(effort) = effort {
-        menu = menu.separator().submenu("Effort", effort);
-    }
-    menu.separator().item(PopupItem::new("note", note).enabled(false))
-}
-
-/// Menu ids must not be empty: the default row is "default".
-fn menu_id(value: &str) -> String {
-    if value.is_empty() { "default".to_owned() } else { value.to_owned() }
-}
-
 /// The picker below the message box: the model's name, and after it one quiet word, such as the
 /// effort (`.composer-foot .model-picker`).
 fn picker_button(s: &State, p: &Palette, shown: String, after: Option<&'static str>) -> El {
@@ -226,15 +189,21 @@ fn picker_button(s: &State, p: &Palette, shown: String, after: Option<&'static s
     picker
 }
 
-/// The menu of a model in Project settings, General.
+/// The menu of a model field in a form, such as Project settings: the owner's list with its end
+/// under "More models".
 pub fn settings_model_menu(s: &State, own: Option<&ModelChoice>) -> PopupMenu {
     let (options, current) = options_with(s, own);
-    model_menu(&options, &current, None, None, "Change the list in Settings > Models.")
+    let item = |offer: &Offer| PopupItem::new(offer.value.clone(), offer_name(offer)).checked(offer.value == current);
+    let mut menu = PopupMenu::new().items(options.iter().take(FRONT).map(item));
+    if options.len() > FRONT {
+        menu = menu.separator().submenu("More models", PopupMenu::new().items(options[FRONT..].iter().map(item)));
+    }
+    menu.separator().item(PopupItem::new("note", "Change the list in Settings > Models.").enabled(false))
 }
 
 /// The owner's list, and the value that stands for `own` in it. A model that is not in the
 /// list comes first, so the picker still shows it (`modelOptions`).
-fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {
+pub fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {
     let mut options = new_chat_options(s);
     let Some(own) = own else { return (options, String::new()) };
     let value = value_of(own);
@@ -248,15 +217,22 @@ fn options_with(s: &State, own: Option<&ModelChoice>) -> (Vec<Offer>, String) {
 }
 
 /// The model picked for the thread on show; `None` for the project default.
-fn thread_choice(s: &State) -> Option<&ModelChoice> {
+pub fn thread_choice(s: &State) -> Option<&ModelChoice> {
     s.data.thread.as_ref().and_then(|thread| thread.model.as_ref())
 }
 
 /// The sign-in that the thread on show runs on, known from its first message on.
-fn thread_runs_on(s: &State) -> Option<&'static str> {
+pub fn thread_runs_on(s: &State) -> Option<&'static str> {
     let choice = thread_choice(s)?;
     let credential = s.data.credentials.iter().find(|credential| credential.id == choice.credential_id)?;
     Some(provider_name(credential.provider))
+}
+
+/// The picker's button while its menu is open (`.model-picker[aria-expanded="true"]`).
+fn lit(button: El, s: &State, p: &Palette, place: Place) -> El {
+    let open = is_open(s, place);
+    let button = if open { button.fill(theme::mix(p.ink, p.sheet, 0.07)) } else { button };
+    button.expanded(open)
 }
 
 /// The model picker in the composer, with the chat's effort: "Opus 5.6 Low".
@@ -269,7 +245,9 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
         None => "Model and effort".to_owned(),
     };
     let effort: Option<Effort> = chat_effort(s);
-    picker_button(s, p, shown, effort.map(effort_label)).help(&help).on_press(pick_thread_model)
+    lit(picker_button(s, p, shown, effort.map(effort_label)), s, p, Place::Chat)
+        .help(&help)
+        .on_press(|s: &mut State| toggle(s, Place::Chat))
 }
 
 /// Home's `.model-picker`: the model a new chat starts on, or Connect a model.
@@ -278,19 +256,8 @@ pub fn home_model_picker(s: &State, p: &Palette) -> El {
         return picker_button(s, p, "Connect a model".to_owned(), None)
             .on_press(|s: &mut State| navigate(s, Route::Models));
     };
-    picker_button(s, p, model_name(&current.model), None).on_press(|s: &mut State, tx: &mut Tx| {
-        let selected = new_chat_current(s).map(|offer| offer.value).unwrap_or_default();
-        let note = "New chats start on this model. Change the list in Settings > Models.";
-        tx.popup_menu(
-            model_menu(&new_chat_options(s), &selected, None, None, note),
-            "model-picker",
-            |s: &mut State, picked, _| {
-                if let Some(value) = picked.filter(|value| value.contains('|')) {
-                    pick_new_chat_model(s, value);
-                }
-            },
-        );
-    })
+    lit(picker_button(s, p, model_name(&current.model), None), s, p, Place::Home)
+        .on_press(|s: &mut State| toggle(s, Place::Home))
 }
 
 /// The New project dialog's picker (`.model-picker`): the model the project's threads start on.
@@ -309,49 +276,11 @@ pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form
         .radius(999.0)
         .hover_fill(theme::mix(p.ink, p.sheet, 0.07))
         .child(label(shown, style, p.ink.c()));
-    let Some(option) = option else { return link(picker, Route::Models) };
-    let selected = option.value.clone();
+    if option.is_none() {
+        return link(picker, Route::Models);
+    }
     let chevron = icon(&icons::CHEVRON_DOWN_W22, 12.0, p.ink2.c());
-    picker.child(chevron).on_press(move |s: &mut State, tx: &mut Tx| {
-        let note = "The project's threads start on this model. Each can use another.";
-        let menu = model_menu(&new_chat_options(s), &selected, None, None, note);
-        tx.popup_menu(menu, "new-project-model", |s: &mut State, picked, _| {
-            let picked = picked.filter(|value| value.contains('|')).map(str::to_owned);
-            if let (Some(form), Some(value)) = (crate::projects::form(s), picked) {
-                form.picked = Some(value);
-            }
-        });
-    })
-}
-
-/// The composer's model menu: the project default, then the owner's list.
-pub fn pick_thread_model(s: &mut State, tx: &mut Tx) {
-    let default = match inherited_model(s) {
-        Some(choice) => format!("Default ({})", model_name(&choice.model)),
-        None => "Default".to_owned(),
-    };
-    let note = match thread_runs_on(s) {
-        Some(provider) => format!("Runs on {provider}. Change the list in Settings > Models."),
-        None => "Change the list in Settings > Models.".to_owned(),
-    };
-    let (options, current) = options_with(s, thread_choice(s).or(inherited_model(s)));
-    let current = if thread_choice(s).is_some() { current } else { String::new() };
-    let menu = model_menu(&options, &current, Some(default), effort_menu(s), &note);
-    let right = s.right;
-    tx.popup_menu(menu, s.at("model-picker"), move |s: &mut State, picked, _| {
-        let Some(value) = picked else { return };
-        if on_side(s, right, |s| pick_chat_effort(s, value)) {
-            return;
-        }
-        let model = match value {
-            "default" => None,
-            _ => match value.split_once('|') {
-                Some((id, model)) => Some(ModelChoice { credential_id: id.to_owned(), model: model.to_owned() }),
-                None => return,
-            },
-        };
-        on_side(s, right, |s| set_thread_model(s, model));
-    });
+    lit(picker, s, p, Place::NewProject).child(chevron).on_press(|s: &mut State| toggle(s, Place::NewProject))
 }
 
 /// `.icon-button`: a 36px square around a 17px icon, filled on hover.

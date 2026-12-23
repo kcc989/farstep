@@ -407,6 +407,8 @@ pub struct State {
     pub tools_open: bool,
     /// The usage panel over the ring below the message box is open.
     pub usage_open: bool,
+    /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
+    pub model_menu: Option<crate::model_menu::Menu>,
     /// The MCP connection whose tools show under it in the controls editor.
     pub controls_expanded: Option<String>,
     /// Why the last change to the controls did not save.
@@ -704,6 +706,7 @@ impl Default for State {
             renaming: None,
             tools_open: false,
             usage_open: false,
+            model_menu: None,
             new_chat_model: crate::config::here().new_chat_model,
             share: None,
             models: crate::models::Page::default(),
@@ -963,6 +966,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.renaming = None;
         s.tools_open = false;
         s.usage_open = false;
+        s.model_menu = None;
         s.share = None;
         s.models.adding = None;
         s.models.notice = None;
