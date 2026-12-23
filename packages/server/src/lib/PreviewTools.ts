@@ -66,6 +66,33 @@ export const TOOLS = [
   ),
 ];
 
+/**
+ * The verifier's: they name no change, because it has one. An answer about another commit, or
+ * the logs of production with what visitors sent, is nothing for it.
+ */
+export const PROOF_TOOLS = [
+  ChangeTools.tool(
+    "preview_read",
+    "Read where the commit that you check runs as a real deployment with test keys, or why it does not.",
+    {},
+    [],
+    true,
+  ),
+  ChangeTools.tool(
+    "app_errors",
+    "Read the errors that the change's preview logged, grouped. New errors take up to a minute to show.",
+    { minutes: { type: "number", description: "How far back. Default 60, at most 4320." } },
+    [],
+    true,
+  ),
+];
+
+/** The change that a verifier checks, as `change` names it, and the one commit of it. */
+export interface Checked {
+  readonly change: string;
+  readonly head: string;
+}
+
 export const Args = Schema.Struct({
   change: Schema.optional(Schema.String),
   app: Schema.optional(Schema.Literals(["preview", "production"])),
@@ -162,6 +189,45 @@ const reasonOf = (preview: Preview | null) => {
   }
 };
 
+/** Where a preview runs, and what differs from production. */
+const placeOf = (preview: Preview) => [
+  ...preview.addresses,
+  "Its storage is its own and starts empty. Its keys are test keys.",
+  ...(preview.left.length === 0
+    ? []
+    : [
+        `It lacks these bindings, because they cannot be kept apart from production: ${preview.left.join(", ")}.`,
+      ]),
+];
+
+/** The same for the verifier, which cannot wait for a pipeline. */
+const reasonForChecked = (preview: Preview | null) => {
+  if (preview?.state === "building") return "A pipeline still runs, so ask again later.";
+
+  return preview?.state === "ready" ? "The preview serves another commit." : reasonOf(preview);
+};
+
+/** For the verifier: another commit's address proves nothing, so it is not given. */
+const readChecked = (deps: Deps, checked: Checked) =>
+  Effect.gen(function* () {
+    const { preview } = yield* found(deps, checked.change);
+
+    if (preview?.state === "ready" && preview.sha === checked.head)
+      return ChangeTools.ok(
+        [`The commit ${short(checked.head)} that you check runs at:`, ...placeOf(preview)].join(
+          "\n",
+        ),
+      );
+
+    return ChangeTools.ok(
+      [
+        `The commit ${short(checked.head)} that you check has no preview now.`,
+        reasonForChecked(preview),
+        "Without a preview, use the checkout.",
+      ].join("\n"),
+    );
+  });
+
 const read = (deps: Deps, name: string) =>
   Effect.gen(function* () {
     const { ref, head, preview } = yield* found(deps, name);
@@ -170,13 +236,7 @@ const read = (deps: Deps, name: string) =>
       return ChangeTools.ok(
         [
           `The preview of ${ref} serves its newest commit ${short(head)}:`,
-          ...preview.addresses,
-          "Its storage is its own and starts empty. Its keys are test keys.",
-          ...(preview.left.length === 0
-            ? []
-            : [
-                `It lacks these bindings, because they cannot be kept apart from production: ${preview.left.join(", ")}.`,
-              ]),
+          ...placeOf(preview),
         ].join("\n"),
       );
 
@@ -230,3 +290,11 @@ export const call = (deps: Deps, name: string, args: Args) =>
   (name === "preview_read" ? read(deps, args.change ?? "") : errors(deps, args)).pipe(
     Effect.catch((error) => Effect.succeed(ChangeTools.fail(error.message))),
   );
+
+/** The same for the verifier, whatever change or app the call names. */
+export const callChecked = (deps: Deps, checked: Checked, name: string, args: Args) =>
+  name === "preview_read"
+    ? readChecked(deps, checked).pipe(
+        Effect.catch((error) => Effect.succeed(ChangeTools.fail(error.message))),
+      )
+    : call(deps, name, { minutes: args.minutes, change: checked.change, app: "preview" });

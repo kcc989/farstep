@@ -541,9 +541,15 @@ export const make = (deps: Deps) => {
     reviewer: (id: string) =>
       kv.get(ThreadSummary, reviewerKey(id)).pipe(Effect.map(Option.getOrNull)),
 
-    /** Whether this thread is the one that runs a change. */
-    runs: (id: string) =>
-      ofReviewer(id).pipe(Effect.map((stored) => stored?.agentId === VERIFIER.id)),
+    /** The change that this thread runs, with the commit it checks; null when it only reads. */
+    runBy: (id: string) =>
+      ofReviewer(id).pipe(
+        Effect.map((stored) =>
+          stored === null || stored.agentId !== VERIFIER.id
+            ? null
+            : { change: `${stored.threadId}:${stored.repository}`, head: stored.head },
+        ),
+      ),
 
     /** A reviewer's thread changed: with the end of its turn, the review ends. */
     reviewerChanged: (next: ThreadSummary) =>

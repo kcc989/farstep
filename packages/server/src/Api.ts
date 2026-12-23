@@ -2331,7 +2331,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             threadId,
             kind: info.kind === "conversation" ? "chat" : self.kind,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
-            runs: self.kind === "reviewer" && (yield* project.runsChange(threadId)),
+            runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
           },
           body.value,
         );
