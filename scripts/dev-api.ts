@@ -2770,6 +2770,22 @@ let passkeys: Array<Passkey> = [
   { id: "pk1", name: "iCloud Keychain", createdAt: Date.now() - 86_400_000 },
 ];
 
+// The person who just claimed a deployment has no name and no passkey.
+if (process.env["FARSTEP_DEV_FRESH"] === "1") {
+  passkeys = [];
+  members = members.map((item) =>
+    item.id === "u1"
+      ? {
+          ...item,
+          name: "Owner",
+          email: "u1@users.farstep.invalid",
+          passkeys: 0,
+          providers: [],
+        }
+      : item,
+  );
+}
+
 const providers = new Map<OAuthProvider, string>([["github", "Iv1.0123456789abcdef"]]);
 
 const authSettings = (): AuthSettings => ({

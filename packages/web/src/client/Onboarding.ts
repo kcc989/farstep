@@ -4,32 +4,31 @@ import type { GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
 import type { Preferences } from "@farstep/contract/Preferences";
 import type { Project } from "@farstep/contract/Project";
+import type { Member } from "@farstep/contract/User";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
 
 /** The steps of the welcome flow, in order. */
-export const SetupStep = Schema.Literals(["model", "tools", "deploys", "you", "chat"]);
+export const SetupStep = Schema.Literals(["model", "account", "chat", "tools", "deploys", "you"]);
 
 export type SetupStep = typeof SetupStep.Type;
 
-export const SETUP_STEPS: ReadonlyArray<SetupStep> = SetupStep.literals;
+/** The way to a first answer. */
+export const FIRST_STEPS: ReadonlyArray<SetupStep> = ["model", "account", "chat"];
+
+export type LaterStep = Exclude<SetupStep, "model" | "account" | "chat">;
 
 /**
- * The steps one person sees. GitHub, Linear and Cloudflare are set up once
- * for the whole deployment, so only an admin gets those steps. Unknown role (still loading): all.
+ * What makes Farstep better and can wait. GitHub, Linear and Cloudflare are set up once
+ * for the whole deployment, so only an admin gets those. Unknown role (still loading): all.
  */
-export const stepsFor = (role: "admin" | "member" | null): ReadonlyArray<SetupStep> =>
-  role === "member"
-    ? SETUP_STEPS.filter((step) => step !== "tools" && step !== "deploys")
-    : SETUP_STEPS;
+export const laterStepsFor = (role: Member["role"] | null): ReadonlyArray<LaterStep> =>
+  role === "member" ? ["you"] : ["tools", "deploys", "you"];
 
 /** How many of these steps are done. */
 export const doneCount = (steps: ReadonlyArray<SetupStep>, done: ReadonlySet<SetupStep>) =>
   steps.filter((step) => done.has(step)).length;
-
-/** Steps that a deployment needs before agents can work. The others are optional. */
-export const REQUIRED_STEPS: ReadonlySet<SetupStep> = new Set(["model"]);
 
 /** What the setup steps look at. Each part is null until it loads. */
 export interface SetupFacts {
@@ -39,6 +38,7 @@ export interface SetupFacts {
   readonly cloudflare: CloudflareStatus | null;
   readonly preferences: Preferences | null;
   readonly projects: ReadonlyArray<Project> | null;
+  readonly member: Member | null;
 }
 
 /**
@@ -50,6 +50,10 @@ export const doneSteps = (facts: SetupFacts): ReadonlySet<SetupStep> => {
 
   if (facts.credentials?.some((credential) => credential.status !== "failed") === true)
     done.add("model");
+
+  // A way back in that does not depend on this browser's storage.
+  if (facts.member !== null && facts.member.passkeys + facts.member.providers.length > 0)
+    done.add("account");
 
   const github = facts.github !== null && facts.github.app !== null;
   const linear = facts.linear?.workspace != null;
@@ -76,7 +80,7 @@ export const isFresh = (facts: SetupFacts) =>
  * This device's place in the welcome flow:
  * - null: never opened it. Home opens it once on a fresh deployment.
  * - "seen": opened it. Home shows a small "Finish setting up" card instead.
- * - "done": finished or closed it. Nothing more is shown.
+ * - "done": closed the card. Nothing more is shown.
  */
 
 export const OnboardingMark = Schema.Literals(["seen", "done"]);
@@ -111,7 +115,36 @@ export const MarkOnboarding = Command.make(
     }),
 );
 
-/** First messages to offer on the last step. GitHub ones only when GitHub is connected. */
+const STEP_KEY = "farstep.onboarding.step";
+const DRAFT_KEY = "farstep.onboarding.draft";
+
+const inTab = <A>(use: (storage: Storage) => A, otherwise: A): A => {
+  try {
+    return use(globalThis.sessionStorage);
+  } catch {
+    return otherwise;
+  }
+};
+
+const isStep = Schema.is(SetupStep);
+
+/** The step this tab was on: a reload, or the way back from a provider, goes on from there. */
+export const readStep = (): SetupStep => {
+  const value = inTab((storage) => storage.getItem(STEP_KEY), null);
+
+  return isStep(value) ? value : "model";
+};
+
+export const keepStep = (step: SetupStep) =>
+  inTab((storage) => storage.setItem(STEP_KEY, step), undefined);
+
+/** A message written on Home before there was a model to answer it. The chat step has it. */
+export const keepFirstMessage = (text: string) =>
+  inTab((storage) => storage.setItem(DRAFT_KEY, text), undefined);
+
+export const readFirstMessage = () => inTab((storage) => storage.getItem(DRAFT_KEY), null) ?? "";
+
+/** First messages to offer on the chat step. GitHub ones only when GitHub is connected. */
 export const starterPrompts = (github: boolean): ReadonlyArray<string> => [
   "Give me a short tour of what you can do here, then ask what I'm working on.",
   "Search the web for this week's most important AI news and summarize it in five bullets.",
@@ -119,7 +152,5 @@ export const starterPrompts = (github: boolean): ReadonlyArray<string> => [
     ? [
         "List the GitHub repositories you can reach and suggest one small, useful improvement for the most active one.",
       ]
-    : [
-        "Write a small Python script that renames the photos in a folder by the date they were taken.",
-      ]),
+    : ["Make me a page to track my habits this week, with boxes I can check."]),
 ];

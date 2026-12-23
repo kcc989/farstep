@@ -8278,13 +8278,6 @@ button.attach-chip:hover {
   gap: 16px;
 }
 
-.welcome-kicker {
-  margin: 0 0 6px;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
-  font-weight: 500;
-}
-
 .welcome-body {
   display: grid;
   align-items: start;
@@ -8292,9 +8285,19 @@ button.attach-chip:hover {
   grid-template-columns: 224px minmax(0, 1fr);
 }
 
-.welcome-steps {
+.welcome-rail {
   position: sticky;
   top: 24px;
+}
+
+.welcome-later {
+  padding: 0 10px;
+  margin: 22px 0 6px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.welcome-steps {
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -8356,21 +8359,34 @@ button.attach-chip:hover {
 }
 
 .welcome-step-text {
-  display: flex;
   min-width: 0;
-  flex-direction: column;
   padding-top: 1px;
-  gap: 2px;
-}
-
-.welcome-step-name {
   font-size: 13.5px;
   font-weight: 500;
 }
 
-.welcome-step-meta {
-  color: var(--ink-3);
-  font-size: 12px;
+.welcome-account {
+  display: flex;
+  max-width: 340px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.welcome-account .field {
+  width: 100%;
+}
+
+.welcome-account p,
+.welcome-done {
+  margin: 0;
+}
+
+.welcome-done {
+  display: flex;
+  align-items: center;
+  color: var(--ink-2);
+  gap: 6px;
 }
 
 .welcome-panel {
@@ -8495,28 +8511,40 @@ button.attach-chip:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .welcome-steps {
+  .welcome-rail {
     position: static;
-    flex-direction: row;
+    display: flex;
+    align-items: center;
     overflow-x: auto;
+  }
+
+  .welcome-steps {
+    flex-direction: row;
+  }
+
+  .welcome-later {
+    width: 1px;
+    height: 20px;
+    flex: none;
+    padding: 0;
+    margin: 0 8px;
+    background: var(--line);
+    font-size: 0;
   }
 
   .welcome-step {
     width: auto;
     flex: none;
+    white-space: nowrap;
   }
 
   /* Numbers only, and the name of the step you are on. */
   .welcome-step:not(.current) .welcome-step-text {
     display: none;
   }
-
-  .welcome-step-meta {
-    display: none;
-  }
 }
 
-/* "Finish setting up" on Home */
+/* What is next in the setup, on Home */
 
 .setup-card {
   display: flex;

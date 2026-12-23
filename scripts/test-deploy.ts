@@ -217,6 +217,9 @@ const claim = async (api: string, owner: string, code: string) => {
   throw new Error("The new deployment could not be claimed.");
 };
 
+const startsUnclaimed = (config: TestConfig) =>
+  config.checks.some(({ name }) => name === "first-run");
+
 const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
   // The log of a run is public. Without a token that the person already has, nobody could
   // sign in to a deployment that stays, and the token cannot be printed there.
@@ -265,15 +268,23 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
   const api = addressOf("api");
   const web = addressOf("web");
 
-  await claim(api, owner, code);
-  await settle(`${api}/health`);
-
   const env = environment({
     ...deployEnv,
     FARSTEP_API: api,
     FARSTEP_WEB_URL: web,
     FARSTEP_TOKEN: owner,
   });
+
+  // This check is the person who installed it: it claims the deployment and connects the model.
+  if (startsUnclaimed(config)) {
+    await settle(`${api}/health`);
+    await settle(web);
+
+    return { stage, env };
+  }
+
+  await claim(api, owner, code);
+  await settle(`${api}/health`);
 
   for (const [provider, name] of Object.entries(config.keys))
     if (
@@ -337,9 +348,12 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
     if (inCi) say(`::group::${name}`);
 
     const passed = await bun(
-      ["scripts/acceptance.ts", name, ...(name === "vault" ? [stage] : [])],
+      name === "first-run"
+        ? ["scripts/first-run.ts"]
+        : ["scripts/acceptance.ts", name, ...(name === "vault" ? [stage] : [])],
       {
         ...env,
+        FARSTEP_MODELS: config.models.join(","),
         FARSTEP_DEBUG: name === "smoke" ? "1" : "",
       },
     );
@@ -412,6 +426,9 @@ const configOf = () => {
   const config = Schema.decodeUnknownSync(TestConfig, { onExcessProperty: "error" })(
     JSON.parse(text),
   );
+
+  if (startsUnclaimed(config) && (config.checks.length > 1 || config.keep))
+    throw new Error("first-run needs a deployment with no owner: it runs alone, and is not kept.");
 
   // With the usual key in the environment, a model answers without a word in the settings.
   return (process.env["OPENROUTER_API_KEY"] ?? "") === ""

@@ -37,6 +37,12 @@ const FAILED = "sign-in-failed";
 
 const CONNECT_NOTICE = "Sign in here first. Then you can connect the app on this Mac.";
 
+const CLAIMED_NOTICE =
+  "This Farstep already has an owner, so its claim link does not work any more. Sign in instead.";
+
+const WRONG_CODE_NOTICE =
+  "The code in that link was not accepted. Copy the whole link, or paste the code here.";
+
 export class SignInError extends Schema.TaggedError<SignInError>()("SignInError", {
   message: Schema.String,
 }) {}
@@ -290,12 +296,22 @@ export class StartSession extends Command.Service<StartSession>()("farstep/Start
       Effect.gen(function* () {
         yield* Session.loadServedUrl;
 
+        const claims = globalThis.location.hash.includes("claim=");
+
         const notice = yield* finishFromLink.pipe(Effect.orElseSucceed(() => null));
         const session = yield* Session.resolveSession;
 
         const connects = session === "needs-token" && Session.waitingConnect() !== null;
 
-        return { session, notice: notice ?? (connects ? CONNECT_NOTICE : null) };
+        // A claim link that did not make this browser the owner.
+        const unclaimed =
+          claims && session === "needs-token"
+            ? CLAIMED_NOTICE
+            : claims && session === "unclaimed"
+              ? WRONG_CODE_NOTICE
+              : null;
+
+        return { session, notice: notice ?? unclaimed ?? (connects ? CONNECT_NOTICE : null) };
       }),
     ),
   );

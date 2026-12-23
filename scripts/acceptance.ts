@@ -277,6 +277,22 @@ const program = Effect.gen(function* () {
       threads.filter((thread) => thread.kind === "worker"),
     );
 
+  /** Only the models in FARSTEP_MODELS are offered, so a test never picks a dearer one. */
+  const offerOnly = Effect.fn(function* (provider: "openrouter-key") {
+    const models = (process.env["FARSTEP_MODELS"] ?? "").split(",").filter((id) => id !== "");
+
+    if (models.length === 0) return;
+
+    const settings = yield* client.GetModelSettings({});
+    const favorites = models.map((model) => ({ provider, model }) as const);
+
+    const hidden = (settings.defaults ?? []).filter(
+      (entry) => entry.provider === provider && !models.includes(entry.model),
+    );
+
+    yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });
+  });
+
   switch (command) {
     case "orchestrator": {
       const project = yield* newProject(`acceptance-orchestrator-${Date.now()}`);
@@ -560,6 +576,13 @@ const program = Effect.gen(function* () {
       break;
     }
 
+    case "models": {
+      // After a person's own sign-in: a test never picks a dearer model.
+      yield* offerOnly("openrouter-key");
+
+      return;
+    }
+
     case "key": {
       // Store a model key as a credential, so `smoke` on a test deployment gets a real reply.
       const key = process.env["FARSTEP_MODEL_KEY"] ?? "";
@@ -583,19 +606,7 @@ const program = Effect.gen(function* () {
       if (!(Option.isSome(last) && AuthStep.guards.Done(last.value)))
         return yield* Effect.fail(new Error("key: the key was not stored"));
 
-      // Only these OpenRouter models are offered, so a test never picks a dearer one.
-      const models = (process.env["FARSTEP_MODELS"] ?? "").split(",").filter((id) => id !== "");
-
-      if (provider === "openrouter-key" && models.length > 0) {
-        const settings = yield* client.GetModelSettings({});
-        const favorites = models.map((model) => ({ provider, model }) as const);
-
-        const hidden = (settings.defaults ?? []).filter(
-          (entry) => entry.provider === provider && !models.includes(entry.model),
-        );
-
-        yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });
-      }
+      if (provider === "openrouter-key") yield* offerOnly(provider);
 
       console.log(`key: stored for ${provider}`);
 

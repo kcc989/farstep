@@ -33,14 +33,17 @@ import { ComposerFocus, PlusMenu } from "./Composer.ts";
 import { holdChat, newProjectId, takeChat } from "../client/PendingChat.ts";
 import {
   doneSteps,
+  FIRST_STEPS,
   isFresh,
+  keepFirstMessage,
+  keepStep,
+  laterStepsFor,
   MarkOnboarding,
   OnboardingMark,
   readOnboarding,
   type SetupFacts,
-  type SetupStep,
+  SetupStep,
   doneCount,
-  stepsFor,
 } from "../client/Onboarding.ts";
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
@@ -115,6 +118,7 @@ const NewChatMessage = UiSchema.TaggedEnum({
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   /** The credentials or chats loaded: a fresh deployment opens the welcome flow once. */
   LoadedSetup: {},
+  OpenedSetup: { step: SetupStep },
   ClosedSetupCard: {},
 });
 
@@ -182,6 +186,20 @@ export const NewChatPage = Html.component({
 
         if (text === "" && $.model.files.length === 0) return $.model;
 
+        // Nothing can answer yet: go to the model step, and keep the words for the chat step.
+        // Files cannot come along, so with files the person stays here and is told.
+        if (AsyncResult.getOrElse($.queries.credentials, () => null)?.length === 0) {
+          if ($.model.files.length > 0)
+            return $.evolve({ error: "Connect a model first, then send this." });
+
+          keepFirstMessage(text);
+          keepStep("model");
+
+          return $.run(
+            Navigation.Welcome.push({}).pipe(Command.map(() => NewChatMessage.Navigated())),
+          );
+        }
+
         const projectId = newProjectId();
 
         holdChat(projectId, { text, files: $.model.files, choice });
@@ -220,6 +238,7 @@ export const NewChatPage = Html.component({
           linear: null,
           cloudflare: null,
           preferences: null,
+          member: null,
         });
 
         // The welcome page marks this device "seen", so Home opens it only once.
@@ -228,6 +247,13 @@ export const NewChatPage = Html.component({
               Navigation.Welcome.replace({}).pipe(Command.map(() => NewChatMessage.Navigated())),
             )
           : $.model;
+      },
+      OpenedSetup: ($, { step }) => {
+        keepStep(step);
+
+        return $.run(
+          Navigation.Welcome.push({}).pipe(Command.map(() => NewChatMessage.Navigated())),
+        );
       },
       ClosedSetupCard: ($) =>
         $.evolve({ onboarding: "done" }).run(
@@ -250,18 +276,15 @@ export const NewChatPage = Html.component({
 
       return h.section.class("page new-chat").children(
         model.onboarding === "seen"
-          ? setupCard(
-              h,
-              stepsFor(AsyncResult.getOrElse(h.queries.me, () => null)?.member.role ?? null),
-              {
-                credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
-                projects: AsyncResult.getOrElse(h.queries.projects, () => null),
-                github: AsyncResult.getOrElse(h.queries.github, () => null),
-                linear: AsyncResult.getOrElse(h.queries.linear, () => null),
-                cloudflare: AsyncResult.getOrElse(h.queries.cloudflare, () => null),
-                preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
-              },
-            )
+          ? setupCard(h, {
+              credentials: AsyncResult.getOrElse(h.queries.credentials, () => null),
+              projects: AsyncResult.getOrElse(h.queries.projects, () => null),
+              github: AsyncResult.getOrElse(h.queries.github, () => null),
+              linear: AsyncResult.getOrElse(h.queries.linear, () => null),
+              cloudflare: AsyncResult.getOrElse(h.queries.cloudflare, () => null),
+              preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
+              member: AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null,
+            })
           : null,
         h.div.class("new-chat-mark").children(mark(h, 52)),
         h.h1.class("new-chat-title").children("What can I help with?"),
@@ -375,17 +398,22 @@ export const NewChatPage = Html.component({
     ]),
   );
 
-/** "Finish setting up" on Home, after the welcome flow was opened and left before the end. */
-const setupCard = (
-  h: Html.H<typeof NewChatMessage.Type>,
-  steps: ReadonlyArray<SetupStep>,
-  facts: SetupFacts,
-) => {
+/** On Home, after the welcome flow was opened: what is next, until all is done or it is closed. */
+const setupCard = (h: Html.H<typeof NewChatMessage.Type>, facts: SetupFacts) => {
+  // A card that changes its mind as answers arrive is noise.
+  if (facts.credentials === null || facts.projects === null || facts.member === null) return null;
+
   const done = doneSteps(facts);
+  const steps = [...FIRST_STEPS, ...laterStepsFor(facts.member.role)];
+  const next = steps.find((step) => !done.has(step));
+
+  if (next === undefined) return null;
+
+  const first = FIRST_STEPS.includes(next);
+
+  if (!first && Object.values(facts).includes(null)) return null;
 
   const count = doneCount(steps, done);
-
-  if (count === steps.length) return null;
 
   return h.div.class("setup-card").children(
     h.span
@@ -395,18 +423,15 @@ const setupCard = (
     h.div
       .class("setup-card-text")
       .children(
-        h.span.class("setup-card-title").children("Finish setting up Farstep"),
         h.span
-          .class("setup-card-meta")
-          .children(
-            done.has("model")
-              ? `${count} of ${steps.length} steps done`
-              : "Connect a model so chats can answer",
-          ),
+          .class("setup-card-title")
+          .children(first ? "Finish setting up Farstep" : "Get more from Farstep"),
+        h.span.class("setup-card-meta").children(`Next: ${stepNext[next]}`),
       ),
-    h.a
+    h.button
       .class("button button-small", !done.has("model") && "button-primary")
-      .attr("href", AppRoute.Welcome.href())
+      .attr("type", "button")
+      .on("click", NewChatMessage.OpenedSetup({ step: next }))
       .children("Continue"),
     h.button
       .class("icon-button")
@@ -416,6 +441,16 @@ const setupCard = (
       .children(icon(h, "close", 15)),
   );
 };
+
+/** What a step gives, for the card on Home. */
+const stepNext = {
+  model: "connect a model, so chats can answer",
+  account: "add a passkey, so you can sign in again",
+  chat: "send your first message",
+  tools: "connect GitHub or Linear, so agents can open pull requests",
+  deploys: "choose where your projects go live",
+  you: "tell agents how you like to work",
+} as const satisfies Record<SetupStep, string>;
 
 /* ---------- Chat: a conversation, opened at once for a new one ---------- */
 
