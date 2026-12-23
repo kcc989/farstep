@@ -40,7 +40,7 @@ Agents improve this setup as they learn how you work. When you correct the same 
 
 - You see each change as a card in the chat, with the reason, the changed lines and **Undo**.
 - An agent can also add buttons over the message box of the project chat, for work that you start again and again. A press sends the button's message.
-- Project instructions, new buttons, hooks, plugins, permissions and changes for all projects wait until you press **Apply**. The agent goes on with its task meanwhile.
+- A change waits until you press **Apply**. The agent goes on with its task meanwhile. Only the removal of a button takes effect at once.
 - Agents cannot change what they are allowed to do, your keys, the people in a project or spending limits.
 
 **Plugins > Changes by agents** lists all of them.

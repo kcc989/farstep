@@ -1119,7 +1119,7 @@ const program = Effect.gen(function* () {
         unlistedHost: PROBE_UNLISTED_HOST,
       });
 
-      // The probe's workspace asked for a skill, which takes effect, and a hook, which waits.
+      // The probe's workspace asked for a skill and a hook, which both wait.
       const at = { projectId: project.id };
       const edits = yield* client.ListAgentEdits(at);
       const skill = edits.find((edit) => edit.title === "Skill probe");
@@ -1134,7 +1134,7 @@ const program = Effect.gen(function* () {
           Effect.catch((error) => Effect.succeed(String(error))),
         );
 
-      const applied = yield* decide(hook, "apply");
+      const applied = [yield* decide(hook, "apply"), yield* decide(skill, "apply")];
       const during = yield* client.ListCustomizations(at);
       const undone = [yield* decide(hook, "undo"), yield* decide(skill, "undo")];
       const after = yield* client.ListCustomizations(at);
@@ -1167,9 +1167,10 @@ const program = Effect.gen(function* () {
         buttonWaitsAndUndoes: buttons.join("|") === "|applied|Probe|undone|",
         automationUndoes: automations.join() === "1,undone,0",
         claudeWriteRefused: result.claudeWriteStatus === 403,
-        skillAppliedAtOnce: skill?.state === "applied" && before.items.length === 1,
+        skillWaits: skill?.state === "proposed" && before.items.length === 0,
+        skillApplies: applied[1] === "applied" && during.items.length === 1,
         hookWaits: hook?.state === "proposed" && before.settings.hooks.length === 0,
-        hookApplies: applied === "applied" && during.settings.hooks.join() === "Stop",
+        hookApplies: applied[0] === "applied" && during.settings.hooks.join() === "Stop",
         changesUndone:
           undone.join() === "undone,undone" &&
           after.items.length === 0 &&

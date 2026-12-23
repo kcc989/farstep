@@ -34,10 +34,10 @@ it("lets an agent reach only what says how agents work", () => {
     expect(targetOf(path)).toBeNull();
 });
 
-it("asks a person for what runs by itself, gives a permission or holds everywhere", () => {
-  expect(asksOf(SKILL, skill(""), null, false)).toBeNull();
-  expect(asksOf(".claude/skills/notes/form.md", "Text", null, false)).toBeNull();
-  expect(asksOf(SKILL, null, skill(""), false)).toBeNull();
+it("asks a person before any change to what later agents follow", () => {
+  expect(asksOf(SKILL, skill(""), null, false)).not.toBeNull();
+  expect(asksOf(".claude/skills/notes/form.md", "Text", null, false)).not.toBeNull();
+  expect(asksOf(SKILL, null, skill(""), false)).not.toBeNull();
 
   for (const text of [
     skill("allowed-tools: Bash\n"),
