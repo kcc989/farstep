@@ -45,6 +45,12 @@ const KNOWN_SCRIPTS = ["lint", "typecheck", "test", "build"];
 /** The files that say how Wrangler deploys a repository. */
 export const WRANGLER_FILES = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"] as const;
 
+/** The file of `cf`, Cloudflare's newer tool. It calls Wrangler, and sends the same requests. */
+export const CF_FILES = ["cloudflare.config.ts"] as const;
+
+/** The tool that a repository is set up for. */
+export type DeployTool = "wrangler" | "cf";
+
 export const LOCKFILES = [
   "bun.lock",
   "bun.lockb",
@@ -255,12 +261,12 @@ const packageManager = (lockfile: string | null) => {
 
 /**
  * What a repository without a CI file gets: install, then its known package.json
- * scripts. `deploys`: then its `deploy` script, or Wrangler when it has a Wrangler file.
+ * scripts. `deploys`: then its `deploy` script, or the tool whose file it has.
  */
 export const defaultSteps = (
   packageJson: string | null,
   lockfile: string | null,
-  deploys: { readonly wrangler: boolean } | null = null,
+  deploys: { readonly tool: DeployTool | null } | null = null,
 ) => {
   const manifest =
     packageJson === null
@@ -279,9 +285,9 @@ export const defaultSteps = (
       ? null
       : scripts["deploy"] !== undefined
         ? `${manager.run} deploy`
-        : deploys.wrangler
-          ? "npx --yes wrangler deploy"
-          : null;
+        : deploys.tool === null
+          ? null
+          : `npx --yes ${deploys.tool} deploy`;
 
   const deploy: StepOptions | null =
     deployCommand === null ? null : { name: "deploy", command: deployCommand, deploy: true };
@@ -314,7 +320,7 @@ export const keepLog = (text: string) => {
 };
 
 /** Why a pipeline that had to deploy did not. */
-export const NO_DEPLOY_NOTE = `Nothing says how to deploy this repository. Add a Wrangler file (wrangler.jsonc), a deploy script in package.json, or a step with deploy: true in ${CI_FILE}.`;
+export const NO_DEPLOY_NOTE = `Nothing says how to deploy this repository. Add a Wrangler file (wrangler.jsonc) or cloudflare.config.ts, a deploy script in package.json, or a step with deploy: true in ${CI_FILE}.`;
 
 const HOSTNAME = "(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}";
 
@@ -324,9 +330,12 @@ const OWN_ADDRESS = new RegExp(
   "g",
 );
 
-/** Wrangler's line for a custom domain or a route: `  shop.example.com (custom domain)`. */
+/**
+ * Wrangler's line for a custom domain or a route: `  shop.example.com (custom domain)`. `cf` draws
+ * a line at its left.
+ */
 const DOMAIN_LINE = new RegExp(
-  `^\\s*(${HOSTNAME})(?:/\\*)? \\((?:custom domain|zone name: )`,
+  `^[\\s|│]*(${HOSTNAME})(?:/\\*)? \\((?:custom domain|zone name: )`,
   "gm",
 );
 

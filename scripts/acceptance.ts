@@ -112,6 +112,58 @@ const protocol = RpcClient.layerProtocolHttp({
   ),
 }).pipe(Layer.provide([RpcSerialization.layerNdjson, FetchHttpClient.layer]));
 
+/** Asks until the answer is good, or gives the last one. */
+const askUntil = <A, E, R>(
+  ask: Effect.Effect<A, E, R>,
+  good: (value: A) => boolean,
+  limit: number,
+) =>
+  Effect.gen(function* () {
+    const from = Date.now();
+    let value = yield* ask;
+
+    // Not more often: an object that is asked all the time keeps its old code after a deploy.
+    while (!good(value) && Date.now() - from < limit) {
+      yield* Effect.sleep("20 seconds");
+      value = yield* ask;
+    }
+
+    return value;
+  });
+
+/** An app with static files, a database and a deploy, for the preview check. */
+const previewFiles = (title: string) => ({
+  "wrangler.jsonc": JSON.stringify({
+    name: "shop",
+    main: "index.js",
+    compatibility_date: "2026-08-01",
+    assets: { directory: "public", run_worker_first: ["/api/*"] },
+    d1_databases: [{ binding: "DB", database_name: "shop", database_id: crypto.randomUUID() }],
+  }),
+  "public/index.html": `<!doctype html><h1>${title}</h1>`,
+  "migrations/0001_items.sql":
+    "CREATE TABLE items (name TEXT); INSERT INTO items VALUES ('from the migration');",
+  "index.js": `export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname === "/api/fault") throw new Error("a fault for app_errors");
+    return Response.json((await env.DB.prepare("SELECT name FROM items").all()).results);
+  },
+};
+`,
+  ".farstep/ci.ts": `export default {
+  deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "npx --yes wrangler deploy && npx --yes wrangler d1 migrations apply DB --remote", deploy: true }); } },
+};
+`,
+});
+
+const readPage = (url: string) =>
+  Effect.promise(() =>
+    fetch(url).then(
+      (response) => response.text(),
+      () => "",
+    ),
+  );
+
 /** Five small tasks every credential must finish. */
 const TASKS = [
   "Add a CONTRIBUTING.md with one paragraph on running the checks. Open a PR.",
@@ -1219,6 +1271,20 @@ const program = Effect.gen(function* () {
       const project = yield* newProject(`acceptance-pipeline-${Date.now()}`);
       const name = `acceptance-${Date.now().toString(36)}`;
 
+      // The network of its steps: package managers, and the Api's own address.
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        name: "Acceptance pipeline",
+        setupScript: "",
+        envVars: "",
+        network: "limited",
+        packageManagers: true,
+        allowedHosts: [new URL(apiUrl).hostname],
+        secrets: [],
+        secretValues: {},
+      });
+
+      yield* client.UpdateProject({ projectId: project.id, environmentId: environment.id });
       yield* client.CreateCodeRepo({ projectId: project.id, name });
 
       const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
@@ -1235,6 +1301,8 @@ export default async function build(ci: any): Promise<void> {
   });
   await Promise.all([
     installed.runner(check("node", 'node -e "console.log(require(process.argv[1])(3))" is-odd && test -z "$CLOUDFLARE_API_TOKEN"')),
+    // The Api is a Worker in the account that the request leaves from, as each preview is.
+    installed.runner(check("reach", 'echo "reached $(curl -s ${apiUrl}/health -o /dev/null -w "%{http_code}")"')),
     installed.runner({ ...check("env", 'echo "mark $MARK on $FARSTEP_BRANCH"'), env: { MARK: "from-env" } }),
   ]);
   await installed.runner({
@@ -1352,14 +1420,15 @@ git push -q origin HEAD:endless`,
 
       const checks = {
         ended: first.pipeline.state === "success",
-        fourSteps:
-          first.pipeline.steps.length === 4 &&
+        fiveSteps:
+          first.pipeline.steps.length === 5 &&
           first.pipeline.steps.every((step) => step.state === "success"),
         installLog: first.log("install").includes("install-ran"),
         workspaceHandedOn: first.log("node").includes("true"),
+        reachesOwnWorkers: first.log("reach").includes("reached 200"),
         envLog: first.log("env").includes("mark from-env on main"),
         deployLog: first.log("ship").includes("deploy-ran"),
-        summary: summary.state === "success" && summary.checks.length === 4,
+        summary: summary.state === "success" && summary.checks.length === 5,
         cached:
           second.pipeline.state === "success" && !second.log("install").includes("install-ran"),
         endlessFails: endless.pipeline.state === "failure" && endless.pipeline.note !== null,
@@ -1591,6 +1660,154 @@ process.exit(1);
       console.log(JSON.stringify({ ...checks, status, state, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "preview": {
+      // The preview of a change from the push to its removal, on Cloudflare: static files, a
+      // database with its migration, an error, a second push, and the end of the change. It needs
+      // a real token, which it makes for this deployment and deletes at the end.
+      const stage = repo;
+      const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+      const prefix = (process.env["FARSTEP_NAME"] ?? "farstep").toLowerCase();
+
+      const call = async <T>(path: string, init: RequestInit = {}): Promise<Answer<T>> =>
+        JSON.parse(
+          (await askCloudflare(path, init, process.env["CLOUDFLARE_API_TOKEN"] ?? "")).text,
+        );
+
+      const scripts = Effect.promise(() =>
+        call<ReadonlyArray<{ readonly id: string }>>(`/accounts/${accountId}/workers/scripts`),
+      ).pipe(Effect.map((answer) => answer.result.map(({ id }) => id)));
+
+      const vault = (yield* scripts).find((id) => id.startsWith(`${prefix}-vault-${stage}-`)) ?? "";
+
+      const secrets = `/accounts/${accountId}/workers/scripts/${vault}/secrets`;
+
+      yield* Effect.promise(() =>
+        placeTokens({
+          call,
+          accountId,
+          worker: vault,
+          prefix: `${prefix} ${stage}`,
+          wanted: { usage: false, deploys: true },
+          old: { usage: "", deploys: "" },
+          say: (text) => console.log(text),
+        }),
+      );
+
+      const tokenIds = (yield* Effect.promise(() =>
+        call<ReadonlyArray<{ readonly name: string }>>(secrets),
+      )).result.flatMap(({ name }) =>
+        name.startsWith(`${SECRETS.deploys}_MADE_`) ? [name.slice(name.lastIndexOf("_") + 1)] : [],
+      );
+
+      // The name of a second secret has the id. Without one, the token there is not from here.
+      if (tokenIds.length === 0) {
+        console.log(
+          "::warning::The preview check did not run: the Cloudflare token of this run may not make tokens. Give it Account API Tokens: Edit.",
+        );
+
+        return;
+      }
+
+      const run = Effect.gen(function* () {
+        const status = yield* askUntil(
+          client.GetCloudflare({}),
+          ({ account }) => account !== null,
+          5 * MINUTE,
+        );
+
+        const project = yield* client.CreateProject({
+          name: `acceptance-preview-${Date.now()}`,
+          instructions: "",
+          repositories: [],
+        });
+
+        const name = `preview-${Date.now().toString(36)}`;
+
+        yield* client.UpdateProject({ projectId: project.id, deploys: true });
+        yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+        const work = (threadId: ThreadId | null, title: string) =>
+          Effect.gen(function* () {
+            const from = Date.now();
+
+            const { threadId: thread, change } = yield* client.ProbeWork({
+              projectId: project.id,
+              threadId,
+              title,
+              files: previewFiles(title),
+            });
+
+            const preview = yield* askUntil(
+              client.GetPreview({ threadId: thread }),
+              (card) => card?.state === "failed" || (card?.state === "ready" && card.sha !== ""),
+              6 * MINUTE,
+            );
+
+            console.log(
+              JSON.stringify({
+                title,
+                commits: change?.commits,
+                state: preview?.state,
+                note: preview?.note,
+                seconds: Math.round((Date.now() - from) / 1000),
+              }),
+            );
+
+            return { thread, preview, address: preview?.addresses[0] ?? "" };
+          });
+
+        const first = yield* work(null, "One");
+        const page = yield* readPage(first.address);
+        const rows = yield* readPage(`${first.address}/api/items`);
+        const fault = yield* readPage(`${first.address}/api/fault`);
+        const second = yield* work(first.thread, "Two");
+
+        const newPage = yield* askUntil(
+          readPage(first.address),
+          (text) => text.includes("Two"),
+          MINUTE,
+        );
+
+        const start = new URL(first.address === "" ? "https://none" : first.address).hostname
+          .split("-")
+          .slice(0, 2)
+          .join("-");
+
+        yield* client.DeleteProject({ projectId: project.id });
+
+        const left = yield* askUntil(
+          scripts.pipe(Effect.map((all) => all.filter((id) => id.startsWith(`${start}-`)))),
+          (all) => all.length === 0,
+          3 * MINUTE,
+        );
+
+        return {
+          connected: status.account !== null,
+          ready: first.preview?.state === "ready",
+          staticFiles: page.includes("One"),
+          migrated: rows.includes("from the migration"),
+          throws: fault.includes("1101"),
+          sameAddress: second.address === first.address,
+          newCommit: newPage.includes("Two"),
+          removed: start.startsWith("fsp-") && left.length === 0,
+        };
+      });
+
+      const forget = Effect.promise(async () => {
+        for (const id of tokenIds)
+          await call(`/accounts/${accountId}/tokens/${id}`, { method: "DELETE" });
+      });
+
+      const checks = yield* run.pipe(Effect.ensuring(forget));
+      const pass = Object.values(checks).every(Boolean);
+
+      console.log(JSON.stringify({ ...checks, pass }));
 
       if (!pass) process.exitCode = 1;
 
@@ -1980,7 +2197,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, flow, signin, signin-agy",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));
