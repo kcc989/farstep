@@ -3484,10 +3484,6 @@ input.chip-input {
   font-size: 12px;
 }
 
-.auto-routines {
-  margin-top: 0;
-}
-
 .auto-routines .schedule-list {
   margin-top: 12px;
 }
@@ -6377,12 +6373,15 @@ input.search-input:focus {
   }
 
   .offer .button-row {
-    justify-content: flex-end;
-    margin: 0;
+    align-self: flex-end;
   }
 
   .auto-routine {
     flex-wrap: wrap;
+  }
+
+  .auto-routine .auto-name {
+    flex-basis: calc(100% - 48px);
   }
 
   .auto-routine-buttons {
