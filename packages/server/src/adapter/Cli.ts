@@ -445,18 +445,21 @@ interface CommandInput {
   readonly servers: ReadonlyArray<string>;
   /** A review agent: it reads code that another agent wrote, and takes nothing from it. */
   readonly reviewer: boolean;
+  /** A reviewer that runs the change, so it has a shell. */
+  readonly runs: boolean;
 }
 
 /**
  * A reviewer's checkout holds a change that nobody looked at yet. Its settings, hooks, MCP
  * servers and CLAUDE.md must not load, and the CLI has no tool that writes or runs.
+ * The verifier has a shell, because it runs the change.
  */
-const REVIEWER_FLAGS = [
+const reviewerFlags = (runs: boolean) => [
   "--setting-sources",
   "user",
   "--strict-mcp-config",
   "--tools",
-  "Read,Grep,Glob",
+  runs ? "Bash,Read,Grep,Glob" : "Read,Grep,Glob",
 ];
 
 interface CliSpec {
@@ -493,8 +496,9 @@ const claudeFlags = ({
   controls,
   servers,
   reviewer,
+  runs,
 }: Omit<CommandInput, "prompt" | "sessionId">) => [
-  ...(reviewer ? REVIEWER_FLAGS : []),
+  ...(reviewer ? reviewerFlags(runs) : []),
   "--output-format",
   "stream-json",
   "--verbose",
@@ -669,6 +673,7 @@ const cliAdapter =
               controls: context.controls,
               servers: context.servers,
               reviewer: context.kind === "reviewer",
+              runs: context.runs,
             };
 
             const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec

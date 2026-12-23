@@ -10990,6 +10990,43 @@ a.game:hover .game-logo-image img {
   color: var(--ink);
 }
 
+.proof-failed {
+  color: var(--danger);
+}
+
+.proof-blocked {
+  color: var(--ink);
+}
+
+.proof-old {
+  opacity: 0.6;
+}
+
+.finding-detail .attach-list {
+  max-width: 100%;
+  justify-content: flex-start;
+}
+
+.finding-detail .attach-thumb,
+.finding-detail .attach-thumb img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 240px;
+}
+
+.proof-output {
+  overflow: auto;
+  max-height: 220px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  margin: 0;
+  background: var(--sunken);
+  font: 11.5px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+}
+
 .finding-closed .finding-title {
   color: var(--ink-3);
   text-decoration: line-through;

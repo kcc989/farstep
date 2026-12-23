@@ -10,6 +10,7 @@ import * as GitHubWork from "./GitHubWork.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 import * as OwnerTools from "./OwnerTools.ts";
 import * as Report from "./Report.ts";
+import * as Acceptance from "./Acceptance.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 import { threadLine } from "./Routing.ts";
 import type { Wanted } from "./ThreadSetup.ts";
@@ -114,6 +115,8 @@ export interface Caller {
   readonly threadId: string;
   /** "chat": the thread of a conversation, which belongs to no project. */
   readonly kind: "orchestrator" | "worker" | "reviewer" | "chat";
+  /** The reviewer that runs the change: its result is proof, not findings. */
+  readonly runs?: boolean;
 }
 
 /** A thread that was started, or why none was. */
@@ -127,6 +130,10 @@ export interface Deps {
   /** Take a reviewer's result. A string is why it was not taken. */
   readonly submitReview: (
     result: ReviewAgents.Submission,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Take the verifier's result, with its files. A string is why it was not taken. */
+  readonly submitProof: (
+    result: Acceptance.Submission,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Keep a worker's report until its turn ends. A string is why it was not taken. */
   readonly report: (
@@ -333,14 +340,14 @@ export const READ_TOOLS: ReadonlyArray<string> = [
 ];
 
 /** What a reviewer gets besides its result: the checks of the change that it reads. */
-const REVIEWER_TOOLS = [
-  ReviewAgents.TOOL,
-  ...ChangeTools.TOOLS.filter((tool) => tool.name === "ci_status" || tool.name === "ci_log"),
-];
+const CHECK_TOOLS = ChangeTools.TOOLS.filter(
+  (tool) => tool.name === "ci_status" || tool.name === "ci_log",
+);
 
 /** The tools one caller sees and may call. */
 export const toolsFor = (caller: Caller) => {
-  if (caller.kind === "reviewer") return REVIEWER_TOOLS;
+  if (caller.kind === "reviewer")
+    return [caller.runs === true ? Acceptance.TOOL : ReviewAgents.TOOL, ...CHECK_TOOLS];
 
   if (caller.kind === "chat") return OwnerTools.CHAT_TOOLS;
 
@@ -668,6 +675,16 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       const problem = yield* deps.submitReview(given.value);
 
       return problem === null ? ok("The review is saved. End your turn now.") : fail(problem);
+    }
+
+    if (call.name === Acceptance.PROOF_TOOL) {
+      const given = Schema.decodeUnknownOption(Acceptance.Submission)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      const problem = yield* deps.submitProof(given.value);
+
+      return problem === null ? ok("The result is saved. End your turn now.") : fail(problem);
     }
 
     if (call.name === Report.REPORT_TOOL) {

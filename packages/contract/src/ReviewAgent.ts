@@ -2,11 +2,15 @@ import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ThreadId } from "./Ids.ts";
 import { DiffSide, MAX_REVIEW_COMMENTS, type ReviewComment } from "./Review.ts";
+import { Attachment } from "./Thread.ts";
 
 /**
  * Review agents: agents that read a thread's change and report findings. They change
  * no code. A project keeps a list of them; each one reviews every new commit of a
  * change, a change request in Farstep or a thread's own pull request on GitHub.
+ *
+ * One of them, the verifier, does not read the change but runs it: it plays short scenarios
+ * of a person who uses the app, and its result is the change's proof.
  */
 
 export const REVIEW_INSTRUCTIONS_LIMIT = 10_000;
@@ -18,6 +22,8 @@ export const REVIEW_FILE = "REVIEW.md";
 
 export const ReviewAgent = Schema.Struct({
   id: Schema.String,
+  /** "verify": it runs the change and plays the acceptance checks. Missing: it reads the change. */
+  kind: Schema.optionalKey(Schema.Literals(["review", "verify"])),
   name: Schema.String,
   /** What to look for, added to the rules that every reviewer has. */
   instructions: Schema.String,
@@ -69,6 +75,27 @@ export const REVIEW_PRESETS: ReadonlyArray<ReviewAgent> = [
   },
 ];
 
+/** Acceptance checks: Markdown files on the default branch, one scenario for each `##` heading. */
+export const ACCEPTANCE_DIR = ".farstep/acceptance";
+
+/**
+ * The verifier. Every project has this one agent, off until the owner turns it on: it can be
+ * edited and turned off, not deleted.
+ */
+export const VERIFIER: ReviewAgent = {
+  id: "verify",
+  kind: "verify",
+  name: "Verifier",
+  instructions:
+    "Start the app the way the README says, use it like a person would, and look at the result on the screen or in the output. For code with no screen, call it the way its users do: a command, a request, or a small program.",
+  enabled: false,
+  fix: true,
+  paths: [],
+  model: null,
+};
+
+export const isVerifier = (agent: Pick<ReviewAgent, "kind">) => agent.kind === "verify";
+
 export const Severity = Schema.Literals(["high", "medium", "low"]);
 
 export type Severity = typeof Severity.Type;
@@ -91,6 +118,29 @@ export const Finding = Schema.Struct({
 
 export type Finding = typeof Finding.Type;
 
+/** What happened when the verifier played one scenario. */
+export const Proof = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  /** The scenario in plain words: what a person does, and what they must see. */
+  text: Schema.String,
+  /**
+   * project: an acceptance check on the default branch. change: one that the change adds.
+   * task: the verifier wrote it from the author's task.
+   */
+  source: Schema.Literals(["project", "change", "task"]),
+  /** blocked: it could not run, which is never a pass. */
+  result: Schema.Literals(["passed", "failed", "blocked"]),
+  /** What the verifier did and saw, or why it could not run. */
+  notes: Schema.String,
+  /** Lines of output that show it; empty when there are none. */
+  output: Schema.String,
+  /** Screenshots and other files, in the project's storage. */
+  shots: Schema.Array(Attachment),
+});
+
+export type Proof = typeof Proof.Type;
+
 /** One agent's review of one thread's change: the findings of all its rounds. */
 export const Review = Schema.Struct({
   id: Schema.String,
@@ -108,6 +158,10 @@ export const Review = Schema.Struct({
   /** Why there is no result, for state "failed". */
   problem: Schema.NullOr(Schema.String),
   findings: Schema.Array(Finding),
+  /** Only for the verifier: its last result, one entry for each scenario. */
+  proof: Schema.optionalKey(Schema.Array(Proof)),
+  /** The commit that `proof` is about; `head` can be newer. */
+  proofHead: Schema.optionalKey(Schema.String),
   /** Times the findings went back to the thread. */
   rounds: Schema.Number,
   startedAt: Schema.Number,
@@ -137,8 +191,55 @@ const isHigh = (finding: Finding) => finding.severity === "high";
 
 export const openHigh = (review: Pick<Review, "findings">) => openFindings(review).filter(isHigh);
 
+export const failedProof = (review: Pick<Review, "proof">) =>
+  (review.proof ?? []).filter((item) => item.result === "failed");
+
+/** What the author has to solve before the change is good. */
+export const openProblems = (review: Pick<Review, "findings" | "proof">) =>
+  openHigh(review).length + failedProof(review).length;
+
+/** How the scenarios of one run ended, worst first: "1 of 3 failed", "3 passed". */
+const proofCount = (proof: ReadonlyArray<Proof>) => {
+  const count = (result: Proof["result"]) => proof.filter((item) => item.result === result).length;
+
+  if (count("failed") > 0) return `${count("failed")} of ${proof.length} failed`;
+
+  return count("blocked") > 0
+    ? `${count("blocked")} of ${proof.length} not run`
+    : `${proof.length} passed`;
+};
+
+/**
+ * What the change at `head` can show for itself. Only "passed" is proof. "old": the proof is
+ * about another commit. "incomplete": a scenario could not run, or the run had no result.
+ */
+export const proofState = (
+  reviews: ReadonlyArray<Review>,
+  head: string,
+  now: number,
+): "none" | "running" | "old" | "failed" | "incomplete" | "passed" => {
+  const review = reviews.find((item) => item.agentId === VERIFIER.id);
+
+  if (review === undefined || review.state === "skipped") return "none";
+
+  if (isRunning(review, now)) return "running";
+
+  if (review.head !== head) return "old";
+
+  const proof = review.proof ?? [];
+
+  if (review.state !== "done" || review.proofHead !== head || proof.length === 0)
+    return "incomplete";
+
+  if (failedProof(review).length > 0) return "failed";
+
+  return proof.every((item) => item.result === "passed") ? "passed" : "incomplete";
+};
+
 /** How a review stands, in the words that the change shows. */
 export const reviewLabel = (review: Review, now: number) => {
+  if (review.agentId === VERIFIER.id && isRunning(review, now)) return "Running the app";
+
   if (isRunning(review, now)) return review.rounds === 0 ? "Reviewing" : "Checking the fix";
 
   if (review.state === "running") return "Did not finish";
@@ -146,6 +247,8 @@ export const reviewLabel = (review: Review, now: number) => {
   if (review.state === "failed") return "Did not finish";
 
   if (review.state === "skipped") return "Skipped: no matching files";
+
+  if (review.proof !== undefined) return proofCount(review.proof);
 
   const open = openFindings(review).length;
 
@@ -170,6 +273,11 @@ export const mergeProblem = (reviews: ReadonlyArray<Review>, now: number): strin
 
   if (high.length > 0)
     return `These review findings of high severity are open:\n${high.join("\n")}\nFix them, or say in your answer why one is wrong; the reviewer then looks again. The owner can still merge in the app.`;
+
+  const failed = reviews.flatMap((review) => failedProof(review).map((item) => `- ${item.title}`));
+
+  if (failed.length > 0)
+    return `These scenarios failed when the change was run:\n${failed.join("\n")}\nFix the change and end your turn; the verifier then runs them again. The owner can still merge in the app.`;
 
   return reviews.some((review) => isRunning(review, now))
     ? "A review of this change still runs. End your turn and try again after it, for example with wake_me."

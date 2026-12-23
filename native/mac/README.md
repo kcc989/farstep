@@ -187,7 +187,7 @@ of the last 200 chats and threads that were open are in `transcripts` beside it
 (`src/transcripts.rs`). Sign out deletes both.
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
-Dismiss, and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
+Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
 `parity/flows/reviews.json` (on `--scene finding-open`) and `parity/flows/review-agents.json`
 (on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
 `--scene reviewer` and `--scene review-agents` render it.

@@ -15974,6 +15974,98 @@
                   "additionalProperties": false
                 }
               },
+              "proof": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "project",
+                        "change",
+                        "task"
+                      ]
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "passed",
+                        "failed",
+                        "blocked"
+                      ]
+                    },
+                    "notes": {
+                      "type": "string"
+                    },
+                    "output": {
+                      "type": "string"
+                    },
+                    "shots": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "contentType": {
+                            "type": "string"
+                          },
+                          "size": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "name",
+                          "contentType",
+                          "size"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "text",
+                    "source",
+                    "result",
+                    "notes",
+                    "output",
+                    "shots"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "proofHead": {
+                "type": "string"
+              },
               "rounds": {
                 "anyOf": [
                   {
@@ -16292,6 +16384,98 @@
                 "additionalProperties": false
               }
             },
+            "proof": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "project",
+                      "change",
+                      "task"
+                    ]
+                  },
+                  "result": {
+                    "type": "string",
+                    "enum": [
+                      "passed",
+                      "failed",
+                      "blocked"
+                    ]
+                  },
+                  "notes": {
+                    "type": "string"
+                  },
+                  "output": {
+                    "type": "string"
+                  },
+                  "shots": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "path": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "contentType": {
+                          "type": "string"
+                        },
+                        "size": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "name",
+                        "contentType",
+                        "size"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "text",
+                  "source",
+                  "result",
+                  "notes",
+                  "output",
+                  "shots"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "proofHead": {
+              "type": "string"
+            },
             "rounds": {
               "anyOf": [
                 {
@@ -16411,6 +16595,13 @@
               "id": {
                 "type": "string"
               },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "verify"
+                ]
+              },
               "name": {
                 "type": "string"
               },
@@ -16498,6 +16689,13 @@
               "id": {
                 "type": "string"
               },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "verify"
+                ]
+              },
               "name": {
                 "type": "string"
               },
@@ -16563,6 +16761,13 @@
             "properties": {
               "id": {
                 "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "verify"
+                ]
               },
               "name": {
                 "type": "string"
@@ -16630,6 +16835,13 @@
             "properties": {
               "id": {
                 "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "verify"
+                ]
               },
               "name": {
                 "type": "string"
@@ -16720,6 +16932,13 @@
             "properties": {
               "id": {
                 "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "verify"
+                ]
               },
               "name": {
                 "type": "string"

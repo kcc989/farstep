@@ -11,7 +11,12 @@
 import { readFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
-import { type Review, REVIEW_PRESETS, type ReviewAgent } from "@farstep/contract/ReviewAgent";
+import {
+  type Review,
+  REVIEW_PRESETS,
+  type ReviewAgent,
+  VERIFIER,
+} from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
@@ -2640,7 +2645,7 @@ const devChecks = (repository: string, sha: string) => {
   return found === undefined ? noChecks(repository, sha) : summaryOf(found);
 };
 
-let devReviewAgents: ReadonlyArray<ReviewAgent> = REVIEW_PRESETS;
+let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS];
 
 addThread(
   {
@@ -2719,6 +2724,77 @@ let devReviews: ReadonlyArray<Review> = [
         code: "",
         status: "fixed",
         note: "retryable() now takes a 429.",
+      },
+    ],
+  }),
+  devReview("thr_safari", {
+    id: "thr_safari:verify",
+    agentId: VERIFIER.id,
+    agentName: VERIFIER.name,
+    summary: "I started the app and exported two lists. Both files open.",
+    proofHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+    proof: [
+      {
+        id: "export/export-a-list",
+        title: "Export a list as a file",
+        text: "Open a list and press Export. A CSV file downloads, with one line for each row.",
+        source: "project",
+        result: "passed",
+        notes:
+          "I opened Books and pressed Export. The file has a header and 12 lines, as the list.",
+        output: "$ wc -l books.csv\n13 books.csv",
+        shots: [SHARED_SHOT],
+      },
+      {
+        id: "own-1",
+        title: "Export in Safari",
+        text: "With the user agent of Safari, press Export. The file downloads and the button works again.",
+        source: "task",
+        result: "passed",
+        notes: "I set the user agent of Safari 19. The file came after one press.",
+        output: "content-disposition: attachment; filename=books.csv",
+        shots: [],
+      },
+    ],
+  }),
+  devReview("thr_csv", {
+    id: "thr_csv:verify",
+    agentId: VERIFIER.id,
+    agentName: VERIFIER.name,
+    head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    summary: "The import works for a normal file and loses a row for one kind of file.",
+    proofHead: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+    proof: [
+      {
+        id: "import/quoted",
+        title: "Import a title with a comma",
+        text: 'Choose a file with the title "Milk, eggs" in quotes. The list shows the whole title.',
+        source: "change",
+        result: "failed",
+        notes:
+          'I imported a file with one line: "Milk, eggs",buy today. Expected the title Milk, eggs. The list shows the title "Milk and the text eggs", buy today.',
+        output: '$ bun src/main.ts\n"Milk  | eggs", buy today\n1 notes',
+        shots: [],
+      },
+      {
+        id: "own-1",
+        title: "Import from a shared drive",
+        text: "Pick a file from the connected drive. Its notes are in the list.",
+        source: "task",
+        result: "blocked",
+        notes: "The drive needs a sign-in, and this workspace has no key for it.",
+        output: "",
+        shots: [],
+      },
+      {
+        id: "import/import-a-file",
+        title: "Import a file",
+        text: "Choose a CSV file with 3 notes. All 3 are in the list, in the order of the file.",
+        source: "project",
+        result: "passed",
+        notes: "I put 3 notes in notes.csv and started the app. It shows 3 notes, in order.",
+        output: "$ bun src/main.ts\n3 notes",
+        shots: [],
       },
     ],
   }),
