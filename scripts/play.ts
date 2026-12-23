@@ -148,7 +148,11 @@ const playTwice = async (
   console.log(`${result.padEnd(9)} ${scenario.title}`);
 
   if (result !== "passed")
-    for (const { result: one, saw } of plays) console.log(`    ${one}: ${saw}`);
+    for (const { result: one, saw, steps } of plays) {
+      console.log(`    ${one}: ${saw}`);
+
+      if (one !== "passed") for (const step of steps) console.log(`      - ${step}`);
+    }
 
   const errors = [...new Set(plays.flatMap((one) => one.errors))];
 

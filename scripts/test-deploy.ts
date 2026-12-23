@@ -148,13 +148,39 @@ const removeNamespace = async (namespace: string) => {
   }
 };
 
+/** Cloudflare deletes only a bucket with nothing in it, and a test can leave files. */
+const emptyBuckets = async (stage: string) => {
+  const { buckets } = await ownedBy(stage);
+
+  for (const bucket of buckets) {
+    const path = `/r2/buckets/${bucket}/objects`;
+
+    for (;;) {
+      const objects = await read<ReadonlyArray<{ readonly key: string }>>(`${path}?per_page=500`);
+
+      if (objects.length === 0) break;
+
+      await Promise.all(
+        objects.map(({ key }) => send(`${path}/${encodeURIComponent(key)}`, "DELETE")),
+      );
+    }
+  }
+};
+
 const down = async (stage: string) => {
   // The one guard between this command and production: only names that `newStage` makes.
   if (!isTestStage(stage)) throw new Error(`"${stage}" is not a test deployment.`);
 
   say(`Removing ${stage}`);
 
-  const destroyed = await bun(["alchemy", "destroy", "--stage", stage, "--yes"], environment());
+  const destroy = async () => {
+    await emptyBuckets(stage);
+
+    return bun(["alchemy", "destroy", "--stage", stage, "--yes"], environment());
+  };
+
+  // The Workers run until they are gone, and one can write a file after the first look.
+  const destroyed = (await destroy()) || (await destroy());
 
   for (const kind of KINDS) await removeNamespace(artifactsNamespace(RESOURCE_PREFIX, kind, stage));
 

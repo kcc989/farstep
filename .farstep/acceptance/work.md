@@ -14,7 +14,7 @@ In a new project, open the project's memory in its settings. Add a memory "Deplo
 
 ## A memory can be changed and brought back
 
-In a new project's memory, add "Colors" with the text "Use blue." Change the text to "Use green." Open the file's history and bring back the older version. The memory says "Use blue." again.
+In a new project, open the project settings, Memory. Add "Colors" with the text "Use blue." Change the text to "Use green." Open the file's history and bring back the older version. The memory says "Use blue." again.
 
 ## A file is added to the project's context
 

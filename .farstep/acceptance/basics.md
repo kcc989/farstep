@@ -26,7 +26,7 @@ Make a project "Settings kept". In its project settings, write the instructions 
 
 ## The back button works
 
-Open a project, then its settings, then Settings of the app. Press Back until you are at the project. Each press shows the page before it, and the project's chat is not blank.
+Make a project. Open its Issues tab, then the page with all projects, then a new chat. Press Back two times. Each press shows the page before it, and the chat of the project is not blank.
 
 ## The app works on a phone screen
 
