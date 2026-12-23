@@ -1,6 +1,7 @@
 import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { MergeAllowed } from "@farstep/contract/Merge";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -165,7 +166,6 @@ const setup = (caller: Caller, off = false) => {
         host: GitHubHost.make(github, "github.com", () => Effect.succeed("log")),
       },
     ],
-    mergeMethod: "auto",
     open: () => unused,
     storedDiff: () => unused,
     approve: (_tool, input) =>
@@ -174,12 +174,16 @@ const setup = (caller: Caller, off = false) => {
 
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
-    land: (id, repository, head) =>
+    mergeProblem: () => Effect.succeed("The merge rule asks each time."),
+    queueMerge: (id, repository, allowed) =>
       Effect.sync(() => {
-        landed.push(`${id} ${repository} ${head}`);
+        landed.push(
+          `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}`,
+        );
 
         return null;
       }),
+    mergePull: () => unused,
     reviews: () => Effect.succeed([]),
     checks: () => unused,
     pipeline: () => unused,
@@ -223,6 +227,7 @@ const setup = (caller: Caller, off = false) => {
     owner: {
       now: () => 0,
       remind: () => unused,
+      grantMerges: () => unused,
       timeZone: Effect.succeed(null),
       automations: unused,
       saveAutomation: () => unused,

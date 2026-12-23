@@ -32,6 +32,7 @@ mod layer;
 mod mcp_app;
 mod mcp_input;
 mod memory;
+mod merging;
 mod models;
 mod page;
 mod plugins;

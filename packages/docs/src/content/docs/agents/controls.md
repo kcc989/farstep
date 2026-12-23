@@ -15,9 +15,10 @@ To agree on an approach first, ask for a plan in your message and tell the agent
 
 ## What agents always ask
 
-An agent's tools for these two actions ask you each time:
+An agent's tools for these actions ask you each time:
 
-- **Merge this change.** Your approval covers one commit. If a new commit arrives, the agent asks again.
+- **Merge this change.** Your approval covers one commit. If a new commit arrives, the agent asks again. It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
+- **Merge finished changes without asking** until a time.
 - **Change the project's settings.** This covers instructions and environments.
 
 ## Farstep's own tools
@@ -46,7 +47,7 @@ You can also turn off web search, all skills, one skill, or one MCP connection. 
 :::note
 **Change GitHub** and **Change Linear** cannot wait for an answer in the middle of a request. If you set one of them to **Ask**, those changes are refused.
 
-A thread's own steps still work: it clones, pushes its branch, opens its pull request and merges it when you say so.
+A thread's own steps still work: it clones, pushes its branch, opens its pull request and merges it when you or your merge rule say so.
 :::
 
 :::caution

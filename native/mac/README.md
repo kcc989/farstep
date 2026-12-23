@@ -192,6 +192,11 @@ Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and 
 (on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
 `--scene reviewer` and `--scene review-agents` render it.
 
+Merging: the merge rule and a grant are in Project settings, the merge queue is at the top of the
+Threads panel, and a change has Merge when ready (`src/merging.rs`, `src/ui/merging.rs`).
+`parity/flows/merging.json` (on `--scene general`, 1280x1000) is its scripted check; it changes the rule and
+ends the grant. `--scene chat` and `--scene change` render the rest.
+
 The widths of the sidebar, the side panel and a thread beside the page can be dragged
 (`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
 

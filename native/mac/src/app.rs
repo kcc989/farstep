@@ -163,6 +163,8 @@ pub struct Data {
     pub threads: Vec<ThreadSummary>,
     /// The checks of the project's open change requests.
     pub change_checks: Vec<CheckSummary>,
+    /// The merge rule, a grant, the queue and the last merges. `None`: not read.
+    pub merges: Option<crate::generated::contract::Merges>,
     /// The project's goal, while its chat is on show.
     pub goal: Option<crate::generated::contract::Goal>,
     /// The transcript of the thread on show (the project chat on a project screen).
@@ -450,6 +452,7 @@ pub struct State {
     pub goal: crate::goals::Card,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
+    pub merging: crate::merging::Panel,
     /// The pages that agents put in the side panel.
     pub page: crate::page::Panel,
     /// What is open on the card of the thread's change.
@@ -669,6 +672,7 @@ impl Default for State {
             context: crate::context::Panel::default(),
             goal: crate::goals::Card::default(),
             issues: crate::issues::Panel::default(),
+            merging: crate::merging::Panel::default(),
             page: crate::page::Panel::default(),
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
@@ -745,6 +749,7 @@ pub enum Update {
     Goal(String, crate::goals::News),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
+    Merges(String, crate::merging::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
     Tabs(Result<Box<Project>, ()>),
     /// What a call on the Plugins page brought back.
@@ -927,6 +932,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.context = crate::context::Panel::default();
         s.goal = crate::goals::Card::default();
         s.issues = crate::issues::Panel::default();
+        s.merging = crate::merging::Panel::default();
         s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
         s.review_agents = crate::reviews::Agents::default();
@@ -1037,6 +1043,11 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
+            }
+            if let Some(project_id) = &project_id
+                && let Some(now) = crate::merging::list(&client, project_id)
+            {
+                send(Update::Merges(project_id.clone(), crate::merging::News::Listed(now)));
             }
             if let Some(project_id) = &chat
                 && let Ok(goal) = crate::goals::read(&client, project_id)
@@ -1168,6 +1179,7 @@ pub fn fill_forms(s: &mut State) {
         s.project_orchestrator = saved_role(project, Role::Orchestrator);
         s.project_thread = saved_role(project, Role::Thread);
         s.project_repos = project.repositories.clone();
+        crate::merging::fill(s);
     }
     if s.route == Route::Preferences {
         let saved = s.data.preferences.as_ref();
@@ -1674,6 +1686,11 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::issues::take(s, &id, news);
             continue;
         }
+        if let Update::Merges(id, news) = update {
+            changed = true;
+            crate::merging::take(s, &id, news);
+            continue;
+        }
         // The form can be in a chat that is not on show now.
         if let Update::InputFailed(id) = update {
             let answering = s.inputs.entry(id).or_default();
@@ -1786,7 +1803,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::InputFailed(..)
             | Update::Context(..)
             | Update::Goal(..)
-            | Update::Issues(..) => {}
+            | Update::Issues(..)
+            | Update::Merges(..) => {}
             Update::GitHubStarted(started) => {
                 s.integrations.github_busy = None;
                 match started {
@@ -2110,6 +2128,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.project = client.call::<GetProject>(&GetProjectPayload { project_id: project_id.clone() }).ok();
         data_out.threads =
             client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).unwrap_or_default();
+        data_out.merges = crate::merging::list(client, &project_id);
         if let Route::Project(_) = route {
             data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
             data_out.goal = crate::goals::read(client, &project_id).ok().flatten();

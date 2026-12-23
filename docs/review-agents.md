@@ -96,7 +96,9 @@ verifier a strong model.
 ## Merge
 
 `change_merge` refuses while a scenario failed, a high finding is open or a review runs (`mergeProblem`). The
-owner's Merge button always works; the card says what is open.
+owner's Merge button always works; the card says what is open. The merge queue waits for a review
+that runs, and leaves a change with a failed scenario or an open high finding to the owner. A merge
+rule can also need proof ([merging.md](merging.md)).
 
 ## Limits
 

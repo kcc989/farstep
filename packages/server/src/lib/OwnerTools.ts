@@ -13,6 +13,7 @@ import {
 } from "@farstep/contract/Automation";
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
 import { AutomationId } from "@farstep/contract/Ids";
+import { GRANT_TOOL, grantProblem, type GrantRequest } from "@farstep/contract/Merge";
 import type { Project } from "@farstep/contract/Project";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -62,6 +63,11 @@ export interface Deps {
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
   readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
+  /** Save the grant that a person just confirmed. */
+  readonly grantMerges: (
+    until: number,
+    allPaths: boolean,
+  ) => Effect.Effect<void, never, RuntimeContext>;
   /** Put a question to the owner. A string is why not. */
   readonly ask: (
     question: string,
@@ -217,6 +223,24 @@ export const PROJECT_TOOLS = [
     true,
   ),
   tool(
+    GRANT_TOOL,
+    'Ask the owner for a time in which finished changes merge without a question. Call it only when the owner said so in this chat, such as "merge on your own until 9 PM". They confirm it on a card; it ends by itself. You cannot change the merge rule: the owner does that in Project settings.',
+    {
+      until: {
+        type: "string",
+        description:
+          "The end, as an ISO time with its offset, such as 2027-01-15T21:00:00-05:00. At most 24 hours from now.",
+      },
+      allPaths: {
+        type: "boolean",
+        description:
+          "Also changes to the paths that always ask, such as migrations. Only when the owner named them.",
+      },
+    },
+    ["until"],
+    false,
+  ),
+  tool(
     SETTINGS_TOOL,
     "Change the project's environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
@@ -270,6 +294,8 @@ export const Args = Schema.Struct({
   reason: Schema.optional(Schema.String),
   emoji: Schema.optional(Schema.String),
   remove: Schema.optional(Schema.Boolean),
+  until: Schema.optional(Schema.String),
+  allPaths: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
@@ -529,6 +555,30 @@ const updateSettings = (deps: Deps, args: Args) =>
     return ok("Saved. A workspace that runs already keeps its setup; new ones get the change.");
   });
 
+/** A person's own words can give a grant, but only their answer on the card makes it. */
+const askGrant = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const until = Date.parse(args.until ?? "");
+    const problem = grantProblem(until, deps.now());
+
+    if (problem !== null) return fail(problem);
+
+    const asked: GrantRequest = {
+      until: new Date(until).toISOString(),
+      allPaths: args.allPaths === true,
+    };
+
+    const verdict = yield* deps.approve(GRANT_TOOL, JSON.stringify(asked));
+
+    if (!verdict.ok) return fail(verdict.message);
+
+    yield* deps.grantMerges(until, asked.allPaths);
+
+    return ok(
+      "Done. Until then, finished changes with a report of done go into the merge queue by themselves. You need no change_merge for them.",
+    );
+  });
+
 const requestSecret = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const name = (args.name ?? "").trim();
@@ -584,6 +634,9 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
       case "settings_read":
         return yield* readSettings(deps);
+
+      case GRANT_TOOL:
+        return yield* askGrant(deps, args);
 
       case SETTINGS_TOOL:
         return yield* updateSettings(deps, args);

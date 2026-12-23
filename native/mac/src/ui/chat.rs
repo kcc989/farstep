@@ -603,7 +603,14 @@ fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
             .scroll(ScrollSpec { stick_bottom: false })
             .children(threads.into_iter().map(|thread| panel_row(s, p, thread, room)))
     };
-    col().w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(head).child(body)
+    col()
+        .w(width)
+        .h_full()
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+        .border_layout()
+        .child(head)
+        .children(super::merging::panel(s, p, room))
+        .child(body)
 }
 
 /// `.rail-thread-change`: the open pull request or change request of a thread (`railChange`).

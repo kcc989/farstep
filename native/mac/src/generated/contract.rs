@@ -924,6 +924,186 @@ pub struct StarThreadPayload {
     pub starred: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MergeRuleMode {
+    #[serde(rename = "ask")]
+    Ask,
+    #[serde(rename = "auto")]
+    Auto,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeRule {
+    pub mode: MergeRuleMode,
+    #[serde(rename = "needsChecks")]
+    pub needs_checks: bool,
+    #[serde(rename = "needsProof")]
+    pub needs_proof: bool,
+    #[serde(rename = "maxLines", default)]
+    pub max_lines: Option<Num>,
+    #[serde(rename = "askPaths")]
+    pub ask_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeRules {
+    pub project: MergeRule,
+    pub repositories: std::collections::BTreeMap<String, MergeRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeGrant {
+    pub until: Num,
+    #[serde(rename = "allPaths")]
+    pub all_paths: bool,
+    #[serde(default)]
+    pub by: Option<Author>,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum QueuedMergeState {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "merging")]
+    Merging,
+    #[serde(rename = "fixing")]
+    Fixing,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+pub enum MergeAllowed {
+    #[serde(rename = "Person")]
+    Person {
+        #[serde(default)]
+        by: Option<Author>,
+    },
+    #[serde(rename = "Approval")]
+    Approval {
+        head: String,
+        #[serde(default)]
+        patch: Option<String>,
+    },
+    #[serde(rename = "Rule")]
+    Rule,
+    #[serde(rename = "Grant")]
+    Grant {
+        #[serde(default)]
+        by: Option<Author>,
+        until: Num,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueuedMerge {
+    pub id: String,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub title: String,
+    pub repository: String,
+    pub state: QueuedMergeState,
+    pub note: String,
+    pub allowed: MergeAllowed,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeldMerge {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub repository: String,
+    pub head: String,
+    pub reason: String,
+    #[serde(rename = "forReview")]
+    pub for_review: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MergeRecordAfter {
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "passed")]
+    Passed,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeRecord {
+    pub id: String,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub title: String,
+    pub repository: String,
+    #[serde(default)]
+    pub commit: Option<String>,
+    pub allowed: MergeAllowed,
+    pub at: Num,
+    pub after: MergeRecordAfter,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(rename = "revertThreadId", default)]
+    pub revert_thread_id: Option<String>,
+    pub dismissed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Merges {
+    pub rules: MergeRules,
+    #[serde(default)]
+    pub grant: Option<MergeGrant>,
+    pub queue: Vec<QueuedMerge>,
+    pub held: Vec<HeldMerge>,
+    pub records: Vec<MergeRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveMergeRulePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default)]
+    pub repository: Option<String>,
+    #[serde(default)]
+    pub rule: Option<MergeRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantMergesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default)]
+    pub until: Option<Num>,
+    #[serde(rename = "allPaths")]
+    pub all_paths: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueueMergePayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub on: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AnswerBrokenMergePayloadAnswer {
+    #[serde(rename = "revert")]
+    Revert,
+    #[serde(rename = "dismiss")]
+    Dismiss,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerBrokenMergePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "recordId")]
+    pub record_id: String,
+    pub answer: AnswerBrokenMergePayloadAnswer,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CreateCodeRepoPayload {
     #[serde(rename = "projectId")]
@@ -1756,13 +1936,6 @@ pub struct DeleteReviewAgentPayload {
     pub project_id: String,
     #[serde(rename = "agentId")]
     pub agent_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SetAutoFixPayload {
-    #[serde(rename = "threadId")]
-    pub thread_id: String,
-    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4254,6 +4427,53 @@ impl Rpc for LandThread {
     type Success = ();
 }
 
+pub type GetMergesPayload = GetProjectPayload;
+
+/// The `GetMerges` RPC.
+pub struct GetMerges;
+
+impl Rpc for GetMerges {
+    const TAG: &'static str = "GetMerges";
+    type Payload = GetMergesPayload;
+    type Success = Merges;
+}
+
+/// The `SaveMergeRule` RPC.
+pub struct SaveMergeRule;
+
+impl Rpc for SaveMergeRule {
+    const TAG: &'static str = "SaveMergeRule";
+    type Payload = SaveMergeRulePayload;
+    type Success = Merges;
+}
+
+/// The `GrantMerges` RPC.
+pub struct GrantMerges;
+
+impl Rpc for GrantMerges {
+    const TAG: &'static str = "GrantMerges";
+    type Payload = GrantMergesPayload;
+    type Success = Merges;
+}
+
+/// The `QueueMerge` RPC.
+pub struct QueueMerge;
+
+impl Rpc for QueueMerge {
+    const TAG: &'static str = "QueueMerge";
+    type Payload = QueueMergePayload;
+    type Success = Merges;
+}
+
+/// The `AnswerBrokenMerge` RPC.
+pub struct AnswerBrokenMerge;
+
+impl Rpc for AnswerBrokenMerge {
+    const TAG: &'static str = "AnswerBrokenMerge";
+    type Payload = AnswerBrokenMergePayload;
+    type Success = Merges;
+}
+
 /// The `CreateCodeRepo` RPC.
 pub struct CreateCodeRepo;
 
@@ -4601,6 +4821,8 @@ impl Rpc for DeleteReviewAgent {
     type Payload = DeleteReviewAgentPayload;
     type Success = Vec<ReviewAgent>;
 }
+
+pub type SetAutoFixPayload = QueueMergePayload;
 
 /// The `SetAutoFix` RPC.
 pub struct SetAutoFix;

@@ -1,7 +1,9 @@
 import { Run } from "@farstep/contract/Run";
 import { Author, ThreadSummary } from "@farstep/contract/Thread";
+import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
 import { ArtifactBlock } from "./Artifacts.ts";
+import { MergeResult } from "./MergeQueue.ts";
 
 /**
  * Props a Durable Object puts on the stub it hands a container intercept.
@@ -90,6 +92,18 @@ export const vendorHosts = {
 /** What a thread sends its project through the Upcall loopback. */
 export const UpcallBody = Schema.TaggedUnion({
   Changed: { summary: ThreadSummary },
+  /** May this thread's change merge now? The answer's text is why not, or empty. */
+  MayMerge: { threadId: ThreadId, repository: Schema.String, ticket: Schema.String },
+  /** The checks of a commit of a repository stored in Farstep; the answer is a CheckSummary. */
+  CommitChecks: { repository: Schema.String, sha: Schema.String },
+  /** A try to merge a change ended. `ticket` is null when a person pressed Merge. */
+  MergeEnded: {
+    threadId: ThreadId,
+    repository: Schema.String,
+    ticket: Schema.NullOr(Schema.String),
+    head: Schema.String,
+    result: MergeResult,
+  },
   /** The project chat finished with a message: its routes are compared with System One's. */
   Routed: {
     threadId: Schema.String,

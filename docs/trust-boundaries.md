@@ -104,7 +104,12 @@ flowchart LR
     ([agent-tools.md](agent-tools.md)), which asks a person for all that runs by itself.
 17. A message in the person's name needs their eyes first. A button that an agent adds to the
     project chat waits for a yes, with its message in view, and `farstep.project.send` shows
-    the text before each send. `change_merge` still asks, whatever a message says.
+    the text before each send. `change_merge` still follows the merge rule, whatever a
+    message says.
+18. An agent does not change the default branch of a project repository by itself. `Egress` refuses
+    its merges, ref changes and pushes there on every Git host, and a stored repository refuses the push.
+    A merge needs a person, the project's merge rule or a grant, and only a person changes the
+    rule or gives a grant (see [merging](merging.md)).
 
 ## Canary
 

@@ -25,6 +25,7 @@ import {
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
+import { EMPTY_MERGES, MergeAllowed, type Merges } from "@farstep/contract/Merge";
 import { addressIn, addressProblem, type GitHostInfo } from "@farstep/contract/GitHosts";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
@@ -2520,6 +2521,76 @@ const devPageProject = (key: string) => {
   );
 };
 
+/** Merging per project, made at the first read. */
+const merges = new Map<string, Merges>();
+
+const keepMerges = (key: string, next: Merges) => {
+  merges.set(key, next);
+
+  return next;
+};
+
+const mergesOf = (key: string): Merges => merges.get(key) ?? keepMerges(key, sampleMerges(key));
+
+const sampleMerges = (key: string): Merges => {
+  const has = (thread: string) => threads.get(thread)?.summary.projectId === key;
+
+  if (!has("thr_csv") || !has("thr_safari")) return EMPTY_MERGES;
+
+  return {
+    ...EMPTY_MERGES,
+    queue: [
+      {
+        id: "thr_safari:kcc989/farstep",
+        threadId: ThreadId.make("thr_safari"),
+        title: "Fix Safari export button",
+        repository: "kcc989/farstep",
+        state: "merging",
+        note: "Brings it up to date and runs its checks",
+        allowed: MergeAllowed.cases.Rule.make({}),
+        at: now - 4 * MINUTE,
+      },
+    ],
+    held: [
+      {
+        threadId: ThreadId.make("thr_csv"),
+        repository: "field-notes",
+        head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+        reason: "It changes src/auth/session.ts, which always asks.",
+        forReview: false,
+      },
+    ],
+    records: [
+      {
+        id: "merge-2",
+        threadId: ThreadId.make("thr_csv"),
+        title: "Cache the font files",
+        repository: "field-notes",
+        commit: "4a436bc",
+        allowed: MergeAllowed.cases.Rule.make({}),
+        at: now - 12 * MINUTE,
+        after: "failed",
+        problem: "deploy: exited with 1",
+        revertThreadId: null,
+        dismissed: false,
+      },
+      {
+        id: "merge-1",
+        threadId: ThreadId.make("thr_safari"),
+        title: "Shorten the release notes",
+        repository: "kcc989/farstep",
+        commit: "1ef44c2",
+        allowed: MergeAllowed.cases.Person.make({ by: null }),
+        at: now - 50 * MINUTE,
+        after: "passed",
+        problem: null,
+        revertThreadId: null,
+        dismissed: false,
+      },
+    ],
+  };
+};
+
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
     const next = withConnections({ ...project, ...patch });
@@ -3325,6 +3396,72 @@ const handlers = Api.toLayer({
       yield* Effect.forkDetach(
         Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
       );
+    }),
+  GetMerges: ({ projectId: key }) => Effect.sync(() => mergesOf(key)),
+  SaveMergeRule: ({ projectId: key, repository, rule }) =>
+    Effect.sync(() => {
+      const all = mergesOf(key);
+      const { [repository ?? ""]: _old, ...others } = all.rules.repositories;
+
+      return keepMerges(key, {
+        ...all,
+        rules:
+          repository === null
+            ? { ...all.rules, project: rule ?? all.rules.project }
+            : {
+                ...all.rules,
+                repositories: rule === null ? others : { ...others, [repository]: rule },
+              },
+      });
+    }),
+  GrantMerges: ({ projectId: key, until, allPaths }) =>
+    Effect.sync(() =>
+      keepMerges(key, {
+        ...mergesOf(key),
+        grant: until === null ? null : { until, allPaths, by: null, at: Date.now() },
+      }),
+    ),
+  QueueMerge: ({ threadId, on }) =>
+    Effect.gen(function* () {
+      const { summary: thread } = yield* threadOf(threadId);
+      const all = mergesOf(thread.projectId);
+      const repository = thread.change?.repository ?? "kcc989/farstep";
+      const others = all.queue.filter((item) => item.threadId !== threadId);
+
+      return keepMerges(thread.projectId, {
+        ...all,
+        held: all.held.filter((item) => item.threadId !== threadId),
+        queue: on
+          ? [
+              ...others,
+              {
+                id: `${threadId}:${repository}`,
+                threadId,
+                title: thread.title,
+                repository,
+                state: "waiting",
+                note: "Waits for its place",
+                allowed: MergeAllowed.cases.Person.make({ by: null }),
+                at: Date.now(),
+              },
+            ]
+          : others,
+      });
+    }),
+  AnswerBrokenMerge: ({ projectId: key, recordId, answer }) =>
+    Effect.sync(() => {
+      const all = mergesOf(key);
+
+      return keepMerges(key, {
+        ...all,
+        records: all.records.map((record) =>
+          record.id !== recordId
+            ? record
+            : answer === "dismiss"
+              ? { ...record, dismissed: true }
+              : { ...record, revertThreadId: ThreadId.make("thr_safari") },
+        ),
+      });
     }),
   CreateCodeRepo: ({ projectId: key, name, fresh }) =>
     Effect.gen(function* () {

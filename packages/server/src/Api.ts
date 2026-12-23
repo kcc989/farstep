@@ -115,6 +115,7 @@ import {
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
+import { grantProblem, MergeAllowed, mergeRuleProblem } from "@farstep/contract/Merge";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
@@ -177,6 +178,7 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
+import * as MergeGuard from "./lib/MergeGuard.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
@@ -280,12 +282,17 @@ const webRequest = Effect.flatMap(HttpServerRequest.HttpServerRequest, (request)
 const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
 
-const forward = (request: globalThis.Request, headers: Headers) =>
+const forward = (
+  request: globalThis.Request,
+  headers: Headers,
+  /** What a check already read from the request's body, and has to be sent in its place. */
+  body: BodyInit | null = request.body,
+) =>
   Effect.tryPromise(() =>
     fetch(request.url, {
       method: request.method,
       headers,
-      body: request.method === "GET" || request.method === "HEAD" ? null : request.body,
+      body: request.method === "GET" || request.method === "HEAD" ? null : body,
       redirect: "manual",
     }),
   ).pipe(
@@ -538,6 +545,93 @@ const withCors = (response: HttpServerResponse.HttpServerResponse) =>
  * endpoint for first use. Internal, by ctx.props on loopback stubs: the
  * egress proxy and MCP gateway for containers, and thread upcalls.
  */
+/** Whether a request of a thread is one of the thread's own steps, not its agent's. */
+const isSystem = ({ systemKey }: Extract<InterceptProps, { _tag: "Egress" }>, headers: Headers) =>
+  systemKey !== undefined &&
+  (headers.get(GITHUB_SYSTEM_HEADER) === systemKey ||
+    (headers.get("authorization") ?? "").includes(systemKey));
+
+/**
+ * Keep an agent from changing the default branch of the project's repositories on a Git host:
+ * that is a merge, which the merge rule or a person allows. The body to send on comes back,
+ * because the start of a push has to be read.
+ */
+const guardDefaultBranch = (
+  props: Extract<InterceptProps, { _tag: "Egress" }>,
+  request: globalThis.Request,
+  url: URL,
+  server: GitServer,
+  repositories: ReadonlyArray<Repository>,
+) =>
+  Effect.gen(function* () {
+    const body: BodyInit | null = request.body;
+    const on = { problem: null, body };
+
+    if (props.threadId === null || isSystem(props, request.headers)) return on;
+
+    const branches = new Map(
+      repositories.flatMap((repo) =>
+        serverOf(repo)?.address === server.address
+          ? [[repo.slug.toLowerCase(), repo.defaultBranch] as const]
+          : [],
+      ),
+    );
+
+    const branchOf = (slug: string) => branches.get(slug.toLowerCase());
+
+    const slug =
+      url.hostname === "api.github.com" ? null : MergeGuard.pushedRepo(request.method, url);
+
+    const main = slug === null ? undefined : branchOf(slug);
+
+    if (main !== undefined) {
+      if (request.headers.has("content-encoding"))
+        return { problem: "The push could not be read.", body: null };
+
+      const size = Number(request.headers.get("content-length") ?? "");
+
+      const peeked = yield* Effect.tryPromise(() =>
+        CodeRepo.peekPush(request.body, Number.isSafeInteger(size) && size > 0 ? size : null),
+      ).pipe(Effect.orElseSucceed(() => null));
+
+      return peeked === null
+        ? { problem: "The push could not be read.", body: null }
+        : {
+            problem: MergeGuard.pushProblem(peeked.parsed, main, server.kind),
+            body: peeked.body,
+          };
+    }
+
+    const api = MergeGuard.apiPath(server, url);
+
+    if (api === null) return on;
+
+    const text =
+      MergeGuard.readsBody(server.kind, request.method, api) &&
+      !request.headers.has("content-encoding")
+        ? yield* Effect.tryPromise(() => request.clone().text()).pipe(
+            Effect.orElseSucceed(() => null),
+          )
+        : null;
+
+    const query = yield* graphqlQuery(request, url);
+
+    return {
+      ...on,
+      problem: MergeGuard.apiProblem(
+        {
+          kind: server.kind,
+          method: request.method,
+          path: api,
+          search: url.searchParams,
+          query,
+          body: text,
+        },
+        branchOf,
+      ),
+    };
+  });
+
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
   Effect.map(Effect.all([ProgramWorker, CiWorker, VaultWorker]), ([programs, ci, vault]) => ({
@@ -1199,10 +1293,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       Effect.gen(function* () {
         const key = props.systemKey ?? null;
 
-        const system =
-          key !== null &&
-          (headers.get(GITHUB_SYSTEM_HEADER) === key ||
-            (headers.get("authorization") ?? "").includes(key));
+        const system = isSystem(props, headers);
 
         headers.delete(GITHUB_SYSTEM_HEADER);
 
@@ -1730,6 +1821,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         }
 
         const headers = new Headers(request.headers);
+        let body: BodyInit | null = request.body;
 
         for (const name of HOP_HEADERS) headers.delete(name);
 
@@ -1777,6 +1869,25 @@ export default class Api extends Cloudflare.Worker<Api>()(
             );
           }
 
+          // Also for a host that is not connected: an environment can hold a token of its own.
+          const server = GitHubApp.isTokenHost(url.hostname)
+            ? GITHUB
+            : place?.repositories.map(serverOf).find((at) => at?.address === url.hostname);
+
+          if (server != null) {
+            const guarded = yield* guardDefaultBranch(
+              props,
+              request,
+              url,
+              server,
+              place?.repositories ?? [],
+            );
+
+            if (guarded.problem !== null) return denied(guarded.problem);
+
+            body = guarded.body;
+          }
+
           if (GitHubApp.isTokenHost(url.hostname)) {
             const refused = yield* githubAuth(
               props,
@@ -1815,7 +1926,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (props.systemKey != null && headers.get("authorization")?.includes(props.systemKey))
           headers.delete("authorization");
 
-        const response = yield* forward(request, headers);
+        const response = yield* forward(request, headers, body);
 
         // Claude Code's replies carry its plan's rate limits: keep them for the Usage page.
         if (
@@ -2097,11 +2208,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           open: (title, content, repository) => stub.openChange(title, content, repository),
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
-          land: (id, repository, head) =>
-            threads
-              .getByName(id)
-              .landApproved(repository, head, id === threadId, info.mergeMethod ?? "auto"),
-          mergeMethod: info.mergeMethod ?? "auto",
+          mergeProblem: (id, repository, hasChecks) =>
+            project.mergeProblem(ThreadId.make(id), repository, hasChecks),
+          queueMerge: (id, repository, allowed) =>
+            project.queueMerge(ThreadId.make(id), repository, allowed),
+          mergePull: (slug, number, head) =>
+            stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
@@ -2188,6 +2300,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               : owner().environment(info.environmentId),
           saveEnvironment: (next) => owner().saveEnvironment(next, {}),
           approve,
+          // The person answered a card a moment ago; the card does not say who.
+          grantMerges: (until, allPaths) =>
+            project.grantMerges({ until, allPaths, by: null, at: Date.now() }),
           ask: (question, options) => stub.askOwner(question, options),
           react: (emoji, on) => stub.agentReact(emoji, on),
           share: (paths, note) =>
@@ -2966,8 +3081,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const body = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(UpcallBody))(text);
         const project = projects.getByName(props.projectId);
 
+        // These two wait for an answer. Here "" is yes, and else it is why not.
+        if (UpcallBody.guards.MayMerge(body))
+          return HttpServerResponse.text(
+            (yield* project.mayMerge(body.threadId, body.repository, body.ticket)) ?? "",
+          );
+
+        if (UpcallBody.guards.CommitChecks(body)) {
+          const [found] = yield* checksOf(ProjectId.make(props.projectId), [
+            { repository: body.repository, sha: body.sha },
+          ]);
+
+          return HttpServerResponse.text(
+            JSON.stringify(found ?? Checks.noChecks(body.repository, body.sha)),
+          );
+        }
+
         yield* UpcallBody.match(body, {
+          MayMerge: () => Effect.void,
+          CommitChecks: () => Effect.void,
           Changed: (value) => project.threadChanged(value.summary),
+          MergeEnded: (value) =>
+            project.mergeEnded(
+              value.threadId,
+              value.repository,
+              value.ticket,
+              value.head,
+              value.result,
+            ),
           Usage: (value) =>
             project
               .recordUsage(value)
@@ -4565,19 +4706,85 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           LandThread: (payload) =>
-            threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub, summary }) =>
-                projectOf(summary.projectId).pipe(
-                  Effect.flatMap((project) => project.get()),
-                  Effect.flatMap((project) => stub.land(project.mergeMethod ?? "auto")),
-                ),
-              ),
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+              const project = yield* projectOf(summary.projectId);
+
+              yield* project.mergePressed(summary.id, (yield* teamAuthor) ?? null);
+
+              return yield* stub.land((yield* project.get()).mergeMethod ?? "auto");
+            }).pipe(
               Effect.flatMap((ok) =>
                 ok
                   ? Effect.void
                   : Effect.fail(new Invalid({ message: "This thread has nothing to merge." })),
               ),
             ),
+
+          GetMerges: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((project) => project.merges())),
+
+          SaveMergeRule: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const { repository, rule } = payload;
+              const problem = rule === null ? null : mergeRuleProblem(rule);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              if (
+                repository !== null &&
+                !(yield* stub.get()).repositories.some((repo) => repo.slug === repository)
+              )
+                return yield* notFound("repository", repository);
+
+              yield* stub.saveMergeRule(repository, rule);
+
+              return yield* stub.merges();
+            }),
+
+          GrantMerges: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const { until, allPaths } = payload;
+              const now = Date.now();
+              const problem = until === null ? null : grantProblem(until, now);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              yield* stub.grantMerges(
+                until === null
+                  ? null
+                  : { until, allPaths, by: (yield* teamAuthor) ?? null, at: now },
+              );
+
+              return yield* stub.merges();
+            }),
+
+          QueueMerge: (payload) =>
+            Effect.gen(function* () {
+              const { summary } = yield* threadOf(payload.threadId);
+              const stub = yield* projectOf(summary.projectId);
+
+              if (payload.on) {
+                const allowed = MergeAllowed.cases.Person.make({ by: (yield* teamAuthor) ?? null });
+                const problem = yield* stub.queueMerge(summary.id, null, allowed);
+
+                if (problem !== null) return yield* new Invalid({ message: problem });
+              } else yield* stub.leaveQueue(summary.id);
+
+              return yield* stub.merges();
+            }),
+
+          AnswerBrokenMerge: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const problem = yield* stub.answerBrokenMerge(payload.recordId, payload.answer);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              return yield* stub.merges();
+            }),
 
           CreateCodeRepo: (payload) =>
             Effect.gen(function* () {

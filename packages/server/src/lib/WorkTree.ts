@@ -187,6 +187,39 @@ export const push = (place: Place, branch: string) => {
   ].join("\n");
 };
 
+const say = (state: string) => `{ echo "state:${state}"; exit 0; }`;
+
+/**
+ * Merge the newest base into the branch, if the branch is at the commit `head`. Prints what
+ * `caughtUp` reads. Nothing changes when it does not merge cleanly.
+ */
+export const catchUp = (place: Place, branch: string, head: string) => {
+  const name = quote(branch);
+
+  return [
+    enter(place, branch),
+    `[ "$(git branch --show-current)" = ${name} ] || ${say("branch")}`,
+    `[ -z "$(git status --porcelain --untracked-files=no)" ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || ${say("dirty")}`,
+    // A person, or the Git host, can have pushed to the branch.
+    `git fetch -q origin "+refs/heads/"${name}":refs/remotes/origin/"${name} 2>/dev/null && { git merge -q --ff-only "origin/"${name} >/dev/null 2>&1 || ${say("moved")}; }`,
+    `[ "$(git rev-parse HEAD)" = ${quote(head)} ] || ${say("moved")}`,
+    isStored(place.repo) ? "true" : `N=$(${defaultOf(place.repo.defaultBranch)}); D=\${N:-$D}`,
+    `git fetch -q "$B" "+refs/heads/$D:refs/remotes/$B/$D" 2>/dev/null || ${say("later")}`,
+    `[ "$(git rev-list --count "HEAD..$B/$D")" -gt 0 ] || ${say("current")}`,
+    `git merge -q --no-edit --no-verify "$B/$D" >/dev/null 2>&1 || { git merge --abort 2>/dev/null; echo "state:conflict"; exit 0; }`,
+    'echo "state:updated"',
+  ].join("\n");
+};
+
+const CaughtUp = ["branch", "dirty", "moved", "later", "current", "conflict", "updated"] as const;
+
+/** What `catchUp` said. Null: the repository is not in the workspace. */
+export const caughtUp = (output: string) => {
+  const said = /^state:(\w+)$/m.exec(output)?.[1];
+
+  return CaughtUp.find((state) => state === said) ?? null;
+};
+
 export interface Work {
   /** With no address yet: the thread knows its pull request. */
   readonly change: ThreadChange;

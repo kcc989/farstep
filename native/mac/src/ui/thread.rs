@@ -833,6 +833,8 @@ fn approval_card(
             .max_h(480.0)
             .scroll(ScrollSpec { stick_bottom: false })
             .child(prose(&plan_of(input), p))
+    } else if let Some(text) = super::merging::grant_asked(tool, input) {
+        label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wrap().w_full()
     } else {
         label(input_preview(input), mono(12.5, 18.75, 400.0), p.ink.c())
             .wrap()
@@ -1007,7 +1009,8 @@ fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
 const PLAN_KEY: &str = "plan";
 
 /// `ALWAYS_ASKED`: tools the owner is asked about each time.
-const ALWAYS_ASKED: [&str; 2] = ["mcp__project__change_merge", "mcp__project__settings_update"];
+const ALWAYS_ASKED: [&str; 3] =
+    ["mcp__project__change_merge", "mcp__project__settings_update", "mcp__project__merge_grant"];
 
 /// Whether a question about `tool` offers "Allow in this chat".
 pub fn has_always(tool: &str) -> bool {
@@ -1015,8 +1018,9 @@ pub fn has_always(tool: &str) -> bool {
 }
 
 /// `TOOL_KEYS`, for the approval card's question.
-const TOOL_LABELS: [(&str, &str); 12] = [
+const TOOL_LABELS: [(&str, &str); 13] = [
     ("mcp__project__change_merge", "Merge this change"),
+    ("mcp__project__merge_grant", "Merge finished changes without asking"),
     ("mcp__project__settings_update", "Change the project's settings"),
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
@@ -1130,11 +1134,8 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
         let body = if primary { base.fill(p.ink.c()) } else { elevate(base.fill(p.raised.c()), p.control) };
         body.child(label(text, sans(13.0, 16.0, 500.0), text_ink))
     };
-    let mut actions = row().pt(4.0).gap(8.0);
-    if thread.state == ThreadState::ReadyForReview {
-        actions = actions.child(button("Merge", true));
-    }
-    card = card.child(actions.child(button("View on GitHub", false)));
+    let actions = row().pt(4.0).gap(8.0).child(button("View on GitHub", false));
+    card = card.children(super::merging::when_ready(s, p, thread)).child(actions);
     elevate(card, p.e1)
 }
 

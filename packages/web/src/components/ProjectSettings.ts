@@ -43,6 +43,7 @@ import {
 import { icon } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
 import { AppRoute } from "../routes.ts";
+import { MergeSettings } from "./Merging.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
 
@@ -701,6 +702,14 @@ const ProjectEditor = Html.component({
               ),
             ),
         ),
+
+        MergeSettings(h, {
+          key: "merging",
+          props: {
+            projectId: h.props.project.id,
+            repositories: h.props.project.repositories.map((repo) => repo.slug),
+          },
+        }),
 
         Role.literals.map((role) => roleSetting(h, role, model[role], h.props)),
       );

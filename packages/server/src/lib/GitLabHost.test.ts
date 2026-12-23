@@ -35,6 +35,7 @@ const pull: Pull = {
   branch: "farstep/search",
   head: "abc",
   base: "main",
+  mergeCommit: null,
 };
 
 const testContext: RuntimeContext["Service"] = {

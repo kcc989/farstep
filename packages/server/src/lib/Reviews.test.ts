@@ -280,6 +280,13 @@ it("keeps a proof for each repository of one thread", async () => {
 
   expect(proofState(reviews, { repository: "notes", head }, Date.now())).toBe("passed");
   expect(proofState(reviews, { repository: "site", head }, Date.now())).toBe("failed");
+  // A merge with no person looks at each repository alone.
+  expect(await run(flow.reviews.standing(author, "notes"))).toEqual({
+    running: false,
+    problem: null,
+    proved: true,
+  });
+  expect(await run(flow.reviews.standing(author, "site"))).toMatchObject({ proved: false });
   expect(flow.asked[0]).toContain("In site:\n\n");
 });
 

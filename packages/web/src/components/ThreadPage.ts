@@ -122,6 +122,7 @@ import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
 import { ComposerFocus, FocusOnOpen, isAlmostFull, PlusMenu, UsageRing } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
+import { MergePanel, MergeWhenReady } from "./Merging.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
   ForkThread,
@@ -1926,6 +1927,18 @@ const baseNote = (change: ChangeRequest) => {
     : null;
 };
 
+/** The other way to merge: in the queue, when the checks pass. */
+const whenReady = (h: H, summary: ThreadSummary, inline: boolean) =>
+  MergeWhenReady(h, {
+    // The card is on the page twice, and a key is used once.
+    key: `when-ready-${summary.id}-${inline ? "inline" : "rail"}`,
+    props: {
+      projectId: summary.projectId,
+      threadId: summary.id,
+      ready: hasOpenChange(summary) && summary.state === "ReadyForReview",
+    },
+  });
+
 /** The owner's button to merge, and the switch for auto-fix: for all changes of a thread. */
 const mergeButton = (h: H, changes: ReadonlyArray<ThreadChange>) => {
   const open = changes.filter((change) => change.state === "open");
@@ -2027,6 +2040,7 @@ const changeCard = (
       }),
       h.div.class("pr-card-actions").children(
         alone && open && summary.state === "ReadyForReview" ? mergeButton(h, changes) : null,
+        alone && open ? whenReady(h, summary, inline) : null,
         h.button
           .class("button")
           .attr("type", "button")
@@ -2068,9 +2082,12 @@ const changeCards = (
       .class("pr-card", inline && "pr-card-inline")
       .children(
         autoFixRow(h, summary),
-        summary.state === "ReadyForReview"
-          ? h.div.class("pr-card-actions").children(mergeButton(h, changes))
-          : null,
+        h.div
+          .class("pr-card-actions")
+          .children(
+            summary.state === "ReadyForReview" ? mergeButton(h, changes) : null,
+            whenReady(h, summary, inline),
+          ),
       ),
   ];
 };
@@ -2490,6 +2507,7 @@ const FILTER_MENU = "thread-filter";
 /** The Threads panel: a search box, a filter and a plain list. */
 const threadsPanel = (
   h: H,
+  projectId: string,
   threads: ReadonlyArray<ThreadSummary>,
   checks: ReadonlyArray<CheckSummary>,
   search: { readonly query: string; readonly filter: ThreadFilter; readonly menuOpen: boolean },
@@ -2559,6 +2577,11 @@ const threadsPanel = (
             : null,
         ),
       ),
+      MergePanel(h, {
+        key: `merges-${projectId}`,
+        props: { projectId, now },
+        onEmit: { Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }) },
+      }),
       rows.length === 0
         ? h.p.class("rail-none").children(empty)
         : h.div
@@ -4793,6 +4816,7 @@ export const ThreadPageNoDeps = Html.component({
                                   ? issuesRail(h, h.props.projectId, model.railPicked, now)
                                   : threadsPanel(
                                       h,
+                                      h.props.projectId,
                                       threads,
                                       AsyncResult.getOrElse(h.queries.changeChecks, () => []),
                                       {

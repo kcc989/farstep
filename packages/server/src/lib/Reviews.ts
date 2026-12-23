@@ -1,12 +1,15 @@
 import { ThreadId } from "@farstep/contract/Ids";
 import { type Repository } from "@farstep/contract/Project";
 import {
+  failedProof,
   type Finding,
   isRunning,
   isVerifier,
   MAX_REVIEW_AGENTS,
   MAX_REVIEW_ROUNDS,
+  openHigh,
   openProblems,
+  proofState,
   REVIEW_PRESETS,
   type Review,
   ReviewAgent,
@@ -425,6 +428,64 @@ export const make = (deps: Deps) => {
       ),
 
     advance,
+
+    /**
+     * What the review agents say about a merge with no person: still at work (also when the
+     * next round has not started yet), a reason not to merge, or nothing.
+     */
+    standing: (threadId: ThreadId, repository: string) =>
+      Effect.gen(function* () {
+        const author = yield* deps.thread(threadId);
+
+        const change =
+          author === null
+            ? undefined
+            : ReviewAgents.changesToReview(author).find((item) => item.repository === repository);
+
+        if (author === null || change === undefined)
+          return { running: false, problem: null, proved: false };
+
+        const now = Date.now();
+
+        const all = (yield* storedOf(threadId)).filter(
+          (stored) => stored.repository.toLowerCase() === repository.toLowerCase(),
+        );
+
+        const steps = (yield* agents).map((agent) =>
+          ReviewAgents.next(
+            agent,
+            all.find((stored) => stored.agentId === agent.id) ?? null,
+            change,
+            author.state,
+            now,
+          ),
+        );
+
+        if (steps.some((step) => step !== "wait") || all.some((stored) => isRunning(stored, now)))
+          return { running: true, problem: null, proved: false };
+
+        const wrong = all.find((stored) => openProblems(stored) > 0);
+
+        if (wrong !== undefined)
+          return {
+            running: false,
+            problem:
+              failedProof(wrong).length > 0
+                ? `The verifier saw this fail: ${failedProof(wrong)[0]?.title ?? ""}`
+                : `A review found a problem of high severity: ${openHigh(wrong)[0]?.title ?? ""}`,
+            proved: false,
+          };
+
+        const failed = all.find(
+          (stored) => stored.state === "failed" || stored.state === "running",
+        );
+
+        return {
+          running: false,
+          problem: failed === undefined ? null : `The review "${failed.agentName}" did not finish.`,
+          proved: proofState(all, change, now) === "passed",
+        };
+      }),
 
     /**
      * The owner asks for a review now, with one agent or with those that read the change.

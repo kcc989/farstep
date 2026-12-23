@@ -337,7 +337,8 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El>
                 .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
                 .child(label(format!("−{}", change.deletions.0), small, p.danger.c())),
         )
-        .children(findings(s, p, thread));
+        .children(findings(s, p, thread))
+        .children(super::merging::when_ready(s, p, thread));
     Some(elevate(card, p.e1))
 }
 

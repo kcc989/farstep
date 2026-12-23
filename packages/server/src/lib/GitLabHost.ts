@@ -34,6 +34,9 @@ const MergeRequest = Schema.Struct({
   author: Schema.NullOr(Person),
   /** GitLab merges it by itself when it may. */
   merge_when_pipeline_succeeds: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  /** A merge leaves one of these two, or with a straight line only `sha` itself. */
+  merge_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
+  squash_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
   detailed_merge_status: Schema.optional(Schema.NullOr(Schema.String)),
   head_pipeline: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.Number }))),
 });
@@ -385,6 +388,10 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
           branch: found.source_branch,
           head: found.sha ?? "",
           base: found.target_branch,
+          mergeCommit:
+            found.state === "merged"
+              ? (found.merge_commit_sha ?? found.squash_commit_sha ?? found.sha)
+              : null,
         })),
       ),
 
@@ -493,7 +500,7 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
         return jobs.length > 0;
       }),
 
-    merge: ({ slug, number }, wanted, head) =>
+    merge: ({ slug, number }, wanted, head, atOnce = false) =>
       Effect.gen(function* () {
         const found = yield* settled(slug, number);
 
@@ -538,7 +545,7 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
         const stands = again.detailed_merge_status ?? "";
 
         const later =
-          !moved && LATER.has(stands)
+          !moved && !atOnce && LATER.has(stands)
             ? yield* call("PUT", `${at(slug, number)}/merge`, {
                 ...body,
                 auto_merge: true,

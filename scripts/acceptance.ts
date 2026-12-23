@@ -1720,6 +1720,18 @@ process.exit(1);
 
       const bothIn = yield* until(summaryOf(g.threadId), (thread) => thread?.state === "Resolved");
 
+      // The merge queue: this change is behind now, so it is brought up to date and checked first.
+      yield* client.QueueMerge({ threadId: h.threadId, on: true });
+
+      const queued = yield* until(
+        client.GetMerges({ projectId: project.id }),
+        ({ records }) =>
+          records.some((record) => record.threadId === h.threadId && record.after === "passed"),
+        5 * MINUTE,
+      );
+
+      const queueMerged = (yield* summaryOf(h.threadId))?.change?.state === "merged";
+
       const checks = {
         changeToEach:
           two.map((change) => change.repository).join() === `${name},${second}` &&
@@ -1729,6 +1741,12 @@ process.exit(1);
           bothIn !== undefined &&
           changesOf(bothIn).length === 2 &&
           changesOf(bothIn).every((change) => change.state === "merged"),
+        queueMerges:
+          queueMerged &&
+          queued.queue.length === 0 &&
+          queued.records.some(
+            (record) => record.threadId === h.threadId && record.after === "passed",
+          ),
         failedChecksReachThread: threadHeard,
         failedMergeReachesChat: landedE && mergeHeard,
         deployReachesChat: landedF && deployHeard,
@@ -1746,7 +1764,7 @@ process.exit(1);
 
       const pass = Object.values(checks).every(Boolean);
 
-      console.log(JSON.stringify({ held, checked, cut, ...checks, pass }));
+      console.log(JSON.stringify({ held, checked, cut, queued, ...checks, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 

@@ -7,7 +7,7 @@ import {
 } from "@farstep/contract/Thread";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { mergeProblem, type Review as AgentReview } from "@farstep/contract/ReviewAgent";
-import type { MergeMethod } from "@farstep/contract/Project";
+import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -50,14 +50,24 @@ export interface Deps {
   ) => Effect.Effect<ChangeDiff, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
   readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
-  /** Merge a thread's change, if its tip is still `head`. A string is why not. */
-  readonly land: (
+  /** Why the merge rule, or a grant, does not let this change in; null when it does. */
+  readonly mergeProblem: (
     threadId: string,
     repository: string,
-    head: string,
+    hasChecks: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
-  /** How the project prefers to merge. */
-  readonly mergeMethod: MergeMethod;
+  /** Put a thread's change in the merge queue. A string is why not. */
+  readonly queueMerge: (
+    threadId: string,
+    repository: string,
+    allowed: MergeAllowed,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Merge a change that no thread made, at this commit. The owner approved it. */
+  readonly mergePull: (
+    slug: string,
+    number: number,
+    head: string,
+  ) => Effect.Effect<Result, never, RuntimeContext>;
   /** What the project's review agents found in a thread's change. */
   readonly reviews: (
     threadId: string,
@@ -164,7 +174,7 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    "Merge a change. The owner is always asked first, for exactly the commit that is at its tip now. Checks must have passed, and no review finding of high severity may be open. Your own change merges when your turn ends. Call this only when the owner wants the merge.",
+    "Merge a change. The project's merge rule or a grant of the owner can allow it; else the owner is asked, for exactly the commit that is at its tip now. It goes into the merge queue, which brings it up to date, runs its checks again and then merges it. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. Call this only when the owner wants the merge.",
     { change },
     [],
     false,
@@ -536,9 +546,9 @@ const merge = (deps: Deps, target: Target) =>
 
     const ci = yield* ciOf(deps, target);
 
-    if (ci.state === "pending" || ci.state === "failure")
+    if (ci.state === "failure")
       return fail(
-        `${describeCi(target, ci)}\n${ci.state === "pending" ? "Call ci_wait, end your turn, and merge when they pass." : "Fix them first. The owner can still merge in the app."}`,
+        `${describeCi(target, ci)}\nFix them first. The owner can still merge in the app.`,
       );
 
     if (ci.problem !== null) return fail(`${ci.problem}\nThe owner can still merge in the app.`);
@@ -550,39 +560,63 @@ const merge = (deps: Deps, target: Target) =>
     if (ci.sha === "")
       return fail("The change's newest commit is not known. The owner can merge it in the app.");
 
+    const { thread } = target;
+    const repository = target.host === null ? target.change.repository : target.slug;
+
+    if (
+      thread !== undefined &&
+      (yield* deps.mergeProblem(thread.id, repository, ci.state !== "none")) === null
+    ) {
+      const problem = yield* deps.queueMerge(
+        thread.id,
+        repository,
+        MergeAllowed.cases.Rule.make({}),
+      );
+
+      return problem === null
+        ? ok(
+            thread.id === deps.caller
+              ? "The project's merge rule allows this change. It merges by itself after your turn: report it as done and end your turn."
+              : `The project's merge rule allows it. The change is in the merge queue; the thread "${thread.title}" shows the result.`,
+          )
+        : fail(`Not merged: ${problem}`);
+    }
+
     // The commit is in what the owner approves: a later push asks again.
     const verdict = yield* deps.approve(
       MERGE_TOOL,
       JSON.stringify({
         change: refOf(target),
-        title: pull?.title ?? target.thread?.title ?? "",
+        title: pull?.title ?? thread?.title ?? "",
         commit: ci.sha,
       }),
     );
 
     if (!verdict.ok) return fail(verdict.message);
 
-    if (target.thread !== undefined) {
-      const problem = yield* deps.land(target.thread.id, repositoryOf(target), ci.sha);
+    if (thread !== undefined) {
+      const problem = yield* deps.queueMerge(
+        thread.id,
+        repository,
+        MergeAllowed.cases.Approval.make({
+          head: ci.sha,
+          patch: target.host === null ? (target.change.patch ?? null) : null,
+        }),
+      );
 
       if (problem !== null) return fail(`Not merged: ${problem}`);
 
       return ok(
-        target.thread.id === deps.caller
-          ? "Approved. The change merges when this turn ends: end it now, and change nothing more."
-          : `Merging. The thread "${target.thread.title}" shows the result; read it with thread_read.`,
+        thread.id === deps.caller
+          ? "Approved. The change merges after this turn: end it now, and change nothing more."
+          : `Approved, and in the merge queue. The thread "${thread.title}" shows the result; read it with thread_read.`,
       );
     }
 
     if (target.host === null || pull === null) return fail("The change has no thread.");
 
-    const outcome = yield* target.host.merge(pull, deps.mergeMethod, ci.sha);
-
-    return ok(
-      outcome === "merged"
-        ? `Merged ${refOf(target)}.`
-        : `${target.host.name} merges ${refOf(target)} when its rules allow.`,
-    );
+    // The queue would wait for its checks; without a thread nothing does.
+    return yield* deps.mergePull(pull.slug, pull.number, ci.sha);
   });
 
 const status = (deps: Deps, target: Target) =>

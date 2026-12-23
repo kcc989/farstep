@@ -88,6 +88,7 @@ import {
 import { ScheduledTask } from "./Schedule.ts";
 import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
 import { Issue } from "./Issue.ts";
+import { MergeRule, Merges } from "./Merge.ts";
 import {
   AuthSettings,
   Device,
@@ -321,6 +322,53 @@ const StarThread = Rpc.make("StarThread", {
 const DeleteThread = Rpc.make("DeleteThread", {
   payload: { threadId: ThreadId },
   success: Schema.Void,
+  error: ApiError,
+});
+
+/** The merge rule, the grant, the queue and the last merges of a project. */
+const GetMerges = Rpc.make("GetMerges", {
+  payload: { projectId: ProjectId },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Save the project's merge rule, or one repository's own. A null rule: it follows the project. */
+const SaveMergeRule = Rpc.make("SaveMergeRule", {
+  payload: {
+    projectId: ProjectId,
+    repository: Schema.NullOr(Schema.String),
+    rule: Schema.NullOr(MergeRule),
+  },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Merge finished changes without a question until `until`. Null ends the grant now. */
+const GrantMerges = Rpc.make("GrantMerges", {
+  payload: {
+    projectId: ProjectId,
+    until: Schema.NullOr(Schema.Number),
+    allPaths: Schema.Boolean,
+  },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Merge a thread's changes when they are ready (`on`), or take them out of the queue. */
+const QueueMerge = Rpc.make("QueueMerge", {
+  payload: { threadId: ThreadId, on: Schema.Boolean },
+  success: Merges,
+  error: ApiError,
+});
+
+/** After a merge that broke the default branch: start a thread that reverts it, or go on. */
+const AnswerBrokenMerge = Rpc.make("AnswerBrokenMerge", {
+  payload: {
+    projectId: ProjectId,
+    recordId: Schema.String,
+    answer: Schema.Literals(["revert", "dismiss"]),
+  },
+  success: Merges,
   error: ApiError,
 });
 
@@ -1890,6 +1938,11 @@ export class Api extends RpcGroup.make(
   StarThread,
   DeleteThread,
   LandThread,
+  GetMerges,
+  SaveMergeRule,
+  GrantMerges,
+  QueueMerge,
+  AnswerBrokenMerge,
   CreateCodeRepo,
   GetCodeRepoAccess,
   GetChangeDiff,

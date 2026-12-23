@@ -30,6 +30,8 @@ export interface Pull {
   /** The newest commit of the branch. */
   readonly head: string;
   readonly base: string;
+  /** The commit on the base after the merge; null before it. */
+  readonly mergeCommit: string | null;
 }
 
 export type PullRow = Pick<Pull, "number" | "title" | "state" | "url">;
@@ -92,12 +94,14 @@ export interface Host {
   readonly rerun: (slug: string, checks: ReadonlyArray<Check>) => Answer<boolean>;
   /**
    * Merge a change, if its newest commit is still `head`. "waiting": the host merges it by
-   * itself when its checks and reviews allow.
+   * itself when its checks and reviews allow. With `now`, it merges now or not at all: what
+   * allows the merge can end before the host gets to it.
    */
   readonly merge: (
     pull: Pull,
     wanted: MergeMethod,
     head: string | null,
+    now?: boolean,
   ) => Answer<"merged" | "waiting">;
 }
 
