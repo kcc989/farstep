@@ -1,0 +1,33 @@
+---
+/** A picture of the app, in the visitor's color scheme. */
+interface Props {
+  name: "chat" | "review" | "phone" | "question";
+  alt: string;
+  width: number;
+  height: number;
+  eager?: boolean;
+}
+
+const { name, alt, width, height, eager = false } = Astro.props;
+---
+
+<picture>
+  <source srcset={`/shots/${name}-dark.webp`} media="(prefers-color-scheme: dark)" />
+  <img
+    src={`/shots/${name}-light.webp`}
+    {alt}
+    {width}
+    {height}
+    loading={eager ? "eager" : "lazy"}
+    fetchpriority={eager ? "high" : "auto"}
+    decoding="async"
+  />
+</picture>
+
+<style>
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+</style>

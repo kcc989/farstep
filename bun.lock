@@ -84,6 +84,14 @@
         "@tauri-apps/cli": "2.13.1",
       },
     },
+    "packages/site": {
+      "name": "@farstep/site",
+      "version": "0.0.0",
+      "dependencies": {
+        "@farstep/design": "workspace:*",
+        "astro": "7.5.3",
+      },
+    },
     "packages/web": {
       "name": "@farstep/web",
       "version": "0.0.0",
@@ -389,6 +397,8 @@
     "@farstep/server": ["@farstep/server@workspace:packages/server"],
 
     "@farstep/shell": ["@farstep/shell@workspace:packages/shell"],
+
+    "@farstep/site": ["@farstep/site@workspace:packages/site"],
 
     "@farstep/web": ["@farstep/web@workspace:packages/web"],
 
