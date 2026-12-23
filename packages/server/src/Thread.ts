@@ -95,6 +95,7 @@ import {
   type PiConversationId,
   type PiEntryId,
   type PiHost,
+  type StoppedAnswer,
   sample,
 } from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
@@ -208,6 +209,9 @@ const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
 
 /** A merge waits for the end of this turn. */
 const LAND_AFTER = "land-after";
+
+/** The answer that was stopped last, for the next message to an agent on the Pi harness. */
+const PI_STOPPED = "pi:stopped";
 
 /** The changes that an agent asked to merge and the owner approved; none: merge all. */
 const LAND_ONLY = "land-only";
@@ -1752,6 +1756,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               state.storage.get<PiEntryId | null>(`pi:cur:${turnId}`).pipe(Effect.orDie),
             put: (turnId, entryId) =>
               state.storage.put(`pi:cur:${turnId}`, entryId).pipe(Effect.orDie),
+          },
+          stopped: {
+            get: state.storage.get<StoppedAnswer>(PI_STOPPED).pipe(Effect.orDie),
+            put: (answer) =>
+              (answer === null
+                ? state.storage.delete(PI_STOPPED)
+                : state.storage.put(PI_STOPPED, answer)
+              ).pipe(Effect.asVoid, Effect.orDie),
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
