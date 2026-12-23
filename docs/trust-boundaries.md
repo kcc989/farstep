@@ -106,7 +106,9 @@ flowchart LR
     ([agent-tools.md](agent-tools.md)), which asks a person for all that runs by itself.
 17. A message in the person's name needs their eyes first. A button that an agent adds to the
     project chat waits for a yes, with its message in view, and `farstep.project.send` shows
-    the text before each send. `change_merge` still follows the merge rule, whatever a
+    the text before each send. A message of an MCP App (`ui/message`) shows its text too, and
+    goes through `SendMcpAppMessage`: the server puts the App's name on it, keeps its source
+    as "app", and never reads it as a command. `change_merge` still follows the merge rule, whatever a
     message says.
 18. An agent does not change the default branch of a project repository by itself. `Egress` refuses
     its merges, ref changes and pushes there on every Git host, and a stored repository refuses the push.

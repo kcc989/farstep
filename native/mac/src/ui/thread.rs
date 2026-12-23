@@ -245,7 +245,42 @@ fn app_card(s: &State, p: &Palette, app_id: &str, server: &str, tool: &str) -> E
     };
     let head = el().w_full().px(14.0).py(10.0).child(label(format!("{server} · {tool}"), meta, p.ink3.c()).truncate());
     let card = col().w_full().max_w(640.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
-    elevate(card, p.card).child(head).child(line()).child(body)
+    let question = frame
+        .and_then(|frame| frame.question.as_ref())
+        .map(|question| col().w_full().child(line()).child(app_question(s, p, app_id, server, &question.text)));
+    elevate(card, p.card).child(head).child(line()).child(body).children(question)
+}
+
+/// The App wants to send a message (`appQuestion`). It takes no focus and no keys: the App picks
+/// the moment.
+fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) -> El {
+    let press = |button: El, name: &str, send: bool| {
+        let id = app_id.to_owned();
+        button
+            .key(s.at(&format!("{name}-{app_id}")))
+            .on_press(move |s: &mut State| crate::mcp_app::answer_question(s, &id, send))
+    };
+    let says = format!("{server} wants to send this message to the agent");
+    let head = row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(icon(&icons::CHAT, 15.0, p.ink.c()))
+        .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0));
+    let buttons = row()
+        .w_full()
+        .gap(8.0)
+        .child(el().grow(1.0))
+        .child(press(quiet_button(p, "Cancel"), "app-cancel", false))
+        .child(press(button(p, "Send", true, 32.0), "app-send", true));
+    let asked = super::page::asked_text(p, text.to_owned(), sans(14.0, 21.0, 400.0));
+    col()
+        .w_full()
+        .padding(14.0)
+        .gap(10.0)
+        .child(head)
+        .child(asked.key(s.at(&format!("app-text-{app_id}"))))
+        .child(buttons)
 }
 
 /// The hosts whose favicons the transcript shows now.

@@ -2403,6 +2403,8 @@ pub enum MessageSource {
     Reaction,
     #[serde(rename = "tool-result")]
     ToolResult,
+    #[serde(rename = "app")]
+    App,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -3833,6 +3835,17 @@ pub struct McpAppRequestPayload {
 pub struct McpAppRequestSuccess {
     #[serde(rename = "resultJson")]
     pub result_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SendMcpAppMessagePayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "appId")]
+    pub app_id: String,
+    pub text: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5902,6 +5915,15 @@ impl Rpc for McpAppRequest {
     const TAG: &'static str = "McpAppRequest";
     type Payload = McpAppRequestPayload;
     type Success = McpAppRequestSuccess;
+}
+
+/// The `SendMcpAppMessage` RPC.
+pub struct SendMcpAppMessage;
+
+impl Rpc for SendMcpAppMessage {
+    const TAG: &'static str = "SendMcpAppMessage";
+    type Payload = SendMcpAppMessagePayload;
+    type Success = ();
 }
 
 pub type ListMcpCatalogPayload = WatchThreadPayload;

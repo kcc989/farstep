@@ -111,6 +111,8 @@ import {
   changesOf,
   mainChangeOf,
   sameRepo,
+  MCP_APP_MESSAGE_LIMIT,
+  mcpAppMessage,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -4178,6 +4180,48 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return judged ?? true;
       });
 
+    /** Give a thread a message that a person sent. In a shared project it carries their name. */
+    const deliver = (
+      { stub, summary }: Effect.Success<ReturnType<typeof threadOf>>,
+      message: {
+        readonly text: string;
+        readonly requestId: string;
+        readonly attachments: ReadonlyArray<Attachment>;
+        readonly source: "person" | "app";
+      },
+    ) =>
+      Effect.gen(function* () {
+        const { attachments, requestId, source, text } = message;
+        const project = projects.getByName(summary.projectId);
+        const sharing = yield* project.sharing();
+
+        if (sharing === null)
+          yield* project.send(summary.id, text, requestId, attachments, undefined, source);
+        else {
+          // These ids are for messages that Farstep makes, which carry no name.
+          if (isReserved(requestId))
+            return yield* new Invalid({ message: "This request id is reserved." });
+
+          const who = yield* currentCaller;
+          const author = { userId: who.userId, name: who.name };
+
+          if (yield* isForFarstep(summary, sharing, text, author))
+            yield* project.send(
+              summary.id,
+              text,
+              requestId,
+              attachments,
+              { author, space: who.space },
+              source,
+            );
+          else yield* stub.hear(text, requestId, attachments, author);
+        }
+
+        // The reply does not wait for the title.
+        if (summary.kind === "orchestrator")
+          yield* exec.waitUntil(writeChatTitle(summary.projectId));
+      });
+
     /** The person a request came from, as Me. */
     const meOf = Effect.gen(function* () {
       const who = yield* currentCaller;
@@ -4581,32 +4625,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 }),
               );
 
-              const sharing = yield* project.sharing();
-
-              if (sharing === null)
-                yield* project.send(payload.threadId, payload.text, payload.requestId, attachments);
-              else {
-                // These ids are for messages that Farstep makes, which carry no name.
-                if (isReserved(payload.requestId))
-                  return yield* new Invalid({ message: "This request id is reserved." });
-
-                const who = yield* currentCaller;
-                const author = { userId: who.userId, name: who.name };
-
-                if (yield* isForFarstep(summary, sharing, payload.text, author))
-                  yield* project.send(
-                    payload.threadId,
-                    payload.text,
-                    payload.requestId,
-                    attachments,
-                    { author, space: who.space },
-                  );
-                else yield* stub.hear(payload.text, payload.requestId, attachments, author);
-              }
-
-              // The reply does not wait for the title.
-              if (summary.kind === "orchestrator")
-                yield* exec.waitUntil(writeChatTitle(summary.projectId));
+              yield* deliver(
+                { stub, summary },
+                { text: payload.text, requestId: payload.requestId, attachments, source: "person" },
+              );
             }).pipe(asApiError),
 
           TranscribeSpeech: (payload) =>
@@ -6270,6 +6292,33 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               return { resultJson: JSON.stringify(result) };
             }),
+
+          SendMcpAppMessage: (payload) =>
+            Effect.gen(function* () {
+              const found = yield* threadOf(payload.threadId);
+              const text = payload.text.trim();
+
+              if (text === "" || text.length > MCP_APP_MESSAGE_LIMIT)
+                return yield* new Invalid({
+                  message: `A message has 1 to ${MCP_APP_MESSAGE_LIMIT} characters.`,
+                });
+
+              // The name comes from the thread's own record of the App, not from the client.
+              const app = yield* found.stub
+                .mcpApp(payload.appId)
+                .pipe(
+                  Effect.catchTag("McpThreadError", () =>
+                    Effect.fail(notFound("app", payload.appId)),
+                  ),
+                );
+
+              yield* deliver(found, {
+                text: mcpAppMessage(app.server, text),
+                requestId: payload.requestId,
+                attachments: [],
+                source: "app",
+              });
+            }).pipe(asApiError),
 
           ListMcpEvents: (payload) =>
             projectOf(payload.projectId).pipe(

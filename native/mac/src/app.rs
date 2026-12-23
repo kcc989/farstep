@@ -1416,19 +1416,14 @@ fn deliver(client: &Client, project_id: &str, thread_id: String, text: &str, fil
         .map_err(|_| "The message could not be sent.".to_owned())
 }
 
-/// A message with a request id of its own, so that a repeat of the call does not send it twice.
-pub fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
-    let request_id = format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
-    SendMessagePayload { thread_id, text, request_id, attachments }
+/// An id for one message, so that a repeat of the call does not send it twice.
+pub fn request_id() -> String {
+    format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Sends a message that an MCP App wrote for the person to its thread.
-pub fn say(thread_id: String, text: String) {
-    crate::config::spawn(move || {
-        if client().call::<SendMessage>(&message(thread_id, text, None)).is_err() {
-            eprintln!("Farstep: a message of an MCP App was not sent");
-        }
-    });
+/// A message with a request id of its own.
+pub fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
+    SendMessagePayload { thread_id, text, request_id: request_id(), attachments }
 }
 
 /// Sends a message that the person agreed to. Blocking: runs off the UI thread.

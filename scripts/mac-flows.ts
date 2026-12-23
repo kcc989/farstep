@@ -30,6 +30,7 @@ const FLOWS = {
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
+  "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
   merging: { scene: "general", shows: "Merge finished changes" },
   "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
   "page-list": { scene: "chat", shows: "All pages" },
