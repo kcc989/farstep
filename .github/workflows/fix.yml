@@ -14,7 +14,8 @@ on:
         description: "The OpenRouter model of the agent."
         type: string
         default: "deepseek/deepseek-v4.1-flash-1214"
-  # After the plays of the night (diag.yml) wrote their issues.
+  # After the plays of the night (diag.yml) wrote their issues. Off until the owner sets the
+  # variable FARSTEP_FIX to "on": it deploys code that no person has read, with the deploy token.
   schedule:
     - cron: "17 8 * * *"
 
@@ -31,7 +32,7 @@ env:
 jobs:
   # Three jobs, so that no job has both the agent's code and the right to write here.
   work:
-    if: github.event_name == 'workflow_dispatch' || vars.FARSTEP_NAME != ''
+    if: github.event_name == 'workflow_dispatch' || vars.FARSTEP_FIX == 'on'
     runs-on: ubuntu-latest
     timeout-minutes: 65
     permissions:

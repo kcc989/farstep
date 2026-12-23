@@ -27,7 +27,8 @@ The plays change no code. The fix is a workflow of its own.
 
 ## The fix
 
-An hour after the plays, `fix.yml` takes the oldest open issue and lets Farstep fix itself:
+`fix.yml` takes the oldest open issue and lets Farstep fix itself. Start it by hand, or set the
+repository variable `FARSTEP_FIX` to `on`, and it runs each night, an hour after the plays:
 
 1. **Work.** A new test deployment gets a copy of this repository and the issue. Farstep's own
    agent works on it in a thread, as it would for any person.
