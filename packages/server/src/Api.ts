@@ -136,6 +136,7 @@ import * as Acceptance from "./lib/Acceptance.ts";
 import { VaultWorker } from "./Vault.ts";
 import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
+import * as PreviewAddress from "./lib/PreviewAddress.ts";
 import * as PreviewGate from "./lib/PreviewGate.ts";
 import type * as PreviewTools from "./lib/PreviewTools.ts";
 import * as Vault from "./lib/Vault.ts";
@@ -537,6 +538,9 @@ const bearer = (request: HttpServerRequest.HttpServerRequest) =>
     Option.filter((value) => value.length >= 32),
   );
 
+/** How long the end of a deploy waits for a new preview to answer. */
+const PREVIEW_WAIT_MS = 90_000;
+
 const withCors = (response: HttpServerResponse.HttpServerResponse) =>
   HttpServerResponse.setHeaders(response, CORS);
 
@@ -638,6 +642,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
     main: import.meta.url,
     // Optional custom domain (FARSTEP_API_DOMAIN). Unset: workers.dev only.
     domain: API_DOMAIN,
+    // Requests of agents go out from here. Without this, Cloudflare answers "error code: 1042" to
+    // each one for a Worker of the same account: a preview, or what a project deployed.
+    compatibility: { flags: ["global_fetch_strictly_public"] },
     env: {
       FARSTEP_DATA_KEY: Alchemy.makeRandom("DataKey", { bytes: 32 }),
       // The resource prefix, for names made at run time (the Agent Memory namespace).
@@ -7124,9 +7131,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           if (Option.isNone(body)) return denied("bad request");
 
-          const taken = yield* pipelines
-            .getByName(run.value.store)
-            .report(run.value.id, run.value.key, body.value);
+          const { id, key, store } = run.value;
+          const pipeline = pipelines.getByName(store);
+
+          // The step has ended, but its preview is ready only when its address answers.
+          if (Checks.Report.guards.StepEnded(body.value) && body.value.success) {
+            const addresses = yield* pipeline.pendingAt(id, key);
+
+            const answered = yield* Effect.promise(() =>
+              PreviewAddress.settled(addresses, PREVIEW_WAIT_MS),
+            );
+
+            if (!answered)
+              yield* Effect.logWarning(`preview: no steady answer from ${addresses.join(", ")}`);
+          }
+
+          const taken = yield* pipeline.report(id, key, body.value);
 
           return taken ? HttpServerResponse.empty({ status: 204 }) : denied("no such pipeline");
         }

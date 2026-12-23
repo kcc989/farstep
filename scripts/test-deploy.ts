@@ -337,7 +337,7 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
     if (inCi) say(`::group::${name}`);
 
     const passed = await bun(
-      ["scripts/acceptance.ts", name, ...(name === "vault" ? [stage] : [])],
+      ["scripts/acceptance.ts", name, ...(name === "vault" || name === "preview" ? [stage] : [])],
       {
         ...env,
         FARSTEP_DEBUG: name === "smoke" ? "1" : "",

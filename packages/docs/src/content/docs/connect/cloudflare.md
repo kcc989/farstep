@@ -32,7 +32,7 @@ The page shows the last deploy of each repository and its live address. Press **
 
 - If the repository has [`.farstep/ci.ts`](/agents/checks/), its actions.
 - If not, the `deploy` script in `package.json`.
-- If there is no such script, Wrangler, when there is a `wrangler.jsonc`, `wrangler.json` or `wrangler.toml` file
+- If there is no such script, Wrangler, when there is a `wrangler.jsonc`, `wrangler.json` or `wrangler.toml` file, or `cf` when there is a `cloudflare.config.ts`
 
 With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy does not start.
 
@@ -40,7 +40,7 @@ With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy do
 
 When deploys are on, each open change also runs at an address of its own before you merge it. Press **Open** next to **Preview** on the change's card. Agents open it too, to prove that the change works. This works for changes in Farstep, and for GitHub pull requests from the same repository.
 
-- A preview uses the same deploy as production, so there is nothing to set up. A repository with no `.farstep/ci.ts` needs a Wrangler file.
+- A preview uses the same deploy as production, so there is nothing to set up. A repository with no `.farstep/ci.ts` needs a Wrangler file or `cloudflare.config.ts`.
 - It has its own empty storage. It never gets the data, the secrets or the domain of production.
 - It goes away when you merge or close the change.
 - Everyone who has the address can open it. The address is hard to guess, but it has no sign-in.

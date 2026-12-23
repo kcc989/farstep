@@ -45,6 +45,10 @@ workflow, with the settings as JSON. Runs do not wait for each other.
 The name, the domains and Cloudflare Access cannot be set, and a `.env` in the folder does not
 set them either: they would reach what belongs to production.
 
+The check `preview` deploys the preview of a real change: static files, a database, a second push
+and the removal. It makes a Cloudflare token for the test and deletes it at the end. The token of
+the run needs **Account API Tokens: Edit** for that. Without it the check does nothing and says so.
+
 ## Removal
 
 `down` runs `alchemy destroy`, deletes the memory and code repositories (Alchemy does not know

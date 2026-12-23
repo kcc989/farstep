@@ -135,7 +135,8 @@ the default branch. For a change it deploys a preview.
 
 Without a CI file, a project with deploys on has a built-in action that runs on `merge`, after
 the checks: the `deploy` script of `package.json`, or else `npx wrangler deploy` when the root
-has `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`. A Deploy pressed by hand fails and
+has `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`, or `cf deploy` when it has
+`cloudflare.config.ts`. A Deploy pressed by hand fails and
 says what to add when there is neither.
 
 The page shows how the last deploy went and where the project is live: the
@@ -162,8 +163,8 @@ card, in `preview_read` for agents, and in the event `preview.ready`.
 
 The preview comes from the same deploy command as production. For a change, the action named
 `deploy` runs after the actions on `push`, and its `deploy: true` steps have the kind `preview`.
-Without a CI file, the built-in deploy does the same, when the repository has a Wrangler file.
-GitHub runs its own checks, so there only the deploy action runs.
+Without a CI file, the built-in deploy does the same, when the repository has a Wrangler file
+or `cloudflare.config.ts`. GitHub runs its own checks, so there only the deploy action runs.
 
 What keeps it apart from production is `lib/PreviewGate.ts`, in the Vault Worker. Each request
 of the deploy command to Cloudflare's API goes through it:
@@ -182,6 +183,8 @@ of the deploy command to Cloudflare's API goes through it:
 - **Test keys** are in Project settings > Deploys > Previews. One kind is a value that all
   previews share. The other is an OpenRouter management key: Farstep makes a key for each
   preview, with a limit in US dollars and an end after 30 days, and deletes it with the preview.
+- A new `workers.dev` address does not answer everywhere at once. The preview is `ready` when it
+  gave five good answers in a row, or after 90 seconds.
 - A new push deploys over the same preview, so its data stays. The `Pipeline` object keeps which
   commit the addresses serve.
 - The preview goes away when the change is merged or closed, the thread is deleted, deploys are

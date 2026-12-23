@@ -134,6 +134,52 @@ const json = (method: string, body: Schema.Json) => ({
   body: JSON.stringify(body),
 });
 
+/** Cloudflare answers 429 or 500 now and then, and a moment later all is well. */
+const TRIES = 4;
+
+const pause = (ms: number) =>
+  new Promise<void>((done) => {
+    setTimeout(done, ms);
+  });
+
+const isFault = ({ status }: Response) => status === 429 || status >= 500;
+
+/**
+ * Find a resource of the preview, or make it. After a fault of Cloudflare it looks again before
+ * it makes one, because the call that failed can have made it.
+ */
+const findOrMake = async <A>(
+  what: string,
+  find: () => Promise<A | null>,
+  make: () => Promise<Response>,
+  made: (response: Response) => Promise<A | null>,
+): Promise<A> => {
+  for (let attempt = 1; ; attempt += 1) {
+    const found = await find();
+
+    if (found !== null) return found;
+
+    const response = await make();
+
+    if (response.ok) {
+      const next = await made(response);
+
+      if (next !== null) return next;
+
+      throw new Failed(`Cloudflare did not name ${what}`);
+    }
+
+    // Another step can have made it meanwhile, which is a conflict and not a fault.
+    const last = attempt === TRIES || (!isFault(response) && attempt > 1);
+
+    if (last) throw await failed(what, response);
+
+    await response.body?.cancel();
+
+    if (isFault(response)) await pause(500 * 2 ** attempt);
+  }
+};
+
 const resourcesOf = (preview: Preview, send: Send) => {
   const account = `/accounts/${preview.accountId}`;
   const mine = (name: string) => name.startsWith(`${preview.prefix}-`);
@@ -167,19 +213,13 @@ const resourcesOf = (preview: Preview, send: Send) => {
     if (asked !== null && mine(asked.title)) return asked.id;
 
     const title = `${preview.prefix}-kv-${shortHash(id)}`;
-    const found = await namespaceNamed(title);
 
-    if (found !== null) return found;
-
-    const response = await send(`${account}/storage/kv/namespaces`, json("POST", { title }));
-
-    if (!response.ok) throw await failed("a KV namespace", response);
-
-    const made = await jsonOf(Namespace, response);
-
-    if (made === null) throw new Failed("Cloudflare did not name the new KV namespace");
-
-    return made.id;
+    return findOrMake(
+      "a KV namespace",
+      () => namespaceNamed(title),
+      () => send(`${account}/storage/kv/namespaces`, json("POST", { title })),
+      async (response) => (await jsonOf(Namespace, response))?.id ?? null,
+    );
   };
 
   /** The D1 database the preview has in place of this one. */
@@ -190,34 +230,28 @@ const resourcesOf = (preview: Preview, send: Send) => {
 
     const name = `${preview.prefix}-d1-${shortHash(id)}`;
 
-    const found = await jsonOf(Schema.Array(Database), await get(`/d1/database?name=${name}`));
-    const match = found?.find((item) => item.name === name);
+    return findOrMake(
+      "a D1 database",
+      async () => {
+        const found = await jsonOf(Schema.Array(Database), await get(`/d1/database?name=${name}`));
 
-    if (match !== undefined) return match.uuid;
-
-    const response = await send(`${account}/d1/database`, json("POST", { name }));
-
-    if (!response.ok) throw await failed("a D1 database", response);
-
-    const made = await jsonOf(Database, response);
-
-    if (made === null) throw new Failed("Cloudflare did not name the new D1 database");
-
-    return made.uuid;
+        return found?.find((item) => item.name === name)?.uuid ?? null;
+      },
+      () => send(`${account}/d1/database`, json("POST", { name })),
+      async (response) => (await jsonOf(Database, response))?.uuid ?? null,
+    );
   };
 
   /** The R2 bucket the preview has in place of this one. */
   const bucket = async (asked: string) => {
     const name = ownName(preview.prefix, asked);
 
-    if ((await get(`/r2/buckets/${name}`)).ok) return name;
-
-    const response = await send(`${account}/r2/buckets`, json("POST", { name }));
-
-    // 409: made by another step meanwhile.
-    if (!response.ok && response.status !== 409) throw await failed("an R2 bucket", response);
-
-    return name;
+    return findOrMake(
+      "an R2 bucket",
+      async () => ((await get(`/r2/buckets/${name}`)).ok ? name : null),
+      () => send(`${account}/r2/buckets`, json("POST", { name })),
+      async () => name,
+    );
   };
 
   const queueNamed = async (name: string) =>
@@ -229,13 +263,12 @@ const resourcesOf = (preview: Preview, send: Send) => {
   const queue = async (asked: string) => {
     const name = ownName(preview.prefix, asked);
 
-    if ((await queueNamed(name)) !== null) return name;
-
-    const response = await send(`${account}/queues`, json("POST", { queue_name: name }));
-
-    if (!response.ok && (await queueNamed(name)) === null) throw await failed("a queue", response);
-
-    return name;
+    return findOrMake(
+      "a queue",
+      async () => ((await queueNamed(name)) === null ? null : name),
+      () => send(`${account}/queues`, json("POST", { queue_name: name })),
+      async () => name,
+    );
   };
 
   const ownsQueue = async (id: string) => {
