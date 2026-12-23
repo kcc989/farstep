@@ -108,6 +108,7 @@ import * as BrowserBox from "./lib/BrowserBox.ts";
 import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as Approvals from "./lib/Approvals.ts";
+import * as AutoMode from "./lib/AutoMode.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
@@ -117,6 +118,8 @@ import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { type Host, type PullAt, pullAt } from "./lib/GitHost.ts";
+import * as CodeFiles from "./lib/CodeFiles.ts";
+import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
@@ -472,9 +475,12 @@ export const AUTO_COMPACT_NOTICE =
 export const NO_REPLY_NOTICE =
   "The model ended the turn without a reply. Send the message again, or choose another model.";
 
-/** The project chat reads the project's code, in a workspace that starts when it first does. */
+/** The project chat reads the project's code: in its own storage, or in a workspace (`codeAt`). */
 const readsCode = (current: Meta) =>
   current.summary.kind === "orchestrator" && (current.context?.repositories ?? []).length > 0;
+
+/** How long the first look at a repository may take before the workspace is the better way. */
+const CODE_WAIT = "60 seconds";
 
 const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`;
 
@@ -622,6 +628,10 @@ const askedIn = (turn: Turn) => ({
 /** The forwarded part of a message, for a copy of it. */
 const passedOn = (forwarded: Forwarded | undefined) =>
   forwarded === undefined ? {} : { forwarded };
+
+/** Marks a message in the transcript that is not a person's own words. */
+const relayedFrom = (source: MessageSource, forwarded: Forwarded | undefined) =>
+  source === "person" || forwarded !== undefined ? {} : { relayed: source };
 
 /** A message as the agent reads it. Only a person's own words carry their name. */
 const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
@@ -1771,6 +1781,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
+          code: codeAt,
           sh: (script) => ensureContainer(provider).pipe(Effect.andThen(shIn(script))),
           gate: (tool, input, program) => approvals.gate(tool, input, program),
           mcp: {
@@ -2549,6 +2560,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: [...(item.attachments ?? [])],
             ...Runs.authored(item.author),
             ...passedOn(item.forwarded),
+            ...relayedFrom(sourceOf(item), item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
@@ -3635,6 +3647,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* kick;
         });
 
+      /** What auto mode knows of this chat. A rewind empties it. */
+      let chatRecord = AutoMode.EMPTY;
+
       const approvals = Approvals.make({
         kv,
         controls: meta.pipe(Effect.map(controlsOf)),
@@ -3642,6 +3657,49 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
         append: (entry) => append(entry),
+        judge: (tool, input, answers) =>
+          Effect.gen(function* () {
+            const binding = yield* ai.raw;
+            const id = yield* ai.id;
+            const current = yield* meta;
+
+            // Read only what is new: a long chat has thousands of entries.
+            for (;;) {
+              const page = yield* entriesAfter(chatRecord.upTo, 500);
+
+              if (page.length === 0) break;
+
+              chatRecord = AutoMode.recorded(chatRecord, page);
+            }
+
+            // What woke the agent is not in the transcript in full.
+            const { turn } = current;
+
+            const woken =
+              turn === null || sourceOf(turn) === "person" || turn.forwarded !== undefined
+                ? []
+                : [{ from: sourceOf(turn), text: turn.text }];
+
+            return yield* AutoMode.judge(
+              (model, body) =>
+                Effect.tryPromise(() =>
+                  // SAFETY: Workers AI accepts any JSON input for a catalog model; AutoMode decodes the answer.
+                  binding.run(model as Parameters<typeof binding.run>[0], body, {
+                    gateway: { id },
+                  }),
+                ),
+              {
+                repositories: (current.context?.repositories ?? []).map(
+                  (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
+                ),
+                said: [...chatRecord.said, ...woken],
+                actions: chatRecord.actions,
+                ...answers,
+              },
+              tool,
+              input,
+            );
+          }),
         enqueue: (requestId, text, shown) => enqueue("approval", requestId, text, shown),
       });
 
@@ -3850,6 +3908,131 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         return GitServers.hostOf(server, callAs(who, server));
       };
+
+      /** One request with this chat's access, for files. */
+      const openFiles: CodeSource.Open = (url, body) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const proxy = yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            }),
+          );
+
+          const {
+            ok,
+            status,
+            headers,
+            body: files,
+          } = yield* Effect.promise(() =>
+            proxy.raw.fetch(url, {
+              method: body === null ? "GET" : "POST",
+              headers: { host: new URL(url).host, "user-agent": "farstep" },
+              body,
+              redirect: "manual",
+            }),
+          );
+
+          return {
+            ok,
+            status,
+            location: headers.get("location"),
+            // SAFETY: the body of a response from the network is a stream of bytes.
+            body: files as ReadableStream<Uint8Array<ArrayBuffer>> | null,
+          };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning("code: request failed", cause), {
+              ok: false,
+              status: 502,
+              location: null,
+              body: null,
+            }),
+          ),
+        );
+
+      /** Null for a host whose files are read in a workspace. */
+      const codeSourceOf = (repo: Repository) => {
+        if (isStored(repo)) return CodeSource.stored(openFiles, repo.slug);
+
+        const server = serverOf(repo) ?? GITHUB;
+
+        return server.kind === "gitlab"
+          ? null
+          : CodeSource.github(
+              callAs("agent", server),
+              openFiles,
+              (path) => GitServers.apiUrl(server, path),
+              repo.slug,
+            );
+      };
+
+      /** Made at the first look: most threads read their code in a workspace. */
+      let codeFiles: CodeFiles.CodeFiles | null = null;
+
+      /** The repositories looked at in the turn, and whether their files are here. */
+      let lookedAt: { readonly turn: string | null; readonly fits: Map<string, boolean> } | null =
+        null;
+
+      const codeLock = yield* Semaphore.make(1);
+
+      /** The project's code for the project chat, as it is when the turn first looks at it. */
+      const codeAt: PiHost["code"] = (path) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          if (!readsCode(current)) return null;
+
+          const places = placesIn(current);
+          const needed = CodeFiles.rootsFor(places, path);
+
+          if (needed === null) return null;
+
+          codeFiles ??= CodeFiles.make(state.raw.storage.sql);
+
+          const turn = current.turn?.requestId ?? null;
+
+          if (lookedAt === null || lookedAt.turn !== turn) {
+            lookedAt = { turn, fits: new Map() };
+            codeFiles.tidy(places.map(({ repo }) => repo.slug));
+          }
+
+          const roots: Array<CodeFiles.Root<RuntimeContext>> = [];
+
+          for (const { repo, dir } of needed) {
+            const source = codeSourceOf(repo);
+
+            if (source === null) return null;
+
+            const root = { slug: repo.slug, dir, source };
+
+            const fits =
+              lookedAt.fits.get(repo.slug) ??
+              (yield* codeFiles.sync(root).pipe(
+                Effect.timeout(CODE_WAIT),
+                Effect.as(true),
+                Effect.catch((error) =>
+                  Effect.as(
+                    Effect.logInfo(
+                      `thread ${current.summary.id}: code read in the workspace: ${error.message}`,
+                    ),
+                    false,
+                  ),
+                ),
+              ));
+
+            lookedAt.fits.set(repo.slug, fits);
+
+            if (!fits) return null;
+
+            roots.push(root);
+          }
+
+          return codeFiles.reader(roots);
+        }).pipe(Semaphore.withPermit(codeLock));
 
       const landMethod = kv
         .get(MergeMethodSetting, LAND_METHOD)
@@ -4732,6 +4915,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     attachments: [...attachments],
                     ...Runs.authored(author),
                     ...passed,
+                    ...relayedFrom(source, forwarded),
                   }),
               );
             }
@@ -5517,6 +5701,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const { rewoundForward: _older, ...current } = yield* meta;
             const { forwarded } = target.value;
+
+            chatRecord = AutoMode.EMPTY;
 
             const rewound: Meta = {
               ...current,

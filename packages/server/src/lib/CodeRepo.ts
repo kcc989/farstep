@@ -1,10 +1,12 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
+import { codeRemote } from "@farstep/contract/Project";
 import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { RESOURCE_PREFIX, artifactsNamespace } from "./DeployConfig.ts";
 import * as Git from "./Git.ts";
+import * as Tar from "./Tar.ts";
 
 /**
  * Project code stored in Farstep itself: one Cloudflare Artifacts repository per
@@ -122,6 +124,134 @@ export interface Route {
   readonly path: string;
   readonly write: boolean;
 }
+
+/** What a chat that reads code outside a workspace asks of a repository. */
+export interface ReadRoute {
+  readonly name: string;
+  readonly part: "tree" | "files";
+}
+
+/** `tree` lists the newest files; `files` gives the files of the hashes in the request's body. */
+export const readRoute = (method: string, url: URL): ReadRoute | null => {
+  const [, name, part] = /^\/([^/]+)\.git\/farstep\/(tree|files)$/.exec(url.pathname) ?? [];
+
+  if (name === undefined) return null;
+
+  if (part === "tree" && method === "GET") return { name, part };
+
+  return part === "files" && method === "POST" ? { name, part } : null;
+};
+
+export const treeRemote = (name: string) => `${codeRemote(name)}/farstep/tree`;
+
+export const filesRemote = (name: string) => `${codeRemote(name)}/farstep/files`;
+
+export const Tree = Schema.fromJsonString(
+  Schema.Struct({
+    hash: Schema.String,
+    files: Schema.Array(
+      Schema.Struct({
+        path: Schema.String,
+        hash: Schema.String,
+        size: Schema.NullOr(Schema.Number),
+        link: Schema.Boolean,
+      }),
+    ),
+  }),
+);
+
+export const Hashes = Schema.fromJsonString(Schema.Array(Schema.String));
+
+/** The most files in one request. */
+export const FILES_AT_ONCE = 500;
+
+const READ_CONCURRENCY = 16;
+
+/** Every file of the newest commit on the default branch. Null when there is none, or too many. */
+export const listFiles = (client: Client, stored: string, most: number) =>
+  Effect.gen(function* () {
+    const repo = yield* find(client, stored);
+
+    if (repo === null) return null;
+
+    return yield* Effect.tryPromise({
+      try: async () => {
+        const files: Array<(typeof Tree.Type)["files"][number]> = [];
+        const lookup: ArtifactsTreeLookup = { recursive: true };
+
+        for (;;) {
+          const page = await repo.raw.readTree(lookup);
+
+          if (page === null) return null;
+
+          // More is left and no way to it: part of a list would look like the whole.
+          if (page.truncated && page.cursor === undefined) return null;
+
+          for (const entry of page.entries)
+            if (entry.type === "blob" || entry.type === "exec" || entry.type === "symlink")
+              files.push({
+                path: entry.path,
+                hash: entry.hash,
+                size: entry.size ?? null,
+                link: entry.type === "symlink",
+              });
+
+          if (files.length > most) return null;
+
+          if (page.cursor === undefined) return { hash: page.treeHash, files };
+
+          lookup.cursor = page.cursor;
+        }
+      },
+      catch: failed(`list ${stored}`),
+    });
+  });
+
+/** A tar archive of these files, by their hashes. */
+export const archive = (client: Client, stored: string, hashes: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const repo = yield* find(client, stored);
+
+    if (repo === null) return null;
+
+    const waiting = hashes.slice(0, FILES_AT_ONCE);
+    // Read ahead, and sent in order: only this many files are in memory.
+    const reading: Array<Promise<Blob | null>> = [];
+
+    const next = () => {
+      const hash = waiting.shift();
+
+      if (hash === undefined) return;
+
+      const blob = repo.raw.readBlob(hash);
+
+      // A failure is told when its turn comes, not as one that nobody waits for.
+      blob.catch(() => undefined);
+      reading.push(blob);
+    };
+
+    for (let count = 0; count < READ_CONCURRENCY; count++) next();
+
+    return new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        const blob = await reading.shift();
+
+        next();
+
+        if (blob === undefined) return controller.close();
+
+        if (blob === null) throw new Error("a file of the repository is not there");
+
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+
+        controller.enqueue(Tar.header(bytes.length));
+
+        // An empty chunk is an error in a stream of bytes.
+        for (const part of [bytes, Tar.filler(bytes.length)])
+          if (part.length > 0) controller.enqueue(part);
+      },
+    });
+  });
 
 /** Which repository (or which thread's copy of it) and git service a workspace request names. */
 export const route = (url: URL): Route | null => {

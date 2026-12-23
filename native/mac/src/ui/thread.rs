@@ -78,6 +78,8 @@ enum Block<'a> {
         approval_id: &'a str,
         tool: &'a str,
         input: &'a str,
+        /// Why auto mode stopped the call; none when a rule asked.
+        reason: Option<&'a str>,
         done: Option<EntryApprovalDoneDecision>,
     },
     /// The agent's own question to the owner (`ask_owner`), with choices to press.
@@ -178,9 +180,15 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             }
             Entry::McpApp { app_id, server, tool, .. } => blocks.push((id, Block::App { app_id, server, tool })),
             Entry::Notice { text, edit, .. } => blocks.push((id, Block::Notice(text, edit.as_ref()))),
-            Entry::Approval { approval_id, tool, input, .. } => blocks.push((
+            Entry::Approval { approval_id, tool, input, reason, .. } => blocks.push((
                 id,
-                Block::Approval { approval_id, tool, input, done: decided.get(approval_id.as_str()).copied() },
+                Block::Approval {
+                    approval_id,
+                    tool,
+                    input,
+                    reason: reason.as_deref(),
+                    done: decided.get(approval_id.as_str()).copied(),
+                },
             )),
             _ => {}
         }
@@ -377,7 +385,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
             el().w(10.0),
         ]
     });
-    let mut head = row()
+    let head = row()
         .w_full()
         .h(56.0)
         .pl(title_at)
@@ -406,7 +414,11 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
                         .on_submit(move |s: &mut State, _| on_side(s, right, rename_thread))
                         .grow(1.0),
                 ),
-            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate(),
+            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c())
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+                .help(&thread.title),
         })
         // Beside another chat the width goes to the title.
         .children((!right).then(|| row().pl(10.0).child(pill)))
@@ -416,35 +428,45 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     if thread.kind == ThreadKind::Reviewer {
         return head.child(share);
     }
+    let more = icon_button(p, &icons::MORE).key(s.at("thread-menu")).help("More thread actions").on_press(thread_menu);
+    // Beside another chat only the full-page button and the menu stay; the rest is in the menu.
+    if right {
+        let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
+        return head.child(expand.on_press(crate::beside::expand)).child(el().w(10.0)).child(more);
+    }
     let resolved = thread.state == ThreadState::Resolved;
-    head = head.child(
+    head.child(
         quiet_button(p, if resolved { "Reopen" } else { "Resolve" })
             .key("resolve-thread")
             .on_press(move |s: &mut State| resolve_thread(s, !resolved)),
-    );
-    head.child(el().w(10.0))
-        .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
-        .child(el().w(10.0))
-        .child(share)
-        .child(el().w(10.0))
-        .child(icon_button(p, &icons::MORE).key(s.at("thread-menu")).on_press(thread_menu))
-        .children(right.then(|| {
-            let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
-            row().pl(10.0).child(expand.on_press(crate::beside::expand))
-        }))
+    )
+    .child(el().w(10.0))
+    .child(share)
+    .child(el().w(10.0))
+    .child(more)
 }
 
-/// `.thread-menu`: Star or Unstar, Rename, and Delete, which asks again before it deletes.
+/// `.thread-menu`: Resolve and Share beside another chat, Fork, Star or Unstar, Rename, and
+/// Delete, which asks again before it deletes.
 fn thread_menu(s: &mut State, tx: &mut Tx) {
-    let starred = s.data.thread.as_ref().and_then(|thread| thread.starred).unwrap_or(false);
-    let menu = PopupMenu::new().items([
-        PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
-        PopupItem::new("rename", "Rename"),
-        PopupItem::new("delete", "Delete"),
-    ]);
+    let thread = s.data.thread.as_ref();
+    let starred = thread.and_then(|thread| thread.starred).unwrap_or(false);
+    let resolved = thread.is_some_and(|thread| thread.state == ThreadState::Resolved);
     let right = s.right;
+    let menu = PopupMenu::new()
+        .items(right.then(|| PopupItem::new("resolve", if resolved { "Reopen" } else { "Resolve" })))
+        .items([PopupItem::new("fork", "Fork thread")])
+        .items(right.then(|| PopupItem::new("share", "Share or export")))
+        .items([
+            PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
+            PopupItem::new("rename", "Rename"),
+            PopupItem::new("delete", "Delete"),
+        ]);
     let anchor = s.at("thread-menu");
     tx.popup_menu(menu, anchor.clone(), move |s: &mut State, picked, tx| match picked {
+        Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
+        Some("fork") => on_side(s, right, |s| fork(s, None)),
+        Some("share") => on_side(s, right, open_share),
         Some("star") => on_side(s, right, |s| star_thread(s, !starred)),
         Some("rename") => {
             let s = s.side(right);
@@ -716,9 +738,9 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(text, Some(at)) => super::edits::card(s, p, at, text),
             Block::Notice(text, None) => label(text, sans(12.5, 18.75, 400.0), p.ink3.c()),
-            Block::Approval { approval_id, tool, input, done } => {
+            Block::Approval { approval_id, tool, input, reason, done } => {
                 let done = done.or_else(|| s.approvals_sent.get(approval_id).copied());
-                approval_card(s, p, approval_id, tool, input, done)
+                approval_card(s, p, approval_id, tool, input, reason, done)
             }
             Block::Question { input_id, text, choices, done } => {
                 let done = done.or_else(|| s.inputs.get(input_id)?.sent.then_some(EntryMcpInputDoneAction::Accept));
@@ -839,6 +861,7 @@ fn approval_card(
     approval_id: &str,
     tool: &str,
     input: &str,
+    reason: Option<&str>,
     done: Option<EntryApprovalDoneDecision>,
 ) -> El {
     use EntryApprovalDoneDecision::{Always, Deny, Once};
@@ -873,7 +896,9 @@ fn approval_card(
     let [once, always, deny, hint] = if plan {
         ["Approve", "", "Change the plan", "What to change"]
     } else {
-        ["Allow once", "Allow in this chat", "Deny", "What to do instead (optional)"]
+        // A yes to a call that auto mode stopped is for calls like it, not for the whole tool.
+        let always = if reason.is_some() { "Allow calls like this" } else { "Allow in this chat" };
+        ["Allow once", always, "Deny", "What to do instead (optional)"]
     };
     let asked = if plan {
         col()
@@ -950,6 +975,7 @@ fn approval_card(
     let head = row().gap(10.0).items_center().child(lock).child(label(heading, sans(14.0, 21.0, 600.0), ink));
     elevate(col().w_full().max_w(640.0).padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
         .child(head)
+        .children(reason.map(|text| label(text, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().w_full()))
         .child(asked)
         .child(buttons)
 }

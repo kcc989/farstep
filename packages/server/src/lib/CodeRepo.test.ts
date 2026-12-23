@@ -46,6 +46,16 @@ describe("CodeRepo", () => {
     expect(CodeRepo.route(new URL("http://code.farstep.internal/app.git/HEAD"))).toBeNull();
   });
 
+  it("lets a chat only read files outside a workspace", () => {
+    const tree = new URL(CodeRepo.treeRemote("app"));
+
+    expect(CodeRepo.readRoute("GET", tree)).toEqual({ name: "app", part: "tree" });
+    expect(CodeRepo.readRoute("DELETE", tree)).toBeNull();
+    expect(CodeRepo.readRoute("GET", new URL(CodeRepo.filesRemote("app")))).toBeNull();
+    // Not a git request: git never gets here.
+    expect(CodeRepo.route(tree)).toBeNull();
+  });
+
   it("names a thread's own copy of a repository", () => {
     expect(
       CodeRepo.route(

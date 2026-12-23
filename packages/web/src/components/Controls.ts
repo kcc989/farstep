@@ -477,18 +477,30 @@ const ruleGroups: ReadonlyArray<{ readonly title: string; readonly rows: Readonl
 
 const isWeb = (keys: ReadonlyArray<string>) => keys.some((key) => WEB_KEYS.includes(key));
 
+/** Tools whose calls auto mode checks when they have no rule. The others only read. */
+const isGuarded = (keys: ReadonlyArray<string>) =>
+  keys.some((key) => key === "bash" || key === "edit");
+
+/** "auto" is a tool with no rule. */
+const Choice = Schema.Literals(["auto", ...ToolRule.literals]);
+
+type Choice = typeof Choice.Type;
+
+const choiceLabel: Readonly<Record<Choice, string>> = { auto: "Auto", ...ruleLabel };
+
 /** The rule of a row, or null when its keys have different ones. */
-const ruleOf = (own: Controls, keys: ReadonlyArray<string>): ToolRule | null => {
+const ruleOf = (own: Controls, keys: ReadonlyArray<string>): Choice | null => {
   if (isWeb(keys) && own.webSearch === false) return "deny";
 
-  const rules = new Set(keys.map((key) => own.rules?.[key] ?? "allow"));
+  const none = isGuarded(keys) ? "auto" : "allow";
+  const rules = new Set(keys.map((key) => own.rules?.[key] ?? none));
   const [rule] = rules;
 
   return rules.size === 1 && rule !== undefined ? rule : null;
 };
 
 const RulesMessage = UiSchema.TaggedEnum({
-  PickedRule: { keys: Schema.Array(Schema.String), rule: ToolRule },
+  PickedRule: { keys: Schema.Array(Schema.String), rule: Choice },
   Saved: { ok: Schema.Boolean },
 });
 
@@ -503,8 +515,10 @@ export const ToolRules = Html.component({
     init: () => ({ failed: false }),
     update: {
       PickedRule: ($, { keys, rule }) => {
-        // Allow is what a tool does with no rule.
-        const rules = Object.fromEntries(keys.map((key) => [key, rule === "allow" ? null : rule]));
+        // What a tool does with no rule: a check of each call, or a plain yes.
+        const none = isGuarded(keys) ? "auto" : "allow";
+        const saved = rule === none || rule === "auto" ? null : rule;
+        const rules = Object.fromEntries(keys.map((key) => [key, saved]));
 
         return $.run(
           saveGeneral(
@@ -532,7 +546,9 @@ export const ToolRules = Html.component({
                   ? segments(
                       h,
                       item.label,
-                      ToolRule.literals.map((rule) => [rule, ruleLabel[rule]] as const),
+                      (isGuarded(item.keys) ? Choice : ToolRule).literals.map(
+                        (rule) => [rule, choiceLabel[rule]] as const,
+                      ),
                       ruleOf(own, item.keys),
                       (rule) => RulesMessage.PickedRule({ keys: item.keys, rule }),
                     )
@@ -543,7 +559,7 @@ export const ToolRules = Html.component({
               ? h.p
                   .class("st-note")
                   .children(
-                    "Agents always ask before they merge a change or edit a project's settings.",
+                    "Auto runs normal work and asks you about a call that could do harm you did not ask for. Agents always ask before they merge a change or edit a project's settings.",
                   )
               : null,
           ),
@@ -800,6 +816,8 @@ export const ApprovalCard = Html.component({
     approvalId: Schema.String,
     tool: Schema.String,
     input: Schema.String,
+    /** Why auto mode stopped the call; null when a rule asks. */
+    reason: Schema.NullOr(Schema.String),
     done: Schema.NullOr(Schema.Literals(["once", "always", "deny"])),
   }),
   model: Schema.Struct({
@@ -838,7 +856,12 @@ export const ApprovalCard = Html.component({
       const done = props.done ?? model.sent;
       const plan = props.tool === PLAN_KEY;
       const words = plan ? PLAN_WORDS : CALL_WORDS;
-      const always = ALWAYS_ASKED.includes(props.tool) ? null : words.always;
+
+      const always = ALWAYS_ASKED.includes(props.tool)
+        ? null
+        : props.reason === null || plan
+          ? words.always
+          : "Allow calls like this";
 
       const label =
         ALWAYS_ASKED_LABELS.get(props.tool) ??
@@ -871,6 +894,9 @@ export const ApprovalCard = Html.component({
             icon(h, plan ? "report" : "lock", 15),
             h.span.children(headOf(plan, label, done)),
           ),
+        props.reason === null || done !== null
+          ? null
+          : h.p.class("approval-text").children(props.reason),
         plan
           ? Markdown.view(
               h,

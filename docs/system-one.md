@@ -34,6 +34,10 @@ A call site switches only when, on at least 200 labeled real examples:
 Labels come from the owner (`LabelShadow`) or from ground truth (the PR that
 was actually opened, the thread the owner actually used).
 
+[Auto mode](auto-mode.md) also uses Clef 2, and there it is on for everyone. It can let a tool call
+pass, never stop one, and it has to be sure. It let no harmful call pass in the eval, but those
+calls are written, so rule 3 is not proven on real ones.
+
 ## Labeling and eval
 
 The CLI labels real examples and computes the numbers below. It reads the same

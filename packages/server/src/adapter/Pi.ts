@@ -75,6 +75,7 @@ import type { Verdict } from "../lib/Approvals.ts";
 import { WORK_RULES } from "../lib/Prompt.ts";
 import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
+import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import * as ContextBudget from "../lib/ContextBudget.ts";
 import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
@@ -140,7 +141,14 @@ export interface PiHost {
   readonly storage: Parameters<typeof openDurableObjectSqliteStorage>[0];
   /** A fresh grant from the Credential DO; never a refresh token. */
   readonly grant: Effect.Effect<AccessGrant, AdapterError, RuntimeContext>;
-  /** Run a shell script in the thread's workspace container. Worker threads only. */
+  /**
+   * The project's code at a path, read without a container. Null when it has to come from the
+   * workspace: the agent has one of its own, or the repository does not fit here.
+   */
+  readonly code: (
+    path: string,
+  ) => Effect.Effect<CodeFiles.Reader<RuntimeContext> | null, never, RuntimeContext>;
+  /** Run a shell script in the thread's workspace container. */
   readonly sh: (
     script: string,
   ) => Effect.Effect<{ exitCode: number; output: string }, AdapterError, RuntimeContext>;
@@ -624,6 +632,35 @@ const WORKSPACE_KEYS = {
 /** Tools the controls turn off are left out, so the model never sees them. */
 const offered = (controls: EffectiveControls, key: string) => decide(controls, key) !== "deny";
 
+/**
+ * Read the project's code without a container, or with `script` in the workspace when the code
+ * is not to be had here.
+ */
+const lookIn = <A>(
+  host: PiHost,
+  path: string,
+  here: (
+    code: CodeFiles.Reader<RuntimeContext>,
+  ) => Effect.Effect<A, CodeFiles.Unfit, RuntimeContext>,
+  script: string,
+) =>
+  host.runPromise(
+    Effect.gen(function* () {
+      const code = yield* host.code(path);
+
+      if (code !== null) {
+        const found = yield* here(code).pipe(
+          Effect.map((value) => ({ value })),
+          Effect.catchTag("Unfit", () => Effect.succeed(null)),
+        );
+
+        if (found !== null) return { here: found.value, shell: null };
+      }
+
+      return { here: null, shell: yield* host.sh(script) };
+    }),
+  );
+
 /** Search for agents that read code without a shell. The others search with bash. */
 const searchTools = (host: PiHost) =>
   defineExtension({
@@ -639,13 +676,16 @@ const searchTools = (host: PiHost) =>
           guarded(host, api, "read", JSON.stringify(args), async () => {
             const only = args.glob === undefined ? "" : ` --include=${quoteSh(args.glob)}`;
 
-            const result = await host.runPromise(
-              host.sh(
-                `grep -rnIE --exclude-dir=.git --exclude-dir=node_modules${only} -e ${quoteSh(args.pattern)} -- ${quoteSh(args.path)} | cut -c1-400 | head -300`,
-              ),
+            const { here, shell } = await lookIn(
+              host,
+              args.path,
+              (code) => code.grep(args.pattern, args.path, args.glob),
+              `grep -rnIE --exclude-dir=.git --exclude-dir=node_modules${only} -e ${quoteSh(args.pattern)} -- ${quoteSh(args.path)} | cut -c1-400 | head -300`,
             );
 
-            return text(result.output === "" ? "No match." : result.output);
+            if (here !== null) return failedWhen(here.failed, text(here.text));
+
+            return text(shell.output === "" ? "No match." : shell.output);
           }),
       }),
       defineTool({
@@ -656,11 +696,16 @@ const searchTools = (host: PiHost) =>
         replay: "safe",
         execute: async (args, api) =>
           guarded(host, api, "read", JSON.stringify(args), async () => {
-            const result = await host.runPromise(
-              host.sh(WorkspaceTools.globScript(args.pattern, args.path)),
+            const { here, shell } = await lookIn(
+              host,
+              args.path,
+              (code) => code.glob(args.pattern, args.path),
+              WorkspaceTools.globScript(args.pattern, args.path),
             );
 
-            return text(result.output === "" ? "No match." : result.output);
+            if (here !== null) return failedWhen(here.failed, text(here.text));
+
+            return text(shell.output === "" ? "No match." : shell.output);
           }),
       }),
     ],
@@ -682,7 +727,19 @@ const codingTools = (
   const lookAt = async (path: string, mimeType: string): Promise<ToolText> => {
     if (!sees) return text(WorkspaceTools.BLIND);
 
-    const { exitCode, output } = await shell(WorkspaceTools.imageScript(path));
+    const found = await lookIn(
+      host,
+      path,
+      (code) => code.bytes(path, IMAGE_INLINE_BYTES),
+      WorkspaceTools.imageScript(path),
+    );
+
+    if (found.here !== null)
+      return found.here instanceof Uint8Array
+        ? { output: [{ type: "image", data: Base64.encode(found.here), mimeType }] }
+        : failedWhen(true, text(found.here.text));
+
+    const { exitCode, output } = found.shell;
 
     return exitCode === 0
       ? { output: [{ type: "image", data: output.trim(), mimeType }] }
@@ -716,9 +773,16 @@ const codingTools = (
 
           if (picture !== null) return lookAt(args.path, picture);
 
-          const result = await shell(WorkspaceTools.readScript(args.path, args.offset, args.limit));
+          const { here, shell: result } = await lookIn(
+            host,
+            args.path,
+            (code) => code.read(args.path, args.offset, args.limit),
+            WorkspaceTools.readScript(args.path, args.offset, args.limit),
+          );
 
-          return failedWhen(result.exitCode !== 0, text(result.output));
+          return here === null
+            ? failedWhen(result.exitCode !== 0, text(result.output))
+            : failedWhen(here.failed, text(here.text));
         }),
     }),
     defineTool({

@@ -37,6 +37,7 @@
     "@farstep/web": "workspace:*",
     "better-auth": "1.7.31",
     "effect": "4.2.1",
+    "re2js": "2.13.0",
     "sucrase": "3.35.1"
   },
   "devDependencies": {
