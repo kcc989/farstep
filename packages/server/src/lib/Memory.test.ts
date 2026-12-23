@@ -3,7 +3,8 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import * as Git from "./Git.ts";
-import { appendTo, isMemoryPath, refusal, replaceOnce, search } from "./Memory.ts";
+import { profileOf } from "./AgentMemory.ts";
+import { appendTo, isMemoryPath, rank, refusal, replaceOnce, search } from "./Memory.ts";
 import { callTool, type Deps } from "./MemoryMcp.ts";
 import type { Repo } from "./MemoryRepo.ts";
 
@@ -107,6 +108,23 @@ describe("memory rules", () => {
     expect(hits).toEqual([
       { scope: "general", path: "p.md", line: 1, text: "likes short replies" },
     ]);
+  });
+});
+
+describe("memory recall", () => {
+  it("answers a plain question that no line repeats in full", () => {
+    const hits = rank(
+      "general",
+      [{ path: "p.md", content: "# Notes\nCasey deploys on Tuesday\nLikes short replies" }],
+      "When does the owner want deployments to happen?",
+      5,
+    );
+
+    expect(hits.map((hit) => hit.line)).toEqual([2]);
+  });
+
+  it("names a project's profile as Agent Memory allows", () => {
+    expect(profileOf("prj_74897bd9e4ee4d6e980e")).toMatch(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/);
   });
 });
 

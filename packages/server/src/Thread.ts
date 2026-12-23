@@ -2160,13 +2160,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { discard: true },
         );
 
-      /** Hand the finished turn to the project, which feeds it to Agent Memory. */
+      /** Hand the finished turn to the project, whose memory learns from it. */
       const learnTurn = (current: Meta, turn: Turn, answer: string) =>
         upcall(
           current.summary.projectId,
           UpcallBody.cases.Turn.make({
             threadId: current.summary.id,
             user: askedIn(turn).text,
+            person: [turn, ...(turn.joined ?? [])]
+              .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
+              .join("\n\n"),
             assistant: SystemOne.withoutMessageBlocks(Report.withoutReportBlock(answer)),
           }),
         );
