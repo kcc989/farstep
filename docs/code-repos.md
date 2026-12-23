@@ -69,7 +69,7 @@ lifecycle). The project's repository changes only when you merge.
 - Deleting a thread or a project removes the copies.
 
 `bun scripts/acceptance.ts copies` tests all of this on a real deployment, with
-no model (the Diag workflow runs it).
+no model ([test deployments](test-deployments.md) run it).
 
 Threads made before the copies pushed branches to the repository itself. They
 keep working: a checkout that exists goes on as it was (an agent's push to the

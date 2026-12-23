@@ -52,5 +52,5 @@ FARSTEP_API=https://… FARSTEP_TOKEN=… bun scripts/acceptance.ts smoke
 
 `FARSTEP_SMOKE_MODEL_CLAUDE`, `_CODEX`, `_ANTIGRAVITY` and `_OPENROUTER` set the model for one provider.
 
-The Diag workflow (label `diag` on a pull request) runs the same check on its throwaway
+A [test deployment](test-deployments.md) (label `diag` on a pull request) runs the same check on its own
 stage. With the `OPENROUTER_API_KEY` secret it stores that key first, so the check gets a real reply.

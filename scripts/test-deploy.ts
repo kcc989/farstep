@@ -1,0 +1,415 @@
+/**
+ * Test deployments: a whole new Farstep for one test, removed after it (docs/test-deployments.md).
+ *
+ *   bun scripts/test-deploy.ts run  [--config <file or JSON>]   deploy, check, remove
+ *   bun scripts/test-deploy.ts up   [--config <file or JSON>]   deploy, and leave it for its hours
+ *   bun scripts/test-deploy.ts down <stage>
+ *   bun scripts/test-deploy.ts list
+ *   bun scripts/test-deploy.ts sweep                            remove those whose time is over
+ *
+ * Each one is a stage of its own, so it shares nothing with production. The time at which it may
+ * be removed is in its name: a sweep needs no list, and also finds what a killed run left.
+ * Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+ */
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import * as Schema from "effect/Schema";
+import { isResource } from "../packages/server/src/lib/CloudflareCost.ts";
+import {
+  RESOURCE_PREFIX,
+  STACK_NAME,
+  artifactsNamespace,
+} from "../packages/server/src/lib/DeployConfig.ts";
+import { buildImages } from "./cloud-build.ts";
+import { TestConfig, expiryOf, isTestStage, newStage, stagesIn } from "./test-stage.ts";
+
+const CF = "https://api.cloudflare.com/client/v4";
+const token = process.env["CLOUDFLARE_API_TOKEN"] ?? "";
+const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+const inCi = process.env["GITHUB_ENV"] !== undefined;
+
+const say = (text: string) => console.log(text);
+
+/** Everything of a deployment that Cloudflare lists by name. */
+const WORKERS = ["api", "web", "programs", "ci", "vault"];
+const BUCKETS = ["projectfiles", "snapshots", "macreleases", "pipelineworkspaces"];
+const KINDS = ["code", "memory"] as const;
+
+interface Page<T> {
+  readonly success: boolean;
+  readonly errors?: ReadonlyArray<{ readonly message: string }>;
+  readonly result: T;
+}
+
+const send = (path: string, method = "GET") =>
+  fetch(`${CF}/accounts/${accountId}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+
+const read = async <T>(path: string): Promise<T> => {
+  const response = await send(path);
+  const page: Page<T> = JSON.parse(await response.text());
+
+  if (!page.success)
+    throw new Error(
+      `Cloudflare refused ${path}: ${page.errors?.map(({ message }) => message).join("; ") ?? response.status}`,
+    );
+
+  return page.result;
+};
+
+/** The names in the account that a deployment can own. */
+const namesInAccount = async () => {
+  const [workers, buckets, namespaces] = await Promise.all([
+    read<ReadonlyArray<{ readonly id: string }>>("/workers/scripts"),
+    read<{ readonly buckets: ReadonlyArray<{ readonly name: string }> }>(
+      `/r2/buckets?per_page=1000&name_contains=${RESOURCE_PREFIX}-`,
+    ),
+    read<ReadonlyArray<{ readonly namespace: string }>>("/artifacts/namespaces?limit=200"),
+  ]);
+
+  return {
+    workers: workers.map(({ id }) => id),
+    buckets: buckets.buckets.map(({ name }) => name),
+    namespaces: namespaces.map(({ namespace }) => namespace),
+  };
+};
+
+const ownedBy = async (stage: string) => {
+  const at = { prefix: RESOURCE_PREFIX, stage };
+  const names = await namesInAccount();
+  const own = KINDS.map((kind) => artifactsNamespace(RESOURCE_PREFIX, kind, stage));
+
+  return {
+    workers: names.workers.filter((name) => WORKERS.some((id) => isResource(at, id, name))),
+    buckets: names.buckets.filter((name) => BUCKETS.some((id) => isResource(at, id, name))),
+    namespaces: names.namespaces.filter((name) => own.includes(name)),
+  };
+};
+
+/**
+ * What every command of a test deployment runs with. A `.env` of a real copy can be in this
+ * folder: its domains and its Access application belong to production, so they are turned off.
+ */
+const environment = (more: Record<string, string> = {}) => ({
+  ...process.env,
+  CI: "true",
+  FARSTEP_NAME: STACK_NAME,
+  FARSTEP_DOMAIN: "",
+  FARSTEP_API_DOMAIN: "",
+  FARSTEP_ACCESS: "off",
+  FARSTEP_CLAIM_CODE: "",
+  FARSTEP_ACCESS_CLIENT_ID: "",
+  FARSTEP_ACCESS_CLIENT_SECRET: "",
+  ...more,
+});
+
+const bun = async (args: ReadonlyArray<string>, env: Record<string, string | undefined>) => {
+  const child = Bun.spawn(["bun", ...args], { stdio: ["ignore", "inherit", "inherit"], env });
+
+  return (await child.exited) === 0;
+};
+
+/* ---------- down ---------- */
+
+/** Artifacts namespaces are not Alchemy's: a repository makes one, and nothing removes it. */
+const removeNamespace = async (namespace: string) => {
+  const path = `/artifacts/namespaces/${namespace}`;
+
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const repos = await read<ReadonlyArray<{ readonly name: string }>>(`${path}/repos?limit=200`);
+
+    for (const { name } of repos) await send(`${path}/repos/${encodeURIComponent(name)}`, "DELETE");
+
+    // 409 while Cloudflare still deletes the repositories.
+    const { status } = await send(path, "DELETE");
+
+    if (status === 204 || status === 200 || status === 404) return;
+
+    await Bun.sleep(5000);
+  }
+};
+
+const down = async (stage: string) => {
+  // The one guard between this command and production: only names that `newStage` makes.
+  if (!isTestStage(stage)) throw new Error(`"${stage}" is not a test deployment.`);
+
+  say(`Removing ${stage}`);
+
+  const destroyed = await bun(["alchemy", "destroy", "--stage", stage, "--yes"], environment());
+
+  for (const kind of KINDS) await removeNamespace(artifactsNamespace(RESOURCE_PREFIX, kind, stage));
+
+  const { workers, buckets, namespaces } = await ownedBy(stage);
+  const left = [...workers, ...buckets, ...namespaces];
+
+  if (!destroyed || left.length > 0)
+    throw new Error(`${stage} is not all removed. Still there: ${left.join(", ") || "see above"}`);
+
+  say(`Removed ${stage}. Nothing of it is left.`);
+};
+
+/* ---------- up ---------- */
+
+interface Running {
+  readonly stage: string;
+  readonly env: Record<string, string | undefined>;
+}
+
+/** A new workers.dev address answers 404 from some locations for a while after the first 200. */
+const settle = async (address: string) => {
+  let passed = 0;
+
+  for (let attempt = 0; attempt < 120 && passed < 20; attempt += 1) {
+    const ok = await fetch(address).then(
+      (response) => response.ok,
+      () => false,
+    );
+
+    passed = ok ? passed + 1 : 0;
+
+    if (passed < 20) await Bun.sleep(1000);
+  }
+
+  if (passed < 20) throw new Error(`${address} does not answer.`);
+};
+
+const claim = async (api: string, owner: string, code: string) => {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const ok = await fetch(`${api}/claim`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${owner}`, "x-claim-code": code },
+    }).then(
+      (response) => response.ok,
+      () => false,
+    );
+
+    if (ok) return;
+
+    await Bun.sleep(5000);
+  }
+
+  throw new Error("The new deployment could not be claimed.");
+};
+
+const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
+  // The log of a run is public. Without a token that the person already has, nobody could
+  // sign in to a deployment that stays, and the token cannot be printed there.
+  const given = process.env["FARSTEP_TEST_TOKEN"] ?? "";
+
+  if (inCi && config.keep && given === "")
+    throw new Error("To keep a deployment, add the repository secret FARSTEP_TEST_TOKEN first.");
+
+  for (const [provider, name] of Object.entries(config.keys))
+    if ((process.env[name] ?? "") === "")
+      throw new Error(`The key for ${provider} is not set: ${name} is empty.`);
+
+  const owner = given === "" ? randomBytes(24).toString("hex") : given;
+  const code = randomBytes(24).toString("hex");
+
+  if (inCi) for (const secret of [owner, code]) say(`::add-mask::${secret}`);
+
+  say(`Deploying ${stage}, to be removed after ${expiryOf(stage)?.toISOString() ?? "now"}`);
+
+  // The stage is known to the steps after this one even when the deploy fails.
+  if (inCi) appendFileSync(process.env["GITHUB_ENV"] ?? "", `FARSTEP_TEST_STAGE=${stage}\n`);
+
+  const images = await buildImages({ token, accountId, stage, say });
+
+  const deployEnv = {
+    ...config.settings,
+    FARSTEP_CLAIM_CODE: code,
+    FARSTEP_WORKSPACE_IMAGE: images.workspace,
+    FARSTEP_SANDBOX_IMAGE: images.sandbox,
+  };
+
+  if (!(await bun(["alchemy", "deploy", "--stage", stage, "--yes"], environment(deployEnv))))
+    throw new Error("The deploy failed.");
+
+  const { workers } = await ownedBy(stage);
+  const { subdomain } = await read<{ readonly subdomain: string }>("/workers/subdomain");
+
+  const addressOf = (id: string) => {
+    const name = workers.find((worker) =>
+      isResource({ prefix: RESOURCE_PREFIX, stage }, id, worker),
+    );
+
+    if (name === undefined) throw new Error(`The deploy made no ${id} Worker.`);
+
+    return `https://${name}.${subdomain}.workers.dev`;
+  };
+
+  const api = addressOf("api");
+  const web = addressOf("web");
+
+  await claim(api, owner, code);
+  await settle(`${api}/health`);
+
+  const env = environment({
+    ...deployEnv,
+    FARSTEP_API: api,
+    FARSTEP_WEB_URL: web,
+    FARSTEP_TOKEN: owner,
+  });
+
+  for (const [provider, name] of Object.entries(config.keys))
+    if (
+      !(await bun(["scripts/acceptance.ts", "key", provider], {
+        ...env,
+        FARSTEP_MODEL_KEY: process.env[name],
+      }))
+    )
+      throw new Error(`The key for ${provider} was not stored.`);
+
+  if (
+    config.projects.length > 0 &&
+    !(await bun(["scripts/acceptance.ts", "seed", JSON.stringify(config.projects)], env))
+  )
+    throw new Error("The projects were not made.");
+
+  say(`\n  App    ${web}\n  Api    ${api}\n  Stage  ${stage}`);
+  say(inCi ? "  Token  the secret FARSTEP_TEST_TOKEN" : `  Token  ${owner}`);
+
+  return { stage, env };
+};
+
+/** A deployment that did not come up whole is no use to anyone, so it goes away at once. */
+const up = async (config: TestConfig, stage: string): Promise<Running> => {
+  try {
+    return await deploy(config, stage);
+  } catch (error) {
+    say(String(error));
+    await down(stage);
+    throw error;
+  }
+};
+
+/* ---------- run ---------- */
+
+const check = async (config: TestConfig, { stage, env }: Running) => {
+  const failed: Array<string> = [];
+
+  for (const { name, optional } of config.checks) {
+    if (inCi) say(`::group::${name}`);
+
+    const passed = await bun(
+      ["scripts/acceptance.ts", name, ...(name === "vault" ? [stage] : [])],
+      {
+        ...env,
+        FARSTEP_DEBUG: name === "smoke" ? "1" : "",
+      },
+    );
+
+    if (inCi) say("::endgroup::");
+
+    say(`${passed ? "passed" : optional ? "failed (optional)" : "FAILED"}  ${name}`);
+
+    if (!passed && !optional) failed.push(name);
+  }
+
+  return failed;
+};
+
+const run = async (config: TestConfig, stage: string) => {
+  const running = await up(config, stage);
+  let failed: ReadonlyArray<string> = [];
+
+  try {
+    failed = await check(config, running);
+  } finally {
+    if (config.keep) say(`Kept. Remove it with: bun scripts/test-deploy.ts down ${stage}`);
+    else await down(stage);
+  }
+
+  if (failed.length > 0) throw new Error(`Failed: ${failed.join(", ")}`);
+};
+
+/* ---------- list and sweep ---------- */
+
+const existing = async () => {
+  const { workers, buckets, namespaces } = await namesInAccount();
+
+  return stagesIn(RESOURCE_PREFIX, [...workers, ...buckets, ...namespaces]);
+};
+
+const list = async () => {
+  const stages = await existing();
+
+  if (stages.length === 0) say("No test deployment.");
+
+  for (const stage of stages) say(`${stage}  until ${expiryOf(stage)?.toISOString() ?? "-"}`);
+};
+
+const sweep = async () => {
+  const over = (await existing()).filter((stage) => (expiryOf(stage)?.getTime() ?? 0) < Date.now());
+
+  if (over.length === 0) say("Nothing to remove.");
+
+  const failed: Array<string> = [];
+
+  for (const stage of over)
+    try {
+      await down(stage);
+    } catch (error) {
+      say(String(error));
+      failed.push(stage);
+    }
+
+  if (failed.length > 0) throw new Error(`Not removed: ${failed.join(", ")}`);
+};
+
+/* ---------- the command ---------- */
+
+const configOf = () => {
+  const index = process.argv.indexOf("--config");
+  const given = index === -1 ? "" : (process.argv[index + 1] ?? "").trim();
+  const text = given === "" ? "{}" : existsSync(given) ? readFileSync(given, "utf8") : given;
+
+  const config = Schema.decodeUnknownSync(TestConfig, { onExcessProperty: "error" })(
+    JSON.parse(text),
+  );
+
+  // With the usual key in the environment, a model answers without a word in the settings.
+  return (process.env["OPENROUTER_API_KEY"] ?? "") === ""
+    ? config
+    : { ...config, keys: { "openrouter-key": "OPENROUTER_API_KEY", ...config.keys } };
+};
+
+const main = async () => {
+  const [command = "help", argument = ""] = process.argv.slice(2);
+
+  if (command !== "help" && (token === "" || accountId === ""))
+    throw new Error("Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.");
+
+  switch (command) {
+    case "run": {
+      const config = configOf();
+
+      return run(config, newStage(config.hours));
+    }
+
+    case "up": {
+      const config = { ...configOf(), keep: true };
+
+      await up(config, newStage(config.hours));
+
+      return;
+    }
+
+    case "down":
+      return down(argument);
+    case "list":
+      return list();
+    case "sweep":
+      return sweep();
+    default:
+      say("commands: run, up, down <stage>, list, sweep (docs/test-deployments.md)");
+  }
+};
+
+await main().catch((error: Error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

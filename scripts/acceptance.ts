@@ -8,9 +8,10 @@
  *   … bun scripts/acceptance.ts kill <owner/repo> [runs]
  *   … bun scripts/acceptance.ts probe
  *   … bun scripts/acceptance.ts vault <stage>
+ *   … bun scripts/acceptance.ts seed '<projects as JSON>'
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
- *   OPENROUTER_API_KEY=… bun scripts/acceptance.ts key
+ *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
  *
  * `smoke` is the check CI runs after each deploy (docs/deploy-check.md): one real
  * message per signed-in provider, watched live, in a chat it deletes after.
@@ -36,6 +37,7 @@ import {
   type ThreadSummary,
 } from "@farstep/contract/Thread";
 import { appendFileSync } from "node:fs";
+import { SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
 import * as Deferred from "effect/Deferred";
@@ -44,6 +46,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -541,13 +544,14 @@ const program = Effect.gen(function* () {
     }
 
     case "key": {
-      // Store an OpenRouter key as a credential, so `smoke` on a throwaway stage gets a real reply.
-      const key = process.env["OPENROUTER_API_KEY"] ?? "";
+      // Store a model key as a credential, so `smoke` on a test deployment gets a real reply.
+      const key = process.env["FARSTEP_MODEL_KEY"] ?? "";
+      const provider = repo === "anthropic-key" ? repo : "openrouter-key";
 
-      if (key === "") return yield* Effect.fail(new Error("key: OPENROUTER_API_KEY is not set"));
+      if (key === "") return yield* Effect.fail(new Error("key: FARSTEP_MODEL_KEY is not set"));
 
       const last = yield* client
-        .StartAuth({ provider: "openrouter-key", label: "Deploy check", method: "token" })
+        .StartAuth({ provider, label: "Deploy check", method: "token" })
         .pipe(
           Stream.tap((step) =>
             AuthStep.guards.NeedInput(step)
@@ -563,6 +567,21 @@ const program = Effect.gen(function* () {
         return yield* Effect.fail(new Error("key: the key was not stored"));
 
       console.log("key: stored");
+
+      return;
+    }
+
+    case "seed": {
+      // The projects that the settings of a test deployment ask for (scripts/test-deploy.ts).
+      const projects = Schema.decodeUnknownSync(Schema.Array(SeedProject))(JSON.parse(repo));
+
+      for (const { name, instructions, code } of projects) {
+        const project = yield* client.CreateProject({ name, instructions, repositories: [] });
+
+        if (code !== undefined) yield* client.CreateCodeRepo({ projectId: project.id, ...code });
+
+        console.log(`seed: ${name} (${project.id})`);
+      }
 
       return;
     }
@@ -1775,7 +1794,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, signin, signin-agy",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

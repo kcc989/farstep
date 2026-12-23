@@ -1,0 +1,63 @@
+# Test deployments
+
+A test deployment is a whole new Farstep for one test: its own Workers, objects, buckets,
+memory and code. It starts empty, it shares no data with production, and it goes away at the end.
+
+```sh
+export CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=…
+
+bun scripts/test-deploy.ts run                      # deploy, run the checks, remove
+bun scripts/test-deploy.ts up --config my-test.json # deploy, print the address and the owner token
+bun scripts/test-deploy.ts list
+bun scripts/test-deploy.ts down test-hv2k9-3fa1
+bun scripts/test-deploy.ts sweep                    # remove those whose hours are over
+```
+
+In GitHub: put the label `diag` on a pull request, or Actions > **Test deployment** > Run
+workflow, with the settings as JSON. Runs do not wait for each other.
+
+## Settings
+
+`--config` takes a file or JSON. Everything has a default.
+
+| Setting    | What                                                                                                  | Default                              |
+| ---------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `hours`    | How long it may live, 1 to 72                                                                         | 2                                    |
+| `keep`     | `run` leaves it for its hours, so that you can look at it                                             | `false`                              |
+| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key   | `OPENROUTER_API_KEY`, when it is set |
+| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`) | none                                 |
+| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, and `optional` when a failure is only shown      | all of them                          |
+| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                    | none                                 |
+
+```json
+{
+  "hours": 4,
+  "keep": true,
+  "keys": { "anthropic-key": "ANTHROPIC_API_KEY" },
+  "projects": [
+    { "name": "Demo", "instructions": "Keep changes small.", "code": { "name": "demo" } }
+  ],
+  "checks": [{ "name": "smoke" }]
+}
+```
+
+The name, the domains and Cloudflare Access cannot be set, and a `.env` in the folder does not
+set them either: they would reach what belongs to production.
+
+## Removal
+
+`down` runs `alchemy destroy`, deletes the memory and code repositories (Alchemy does not know
+them), and then looks in the account for Workers, buckets and repositories of the stage. It fails
+when something is left. It takes only names that `up` and `run` make, so it cannot remove
+production.
+
+The time at which a deployment may be removed is part of its name, `test-<time>-<random>`. Every
+run in GitHub first removes the ones whose time is over, and so does a schedule every six hours.
+
+To keep a deployment from GitHub, add the repository secret `FARSTEP_TEST_TOKEN`: it becomes the
+owner token. The log of a run is public, so a token made there is never shown.
+
+Not removed: the previews of projects that deployed from the test deployment, and the logs that
+Cloudflare keeps.
+
+Code: `scripts/test-deploy.ts`, `scripts/test-stage.ts`.
