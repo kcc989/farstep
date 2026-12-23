@@ -124,6 +124,8 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
+          # A good fix must not be refused because two players slipped in another scenario.
+          FARSTEP_PLAYS: "3"
         run: bun scripts/test-deploy.ts run --config '{"checks":[{"name":"scenarios"}]}'
       - name: Remove after a stop
         if: cancelled() && env.FARSTEP_TEST_STAGE != ''

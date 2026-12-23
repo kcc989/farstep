@@ -11,6 +11,7 @@ import { stagedFiles } from "./Attachments.ts";
 export const PendingMessage = Schema.Struct({
   text: Schema.String,
   files: Schema.Array(StagedFile),
+  requestId: Schema.optional(Schema.String),
 });
 
 export type PendingMessage = typeof PendingMessage.Type;

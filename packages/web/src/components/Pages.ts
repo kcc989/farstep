@@ -33,7 +33,7 @@ import {
 import { stagedFiles } from "./Attachments.ts";
 import { ComposerFocus, PlusMenu, slashMenu } from "./Composer.ts";
 import { newChatRows, replaceToken, SlashItem, tokenOf } from "../ui/Slash.ts";
-import { holdChat, newProjectId, takeChat } from "../client/PendingChat.ts";
+import { holdChat, newProjectId, sentChat, takeChat } from "../client/PendingChat.ts";
 import {
   doneSteps,
   FIRST_STEPS,
@@ -550,7 +550,10 @@ export const ChatPage = Html.component({
   .make({
     init: ($) => {
       const held = takeChat($.props.projectId);
-      const pending = held === null ? null : { text: held.text, files: held.files };
+
+      const pending =
+        held === null ? null : { text: held.text, files: held.files, requestId: held.requestId };
+
       const choice = held?.choice ?? "";
 
       const model = {
@@ -682,12 +685,21 @@ const nextStep = (
 };
 
 const sendFirst = (projectId: string, threadId: ThreadId, pending: PendingMessage) =>
-  SendWithFiles.make({ projectId, threadId, text: pending.text, files: pending.files }).pipe(
-    Command.map((result) =>
-      result.ok
-        ? ChatMessage.Sent()
-        : ChatMessage.Failed({ reason: result.error ?? "The message could not be sent." }),
-    ),
+  SendWithFiles.make({
+    projectId,
+    threadId,
+    text: pending.text,
+    files: pending.files,
+    requestId: pending.requestId,
+  }).pipe(
+    Command.map((result) => {
+      if (!result.ok)
+        return ChatMessage.Failed({ reason: result.error ?? "The message could not be sent." });
+
+      sentChat(projectId);
+
+      return ChatMessage.Sent();
+    }),
   );
 
 /* ---------- Projects: the project list ---------- */

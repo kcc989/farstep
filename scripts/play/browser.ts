@@ -16,6 +16,7 @@ const ACTION_MS = 8000;
 
 /** A new window loads the whole app with an empty cache, from a deployment a few minutes old. */
 const OPEN_MS = 45_000;
+const RELOAD_AFTER_MS = 1500;
 const MAX_WAIT_S = 120;
 
 /** GitHub's machines have Chrome. Elsewhere, name one in FARSTEP_CHROME. */
@@ -153,7 +154,12 @@ export class Window {
 
     if (to === "forward") return void (await this.page.goForward());
 
-    if (to === "reload") return void (await this.page.reload());
+    if (to === "reload") {
+      // A person sees a click take effect first. At this speed the reload cuts its request off.
+      await this.page.waitForTimeout(RELOAD_AFTER_MS);
+
+      return void (await this.page.reload());
+    }
 
     // Only this app: its owner token is in the window.
     const url = new URL(to, `${web}/`);

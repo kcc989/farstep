@@ -181,6 +181,8 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
     threadId: ThreadId,
     text: Schema.String,
     files: Schema.Array(StagedFile),
+    /** The server takes a message with the same id once. Missing: a new one. */
+    requestId: Schema.optional(Schema.String),
   },
   success: SendResult,
   invalidates: () => [ThreadsTag, FilesTag],
@@ -189,7 +191,7 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
     Effect.gen(function* () {
       const client = yield* ApiClient;
 
-      return ({ projectId, threadId, text, files }) =>
+      return ({ projectId, threadId, text, files, requestId }) =>
         Effect.gen(function* () {
           const attachments: ReadonlyArray<Attachment> = yield* upload(projectId, threadId, files);
 
@@ -197,7 +199,7 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
             .SendMessage({
               threadId,
               text,
-              requestId: crypto.randomUUID(),
+              requestId: requestId ?? crypto.randomUUID(),
               attachments: [...attachments],
             })
             .pipe(
