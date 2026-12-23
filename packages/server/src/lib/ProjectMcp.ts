@@ -1,5 +1,6 @@
 import { Effort } from "@farstep/contract/Controls";
 import { type Issue, issueProblem, issueStatus } from "@farstep/contract/Issue";
+import type { GoalId } from "@farstep/contract/Ids";
 import { THREAD_TITLE_LIMIT, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -8,6 +9,7 @@ import * as Schema from "effect/Schema";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as GoalTools from "./GoalTools.ts";
 import * as OwnerTools from "./OwnerTools.ts";
 import * as Report from "./Report.ts";
 import * as Acceptance from "./Acceptance.ts";
@@ -115,6 +117,8 @@ export interface Caller {
   readonly threadId: string;
   /** "chat": the thread of a conversation, which belongs to no project. */
   readonly kind: "orchestrator" | "worker" | "reviewer" | "chat";
+  /** This worker checks the project's goal. */
+  readonly checks?: boolean;
   /** The reviewer that runs the change: its result is proof, not findings. */
   readonly runs?: boolean;
 }
@@ -124,9 +128,15 @@ export type Started =
   | { readonly ok: true; readonly id: string; readonly title: string }
   | { readonly ok: false; readonly reason: string };
 
+/** `criteria` and `blockedBy` left out: they stay as they are. */
+export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
+  readonly criteria?: ReadonlyArray<string> | undefined;
+};
+
 export interface Deps {
   readonly change: ChangeTools.Deps;
   readonly owner: OwnerTools.Deps;
+  readonly goals: GoalTools.Deps;
   /** Take a reviewer's result. A string is why it was not taken. */
   readonly submitReview: (
     result: ReviewAgents.Submission,
@@ -170,14 +180,16 @@ export interface Deps {
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly issues: Effect.Effect<ReadonlyArray<Issue>, never, RuntimeContext>;
   readonly createIssue: (
-    draft: Pick<Issue, "title" | "body">,
+    draft: IssueDraft,
+    goalId?: GoalId,
   ) => Effect.Effect<Issue, never, RuntimeContext>;
   /** Count one new issue, of the project or of GitHub. A string is why it may not be made now. */
   readonly countIssue: Effect.Effect<string | null, never, RuntimeContext>;
   /** Null when no issue has the number. */
   readonly saveIssue: (
     number: number,
-    draft: Pick<Issue, "title" | "body">,
+    draft: IssueDraft,
+    goalId?: GoalId,
   ) => Effect.Effect<Issue | null, never, RuntimeContext>;
   readonly setIssueState: (
     number: number,
@@ -202,6 +214,24 @@ const repository = {
   type: "string",
   description:
     "owner/name of a GitHub repository of this project, for its GitHub issues. Omit for the project's own issues (the Issues tab).",
+};
+
+/** What only the project's own issues have. */
+const plan = {
+  criteria: {
+    type: "array",
+    items: { type: "string" },
+    description: "What must be true when it is done, one short statement each.",
+  },
+  blockedBy: {
+    type: "array",
+    items: { type: "number" },
+    description: "Numbers of the project's issues that must be closed first.",
+  },
+  goal: {
+    type: "boolean",
+    description: "True: a step of the project's goal, which Farstep starts. Project chat only.",
+  },
 };
 
 const WORK_TOOLS = [
@@ -289,7 +319,7 @@ const WORK_TOOLS = [
       "Create an issue: a bug, idea or task that someone should do later. Without a repository it goes to the project's Issues tab; name a repository only when the owner wants it on GitHub, where others can read it. Do not create one for the work you are doing now.",
     inputSchema: {
       type: "object",
-      properties: { title: { type: "string" }, body: { type: "string" }, repository },
+      properties: { title: { type: "string" }, body: { type: "string" }, repository, ...plan },
       required: ["title"],
       additionalProperties: false,
     },
@@ -307,6 +337,7 @@ const WORK_TOOLS = [
         title: { type: "string" },
         body: { type: "string", description: "Replaces the whole description." },
         state: { type: "string", enum: ["open", "closed"] },
+        ...plan,
       },
       required: ["number"],
       additionalProperties: false,
@@ -337,6 +368,7 @@ const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 export const READ_TOOLS: ReadonlyArray<string> = [
   ...TOOLS.flatMap((tool) => (tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [])),
   nameOf(Report.REPORT_TOOL),
+  ...GoalTools.TOOLS.map((tool) => nameOf(tool.name)),
 ];
 
 /** What a reviewer gets besides its result: the checks of the change that it reads. */
@@ -352,8 +384,13 @@ export const toolsFor = (caller: Caller) => {
   if (caller.kind === "chat") return OwnerTools.CHAT_TOOLS;
 
   return caller.kind === "worker"
-    ? [Report.TOOL, ...TOOLS]
-    : [...TOOLS, ...CHAT_ONLY_TOOLS].flatMap((tool) =>
+    ? [
+        Report.TOOL,
+        ...TOOLS,
+        ...GoalTools.WORKER_TOOLS,
+        ...(caller.checks === true ? [GoalTools.CHECK_TOOL] : []),
+      ]
+    : [...TOOLS, ...CHAT_ONLY_TOOLS, ...GoalTools.PLANNER_TOOLS].flatMap((tool) =>
         NOT_FOR_PROJECT_CHAT.includes(tool.name)
           ? []
           : [{ ...tool, ...FOR_PROJECT_CHAT.get(tool.name) }],
@@ -378,6 +415,9 @@ const Args = Schema.Struct({
   repository: Schema.optional(Schema.String),
   body: Schema.optional(Schema.String),
   state: Schema.optional(Schema.Literals(["open", "closed", "all"])),
+  criteria: Schema.optional(Schema.Array(Schema.String)),
+  blockedBy: Schema.optional(Schema.Array(Schema.Int)),
+  goal: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
@@ -387,6 +427,7 @@ const { fail, ok } = ChangeTools;
 const WRONG_ARGS = "The arguments do not match the tool's schema.";
 
 const TASK_LIMIT = 20_000;
+const CRITERIA_LIMIT = 20;
 
 /** One issue as the agent reads it in a list. */
 const issueLine = (issue: Issue, threads: ReadonlyArray<ThreadSummary>) => {
@@ -630,23 +671,102 @@ const readIssue = (deps: Deps, wanted: number) =>
     if (issue === undefined) return fail(`No issue has the number ${wanted}.`);
 
     return ok(
-      `${issueLine(issue, yield* deps.threads).slice(2)}\n\n${issue.body.trim() === "" ? "(no description)" : issue.body}`,
+      [
+        issueLine(issue, yield* deps.threads).slice(2),
+        issue.body.trim() === "" ? "(no description)" : issue.body,
+        ...((issue.criteria ?? []).length === 0
+          ? []
+          : [`Done when:\n${(issue.criteria ?? []).map((item) => `- ${item.text}`).join("\n")}`]),
+        ...((issue.blockedBy ?? []).length === 0
+          ? []
+          : [`Blocked by: ${(issue.blockedBy ?? []).map((other) => `#${other}`).join(", ")}`]),
+      ].join("\n\n"),
     );
+  });
+
+/** The parts of a plan that a call gives, or why they cannot be saved. */
+const planOf = (issues: ReadonlyArray<Issue>, args: Args, own: number | null) => {
+  const blockedBy = args.blockedBy === undefined ? undefined : [...new Set(args.blockedBy)];
+
+  const criteria =
+    args.criteria === undefined
+      ? undefined
+      : [...new Set(args.criteria.map((item) => item.trim()))].filter((item) => item !== "");
+
+  const unknown = blockedBy?.find(
+    (wanted) => wanted === own || !issues.some((issue) => issue.number === wanted),
+  );
+
+  if (unknown !== undefined)
+    return { ok: false as const, reason: `blockedBy: #${unknown} is not another issue here` };
+
+  if ((criteria ?? []).length > CRITERIA_LIMIT)
+    return { ok: false as const, reason: `give at most ${CRITERIA_LIMIT} criteria` };
+
+  return {
+    ok: true as const,
+    // An update that leaves one out keeps what the issue has.
+    plan: { blockedBy, criteria },
+  };
+};
+
+const createIssue = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const draft = { title: (args.title ?? "").trim(), body: args.body ?? "" };
+    const problem = issueProblem(draft.title, draft.body);
+
+    if (problem !== null) return fail(`The issue was not created: ${problem}`);
+
+    const planned = planOf(yield* deps.issues, args, null);
+
+    if (!planned.ok) return fail(`The issue was not created: ${planned.reason}`);
+
+    if (args.goal === true) {
+      const goal = yield* deps.goals.join;
+
+      if (!goal.ok) return fail(`The issue was not created: ${goal.reason}`);
+
+      const issue = yield* deps.createIssue({ ...draft, ...planned.plan }, goal.id);
+
+      return ok(`Created issue #${issue.number} for the goal. Farstep starts it.`);
+    }
+
+    // The goal has a limit of its own.
+    const full = yield* deps.countIssue;
+
+    if (full !== null) return fail(`The issue was not created: ${full}`);
+
+    return ok(`Created issue #${(yield* deps.createIssue({ ...draft, ...planned.plan })).number}.`);
   });
 
 const updateIssue = (deps: Deps, wanted: number, args: Args) =>
   Effect.gen(function* () {
-    const issue = (yield* deps.issues).find((item) => item.number === wanted);
+    const all = yield* deps.issues;
+    const issue = all.find((item) => item.number === wanted);
 
     if (issue === undefined) return fail(`No issue has the number ${wanted}.`);
+
+    const planned = planOf(all, args, wanted);
+
+    if (!planned.ok) return fail(`The issue was not saved: ${planned.reason}`);
+
+    const goal = args.goal === true ? yield* deps.goals.join : null;
+
+    if (goal?.ok === false) return fail(`The issue was not saved: ${goal.reason}`);
 
     const draft = { title: (args.title ?? issue.title).trim(), body: args.body ?? issue.body };
     const problem = issueProblem(draft.title, draft.body);
 
     if (problem !== null) return fail(problem);
 
-    if (draft.title !== issue.title || draft.body !== issue.body)
-      yield* deps.saveIssue(wanted, draft);
+    if (
+      draft.title !== issue.title ||
+      draft.body !== issue.body ||
+      goal !== null ||
+      args.blockedBy !== undefined ||
+      args.criteria !== undefined
+    )
+      yield* deps.saveIssue(wanted, { ...draft, ...planned.plan }, goal?.id);
 
     if (args.state === "open" || args.state === "closed")
       yield* deps.setIssueState(wanted, args.state);
@@ -715,6 +835,8 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
         : yield* OwnerTools.call(deps.owner, call.name, given.value);
     }
 
+    if (isOneOf(GoalTools.TOOLS, call.name)) return yield* GoalTools.call(deps.goals, call);
+
     const decoded = Schema.decodeUnknownOption(Args)(call.arguments ?? {});
 
     if (Option.isNone(decoded)) return fail(WRONG_ARGS);
@@ -764,14 +886,7 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
 
     if (call.name === "issue_list") return yield* listIssues(deps, args.state ?? "open");
 
-    if (call.name === "issue_create") {
-      const draft = { title: (args.title ?? "").trim(), body: args.body ?? "" };
-      const problem = issueProblem(draft.title, draft.body) ?? (yield* deps.countIssue);
-
-      if (problem !== null) return fail(`The issue was not created: ${problem}`);
-
-      return ok(`Created issue #${(yield* deps.createIssue(draft)).number}.`);
-    }
+    if (call.name === "issue_create") return yield* createIssue(deps, args);
 
     if (args.number === undefined) return fail("Give the issue's number.");
 
@@ -780,6 +895,9 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
     if (call.name === "issue_update") return yield* updateIssue(deps, args.number, args);
 
     // The only tool left: issue_start.
+    if (yield* deps.goals.again(args.number))
+      return ok(`Farstep starts issue #${args.number} in a new thread when there is room.`);
+
     const started = yield* deps.startIssue(args.number);
 
     return started.ok

@@ -1,0 +1,9 @@
+[
+  { "t": 0.5, "type": "tap", "key": "goal-edit" },
+  { "t": 1.2, "type": "tap", "key": "goal-criteria" },
+  { "t": 1.4, "type": "type", "text": "\nImports are in the changelog." },
+  { "t": 3.5, "type": "tap", "key": "goal-save-and-start" },
+  { "t": 4.5, "type": "tap", "key": "goal-head" },
+  { "t": 5.0, "type": "tap", "key": "goal-pause" },
+  { "t": 6.5, "type": "mark", "name": "end" }
+]

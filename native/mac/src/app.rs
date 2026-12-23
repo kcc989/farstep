@@ -163,6 +163,8 @@ pub struct Data {
     pub threads: Vec<ThreadSummary>,
     /// The checks of the project's open change requests.
     pub change_checks: Vec<CheckSummary>,
+    /// The project's goal, while its chat is on show.
+    pub goal: Option<crate::generated::contract::Goal>,
     /// The transcript of the thread on show (the project chat on a project screen).
     pub entries: Vec<Entry>,
     pub thread: Option<ThreadSummary>,
@@ -442,6 +444,8 @@ pub struct State {
     pub memory: crate::memory::Browser,
     /// The Context tab of the project chat.
     pub context: crate::context::Panel,
+    /// The card of the project's goal, over the message box of its chat.
+    pub goal: crate::goals::Card,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
     /// The pages that agents put in the side panel.
@@ -661,6 +665,7 @@ impl Default for State {
             integrations: crate::integrations::Forms::default(),
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
+            goal: crate::goals::Card::default(),
             issues: crate::issues::Panel::default(),
             page: crate::page::Panel::default(),
             reviews: crate::reviews::Card::default(),
@@ -733,6 +738,8 @@ pub enum Update {
     Small(String, u32, u32, Vec<u8>),
     /// What a job of this project's Context tab brought back.
     Context(String, crate::context::News),
+    /// What a job of the card of this project's goal brought back.
+    Goal(String, crate::goals::News),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
@@ -912,6 +919,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.plugins = crate::plugins::Page::default();
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
+        s.goal = crate::goals::Card::default();
         s.issues = crate::issues::Panel::default();
         s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
@@ -1003,6 +1011,7 @@ fn show_kept(data: &mut Data, kept: Data) {
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show.
 fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
     let project_id = route.project_id().map(str::to_owned);
+    let chat = matches!(route, Route::Project(_)).then(|| project_id.clone()).flatten();
     let shown = match route {
         Route::Thread(project_id, thread_id) => Some((project_id.clone(), thread_id.clone())),
         _ => None,
@@ -1022,6 +1031,11 @@ fn follow_rows(route: &Route, send: impl Fn(Update) -> bool + Send + 'static) {
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
+            }
+            if let Some(project_id) = &chat
+                && let Ok(goal) = crate::goals::read(&client, project_id)
+            {
+                send(Update::Goal(project_id.clone(), crate::goals::News::Read(goal)));
             }
             if let Some((project_id, thread_id)) = &shown
                 && let Some(now) = crate::reviews::list(&client, project_id, thread_id)
@@ -1639,6 +1653,11 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::context::take(s, &id, news);
             continue;
         }
+        if let Update::Goal(id, news) = update {
+            changed = true;
+            crate::goals::take(s, &id, news);
+            continue;
+        }
         if let Update::Issues(id, news) = update {
             changed = true;
             crate::issues::take(s, &id, news);
@@ -1754,6 +1773,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Card(..)
             | Update::InputFailed(..)
             | Update::Context(..)
+            | Update::Goal(..)
             | Update::Issues(..) => {}
             Update::GitHubStarted(started) => {
                 s.integrations.github_busy = None;
@@ -2079,6 +2099,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).unwrap_or_default();
         if let Route::Project(_) = route {
             data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
+            data_out.goal = crate::goals::read(client, &project_id).ok().flatten();
         }
         data_out.project_memory =
             client.call::<ListMemory>(&ListMemoryPayload { project_id: Some(project_id.clone()) }).unwrap_or_default();

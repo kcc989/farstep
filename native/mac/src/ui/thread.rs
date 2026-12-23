@@ -720,7 +720,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
     let column = col().w_full().max_w(tokens::COMPOSER_WIDTH);
-    let dock = dock(p, split, column.children(over_composer(s, p)).child(composer(s, p, placeholder)));
+    let dock = dock(p, split, column.children(over_composer(s, p, false)).child(composer(s, p, placeholder)));
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
 }
 

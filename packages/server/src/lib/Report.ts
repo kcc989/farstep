@@ -99,3 +99,15 @@ export const reportOf = (submitted: Submitted | null, text: string): WorkerRepor
     failureCause: given.failureCause ?? null,
   };
 };
+
+/** Why a thread waits for the owner after this report, or null. */
+export const waitingReasonOf = (report: WorkerReport) => {
+  if (report.missing === true)
+    return `The agent ended its turn with no report, so check if the work is done.${report.summary === "" ? "" : ` Its last message:\n\n${report.summary}`}`;
+
+  if (report.outcome === "blocked") return report.summary;
+
+  if (report.outcome === "failed") return `Failed: ${report.failureCause ?? report.summary}`;
+
+  return null;
+};
