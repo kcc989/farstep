@@ -202,7 +202,12 @@ const SCENES: &[Scene] = &[
     // The project chat with a page of an agent in the side panel.
     ("page", |s| {
         open(s, Route::Project("proj_farstep".into()));
-        page::show_now(s, &app::client(), "release");
+        page::show_now(s, &app::client(), "release", None);
+    }),
+    // The same page after its own code failed.
+    ("page-fault", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        page::show_now(s, &app::client(), "release", Some("Uncaught ReferenceError: rows is not defined (line 42)"));
     }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));

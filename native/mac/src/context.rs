@@ -9,8 +9,9 @@ use rune::{FileDialogOptions, PopupItem, PopupMenu, TextEdit, Tx};
 use crate::app::{Route, State, Update, run_jobs};
 use crate::files;
 use crate::generated::contract::{
-    DeleteFile, DeleteFilePayload, GetProjectPayload, ListFiles, PinFile, PinFilePayload, ProjectFile, ProjectStorage,
-    UpdateProject, UpdateProjectPayload, WriteTextFile, WriteTextFilePayload,
+    ArtifactSummary, DeleteFile, DeleteFilePayload, GetProjectPayload, ListArtifacts, ListFiles, PinFile,
+    PinFilePayload, ProjectFile, ProjectStorage, UpdateProject, UpdateProjectPayload, WriteTextFile,
+    WriteTextFilePayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -50,6 +51,8 @@ pub struct Panel {
     /// The Context tab is on show in place of the threads.
     pub open: bool,
     pub storage: Option<ProjectStorage>,
+    /// The pages agents made, newest first.
+    pub pages: Vec<ArtifactSummary>,
     /// The open folder, "" for the top.
     pub folder: String,
     /// The search field; `None` while it is closed.
@@ -78,6 +81,7 @@ pub struct Panel {
 /// What a job of the panel brought back.
 pub enum News {
     Storage(Option<ProjectStorage>),
+    Pages(Vec<ArtifactSummary>),
     Text(String, f64, Result<String, ()>),
     /// A change ended: the files as they are now, or why it failed.
     Changed(Done, Result<(), String>, Option<ProjectStorage>),
@@ -254,12 +258,29 @@ fn project(s: &State) -> Option<String> {
     s.route.project_id().map(str::to_owned)
 }
 
+fn pages(client: &Client, project_id: &str) -> Option<Vec<ArtifactSummary>> {
+    let mut pages = client.call::<ListArtifacts>(&GetProjectPayload { project_id: project_id.to_owned() }).ok()?;
+    pages.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
+    Some(pages)
+}
+
+/// Reads the list of pages. The last one stays when the Api can't be reached.
+pub fn load_pages(s: &mut State) {
+    let Some(id) = project(s) else { return };
+    run_jobs(s, move |client, send| {
+        if let Some(now) = pages(client, &id) {
+            send(Update::Context(id, News::Pages(now)));
+        }
+    });
+}
+
 /// Shows the Context tab, and reads the files again: agents save files too.
 pub fn show(s: &mut State) {
     s.panel_hidden = false;
     s.context.open = true;
     s.issues.open = false;
-    s.page.open = None;
+    crate::page::close(s);
+    load_pages(s);
     let Some(id) = project(s) else { return };
     run_jobs(s, move |client, send| {
         let now = storage(client, &id);
@@ -272,6 +293,7 @@ pub fn show_now(s: &mut State, client: &Client, file: Option<&str>) {
     s.context.open = true;
     let Some(id) = project(s) else { return };
     s.context.storage = storage(client, &id);
+    s.context.pages = pages(client, &id).unwrap_or_default();
     s.context.file = file.map(str::to_owned);
     if let Some(file) = open_file(&s.context).cloned() {
         s.context.text = Some((file.path.clone(), file.updated_at.0, read_text(&id, &file.path)));
@@ -282,7 +304,7 @@ pub fn show_threads(s: &mut State) {
     s.panel_hidden = false;
     s.context.open = false;
     s.issues.open = false;
-    s.page.open = None;
+    crate::page::close(s);
 }
 
 pub fn open_folder(s: &mut State, path: String) {
@@ -351,6 +373,7 @@ pub fn take(s: &mut State, project_id: &str, news: News) {
                 s.context.notice = Some("The files could not be read. Open the tab again.".into());
             }
         }
+        News::Pages(now) => s.context.pages = now,
         News::Text(path, at, text) => s.context.text = Some((path, at, text)),
         News::Changed(done, result, now) => {
             s.context.busy = None;

@@ -303,15 +303,16 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
     frame.setAttribute("sandbox", ARTIFACT_SANDBOX);
     frame.setAttribute("title", "Page");
     frame.srcdoc = sandboxDocument(page.html, page.theme);
-    if (!usesArtifactBridge(page.html)) {
-      document.body.appendChild(frame);
-      return;
-    }
+    const bridge = usesArtifactBridge(page.html);
     window.addEventListener("message", (event) => {
-      if (event.source === frame.contentWindow && event.data?.farstep === 1 && event.data.id !== undefined)
+      if (event.source !== frame.contentWindow || event.data?.farstep !== 1)
+        return;
+      if (event.data.fault === undefined ? bridge : event.data.fault?.kind === "script")
         window.ipc.postMessage(JSON.stringify(event.data));
     });
     document.body.appendChild(frame);
+    if (!bridge)
+      return;
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible")
         frame.contentWindow?.postMessage({ farstep: 1, event: "data" }, "*");

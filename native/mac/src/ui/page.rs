@@ -6,32 +6,44 @@ use rune::{El, ScrollSpec, col, el, row};
 use super::look::glyph;
 use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
 use crate::app::{State, ago};
-use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectTab};
+use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectIcon};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::page::{self, Call};
+use crate::page::{self, Asked, Call};
 use crate::theme::{mono, sans};
 
-pub fn panel(s: &State, p: &Palette, width: f32, tab: &ProjectTab) -> El {
+pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
     let meta = sans(12.5, 18.75, 400.0);
     let wait = |text: &str| el().w_full().grow(1.0).center().child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
     let frame = s.page.frame.as_ref();
     let view = frame.and_then(|frame| frame.view.as_ref()?.as_ref());
-    let id = tab.artifact_id.clone();
+    let id = artifact_id.to_owned();
+    let on = page::tab_of(s, artifact_id).is_some();
+    // A page from the list has no tab that says its name.
+    let back = (!on).then(|| icon_button(p, &icons::BACK).help("All pages").key("page-back").on_press(page::close));
+    let title = view
+        .filter(|_| !on)
+        .map(|view| label(&view.summary.title, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate());
+    let name = view.map(|view| page::tab_name(&view.summary.title)).unwrap_or_default();
     let head = row()
         .w_full()
         .h(40.0)
-        .pl(12.0)
+        .pl(if on { 12.0 } else { 4.0 })
         .pr(10.0)
+        .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .children(back)
+        .children(title)
         .children(view.map(|view| label(format!("Updated {}", when(view.current.at.0, s.now)), meta, p.ink3.c())))
         .child(el().grow(1.0))
         .child(
             icon_button(p, &icons::PIN)
-                .help("Remove the tab")
-                .key("page-unpin")
-                .on_press(move |s: &mut State| page::set_tab(s, id.clone(), None)),
+                .help(if on { "Remove the tab" } else { "Show as a tab" })
+                .key(if on { "page-unpin" } else { "page-pin" })
+                .on_press(move |s: &mut State| {
+                    page::set_tab(s, id.clone(), (!on).then(|| (name.clone(), ProjectIcon::Chart)));
+                }),
         );
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the page"),
@@ -47,8 +59,40 @@ pub fn panel(s: &State, p: &Palette, width: f32, tab: &ProjectTab) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
         .child(head)
+        .children(frame.and_then(|frame| Some(fault_bar(p, frame.fault.as_deref()?, frame.asked))))
         .child(body)
         .children(frame.and_then(|frame| frame.question()).map(|call| question(p, call)))
+}
+
+/// The page's code failed: the thread that made it can correct it (`faultBar`).
+fn fault_bar(p: &Palette, fault: &str, asked: Asked) -> El {
+    let says = match asked {
+        Asked::No => "Something on this page does not work.",
+        Asked::Sent => "The agent corrects this page.",
+        Asked::Failed => "The message could not be sent. Try again.",
+    };
+    let words = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .child(label(says, sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
+        .child(label(fault, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate());
+    row()
+        .key("page-fault")
+        .w_full()
+        .py(10.0)
+        .pl(16.0)
+        .pr(10.0)
+        .gap(10.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(words)
+        .children(
+            (asked != Asked::Sent)
+                .then(|| button(p, "Ask for a fix", false, 32.0).key("page-fix").on_press(page::ask_for_fix)),
+        )
+        .child(icon_button(p, &icons::CLOSE).help("Close").key("page-fault-close").on_press(page::ignore_fault))
 }
 
 fn when(at: f64, now: f64) -> String {
