@@ -1,7 +1,9 @@
 import type { PreviewKeyKind } from "@farstep/contract/Cloudflare";
 import * as Effect from "effect/Effect";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { CloudflareError } from "./CloudflareAccount.ts";
+import * as Crypto from "./Crypto.ts";
 
 /**
  * The keys that previews get in place of production's. A `value` is one test key that all
@@ -107,8 +109,17 @@ export const make = (maker: string, label: string, limitUsd: number, expiresAt: 
   );
 
 /** True when the key is gone. */
-export const end = (maker: string, hash: string) =>
+const end = (maker: string, hash: string) =>
   call("DELETE", `${KEYS}/${encodeURIComponent(hash)}`, maker, null).pipe(
     Effect.map(({ status }) => status < 300 || status === 404),
     Effect.orElseSucceed(() => false),
   );
+
+/** Ends a key that was made for a preview. What cannot be ended now ends at its own time. */
+export const endMade = (dataKey: Redacted.Redacted<string>, made: MadeKey) =>
+  Effect.gen(function* () {
+    const maker = yield* Crypto.opened(dataKey, made.maker);
+
+    if (maker === null || !(yield* end(maker, made.hash)))
+      yield* Effect.logWarning(`preview: test key ${made.hash} not ended`);
+  });

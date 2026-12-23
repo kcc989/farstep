@@ -8,6 +8,7 @@ import type { MessageSource } from "@farstep/contract/Run";
 const PREFIXES: ReadonlyArray<readonly [string, MessageSource]> = [
   ["sched:", "schedule"],
   ["evt:", "event"],
+  ["auto:", "event"],
   ["linear:", "linear"],
   ["autofix:", "auto-fix"],
   ["conflict:", "conflict"],
