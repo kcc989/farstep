@@ -55,6 +55,7 @@ const Check = Schema.Struct({
     "first-run",
     "scenarios",
     "search",
+    "fix",
   ]),
   /** A failure is shown and does not fail the run. */
   optional: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),

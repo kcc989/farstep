@@ -23,7 +23,32 @@ So a fault that was found once cannot come back without a word, and nobody has t
 A person can teach it too: write an issue with a part `## Scenario` and give it the label
 `scenario`. Only issues of the bot and of people with access to the repository count.
 
-Nothing here changes code. A person or an agent fixes the issue, and the next night checks it.
+The plays change no code. The fix is a workflow of its own.
+
+## The fix
+
+An hour after the plays, `fix.yml` takes the oldest open issue and lets Farstep fix itself:
+
+1. **Work.** A new test deployment gets a copy of this repository and the issue. Farstep's own
+   agent works on it in a thread, as it would for any person.
+2. **Judge.** Its change is checked (format, lint, types, tests), deployed as a second Farstep, and
+   all scenarios are played there. The one of the issue must pass, and no other may break.
+3. **Propose.** A fix that holds becomes a pull request with the proof. **A person merges it.** One
+   that does not hold becomes a comment on the issue, and the next try reads why.
+
+After three tries, or when a person closes the pull request without a merge, no agent tries the
+issue again.
+
+An agent must not weaken what judges it. A change is thrown away when it touches anything outside
+`packages/{contract,docs,server,web}/src` (so the scenarios, the players, workflows, dependencies
+and the deploy), a test that is there already, or the code that reads scenarios. The rules are in
+`scripts/fix/rules.ts`. The job that runs the changed code cannot write to the repository. It does
+have the Cloudflare token, to deploy: so a change is looked at by the rules first.
+
+```sh
+gh workflow run fix.yml                                   # the oldest open issue
+gh workflow run fix.yml -f issue=159 -f model=openai/…    # one issue, with a stronger model
+```
 
 ## Write a scenario
 
@@ -65,4 +90,4 @@ GitHub in the artifact of the run.
 - A wrong scenario. When one fails, first ask if its words are still true.
 - The player is a small model. It can miss a fault that shows only in the look of a page.
 
-Code: `scripts/play.ts`, `scripts/play/`.
+Code: `scripts/play.ts`, `scripts/play/`, `scripts/fix.ts`, `scripts/fix/`.

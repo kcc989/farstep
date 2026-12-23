@@ -37,7 +37,8 @@ import {
   ThreadEvent,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { Task } from "./fix/rules.ts";
 import { SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
@@ -247,6 +248,17 @@ const settled = (state: ThreadSummary["state"]) =>
   state === "WaitingOnYou" ||
   state === "Idle" ||
   state === "Resolved";
+
+/** What the agent that fixes Farstep has to know (`fix`). */
+const FIX_RULES = `This repository is Farstep, the app that you run in. You fix one fault, which a test run found in the web app.
+
+- Find the cause first. Read docs/architecture.md, then search packages/web/src and packages/server/src.
+- Fix the cause with the smallest change that is right for every person who uses Farstep. Do not write a special case for the words of the report.
+- Change files only in packages/contract/src, packages/server/src, packages/web/src and packages/docs/src. The scenarios in .farstep, scripts, workflows, dependencies and the deploy may not change. Leave the tests that are there as they are: you may add a new test file. A change that breaks this is thrown away.
+- Write code as the files around it do: Effect, no type casts, few comments.
+- At the end, run "bun run fmt", "bun run lint", "bun run typecheck", and "bunx vitest run <the folder you changed>". Fix what they say.
+- Commit your work. End with three sentences at most: the cause, the fix, and what you checked.
+- Nobody is here to answer questions. Decide by yourself.`;
 
 const program = Effect.gen(function* () {
   const client = yield* RpcClient.make(Api);
@@ -2290,9 +2302,155 @@ process.exit(1);
       return;
     }
 
+    case "fix": {
+      // Farstep's own agent fixes a fault of Farstep (scripts/fix.ts). It works in a thread, on a
+      // stored copy of this checkout. Its change and its last words are the result; others judge.
+      const task = Schema.decodeUnknownSync(Task)(
+        JSON.parse(readFileSync("test-results/fix-task.json", "utf8")),
+      );
+
+      const project = yield* client.CreateProject({
+        name: "Farstep",
+        instructions: FIX_RULES,
+        repositories: [],
+      });
+
+      const name = `fix-${Date.now().toString(36)}`;
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+
+      // One commit with the files of this checkout: the agent needs no history.
+      const pushed = Bun.spawnSync(
+        [
+          "sh",
+          "-c",
+          'git push -q --force "$REMOTE" "$(git -c user.name=farstep -c user.email=farstep@localhost commit-tree -m Farstep HEAD^{tree}):refs/heads/main"',
+        ],
+        {
+          env: {
+            ...process.env,
+            REMOTE: access.remote.replace(/^https:\/\//, `https://x:${secret}@`),
+          },
+          stderr: "pipe",
+        },
+      );
+
+      if (!pushed.success)
+        throw new Error(`fix: no push. ${pushed.stderr.toString().replaceAll(secret, "***")}`);
+
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        projectId: project.id,
+        name: "Farstep",
+        size: "standard-3",
+        setupScript: `npm install -g bun@${Bun.version}\nbun install --frozen-lockfile`,
+        envVars: "",
+        network: "limited",
+        packageManagers: true,
+        allowedHosts: [],
+        secrets: [],
+        secretValues: {},
+      });
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("fix needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        environmentId: environment.id,
+        threadEffort: "high",
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(yield* client.GetModelSettings({}), credential.provider)[0] ??
+            DEFAULT_MODEL[credential.provider],
+        },
+      });
+
+      const issue = yield* client.SaveIssue({
+        projectId: project.id,
+        issueId: null,
+        title: task.title,
+        body: task.text,
+      });
+
+      const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+      if (threadId === null) throw new Error("fix: no thread started.");
+
+      const over = Date.now() + 35 * MINUTE;
+      let told = 0;
+      let shown = 0;
+      let patch = "";
+
+      /** Show the work as it goes: the log is all that is left of this deployment. */
+      const show = Effect.gen(function* () {
+        const entries = yield* transcript(threadId);
+
+        for (const entry of entries.slice(shown)) {
+          if (Entry.guards.ToolCall(entry))
+            console.log(`  ${entry.name} ${words(entry.input).slice(0, 200)}`);
+
+          if (Entry.guards.Assistant(entry) || Entry.guards.Notice(entry))
+            console.log(`  > ${words(entry.text)}`);
+        }
+
+        shown = entries.length;
+
+        return entries;
+      });
+
+      for (;;) {
+        yield* Effect.sleep("20 seconds");
+
+        const entries = yield* show;
+
+        const thread = (yield* client.ListThreads({ projectId: project.id })).find(
+          ({ id }) => id === threadId,
+        );
+
+        const late = Date.now() > over;
+
+        if (!late && (thread === undefined || !settled(thread.state))) continue;
+
+        const change = yield* client.GetChangeDiff({ threadId });
+
+        patch = change.truncated ? "" : change.patch;
+
+        const last = entries.filter(Entry.guards.Assistant).at(-1)?.text ?? "";
+
+        writeFileSync("test-results/fix-said.md", last);
+
+        // It asked something, or it stopped with nothing to show: nobody is here to answer.
+        if (patch === "" && told < 2 && !late) {
+          told += 1;
+          yield* send(
+            threadId,
+            "Nobody can answer you here. Decide by yourself, make the fix, check it and commit it.",
+          );
+          continue;
+        }
+
+        console.log(
+          JSON.stringify({ state: thread?.state, late, lines: patch.split("\n").length }),
+        );
+        break;
+      }
+
+      if (patch === "") throw new Error("fix: the agent made no change.");
+
+      writeFileSync("test-results/fix.patch", patch.endsWith("\n") ? patch : `${patch}\n`);
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));
