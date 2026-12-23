@@ -14,17 +14,17 @@ import * as Session from "./Session.ts";
  * call sends from then on (see Session).
  */
 
-const makeClient = () =>
+const makeClient = (headers: Record<string, string>) =>
   createAuthClient({
     baseURL: `${Session.apiUrl()}/auth`,
-    fetchOptions: { credentials: "include", headers: Session.accessHeaders() },
+    fetchOptions: { credentials: "include", headers },
     plugins: [passkeyClient(), magicLinkClient()],
   });
 
 let client: ReturnType<typeof makeClient> | null = null;
 
 const auth = () => {
-  client ??= makeClient();
+  client ??= makeClient(Session.accessHeaders());
 
   return client;
 };
@@ -131,15 +131,16 @@ export const signInWithProvider = (provider: OAuthProvider) =>
     }),
   ).pipe(Effect.asVoid);
 
-/** Add a passkey for the person signed in on this device (its device token says who). */
+/**
+ * Add a passkey for the person signed in on this device. Its device token says who, and it must
+ * be on every request: better-auth sends the headers given to `addPasskey` only with the last one.
+ */
 export const addPasskey = (name: string) =>
-  fromResult(() => {
-    const fetchOptions = { headers: Session.apiHeaders() };
-
-    return name.trim() === ""
-      ? auth().passkey.addPasskey({ fetchOptions })
-      : auth().passkey.addPasskey({ name: name.trim(), fetchOptions });
-  }).pipe(Effect.asVoid);
+  fromResult(() =>
+    makeClient(Session.apiHeaders()).passkey.addPasskey(
+      name.trim() === "" ? {} : { name: name.trim() },
+    ),
+  ).pipe(Effect.asVoid);
 
 /** The page, on an address where this browser is signed in, that carries the sign-in here. */
 export const carryUrl = (from: string) =>

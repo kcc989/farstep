@@ -147,6 +147,8 @@ try {
 
   if (errors.length > 0) console.error(errors.join("\n"));
 
+  console.error(`The page said:\n${await page.locator("body").innerText()}`);
+
   process.exitCode = 1;
 } finally {
   await browser.close();
