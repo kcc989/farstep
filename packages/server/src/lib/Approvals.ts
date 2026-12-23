@@ -5,6 +5,7 @@ import {
   PROXY_KEYS,
   mcpToolKey,
   ruleFor,
+  serverOn,
   type EffectiveControls,
 } from "@farstep/contract/Controls";
 import { Entry } from "@farstep/contract/Thread";
@@ -35,7 +36,12 @@ const PendingApproval = Schema.Struct({
   input: Schema.String,
   /** The grant that one yes gives. Missing in a question from before this field. */
   grant: Schema.optionalKey(Schema.String),
+  /** The MCP App whose page makes the call. The agent does not wait for this answer. */
+  app: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
+
+/** Whether the page of an MCP App asked, and not the agent. */
+const fromPage = (item: typeof PendingApproval.Type) => (item.app ?? null) !== null;
 
 /** Grants the owner gave in this chat: tools allowed from now on, and single calls. */
 export const Grants = Schema.Struct({
@@ -56,6 +62,9 @@ const PLAN_LIMIT = 40_000;
 
 /** Questions of one chat that may wait for the owner before `approve` adds no more. */
 const OPEN_LIMIT = 5;
+
+/** After this many denials, the page of an MCP App gets no more questions for a while. */
+const APP_DENIAL_LIMIT = 3;
 
 const ALLOW: Verdict = { ok: true };
 
@@ -189,8 +198,17 @@ export const make = (deps: Deps) => {
   /** Programs (code mode) with a question to the owner. One loop must not ask fifty times. */
   const waiting = new Set<string>();
 
+  /** How many calls of each MCP App's page the owner denied. */
+  const appDenials = new Map<string, number>();
+
   /** File the question for the owner, and tell the agent to wait for the answer. */
-  const ask = (tool: string, input: string, limit: number, grant: string) =>
+  const ask = (
+    tool: string,
+    input: string,
+    limit: number,
+    grant: string,
+    app: string | null = null,
+  ) =>
     Effect.gen(function* () {
       const approvalId = crypto.randomUUID();
       const shown = shownOf(input, limit);
@@ -200,6 +218,7 @@ export const make = (deps: Deps) => {
         tool,
         input: shown,
         grant,
+        app,
       });
       yield* deps.append(
         Entry.cases.Approval.make({ id: "", at: 0, approvalId, tool, input: shown }),
@@ -279,7 +298,9 @@ export const make = (deps: Deps) => {
         return ALLOW;
       }
 
-      const waits = (yield* deps.kv.list(PendingApproval, "appr:")).map(([, item]) => item);
+      const waits = (yield* deps.kv.list(PendingApproval, "appr:"))
+        .map(([, item]) => item)
+        .filter((item) => !fromPage(item));
 
       if (waits.some((item) => item.tool === tool && item.input === input))
         return refuse(
@@ -292,6 +313,45 @@ export const make = (deps: Deps) => {
         );
 
       return yield* ask(tool, input, PLAN_LIMIT, single);
+    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+
+  /**
+   * Whether the page of an MCP App may call a tool of its server now, by the same controls as
+   * the agent. An "ask" files an Approval and refuses this call; the page calls again after a
+   * yes. One question of a page at a time, and its single approvals are not the agent's.
+   */
+  const gateApp = (app: string, server: string, tool: string, input: string) =>
+    Effect.gen(function* () {
+      const controls = yield* deps.controls;
+      const name = mcpToolKey(server, tool);
+      const verdict = decide(controls, name);
+
+      if (!serverOn(controls, server) || verdict === "deny" || ALWAYS_ASKED.includes(name))
+        return refuse(`${tool} is turned off in this chat.`);
+
+      const grants = yield* deps.grants;
+
+      if (verdict === "allow" || grants.always.includes(name)) return ALLOW;
+
+      const single = `app:${app}|${yield* grantFor(name, input)}`;
+
+      if (grants.once.includes(single)) {
+        yield* deps.saveGrants({ ...grants, once: grants.once.filter((item) => item !== single) });
+
+        return ALLOW;
+      }
+
+      if ((appDenials.get(app) ?? 0) >= APP_DENIAL_LIMIT)
+        return refuse(`The owner did not allow ${tool}.`);
+
+      const waits = yield* deps.kv.list(PendingApproval, "appr:");
+
+      if (!waits.some(([, item]) => item.app === app))
+        yield* ask(name, input, INPUT_LIMIT, single, app);
+
+      return refuse(
+        `${tool} needs the owner's approval. The question is in the chat: try again after they allow it.`,
+      );
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   const answer = (approvalId: string, given: Decision, reason = "") =>
@@ -326,6 +386,25 @@ export const make = (deps: Deps) => {
       if (decision === "always" && !grants.always.includes(pending.tool))
         yield* deps.saveGrants({ ...grants, always: [...grants.always, pending.tool] });
 
+      const app = pending.app ?? null;
+
+      if (app !== null) {
+        if (decision === "deny") appDenials.set(app, (appDenials.get(app) ?? 0) + 1);
+
+        const shown = Entry.cases.ApprovalDone.make({ id: "", at: 0, approvalId, decision });
+
+        // The page calls again by itself. Only words of the owner's are for the agent.
+        if (decision !== "deny" || reason.trim() === "") yield* deps.append(shown);
+        else
+          yield* deps.enqueue(
+            `appr-${approvalId}`,
+            `The owner denied a ${pending.tool} call that the page of an MCP App wanted to make, not you. The owner says: ${reason.trim()}`,
+            shown,
+          );
+
+        return;
+      }
+
       const text =
         decision === "deny"
           ? `The owner denied the ${pending.tool} call. Do not call it again with that input; ${reason.trim() === "" ? "go on another way, or ask the owner." : `the owner says: ${reason.trim()}`}`
@@ -338,12 +417,13 @@ export const make = (deps: Deps) => {
       );
     }).pipe(Effect.orDie);
 
+  /** The questions that the agent waits for. */
   const open = deps.kv.list(PendingApproval, "appr:").pipe(
-    Effect.map((rows) => rows.length),
+    Effect.map((rows) => rows.filter(([, item]) => !fromPage(item)).length),
     Effect.orDie,
   );
 
-  return { gate, approve, answer, open };
+  return { gate, gateApp, approve, answer, open };
 };
 
 const ONE_QUESTION =
