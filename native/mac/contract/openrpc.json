@@ -42,6 +42,26 @@
                         "github",
                         "farstep"
                       ]
+                    },
+                    "server": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "github",
+                            "gitlab"
+                          ]
+                        },
+                        "address": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "address"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -642,6 +662,26 @@
                     "github",
                     "farstep"
                   ]
+                },
+                "server": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "github",
+                        "gitlab"
+                      ]
+                    },
+                    "address": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "address"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -717,6 +757,26 @@
                       "github",
                       "farstep"
                     ]
+                  },
+                  "server": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "gitlab"
+                        ]
+                      },
+                      "address": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "address"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1314,6 +1374,26 @@
                     "github",
                     "farstep"
                   ]
+                },
+                "server": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "github",
+                        "gitlab"
+                      ]
+                    },
+                    "address": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "address"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -1389,6 +1469,26 @@
                       "github",
                       "farstep"
                     ]
+                  },
+                  "server": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "gitlab"
+                        ]
+                      },
+                      "address": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "address"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -2023,6 +2123,26 @@
                         "github",
                         "farstep"
                       ]
+                    },
+                    "server": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "github",
+                            "gitlab"
+                          ]
+                        },
+                        "address": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "address"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -2301,6 +2421,26 @@
                       "github",
                       "farstep"
                     ]
+                  },
+                  "server": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "gitlab"
+                        ]
+                      },
+                      "address": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "address"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -2907,6 +3047,26 @@
                         "github",
                         "farstep"
                       ]
+                    },
+                    "server": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "github",
+                            "gitlab"
+                          ]
+                        },
+                        "address": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "address"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -3220,6 +3380,26 @@
                       "github",
                       "farstep"
                     ]
+                  },
+                  "server": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "gitlab"
+                        ]
+                      },
+                      "address": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "address"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -3909,6 +4089,26 @@
                       "github",
                       "farstep"
                     ]
+                  },
+                  "server": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "gitlab"
+                        ]
+                      },
+                      "address": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "address"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -12067,6 +12267,26 @@
                       "github",
                       "farstep"
                     ]
+                  },
+                  "server": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "gitlab"
+                        ]
+                      },
+                      "address": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "address"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -23259,6 +23479,26 @@
                       "github",
                       "farstep"
                     ]
+                  },
+                  "server": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "gitlab"
+                        ]
+                      },
+                      "address": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "address"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -31928,6 +32168,26 @@
                       "github",
                       "farstep"
                     ]
+                  },
+                  "server": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "github",
+                          "gitlab"
+                        ]
+                      },
+                      "address": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "address"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -33222,6 +33482,397 @@
         "not": {
           "type": "null"
         }
+      }
+    },
+    {
+      "name": "ListGitHosts",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "github",
+                  "gitlab"
+                ]
+              },
+              "address": {
+                "type": "string"
+              },
+              "account": {
+                "type": "string"
+              },
+              "connectedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "address",
+              "account",
+              "connectedAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "not": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "name": "ConnectGitHost",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "kind",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "github",
+              "gitlab"
+            ]
+          },
+          "required": true
+        },
+        {
+          "name": "address",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "token",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "github",
+                "gitlab"
+              ]
+            },
+            "address": {
+              "type": "string"
+            },
+            "account": {
+              "type": "string"
+            },
+            "connectedAt": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "address",
+            "account",
+            "connectedAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "github",
+              "gitlab"
+            ]
+          },
+          "address": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "address",
+          "token"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ForgetGitHost",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "address",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ListGitHostRepos",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "server": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "github",
+                      "gitlab"
+                    ]
+                  },
+                  "address": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "address"
+                ],
+                "additionalProperties": false
+              },
+              "repositories": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "slug": {
+                      "type": "string"
+                    },
+                    "defaultBranch": {
+                      "type": "string"
+                    },
+                    "private": {
+                      "type": "boolean"
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "pushedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "slug",
+                    "defaultBranch",
+                    "private",
+                    "description",
+                    "pushedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "problem": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "server",
+              "repositories",
+              "problem"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "not": {
+          "type": "null"
+        }
+      }
+    },
+    {
+      "name": "FindGitHostRepo",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "address",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "slug",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "slug": {
+                  "type": "string"
+                },
+                "defaultBranch": {
+                  "type": "string"
+                },
+                "private": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "pushedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "slug",
+                "defaultBranch",
+                "private",
+                "description",
+                "pushedAt"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "slug"
+        ],
+        "additionalProperties": false
       }
     },
     {

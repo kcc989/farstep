@@ -23,16 +23,37 @@ export const RepositoryHost = Schema.Literals(["github", "farstep"]);
 
 export type RepositoryHost = typeof RepositoryHost.Type;
 
+/** A Git host with its own address: GitHub Enterprise Server, GitLab.com or a GitLab of one's own. */
+export const GitServer = Schema.Struct({
+  kind: Schema.Literals(["github", "gitlab"]),
+  /** Its host name, such as gitlab.example.com. */
+  address: Schema.String,
+});
+
+export type GitServer = typeof GitServer.Type;
+
 export const Repository = Schema.Struct({
-  /** owner/name on GitHub; a plain name for a repository stored in Farstep. */
+  /** owner/name on a Git host (GitLab can have more groups); a plain name when stored in Farstep. */
   slug: Schema.String,
   defaultBranch: Schema.String,
+  /** "github" also for the other Git hosts: `server` says which one. */
   host: Schema.optionalKey(RepositoryHost),
+  /** The Git host, when it is not github.com. */
+  server: Schema.optionalKey(GitServer),
 });
 
 export type Repository = typeof Repository.Type;
 
 export const repositoryHost = (repo: Repository): RepositoryHost => repo.host ?? "github";
+
+export const GITHUB: GitServer = { kind: "github", address: "github.com" };
+
+/** The Git host of a repository; null for one that is stored in Farstep. */
+export const serverOf = (repo: Repository): GitServer | null =>
+  repositoryHost(repo) === "farstep" ? null : (repo.server ?? GITHUB);
+
+/** On github.com, where the GitHub App, its webhooks and its issues are. */
+export const isOnGitHub = (repo: Repository) => serverOf(repo)?.address === GITHUB.address;
 
 /** The host workspaces clone and push Farstep-stored repositories at; the proxy answers it. */
 export const CODE_HOST = "code.farstep.internal";

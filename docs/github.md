@@ -38,6 +38,23 @@ address to find one that is not in the list, such as a public repository.
 - The App is private to the account that made it, so GitHub installs it on that account
   only. To use an organization's repositories, make the App in the organization.
 
+## Other Git hosts
+
+GitHub Enterprise Server and GitLab have no App. An admin gives each host an access token
+(Settings > Tools > Other Git hosts); the Owner object keeps it sealed under `git-hosts`.
+
+- `Repository.server` names the host; without it a repository is on github.com.
+- `lib/GitServers.ts` has one place for each kind of host: its API address, the
+  Authorization header and `classify`, which decides if a request gets the token. It gets
+  it only for the project's repositories and only for the parts that agents work on: the
+  token of an admin could otherwise make new tokens.
+- `lib/GitLabHost.ts` and `lib/GitHubHost.ts` are the two adapters behind `Host`
+  (`lib/GitHost.ts`). A new kind of host is one more adapter and one more kind in `GitServers`.
+- A change, a review and a pipeline name their repository by its slug, so a project cannot
+  have the same slug on two hosts.
+- Not there yet: webhooks (a thread asks for the state of its own changes), issues in the
+  `issue_*` tools, Farstep's own pipelines and deploys, and a page for hosts in the Mac app.
+
 ## How it works
 
 - The list comes from `GET /installation/repositories` for each installation (at most

@@ -20,7 +20,7 @@ import {
   type Project,
   ProjectIcon,
   type ProjectTab,
-  repositoryHost,
+  isOnGitHub,
   tabOf,
 } from "@farstep/contract/Project";
 import {
@@ -2264,7 +2264,7 @@ const workerRail = (
 
 /** Drafts for a new project's first message. The person reads and sends them. */
 const startersOf = (project: Project) => {
-  const github = project.repositories.find((repo) => repositoryHost(repo) === "github");
+  const github = project.repositories.find(isOnGitHub);
   const [first] = project.repositories;
 
   const plan = {

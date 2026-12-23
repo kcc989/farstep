@@ -92,7 +92,8 @@ export const serviceLogo = <Msg>(h: Html.H<Msg>, service: Service) =>
 export const serviceDialog = <Msg, R = never>(
   h: Html.H<Msg>,
   dialog: {
-    readonly service: Service;
+    /** Null for one with no logo of its own. */
+    readonly service: Service | null;
     readonly title: string;
     /** How far a setup of several steps is; null when there are none. */
     readonly progress: { readonly step: number; readonly of: number } | null;
@@ -116,7 +117,7 @@ export const serviceDialog = <Msg, R = never>(
         .attr("aria-label", dialog.title)
         .children(
           h.div.class("st-dialog-head").children(
-            serviceLogo(h, dialog.service),
+            dialog.service === null ? null : serviceLogo(h, dialog.service),
             h.h2.class("st-dialog-title").children(dialog.title),
             h.button
               .class("icon-button")

@@ -33,6 +33,20 @@ pub enum RepositoryHost {
     Farstep,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GitServerKind {
+    #[serde(rename = "github")]
+    Github,
+    #[serde(rename = "gitlab")]
+    Gitlab,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitServer {
+    pub kind: GitServerKind,
+    pub address: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Repository {
     pub slug: String,
@@ -40,6 +54,8 @@ pub struct Repository {
     pub default_branch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<RepositoryHost>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<GitServer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3328,6 +3344,41 @@ pub struct GitHubLookup {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitHostInfo {
+    pub kind: GitServerKind,
+    pub address: String,
+    pub account: String,
+    #[serde(rename = "connectedAt")]
+    pub connected_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectGitHostPayload {
+    pub kind: GitServerKind,
+    pub address: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForgetGitHostPayload {
+    pub address: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GitHostRepositories {
+    pub server: GitServer,
+    pub repositories: Vec<GitHubRepository>,
+    #[serde(default)]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FindGitHostRepoPayload {
+    pub address: String,
+    pub slug: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LinearWorkspace {
     #[serde(rename = "organizationId")]
     pub organization_id: String,
@@ -5305,6 +5356,55 @@ impl Rpc for ForgetGitHubApp {
     const TAG: &'static str = "ForgetGitHubApp";
     type Payload = ForgetGitHubAppPayload;
     type Success = ();
+}
+
+pub type ListGitHostsPayload = EmptyPayload;
+
+/// The `ListGitHosts` RPC.
+pub struct ListGitHosts;
+
+impl Rpc for ListGitHosts {
+    const TAG: &'static str = "ListGitHosts";
+    type Payload = ListGitHostsPayload;
+    type Success = Vec<GitHostInfo>;
+}
+
+/// The `ConnectGitHost` RPC.
+pub struct ConnectGitHost;
+
+impl Rpc for ConnectGitHost {
+    const TAG: &'static str = "ConnectGitHost";
+    type Payload = ConnectGitHostPayload;
+    type Success = GitHostInfo;
+}
+
+/// The `ForgetGitHost` RPC.
+pub struct ForgetGitHost;
+
+impl Rpc for ForgetGitHost {
+    const TAG: &'static str = "ForgetGitHost";
+    type Payload = ForgetGitHostPayload;
+    type Success = ();
+}
+
+pub type ListGitHostReposPayload = EmptyPayload;
+
+/// The `ListGitHostRepos` RPC.
+pub struct ListGitHostRepos;
+
+impl Rpc for ListGitHostRepos {
+    const TAG: &'static str = "ListGitHostRepos";
+    type Payload = ListGitHostReposPayload;
+    type Success = Vec<GitHostRepositories>;
+}
+
+/// The `FindGitHostRepo` RPC.
+pub struct FindGitHostRepo;
+
+impl Rpc for FindGitHostRepo {
+    const TAG: &'static str = "FindGitHostRepo";
+    type Payload = FindGitHostRepoPayload;
+    type Success = Option<GitHubRepository>;
 }
 
 pub type GetLinearPayload = EmptyPayload;

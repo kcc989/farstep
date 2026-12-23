@@ -163,9 +163,13 @@ const setup = (caller: Caller, off = false) => {
     change: {
       caller: caller.threadId,
       threads,
-      remotes: [{ slug: "acme/app", host: GitHubHost.make(github) }],
+      remotes: [
+        {
+          slug: "acme/app",
+          host: GitHubHost.make(github, "github.com", () => Effect.succeed("log")),
+        },
+      ],
       mergeMethod: "auto",
-      jobLog: () => Effect.succeed("log"),
       open: () => unused,
       storedDiff: () => unused,
       approve: (_tool, input) =>

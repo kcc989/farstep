@@ -21,7 +21,7 @@ For rules that apply to all your work, use **Settings > Preferences**. You can a
 
 ## Repositories
 
-Every thread clones all the project's repositories. Threads that change code each work on a branch of their own. Add a repository from [GitHub](/connect/github/), or [store one in Farstep](/use/review/#code-stored-in-farstep).
+Every thread clones all the project's repositories. Threads that change code each work on a branch of their own. Add a repository from [GitHub](/connect/github/) or [another Git host](/connect/git-hosts/), or [store one in Farstep](/use/review/#code-stored-in-farstep).
 
 ## Files
 

@@ -307,7 +307,7 @@ pub fn pick(s: &mut State, slug: String, branch: String) {
     if is_taken(taken(s), &slug) {
         return;
     }
-    let repo = Repository { slug, default_branch: branch, host: None };
+    let repo = Repository { slug, default_branch: branch, host: None, server: None };
     match &mut s.layer {
         Some(Layer::NewProject(form)) => form.add(repo),
         _ => s.project_repos.push(repo),

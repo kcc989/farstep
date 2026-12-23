@@ -6,7 +6,9 @@ import {
   type ProjectFile,
   Repository,
   RepositoryHost,
+  isOnGitHub,
   repositoryHost,
+  serverOf,
 } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -188,7 +190,7 @@ const instructionsCard = (h: H, instructions: string, editing: boolean, draft: s
             ),
         );
 
-const HOST_LABEL = { github: "GitHub", farstep: "Store in Farstep" } as const;
+const HOST_LABEL = { github: "Git host", farstep: "Store in Farstep" } as const;
 
 const reposCard = (
   h: H,
@@ -212,7 +214,9 @@ const reposCard = (
     repos.length === 0 && !editing
       ? h.span
           .class("ctx-card-text ctx-placeholder")
-          .children("Add repositories every thread can read: from GitHub, or stored in Farstep.")
+          .children(
+            "Add repositories every thread can read: from GitHub or GitLab, or stored in Farstep.",
+          )
       : h.ul.class("ctx-repos").children(
           repos.map((repo) =>
             h.li
@@ -223,9 +227,11 @@ const reposCard = (
                 repositoryHost(repo) === "farstep"
                   ? h.span
                       .class("ctx-repo-host")
-                      .attr("title", "This repository is stored in Farstep, not on GitHub")
+                      .attr("title", "This repository is stored in Farstep, not on a Git host")
                       .children("Farstep")
-                  : null,
+                  : isOnGitHub(repo)
+                    ? null
+                    : h.span.class("ctx-repo-host").children(serverOf(repo)?.address ?? ""),
                 h.span.class("ctx-repo-branch").children(repo.defaultBranch),
                 h.button
                   .class("icon-button ctx-small ctx-hover")

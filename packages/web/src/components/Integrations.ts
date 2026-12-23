@@ -12,6 +12,7 @@ import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ForgetGitHubApp, GetGitHub, RefreshGitHub, StartGitHubApp } from "../client/Rpc.ts";
 import { CloudflareSection } from "./Cloudflare.ts";
+import { GitHostsSection } from "./GitHosts.ts";
 import { LinearSection } from "./Linear.ts";
 import { icon } from "../ui/Icons.ts";
 import {
@@ -367,6 +368,7 @@ export const IntegrationsPage = Html.component({
                   Message.ClickedOpen(),
                 ),
           ),
+          h.props.welcome ? null : GitHostsSection(h, { key: "git-hosts" }),
           LinearSection(h, { key: "linear" }),
           h.props.welcome ? null : CloudflareSection(h, { key: "cloudflare" }),
         ),

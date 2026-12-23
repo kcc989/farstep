@@ -25,6 +25,7 @@ import {
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
+import { addressIn, addressProblem, type GitHostInfo } from "@farstep/contract/GitHosts";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
 import {
@@ -174,6 +175,16 @@ const devRepo = (
   description,
   pushedAt: Date.now() - hours * 3_600_000,
 });
+
+let devHosts: ReadonlyArray<GitHostInfo> = [];
+
+const DEV_HOSTED: GitHubRepository = {
+  slug: "platform/web/storefront",
+  defaultBranch: "main",
+  private: true,
+  description: "The shop",
+  pushedAt: Date.now() - 3 * 60 * 60_000,
+};
 
 const DEV_REPOS: ReadonlyArray<GitHubRepository> = [
   devRepo("kcc989/farstep", 1, "Cloud agents on your own Cloudflare account", false),
@@ -4338,6 +4349,35 @@ const handlers = Api.toLayer({
 
       return repository === undefined ? null : { repository, connected: own !== undefined };
     }),
+  ListGitHosts: () => Effect.sync(() => devHosts),
+  ConnectGitHost: ({ kind, address, token }) =>
+    Effect.gen(function* () {
+      const problem = addressProblem(addressIn(address));
+
+      if (problem !== null) return yield* new Invalid({ message: problem });
+
+      if (token.length < 16) return yield* new Invalid({ message: "That is not an access token." });
+
+      const info = { kind, address: addressIn(address), account: "robin", connectedAt: Date.now() };
+
+      devHosts = [...devHosts.filter((host) => host.address !== info.address), info];
+
+      return info;
+    }),
+  ForgetGitHost: ({ address }) =>
+    Effect.sync(() => {
+      devHosts = devHosts.filter((host) => host.address !== address);
+    }),
+  ListGitHostRepos: () =>
+    Effect.sync(() =>
+      devHosts.map(({ kind, address }) => ({
+        server: { kind, address },
+        repositories: [DEV_HOSTED],
+        problem: null,
+      })),
+    ),
+  FindGitHostRepo: ({ slug }) =>
+    Effect.sync(() => (slug === "platform/tools/runner" ? { ...DEV_HOSTED, slug } : null)),
   ForgetGitHubApp: () =>
     Effect.sync(() => {
       devGithub = NO_GITHUB;
