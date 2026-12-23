@@ -17,12 +17,20 @@ export const Check = Schema.Struct({
 
 export type Check = typeof Check.Type;
 
-/** The running copy of a change, at an address of its own on Cloudflare. */
+/**
+ * The running copy of a change, at an address of its own on Cloudflare. `state` is of the
+ * change's newest commit; the addresses serve `sha`, which can still be an older one.
+ * `none`: nothing of the change deploys, and `note` can say why.
+ */
 export const Preview = Schema.Struct({
+  state: Schema.Literals(["building", "ready", "failed", "none"]),
+  /** The commit that runs at the addresses; empty: none does yet. */
+  sha: Schema.String,
   /** Its https addresses: one for each Worker, in the order they were deployed. */
   addresses: Schema.Array(Schema.String),
   /** Bindings it does not have, because they cannot be kept apart from production. */
   left: Schema.Array(Schema.String),
+  note: Schema.NullOr(Schema.String),
 });
 
 export type Preview = typeof Preview.Type;
@@ -37,8 +45,6 @@ export const CheckSummary = Schema.Struct({
   state: Schema.Literals(["none", "pending", "success", "failure"]),
   checks: Schema.Array(Check),
   pipelineId: Schema.NullOr(Schema.String),
-  /** The change's preview, only while it serves exactly this commit. */
-  preview: Schema.optionalKey(Preview),
   updatedAt: Schema.Number,
 });
 

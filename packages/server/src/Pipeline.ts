@@ -1,11 +1,11 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
-  type CheckSummary,
   Pipeline as PipelineInfo,
   PipelineLog,
   type PipelineState,
   PIPELINES_KEPT,
   type PipelineTrigger,
+  PREVIEW_ONLY,
   Action,
 } from "@farstep/contract/Checks";
 import { RepositoryHost } from "@farstep/contract/Project";
@@ -115,8 +115,8 @@ const sameLine = (item: Stored, input: StartInput) =>
 
 /** Whether a new pipeline does all that an older one had to do. What a person asked for is always done. */
 const replaces = (input: StartInput, older: PipelineInfo) =>
-  input.action == null &&
-  older.action === undefined &&
+  (input.action ?? undefined) === older.action &&
+  (older.action === undefined || older.action === PREVIEW_ONLY) &&
   (older.trigger !== "merge" || input.trigger === "merge");
 
 const randomKey = () =>
@@ -404,13 +404,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
           if (stored === null) return Checks.noChecks(repository, sha);
 
-          const result: CheckSummary = { ...Checks.summaryOf(stored.pipeline), repository };
-          const line = stored.previewOf;
-          const preview = line === undefined ? null : yield* previewAt(line);
-
-          return preview === null || preview.sha !== sha
-            ? result
-            : { ...result, preview: { addresses: preview.addresses, left: preview.left } };
+          return { ...Checks.summaryOf(stored.pipeline), repository };
         });
 
       /** The live pipeline a call from the Ci Worker names, when it has the right key. */
@@ -562,20 +556,17 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             .get(Deployed, "deployed")
             .pipe(Effect.map(Option.getOrElse((): typeof Deployed.Type => []))),
 
-        /** The preview of a change, and the commit it serves; null: it has none. */
+        /** The preview of a change; null: it has none. */
         previewOf: (line: string) =>
-          previewAt(line).pipe(
-            Effect.map((preview) =>
-              preview === null || preview.removeAt !== null
-                ? null
-                : {
-                    sha: preview.sha,
-                    addresses: preview.addresses,
-                    left: preview.left,
-                    prefix: preview.prefix,
-                  },
-            ),
-          ),
+          Effect.gen(function* () {
+            const preview = yield* previewAt(line);
+
+            if (preview === null || preview.removeAt !== null) return null;
+
+            const newest = (yield* all).find((item) => item.previewOf === line)?.pipeline;
+
+            return Checks.previewOf(newest, preview);
+          }),
 
         /** The hosts of all previews of a project. */
         previewHosts: (projectId: string) =>

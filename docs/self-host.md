@@ -127,8 +127,9 @@ To update later: `npx farstep update`, or in your own checkout
    - Secret `CLOUDFLARE_API_TOKEN`: the token from above.
    - Secret `FARSTEP_CLAIM_CODE`: any long random string, for example the
      output of `openssl rand -hex 12`. Keep it: you claim with it.
-   - Variable `CLOUDFLARE_ACCOUNT_ID`: your account ID (dashboard > Workers &
-     Pages, right column).
+   - Variable `CLOUDFLARE_ACCOUNT_ID`, only if the token reaches several
+     accounts: the ID of the one to use (dashboard > Workers & Pages, right
+     column). Without it the deploy uses the token's one account.
    - Optional variable `FARSTEP_ACCESS=on` (see Cloudflare Access below).
    - Optional variables `FARSTEP_DOMAIN` and `FARSTEP_API_DOMAIN` (see Your own
      domain below).

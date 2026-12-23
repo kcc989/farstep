@@ -14,6 +14,7 @@ import * as AppErrors from "./AppErrors.ts";
 import * as Costs from "./CloudflareCost.ts";
 import * as Crypto from "./Crypto.ts";
 import { namesOf } from "./VaultGuard.ts";
+import { Uploaded } from "./PreviewGate.ts";
 
 /**
  * The Cloudflare tokens, and all that uses them. It runs in the Vault Worker (vault/worker.ts),
@@ -40,6 +41,17 @@ export type PreviewGrant = typeof PreviewGrant.Type;
 
 /** On the answer to a preview's request: what an upload made. */
 export const UPLOADED = "x-farstep-uploaded";
+
+/** A header holds only plain characters, so the text goes there encoded. */
+export const uploadedText = (uploaded: Uploaded) =>
+  encodeURIComponent(Schema.encodeSync(Schema.fromJsonString(Uploaded))(uploaded));
+
+export const uploadedOf = (header: string | null): Uploaded | null =>
+  header === null
+    ? null
+    : Option.getOrNull(
+        Schema.decodeUnknownOption(Schema.fromJsonString(Uploaded))(decodeURIComponent(header)),
+      );
 
 /** On the answer to a preview's request: why it may not do that. */
 export const REFUSED = "x-farstep-refused";

@@ -17,7 +17,11 @@ export default {
   deploy: { on: "merge", run: async (ci) => { const installed = await ci.runner({ name: "install", command: "npm ci" }); await installed.runner({ name: "ship", command: "npx wrangler deploy", deploy: true }); } },
 };
 
-The events are \`push\` (new commits on a branch) and \`merge\` (into the default branch; it runs what is on \`push\` too). Actions run in the order of the file and stop at the first one that fails. The file imports nothing. Only a step with \`deploy: true\` can reach Cloudflare, and only on the default branch. Without the file, the lint, typecheck, test and build scripts of package.json run on \`push\`. When the checks of a thread's change fail, that thread gets a message; when the actions after a merge fail, the project chat gets one. So never wait or poll for them.`;
+The events are \`push\` (new commits on a branch) and \`merge\` (into the default branch; it runs what is on \`push\` too). Actions run in the order of the file and stop at the first one that fails. The file imports nothing. Only a step with \`deploy: true\` can reach Cloudflare. On the default branch it deploys to production.
+
+For a thread's change or a pull request, the action named \`deploy\` runs too, after the checks, and deploys a preview: the same code at an address of its own, with its own empty storage and test keys, and never production's data. \`preview_read\` gives the address. Open it and try the change before you say that it works, then look at \`app_errors\`. A preview needs a database's tables like production does: run the migrations in the deploy command. There the variable \`FARSTEP_PREVIEW\` is \`true\`, in the command and in the Worker, so a script can add test data (never data from production). The preview goes away when the change closes.
+
+ Without the file, the lint, typecheck, test and build scripts of package.json run on \`push\`. When the checks of a thread's change fail, that thread gets a message; when the actions after a merge fail, the project chat gets one. So never wait or poll for them.`;
 
 /** The end of a pipeline, as the Pipeline object tells it to the project. */
 export interface Ended {
@@ -88,11 +92,13 @@ export const forThread = (
 
   return ThreadStep.cases.Fix.make({
     text: [
-      "The checks of your change failed.",
+      failedStep(pipeline)?.kind === "preview"
+        ? "The checks of your change passed, but the deploy of its preview failed. The deploy after the merge would likely fail the same way."
+        : "The checks of your change failed.",
       failureText(ended),
       "Find the cause and fix it. Never skip, disable or weaken a test to make the checks pass. Your changes are pushed when the turn ends, and the checks then run again. Do not merge.",
     ].join("\n\n"),
-    notice: `Checks failed (${nameOf(pipeline)}). Fixing them.`,
+    notice: `${failedStep(pipeline)?.kind === "preview" ? "The preview failed" : "Checks failed"} (${nameOf(pipeline)}). Fixing them.`,
   });
 };
 

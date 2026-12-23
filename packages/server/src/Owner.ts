@@ -8,6 +8,7 @@ import {
 } from "@farstep/contract/Credential";
 import { ProjectCustomization } from "@farstep/contract/Customization";
 import {
+  commitAuthor,
   DEFAULT_PREFERENCES,
   fromStored,
   Preferences,
@@ -165,6 +166,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
           ),
         );
 
+      const preferences = kv
+        .get(StoredPreferences, "preferences")
+        .pipe(Effect.map(Option.match({ onNone: () => DEFAULT_PREFERENCES, onSome: fromStored })));
+
       const teamSpend = Effect.gen(function* () {
         const month = Team.monthOf(Date.now());
         const people = (yield* kv.list(PersonSpend, `spend:${month}:`)).map(([, row]) => row);
@@ -282,14 +287,28 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               .pipe(Effect.orDie);
           }),
 
-        preferences: () =>
-          kv
-            .get(StoredPreferences, "preferences")
-            .pipe(
-              Effect.map(Option.match({ onNone: () => DEFAULT_PREFERENCES, onSome: fromStored })),
-            ),
+        preferences: () => preferences,
 
-        savePreferences: (value: Preferences) => kv.put(Preferences, "preferences", value),
+        /** An older app does not know every key: what it leaves out stays. */
+        savePreferences: (value: Preferences) =>
+          Effect.flatMap(preferences, (before) =>
+            kv.put(Preferences, "preferences", { ...before, ...value }),
+          ),
+
+        /** The zone of the device the person used last. */
+        noteTimeZone: (timeZone: string) => kv.put(Schema.String, "device-zone", timeZone),
+
+        /** What agents need to know of the person they work for, next to the preferences. */
+        person: () =>
+          Effect.gen(function* () {
+            const saved = yield* preferences;
+            const device = yield* kv.get(Schema.String, "device-zone");
+
+            return {
+              timeZone: saved.timeZone?.trim() || Option.getOrNull(device),
+              commit: commitAuthor(saved),
+            };
+          }),
 
         modelSettings: () =>
           kv

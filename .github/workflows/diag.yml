@@ -35,7 +35,6 @@ jobs:
     env:
       CI: "true"
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID || (github.repository_owner == 'kcc989' && '03e608b74a0500b0b48c9647f5b200ad' || '') }}
       FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
       HAS_MODEL_KEY: ${{ secrets.OPENROUTER_API_KEY != '' }}
     steps:
@@ -49,6 +48,11 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
+      - name: Find the Cloudflare account
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash "$GITHUB_WORKSPACE/.github/cloudflare-account.sh"
       # As `npx farstep` does it: the images are built in the Cloudflare account, and the
       # deploy has no Docker. The deploy after a merge (ci.yml) is the one that uses Docker.
       - name: Take Docker away

@@ -7,6 +7,7 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | Tools                                                                         | What they do                                                                           |
 | ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | `thread_list`, `thread_read`, `thread_start`, `thread_message`                | Other threads. The result says at once whether a thread started or a message was sent. |
+| `thread_update`                                                               | Only the project chat: stop, resolve, reopen or rename a worker thread.                |
 | `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`     | The project's issues, or with `repository` the issues of a GitHub repository.          |
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`  | Pull requests on GitHub and change requests on stored repositories.                    |
 | `change_merge`                                                                | Merge, always with the owner's approval.                                               |
@@ -89,6 +90,16 @@ message started the turn there are no words to forward, so the note is the whole
 the same turn when a call fails. A call starts the work at once: a Stop after it does not take
 it back. The chat's controls apply, so a rule that turns `thread_start` off stops the project
 chat from starting threads.
+
+`thread_start` also takes a `model` and an `effort` there. A name such as "opus" or "sonnet 5.6"
+means the first model of the owner's list that has all of its words, in order (`lib/ThreadSetup.ts`); a name
+or effort that does not fit fails, and the result lists those that do. Without them the thread
+follows the project. They are the thread's own settings, as if a person chose them in the thread.
+
+`thread_update` does what the buttons in a thread do. "Stopped by the project chat." stands in
+the transcript of a thread that it stopped. `thread_message` to a resolved
+thread reopens it first, also when a worker sends it; the hourly limit stops two threads that
+reopen each other.
 
 ## Reading other threads
 

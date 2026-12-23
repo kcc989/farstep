@@ -92,6 +92,28 @@ export const accountFor = (input: {
     ? input.accountId
     : null;
 
+/** The change whose preview a pipeline may deploy, by its name in the repository's pipelines; null: none. */
+export const previewOf = (input: {
+  readonly deploys: Project["deploys"];
+  readonly repository: Repository;
+  readonly branch: string;
+  /** The thread whose copy holds the change; null for a branch on GitHub. */
+  readonly fork: string | null;
+}) => {
+  if (input.deploys !== true || input.branch === input.repository.defaultBranch) return null;
+
+  return repositoryHost(input.repository) === "github" ? input.branch : input.fork;
+};
+
+/** The Worker a deploy step's request uploads, or null. */
+export const uploadedWorker = (method: string, url: URL) => {
+  const [, name = "", versions] =
+    /^\/client\/v4\/accounts\/[^/]+\/workers\/scripts\/([^/]+)(\/versions)?$/.exec(url.pathname) ??
+    [];
+
+  return name !== "" && method === (versions === undefined ? "PUT" : "POST") ? name : null;
+};
+
 /** The name a GitHub repository's pipelines have in a project. A stored repository's name has no colon. */
 export const githubStore = (projectId: string, slug: string) =>
   `github:${projectId}:${slug.toLowerCase()}`;

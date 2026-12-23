@@ -10,7 +10,7 @@ import {
   ArtifactToolReply,
   ArtifactView,
 } from "./Artifact.ts";
-import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog } from "./Checks.ts";
+import { Action, CheckSummary, CommitRef, Pipeline, PipelineLog, Preview } from "./Checks.ts";
 import {
   AuthStep,
   Credential,
@@ -25,11 +25,23 @@ import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.t
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
 import { PlanUsage, TeamSpend, UsageRow } from "./Usage.ts";
-import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
+import {
+  Environment,
+  NetworkAccess,
+  NetworkSecret,
+  SetupCache,
+  WorkspaceSize,
+} from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
-import { CloudflareConnected, CloudflareCost, CloudflareStatus } from "./Cloudflare.ts";
+import {
+  CloudflareConnected,
+  CloudflareCost,
+  CloudflareStatus,
+  PreviewKey,
+  PreviewKeyKind,
+} from "./Cloudflare.ts";
 import { LinearStatus } from "./Linear.ts";
 import {
   AuthSessionId,
@@ -353,6 +365,38 @@ const ListActions = Rpc.make("ListActions", {
   error: ApiError,
 });
 
+/** The preview of a thread's change; null: it has none. */
+const GetPreview = Rpc.make("GetPreview", {
+  payload: { threadId: ThreadId },
+  success: Schema.NullOr(Preview),
+  error: ApiError,
+});
+
+/** The test keys that previews of a project's changes get. */
+const ListPreviewKeys = Rpc.make("ListPreviewKeys", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(PreviewKey),
+  error: ApiError,
+});
+
+const SavePreviewKey = Rpc.make("SavePreviewKey", {
+  payload: {
+    projectId: ProjectId,
+    name: Schema.String,
+    kind: PreviewKeyKind,
+    value: Schema.String,
+    limitUsd: Schema.NullOr(Schema.Number),
+  },
+  success: Schema.Array(PreviewKey),
+  error: ApiError,
+});
+
+const DeletePreviewKey = Rpc.make("DeletePreviewKey", {
+  payload: { projectId: ProjectId, name: Schema.String },
+  success: Schema.Array(PreviewKey),
+  error: ApiError,
+});
+
 /** The pipelines of a repository, newest first. */
 const ListPipelines = Rpc.make("ListPipelines", {
   payload: { projectId: ProjectId, repository: Schema.String },
@@ -595,17 +639,6 @@ const SetAutoFix = Rpc.make("SetAutoFix", {
   error: ApiError,
 });
 
-/** The sizes a workspace can have; the probe can start one of each to compare them. */
-export const WorkspaceSize = Schema.Literals([
-  "basic",
-  "standard-1",
-  "standard-2",
-  "standard-3",
-  "standard-4",
-]);
-
-export type WorkspaceSize = typeof WorkspaceSize.Type;
-
 const ProbeContainer = Rpc.make("ProbeContainer", {
   payload: {
     projectId: ProjectId,
@@ -827,6 +860,12 @@ const GetPreferences = Rpc.make("GetPreferences", {
 const SavePreferences = Rpc.make("SavePreferences", {
   payload: { preferences: Preferences },
   success: Schema.Void,
+  error: ApiError,
+});
+
+/** An app opened on a device in this time zone. Agents use it while the person set none. */
+const NoteTimeZone = Rpc.make("NoteTimeZone", {
+  payload: { timeZone: Schema.String },
   error: ApiError,
 });
 
@@ -1189,7 +1228,8 @@ const SaveEnvironment = Rpc.make("SaveEnvironment", {
     /** The project it is for. A shared project's environment belongs to the organization. */
     projectId: Schema.optional(ProjectId),
     name: Schema.String,
-    image: Schema.String,
+    /** Left out by older apps: a saved environment keeps its size. */
+    size: Schema.optional(WorkspaceSize),
     setupScript: Schema.String,
     envVars: Schema.String,
     network: NetworkAccess,
@@ -1674,6 +1714,10 @@ export class Api extends RpcGroup.make(
   GetChecks,
   ListChecks,
   ListActions,
+  GetPreview,
+  ListPreviewKeys,
+  SavePreviewKey,
+  DeletePreviewKey,
   ListPipelines,
   GetPipeline,
   GetPipelineLog,
@@ -1718,6 +1762,7 @@ export class Api extends RpcGroup.make(
   ListPendingMemory,
   GetPreferences,
   SavePreferences,
+  NoteTimeZone,
   GetModelSettings,
   SaveModelSettings,
   ListModelEfforts,

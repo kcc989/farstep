@@ -5,6 +5,7 @@ import {
   LOG_LIMIT,
   type Check,
   type CheckSummary,
+  type Preview,
   type Pipeline,
   type PipelineState,
   type PipelineStep,
@@ -446,6 +447,33 @@ export const summaryOf = (pipeline: Pipeline): CheckSummary => {
     checks: pipeline.steps.map((item) => checkOf(item, live)),
     pipelineId: pipeline.id,
     updatedAt: pipeline.endedAt ?? pipeline.startedAt ?? pipeline.createdAt,
+  };
+};
+
+/** How a change's preview stands, from its newest pipeline and what runs at its addresses. */
+export const previewOf = (
+  newest: Pipeline | undefined,
+  served: Pick<Preview, "sha" | "addresses" | "left">,
+): Preview => {
+  const { sha, addresses, left } = served;
+  const step = newest?.steps.find((item) => item.kind === "preview");
+  const live = newest?.state === "queued" || newest?.state === "running";
+
+  const state =
+    live && step?.state !== "success"
+      ? "building"
+      : step?.state === "success" && newest?.sha === sha
+        ? "ready"
+        : step?.state === "failure"
+          ? "failed"
+          : "none";
+
+  return {
+    state,
+    sha,
+    addresses,
+    left,
+    note: step?.state === "skipped" ? (newest?.note ?? null) : null,
   };
 };
 

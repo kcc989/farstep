@@ -184,8 +184,6 @@ const grantOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.PreviewGran
 
 const removalOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.RemovePreview));
 
-const uploadedText = Schema.encodeSync(Schema.fromJsonString(PreviewGate.Uploaded));
-
 interface Access {
   readonly token: string;
   readonly accountId: string;
@@ -206,8 +204,7 @@ const forwardPreview = async (
 
   const answer = new Response(response.body, response);
 
-  if (uploaded !== null)
-    answer.headers.set(Vault.UPLOADED, encodeURIComponent(uploadedText(uploaded)));
+  if (uploaded !== null) answer.headers.set(Vault.UPLOADED, Vault.uploadedText(uploaded));
 
   if (refused !== null) answer.headers.set(Vault.REFUSED, encodeURIComponent(refused));
 
@@ -261,6 +258,7 @@ export default {
             (await PreviewGate.remove(found.accountId, prefix, previewSend(env, found.token))),
         );
       }
+
       default:
         return vault.fetch(request);
     }

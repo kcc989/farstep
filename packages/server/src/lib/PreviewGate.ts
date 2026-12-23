@@ -936,3 +936,7 @@ export const prefixOf = async (projectId: string, store: string, line: string) =
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("")}`;
 };
+
+/** Whether a host can be a preview's: its Worker's name starts as this gate names it. */
+export const isPreviewHost = (host: string) =>
+  /^fsp-[0-9a-f]{12}-/.test(host) && host.endsWith(".workers.dev");

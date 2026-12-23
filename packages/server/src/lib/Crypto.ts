@@ -54,6 +54,13 @@ export const decrypt = (hexKey: Redacted.Redacted<string>, sealed: string) =>
     return Redacted.make(new TextDecoder().decode(plain));
   });
 
+/** The plain text, or null when the key does not open it. */
+export const opened = (hexKey: Redacted.Redacted<string>, sealed: string) =>
+  decrypt(hexKey, sealed).pipe(
+    Effect.map(Redacted.value),
+    Effect.orElseSucceed(() => null),
+  );
+
 export const sha256Hex = (text: string) =>
   Effect.promise(() => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))).pipe(
     Effect.map((digest) => Hex.encode(new Uint8Array(digest))),

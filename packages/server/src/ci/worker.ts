@@ -381,6 +381,7 @@ const makeSteps = (job: Job) => {
           ? "preview"
           : "deploy"
         : "check";
+
     const asked = options.config?.timeout ?? Checks.STEP_MS;
 
     const step = from({
@@ -588,10 +589,11 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
     const plan = Checks.defaultSteps(
       found.packageJson,
       found.lockfile,
-      deploys ? { wrangler: found.wrangler } : null,
+      // Only a Wrangler file says for sure that the deploy can run as a preview.
+      deploys && (found.wrangler || !job.preview) ? { wrangler: found.wrangler } : null,
     );
 
-    if (plan === null) return;
+    if (plan === null || (job.action === PREVIEW_ONLY && plan.deploy === null)) return;
 
     const installed =
       plan.install === null ? null : await steps.start(runner, plan.install, { setup: true });

@@ -108,6 +108,7 @@ import {
 import { ArtifactPanel } from "./Artifact.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { ReviewPanel } from "./Review.ts";
+import { ChangePreview } from "./Preview.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
@@ -1933,6 +1934,12 @@ const changeCard = (h: H, summary: ThreadSummary, change: ChangeRequest, inline:
           .class("change-base", change.baseState === "conflict" && "change-base-conflict")
           .children(baseNote(change))
       : null,
+    change.state === "open"
+      ? ChangePreview(h, {
+          key: `preview-${summary.id}-${inline ? "inline" : "rail"}`,
+          props: { threadId: summary.id },
+        })
+      : null,
     change.state === "open" ? autoFixRow(h, summary) : null,
     ReviewFindings(h, {
       key: `findings-${summary.id}-${inline ? "inline" : "rail"}`,
@@ -2066,6 +2073,12 @@ const prCard = (
     h.div.class("pr-card-title").children(summary.title),
     h.div.class("pr-card-branch").children(`${summary.branch ?? "branch"} → ${base}`),
     checkList(h, checks),
+    summary.state === "Resolved"
+      ? null
+      : ChangePreview(h, {
+          key: `preview-${summary.id}-${inline ? "inline" : "rail"}`,
+          props: { threadId: summary.id },
+        }),
     autoFixRow(h, summary),
     ReviewFindings(h, {
       key: `findings-${summary.id}-${inline ? "inline" : "rail"}`,
