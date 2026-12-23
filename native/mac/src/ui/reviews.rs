@@ -182,7 +182,8 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
 fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review) -> El {
     let open = reviews::open_findings(review);
     let proof = reviews::proof_of(review);
-    let old = !proof.is_empty() && head_of(thread, &review.repository).is_some_and(|head| review.proof_head.as_deref() != Some(head));
+    let old = !proof.is_empty()
+        && head_of(thread, &review.repository).is_some_and(|head| review.proof_head.as_deref() != Some(head));
     let good = review.state == ReviewState::Done
         && !old
         && open.is_empty()
