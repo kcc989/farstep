@@ -76,7 +76,13 @@ import {
   ProjectStorage,
   Repository,
 } from "./Project.ts";
-import { MAX_REVIEW_COMMENTS, MAX_REVIEW_TEXT, ReviewComment, ThreadDiff } from "./Review.ts";
+import {
+  DiffScope,
+  MAX_REVIEW_COMMENTS,
+  MAX_REVIEW_TEXT,
+  ReviewComment,
+  ThreadDiff,
+} from "./Review.ts";
 import { Review, ReviewAgent } from "./ReviewAgent.ts";
 import {
   Automation,
@@ -639,6 +645,8 @@ const GetThreadDiff = Rpc.make("GetThreadDiff", {
     threadId: ThreadId,
     /** Which of the thread's changes; missing: the first that is open. */
     repository: Schema.optional(Schema.String),
+    /** `turn`: only what changed since the last message, also while the agent works. */
+    scope: Schema.optional(DiffScope),
   },
   success: ThreadDiff,
   error: ApiError,
@@ -848,10 +856,15 @@ const ForkThread = Rpc.make("ForkThread", {
 /**
  * Stop the thread and drop the owner message `entryId` and everything after it. The agent
  * starts a new session that gets the earlier conversation. Answers the dropped message, to
- * edit and send again. Files and branches do not change.
+ * edit and send again. With `files`, a worker's files go back too: the branch gets a new
+ * commit with the state from before that message, so nothing is lost. A notice says how it went.
  */
 const RewindThread = Rpc.make("RewindThread", {
-  payload: { threadId: ThreadId, entryId: Schema.String },
+  payload: {
+    threadId: ThreadId,
+    entryId: Schema.String,
+    files: Schema.optional(Schema.Boolean),
+  },
   success: Schema.Struct({ text: Schema.String }),
   error: ApiError,
 });

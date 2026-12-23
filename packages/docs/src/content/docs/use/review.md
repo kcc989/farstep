@@ -11,6 +11,8 @@ A thread can change more than one repository of its project. It then has one cha
 
 Press **Review changes** in the thread, or ⌘\\. The diff opens beside the conversation.
 
+Choose **Last turn** to see only what changed since your last message. It also shows work in progress, before the thread has a change.
+
 Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
 
 ## Review agents

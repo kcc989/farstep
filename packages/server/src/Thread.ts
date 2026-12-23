@@ -148,6 +148,7 @@ import * as Draft from "./lib/Draft.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
 import * as Runs from "./lib/Runs.ts";
+import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
 import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
@@ -525,7 +526,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
  */
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
-  why: "rewound" | "forked" | "switched" | "restarted",
+  why: "rewound" | "rewoundFiles" | "forked" | "switched" | "restarted",
 ) => {
   const lines = conversationLines(entries);
 
@@ -541,6 +542,8 @@ export const carryOf = (
 const Suggestion = Schema.Struct({ after: Schema.String, text: Schema.NullOr(Schema.String) });
 
 const CARRY_HEADS = {
+  rewoundFiles:
+    "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. The files are back as they were at that point too, in a new commit on your branch.",
   rewound:
     "The owner rewound this thread. Your earlier session ended; here is the conversation up to the point they kept. Files and branches were not changed.",
   forked:
@@ -789,6 +792,17 @@ const codePrompt = (
   return [...several, ...farstep, ...hosts].filter((line) => line !== "").join("\n");
 };
 
+/**
+ * The files at the start of a turn: a git mark (WorkTree.mark) for each repository. Keyed by
+ * the last entry of that moment, so a rewind finds the one from before its message.
+ */
+const Marks = Schema.Record(Schema.String, Schema.String);
+const MARKS = "mark:";
+const marksKey = (seq: number) => `${MARKS}${String(seq).padStart(10, "0")}`;
+
+/** What the last turn changed in a repository, for when its workspace is not up. */
+const turnDiffKey = (repository: string) => `turn-diff:${repository}`;
+
 /** The kept diff of a stored repository's change; before a thread had several, `change-diff`. */
 const OLD_DIFF = "change-diff";
 const diffKey = (repository: string) => `${OLD_DIFF}:${repository}`;
@@ -833,6 +847,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.mapError(
           (cause) => new AdapterError({ message: `exec: ${String(cause)}`, retryable: true }),
         ),
+      );
+
+    /** The last turn's changes in one repository, read from the workspace. */
+    const readTurnDiff = (place: WorkTree.Place, branch: string, mark: string) =>
+      shIn(WorkTree.since(place, branch, mark)).pipe(
+        Effect.map(({ output }) => ({
+          patch: output.slice(0, WorkTree.DIFF_LIMIT),
+          truncated: output.length > WorkTree.DIFF_LIMIT,
+        })),
       );
 
     const grantOf = (credentialId: string) =>
@@ -916,6 +939,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // One setup at a time: a second caller (tool calls of one turn run together) waits
       // for the clones of the first, and then finds the work done.
       const boxLock = yield* Semaphore.make(1);
+
+      /** Held while a rewind brings files back, so no turn starts on files that still change. */
+      const filesLock = yield* Semaphore.make(1);
 
       /** When a person or a turn last used the workspace. */
       let usedAt = 0;
@@ -2535,6 +2561,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const pulls = changes.filter((change) => change.url !== null);
 
+          yield* keepTurnDiffs(current);
+
           if (!(yield* stands(turn))) {
             // The pull requests are open all the same: the thread keeps their links.
             if (pulls.length > 0) yield* setChanges(changes);
@@ -2589,6 +2617,128 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* learnTurn(current, turn, answer);
         });
 
+      /** Keep the files as a turn finds them, so the owner can come back to them. */
+      const markFiles = (current: Meta, seq: number) =>
+        Effect.gen(function* () {
+          const { branch, kind } = current.summary;
+
+          if (kind !== "worker" || branch === null) return;
+
+          const marks: Record<string, string> = {};
+          const up = yield* box.running;
+
+          for (const place of placesIn(current)) {
+            const change = changesOf(current.summary).find((item) =>
+              sameRepo(item.repository, place.repo.slug),
+            );
+
+            // With no workspace up, the files are those of the last push.
+            const mark = up
+              ? WorkTree.markOf((yield* shIn(WorkTree.mark(place, branch))).output)
+              : (change?.head ?? WorkTree.NO_WORK);
+
+            if (mark !== null) marks[place.repo.slug] = mark;
+          }
+
+          yield* kv.put(Marks, marksKey(seq), marks);
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("thread: files not marked", cause)),
+          Semaphore.withPermit(filesLock),
+        );
+
+      /**
+       * The files from before the owner message `from`. Null when they are not known, as for a
+       * message that joined a turn in the middle of its work.
+       */
+      const marksBefore = (from: number) =>
+        Effect.gen(function* () {
+          const [found] = yield* kv.list(Marks, MARKS, { start: marksKey(from), limit: 1 });
+
+          if (found === undefined) return null;
+
+          const [key, marks] = found;
+          const between = yield* entriesUpTo(Number(key.slice(MARKS.length)));
+
+          return between.some(
+            (entry) =>
+              Number(entry.id) > from &&
+              (Entry.guards.ToolCall(entry) || Entry.guards.Assistant(entry)),
+          )
+            ? null
+            : marks;
+        });
+
+      /** The marks of the last turn that started. */
+      const lastMarks = kv
+        .list(Marks, MARKS, { reverse: true, limit: 1 })
+        .pipe(Effect.map((rows) => rows[0]?.[1] ?? null));
+
+      /** Keep what the turn changed: the workspace stops when nobody uses it. */
+      const keepTurnDiffs = (current: Meta) =>
+        Effect.gen(function* () {
+          const { branch } = current.summary;
+          const marks = yield* lastMarks;
+
+          if (branch === null || marks === null) return;
+
+          for (const place of placesIn(current)) {
+            const mark = marks[place.repo.slug];
+
+            if (mark !== undefined && (yield* box.running))
+              yield* kv.put(
+                StoredDiff,
+                turnDiffKey(place.repo.slug),
+                yield* readTurnDiff(place, branch, mark),
+              );
+          }
+        }).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("thread: turn diff not kept", cause)),
+        );
+
+      /** Bring a worker's files back to `marks` and push them. True when they are back. */
+      const bringBack = (marks: typeof Marks.Type) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const { branch } = current.summary;
+          const choice = choiceOf(current);
+
+          const info =
+            choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+          if (branch === null || info === null) return false;
+
+          yield* ensureContainer(info.provider);
+
+          const env = yield* systemEnv;
+          let failed = false;
+
+          for (const place of placesIn(current)) {
+            const mark = marks[place.repo.slug];
+
+            const merged = changesOf(current.summary).some(
+              (change) => sameRepo(change.repository, place.repo.slug) && change.state === "merged",
+            );
+
+            // Merged work is in the default branch now: a rewind does not take it out there.
+            if (mark === undefined || merged) continue;
+
+            const out = yield* shIn(WorkTree.goBack(place, branch, mark), env);
+
+            if (WorkTree.wentBack(out.output) === "failed") failed = true;
+          }
+
+          const { changes } = yield* ship(current, null, null);
+
+          yield* setChanges(changes);
+
+          return !failed;
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: files did not go back", cause).pipe(Effect.as(false)),
+          ),
+          Semaphore.withPermit(filesLock),
+        );
+
       /** Run the current turn to its end, or resume it after a crash. */
       const runTurn = (turn: Turn) =>
         Effect.gen(function* () {
@@ -2635,8 +2785,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             turn: { ...turn, attempt: turn.attempt + 1, startSeq, update, grantedAt },
           });
 
-          if (turn.attempt === 0) yield* session.send(input);
-          else {
+          if (turn.attempt === 0) {
+            yield* markFiles(current, startSeq);
+            yield* session.send(input);
+          } else {
             yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
             yield* changeRun((draft) => ({ ...draft, resumes: draft.resumes + 1 }));
             yield* session.resume(input);
@@ -4106,6 +4258,40 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * after a merge deletes the branch); without one, the branch against the
        * repository's default branch.
        */
+      /** What the last turn changed. Read from the workspace, where work in progress is too. */
+      const turnDiff = (current: Meta, repository: string | undefined) =>
+        Effect.gen(function* () {
+          const { branch } = current.summary;
+          const places = placesIn(current);
+          const wanted = repository ?? changeIn(current, undefined)?.repository;
+
+          const place =
+            wanted === undefined
+              ? places[0]
+              : places.find((item) => sameRepo(item.repo.slug, wanted));
+
+          if (place === undefined || branch === null)
+            return { diff: null, problem: "This thread has no repository." };
+
+          const mark = (yield* lastMarks)?.[place.repo.slug];
+
+          const kept =
+            mark !== undefined && (yield* box.running)
+              ? yield* readTurnDiff(place, branch, mark)
+              : Option.getOrNull(yield* kv.get(StoredDiff, turnDiffKey(place.repo.slug)));
+
+          if (kept === null)
+            return { diff: null, problem: "The last turn's changes are not known yet." };
+
+          const change = { repository: place.repo.slug, base: "your last message", branch };
+
+          return { diff: Diff.ofPatch(change, kept.patch, kept.truncated), problem: null };
+        }).pipe(
+          Effect.catch(() =>
+            Effect.succeed({ diff: null, problem: "The workspace did not answer. Try again." }),
+          ),
+        );
+
       const readDiff = (current: Meta, repository: string | undefined) =>
         Effect.gen(function* () {
           const change = changeIn(current, repository);
@@ -5123,9 +5309,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /**
          * Drop the owner message `entryId` and everything after it, stop any work, and start a
          * new provider session that gets the earlier turns. Null when the id is not an owner
-         * message; else the dropped message's text.
+         * message; else the dropped message's text. With `files`, a worker's files go back too.
          */
-        rewind: (entryId: string) =>
+        rewind: (entryId: string, files: boolean) =>
           Effect.gen(function* () {
             const from = Number(entryId);
 
@@ -5137,6 +5323,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const running = active ?? live?.session;
 
+            const marks = files ? yield* marksBefore(from) : null;
+
             live = null;
 
             yield* state.storage.delete([LAND_UNTIL, LAND_ONLY]).pipe(Effect.ignore);
@@ -5145,6 +5333,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const kept = yield* entriesUpTo(from - 1);
 
             yield* dropEntriesFrom(from);
+
+            const later = yield* kv.list(Marks, MARKS, { start: marksKey(from) });
+
+            for (const [key] of later) yield* kv.remove(key);
 
             const { rewoundForward: _older, ...current } = yield* meta;
             const { forwarded } = target.value;
@@ -5162,17 +5354,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               forwarded === undefined ? rewound : { ...rewound, rewoundForward: forwarded },
             );
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
-            yield* append(
-              Entry.cases.Notice.make({
-                id: "",
-                at: 0,
-                text: "Rewound to an earlier message. Files and branches did not change.",
-              }),
-            );
             yield* Effect.all([setState("Idle"), running?.stop ?? Effect.void], {
               concurrency: 2,
               discard: true,
             });
+
+            const back = marks !== null && (yield* bringBack(marks));
+
+            if (back) {
+              const now = yield* meta;
+
+              if (now.carry !== undefined)
+                yield* saveMeta({ ...now, carry: carryOf(kept, "rewoundFiles") });
+            }
+
+            yield* noted(
+              back
+                ? "Rewound to an earlier message. The files went back too. The later work stays in the branch's history."
+                : files && (yield* meta).summary.kind === "worker"
+                  ? "Rewound to an earlier message. The files could not go back, so they did not change."
+                  : "Rewound to an earlier message. Files and branches did not change.",
+            );
 
             return target.value.text;
           }),
@@ -6002,9 +6204,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }).pipe(Effect.catch(() => Effect.succeed([]))),
 
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
-        diff: (repository?: string) =>
+        diff: (repository?: string, scope?: DiffScope) =>
           meta.pipe(
-            Effect.flatMap((current) => readDiff(current, repository)),
+            Effect.flatMap((current) =>
+              scope === "turn" ? turnDiff(current, repository) : readDiff(current, repository),
+            ),
             Effect.catch(() =>
               Effect.succeed({
                 diff: null,

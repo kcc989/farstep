@@ -5130,7 +5130,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetThreadDiff: (payload) =>
             threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) => stub.diff(payload.repository)),
+              Effect.flatMap(({ stub }) => stub.diff(payload.repository, payload.scope)),
             ),
 
           SendReview: (payload) =>
@@ -5329,7 +5329,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   });
               }
 
-              const text = yield* stub.rewind(payload.entryId);
+              const text = yield* stub.rewind(payload.entryId, payload.files === true);
 
               if (text === null)
                 return yield* new Invalid({

@@ -1685,6 +1685,24 @@ pub struct SuggestNextPayload {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DiffScope {
+    #[serde(rename = "all")]
+    All,
+    #[serde(rename = "turn")]
+    Turn,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetThreadDiffPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub repository: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub scope: Option<Option<DiffScope>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DiffFileStatus {
     #[serde(rename = "added")]
     Added,
@@ -1982,6 +2000,8 @@ pub struct RewindThreadPayload {
     pub thread_id: String,
     #[serde(rename = "entryId")]
     pub entry_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub files: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4745,8 +4765,6 @@ impl Rpc for ListRepoFiles {
     type Payload = ListRepoFilesPayload;
     type Success = Vec<String>;
 }
-
-pub type GetThreadDiffPayload = GetChangeDiffPayload;
 
 /// The `GetThreadDiff` RPC.
 pub struct GetThreadDiff;
