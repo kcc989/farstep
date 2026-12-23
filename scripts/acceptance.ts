@@ -566,7 +566,21 @@ const program = Effect.gen(function* () {
       if (!(Option.isSome(last) && AuthStep.guards.Done(last.value)))
         return yield* Effect.fail(new Error("key: the key was not stored"));
 
-      console.log("key: stored");
+      // Only these OpenRouter models are offered, so a test never picks a dearer one.
+      const models = (process.env["FARSTEP_MODELS"] ?? "").split(",").filter((id) => id !== "");
+
+      if (provider === "openrouter-key" && models.length > 0) {
+        const settings = yield* client.GetModelSettings({});
+        const favorites = models.map((model) => ({ provider, model }) as const);
+
+        const hidden = (settings.defaults ?? []).filter(
+          (entry) => entry.provider === provider && !models.includes(entry.model),
+        );
+
+        yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });
+      }
+
+      console.log(`key: stored for ${provider}`);
 
       return;
     }

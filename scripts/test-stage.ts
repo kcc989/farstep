@@ -87,6 +87,10 @@ export const TestConfig = Schema.Struct({
     "openrouter-key": Schema.optionalKey(Schema.String),
     "anthropic-key": Schema.optionalKey(Schema.String),
   }).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+  /** The only OpenRouter models that the deployment offers, first choice first. */
+  models: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(["deepseek/deepseek-v4.1-flash-1214"])),
+  ),
   projects: Schema.Array(SeedProject).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
   checks: Schema.Array(Check).pipe(Schema.withDecodingDefaultKey(Effect.succeed(CHECKS))),
 });

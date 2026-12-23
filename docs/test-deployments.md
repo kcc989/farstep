@@ -25,6 +25,7 @@ workflow, with the settings as JSON. Runs do not wait for each other.
 | `hours`    | How long it may live, 1 to 72                                                                         | 2                                    |
 | `keep`     | `run` leaves it for its hours, so that you can look at it                                             | `false`                              |
 | `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key   | `OPENROUTER_API_KEY`, when it is set |
+| `models`   | The only OpenRouter models it offers, first choice first                                              | `deepseek/deepseek-v4.1-flash-1214`  |
 | `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`) | none                                 |
 | `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, and `optional` when a failure is only shown      | all of them                          |
 | `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                    | none                                 |

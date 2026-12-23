@@ -259,6 +259,7 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
       !(await bun(["scripts/acceptance.ts", "key", provider], {
         ...env,
         FARSTEP_MODEL_KEY: process.env[name],
+        FARSTEP_MODELS: config.models.join(","),
       }))
     )
       throw new Error(`The key for ${provider} was not stored.`);
