@@ -198,6 +198,7 @@ import {
   STEP_HEADER,
   UpcallBody,
 } from "./lib/Props.ts";
+import Merges from "./Merges.ts";
 import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
 import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
@@ -633,6 +634,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const owners = yield* Owner;
     const credentials = yield* Credential;
     const pipelines = yield* Pipeline;
+    // Only `Thread` uses it, but an object that is not named here is missing at run time.
+    yield* Merges;
     const dataKey = yield* Keys.dataKey;
     const exec = yield* Cloudflare.WorkerExecutionContext;
     const bucket = yield* Cloudflare.R2.ReadWriteBucket(ProjectFiles);
