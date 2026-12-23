@@ -131,6 +131,7 @@ import {
   Entry,
   type Notification,
   sharedEntriesOf,
+  shellCommand,
   ThreadEvent,
   type ThreadShare,
   type ThreadSummary,
@@ -2333,6 +2334,21 @@ const reply = (threadId: string, text: string) =>
     yield* Effect.sleep("1200 millis");
 
     const thread = threads.get(threadId);
+    const command = thread?.summary.kind === "worker" ? shellCommand(text) : null;
+
+    // No workspace here: the output is made up.
+    if (command !== null) {
+      yield* append(
+        threadId,
+        Entry.cases.Assistant.make({
+          id: id("e"),
+          at: Date.now(),
+          text: `\`\`\`text\n(${command})\n 12 pass\n 1 fail\n\`\`\`\n\nExit code 1.`,
+        }),
+      );
+
+      return yield* setState(threadId, "Idle");
+    }
 
     const conversation = projects.some(
       (project) => project.orchestratorId === threadId && project.kind === "conversation",

@@ -42,6 +42,7 @@ export const KEY_GROUPS: ReadonlyArray<{
       { keys: `${SHIFT}Enter`, does: "New line" },
       { keys: "↑", does: "Edit the last message, in an empty box" },
       { keys: "/", does: "Skills and commands" },
+      { keys: "!", does: "Run a command in the thread's workspace" },
       { keys: "@", does: "Files, threads and connections" },
       { keys: `${MOD}.`, does: "Model" },
       { keys: `${MOD}\\`, does: "Review changes" },

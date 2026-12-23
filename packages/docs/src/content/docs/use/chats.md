@@ -14,6 +14,7 @@ For work on a codebase, make a [project](/start/first-project/) instead. It can 
 | Add files or images                 | **+**, or paste or drop them. Up to 10 files, 30 MB each.                |
 | Run a skill or command              | Type `/`                                                                 |
 | Name a file, thread or connection   | Type `@`                                                                 |
+| Run a command yourself              | Type `!` before it, in a thread                                          |
 | Speak your message                  | The microphone. Farstep writes your words in the box, and you send them. |
 | Change model, effort or permissions | The controls below the box                                               |
 
@@ -31,9 +32,15 @@ These commands work in every chat:
 
 Your own [skills and commands](/agents/skills/) are in the same list.
 
+## Run a command yourself
+
+In a thread, start the message with `!` to run it as a command in the workspace, such as `!bun test`. No model takes part, so it costs nothing and the answer is the output itself. The agent reads the output with your next message, so you can write "fix this" after a failed test.
+
+The command runs in the agent's folder, with the project's environment variables. While the agent works, it waits for the end of the turn. It stops after 10 minutes, or when you press Stop. Files that it changes are pushed with the agent's next turn.
+
 ## Write while the agent works
 
-A message you send while the agent works reaches it after its current step, so you can correct its course without a stop. Until the agent has it, you can edit it, remove it, or press **Send now** to stop the current turn and run your message next. On Antigravity, and for a command that starts with `/`, the message waits for the end of the turn.
+A message you send while the agent works reaches it after its current step, so you can correct its course without a stop. Until the agent has it, you can edit it, remove it, or press **Send now** to stop the current turn and run your message next. On Antigravity, and for a command that starts with `/` or `!`, the message waits for the end of the turn.
 
 Press Esc to stop the agent.
 

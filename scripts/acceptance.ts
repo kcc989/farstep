@@ -1835,9 +1835,126 @@ process.exit(1);
       return;
     }
 
+    case "flow": {
+      // What a person does with a thread, with a real model and workspace: give work, look at
+      // the last turn, run a command, ask about its output, stop a command, and rewind.
+      const project = yield* newProject(`acceptance-flow-${Date.now()}`);
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `flow-${Date.now().toString(36)}`,
+      });
+
+      const { threadId } = yield* client.ProbeWork({
+        projectId: project.id,
+        threadId: null,
+        title: "Flow",
+        files: { "a.txt": "one\n" },
+      });
+
+      const stateOf = client
+        .ListThreads({ projectId: project.id })
+        .pipe(Effect.map((all) => all.find((thread) => thread.id === threadId)?.state));
+
+      /** Send, and read what came after the message once the thread is quiet. */
+      const say = (text: string) =>
+        Effect.gen(function* () {
+          const from = Date.now();
+
+          yield* send(threadId, text);
+
+          for (;;) {
+            yield* Effect.sleep("1 second");
+
+            const state = yield* stateOf;
+            const over = Date.now() - from > 5 * MINUTE;
+
+            if (state === "Working" && !over) continue;
+
+            const entries = yield* transcript(threadId);
+
+            const at = entries.findLastIndex(
+              (entry) => Entry.guards.User(entry) && entry.text === text,
+            );
+
+            const after = entries.slice(at + 1);
+            const answered = after.some((entry) => !Entry.guards.StateChanged(entry));
+
+            if (!over && (at < 0 || !answered)) continue;
+
+            const said = after
+              .flatMap((entry) =>
+                Entry.guards.Assistant(entry) || Entry.guards.Notice(entry) ? [entry.text] : [],
+              )
+              .join("\n");
+
+            const ms = Date.now() - from;
+
+            console.log(JSON.stringify({ text, state, ms, said: said.slice(0, 600) }));
+
+            return { said, ms, id: entries[at]?.id ?? "" };
+          }
+        });
+
+      const diffOf = (scope: "all" | "turn") =>
+        client
+          .GetThreadDiff({ threadId, scope })
+          .pipe(Effect.map(({ diff }) => JSON.stringify(diff ?? "")));
+
+      const worked = yield* say(
+        "Replace the content of a.txt with the word two, and make b.txt with the word three. Do nothing else.",
+      );
+
+      const [turn, all] = yield* Effect.all([diffOf("turn"), diffOf("all")]);
+      const ran = yield* say("!cat a.txt; exit 3");
+      const turnAfter = yield* diffOf("turn");
+
+      const asked = yield* say(
+        "I just ran a command. Without a tool, answer with its exit code and the word that it printed.",
+      );
+
+      const slow = "!sleep 120; echo late";
+      const from = Date.now();
+
+      yield* send(threadId, slow);
+      yield* Effect.sleep("5 seconds");
+      yield* client.StopThread({ threadId });
+
+      const stopped = yield* say("!pgrep -f 'sleep 12[0]' || echo none");
+      const stoppedMs = Date.now() - from;
+
+      yield* client.RewindThread({ threadId, entryId: worked.id, files: true });
+
+      const back = yield* say("!cat a.txt; ls b.txt");
+      const allBack = yield* diffOf("all");
+
+      const checks = {
+        turnHasItsWork: turn.includes("two") && turn.includes("b.txt") && turn.includes("one"),
+        allHasTheWork: all.includes("two") && all.includes("b.txt") && !all.includes("one"),
+        commandRuns: ran.said.includes("two") && ran.said.includes("Exit code 3"),
+        commandIsNoTurn: turnAfter.includes("b.txt"),
+        agentReadsOutput: asked.said.includes("3") && /two/i.test(asked.said),
+        commandStops: stopped.said.includes("none") && stoppedMs < MINUTE,
+        filesGoBack: back.said.includes("one") && back.said.includes("No such file"),
+        changeGoesBack: allBack.includes("one") && !allBack.includes("b.txt"),
+      };
+
+      const pass = Object.values(checks).every(Boolean);
+
+      if (!pass) console.log(JSON.stringify({ turn, all, turnAfter, allBack }));
+
+      console.log(JSON.stringify({ ...checks, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, signin, signin-agy",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, flow, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

@@ -6,6 +6,7 @@ import {
   Entry,
   SharedEntry,
   sharedEntriesOf,
+  shellCommand,
   type ThreadChange,
   type ThreadSummary,
   withChanges,
@@ -35,6 +36,16 @@ describe("/compact", () => {
     });
     expect(compactCommand("/compacted")).toBeNull();
     expect(compactCommand("please /compact")).toBeNull();
+  });
+});
+
+describe("!", () => {
+  it("is a command at the start of a message only", () => {
+    expect(shellCommand("!bun test")).toBe("bun test");
+    expect(shellCommand(" ! ls -la\npwd ")).toBe("ls -la\npwd");
+    expect(shellCommand("!")).toBeNull();
+    expect(shellCommand("Stop! Now")).toBeNull();
+    expect(shellCommand("![shot](a.png)")).toBeNull();
   });
 });
 

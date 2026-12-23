@@ -89,6 +89,8 @@ export const PlusMenu = Html.component({
     projectId: Schema.NullOr(Schema.String),
     /** Null before the chat exists: then there are only files to add. */
     threadId: Schema.NullOr(Schema.String),
+    /** A thread with a workspace, where a person can run commands. */
+    shell: Schema.Boolean,
   }),
   model: Schema.Struct({ open: Schema.NullOr(Schema.Literals(["menu", "tools"])) }),
   message: PlusMessage,
@@ -173,6 +175,7 @@ export const PlusMenu = Html.component({
               .children(h.span.class("model-menu-name").children("Files or images"), files),
             start("/", "Skills and commands"),
             start("@", "Files and resources"),
+            h.props.shell ? start("!", "Run a command") : null,
             h.div.class("model-menu-divider").attr("role", "separator"),
             h.button
               .class("model-menu-row")

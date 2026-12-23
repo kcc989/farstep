@@ -79,6 +79,13 @@ export const compactCommand = (text: string): { readonly instructions: string | 
 };
 
 /**
+ * `!command`: a person runs a command in the thread's workspace, with no model. Null when the
+ * text is not one. A Markdown image (`![…`) is a message.
+ */
+export const shellCommand = (text: string): string | null =>
+  /^!(?!\[)\s*(\S[\s\S]*)$/.exec(text.trim())?.[1] ?? null;
+
+/**
  * A worker's change to a repository stored in Farstep: its branch against the
  * default branch. It takes the place of a pull request; the owner merges it here.
  */
