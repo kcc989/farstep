@@ -78,6 +78,7 @@ export const scopesFor = (extras: ReadonlyArray<Extra>): ReadonlyArray<OAuthScop
 const METHOD = "Cloudflare authentication method";
 const SCOPE_SET = "Cloudflare OAuth scopes";
 const SCOPE_LIST = "Select OAuth scopes";
+const ACCOUNT = "Select a Cloudflare account";
 
 const choice = <Value>(
   options: ReadonlyArray<{ readonly value: Value }>,
@@ -88,6 +89,7 @@ const choice = <Value>(
 export const withAnswers = (
   interaction: Interaction.Interaction["Service"],
   scopes: ReadonlyArray<OAuthScopeId>,
+  accountId = "",
 ): Interaction.Interaction["Service"] => ({
   ...interaction,
   prompt: {
@@ -96,11 +98,27 @@ export const withAnswers = (
       const wanted = new Map([
         [METHOD, "oauth"],
         [SCOPE_SET, "custom"],
+        [ACCOUNT, accountId],
       ]).get(options.message);
 
       const answer = wanted === undefined ? undefined : choice(options.options, wanted);
 
-      return answer === undefined ? interaction.prompt.select(options) : Effect.succeed(answer);
+      if (answer !== undefined) return Effect.succeed(answer);
+
+      // Nobody can pick here, so the next run must bring the answer.
+      if (options.message === ACCOUNT && !interaction.terminal.input)
+        return interaction.output
+          .error(
+            [
+              "This sign-in reaches several accounts. Run the command again with the one to use:",
+              ...options.options.map(
+                ({ value, label }) => `  CLOUDFLARE_ACCOUNT_ID=${String(value)}  (${label})`,
+              ),
+            ].join("\n"),
+          )
+          .pipe(Effect.andThen(interaction.prompt.select(options)));
+
+      return interaction.prompt.select(options);
     },
     multiSelect: (options) => {
       if (options.message !== SCOPE_LIST) return interaction.prompt.multiSelect(options);
@@ -123,7 +141,9 @@ const signIn = (
     Effect.provide(
       Layer.effect(
         Interaction.Interaction,
-        Effect.map(Interaction.Interaction, (interaction) => withAnswers(interaction, scopes)),
+        Effect.map(Interaction.Interaction, (interaction) =>
+          withAnswers(interaction, scopes, process.env["CLOUDFLARE_ACCOUNT_ID"]),
+        ),
       ).pipe(Layer.provide(Interaction.layer())),
     ),
     Effect.provide(Alchemist.layer()),

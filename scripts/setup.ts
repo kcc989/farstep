@@ -12,7 +12,7 @@
  * redeploy: it reuses .env and asks nothing it already knows.
  *
  * Flags: --stage <name> (default prod), --yes (no questions; read .env and the
- * process environment only), --check (run the checks and save .env, no deploy). See docs/self-host.md.
+ * process environment only; the browser sign-in still needs a person), --check (run the checks and save .env, no deploy). See docs/self-host.md.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -210,7 +210,9 @@ let browser = token === "" && known("ALCHEMY_PROFILE") === PROFILE;
 if (token === "" && !browser) {
   say("  1. Sign in with Cloudflare in the browser (recommended)");
   say("  2. Paste an API token");
-  browser = ask("  Which?", yes ? "2" : "1") === "1";
+  // With nobody to answer, such as when a coding agent runs this, the person can still approve
+  // the sign-in in the browser. CI has nobody at all.
+  browser = ask("  Which?", process.env["CI"] ? "2" : "1") === "1";
 }
 
 /** The saved access token is short-lived, and the calls in this file use it directly. */
@@ -281,7 +283,7 @@ if (browser) {
     token = ask("  Paste the token:");
   }
 
-  if (token === "") fail("No API token. Set CLOUDFLARE_API_TOKEN or run without --yes.");
+  if (token === "") fail("No API token. Set CLOUDFLARE_API_TOKEN.");
 }
 
 // 4. The account.
@@ -353,7 +355,11 @@ if (canCheck) {
     const wanted = ask("  This account has no workers.dev subdomain yet. Pick one:");
 
     if (wanted === "")
-      fail("A workers.dev subdomain is needed. Pick one in the dashboard, then retry.");
+      fail(
+        "This account has no workers.dev subdomain yet. Pick one at\n" +
+          "  https://dash.cloudflare.com/?to=/:account/workers-and-pages, then run\n" +
+          `  \`${COMMAND}\` again.`,
+      );
 
     const created = await cf<{ subdomain: string }>(
       token,

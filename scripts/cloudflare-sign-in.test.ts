@@ -59,5 +59,6 @@ describe("the Cloudflare sign-in", () => {
     const question = { message: "Select a Cloudflare account", options: options("a", "b") };
 
     expect(Effect.runSync(prompt.select(question))).toBe("b");
+    expect(Effect.runSync(withAnswers(person, SCOPES, "a").prompt.select(question))).toBe("a");
   });
 });
