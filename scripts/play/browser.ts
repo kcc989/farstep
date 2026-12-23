@@ -13,6 +13,8 @@ const PHONE = { width: 390, height: 844 };
 /** What the player sees of a page. A longer one loses its middle: a chat's news is at its end. */
 const MAX_PAGE = 16_000;
 const ACTION_MS = 8000;
+/** A new window loads the whole app with an empty cache, from a deployment a few minutes old. */
+const OPEN_MS = 45_000;
 const MAX_WAIT_S = 120;
 
 /** GitHub's machines have Chrome. Elsewhere, name one in FARSTEP_CHROME. */
@@ -122,6 +124,7 @@ export class Window {
     });
 
     context.setDefaultTimeout(ACTION_MS);
+    context.setDefaultNavigationTimeout(OPEN_MS);
 
     const window = new Window(context, await context.newPage());
 
