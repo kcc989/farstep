@@ -36,11 +36,6 @@ import {
   type CommitRef,
   DEPLOY_ACTION,
 } from "@farstep/contract/Checks";
-import {
-  type CloudflareCost,
-  type CloudflareStatus,
-  CloudflareConnected,
-} from "@farstep/contract/Cloudflare";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
@@ -115,8 +110,10 @@ import * as Stream from "effect/Stream";
 import Credential from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
+import { VaultWorker } from "./Vault.ts";
 import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
+import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
@@ -155,7 +152,6 @@ import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
-import * as CloudflareCosts from "./lib/CloudflareCost.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
@@ -348,12 +344,6 @@ const githubSilent = (error: GitHubApp.GitHubError) =>
 // oxlint-disable-next-line no-underscore-dangle -- Alchemy's own global, named by Alchemy.
 const isRuntime = () => globalThis.__ALCHEMY_RUNTIME__ === true;
 
-/** A Cloudflare cost report this old is read again when someone looks. */
-const COST_STALE_MS = 60 * 60_000;
-
-/** "Check now" reads again only after this long. */
-const COST_REFRESH_MS = 60_000;
-
 /** Sign-in email (magic links, invites), through Cloudflare Email Service. */
 const Mailer = Cloudflare.Email.SendEmail(
   "Mailer",
@@ -499,7 +489,7 @@ const withCors = (response: HttpServerResponse.HttpServerResponse) =>
  */
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
-  Effect.map(Effect.all([ProgramWorker, CiWorker]), ([programs, ci]) => ({
+  Effect.map(Effect.all([ProgramWorker, CiWorker, VaultWorker]), ([programs, ci, vault]) => ({
     main: import.meta.url,
     // Optional custom domain (FARSTEP_API_DOMAIN). Unset: workers.dev only.
     domain: API_DOMAIN,
@@ -517,15 +507,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_CLAIM_CODE: Config.Redacted("FARSTEP_CLAIM_CODE").pipe(
         Config.withDefault(Redacted.make("")),
       ),
-      // Optional: tokens `bun run setup` makes in the deployment's own account, to read what it
-      // costs and for deploys of projects. Empty: an admin connects Cloudflare in the app.
-      FARSTEP_USAGE_TOKEN: Config.Redacted("FARSTEP_USAGE_TOKEN").pipe(
-        Config.withDefault(Redacted.make("")),
-      ),
-      FARSTEP_DEPLOY_TOKEN: Config.Redacted("FARSTEP_DEPLOY_TOKEN").pipe(
-        Config.withDefault(Redacted.make("")),
-      ),
-      FARSTEP_ACCOUNT_NAME: Config.String("FARSTEP_ACCOUNT_NAME").pipe(Config.withDefault("")),
       // Optional: the sender of magic links. Empty: no sign-in by email.
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
       // The web app's own domain, so sign-in works there from the first visit. Empty: workers.dev.
@@ -536,6 +517,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       }),
       // Runs the pipelines of repositories stored in Farstep.
       [CiClient.BINDING]: ci,
+      // Holds the Cloudflare tokens, so nothing in here can read them.
+      [VaultClient.BINDING]: vault,
     },
   })),
   Effect.gen(function* () {
@@ -555,6 +538,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const codeRepos = yield* CodeRepo.Binding;
     const codeAccess = CodeRepo.makeAccess(codeRepos);
     const env = yield* WorkerEnvironment;
+    const vault = yield* VaultClient.make;
 
     // Bound only when a sender is set at deploy time; at run time the client just reads the env.
     const mailer = EMAIL_FROM === "" && !isRuntime() ? null : yield* Cloudflare.Email.Send(Mailer);
@@ -815,85 +799,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /* ---------- Cloudflare: where projects deploy ---------- */
 
-    const envText = (name: string) =>
-      Schema.decodeUnknownOption(Schema.String)(env[name]).pipe(Option.getOrElse(() => ""));
+    /**
+     * The Vault, after it has the tokens that an older Farstep kept in the Owner. They are
+     * forgotten here only when the Vault has stored them.
+     */
+    const cloudflareVault = Effect.gen(function* () {
+      const deploys = yield* owner().cloudflare();
+      const cost = yield* owner().cloudflareCost();
 
-    /** Where projects deploy: the account an admin connected, else the installer's. */
-    const deployAccount = Effect.gen(function* () {
-      const record = yield* owner().cloudflare();
+      if (deploys === null && cost === null) return vault;
 
-      if (record !== null)
-        return {
-          account: record.account,
-          connectedAt: record.connectedAt,
-          token: unseal(record.token),
-        };
+      const deployToken = deploys === null ? null : yield* unseal(deploys.token);
+      const costToken = cost === null || cost.token === "" ? "" : yield* unseal(cost.token);
 
-      const token = envText("FARSTEP_DEPLOY_TOKEN");
-      const id = envText("ALCHEMY_CLOUDFLARE_ACCOUNT_ID");
-
-      if (token === "" || id === "") return null;
-
-      return {
-        account: { id, name: envText("FARSTEP_ACCOUNT_NAME") || id },
-        connectedAt: null,
-        token: Effect.succeed(token),
-      };
-    });
-
-    const cloudflareStatus = Effect.map(deployAccount, (place): CloudflareStatus => ({
-      account: place?.account ?? null,
-      connectedAt: place?.connectedAt ?? null,
-    }));
-
-    /* ---------- Cloudflare: what this Farstep costs ---------- */
-
-    /** Alchemy puts the account and the stage of a deploy into every Worker. */
-    const readCost = (token: string) =>
-      CloudflareCosts.read(
-        { token, accountId: envText("ALCHEMY_CLOUDFLARE_ACCOUNT_ID") },
-        { prefix: envText("FARSTEP_NAME"), stage: envText("ALCHEMY_STAGE") },
-        Date.now(),
-      );
-
-    /** The last report, read again when it is old. Cloudflare's own numbers lag by some minutes. */
-    const cloudflareCost = (refresh: boolean) =>
-      Effect.gen(function* () {
-        const record = yield* owner().cloudflareCost();
-        const pasted = record !== null && record.token !== "" ? record.token : null;
-        const own = pasted === null ? envText("FARSTEP_USAGE_TOKEN") : "";
-        const installed = own !== "";
-
-        if (pasted === null && !installed)
-          return {
-            connected: false,
-            installed,
-            report: null,
-            problem: null,
-          } satisfies CloudflareCost;
-
-        const report = record?.report ?? null;
-        const last: CloudflareCost = { connected: true, installed, report, problem: null };
-
-        if (
-          report !== null &&
-          Date.now() - report.checkedAt < (refresh ? COST_REFRESH_MS : COST_STALE_MS)
-        )
-          return last;
-
-        return yield* (pasted === null ? Effect.succeed(own) : unseal(pasted)).pipe(
-          Effect.flatMap((plain) =>
-            plain === null ? Effect.fail(CloudflareCosts.unreadable) : readCost(plain),
-          ),
-          Effect.tap((fresh) =>
-            owner().saveCloudflareCost({ ...record, token: pasted ?? "", report: fresh }),
-          ),
-          Effect.map((fresh): CloudflareCost => ({ ...last, report: fresh })),
-          Effect.catchTag("CloudflareError", (error) =>
-            Effect.succeed<CloudflareCost>({ ...last, problem: error.message }),
-          ),
-        );
+      // A token that no longer opens is of no use: the page then asks for a new one.
+      yield* vault.adopt({
+        deploys:
+          deploys === null || deployToken === null ? null : { ...deploys, token: deployToken },
+        cost: cost === null || costToken === null ? null : { ...cost, token: costToken },
       });
+
+      if (deploys !== null) yield* owner().forgetCloudflare();
+
+      if (cost !== null) yield* owner().forgetCloudflareCost();
+
+      return vault;
+    });
 
     /** The connected account, for a pipeline that may deploy to it. */
     const accountFor = (
@@ -902,15 +833,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
       branch: string,
       fork: string | null,
     ) =>
-      Effect.map(deployAccount, (place) =>
-        CloudflareAccounts.accountFor({
-          deploys: project.deploys,
-          accountId: place?.account.id ?? null,
-          repository,
-          branch,
-          fork,
-        }),
-      );
+      project.deploys !== true
+        ? Effect.succeed(null)
+        : Effect.map(
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.status),
+            (place) =>
+              CloudflareAccounts.accountFor({
+                deploys: project.deploys,
+                accountId: place.account?.id ?? null,
+                repository,
+                branch,
+                fork,
+              }),
+          );
 
     /** A merge on GitHub starts the actions of the repository in each project that has deploys on. */
     const deployMerged = (merge: GitHubApp.Merge) =>
@@ -1472,11 +1407,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
           url.hostname === Linear.API_HOST &&
           (yield* owner().linearAuth()) !== null;
 
-        // A deploy step of a project that deploys to the connected account. The token stays here.
+        // A deploy step of a project that deploys to the connected account.
+        const deploying =
+          props.ci === "deploy" && place?.deploys === true && url.hostname === Checks.DEPLOY_HOST;
+
+        const tokens = deploying ? yield* cloudflareVault : null;
+
         const cloudflare =
-          props.ci === "deploy" && place?.deploys === true && url.hostname === Checks.DEPLOY_HOST
-            ? yield* deployAccount
-            : null;
+          tokens !== null && (yield* tokens.status).account !== null ? tokens : null;
 
         const policy = environment ?? DEFAULT_POLICY;
 
@@ -1542,9 +1480,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }
 
           if (cloudflare !== null && CloudflareAccounts.wantsToken(headers.get("authorization"))) {
-            const token = yield* cloudflare.token;
-
-            if (token !== null) headers.set("authorization", `Bearer ${token}`);
+            // The Vault adds the token and sends the request, so the token is never in here.
+            return yield* cloudflare.forward(request, headers).pipe(
+              Effect.map((response) => HttpServerResponse.fromWeb(response)),
+              Effect.orElseSucceed(() =>
+                HttpServerResponse.text("farstep egress: upstream failed\n", { status: 502 }),
+              ),
+            );
           }
 
           if (GitHubApp.isTokenHost(url.hostname)) {
@@ -5569,52 +5511,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return yield* linearStatus(headers);
             }),
 
-          GetCloudflare: () => cloudflareStatus,
+          GetCloudflare: () => Effect.flatMap(cloudflareVault, (tokens) => tokens.status),
 
           ConnectCloudflare: (payload) =>
-            Effect.gen(function* () {
-              const token = payload.token.trim();
-
-              if (!/^[\w-]{20,200}$/.test(token))
-                return yield* new Invalid({ message: "That is not a Cloudflare API token." });
-
-              const accounts = yield* CloudflareAccounts.accountsOf(token);
-
-              const account =
-                payload.accountId === null
-                  ? accounts.length === 1
-                    ? accounts[0]
-                    : undefined
-                  : accounts.find((item) => item.id === payload.accountId);
-
-              if (account === undefined)
-                return CloudflareConnected.cases.PickAccount.make({ accounts });
-
-              yield* CloudflareAccounts.checkWorkers(token, account);
-
-              yield* owner().saveCloudflare({
-                account,
-                token: yield* seal(token),
-                connectedAt: Date.now(),
-              });
-
-              // The same token often reads usage too. One for another account, or without that
-              // permission, does not, and the cost stays as it was.
-              yield* readCost(token).pipe(
-                Effect.flatMap((report) =>
-                  seal(token).pipe(
-                    Effect.flatMap((sealed) =>
-                      owner().saveCloudflareCost({ token: sealed, report, shared: true }),
-                    ),
-                  ),
-                ),
-                Effect.catchTag("CloudflareError", () => Effect.void),
-              );
-
-              return CloudflareConnected.cases.Connected.make({
-                status: yield* cloudflareStatus,
-              });
-            }).pipe(
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.connect(payload)).pipe(
               Effect.catchTag("CloudflareError", (error) =>
                 Effect.fail(new Invalid({ message: error.message })),
               ),
@@ -5622,31 +5522,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           DisconnectCloudflare: () =>
-            Effect.gen(function* () {
-              const cost = yield* owner().cloudflareCost();
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.disconnect),
 
-              if (cost?.shared === true) yield* owner().forgetCloudflareCost();
-
-              yield* owner().forgetCloudflare();
-
-              return yield* cloudflareStatus;
-            }),
-
-          GetCloudflareCost: ({ refresh }) => cloudflareCost(refresh),
+          GetCloudflareCost: ({ refresh }) =>
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.cost(refresh)),
 
           ConnectCloudflareCost: (payload) =>
-            Effect.gen(function* () {
-              const token = payload.token.trim();
-
-              if (!/^[\w-]{20,200}$/.test(token))
-                return yield* new Invalid({ message: "That is not a Cloudflare API token." });
-
-              const report = yield* readCost(token);
-
-              yield* owner().saveCloudflareCost({ token: yield* seal(token), report });
-
-              return { connected: true, installed: false, report, problem: null };
-            }).pipe(
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.connectCost(payload.token)).pipe(
               Effect.catchTag("CloudflareError", (error) =>
                 Effect.fail(new Invalid({ message: error.message })),
               ),
@@ -5654,9 +5536,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           DisconnectCloudflareCost: () =>
-            owner()
-              .forgetCloudflareCost()
-              .pipe(Effect.andThen(cloudflareCost(false))),
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.disconnectCost),
 
           ForgetLinear: () =>
             Effect.gen(function* () {

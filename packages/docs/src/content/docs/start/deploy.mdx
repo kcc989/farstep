@@ -28,11 +28,13 @@ You need macOS or Linux, git.
    npx farstep
    ```
 
-2. Choose the browser sign-in and approve it on Cloudflare. It asks only for the permissions that Farstep needs. If you prefer a token, paste an [API token](#api-token-permissions) instead.
+2. Answer whether Farstep may show what it costs, and whether your projects may deploy to this account. If you answer no to both, the sign-in does not ask for the permission to create tokens.
 
-3. Answer the questions about [Cloudflare Access](/deploy/access/) and [your own domain](/deploy/domain/). You can skip both and add them later.
+3. Choose the browser sign-in and approve it on Cloudflare. It asks only for the permissions that Farstep needs. If you prefer a token, paste an [API token](#api-token-permissions) instead.
 
-4. Open the claim link that the setup prints at the end:
+4. Answer the questions about [Cloudflare Access](/deploy/access/) and [your own domain](/deploy/domain/). You can skip both and add them later.
+
+5. Open the claim link that the setup prints at the end:
 
    ```txt
    https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>

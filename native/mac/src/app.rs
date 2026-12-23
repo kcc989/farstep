@@ -29,15 +29,14 @@ use crate::generated::contract::{
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
     ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, RewindThread, RewindThreadPayload,
-    SaveScheduledTask, SaveScheduledTaskPayload, SetThreadModel, SetThreadModelPayload, ToolRule,
+    SetThreadModel, SetThreadModelPayload, ToolRule,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
     Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpConnections,
-    ListMcpEventSubscriptions, ListScheduledTasks, McpConnection, McpEventSubscription, NetworkAccess,
-    ProjectCustomization, SaveEnvironment, SaveEnvironmentPayload, ScheduledTask, SetupCache, UpdateProject,
-    UpdateProjectPayload,
+    ListMcpEventSubscriptions, McpConnection, McpEventSubscription, NetworkAccess, ProjectCustomization,
+    SaveEnvironment, SaveEnvironmentPayload, SetupCache, UpdateProject, UpdateProjectPayload,
 };
 use crate::generated::contract::{GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind, WorkspaceSize};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
@@ -68,8 +67,8 @@ pub enum Route {
     Usage,
     /// `/settings/preferences`: what every agent should know about the owner.
     Preferences,
-    /// `/p/:projectId/schedules`: scheduled tasks.
-    Schedules(String),
+    /// `/p/:projectId/automations`: work that starts at a time or on an event.
+    Automations(String),
     /// `/p/:projectId/review-agents`: the agents that review changes.
     ReviewAgents(String),
     /// `/p/:projectId/settings`: the project's name, instructions and defaults.
@@ -98,7 +97,7 @@ impl Route {
         match self {
             Route::Project(id)
             | Route::Thread(id, _)
-            | Route::Schedules(id)
+            | Route::Automations(id)
             | Route::ReviewAgents(id)
             | Route::ProjectSettings(id)
             | Route::ProjectMemory(id)
@@ -128,7 +127,7 @@ impl Route {
                     | Route::ProjectMemory(_)
                     | Route::Environment(_)
                     | Route::ProjectControls(_)
-                    | Route::Schedules(_)
+                    | Route::Automations(_)
                     | Route::ReviewAgents(_)
             )
     }
@@ -182,8 +181,8 @@ pub struct Data {
     /// The environment's setup cache: `None` when it could not be read, `Some(None)` when none was built.
     pub setup_cache: Option<Option<SetupCache>>,
     pub mcp_subscriptions: Vec<McpEventSubscription>,
-    /// The project's scheduled tasks.
-    pub schedules: Vec<ScheduledTask>,
+    /// The project's automations, on that section of its settings.
+    pub automations: Option<crate::generated::contract::AutomationList>,
     /// What the review agents found in the change of the thread on show.
     pub reviews: Vec<crate::generated::contract::Review>,
     /// The project's review agents, in its settings.
@@ -399,8 +398,7 @@ pub struct State {
     pub controls_expanded: Option<String>,
     /// Why the last change to the controls did not save.
     pub controls_error: Option<String>,
-    /// The New task or Edit form on Scheduled tasks.
-    pub task_form: Option<TaskForm>,
+    pub automations: crate::automations::Page,
     /// The open list of GitHub repositories on Project settings (the dialog has its own).
     pub repo_picker: Option<crate::repos::Picker>,
     /// The repositories on the project's General settings, until saved.
@@ -531,56 +529,6 @@ pub fn ask_connect(s: &mut State, url: &str) {
         // First the window: it is a state of its own, and the card is on it.
         crate::beside::go(s, Route::General);
         s.connect_link = Some(link);
-    }
-}
-
-/// The scheduled task form (`Schedules.ts` `Form`).
-pub struct TaskForm {
-    /// `None`: a new task.
-    pub id: Option<String>,
-    pub title: rune::TextEdit,
-    pub prompt: rune::TextEdit,
-    pub repeat: crate::cron::Repeat,
-    pub time: rune::TextEdit,
-    pub weekday: u32,
-    pub custom: rune::TextEdit,
-    pub time_zone: rune::TextEdit,
-    pub notice: Option<String>,
-}
-
-impl TaskForm {
-    pub fn new() -> Self {
-        let zone = jiff::tz::TimeZone::system().iana_name().unwrap_or("UTC").to_owned();
-        Self {
-            id: None,
-            title: rune::TextEdit::default(),
-            prompt: rune::TextEdit::default(),
-            repeat: crate::cron::Repeat::Weekdays,
-            time: rune::TextEdit::new("09:00"),
-            weekday: 1,
-            custom: rune::TextEdit::new("0 9 * * 1-5"),
-            time_zone: rune::TextEdit::new(zone),
-            notice: None,
-        }
-    }
-
-    pub fn of(task: &ScheduledTask) -> Self {
-        let (repeat, time, weekday) = crate::cron::repeat_of(&task.cron);
-        Self {
-            id: Some(task.id.clone()),
-            title: rune::TextEdit::new(task.title.clone()),
-            prompt: rune::TextEdit::new(task.prompt.clone()),
-            repeat,
-            time: rune::TextEdit::new(time),
-            weekday,
-            custom: rune::TextEdit::new(task.cron.clone()),
-            time_zone: rune::TextEdit::new(task.time_zone.clone()),
-            notice: None,
-        }
-    }
-
-    pub fn cron(&self) -> String {
-        crate::cron::cron_for(self.repeat, &self.time.text, self.weekday, &self.custom.text)
     }
 }
 
@@ -722,7 +670,7 @@ impl Default for State {
             page: crate::page::Panel::default(),
             reviews: crate::reviews::Card::default(),
             review_agents: crate::reviews::Agents::default(),
-            task_form: None,
+            automations: crate::automations::Page::default(),
             repo_picker: None,
             project_repos: Vec::new(),
             read: false,
@@ -800,6 +748,8 @@ pub enum Update {
     Plugins(crate::plugins::News),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
+    /// The section Automations of the project's settings.
+    Automations(crate::automations::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
     /// A card's facts read again, for the block with this id: the tool output and its time.
@@ -974,7 +924,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
         s.review_agents = crate::reviews::Agents::default();
-        s.task_form = None;
+        s.automations = crate::automations::Page::default();
         s.renaming = None;
         s.tools_open = false;
         s.usage_open = false;
@@ -1803,6 +1753,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Tabs(result) => crate::page::take(s, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),
+            Update::Automations(news) => crate::automations::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
                 if let Some(picker) = crate::repos::picker(s) {
@@ -1895,15 +1846,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.page_is_old = true;
                 s.skills_uploading = false;
                 close_skills_editor(s);
-                s.task_form = None;
                 let route = s.route.clone();
                 navigate(s, route);
             }
-            Update::SkillsDone(Err(reason)) | Update::SettingsText(Err(reason)) => match &mut s.task_form {
-                _ if std::mem::take(&mut s.skills_uploading) => s.skills_notice = Some(reason),
-                Some(form) => form.notice = Some(reason),
-                None => s.skills_notice = Some(reason),
-            },
+            Update::SkillsDone(Err(reason)) | Update::SettingsText(Err(reason)) => {
+                s.skills_uploading = false;
+                s.skills_notice = Some(reason);
+            }
             Update::ControlsSaved(Some(view)) => {
                 s.data.controls = Some(*view);
                 s.controls_error = None;
@@ -2243,10 +2192,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.review_agents = crate::reviews::agents(client, project_id);
     }
 
-    if let Route::Schedules(project_id) = route {
-        data_out.schedules = client
-            .call::<ListScheduledTasks>(&GetProjectPayload { project_id: project_id.clone() })
-            .unwrap_or_default();
+    if let Route::Automations(project_id) = route {
+        data_out.automations = crate::automations::load(client, project_id);
     }
 
     if let Route::Memory | Route::Preferences = route {
@@ -2708,34 +2655,6 @@ pub fn close_skills_editor(s: &mut State) {
     ] {
         *field = rune::TextEdit::default();
     }
-}
-
-/// Saves the scheduled task form; `Update::SkillsDone` closes it or says why it failed.
-pub fn save_task(s: &mut State) {
-    let (Route::Schedules(project_id), Some(form)) = (s.route.clone(), s.task_form.as_mut()) else { return };
-    if form.title.text.trim().is_empty() || form.prompt.text.trim().is_empty() {
-        form.notice = Some("Give the task a title and a prompt.".into());
-        return;
-    }
-    let payload = SaveScheduledTaskPayload {
-        project_id,
-        task_id: form.id.clone(),
-        title: form.title.text.clone(),
-        prompt: form.prompt.text.clone(),
-        cron: form.cron(),
-        time_zone: form.time_zone.text.trim().to_owned(),
-    };
-    form.notice = None;
-    let generation = s.live.generation.load(Ordering::SeqCst);
-    let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
-    crate::config::spawn(move || {
-        let result = client().call::<SaveScheduledTask>(&payload).map(drop).map_err(|_| "Could not save".to_owned());
-        if sender.send((generation, Update::SkillsDone(result))).is_ok()
-            && let Some(wake) = &waker
-        {
-            wake();
-        }
-    });
 }
 
 /// Runs a change to the `.claude` folder off the UI thread; `Update::SkillsDone` reports it.
