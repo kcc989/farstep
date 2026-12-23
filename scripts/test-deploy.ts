@@ -333,11 +333,11 @@ const removeOnStop = (stage: string) => {
 const check = async (config: TestConfig, { stage, env }: Running) => {
   const failed: Array<string> = [];
 
-  for (const { name, optional } of config.checks) {
+  for (const { name, optional, only } of config.checks) {
     if (inCi) say(`::group::${name}`);
 
     const passed = await bun(
-      ["scripts/acceptance.ts", name, ...(name === "vault" ? [stage] : [])],
+      ["scripts/acceptance.ts", name, ...(name === "vault" ? [stage] : [only])],
       {
         ...env,
         FARSTEP_DEBUG: name === "smoke" ? "1" : "",
