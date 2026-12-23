@@ -35,7 +35,8 @@ import {
 } from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
-import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
+import { GitHostInfo, GitHostRepositories } from "./GitHosts.ts";
+import { GitHubLookup, GitHubRepositories, GitHubRepository, GitHubStatus } from "./GitHub.ts";
 import {
   CloudflareConnected,
   CloudflareCost,
@@ -57,6 +58,7 @@ import {
   ThreadId,
 } from "./Ids.ts";
 import {
+  GitServer,
   MergeMethod,
   CodeRepoAccess,
   McpConnection,
@@ -1508,6 +1510,41 @@ const ForgetGitHubApp = Rpc.make("ForgetGitHubApp", {
   error: ApiError,
 });
 
+/** The Git hosts beside github.com: GitHub Enterprise Server and GitLab. */
+const ListGitHosts = Rpc.make("ListGitHosts", {
+  payload: {},
+  success: Schema.Array(GitHostInfo),
+  error: ApiError,
+});
+
+/** Check an access token on its host and keep it, sealed. A new token for a host replaces the old one. */
+const ConnectGitHost = Rpc.make("ConnectGitHost", {
+  payload: { ...GitServer.fields, token: Schema.String },
+  success: GitHostInfo,
+  error: ApiError,
+});
+
+/** Forget a host's token. It stays valid on the host until a person deletes it there. */
+const ForgetGitHost = Rpc.make("ForgetGitHost", {
+  payload: { address: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** The repositories that the hosts' tokens reach, read now. */
+const ListGitHostRepos = Rpc.make("ListGitHostRepos", {
+  payload: {},
+  success: Schema.Array(GitHostRepositories),
+  error: ApiError,
+});
+
+/** Find one repository on a connected host; null when its token cannot see it. */
+const FindGitHostRepo = Rpc.make("FindGitHostRepo", {
+  payload: { address: Schema.String, slug: Schema.String },
+  success: Schema.NullOr(GitHubRepository),
+  error: ApiError,
+});
+
 // Linear
 
 /** The Linear app, its workspace and the URLs to paste in Linear. */
@@ -1977,6 +2014,11 @@ export class Api extends RpcGroup.make(
   ListGitHubRepos,
   FindGitHubRepo,
   ForgetGitHubApp,
+  ListGitHosts,
+  ConnectGitHost,
+  ForgetGitHost,
+  ListGitHostRepos,
+  FindGitHostRepo,
   GetLinear,
   SaveLinearApp,
   StartLinearSignIn,

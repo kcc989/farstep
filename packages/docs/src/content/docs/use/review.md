@@ -51,13 +51,13 @@ The verifier gets your setup script and environment variables, but no secrets. I
 
 Turn on **Auto-fix** on the pull request card. The thread then looks at its pull requests every 2 minutes. It starts a turn when CI fails on the newest commit, or when someone leaves a review comment.
 
-After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is off by default, and works only for pull requests on GitHub.
+After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is off by default, and works only for pull requests on a Git host.
 
 ## Merge
 
 Press **Merge**, or type `/land`.
 
-- **On GitHub**, Farstep merges the pull request when GitHub allows it. If GitHub refuses or it takes longer than two hours, the thread tells you.
+- **On GitHub or [another Git host](/connect/git-hosts/)**, Farstep merges the pull request when the host allows it. If the host refuses or it takes longer than two hours, the thread tells you.
 - **In Farstep**, the change goes into the default branch. If it conflicts with newer work, the agent fixes the conflicts first and you merge again.
 
 **Merge method**, in **Project settings > General**, sets how changes go in: as one commit, with a merge commit, or by a rebase. At first it follows each repository. On GitHub, that is squash when the repository allows it, else a method that it does allow. In Farstep, it is one commit.

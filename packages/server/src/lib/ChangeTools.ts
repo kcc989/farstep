@@ -38,11 +38,6 @@ export interface Deps {
   readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
   /** The project's repositories that are on a Git host. */
   readonly remotes: ReadonlyArray<Remote>;
-  /** The log of a check's job on its host; null when it cannot be read from here. */
-  readonly jobLog: (
-    slug: string,
-    job: string,
-  ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Push the caller's commits and open its changes: all, or the one to a repository. */
   readonly open: (
     title: string,
@@ -94,7 +89,7 @@ export interface Deps {
 const change = {
   type: "string",
   description:
-    "Which change: a thread id, or owner/name#12 for a GitHub pull request. Omit for this thread's own change. A thread that changed several repositories has one change for each: change_list and change_open name them.",
+    "Which change: a thread id, or owner/name#12 for a pull request (merge request on GitLab). Omit for this thread's own change. A thread that changed several repositories has one change for each: change_list and change_open name them.",
 };
 
 /** The JSON Schema of a tool's arguments, by name. */
@@ -126,14 +121,14 @@ export const MERGE_TOOL = "change_merge";
 export const TOOLS = [
   tool(
     "change_list",
-    "List the changes that wait for review: this project's threads, and the open pull requests of its GitHub repositories.",
+    "List the changes that wait for review: this project's threads, and the open pull requests of its repositories on a Git host.",
     {},
     [],
     true,
   ),
   tool(
     "change_read",
-    "Read one change: title, state, description, checks, what the review agents found, and on GitHub its reviews and comments.",
+    "Read one change: title, state, description, checks, what the review agents found, and on a Git host its reviews and comments.",
     { change },
     [],
     true,
@@ -147,7 +142,7 @@ export const TOOLS = [
   ),
   tool(
     "change_open",
-    "Open the change of this thread for review: a GitHub pull request, or a change request when the repository is stored in Farstep. Commit your work first; this pushes the branch. When the change is open already, it pushes and gives the change back.",
+    "Open the change of this thread for review: a pull request on its Git host, or a change request when the repository is stored in Farstep. Commit your work first; this pushes the branch. When the change is open already, it pushes and gives the change back.",
     {
       title: { type: "string" },
       body: { type: "string" },
@@ -162,7 +157,7 @@ export const TOOLS = [
   ),
   tool(
     "change_comment",
-    "Write a comment on a GitHub pull request. For a change request stored in Farstep, message its thread.",
+    "Write a comment on a pull request. For a change request stored in Farstep, message its thread.",
     { change, text: { type: "string" } },
     ["text"],
     false,
@@ -176,7 +171,7 @@ export const TOOLS = [
   ),
   tool(
     "ci_status",
-    "Read the checks of a change's newest commit: GitHub checks, or the Farstep pipeline.",
+    "Read the checks of a change's newest commit: the checks of its Git host, or the Farstep pipeline.",
     { change },
     [],
     true,
@@ -190,7 +185,7 @@ export const TOOLS = [
   ),
   tool(
     "ci_start",
-    "Run the checks of a change again. On GitHub this runs the failed jobs again.",
+    "Run the checks of a change again. On a Git host this runs the failed jobs again.",
     { change },
     [],
     false,
@@ -631,7 +626,7 @@ const log = (deps: Deps, target: Target, name: string) =>
         `${name} ran outside ${target.host.name}, so its log is not there. ${check.url ?? ""}`,
       );
 
-    const text = yield* deps.jobLog(target.slug, check.job);
+    const text = yield* target.host.jobLog(target.slug, check.job);
 
     return text === null
       ? fail(

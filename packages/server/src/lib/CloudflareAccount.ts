@@ -1,5 +1,5 @@
 import type { CloudflareAccount } from "@farstep/contract/Cloudflare";
-import { type Project, type Repository, repositoryHost } from "@farstep/contract/Project";
+import { type Project, type Repository, isOnGitHub } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -102,7 +102,7 @@ export const previewOf = (input: {
 }) => {
   if (input.deploys !== true || input.branch === input.repository.defaultBranch) return null;
 
-  return repositoryHost(input.repository) === "github" ? input.branch : input.fork;
+  return isOnGitHub(input.repository) ? input.branch : input.fork;
 };
 
 /** The Worker a deploy step's request uploads, or null. */
@@ -120,8 +120,4 @@ export const githubStore = (projectId: string, slug: string) =>
 
 /** The GitHub repositories whose merges start a project's actions. */
 export const githubDeploysOf = (project: Project): ReadonlyArray<string> =>
-  project.deploys === true
-    ? project.repositories
-        .filter((repo) => repositoryHost(repo) === "github")
-        .map((repo) => repo.slug)
-    : [];
+  project.deploys === true ? project.repositories.filter(isOnGitHub).map((repo) => repo.slug) : [];

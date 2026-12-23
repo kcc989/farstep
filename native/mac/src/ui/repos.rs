@@ -108,7 +108,7 @@ fn line(p: &Palette, selected: bool) -> El {
 
 /// `.repo-row`: who it belongs to, its name, what it is and when someone last pushed.
 fn repo_row(p: &Palette, repo: &GitHubRepository, selected: bool, added: bool, sub: Option<&str>, now: f64) -> El {
-    let (owner, name) = repo.slug.split_once('/').unwrap_or(("", &repo.slug));
+    let (owner, name) = repo.slug.rsplit_once('/').unwrap_or(("", &repo.slug));
     let style = sans(14.0, 21.0, 400.0);
     let small = sans(12.0, 18.0, 400.0);
     let title = row()

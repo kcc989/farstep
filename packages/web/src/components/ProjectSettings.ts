@@ -19,7 +19,9 @@ import {
   ProjectIcon,
   Repository,
   RepositoryHost,
+  isOnGitHub,
   repositoryHost,
+  serverOf,
 } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -553,7 +555,7 @@ const ProjectEditor = Html.component({
                         .attr("role", "radio")
                         .attr("aria-checked", model.repoHost === item ? "true" : "false")
                         .on("click", Message.PickedRepoHost({ host: item }))
-                        .children(item === "github" ? "GitHub" : "Store in Farstep"),
+                        .children(item === "github" ? "Git host" : "Store in Farstep"),
                     ),
                   ),
                 model.repoHost === "github"
@@ -619,7 +621,9 @@ const ProjectEditor = Html.component({
                       h.span.class("set-row-name").children(repo.slug),
                       repositoryHost(repo) === "farstep"
                         ? h.span.class("repo-host").children("Farstep")
-                        : null,
+                        : isOnGitHub(repo)
+                          ? null
+                          : h.span.class("repo-host").children(serverOf(repo)?.address ?? ""),
                       h.span.class("set-row-meta mono").children(repo.defaultBranch),
                       repositoryHost(repo) === "farstep" &&
                         h.props.project.repositories.some((saved) => saved.slug === repo.slug)

@@ -1,4 +1,4 @@
-import { codeForkRemote, Repository } from "@farstep/contract/Project";
+import { codeForkRemote, Repository, serverOf } from "@farstep/contract/Project";
 import { commentKey, reviewMessage } from "@farstep/contract/Review";
 import {
   failedProof,
@@ -22,6 +22,7 @@ import { changeAt, changesOf, type ThreadSummary } from "@farstep/contract/Threa
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
+import * as GitServers from "./GitServers.ts";
 
 /**
  * What a review agent is told, what it may do, and what happens next with its review.
@@ -337,7 +338,7 @@ export const checkout = (target: Target, dir: string, base: string) =>
     'git fetch -q origin "$B"',
     target.pull === null
       ? `git fetch -q ${quote(codeForkRemote(target.repository.slug, target.threadId))} ${quote(target.branch)} 2>/dev/null || git fetch -q origin ${quote(target.branch)}`
-      : `git fetch -q origin ${quote(`refs/pull/${target.pull}/head`)}`,
+      : `git fetch -q origin ${quote(GitServers.headRef(serverOf(target.repository), target.pull))}`,
     `git checkout -q --force --detach ${quote(target.head)}`,
     `rm -rf ${REVIEW_DIR} && mkdir -p ${REVIEW_DIR}`,
     `git diff "origin/$B...HEAD" > ${REVIEW_DIR}/change.diff`,

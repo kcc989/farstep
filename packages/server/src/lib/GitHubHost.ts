@@ -1,3 +1,5 @@
+import { GITHUB } from "@farstep/contract/Project";
+import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Diff from "./Diff.ts";
@@ -8,7 +10,7 @@ import * as MergeMethod from "./MergeMethod.ts";
 
 /** GitHub behind the interface that every Git host has. `call` carries who is asking. */
 
-const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
+const PR_PATH = /^\/([^/]+\/[^/]+)\/pull\/(\d+)/;
 
 const Person = Schema.NullOr(
   Schema.Struct({ login: Schema.String, type: Schema.optional(Schema.String) }),
@@ -99,7 +101,22 @@ const stateOf = (pull: Pick<typeof PullAnswer.Type, "state" | "merged" | "draft"
         ? "draft"
         : "open";
 
-export const make = (call: GitHubWork.Call): Host => {
+/**
+ * GitHub answers a request for a job's log with a link to other storage, so `call` alone
+ * cannot read one: a caller that shows logs gives this.
+ */
+export type ReadLog = (
+  slug: string,
+  job: string,
+) => Effect.Effect<string | null, never, RuntimeContext>;
+
+/** `address` is github.com, or the host name of a GitHub Enterprise Server. */
+export const make = (
+  call: GitHubWork.Call,
+  address: string = GITHUB.address,
+  readLog: ReadLog = () => Effect.succeed(null),
+): Host => {
+  const origin = `https://${address}`;
   const root = GitHubWork.repoPath;
 
   const answerOf = (slug: string, number: number) =>
@@ -139,9 +156,11 @@ export const make = (call: GitHubWork.Call): Host => {
   return {
     name: "GitHub",
     noun: "pull request",
-    urlOf: (slug, number) => `https://github.com/${slug}/pull/${number}`,
+    urlOf: (slug, number) => `${origin}/${slug}/pull/${number}`,
     parse: (url) => {
-      const [, slug = "", number = ""] = PR_URL.exec(url) ?? [];
+      if (!url.startsWith(`${origin}/`)) return null;
+
+      const [, slug = "", number = ""] = PR_PATH.exec(url.slice(origin.length)) ?? [];
 
       return slug === "" ? null : { slug, number: Number(number) };
     },
@@ -263,6 +282,8 @@ export const make = (call: GitHubWork.Call): Host => {
       ).pipe(Effect.map(Diff.filesOfTree)),
 
     ci: (slug, sha) => GitHubCi.read(call, slug, sha),
+
+    jobLog: readLog,
 
     rerun: (slug, checks) =>
       Effect.gen(function* () {

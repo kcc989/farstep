@@ -101,7 +101,8 @@ export const refPath = (ref: string) => encodeURIComponent(ref).replaceAll("%2F"
 
 /* ---------- `git diff` text (repositories stored in Farstep) ---------- */
 
-const countOf = (hunks: string, sign: string) =>
+/** The lines of a patch that start with this sign. */
+export const countOf = (hunks: string, sign: string) =>
   hunks.split("\n").filter((line) => line.startsWith(sign)).length;
 
 /** One file of `git diff` output: the text after its `diff --git ` marker. */

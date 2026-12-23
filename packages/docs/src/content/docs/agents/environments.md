@@ -46,11 +46,11 @@ The agent sends its request to `https://api.stripe.com` with no key, and the pro
 
 ## Network access
 
-| Level       | Containers can reach                                                        |
-| ----------- | --------------------------------------------------------------------------- |
-| **None**    | GitHub, the agent's own model service, and hosts with a network secret      |
-| **Limited** | The same, plus package managers and the hosts you add. This is the default. |
-| **Full**    | Any host                                                                    |
+| Level       | Containers can reach                                                                         |
+| ----------- | -------------------------------------------------------------------------------------------- |
+| **None**    | The Git hosts of the project, the agent's own model service, and hosts with a network secret |
+| **Limited** | The same, plus package managers and the hosts you add. This is the default.                  |
+| **Full**    | Any host                                                                                     |
 
 Under **Limited**:
 
