@@ -5034,7 +5034,6 @@ input.search-input:focus {
   font-size: 13.5px;
   line-height: 1.5;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 
 .issue-criteria {
@@ -10351,6 +10350,10 @@ a.game:hover .game-logo-image img {
 
 /* ---------- New project ---------- */
 
+.np-layer {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 .np-sheet {
   width: min(560px, calc(100% - 32px));
   max-height: calc(100dvh - 48px);
@@ -10503,6 +10506,27 @@ a.game:hover .game-logo-image img {
   padding: 12px 24px 16px;
   border-top: 1px solid var(--line);
   gap: 8px;
+}
+
+/* A long model name gets shorter, so that the buttons keep their place on a phone. */
+.np-foot > .button {
+  flex: none;
+}
+
+.np-foot > .model-menu {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.np-foot .model-picker {
+  max-width: 100%;
+}
+
+.np-foot .model-picker-model {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- Repository picker ---------- */
