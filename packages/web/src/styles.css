@@ -7231,6 +7231,13 @@ button.attach-chip:hover {
   gap: 1px;
 }
 
+.slash-none {
+  margin: 0;
+  padding: 6px 4px 2px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
 .slash-group {
   padding: 8px 10px 4px;
   color: var(--ink-3);
