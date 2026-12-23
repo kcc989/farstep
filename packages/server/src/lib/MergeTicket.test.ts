@@ -219,8 +219,8 @@ it("says why a change does not merge", async () => {
 
   await refused.take();
   refused.world.merge = { state: "refused", reason: "A review is missing." };
-  await refused.look();
-  await refused.look();
+  for (let tries = 1; tries < 5; tries += 1) await refused.look();
+
   expect(refused.ended).toEqual([]);
   await refused.look();
   expect(refused.ended).toEqual(["Refused"]);

@@ -39,7 +39,7 @@ size limit and of proof, but a scenario that failed still stops it. The paths th
 change's thread does the merge (`lib/MergeTicket.ts`):
 
 1. Merge the newest base into the branch, in the thread's workspace, and push.
-2. Wait for the checks of that commit. Newer work on the base starts this again, up to three times.
+2. Wait for the checks of that commit (`checksEnded` starts the next look, and a timer does for GitHub). Newer work on the base starts this again, up to three times.
 3. Ask the project once more (`MayMerge`). A grant that ended stops the merge here.
 4. Merge exactly that commit, and say how it ended (`MergeEnded`).
 

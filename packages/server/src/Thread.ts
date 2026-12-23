@@ -4808,6 +4808,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const { repository, sha } = ended.pipeline;
             const change = changeIn(current, repository);
 
+            // The merge queue can wait for these checks.
+            yield* queued.lookNow;
+
             if (
               change?.state !== "open" ||
               summary.state === "Resolved" ||

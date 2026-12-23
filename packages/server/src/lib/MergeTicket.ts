@@ -38,10 +38,16 @@ const GIVE_UP_MS = 2 * 60 * 60_000;
 /** Checks take a moment to show up after a push. Later than this, there are none. */
 export const NO_CHECKS_MS = 2 * 60_000;
 
+/** How long until the next look: most checks end soon after the push, and some take an hour. */
+const SOON_MS = 15_000;
+const LATER_MS = 60_000;
+const SOON_FOR_MS = 10 * 60_000;
+
 /** A base that moves all the time would keep the change waiting for ever. */
 const MAX_UPDATES = 3;
 
-const MAX_REFUSALS = 3;
+/** About a minute: a host refuses for a moment while it works out if the change can merge. */
+const MAX_REFUSALS = 5;
 
 /** What became of the change when the newest base was merged into it. */
 export type Followed =
@@ -143,7 +149,7 @@ export const make = (deps: Deps) => {
       return result;
     });
 
-  /** The next step. "again": look again in a minute. */
+  /** The next step. "again": look again after a wait. */
   const step = (now: Held): Effect.Effect<typeof AGAIN | MergeResult, never, RuntimeContext> =>
     Effect.gen(function* () {
       const { ticket } = now;
@@ -325,8 +331,15 @@ export const make = (deps: Deps) => {
       if (now === null) return false;
 
       // The owner can have pressed Merge meanwhile: that plans a job of its own.
-      if ((yield* step(now)) === AGAIN && (yield* held)?.ticket.id === now.ticket.id)
-        yield* deps.later(60_000);
+      if ((yield* step(now)) !== AGAIN) return true;
+
+      const still = yield* held;
+
+      if (still?.ticket.id === now.ticket.id) {
+        const waited = deps.now() - Math.max(still.at, still.pushedAt);
+
+        yield* deps.later(waited < SOON_FOR_MS ? SOON_MS : LATER_MS);
+      }
 
       return true;
     }),
