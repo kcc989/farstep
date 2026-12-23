@@ -11,7 +11,9 @@ const MAX_LINES = 600;
 /** What the runs hand to each other, in test-results/. */
 export const Task = Schema.Struct({
   issue: Schema.Number,
+  /** What proves the fix: its scenario, or a check of scripts/acceptance.ts. */
   scenario: Schema.String,
+  check: Schema.NullOr(Schema.String),
   title: Schema.String,
   /** The text that the agent gets. */
   text: Schema.String,
@@ -37,20 +39,33 @@ export const triesOf = (comments: ReadonlyArray<typeof Comment.Type>) =>
     user?.login === BOT && body?.startsWith(MARK) === true ? [body.slice(MARK.length).trim()] : [],
   );
 
+/** The checks of scripts/acceptance.ts that an issue may name: they need no browser. */
+const CHECKS = new Set(["smoke", "pipeline", "copies", "flow", "artifacts"]);
+
+/** The check under the heading "Check" of an issue, for a fault that no player can see. */
+const checkIn = (issue: Issue) => {
+  const name = /(?:^|\n)## Check\s*\n`?([a-z-]+)`?/.exec(
+    (issue.body ?? "").replaceAll("\r\n", "\n"),
+  )?.[1];
+
+  return name !== undefined && CHECKS.has(name) ? name : null;
+};
+
+const canBeProved = (issue: Issue) => learned([issue]).length === 1 || checkIn(issue) !== null;
+
 /** The open faults that an agent may try, oldest first. */
 export const openFaults = (issues: ReadonlyArray<Issue>) =>
   issues
-    .filter((issue) => issue.state === "open" && isOurs(issue) && learned([issue]).length === 1)
+    .filter((issue) => issue.state === "open" && isOurs(issue) && canBeProved(issue))
     .toSorted((a, b) => a.number - b.number);
 
 export const taskOf = (issue: Issue, tries: ReadonlyArray<string>): Task | null => {
-  const [scenario] = isOurs(issue) && !isRejected(issue) ? learned([issue]) : [];
-
-  if (scenario === undefined) return null;
+  if (!isOurs(issue) || isRejected(issue) || !canBeProved(issue)) return null;
 
   return {
     issue: issue.number,
     scenario: idOf(issue),
+    check: checkIn(issue),
     title: issue.title,
     text: [
       "Fix this fault in Farstep. A test run found it in the web app.",
@@ -131,17 +146,27 @@ export const changedOf = (raw: string, numstat: string): ReadonlyArray<Changed> 
 };
 
 /** Whether the plays on the changed Farstep prove the fix; why not, if they do not. */
-export const judge = (run: Run, task: Task, issues: ReadonlyArray<Issue>): string | null => {
+export const judge = (
+  run: Run,
+  task: Task,
+  issues: ReadonlyArray<Issue>,
+  checks: Readonly<Record<string, boolean>> = {},
+): string | null => {
   const own = run.results.find(({ id }) => id === task.scenario);
 
-  if (own === undefined) return "Its scenario was not played.";
+  if (task.check !== null && checks[task.check] !== true)
+    return `The check "${task.check}" still fails.`;
 
-  if (own.result !== "passed")
+  if (task.check === null && own === undefined) return "Its scenario was not played.";
+
+  if (own !== undefined && own.result !== "passed")
     return `The scenario still does not pass (${own.result}). What the player saw: ${own.saw}`;
 
   const known = new Set(openFaults(issues).map(idOf));
 
-  const broken = run.results.filter(({ id, result }) => result === "failed" && !known.has(id));
+  const broken = run.results.filter(
+    ({ id, result }) => (result === "failed" || result === "withheld") && !known.has(id),
+  );
 
   return broken.length === 0
     ? null
@@ -162,7 +187,7 @@ export const pullRequestOf = (task: Task, run: Run, said: string, runUrl: string
     `Fixes #${task.issue}`,
     "Farstep's own agent wrote this, on a test deployment. No person has read it yet.",
     `## What the agent says\n${said === "" ? "Nothing." : quiet(said)}`,
-    `## Proof\nThis change was deployed as a new Farstep, and the scenario of the issue passes there. All scenarios: ${run.results.filter(({ result }) => result === "passed").length} of ${run.results.length} passed. Format, lint, types and tests passed too. [The run](${runUrl})`,
+    `## Proof\nThis change was deployed as a new Farstep, and ${task.check === null ? "the scenario of the issue" : `the check "${task.check}"`} passes there. All scenarios: ${run.results.filter(({ result }) => result === "passed").length} of ${run.results.length} passed. Format, lint, types and tests passed too. [The run](${runUrl})`,
     "The agent could not change the scenarios, the players, the tests that were there, or how Farstep is deployed. GitHub does not start CI for a pull request that a workflow opens: close and open it to run CI here.",
     "Not right? Close it without a merge, and no agent tries this issue again.",
   ].join("\n\n"),
