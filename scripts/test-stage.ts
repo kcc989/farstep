@@ -51,12 +51,15 @@ const Check = Schema.Struct({
     "speed",
     "signin",
     "signin-agy",
+    "work",
     "artifacts",
     "first-run",
     "scenarios",
     "search",
     "fix",
   ]),
+  /** What the check gets as its argument, such as the tasks of `work`. */
+  only: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
   /** A failure is shown and does not fail the run. */
   optional: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });

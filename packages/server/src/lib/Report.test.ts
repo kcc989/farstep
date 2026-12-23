@@ -21,10 +21,10 @@ describe("reportOf", () => {
     expect(report.missing).toBeUndefined();
   });
 
-  it("takes the tool call first, and the pull request from the text when the call has none", () => {
+  it("takes the tool call first, and the pull request from the text when the call has no address", () => {
     expect(
       reportOf(
-        { outcome: "failed", summary: "The build breaks." },
+        { outcome: "failed", summary: "The build breaks.", prUrl: "farstep/fix-build" },
         "See https://github.com/acme/app/pull/9.",
       ),
     ).toMatchObject({

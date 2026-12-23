@@ -180,7 +180,7 @@ const down = async (stage: string) => {
   };
 
   // The Workers run until they are gone, and one can write a file after the first look.
-  const destroyed = (await destroy()) || (await destroy());
+  let destroyed = (await destroy()) || (await destroy());
 
   for (const kind of KINDS) await removeNamespace(artifactsNamespace(RESOURCE_PREFIX, kind, stage));
 
@@ -189,7 +189,12 @@ const down = async (stage: string) => {
 
   for (const name of unknown.workers) await send(`/workers/scripts/${name}?force=true`, "DELETE");
 
+  // Now nothing writes any more: a workspace that was still up can have left a file.
+  if (unknown.buckets.length > 0) await emptyBuckets(stage);
+
   for (const name of unknown.buckets) await send(`/r2/buckets/${name}`, "DELETE");
+
+  if (!destroyed) destroyed = await destroy();
 
   const { workers, buckets, namespaces } = await ownedBy(stage);
   const left = [...workers, ...buckets, ...namespaces];
@@ -373,7 +378,7 @@ const PLAYS = new Set(["scenarios", "search"]);
 const check = async (config: TestConfig, { stage, env }: Running) => {
   const failed: Array<string> = [];
 
-  for (const { name, optional } of config.checks) {
+  for (const { name, optional, only } of config.checks) {
     if (inCi) say(`::group::${name}`);
 
     const passed = await bun(
@@ -384,7 +389,7 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
             ? "scripts/play.ts"
             : "scripts/acceptance.ts",
         name,
-        ...(name === "vault" || name === "preview" ? [stage] : []),
+        ...(name === "vault" || name === "preview" ? [stage] : [only]),
       ],
       {
         ...env,

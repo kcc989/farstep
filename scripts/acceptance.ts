@@ -9,6 +9,7 @@
  *   … bun scripts/acceptance.ts probe
  *   … bun scripts/acceptance.ts vault <stage>
  *   … bun scripts/acceptance.ts seed '<projects as JSON>'
+ *   … bun scripts/acceptance.ts work [task,task]
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
@@ -37,7 +38,8 @@ import {
   ThreadEvent,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { TASKS as AGENT_TASKS, pushApp, transcriptText } from "./agent-work/tasks.ts";
 import { Task } from "./fix/rules.ts";
 import { SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
@@ -783,6 +785,100 @@ const program = Effect.gen(function* () {
 
         console.log(`seed: ${name} (${project.id})`);
       }
+
+      return;
+    }
+
+    case "work": {
+      // Development work as an owner asks for it. No score: the transcripts are to be read.
+      const wanted = repo === "" ? [] : repo.split(",");
+      const tasks = AGENT_TASKS.filter(({ id }) => wanted.length === 0 || wanted.includes(id));
+
+      const settings = yield* client.GetModelSettings({});
+
+      // A client picks the model of a new project, so this does too: the first one offered.
+      const choices = (yield* client.ListCredentials()).flatMap((credential) =>
+        pickerModels(settings, credential.provider)
+          .slice(0, 1)
+          .map((model) => ({ credentialId: credential.id, model })),
+      );
+
+      const model = choices[0];
+
+      if (model === undefined) return yield* Effect.fail(new Error("work: no model to run on"));
+
+      const doTask = (task: (typeof AGENT_TASKS)[number]) =>
+        Effect.gen(function* () {
+          const project = yield* client.CreateProject({
+            name: task.code === "app" ? "Splitly" : task.id,
+            instructions: "",
+            repositories: [],
+            kind: task.code === "none" ? "conversation" : "project",
+          });
+
+          yield* client.UpdateProject({ projectId: project.id, model });
+
+          if (task.code !== "none") {
+            const name = `${task.id}-${Date.now().toString(36)}`;
+            const from = task.code === "app" ? {} : task.code;
+
+            yield* client.CreateCodeRepo({ projectId: project.id, name, ...from });
+
+            if (task.code === "app") {
+              const access = yield* client.GetCodeRepoAccess({
+                projectId: project.id,
+                name,
+                write: true,
+              });
+
+              yield* Effect.promise(() => pushApp(access));
+            }
+          }
+
+          const threads = client.ListThreads({ projectId: project.id });
+
+          for (const message of task.messages) {
+            yield* send(project.orchestratorId, message);
+
+            // Reports wake the project chat and checks wake a thread, so quiet has to last.
+            const until = Date.now() + 15 * MINUTE;
+            let quiet = 0;
+
+            while (quiet < 6 && Date.now() < until) {
+              yield* Effect.sleep("5 seconds");
+              quiet = (yield* threads).some(({ state }) => state === "Working") ? 0 : quiet + 1;
+            }
+          }
+
+          const folder = `test-results/work/${task.id}`;
+
+          mkdirSync(folder, { recursive: true });
+
+          for (const [index, thread] of (yield* threads).entries()) {
+            const text = transcriptText(thread, yield* transcript(thread.id));
+
+            writeFileSync(`${folder}/${index}-${thread.kind}.md`, text);
+            console.log(`::group::${task.id}/${index}-${thread.kind}\n${text}\n::endgroup::`);
+
+            const diff = yield* client.GetChangeDiff({ threadId: thread.id }).pipe(Effect.option);
+
+            if (Option.isSome(diff))
+              writeFileSync(`${folder}/${index}-${thread.kind}.diff`, diff.value.patch);
+
+            console.log(
+              `${task.id}: ${thread.kind} "${thread.title}" ${thread.state}, ${thread.spend?.outputTokens ?? 0} tokens out, $${(thread.spend?.costUsd ?? 0).toFixed(4)}`,
+            );
+          }
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              console.error(`${task.id}: ${error.message}`);
+              process.exitCode = 1;
+            }),
+          ),
+        );
+
+      yield* Effect.forEach(tasks, doTask, { concurrency: 3 });
 
       return;
     }

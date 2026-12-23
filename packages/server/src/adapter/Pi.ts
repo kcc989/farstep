@@ -34,7 +34,16 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { arr, obj, opt, str, unsafe, type Schema as PiSchema } from "@earendil-works/pi-schema";
+import {
+  arr,
+  bool,
+  num,
+  obj,
+  opt,
+  str,
+  unsafe,
+  type Schema as PiSchema,
+} from "@earendil-works/pi-schema";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { decide, mcpToolKey, type EffectiveControls } from "@farstep/contract/Controls";
 import { frontmatter } from "@farstep/contract/Customization";
@@ -62,6 +71,7 @@ import { AccessGrant } from "../lib/Secrets.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
+import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
 import {
   AdapterError,
   AgentEvent,
@@ -87,6 +97,8 @@ export interface SubagentInfo {
 
 /** What the Thread DO gives a Mode A adapter. */
 export interface PiHost {
+  /** A project chat whose project has code to read. */
+  readonly readsCode: boolean;
   /** The conversation of each generation after the first (which uses the root conversation). */
   readonly conversations: {
     readonly get: (
@@ -281,6 +293,12 @@ const textOf = (message: Message) =>
       : message.content
     : "";
 
+/** What a tool gave, for the transcript: a picture is named, so its result does not look empty. */
+const shownOf = (message: Message) =>
+  message.role === "toolResult" && message.content.some((part) => part.type === "image")
+    ? `${textOf(message)}[The model got the picture.]`
+    : textOf(message);
+
 /** Map one Pi transcript entry to agent events. `window` is the model's context window. */
 /** The part of the harness's live document that holds the answer in progress. */
 const LivePartial = EffectSchema.Struct({
@@ -374,7 +392,7 @@ const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<Age
       return [
         AgentEvent.cases.ToolResult.make({
           callId: message.toolCallId,
-          output: textOf(message).slice(0, 20_000),
+          output: shownOf(message).slice(0, 20_000),
           isError: message.isError,
         }),
       ];
@@ -424,8 +442,10 @@ type Settled =
 
 const text = (value: string): ToolText => ({ output: [{ type: "text" as const, text: value }] });
 
-/** A tool's result: text for the model, and its value for a program that called the tool. */
-type ToolText = Omit<ToolExecutionResult, "output"> & { readonly output: Array<TextContent> };
+/** A tool's result: text or a picture for the model, and its value for a program that called it. */
+type ToolText = Omit<ToolExecutionResult, "output"> & {
+  readonly output: Array<TextContent | ImageContent>;
+};
 
 /** Whether a program (code mode) makes this call: Pi names those `<call>/c<number>`. */
 const fromProgram = (api: { readonly callId: string }) => programOf(api) !== undefined;
@@ -544,7 +564,7 @@ const guarded = async (
   if (blocked !== null) return notRun(api, `a PreToolUse hook blocked it: ${blocked}`);
 
   const result = await run();
-  const output = result.output.map((part) => part.text).join("");
+  const output = result.output.map((part) => (part.type === "text" ? part.text : "")).join("");
 
   const feedback = await toolHook(host, "PostToolUse", key, {
     tool_input: toolInput,
@@ -553,7 +573,10 @@ const guarded = async (
 
   return feedback === null
     ? result
-    : { ...result, ...text(`${output}\n\nPostToolUse hook: ${feedback}`) };
+    : {
+        ...result,
+        output: [...result.output, { type: "text", text: `\n\nPostToolUse hook: ${feedback}` }],
+      };
 };
 
 /** The workspace tools' controls keys. */
@@ -567,7 +590,7 @@ const WORKSPACE_KEYS = {
 /** Tools the controls turn off are left out, so the model never sees them. */
 const offered = (controls: EffectiveControls, key: string) => decide(controls, key) !== "deny";
 
-/** Search for a reviewer, which has no shell unless it runs the change. The others search with bash. */
+/** Search for agents that read code without a shell. The others search with bash. */
 const searchTools = (host: PiHost) =>
   defineExtension({
     name: "farstep.search",
@@ -593,15 +616,14 @@ const searchTools = (host: PiHost) =>
       }),
       defineTool({
         name: "glob",
-        description: "List files under a folder whose name fits a pattern such as *.ts.",
+        description:
+          "List the files under a folder whose path fits a pattern, such as **/* for all, *.ts at any depth or src/**/*.ts. node_modules is left out.",
         parameters: obj({ pattern: str(), path: str() }),
         replay: "safe",
         execute: async (args, api) =>
           guarded(host, api, "read", JSON.stringify(args), async () => {
             const result = await host.runPromise(
-              host.sh(
-                `find ${quoteSh(args.path)} \\( -name .git -o -name node_modules \\) -prune -o -type f -name ${quoteSh(args.pattern)} -print | head -500`,
-              ),
+              host.sh(WorkspaceTools.globScript(args.pattern, args.path)),
             );
 
             return text(result.output === "" ? "No match." : result.output);
@@ -610,71 +632,98 @@ const searchTools = (host: PiHost) =>
     ],
   });
 
-const codingTools = (host: PiHost, controls: EffectiveControls) => {
+/** Tells the model that a call failed, with the same text. */
+const failedWhen = (failed: boolean, result: ToolText): ToolText =>
+  failed ? { ...result, isError: true } : result;
+
+/** `sees`: the model takes pictures as input. `only`: the tools to give, when not all. */
+const codingTools = (
+  host: PiHost,
+  controls: EffectiveControls,
+  sees: boolean,
+  only: ReadonlyArray<string> | null = null,
+) => {
   const shell = (script: string) => host.runPromise(host.sh(script));
+
+  const lookAt = async (path: string, mimeType: string): Promise<ToolText> => {
+    if (!sees) return text(WorkspaceTools.BLIND);
+
+    const { exitCode, output } = await shell(WorkspaceTools.imageScript(path));
+
+    return exitCode === 0
+      ? { output: [{ type: "image", data: output.trim(), mimeType }] }
+      : failedWhen(true, text(output));
+  };
 
   const tools = [
     defineTool({
       name: "bash",
-      description:
-        "Run a shell command in the workspace (/workspace). Returns combined output and exit code.",
-      parameters: obj({ command: str() }),
+      description: `Run a bash command in the workspace. Each call is a new shell that starts in the same folder: for a worker thread, its repository. Returns the exit code and the output. It stops after timeout_seconds (${WorkspaceTools.COMMAND_SECONDS.usual} when not given, ${WorkspaceTools.COMMAND_SECONDS.most} at most). Start a server or a watcher in the background with "&"; it keeps running for later calls. To search code use \`rg\`.`,
+      parameters: obj({ command: str(), timeout_seconds: opt(num()) }),
       execute: async (args, api) =>
-        guarded(host, api, "bash", JSON.stringify(args), async () => {
-          const result = await shell(args.command);
-
-          return text(`exit ${result.exitCode}\n${result.output.slice(-30_000)}`);
-        }),
+        guarded(host, api, "bash", JSON.stringify(args), async () =>
+          text(
+            WorkspaceTools.commandText(
+              await shell(WorkspaceTools.commandScript(args.command, args.timeout_seconds)),
+              args.timeout_seconds,
+            ),
+          ),
+        ),
     }),
     defineTool({
       name: "read",
-      description: "Read a text file from the workspace.",
-      parameters: obj({ path: str() }),
+      description:
+        "Read a file from the workspace. Text comes with line numbers, which are not part of the file; a folder gives its names; a long file comes in parts, so give offset (the first line) and limit to read on. A picture (png, jpg, gif, webp), such as a screenshot, is shown to you.",
+      parameters: obj({ path: str(), offset: opt(num()), limit: opt(num()) }),
       replay: "safe",
       execute: async (args, api) =>
         guarded(host, api, "read", JSON.stringify(args), async () => {
-          const result = await shell(`cat -- ${quoteSh(args.path)}`);
+          const picture = WorkspaceTools.imageTypeOf(args.path);
 
-          return text(result.output.slice(0, 60_000));
+          if (picture !== null) return lookAt(args.path, picture);
+
+          const result = await shell(WorkspaceTools.readScript(args.path, args.offset, args.limit));
+
+          return failedWhen(result.exitCode !== 0, text(result.output));
         }),
     }),
     defineTool({
       name: "write",
-      description: "Write a whole text file in the workspace, creating directories.",
+      description:
+        "Write a whole text file in the workspace, creating directories. To change part of a file, use edit.",
       parameters: obj({ path: str(), content: str() }),
       replay: "safe",
       execute: async (args, api) =>
         guarded(host, api, "edit", JSON.stringify(args), async () => {
-          const encoded = btoa(String.fromCodePoint(...new TextEncoder().encode(args.content)));
-
           const result = await shell(
-            `mkdir -p "$(dirname -- ${quoteSh(args.path)})" && printf %s ${quoteSh(encoded)} | base64 -d > ${quoteSh(args.path)}`,
+            WorkspaceTools.writeScript(args.path, Base64.encode(args.content)),
           );
 
-          return text(result.exitCode === 0 ? "written" : result.output);
+          return result.exitCode === 0 ? text("written") : failedWhen(true, text(result.output));
         }),
     }),
     defineTool({
       name: "edit",
-      description: "Replace one exact occurrence of old_text with new_text in a file.",
-      parameters: obj({ path: str(), old_text: str(), new_text: str(), note: opt(str()) }),
+      description:
+        "Replace old_text with new_text in a file. old_text must be the exact text of the file, without line numbers, and be there once; set replace_all to change every place.",
+      parameters: obj({
+        path: str(),
+        old_text: str(),
+        new_text: str(),
+        replace_all: opt(bool()),
+      }),
       execute: async (args, api) =>
         guarded(host, api, "edit", JSON.stringify(args), async () => {
-          const script = `python3 - ${quoteSh(args.path)} <<'PY'
-import sys, json
-p = sys.argv[1]
-old, new = json.loads(${JSON.stringify(JSON.stringify([args.old_text, args.new_text]))})
-s = open(p).read()
-n = s.count(old)
-if n != 1:
-    print(f"old_text found {n} times"); sys.exit(1)
-open(p, "w").write(s.replace(old, new))
-print("edited")
-PY`;
+          const result = await shell(
+            WorkspaceTools.editScript(
+              args.path,
+              args.old_text,
+              args.new_text,
+              args.replace_all === true,
+            ),
+          );
 
-          const result = await shell(script);
-
-          return text(result.output);
+          return failedWhen(result.exitCode !== 0, text(result.output));
         }),
     }),
   ];
@@ -682,6 +731,8 @@ PY`;
   return defineExtension({
     name: "farstep.workspace",
     tools: tools.filter((tool) => {
+      if (only !== null && !only.includes(tool.name)) return false;
+
       const known = Object.entries(WORKSPACE_KEYS).find(([name]) => name === tool.name)?.[1];
 
       return known === undefined || offered(controls, known);
@@ -1178,8 +1229,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const models = modelsFor(provider, host);
 
       const registry = createRegistry();
-      const workspace = codingTools(host, context.controls);
       const model = models.getModel(providerId, context.model);
+      const sees = model?.input.includes("image") === true;
+      const workspace = codingTools(host, context.controls, sees);
       const window = model?.contextWindow ?? null;
       const groups = yield* mcpGroups(host, context.controls);
       const deferred = ToolSearch.deferredServers(groups, window);
@@ -1212,6 +1264,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const extensions = [
         ...(worker ? [workspace, planTools] : []),
         ...(context.kind === "reviewer" ? [workspace, searchTools(host)] : []),
+        ...(context.kind === "orchestrator" && host.readsCode && offered(context.controls, "read")
+          ? [codingTools(host, context.controls, sees, ["read"]), searchTools(host)]
+          : []),
         mcp,
         ...(search === null ? [] : [search]),
         web,

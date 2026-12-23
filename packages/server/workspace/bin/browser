@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import { spawnSync } from "node:child_process";
 import { existsSync, openSync } from "node:fs";
+import { resolve } from "node:path";
 
 const PORT = Number(process.env.FARSTEP_BROWSER_PORT ?? 9230);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -47,7 +48,11 @@ if (!(await up())) {
   }
 }
 
-const [cmd = "help", ...args] = process.argv.slice(2);
+const [cmd = "help", ...given] = process.argv.slice(2);
+
+// The server runs in another folder, so it gets the whole path.
+const args =
+  cmd === "screenshot" ? given.map((arg) => (arg.startsWith("--") ? arg : resolve(arg))) : given;
 
 const response = await fetch(`${BASE}/cmd`, {
   method: "POST",

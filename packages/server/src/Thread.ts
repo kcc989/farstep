@@ -461,6 +461,10 @@ const UPCALL_TRIES = 3;
 export const NO_REPLY_NOTICE =
   "The model ended the turn without a reply. Send the message again, or choose another model.";
 
+/** The project chat reads the project's code, in a workspace that starts when it first does. */
+const readsCode = (current: Meta) =>
+  current.summary.kind === "orchestrator" && (current.context?.repositories ?? []).length > 0;
+
 const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`;
 
 /** The environment's variables as `export` lines, sourced before each agent command. */
@@ -863,7 +867,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
     const shIn = (script: string, env?: Readonly<Record<string, string>>) =>
       Box.sh(
         box,
-        `cd ${WORKSPACE_CWD} && { [ ! -r ${ENV_FILE} ] || . ${ENV_FILE}; } && ${script}`,
+        // The login shell sets its own PATH, which has none of the image's commands.
+        `export PATH="/opt/farstep/bin:/root/.local/bin:$PATH"; cd ${WORKSPACE_CWD} && { [ ! -r ${ENV_FILE} ] || . ${ENV_FILE}; } && ${script}`,
         env,
       ).pipe(
         Effect.map((out) => ({ exitCode: out.exitCode, output: `${out.stdout}${out.stderr}` })),
@@ -1010,7 +1015,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         if (entry === undefined) return yield* Effect.die(new Error("no default entrypoint"));
 
-        return yield* entry({ props });
+        return Box.withHost(yield* entry({ props }));
       });
 
       /** Tell the project something. Best effort for summaries: the project also reads them. */
@@ -1530,6 +1535,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const current = yield* meta;
         const turn = current.turn?.requestId ?? null;
 
+        // The project chat answers from the code as it is now. It has no work of its own there.
+        if (current.summary.kind === "orchestrator" && turn !== null && turn !== followed) {
+          yield* Box.sh(
+            box,
+            placesIn(current)
+              .map(({ dir }) => `git -C /workspace/${quote(dir)} pull -q --ff-only`)
+              .join("\n"),
+            yield* systemEnv,
+          );
+          followed = turn;
+
+          return;
+        }
+
         const stored = placesIn(current).filter((place) => isStored(place.repo));
 
         if (turn === null || turn === followed || stored.length === 0) return;
@@ -1743,6 +1762,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const piHost: PiHost = {
           threadId: current.summary.id,
+          readsCode: readsCode(current),
           hooks: current.context?.claude?.hooks ?? [],
           agents: current.context?.claude?.agents ?? [],
           conversations: {
@@ -1884,6 +1904,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ? BROWSER_PROMPT
                 : "",
           },
+          {
+            key: "repositories",
+            text:
+              readsCode(current) && decide(controls, "read") !== "deny"
+                ? [
+                    "# The project's code",
+                    "You can read it here, on the default branch as it is now:",
+                    ...placesIn(current).map(
+                      ({ repo, dir }) => `- ${repo.slug} in /workspace/${dir}`,
+                    ),
+                  ].join("\n")
+                : "",
+          },
           { key: "github", workspace: true, text: githubPrompt(controls) },
           {
             key: "code-host",
@@ -1907,6 +1940,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             kind,
             model,
             workspace,
+            reads: readsCode(current) && decide(controls, "read") !== "deny",
             runs: runsChange(current),
             now: new Date(),
             timeZone: current.context?.timeZone ?? null,
