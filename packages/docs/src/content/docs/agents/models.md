@@ -62,6 +62,6 @@ The list starts with the newest models that your sign-ins offer, such as the new
 | A project's chat    | **Project settings > General > Orchestrator model** |
 | One thread          | The picker below its message box                    |
 
-**Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model.
+**Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model. **Default** is medium on an API key or ChatGPT, and the vendor's own default in Claude Code.
 
 To see what is left on each plan, open [Usage](/deploy/usage/).
