@@ -192,16 +192,27 @@ const threadPhase = (thread: ThreadSummary): "running" | "waiting" | "stuck" | "
   return thread.report.outcome === "done" ? "finished" : "stuck";
 };
 
+/** GitHub tells of a merge with a webhook, which can come after the thread closed. */
+const MERGE_NEWS_MS = 2 * 60_000;
+
 const phaseOf = (
   goal: Stored,
   issue: Issue,
   thread: ThreadSummary | undefined,
   all: ReadonlyArray<Issue>,
+  now: number,
 ): GoalPhase | "finished" => {
   if (issue.state === "closed") return "done";
 
   if (issue.threadId === null || goal.again.includes(issue.id))
     return waitsFor(issue, all).length > 0 ? "blocked" : "ready";
+
+  if (
+    thread?.state === "Resolved" &&
+    thread.prUrl !== null &&
+    now - thread.updatedAt < MERGE_NEWS_MS
+  )
+    return "running";
 
   // Someone put the work away without a merge: that says something, so it does not start again.
   if (thread === undefined || thread.state === "Resolved") return "stuck";
@@ -221,11 +232,12 @@ const place = (
   goal: Stored,
   issues: ReadonlyArray<Issue>,
   threads: ReadonlyArray<ThreadSummary>,
+  now: number,
 ): ReadonlyArray<Placed> =>
   issuesOf(goal, issues).map((issue) => {
     const thread = threads.find((item) => item.id === issue.threadId);
 
-    return { issue, thread, phase: phaseOf(goal, issue, thread, issues) };
+    return { issue, thread, phase: phaseOf(goal, issue, thread, issues, now) };
   });
 
 /* ---------- what it used ---------- */
@@ -260,7 +272,7 @@ export const clocked = (
   const busy =
     goal.planning !== null ||
     checkPhase(goal, threads) === "running" ||
-    place(goal, issues, threads).some((item) => item.phase === "running");
+    place(goal, issues, threads, now).some((item) => item.phase === "running");
 
   if (busy) return goal.busySince === null ? { ...goal, busySince: now } : goal;
 
@@ -268,6 +280,12 @@ export const clocked = (
     ? goal
     : { ...goal, busySince: null, workedMs: workedOn(goal, now) };
 };
+
+/** The clock stands while the goal is not active, also when a thread still ends its turn. */
+export const halted = (goal: Stored, now: number): Stored =>
+  goal.state === "active" || goal.busySince === null
+    ? goal
+    : { ...goal, busySince: null, workedMs: workedOn(goal, now) };
 
 /* ---------- what comes next ---------- */
 
@@ -323,7 +341,7 @@ export const next = (
   const pause = (reason: string, failures = goal.failures) =>
     Step.cases.Pause.make({ reason, failures });
 
-  const placed = place(goal, issues, threads);
+  const placed = place(goal, issues, threads, now);
   const at = (phase: Placed["phase"]) => placed.filter((item) => item.phase === phase);
   const finished = at("finished")[0];
 
@@ -537,7 +555,7 @@ export const view = (
   reason: goal.reason,
   planning: goal.state === "active" && goal.planning !== null,
   checkThreadId: goal.check?.threadId ?? null,
-  work: place(goal, issues, threads).map(({ issue, phase }): GoalWork => ({
+  work: place(goal, issues, threads, now).map(({ issue, phase }): GoalWork => ({
     issueId: issue.id,
     number: issue.number,
     title: issue.title,

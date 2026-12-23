@@ -7,7 +7,7 @@ The **Issues** tab beside the project chat holds work you want to do later. An i
 
 1. Press **New issue**. Describe the problem or the idea. The agent reads this, so say what done looks like.
 2. Press **Start work** when you are ready. A thread starts with the issue as its task, and the issue shows the thread's state.
-3. Merge the change. For code stored in Farstep, the issue closes by itself. After a merge on GitHub, close the issue yourself.
+3. Merge the change. The issue closes by itself.
 
 If you resolve the thread without a merge, the issue is open again and shows **Start again**.
 

@@ -42,13 +42,17 @@ Only a person starts a goal, changes it, raises a limit, or says that it is met.
 project chat's agent can propose, plan and pause. Other threads can read the goal. Only
 the thread that checks can give results. A project has one goal at a time.
 
+## Events
+
+`goal.finished` and `goal.waiting` start automations (docs/automations.md). An issue that
+is written as a step of a goal emits no `issue.opened`, so that an automation does not do
+the same work.
+
 ## Limits
 
 - The money limit is checked between steps, so threads that already run can go over it.
   Runs on a subscription count at the price the run reports.
 - A goal has at most 60 issues, and 20 criteria.
-- A pull request merged on GitHub does not close its issue (docs/issues.md). The goal
-  then treats that issue as closed without a merge, and its planner looks at it.
 
 Code: `packages/contract/src/Goal.ts`; `lib/Goals.ts` (what comes next, pure),
 `lib/GoalRuns.ts` (records and steps) and `lib/GoalTools.ts` in `packages/server/src`;

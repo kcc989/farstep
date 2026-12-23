@@ -192,6 +192,8 @@ pub struct Data {
     pub general_memory: Vec<MemoryFile>,
     /// Every commit of the memory on show (general, or the project's), newest first.
     pub memory_activity: Vec<crate::generated::contract::MemoryVersion>,
+    /// Whether the memory on show learns from threads (`None`: not known).
+    pub memory_learning: Option<bool>,
     pub memory_files: usize,
     /// Skills, subagents, commands and settings, on Skills and plugins.
     pub customization: Option<ProjectCustomization>,
@@ -2259,6 +2261,11 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         _ => None,
     };
     if let Some(project_id) = memory_scope {
+        data_out.memory_learning = client
+            .call::<crate::generated::contract::GetMemoryLearning>(
+                &crate::generated::contract::GetMemoryLearningPayload { project_id: project_id.clone() },
+            )
+            .ok();
         data_out.memory_activity = client
             .call::<crate::generated::contract::MemoryHistory>(&crate::generated::contract::MemoryHistoryPayload {
                 project_id,

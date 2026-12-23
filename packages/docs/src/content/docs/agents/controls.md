@@ -22,7 +22,7 @@ An agent's tools for these two actions ask you each time:
 
 ## Farstep's own tools
 
-Agents can also use Farstep itself. They can start and message other threads, work on issues, read changes, read and rerun checks, set reminders and scheduled tasks, and ask you a question with choices. They never see the value of a variable or a secret. The [limits](/reference/limits/) stop a runaway agent.
+Agents can also use Farstep itself. They can start and message other threads, work on issues, read changes, read and rerun checks, set reminders and automations, and ask you a question with choices. They never see the value of a variable or a secret. The [limits](/reference/limits/) stop a runaway agent.
 
 ## Rules for each tool
 

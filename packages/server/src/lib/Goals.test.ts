@@ -122,6 +122,13 @@ it("closes finished work without a change, and waits for a merge of the rest", (
   expect(next(active, [taken(1)], [open])).toBe("wait");
 });
 
+it("gives a merge on GitHub time to close its issue", () => {
+  const gone = thread(1, { state: "Resolved", prUrl: "https://github.com/acme/app/pull/1" });
+
+  expect(next(active, [taken(1)], [gone], 60_000)).toBe("wait");
+  expect(next(active, [taken(1)], [gone], HOUR)).toBe("plan");
+});
+
 it("lets the planner look at a failure once, and asks a person after the second", () => {
   const goal = { ...active, ended: { thr_1: "run_1" } };
 

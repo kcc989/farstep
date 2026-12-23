@@ -16,7 +16,7 @@ The ring below a message box shows the current chat's context. Press it to see w
 
 ## Run history
 
-**Usage > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which scheduled task costs the most. Each project keeps its newest 2,000 runs.
+**Usage > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which automation costs the most. Each project keeps its newest 2,000 runs.
 
 ## What Cloudflare bills
 

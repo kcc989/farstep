@@ -67,7 +67,7 @@ export default defineConfig({
             "use/context",
             "use/memory",
             "use/artifacts",
-            "use/schedules",
+            "use/automations",
             "use/browser",
             "use/sharing",
             "use/shortcuts",

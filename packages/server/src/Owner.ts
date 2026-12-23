@@ -488,6 +488,22 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               yield* addId(`github:deploys:${slug.toLowerCase()}`, projectId);
           }),
 
+        /** The projects that use a GitHub repository: they hear of its issues and changes. */
+        githubProjects: (slug: string) => ids(`github:projects:${slug.toLowerCase()}`),
+
+        noteGithubProjects: (
+          projectId: string,
+          before: ReadonlyArray<string>,
+          after: ReadonlyArray<string>,
+        ) =>
+          Effect.gen(function* () {
+            for (const slug of before)
+              yield* removeId(`github:projects:${slug.toLowerCase()}`, projectId);
+
+            for (const slug of after)
+              yield* addId(`github:projects:${slug.toLowerCase()}`, projectId);
+          }),
+
         /* ---------- Linear ---------- */
 
         linearApp: () => kv.get(LinearAppRecord, "linear:app").pipe(Effect.map(Option.getOrNull)),
@@ -815,6 +831,12 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             .pipe(Effect.map((rows) => rows.map(([, note]) => note).slice(-50))),
 
         watchNotifications: () => Stream.fromPubSub(notifications),
+
+        /** Whether general memory learns from what this person writes. On until they turn it off. */
+        learning: () =>
+          kv.get(Schema.Boolean, "learning").pipe(Effect.map(Option.getOrElse(() => true))),
+
+        setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
 
         /** Whether this person takes part in the System One trial. Off until they turn it on. */
         trial: () => trial,

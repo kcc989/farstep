@@ -15,13 +15,16 @@ import * as Schema from "effect/Schema";
 
 const API = "https://api.cloudflare.com/client/v4/accounts";
 
-/** The profile of one scope: `general`, or `project-<id>`. */
-export const profileOf = (projectId: string | null) =>
-  projectId === null
-    ? "general"
-    : projectId.startsWith("general-")
-      ? projectId
-      : `project-${projectId}`;
+/**
+ * The profile of a project. A profile name takes only lowercase letters, digits and inner
+ * hyphens, and a project id has an underscore.
+ */
+export const profileOf = (projectId: string) =>
+  `project-${projectId}`
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-")
+    .replaceAll(/^-+|-+$/g, "")
+    .slice(0, 100);
 
 export interface Message {
   readonly role: "user" | "assistant";
@@ -124,16 +127,26 @@ export const make = Effect.gen(function* () {
         response = yield* Effect.tryPromise(send);
       }
 
-      if (!response.ok) return null;
+      if (!response.ok) {
+        const why = yield* Effect.tryPromise(() => response.text());
+
+        yield* Effect.logWarning(`agent memory: HTTP ${response.status} ${why.slice(0, 300)}`);
+
+        return null;
+      }
 
       return yield* Effect.tryPromise(() => response.text());
-    }).pipe(Effect.catch(() => Effect.succeed(null)));
+    }).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("agent memory: not reached", cause).pipe(Effect.as(null)),
+      ),
+    );
 
   return {
     enabled: () => config() !== null,
 
-    /** Hand one finished turn to a profile. Idempotent for the same session and messages. */
-    ingest: (projectId: string | null, sessionId: string, messages: ReadonlyArray<Message>) =>
+    /** Hand finished turns to a profile. Idempotent for the same session and messages. */
+    ingest: (projectId: string, sessionId: string, messages: ReadonlyArray<Message>) =>
       call(`/profiles/${profileOf(projectId)}/ingest`, {
         sessionId: sessionId.slice(0, 64),
         messages: messages.flatMap((message) =>
@@ -144,7 +157,7 @@ export const make = Effect.gen(function* () {
       }).pipe(Effect.asVoid),
 
     /** A grounded answer from one profile, or null when Agent Memory is off or fails. */
-    recall: (projectId: string | null, query: string) =>
+    recall: (projectId: string, query: string) =>
       call(`/profiles/${profileOf(projectId)}/recall`, {
         query: query.slice(0, QUERY_LIMIT),
         thinkingLevel: "low",

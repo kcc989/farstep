@@ -1,3 +1,4 @@
+import type { EventDraft } from "@farstep/contract/Automation";
 import type { Goal, GoalAction, GoalDraft } from "@farstep/contract/Goal";
 import { GoalId, IssueId, type ProjectId, type ThreadId } from "@farstep/contract/Ids";
 import type { Issue } from "@farstep/contract/Issue";
@@ -47,6 +48,7 @@ export interface Deps {
     title: string,
     body: string,
   ) => Effect.Effect<void, never, RuntimeContext>;
+  readonly emit: (event: EventDraft) => Effect.Effect<void, never, RuntimeContext>;
   readonly stopThread: (id: string) => Effect.Effect<void, never, RuntimeContext>;
   /** The thread whose change a reviewer reads, or null. */
   readonly reviewedBy: (reviewer: string) => Effect.Effect<string | null, never, RuntimeContext>;
@@ -97,7 +99,8 @@ export const make = (deps: Deps) => {
 
       if (changed === null) return null;
 
-      const saved = { ...changed, updatedAt: deps.now() };
+      const now = deps.now();
+      const saved = { ...Goals.halted(changed, now), updatedAt: now };
 
       yield* kv.put(Goals.Stored, key(id), saved);
 
@@ -117,6 +120,27 @@ export const make = (deps: Deps) => {
     if ((yield* current)?.state === "active") yield* deps.later("changed", SETTLE_MS);
   });
 
+  /** The end of a goal, or a stop that waits for a person, for the automations that listen. */
+  const emit = (goal: Goals.Stored) =>
+    deps.emit({
+      name: goal.state === "done" ? "goal.finished" : "goal.waiting",
+      key: `${goal.id}:${goal.updatedAt}`,
+      title: goal.outcome.replaceAll(/\s+/g, " ").slice(0, 200),
+      text: [
+        goal.outcome,
+        goal.reason,
+        ...goal.criteria.map((item) => `- [${item.result}] ${item.text}`),
+      ]
+        .filter((part) => part !== null)
+        .join("\n"),
+      url: null,
+      threadId: null,
+      facts: {
+        title: goal.outcome.replaceAll(/\s+/g, " ").slice(0, 200),
+        reason: goal.reason ?? "",
+      },
+    });
+
   /** Tell people that it stopped by itself, or that it is met. */
   const announce = (goal: Goals.Stored) =>
     Effect.gen(function* () {
@@ -128,9 +152,11 @@ export const make = (deps: Deps) => {
           id,
         );
         yield* deps.notify("ReadyForReview", "Goal met", goal.outcome.slice(0, 200));
+        yield* emit(goal);
       } else if (goal.state === "paused" && goal.reason !== null) {
         yield* deps.say(`The goal is paused. ${goal.reason}`, id);
         yield* deps.notify("WaitingOnYou", "The goal is paused", goal.reason);
+        yield* emit(goal);
       }
     });
 
@@ -345,6 +371,8 @@ export const make = (deps: Deps) => {
 
         if (goal === null) return yield* current.pipe(Effect.flatMap(orNull(viewOf)));
 
+        if (action === "finish") yield* emit(goal);
+
         if (action === "stop") {
           const working = (yield* deps.threads).filter(
             (thread) => goal.threadIds.includes(thread.id) && thread.state === "Working",
@@ -429,7 +457,9 @@ export const make = (deps: Deps) => {
       }),
 
     /** A run ended somewhere in the project: count its cost, and look at what comes next. */
-    runEnded: (run: Run) =>
+    runEnded: (
+      run: Pick<Run, "id" | "threadId" | "threadKind" | "outcome" | "error" | "costUsd">,
+    ) =>
       Effect.gen(function* () {
         const goal = yield* current;
 
