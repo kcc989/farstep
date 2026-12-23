@@ -162,6 +162,7 @@ import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
+import { beforeMessage, conversationLines, RECENT_ENTRIES, recentOf } from "./lib/Recent.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -285,6 +286,11 @@ export const TurnContext = Schema.Struct({
   ),
   /** Settings and project layers of agent controls; the chat's own layer goes on top. */
   controls: Schema.optionalKey(Schema.Array(Controls)),
+  /**
+   * Each turn starts in a new model context that holds only the prompt and the recent
+   * conversation (`recentOf`), so the chat never fills its window. The project chat.
+   */
+  freshTurns: Schema.optionalKey(Schema.Boolean),
   /** The space that keeps the System One trial's records. Null: the trial is off. */
   trial: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   /** The space of the project, whose credentials the thread may use. Missing on older contexts. */
@@ -461,6 +467,10 @@ const MAX_FAILURES = 5;
 /** A route or relay the project did not take is tried this many times before the chat says so. */
 const UPCALL_TRIES = 3;
 
+/** What the owner reads when the agent compacted its context by itself. */
+export const AUTO_COMPACT_NOTICE =
+  "Context compacted: the agent now works from a summary of the earlier turns. This chat still shows all of them.";
+
 /** What the chat shows when a turn ends with no text from the model and no error. */
 export const NO_REPLY_NOTICE =
   "The model ended the turn without a reply. Send the message again, or choose another model.";
@@ -502,42 +512,6 @@ const CARRY_LIMIT = 60_000;
 /** Entries in one storage read, and the most reads, when another agent reads this thread. */
 const READ_PAGE = 200;
 const READ_PAGES = 10;
-
-/** The conversation as text, one item for each entry that says something. */
-const conversationLines = (entries: ReadonlyArray<Entry>) =>
-  entries.flatMap((entry): ReadonlyArray<string> =>
-    Entry.match(entry, {
-      User: (value) => [
-        value.author === undefined
-          ? `Owner: ${value.text}`
-          : Team.withAuthor(value.text, value.author),
-      ],
-      Assistant: (value) => [
-        `${value.shell === true ? "Output of the owner's command" : "You"}: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
-        ...(value.reactions ?? []).map(
-          (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
-        ),
-      ],
-      Thinking: () => [],
-      ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
-      ToolResult: (value) => [
-        `${value.isError ? "Tool error" : "Tool result"}: ${value.output.slice(0, 500)}`,
-      ],
-      Routed: (value) => [`You ${value.action} thread "${value.title}".`],
-      Report: (value) => [`Report from a thread: ${value.report.summary.slice(0, 500)}`],
-      Message: (value) => [
-        `${value.direction === "in" ? "Message from" : "Message to"} thread "${value.title}": ${value.text}`,
-      ],
-      StateChanged: () => [],
-      Artifact: (value) => [`You saved artifact "${value.title}" (${value.artifactId}).`],
-      Notice: (value) => [`Notice: ${value.text}`],
-      McpInput: () => [],
-      McpInputDone: () => [],
-      McpApp: () => [],
-      Approval: () => [],
-      ApprovalDone: () => [],
-    }),
-  );
 
 /**
  * The earlier conversation as text for a new provider session, after a rewind or a fork.
@@ -2248,6 +2222,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               yield* setSummary({ context });
             }),
+          Compacted: (value) => {
+            compacted = true;
+
+            // `/compact` says so in its own reply; a compaction the agent chose needs a line.
+            return value.auto
+              ? append(Entry.cases.Notice.make({ id: "", at: 0, text: AUTO_COMPACT_NOTICE }))
+              : Effect.void;
+          },
           TurnEnded: (value) =>
             value.error === null
               ? Effect.void
@@ -2967,16 +2949,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A command must open the message, so its turn leaves the news for the next one.
           const tells = keepsPrompt(provider) && !turn.text.startsWith("/");
           const promptOfTurn = promptNow(current, provider, choiceOf(current)?.model ?? "unknown");
+          // A turn in a new context, which hears only the prompt the session started with.
+          const fresh = current.context?.freshTurns === true && !turn.text.startsWith("/");
+          const toldBefore = tells ? yield* toldAt(promptKey) : null;
+          const heard = fresh ? toldBefore?.first : toldBefore?.now;
 
-          const update =
-            turn.update ??
-            (tells ? Prompt.changes((yield* toldAt(promptKey))?.now ?? [], promptOfTurn) : "");
+          const update = turn.update ?? (tells ? Prompt.changes(heard ?? [], promptOfTurn) : "");
 
           const input = {
             // A command goes alone: the CLI only reads it at the start of the prompt.
             text: compacting ? turn.text : `${update}${turn.prefix ?? ""}${spoken(turn)}`,
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
+            newContext: fresh,
           };
 
           // Check the credential before any work, so a failure lands in WaitingOnYou.
@@ -3290,7 +3275,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           } else {
             if (current.carry !== undefined && current.carry !== "")
               turn = { ...turn, prefix: current.carry };
-            else {
+            else if (current.context?.freshTurns === true && !next.text.startsWith("/")) {
+              // A new context each turn: the recent conversation before this message comes with it.
+              // A command must open the message, so its turn goes on in the last context.
+              const said = yield* entriesAfter(Math.max(0, current.seq - RECENT_ENTRIES));
+
+              turn = {
+                ...turn,
+                prefix: recentOf(next.waiting === true ? said : beforeMessage(said, next.text)),
+              };
+            } else {
               // Another model or credential (the owner's pick, or the routing between the
               // Anthropic key and the Claude subscription) opens a session that knows nothing.
               const choice = choiceOf(current);

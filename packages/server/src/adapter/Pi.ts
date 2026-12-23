@@ -77,6 +77,7 @@ import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
+import * as ContextBudget from "../lib/ContextBudget.ts";
 import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
 import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
@@ -362,7 +363,32 @@ export const partialPage = (live: ConversationView["docs"][string] | undefined):
   });
 };
 
-const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
+/** Pi Durable's compaction summary entry (`CompactionEntry`): its data says why it ran. */
+const COMPACTION_ENTRY = "pi.compaction";
+
+const decodeCompactionData = EffectSchema.decodeUnknownOption(
+  EffectSchema.Struct({ reason: EffectSchema.String }),
+);
+
+/** A compaction summary is a user message to the model, but news to the thread. */
+export const compactedOf = (record: Pick<EntryRecord, "kind" | "data">) => {
+  if (record.kind !== COMPACTION_ENTRY) return null;
+
+  const reason = Option.match(decodeCompactionData(record.data), {
+    onNone: () => null,
+    onSome: (data) => data.reason,
+  });
+
+  return AgentEvent.cases.Compacted.make({ auto: reason !== "manual" });
+};
+
+const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> => {
+  const compacted = compactedOf(record);
+
+  return compacted !== null ? [compacted] : modelEventsOf(record, window);
+};
+
+const modelEventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
   (record.model ?? []).flatMap((message): ReadonlyArray<AgentEvent> => {
     if (message.role === "assistant") {
       const usage = AgentEvent.cases.Usage.make({
@@ -1398,12 +1424,13 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       // The chat's effort, as the model's nearest thinking level.
       // The extensions too: a conversation keeps the list it was made with, and tool search
-      // comes and goes with the connected servers.
+      // comes and goes with the connected servers. And when it compacts, for this model's window.
       yield* Effect.tryPromise({
         try: () =>
           conversation.configure(
             {
               extensions,
+              compaction: ContextBudget.compactionFor(window, context.kind),
               thinkingLevel: thinkingOf(model, context.controls.effort),
             },
             ctx,
@@ -1639,6 +1666,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
             const cut = await host.runPromise(host.stopped.get);
             const expanded = await host.runPromise(host.mcp.expand(prompt));
+
+            // A new context for this turn. Only on the first delivery: a resubmit after eviction
+            // has the same request id, and the reset it would add could hide its own message.
+            if (fresh && input.newContext === true) await conversation.reset(undefined, ctx);
 
             const told =
               cut?.generation === context.generation ? afterStop(expanded, cut.text) : expanded;

@@ -86,6 +86,11 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
+Context: the project chat starts each turn in a new model context with its prompt and the recent
+conversation (`lib/Recent.ts`), like the Claude Code Projects coordinator, so it never fills its
+window. Other threads keep their history and compact: Mode A at a budget from the model's window
+(`lib/ContextBudget.ts`), Claude Code by itself; Antigravity cannot compact.
+
 ### Code in the project chat
 
 A project chat on a Mode A model reads code with `read`, `grep` and `glob`. It needs no container

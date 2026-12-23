@@ -1399,6 +1399,9 @@ This project is shared, so it has no general memory: use only the project scope,
             ...environmentContext,
             claude,
             controls: layers,
+            // Like the Claude Code Projects coordinator: each turn starts from the recent
+            // conversation, the thread list and memory, never from its whole history.
+            freshTurns: kind === "orchestrator",
           };
 
           return context;
