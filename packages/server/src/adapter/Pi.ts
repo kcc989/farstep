@@ -517,7 +517,7 @@ const WORKSPACE_KEYS = {
 /** Tools the controls turn off are left out, so the model never sees them. */
 const offered = (controls: EffectiveControls, key: string) => decide(controls, key) !== "deny";
 
-/** Search for an agent that has no shell: a reviewer. The others search with bash. */
+/** Search for a reviewer, which has no shell unless it runs the change. The others search with bash. */
 const searchTools = (host: PiHost) =>
   defineExtension({
     name: "farstep.search",

@@ -1546,6 +1546,38 @@ pub struct Finding {
     pub note: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ProofSource {
+    #[serde(rename = "project")]
+    Project,
+    #[serde(rename = "change")]
+    Change,
+    #[serde(rename = "task")]
+    Task,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ProofResult {
+    #[serde(rename = "passed")]
+    Passed,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "blocked")]
+    Blocked,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Proof {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub source: ProofSource,
+    pub result: ProofResult,
+    pub notes: String,
+    pub output: String,
+    pub shots: Vec<Attachment>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Review {
     pub id: String,
@@ -1564,6 +1596,10 @@ pub struct Review {
     #[serde(default)]
     pub problem: Option<String>,
     pub findings: Vec<Finding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<Vec<Proof>>,
+    #[serde(rename = "proofHead", default, skip_serializing_if = "Option::is_none")]
+    pub proof_head: Option<String>,
     pub rounds: Num,
     #[serde(rename = "startedAt")]
     pub started_at: Num,
@@ -1598,9 +1634,19 @@ pub struct SetFindingPayload {
     pub status: SetFindingPayloadStatus,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReviewAgentKind {
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "verify")]
+    Verify,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewAgent {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ReviewAgentKind>,
     pub name: String,
     pub instructions: String,
     pub enabled: bool,
