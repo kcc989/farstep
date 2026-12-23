@@ -1842,7 +1842,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
             report: (report) => stub.keepReport(report),
             refusal: (tool) => stub.refusalOf(tool),
             threads: project.threads(),
-            start: (title, task) => project.agentStart(threadId, title, task),
+            start: (title, task, wanted) => project.agentStart(threadId, title, task, wanted),
+            act: (id, action) => {
+              const target = threads.getByName(id);
+
+              if (action === "stop") return target.stop("the project chat");
+
+              return action === "resolve" ? target.resolve() : target.reopen();
+            },
+            rename: (id, title) => threads.getByName(id).relabel({ title }),
             conversation: (id, before) => threads.getByName(id).conversation(before),
             message: (to, message) =>
               project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
