@@ -13,6 +13,7 @@ import {
 } from "@farstep/contract/Automation";
 import { type Environment, NetworkAccess, parseEnv } from "@farstep/contract/Environment";
 import { AutomationId } from "@farstep/contract/Ids";
+import { GRANT_TOOL, grantProblem, type GrantRequest } from "@farstep/contract/Merge";
 import type { Project } from "@farstep/contract/Project";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -60,9 +61,13 @@ export interface Deps {
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
-  readonly saveInstructions: (text: string) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
   readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
+  /** Save the grant that a person just confirmed. */
+  readonly grantMerges: (
+    until: number,
+    allPaths: boolean,
+  ) => Effect.Effect<void, never, RuntimeContext>;
   /** Put a question to the owner. A string is why not. */
   readonly ask: (
     question: string,
@@ -218,10 +223,27 @@ export const PROJECT_TOOLS = [
     true,
   ),
   tool(
-    SETTINGS_TOOL,
-    "Change the project's instructions or its environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request.",
+    GRANT_TOOL,
+    'Ask the owner for a time in which finished changes merge without a question. Call it only when the owner said so in this chat, such as "merge on your own until 9 PM". They confirm it on a card; it ends by itself. You cannot change the merge rule: the owner does that in Project settings.',
     {
-      instructions: { type: "string", description: "Replaces the project's instructions." },
+      until: {
+        type: "string",
+        description:
+          "The end, as an ISO time with its offset, such as 2027-01-15T21:00:00-05:00. At most 24 hours from now.",
+      },
+      allPaths: {
+        type: "boolean",
+        description:
+          "Also changes to the paths that always ask, such as migrations. Only when the owner named them.",
+      },
+    },
+    ["until"],
+    false,
+  ),
+  tool(
+    SETTINGS_TOOL,
+    "Change the project's environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
       packageManagers: { type: "boolean", description: "Allow the package registries." },
@@ -261,7 +283,6 @@ export const Args = Schema.Struct({
   question: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
   paths: Schema.optional(Schema.Array(Schema.String)),
-  instructions: Schema.optional(Schema.String),
   setupScript: Schema.optional(Schema.String),
   network: Schema.optional(NetworkAccess),
   packageManagers: Schema.optional(Schema.Boolean),
@@ -273,6 +294,8 @@ export const Args = Schema.Struct({
   reason: Schema.optional(Schema.String),
   emoji: Schema.optional(Schema.String),
   remove: Schema.optional(Schema.Boolean),
+  until: Schema.optional(Schema.String),
+  allPaths: Schema.optional(Schema.Boolean),
 });
 
 type Args = typeof Args.Type;
@@ -496,45 +519,64 @@ export const changed = (environment: Environment, args: Args): Environment | str
 
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const { instructions, ...rest } = args;
-
     const change = {
-      setupScript: rest.setupScript,
-      network: rest.network,
-      packageManagers: rest.packageManagers,
-      addHosts: rest.addHosts,
-      removeHosts: rest.removeHosts,
-      setVariables: rest.setVariables,
+      setupScript: args.setupScript,
+      network: args.network,
+      packageManagers: args.packageManagers,
+      addHosts: args.addHosts,
+      removeHosts: args.removeHosts,
+      setVariables: args.setVariables,
     };
 
-    const touches = Object.values(change).some((value) => value !== undefined);
+    if (Object.values(change).every((value) => value === undefined))
+      return fail("Give at least one change.");
 
-    if (!touches && instructions === undefined) return fail("Give at least one change.");
+    const environment = yield* deps.environment;
 
-    const environment = touches ? yield* deps.environment : null;
-
-    if (touches && environment === null)
+    if (environment === null)
       return fail(
         "The project has no environment of its own. Ask the owner to choose or create one in the project's settings.",
       );
 
-    const next = environment === null ? null : changed(environment, args);
+    const next = changed(environment, args);
 
     if (Schema.is(Schema.String)(next)) return fail(next);
 
     // An environment can serve several projects: the owner sees which one changes.
     const verdict = yield* deps.approve(
       SETTINGS_TOOL,
-      JSON.stringify({ environment: environment?.name, ...change, instructions }),
+      JSON.stringify({ environment: environment.name, ...change }),
     );
 
     if (!verdict.ok) return fail(verdict.message);
 
-    if (next !== null) yield* deps.saveEnvironment(next);
-
-    if (instructions !== undefined) yield* deps.saveInstructions(instructions);
+    yield* deps.saveEnvironment(next);
 
     return ok("Saved. A workspace that runs already keeps its setup; new ones get the change.");
+  });
+
+/** A person's own words can give a grant, but only their answer on the card makes it. */
+const askGrant = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const until = Date.parse(args.until ?? "");
+    const problem = grantProblem(until, deps.now());
+
+    if (problem !== null) return fail(problem);
+
+    const asked: GrantRequest = {
+      until: new Date(until).toISOString(),
+      allPaths: args.allPaths === true,
+    };
+
+    const verdict = yield* deps.approve(GRANT_TOOL, JSON.stringify(asked));
+
+    if (!verdict.ok) return fail(verdict.message);
+
+    yield* deps.grantMerges(until, asked.allPaths);
+
+    return ok(
+      "Done. Until then, finished changes with a report of done go into the merge queue by themselves. You need no change_merge for them.",
+    );
   });
 
 const requestSecret = (deps: Deps, args: Args) =>
@@ -592,6 +634,9 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
       case "settings_read":
         return yield* readSettings(deps);
+
+      case GRANT_TOOL:
+        return yield* askGrant(deps, args);
 
       case SETTINGS_TOOL:
         return yield* updateSettings(deps, args);

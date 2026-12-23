@@ -20,6 +20,7 @@ export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 export const PipelinesTag = Query.Tag("pipelines");
 export const ReviewsTag = Query.Tag("reviews");
+const MergesTag = Query.Tag("merges");
 
 /*
  * Queries and stream queries: fetched and cached by the runtime, never copied into a Model.
@@ -413,8 +414,49 @@ export class LandThread extends UiRpc.CommandService<LandThread>()("farstep/Land
   group: Api,
   client: ApiClient,
   tag: "LandThread",
-  invalidates: () => [ThreadsTag],
+  invalidates: () => [ThreadsTag, MergesTag],
 }) {}
+
+/** The merge rule, a grant, the queue and the last merges of a project. */
+export class GetMerges extends UiRpc.QueryService<GetMerges>()("farstep/GetMerges", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetMerges",
+  tags: [MergesTag],
+  staleTime: "3 seconds",
+  refetchInterval: "6 seconds",
+}) {}
+
+export class SaveMergeRule extends UiRpc.CommandService<SaveMergeRule>()("farstep/SaveMergeRule", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveMergeRule",
+  invalidates: () => [MergesTag],
+}) {}
+
+export class GrantMerges extends UiRpc.CommandService<GrantMerges>()("farstep/GrantMerges", {
+  group: Api,
+  client: ApiClient,
+  tag: "GrantMerges",
+  invalidates: () => [MergesTag],
+}) {}
+
+export class QueueMerge extends UiRpc.CommandService<QueueMerge>()("farstep/QueueMerge", {
+  group: Api,
+  client: ApiClient,
+  tag: "QueueMerge",
+  invalidates: () => [MergesTag, ThreadsTag],
+}) {}
+
+export class AnswerBrokenMerge extends UiRpc.CommandService<AnswerBrokenMerge>()(
+  "farstep/AnswerBrokenMerge",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerBrokenMerge",
+    invalidates: () => [MergesTag, ThreadsTag],
+  },
+) {}
 
 export class SetAutoFix extends UiRpc.CommandService<SetAutoFix>()("farstep/SetAutoFix", {
   group: Api,
@@ -899,6 +941,26 @@ export class ListCustomizations extends UiRpc.QueryService<ListCustomizations>()
     // Any file change can be a .claude change.
     tags: [CustomizationsTag, FilesTag],
     staleTime: "10 seconds",
+  },
+) {}
+
+export class ListAgentEdits extends UiRpc.QueryService<ListAgentEdits>()("farstep/ListAgentEdits", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListAgentEdits",
+  tags: [CustomizationsTag],
+  staleTime: "5 seconds",
+  refetchInterval: "20 seconds",
+}) {}
+
+export class DecideAgentEdit extends UiRpc.CommandService<DecideAgentEdit>()(
+  "farstep/DecideAgentEdit",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DecideAgentEdit",
+    // It can change a file or the project's instructions.
+    invalidates: () => [CustomizationsTag, FilesTag, ProjectsTag],
   },
 ) {}
 

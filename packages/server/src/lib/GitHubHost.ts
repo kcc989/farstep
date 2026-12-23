@@ -21,6 +21,8 @@ const PullAnswer = Schema.Struct({
   body: Schema.NullOr(Schema.String),
   state: Schema.String,
   merged: Schema.Boolean,
+  /** Before the merge it is a commit that GitHub made to try it. */
+  merge_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
   draft: Schema.optional(Schema.Boolean),
   html_url: Schema.String,
   user: Person,
@@ -159,6 +161,7 @@ export const make = (call: GitHubWork.Call): Host => {
           branch: pull.head.ref,
           head: pull.head.sha,
           base: pull.base.ref,
+          mergeCommit: pull.merged ? (pull.merge_commit_sha ?? null) : null,
         })),
       ),
 
@@ -294,7 +297,7 @@ export const make = (call: GitHubWork.Call): Host => {
         return runs.size > 0;
       }),
 
-    merge: (pull, wanted, head) =>
+    merge: (pull, wanted, head, now = false) =>
       Effect.gen(function* () {
         const { slug, number } = pull;
         const way = yield* MergeMethod.forGitHub(call, slug, pull.base, wanted);
@@ -327,7 +330,7 @@ export const make = (call: GitHubWork.Call): Host => {
 
         if (!moved && found.auto_merge != null) return "waiting" as const;
 
-        const problem = moved ? "" : yield* mergeLater(found.node_id, way, head);
+        const problem = moved || now ? "" : yield* mergeLater(found.node_id, way, head);
 
         if (problem === null) return "waiting" as const;
 

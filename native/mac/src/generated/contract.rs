@@ -616,6 +616,14 @@ pub struct ArtifactTabChange {
     pub icon: ProjectIcon,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentEditRef {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "editId")]
+    pub edit_id: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum McpInputRequestMode {
     #[serde(rename = "form")]
@@ -754,7 +762,13 @@ pub enum Entry {
         tab: Option<ArtifactTabChange>,
     },
     #[serde(rename = "Notice")]
-    Notice { id: String, at: Num, text: String },
+    Notice {
+        id: String,
+        at: Num,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<AgentEditRef>,
+    },
     #[serde(rename = "McpInput")]
     McpInput {
         id: String,
@@ -884,6 +898,186 @@ pub struct StarThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub starred: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MergeRuleMode {
+    #[serde(rename = "ask")]
+    Ask,
+    #[serde(rename = "auto")]
+    Auto,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeRule {
+    pub mode: MergeRuleMode,
+    #[serde(rename = "needsChecks")]
+    pub needs_checks: bool,
+    #[serde(rename = "needsProof")]
+    pub needs_proof: bool,
+    #[serde(rename = "maxLines", default)]
+    pub max_lines: Option<Num>,
+    #[serde(rename = "askPaths")]
+    pub ask_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeRules {
+    pub project: MergeRule,
+    pub repositories: std::collections::BTreeMap<String, MergeRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeGrant {
+    pub until: Num,
+    #[serde(rename = "allPaths")]
+    pub all_paths: bool,
+    #[serde(default)]
+    pub by: Option<Author>,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum QueuedMergeState {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "merging")]
+    Merging,
+    #[serde(rename = "fixing")]
+    Fixing,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+pub enum MergeAllowed {
+    #[serde(rename = "Person")]
+    Person {
+        #[serde(default)]
+        by: Option<Author>,
+    },
+    #[serde(rename = "Approval")]
+    Approval {
+        head: String,
+        #[serde(default)]
+        patch: Option<String>,
+    },
+    #[serde(rename = "Rule")]
+    Rule,
+    #[serde(rename = "Grant")]
+    Grant {
+        #[serde(default)]
+        by: Option<Author>,
+        until: Num,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueuedMerge {
+    pub id: String,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub title: String,
+    pub repository: String,
+    pub state: QueuedMergeState,
+    pub note: String,
+    pub allowed: MergeAllowed,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HeldMerge {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub repository: String,
+    pub head: String,
+    pub reason: String,
+    #[serde(rename = "forReview")]
+    pub for_review: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MergeRecordAfter {
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "passed")]
+    Passed,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MergeRecord {
+    pub id: String,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub title: String,
+    pub repository: String,
+    #[serde(default)]
+    pub commit: Option<String>,
+    pub allowed: MergeAllowed,
+    pub at: Num,
+    pub after: MergeRecordAfter,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(rename = "revertThreadId", default)]
+    pub revert_thread_id: Option<String>,
+    pub dismissed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Merges {
+    pub rules: MergeRules,
+    #[serde(default)]
+    pub grant: Option<MergeGrant>,
+    pub queue: Vec<QueuedMerge>,
+    pub held: Vec<HeldMerge>,
+    pub records: Vec<MergeRecord>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveMergeRulePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default)]
+    pub repository: Option<String>,
+    #[serde(default)]
+    pub rule: Option<MergeRule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GrantMergesPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default)]
+    pub until: Option<Num>,
+    #[serde(rename = "allPaths")]
+    pub all_paths: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueueMergePayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub on: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AnswerBrokenMergePayloadAnswer {
+    #[serde(rename = "revert")]
+    Revert,
+    #[serde(rename = "dismiss")]
+    Dismiss,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerBrokenMergePayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "recordId")]
+    pub record_id: String,
+    pub answer: AnswerBrokenMergePayloadAnswer,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1333,6 +1527,13 @@ pub struct ProbeResult {
     pub program_try: Option<Option<String>>,
     #[serde(rename = "agyTry", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub agy_try: Option<Option<String>>,
+    #[serde(
+        rename = "claudeWriteStatus",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub claude_write_status: Option<Option<Num>>,
     #[serde(rename = "listedStatus")]
     pub listed_status: Num,
     #[serde(rename = "unlistedStatus")]
@@ -1651,13 +1852,6 @@ pub struct DeleteReviewAgentPayload {
     pub project_id: String,
     #[serde(rename = "agentId")]
     pub agent_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SetAutoFixPayload {
-    #[serde(rename = "threadId")]
-    pub thread_id: String,
-    pub on: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2518,6 +2712,54 @@ pub struct ProjectCustomization {
     pub items: Vec<Customization>,
     pub settings: ClaudeSettings,
     pub version: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AgentEditState {
+    #[serde(rename = "proposed")]
+    Proposed,
+    #[serde(rename = "applied")]
+    Applied,
+    #[serde(rename = "dismissed")]
+    Dismissed,
+    #[serde(rename = "undone")]
+    Undone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentEdit {
+    pub id: String,
+    pub at: Num,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "threadTitle")]
+    pub thread_title: String,
+    pub title: String,
+    pub target: String,
+    pub reason: String,
+    #[serde(default)]
+    pub asks: Option<String>,
+    pub state: AgentEditState,
+    pub patch: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AgentEditAction {
+    #[serde(rename = "apply")]
+    Apply,
+    #[serde(rename = "dismiss")]
+    Dismiss,
+    #[serde(rename = "undo")]
+    Undo,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecideAgentEditPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "editId")]
+    pub edit_id: String,
+    pub action: AgentEditAction,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4066,6 +4308,53 @@ impl Rpc for LandThread {
     type Success = ();
 }
 
+pub type GetMergesPayload = GetProjectPayload;
+
+/// The `GetMerges` RPC.
+pub struct GetMerges;
+
+impl Rpc for GetMerges {
+    const TAG: &'static str = "GetMerges";
+    type Payload = GetMergesPayload;
+    type Success = Merges;
+}
+
+/// The `SaveMergeRule` RPC.
+pub struct SaveMergeRule;
+
+impl Rpc for SaveMergeRule {
+    const TAG: &'static str = "SaveMergeRule";
+    type Payload = SaveMergeRulePayload;
+    type Success = Merges;
+}
+
+/// The `GrantMerges` RPC.
+pub struct GrantMerges;
+
+impl Rpc for GrantMerges {
+    const TAG: &'static str = "GrantMerges";
+    type Payload = GrantMergesPayload;
+    type Success = Merges;
+}
+
+/// The `QueueMerge` RPC.
+pub struct QueueMerge;
+
+impl Rpc for QueueMerge {
+    const TAG: &'static str = "QueueMerge";
+    type Payload = QueueMergePayload;
+    type Success = Merges;
+}
+
+/// The `AnswerBrokenMerge` RPC.
+pub struct AnswerBrokenMerge;
+
+impl Rpc for AnswerBrokenMerge {
+    const TAG: &'static str = "AnswerBrokenMerge";
+    type Payload = AnswerBrokenMergePayload;
+    type Success = Merges;
+}
+
 /// The `CreateCodeRepo` RPC.
 pub struct CreateCodeRepo;
 
@@ -4373,6 +4662,8 @@ impl Rpc for DeleteReviewAgent {
     type Payload = DeleteReviewAgentPayload;
     type Success = Vec<ReviewAgent>;
 }
+
+pub type SetAutoFixPayload = QueueMergePayload;
 
 /// The `SetAutoFix` RPC.
 pub struct SetAutoFix;
@@ -4758,6 +5049,26 @@ impl Rpc for ListCustomizations {
     const TAG: &'static str = "ListCustomizations";
     type Payload = ListCustomizationsPayload;
     type Success = ProjectCustomization;
+}
+
+pub type ListAgentEditsPayload = GetProjectPayload;
+
+/// The `ListAgentEdits` RPC.
+pub struct ListAgentEdits;
+
+impl Rpc for ListAgentEdits {
+    const TAG: &'static str = "ListAgentEdits";
+    type Payload = ListAgentEditsPayload;
+    type Success = Vec<AgentEdit>;
+}
+
+/// The `DecideAgentEdit` RPC.
+pub struct DecideAgentEdit;
+
+impl Rpc for DecideAgentEdit {
+    const TAG: &'static str = "DecideAgentEdit";
+    type Payload = DecideAgentEditPayload;
+    type Success = AgentEdit;
 }
 
 /// The `WriteTextFile` RPC.

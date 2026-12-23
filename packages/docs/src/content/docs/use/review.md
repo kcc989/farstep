@@ -62,6 +62,31 @@ Press **Merge**, or type `/land`.
 
 **Merge method**, in **Project settings > General**, sets how changes go in: as one commit, with a merge commit, or by a rebase. At first it follows each repository. On GitHub, that is squash when the repository allows it, else a method that it does allow. In Farstep, it is one commit.
 
+### Merge when ready
+
+**Merge when ready** puts a change in the merge queue. The queue takes one change at a time for each repository. It brings the change up to date, runs its checks again and merges it when they pass. If there is a conflict or a check fails, the thread fixes it and the change goes on.
+
+The top of the **Threads** panel shows the queue, the changes that wait for your yes, and the last merges with who or what allowed each one.
+
+### Let finished changes merge by themselves
+
+At first, you say yes to each merge. To change that, open **Project settings > General** and set **Merge finished changes** to **By itself**. A change then merges with no question when its thread reports that it is done, its checks pass and its review has no open high finding. It still asks you when:
+
+- it has no checks,
+- it changes more lines than the limit,
+- you turned on **It is proved to work**, and the verifier has not passed it,
+- it changes a file that always asks. At first these are migrations, sign-in code, CI files and the review rules.
+
+A repository can have its own rule.
+
+**When you are away**, use **Merge without asking for a while** on the same page. Pick a time and press **Allow**. It ends by itself, and you can end it sooner. You can also tell your agent "merge on your own until 9 PM", and it asks you to confirm on a card.
+
+Only a person can change the rule or allow a time. An agent cannot.
+
+### When a merge breaks the default branch
+
+If the checks or the deploy fail after a merge, other merges with no question wait. For a change that merged by itself, a thread finds the cause and reverts the change. For a merge that you made, press **Revert** in the Threads panel, or **Go on without a revert**.
+
 ## Code stored in Farstep
 
 A project's code can live in your deployment, with no GitHub account. Farstep keeps it as a git repository in Cloudflare Artifacts.

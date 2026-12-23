@@ -12,9 +12,11 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `goal_read`, `goal_propose`, `goal_pause`                                      | The project's goal (docs/goals.md). Only the project chat proposes and pauses.         |
 | `goal_check`                                                                   | Only the thread that checks a goal: a result with evidence for each criterion.         |
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                    |
-| `change_merge`                                                                 | Merge, always with the owner's approval.                                               |
+| `change_merge`                                                                 | Merge, with the owner's approval unless the merge rule allows it.                      |
+| `merge_grant`                                                                  | Ask the owner to let finished changes merge without a question until a time.           |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
-| `settings_read`, `settings_update`, `secret_request`                           | Instructions and environment. A change always needs the owner's approval.              |
+| `settings_read`, `settings_update`, `secret_request`                           | The environment. A change always needs the owner's approval.                           |
+| `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins and instructions, with Undo.               |
 | `wake_me`, `ask_owner`                                                         | Reminders and a question card.                                                         |
 | `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).          |
 | `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                     |
@@ -29,15 +31,34 @@ use the caller's own change. The same tools work on both hosts.
 
 - The tools pass the same gate as every tool (`lib/Approvals.ts`). The server also applies the
   chat's "off" rules itself, for a CLI that asks no one.
-- `change_merge` and `settings_update` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
+- `change_merge`, `merge_grant` and `settings_update` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
   each time. One yes is good for one call with the same input, and there is no
   "allow in this chat". For a merge the input holds the commit: a push after the approval asks
-  again, and the merge itself takes only that commit.
+  again, and the merge itself takes only that commit. `change_merge` does not ask when the
+  project's merge rule or a grant allows the change (see [merging](merging.md)).
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the
   environment's network access apply. Only repositories of the project can be named. Job logs
   are read by the Api Worker, with the App's token.
 - No tool shows the value of a variable or a secret. `secret_request` asks the owner to add
   one in Settings.
+
+## How agents change the way agents work
+
+`customize` (`lib/AgentEdits.ts`) is the only way in. Each change is an `AgentEdit` with the
+agent's reason and the changed lines. The project (or the person's general storage) keeps it
+with the text from before, so Undo puts that back. Undo and Apply refuse when someone changed
+the text since. The thread and the project chat show a card, and Plugins > Changes by agents
+lists them all.
+
+| Group            | What                                                                                                                                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| At once          | Text of a skill, subagent or command that only says what to do.                                                                                                                                           |
+| Waits for a yes  | Instructions, hooks, plugins, everything for all projects, files that can run, and a header that sets more than a name and a description (`allowed-tools`, `hooks`, `model`) or text that runs a command. |
+| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                               |
+
+A proposal does not stop the agent: it goes on with its task. `customize_read` shows what the
+owner dismissed or undid, so that it is not proposed again. A chat's rule for
+`mcp__project__customize` (ask or off) holds as for any tool.
 
 ## Reports
 
@@ -78,6 +99,7 @@ A review agent's thread ([review-agents.md](review-agents.md)) gets only `review
 | Messages from one worker                     | 6 an hour, also counting `farstep-message` blocks           |
 | Issues created by one thread                 | 20 an hour                                                  |
 | Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                      |
+| Changes with `customize`                     | 20 an hour in one project; the last 100 are kept            |
 | Automations made by agents                   | 10 in a project; a schedule at most once an hour            |
 
 ## The project chat

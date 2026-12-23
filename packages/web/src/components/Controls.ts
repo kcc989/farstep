@@ -15,6 +15,7 @@ import {
 } from "@farstep/contract/Controls";
 import { type ProjectCustomization } from "@farstep/contract/Customization";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { GRANT_TOOL, GrantRequest } from "@farstep/contract/Merge";
 import { McpConnection } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -32,6 +33,7 @@ import {
 import { icon } from "../ui/Icons.ts";
 import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { FocusField } from "./Focus.ts";
+import { clockOf } from "./Merging.ts";
 
 /* ---------- Words ---------- */
 
@@ -716,6 +718,18 @@ const inputPreview = (input: string) =>
       }),
   });
 
+const GrantInput = Schema.fromJsonString(GrantRequest);
+
+/** What a yes to a time-limited grant means, with the end in the reader's own time. */
+const grantAsked = (tool: string, input: string) =>
+  tool === `mcp__project__${GRANT_TOOL}`
+    ? Option.match(Schema.decodeUnknownOption(GrantInput)(input), {
+        onNone: () => null,
+        onSome: ({ until, allPaths }) =>
+          `Until ${clockOf(Date.parse(until), Date.now())}, finished changes in this project merge without a question to you when their checks pass.${allPaths ? " This includes the files that always ask, such as migrations and sign-in code." : " Files that always ask, such as migrations and sign-in code, still ask."} You can end it at any time.`,
+      })
+    : null;
+
 const CALL_WORDS = {
   once: "Allow once",
   always: "Allow in this chat",
@@ -864,7 +878,9 @@ export const ApprovalCard = Html.component({
             ).class("prose approval-plan")
           : done !== null
             ? null
-            : h.pre.class("approval-input").children(inputPreview(props.input)),
+            : grantAsked(props.tool, props.input) !== null
+              ? h.p.class("approval-text").children(grantAsked(props.tool, props.input))
+              : h.pre.class("approval-input").children(inputPreview(props.input)),
         done !== null
           ? null
           : h.div.class("button-row end").children(

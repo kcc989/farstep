@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { AgentEdit, AgentEditAction } from "./AgentEdit.ts";
 import { Rpc, RpcGroup } from "effect/rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import {
@@ -79,6 +80,7 @@ import {
 import { ScheduledTask } from "./Schedule.ts";
 import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
 import { Issue } from "./Issue.ts";
+import { MergeRule, Merges } from "./Merge.ts";
 import {
   AuthSettings,
   Device,
@@ -315,6 +317,53 @@ const DeleteThread = Rpc.make("DeleteThread", {
   error: ApiError,
 });
 
+/** The merge rule, the grant, the queue and the last merges of a project. */
+const GetMerges = Rpc.make("GetMerges", {
+  payload: { projectId: ProjectId },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Save the project's merge rule, or one repository's own. A null rule: it follows the project. */
+const SaveMergeRule = Rpc.make("SaveMergeRule", {
+  payload: {
+    projectId: ProjectId,
+    repository: Schema.NullOr(Schema.String),
+    rule: Schema.NullOr(MergeRule),
+  },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Merge finished changes without a question until `until`. Null ends the grant now. */
+const GrantMerges = Rpc.make("GrantMerges", {
+  payload: {
+    projectId: ProjectId,
+    until: Schema.NullOr(Schema.Number),
+    allPaths: Schema.Boolean,
+  },
+  success: Merges,
+  error: ApiError,
+});
+
+/** Merge a thread's changes when they are ready (`on`), or take them out of the queue. */
+const QueueMerge = Rpc.make("QueueMerge", {
+  payload: { threadId: ThreadId, on: Schema.Boolean },
+  success: Merges,
+  error: ApiError,
+});
+
+/** After a merge that broke the default branch: start a thread that reverts it, or go on. */
+const AnswerBrokenMerge = Rpc.make("AnswerBrokenMerge", {
+  payload: {
+    projectId: ProjectId,
+    recordId: Schema.String,
+    answer: Schema.Literals(["revert", "dismiss"]),
+  },
+  success: Merges,
+  error: ApiError,
+});
+
 /**
  * Make a repository stored in Farstep and add it to the project. With `importUrl`
  * it starts as a copy of that public git remote; without, with one first commit.
@@ -444,6 +493,11 @@ export const ProbeResult = Schema.Struct({
   programTry: Schema.optional(Schema.String),
   /** What the Antigravity CLI prints for a turn's command with no sign-in: shows a refused flag. */
   agyTry: Schema.optional(Schema.String),
+  /**
+   * HTTP status of a write to `.claude/settings.json` in the project's files, which the
+   * context host refuses. The probe also calls `customize` for a skill and for a hook.
+   */
+  claudeWriteStatus: Schema.optional(Schema.Number),
   /** HTTP status of a request to the listed host, from inside the container. */
   listedStatus: Schema.Number,
   /** HTTP status of a request to an unlisted host; the proxy should answer 403. */
@@ -970,6 +1024,20 @@ const ListFiles = Rpc.make("ListFiles", {
 const ListCustomizations = Rpc.make("ListCustomizations", {
   payload: { projectId: ProjectId },
   success: ProjectCustomization,
+  error: ApiError,
+});
+
+/** What agents changed or proposed in how agents work, newest first. */
+const ListAgentEdits = Rpc.make("ListAgentEdits", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(AgentEdit),
+  error: ApiError,
+});
+
+/** Let a proposed change take effect, turn it down, or undo one that took effect. */
+const DecideAgentEdit = Rpc.make("DecideAgentEdit", {
+  payload: { projectId: ProjectId, editId: Schema.String, action: AgentEditAction },
+  success: AgentEdit,
   error: ApiError,
 });
 
@@ -1795,6 +1863,11 @@ export class Api extends RpcGroup.make(
   StarThread,
   DeleteThread,
   LandThread,
+  GetMerges,
+  SaveMergeRule,
+  GrantMerges,
+  QueueMerge,
+  AnswerBrokenMerge,
   CreateCodeRepo,
   GetCodeRepoAccess,
   GetChangeDiff,
@@ -1867,6 +1940,8 @@ export class Api extends RpcGroup.make(
   ForgetArtifactTool,
   ListFiles,
   ListCustomizations,
+  ListAgentEdits,
+  DecideAgentEdit,
   WriteTextFile,
   PinFile,
   DeleteFile,

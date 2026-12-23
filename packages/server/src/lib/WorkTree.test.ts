@@ -126,3 +126,36 @@ it("gives two repositories of one name their own folders", () => {
 
   expect(WorkTree.placesOf(repos).map((item) => item.dir)).toEqual(["web", "other-web"]);
 });
+
+it.each([APP, NOTES])("takes the newest base into a change, or says why not", (at) => {
+  const { sh, ship } = workspace();
+  const into = `cd /workspace/${at.dir}`;
+  const store = `${at.repo.slug.split("/").at(-1) ?? ""}.git`;
+
+  const onMain = (file: string, text: string) =>
+    sh(
+      `rm -rf main; git clone -q ${store} main; cd main; echo ${text} > ${file}; git add .; git commit -q -m base; git push -q origin main`,
+    );
+
+  sh(WorkTree.checkout(at, WORKER, true));
+  sh(`${into}; echo x > x`);
+
+  const head = ship(at)?.change.head ?? "";
+
+  const follow = (commit: string) =>
+    WorkTree.caughtUp(sh(WorkTree.catchUp(at, WORKER.branch, commit)));
+
+  expect(follow("0".repeat(40))).toBe("moved");
+  expect(follow(head)).toBe("current");
+
+  onMain("b", "b");
+  expect(follow(head)).toBe("updated");
+
+  const next = WorkTree.workOf(at.repo, WORKER.branch, sh(WorkTree.push(at, WORKER.branch)));
+
+  expect(next).toMatchObject({ problem: null, change: { files: 1, insertions: 1 } });
+
+  onMain("x", "other");
+  expect(follow(next?.change.head ?? "")).toBe("conflict");
+  expect(sh(`${into}; git status --porcelain; git rev-parse HEAD`).trim()).toBe(next?.change.head);
+});

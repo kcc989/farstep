@@ -160,7 +160,7 @@ export const accountSettingsOf = (route: AppRoute): SettingsPlace | null =>
   settingsPlaces.find(([is]) => is(route))?.[1] ?? null;
 
 /** The parts of the Plugins page. */
-export const PluginsTab = Schema.Literals(["connections", "skills", "plugins"]);
+export const PluginsTab = Schema.Literals(["connections", "skills", "plugins", "changes"]);
 
 export type PluginsTab = typeof PluginsTab.Type;
 

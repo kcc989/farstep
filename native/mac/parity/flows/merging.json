@@ -1,0 +1,9 @@
+[
+  { "t": 0.4, "type": "scroll", "x": 750, "y": 600, "dy": -620 },
+  { "t": 1.5, "type": "tap", "key": "merge-proof" },
+  { "t": 3.0, "type": "tap", "key": "merge-lines" },
+  { "t": 3.3, "type": "type", "text": "5" },
+  { "t": 4.0, "type": "tap", "key": "merge-save" },
+  { "t": 5.5, "type": "tap", "key": "grant-end" },
+  { "t": 7.5, "type": "mark", "name": "end" }
+]

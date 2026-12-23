@@ -1,0 +1,874 @@
+import type { ThreadId } from "@farstep/contract/Ids";
+import {
+  DEFAULT_MERGE_RULES,
+  grantHolds,
+  HeldMerge,
+  isBroken,
+  MergeAllowed,
+  MergeGrant,
+  MergeRecord,
+  type MergeRule,
+  mergeRuleOf,
+  MergeRules,
+  type Merges,
+  QueuedMerge,
+} from "@farstep/contract/Merge";
+import { Author, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import type { RuntimeContext } from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Kv from "./Kv.ts";
+import * as Rule from "./MergeRule.ts";
+
+/**
+ * The merge queue of one project. It decides which finished change may merge, and lets one
+ * change of each repository merge at a time. The thread of the change does the merge itself:
+ * it gets a ticket, brings the change up to date, waits for the checks, asks here once more
+ * (`mayMerge`) and says how it ended (`ended`). A durable job runs `advance`, and nothing
+ * else starts a merge, so two never start at once.
+ */
+
+/** An open change of a thread. */
+export interface OpenChange {
+  readonly repository: string;
+  readonly head: string;
+  /** Names what it adds, whatever commit it is on; null when not known. */
+  readonly patch: string | null;
+  /** Added and removed lines; null when not known. */
+  readonly lines: number | null;
+}
+
+/** What a thread needs to merge one change. */
+export const Ticket = Schema.Struct({
+  id: Schema.String,
+  repository: Schema.String,
+  /** The commit that may merge, with nothing but newer work of the base added. */
+  head: Schema.String,
+  needsChecks: Schema.Boolean,
+});
+
+export type Ticket = typeof Ticket.Type;
+
+/** How a thread's try to merge one change ended. */
+export const MergeResult = Schema.TaggedUnion({
+  Merged: { commit: Schema.NullOr(Schema.String) },
+  /** It does not go into the base cleanly. */
+  Conflict: { base: Schema.String },
+  ChecksFailed: { text: Schema.String },
+  NoChecks: {},
+  /** The branch has other commits than the ticket's. */
+  Moved: {},
+  /** A turn came between. */
+  Busy: {},
+  /** It was taken back, by `mayMerge` or by the thread's end. */
+  Stopped: {},
+  /** The thread shows the reason. */
+  Refused: { reason: Schema.String },
+});
+
+export type MergeResult = typeof MergeResult.Type;
+
+/** The checks of a commit on the default branch. Null: they come by themselves (`mainEnded`). */
+export interface After {
+  readonly state: "none" | "pending" | "success" | "failure";
+  readonly text: string;
+}
+
+export interface Deps {
+  readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
+  readonly now: () => number;
+  readonly newId: () => string;
+  readonly thread: (id: ThreadId) => Effect.Effect<ThreadSummary | null, never, RuntimeContext>;
+  readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
+  readonly changesOf: (thread: ThreadSummary) => ReadonlyArray<OpenChange>;
+  readonly filesOf: (
+    thread: ThreadId,
+    repository: string,
+  ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
+  /** What the review agents say: still at work, a reason not to merge, and if it is proved. */
+  readonly reviews: (
+    thread: ThreadId,
+    repository: string,
+  ) => Effect.Effect<
+    { readonly running: boolean; readonly problem: string | null; readonly proved: boolean },
+    never,
+    RuntimeContext
+  >;
+  /** Give a thread the ticket. False: a turn runs in it. */
+  readonly start: (
+    thread: ThreadId,
+    ticket: Ticket,
+  ) => Effect.Effect<boolean, never, RuntimeContext>;
+  /** Make the thread look at its ticket now: it may be gone. */
+  readonly look: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
+  readonly ask: (
+    thread: ThreadId,
+    requestId: string,
+    text: string,
+    notice: string,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  readonly waitForOwner: (
+    thread: ThreadId,
+    reason: string,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  readonly checksAfter: (record: MergeRecord) => Effect.Effect<After | null, never, RuntimeContext>;
+  /** Start a thread with this task. The same `requestId` is the same thread. */
+  readonly startThread: (
+    title: string,
+    task: string,
+    requestId: string,
+  ) => Effect.Effect<ThreadId, never, RuntimeContext>;
+  /** A line in the project chat. */
+  readonly note: (text: string, requestId: string) => Effect.Effect<void, never, RuntimeContext>;
+  /** Run `advance` after this time. A sooner run that is planned already may move. */
+  readonly later: (afterMs: number) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+const Item = Schema.Struct({
+  ...QueuedMerge.fields,
+  /** The ticket its thread holds while it merges. */
+  ticket: Schema.NullOr(Schema.String),
+  startedAt: Schema.Number,
+  /** Times the thread was asked to repair it. */
+  rounds: Schema.Number,
+});
+
+type Item = typeof Item.Type;
+
+const RULES = "merge-rules";
+const GRANT = "merge-grant";
+const PRESSED = "merge-pressed:";
+
+/** The open changes of a thread, as the queue sees them. */
+export const openChanges = (thread: ThreadSummary): ReadonlyArray<OpenChange> =>
+  changesOf(thread).flatMap((change) =>
+    change.state !== "open" || change.head === undefined
+      ? []
+      : [
+          {
+            repository: change.repository,
+            head: change.head,
+            patch: change.patch ?? null,
+            // A pull request from before these numbers were kept has none: its size is not known.
+            lines: change.commits === 0 ? null : change.insertions + change.deletions,
+          },
+        ],
+  );
+
+const itemKey = (id: string) => `merge:${id}`;
+const heldKey = (id: string) => `merge-held:${id}`;
+const recordKey = (id: string) => `merge-record:${id}`;
+const idOf = (thread: string, repository: string) => `${thread}:${repository}`;
+
+/** Times a thread repairs its change before a person has to look. */
+export const MAX_FIX_ROUNDS = 3;
+
+const RECORDS_KEPT = 30;
+
+const LOOK_MS = 60_000;
+
+/** The thread itself gives up after two hours: a ticket this old was lost. */
+const LOST_MS = 150 * 60_000;
+
+/** How long the checks of the default branch may take to start, and to end. */
+const NO_CHECKS_MS = 10 * 60_000;
+const WATCH_MS = 60 * 60_000;
+
+const byItself = (allowed: MergeAllowed) =>
+  MergeAllowed.guards.Rule(allowed) || MergeAllowed.guards.Grant(allowed);
+
+const isDone = (thread: ThreadSummary) =>
+  thread.state === "ReadyForReview" &&
+  thread.report?.outcome === "done" &&
+  thread.report.missing !== true;
+
+const publicOf = ({
+  ticket: _ticket,
+  startedAt: _startedAt,
+  rounds: _rounds,
+  ...item
+}: Item): QueuedMerge => item;
+
+export const make = (deps: Deps) => {
+  const { kv } = deps;
+
+  const rules = kv
+    .get(MergeRules, RULES)
+    .pipe(Effect.map(Option.getOrElse(() => DEFAULT_MERGE_RULES)));
+
+  const grant = kv
+    .get(MergeGrant, GRANT)
+    .pipe(
+      Effect.map((found) =>
+        Option.isSome(found) && grantHolds(found.value, deps.now()) ? found.value : null,
+      ),
+    );
+
+  const items = kv
+    .list(Item, "merge:")
+    .pipe(Effect.map((rows) => rows.map(([, item]) => item).toSorted((a, b) => a.at - b.at)));
+
+  const itemAt = (id: string) => kv.get(Item, itemKey(id)).pipe(Effect.map(Option.getOrNull));
+  const save = (item: Item) => kv.put(Item, itemKey(item.id), item);
+  const held = kv.list(HeldMerge, "merge-held:").pipe(Effect.map((rows) => rows.map(([, h]) => h)));
+
+  const records = kv
+    .list(MergeRecord, "merge-record:")
+    .pipe(Effect.map((rows) => rows.map(([, record]) => record).toSorted((a, b) => b.at - a.at)));
+
+  const saveRecord = (record: MergeRecord) => kv.put(MergeRecord, recordKey(record.id), record);
+
+  const changeOf = (thread: ThreadSummary | null, repository: string) =>
+    thread === null || thread.state === "Resolved"
+      ? undefined
+      : deps.changesOf(thread).find((change) => change.repository === repository);
+
+  /** Leave a change to a person, and say why. */
+  const hold = (
+    item: Pick<Item, "id" | "threadId" | "repository">,
+    head: string,
+    reason: string,
+    forReview = false,
+  ) =>
+    Effect.gen(function* () {
+      yield* kv.remove(itemKey(item.id));
+      yield* kv.put(HeldMerge, heldKey(item.id), {
+        threadId: item.threadId,
+        repository: item.repository,
+        head,
+        reason,
+        forReview,
+      });
+    });
+
+  const add = (thread: ThreadSummary, change: OpenChange, allowed: MergeAllowed) =>
+    Effect.gen(function* () {
+      const id = idOf(thread.id, change.repository);
+      const before = yield* itemAt(id);
+
+      yield* kv.remove(heldKey(id));
+      yield* save({
+        id,
+        threadId: thread.id,
+        title: thread.title,
+        repository: change.repository,
+        state: before?.state ?? "waiting",
+        note: before?.note ?? "Waits for its place",
+        allowed,
+        at: before?.at ?? deps.now(),
+        ticket: before?.ticket ?? null,
+        startedAt: before?.startedAt ?? 0,
+        rounds: before?.rounds ?? 0,
+      });
+    });
+
+  /** Put the finished changes of a thread in the queue, when a rule or a grant may allow them. */
+  const consider = (thread: ThreadSummary) =>
+    Effect.gen(function* () {
+      if (thread.kind !== "worker" || !isDone(thread)) return;
+
+      const all = yield* rules;
+      const given = yield* grant;
+      const now = deps.now();
+
+      for (const change of deps.changesOf(thread)) {
+        if (!Rule.open(mergeRuleOf(all, change.repository), given, now)) continue;
+
+        const id = idOf(thread.id, change.repository);
+
+        if ((yield* itemAt(id)) !== null) continue;
+
+        const kept = yield* kv.get(HeldMerge, heldKey(id));
+
+        // A person decides about this commit already.
+        if (Option.isSome(kept) && kept.value.head === change.head) continue;
+
+        yield* add(thread, change, MergeAllowed.cases.Rule.make({}));
+      }
+    });
+
+  /** The rule or the grant changed: look at every finished change again. */
+  const again = Effect.gen(function* () {
+    for (const { threadId, repository } of yield* held)
+      yield* kv.remove(heldKey(idOf(threadId, repository)));
+
+    for (const item of yield* items) {
+      if (!byItself(item.allowed) || item.state !== "merging") continue;
+
+      yield* save({ ...item, state: "waiting", note: "Waits for its place", ticket: null });
+      yield* deps.look(item.threadId);
+    }
+
+    yield* Effect.forEach(yield* deps.threads, consider, { discard: true });
+    yield* deps.later(0);
+  });
+
+  /** Look at the first change of one repository that can go on. */
+  const next = (item: Item, broken: MergeRecord | undefined) =>
+    Effect.gen(function* () {
+      const note = (text: string) =>
+        text === item.note
+          ? Effect.succeed(false)
+          : Effect.as(save({ ...item, note: text }), false);
+
+      const thread = yield* deps.thread(item.threadId);
+      const change = changeOf(thread, item.repository);
+
+      if (thread === null || change === undefined) {
+        yield* kv.remove(itemKey(item.id));
+
+        return false;
+      }
+
+      const approved = MergeAllowed.guards.Approval(item.allowed) ? item.allowed : null;
+
+      const rests =
+        thread.state === "ReadyForReview" ||
+        thread.state === "Idle" ||
+        // A person said yes: the last reason to wait for one is answered.
+        (!byItself(item.allowed) && thread.state === "WaitingOnYou");
+
+      if (!rests) return yield* note("Waits for its thread");
+
+      if (
+        approved !== null &&
+        approved.head !== change.head &&
+        (approved.patch === null || approved.patch !== change.patch)
+      ) {
+        yield* hold(item, change.head, "It changed after you approved it. Look at it again.");
+
+        return false;
+      }
+
+      if (byItself(item.allowed) && !isDone(thread)) {
+        yield* kv.remove(itemKey(item.id));
+
+        return false;
+      }
+
+      if (byItself(item.allowed) && broken !== undefined && broken.revertThreadId !== thread.id)
+        return yield* note(`Waits: "${broken.title}" broke the default branch`);
+
+      const said = yield* deps.reviews(item.threadId, item.repository);
+
+      if (said.running) return yield* note("Waits for its review");
+
+      if (said.problem !== null) {
+        yield* hold(item, change.head, said.problem, true);
+
+        return false;
+      }
+
+      let { allowed } = item;
+
+      if (byItself(allowed)) {
+        const files = yield* deps.filesOf(item.threadId, item.repository);
+        const now = yield* itemAt(item.id);
+
+        // The files took a call: a person can have taken it out, or pressed "Merge when ready".
+        if (now === null || !byItself(now.allowed)) return false;
+
+        const verdict = Rule.decide(
+          mergeRuleOf(yield* rules, item.repository),
+          yield* grant,
+          { files, lines: change.lines, proved: said.proved },
+          deps.now(),
+        );
+
+        if (verdict.allowed === null) {
+          yield* hold(item, change.head, verdict.reason, verdict.reason === Rule.NO_PROOF);
+
+          return false;
+        }
+
+        allowed = verdict.allowed;
+      }
+
+      const latest = changeOf(yield* deps.thread(item.threadId), item.repository);
+
+      if (latest?.head !== change.head) return false;
+
+      const ticket: Ticket = {
+        id: deps.newId(),
+        repository: item.repository,
+        head: change.head,
+        needsChecks:
+          MergeAllowed.guards.Rule(allowed) &&
+          mergeRuleOf(yield* rules, item.repository).needsChecks,
+      };
+
+      const started: Item = {
+        ...item,
+        allowed,
+        state: "merging",
+        note: "Brings it up to date and runs its checks",
+        ticket: ticket.id,
+        startedAt: deps.now(),
+      };
+
+      yield* save(started);
+
+      if (yield* deps.start(item.threadId, ticket)) return true;
+
+      if ((yield* itemAt(item.id))?.ticket === ticket.id)
+        yield* save({ ...item, note: "Waits for its thread" });
+
+      return false;
+    });
+
+  /** Start a thread that takes a merge back. */
+  const revert = (record: MergeRecord) =>
+    Effect.gen(function* () {
+      const threadId = yield* deps.startThread(
+        `Revert "${record.title}"`.slice(0, 200),
+        [
+          `The change "${record.title}" merged into the default branch of ${record.repository}${record.commit === null ? "" : ` as commit ${record.commit}`}. Then this failed:`,
+          record.problem ?? "The checks of the default branch.",
+          "First find out if that change is the cause: read the failure, and see if the default branch failed in the same way before it. If it is not the cause, or if a later commit fixed it already, change nothing and report that as blocked.",
+          "If it is the cause, revert that commit with `git revert` and nothing else (for a merge commit, with `-m 1`). Resolve conflicts so that later work stays. Run the checks that failed, and report. Do not fix the change forward and do not merge.",
+        ].join("\n\n"),
+        `revert:${record.id}`,
+      );
+
+      // The start took a call: another answer can have come.
+      const now = yield* kv.get(MergeRecord, recordKey(record.id));
+
+      if (Option.isSome(now)) yield* saveRecord({ ...now.value, revertThreadId: threadId });
+    });
+
+  /** The default branch failed after a merge. True: a thread takes it back now. */
+  const broke = (record: MergeRecord, problem: string) =>
+    Effect.gen(function* () {
+      const failed: MergeRecord = { ...record, after: "failed", problem: problem.slice(0, 4000) };
+
+      yield* saveRecord(failed);
+
+      const isRevert = (yield* records).some((item) => item.revertThreadId === record.threadId);
+      const rule = mergeRuleOf(yield* rules, record.repository);
+
+      // Nobody looked at this merge, and nobody has to look at its revert.
+      const alone =
+        byItself(record.allowed) && !isRevert && Rule.open(rule, yield* grant, deps.now());
+
+      if (alone) yield* revert(failed);
+
+      yield* deps.note(
+        `The default branch of ${record.repository} failed after "${record.title}" merged. ${
+          alone
+            ? "A thread checks the cause and reverts it."
+            : "You can revert it from the Threads panel."
+        } Merges without a question wait until it is fixed.`,
+        `broken:${record.id}`,
+      );
+
+      return alone;
+    });
+
+  /** The default branch passed at this merge: older failures of the repository are fixed. */
+  const passed = (record: MergeRecord) =>
+    Effect.gen(function* () {
+      yield* saveRecord({ ...record, after: "passed", problem: null });
+
+      for (const older of yield* records)
+        if (older.repository === record.repository && older.at < record.at && isBroken(older))
+          yield* saveRecord({ ...older, dismissed: true });
+    });
+
+  const watch = (record: MergeRecord) =>
+    Effect.gen(function* () {
+      const waited = deps.now() - record.at;
+      const after = yield* deps.checksAfter(record);
+      const now = yield* kv.get(MergeRecord, recordKey(record.id));
+
+      if (Option.isNone(now) || now.value.after !== "pending") return;
+
+      if (after?.state === "success") return yield* passed(now.value);
+
+      if (after?.state === "failure") return yield* Effect.asVoid(broke(now.value, after.text));
+
+      if (waited > WATCH_MS || (after?.state === "none" && waited > NO_CHECKS_MS))
+        yield* saveRecord({ ...now.value, after: "unknown" });
+    });
+
+  const repair = (item: Item, head: string, kind: "conflict" | "checks", text: string) =>
+    Effect.gen(function* () {
+      const approval = MergeAllowed.guards.Approval(item.allowed);
+
+      if (item.rounds >= MAX_FIX_ROUNDS) {
+        const reason = `It could not merge after ${MAX_FIX_ROUNDS} repairs. Look at it, then tell your agent what to do.`;
+
+        yield* hold(item, head, reason);
+        yield* deps.waitForOwner(item.threadId, reason);
+
+        return;
+      }
+
+      if (approval)
+        yield* hold(item, head, "It had to be repaired after you approved it. Look at it again.");
+      else
+        yield* save({
+          ...item,
+          state: "fixing",
+          note: kind === "conflict" ? "Its thread fixes conflicts" : "Its thread fixes the checks",
+          ticket: null,
+          rounds: item.rounds + 1,
+        });
+
+      yield* deps.ask(
+        item.threadId,
+        `merge:${kind}:${item.id}:${item.ticket ?? ""}`,
+        text,
+        `${kind === "conflict" ? "The change conflicts with newer work." : "The checks failed on top of newer work."} Your agent fixes it now${approval ? "." : ", and it then goes back in the merge queue."}`,
+      );
+    });
+
+  return {
+    state: Effect.gen(function* () {
+      const merges: Merges = {
+        rules: yield* rules,
+        grant: yield* grant,
+        queue: (yield* items).map(publicOf),
+        held: yield* held,
+        records: (yield* records).slice(0, RECORDS_KEPT),
+      };
+
+      return merges;
+    }),
+
+    ruleOf: (repository: string) => Effect.map(rules, (all) => mergeRuleOf(all, repository)),
+
+    saveRule: (repository: string | null, rule: MergeRule | null) =>
+      Effect.gen(function* () {
+        const all = yield* rules;
+
+        if (repository === null) {
+          if (rule !== null) yield* kv.put(MergeRules, RULES, { ...all, project: rule });
+        } else {
+          const { [repository]: _old, ...others } = all.repositories;
+
+          yield* kv.put(MergeRules, RULES, {
+            ...all,
+            repositories: rule === null ? others : { ...others, [repository]: rule },
+          });
+        }
+
+        yield* again;
+      }),
+
+    /** Null ends the grant. */
+    giveGrant: (given: MergeGrant | null) =>
+      Effect.gen(function* () {
+        yield* given === null ? kv.remove(GRANT) : kv.put(MergeGrant, GRANT, given);
+        yield* again;
+      }),
+
+    /** Why neither the rule nor a grant lets this change in now; null when one does. */
+    problemOf: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
+      Effect.gen(function* () {
+        const change = changeOf(yield* deps.thread(threadId), repository);
+
+        if (change === undefined) return "That thread has nothing to merge.";
+
+        const files = yield* deps.filesOf(threadId, repository);
+        const { proved } = yield* deps.reviews(threadId, repository);
+        const rule = mergeRuleOf(yield* rules, repository);
+
+        const verdict = Rule.decide(
+          rule,
+          yield* grant,
+          { files, lines: change.lines, proved },
+          deps.now(),
+        );
+
+        if (verdict.allowed === null) return verdict.reason;
+
+        return MergeAllowed.guards.Rule(verdict.allowed) && rule.needsChecks && !hasChecks
+          ? "It has no checks, and the merge rule needs checks that pass."
+          : null;
+      }),
+
+    /** Put a thread's open changes in the queue. A string is why not. */
+    queue: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
+      Effect.gen(function* () {
+        const thread = yield* deps.thread(threadId);
+
+        if (thread === null || thread.state === "Resolved")
+          return "That thread has nothing to merge.";
+
+        const changes = deps
+          .changesOf(thread)
+          .filter((change) => repository === null || change.repository === repository);
+
+        if (changes.length === 0) return "That thread has nothing to merge.";
+
+        yield* Effect.forEach(changes, (change) => add(thread, change, allowed), {
+          discard: true,
+        });
+        yield* deps.later(0);
+
+        return null;
+      }),
+
+    /** A person takes a thread out of the queue: a rule does not put these commits back. */
+    leave: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const thread = yield* deps.thread(threadId);
+        const mine = (yield* items).filter((item) => item.threadId === threadId);
+
+        for (const item of mine)
+          yield* hold(
+            item,
+            changeOf(thread, item.repository)?.head ?? "",
+            "You took it out of the merge queue.",
+          );
+
+        if (mine.some((item) => item.ticket !== null)) yield* deps.look(threadId);
+
+        yield* deps.later(0);
+      }),
+
+    /** A person pressed Merge: the thread merges now, not in the queue. */
+    pressed: (threadId: ThreadId, by: Author | null) =>
+      Effect.gen(function* () {
+        for (const item of yield* items)
+          if (item.threadId === threadId) yield* kv.remove(itemKey(item.id));
+
+        yield* kv.put(Schema.NullOr(Author), `${PRESSED}${threadId}`, by);
+      }),
+
+    /** The last question before the merge. A string is why it must not go on. */
+    mayMerge: (threadId: ThreadId, repository: string, ticket: string) =>
+      Effect.gen(function* () {
+        const item = yield* itemAt(idOf(threadId, repository));
+
+        if (item === null || item.ticket !== ticket) return "It is not in the merge queue now.";
+
+        if (!byItself(item.allowed)) return null;
+
+        const rule = mergeRuleOf(yield* rules, repository);
+        const given = yield* grant;
+
+        const stands = MergeAllowed.guards.Grant(item.allowed)
+          ? given !== null
+          : rule.mode === "auto";
+
+        if (stands) return null;
+
+        const thread = yield* deps.thread(threadId);
+
+        yield* hold(
+          item,
+          changeOf(thread, repository)?.head ?? "",
+          "The time to merge without a question ended before it was ready.",
+        );
+
+        return "Nothing allows this merge any more.";
+      }),
+
+    /** A try to merge ended. `ticket` is null for a merge that a person started. */
+    ended: (
+      threadId: ThreadId,
+      repository: string,
+      ticket: string | null,
+      /** The commit at the tip of the change now. */
+      head: string,
+      result: MergeResult,
+    ) =>
+      Effect.gen(function* () {
+        const id = idOf(threadId, repository);
+        const found = yield* itemAt(id);
+        const item = ticket !== null && found?.ticket === ticket ? found : null;
+
+        if (MergeResult.guards.Merged(result)) {
+          // The same end can be told twice.
+          const recordId = `${id}:${result.commit ?? ticket ?? head}`;
+
+          if (Option.isNone(yield* kv.get(MergeRecord, recordKey(recordId)))) {
+            const by = Option.getOrNull(
+              yield* kv.get(Schema.NullOr(Author), `${PRESSED}${threadId}`),
+            );
+
+            const thread = yield* deps.thread(threadId);
+
+            yield* saveRecord({
+              id: recordId,
+              threadId,
+              title: thread?.title ?? item?.title ?? repository,
+              repository,
+              commit: result.commit,
+              allowed: item?.allowed ?? MergeAllowed.cases.Person.make({ by }),
+              at: deps.now(),
+              after: result.commit === null ? "unknown" : "pending",
+              problem: null,
+              revertThreadId: null,
+              dismissed: false,
+            });
+
+            for (const old of (yield* records).slice(RECORDS_KEPT))
+              yield* kv.remove(recordKey(old.id));
+          }
+
+          yield* kv.remove(itemKey(id));
+          yield* kv.remove(heldKey(id));
+          yield* kv.remove(`${PRESSED}${threadId}`);
+          yield* deps.later(0);
+
+          return;
+        }
+
+        if (item === null) return;
+
+        yield* MergeResult.match(result, {
+          Merged: () => Effect.void,
+          Conflict: ({ base }) =>
+            repair(
+              item,
+              head,
+              "conflict",
+              `Your change in ${repository} cannot merge: it conflicts with newer work on ${base}. Fetch the newest ${base} (from the remote \`base\` when the checkout has one, else from \`origin\`), merge it into your branch, and fix the conflicts so that both changes keep their purpose. Run the checks, commit and report. Do not merge the change yourself.`,
+            ),
+          ChecksFailed: ({ text }) =>
+            repair(
+              item,
+              head,
+              "checks",
+              `Your change in ${repository} is up to date with its base, and its checks failed:\n\n${text}\n\nFind the cause and fix it (ci_log shows a check's log). Never skip, disable or weaken a test to make the checks pass. Commit and report. Do not merge the change yourself.`,
+            ),
+          NoChecks: () =>
+            hold(item, head, "It has no checks, and the merge rule needs checks that pass."),
+          Moved: () =>
+            save({ ...item, state: "waiting", note: "Waits for its place", ticket: null }),
+          Busy: () =>
+            save({ ...item, state: "waiting", note: "Waits for its thread", ticket: null }),
+          Stopped: () => kv.remove(itemKey(id)),
+          Refused: ({ reason }) => hold(item, head, reason),
+        });
+        yield* deps.later(0);
+      }),
+
+    /** The pipeline of a commit on a default branch ended. True: its failure is dealt with here. */
+    mainEnded: (repository: string, commit: string, ok: boolean, problem: string) =>
+      Effect.gen(function* () {
+        const record = (yield* records).find(
+          (item) => item.repository === repository && item.commit === commit,
+        );
+
+        // Two failures of one commit (its checks on GitHub, then the deploy) are one.
+        if (record === undefined || record.after === "failed")
+          return record?.revertThreadId != null;
+
+        // On GitHub its other checks can still fail: their end decides.
+        const dealt = ok ? yield* Effect.as(passed(record), false) : yield* broke(record, problem);
+
+        yield* deps.later(0);
+
+        return dealt;
+      }),
+
+    answerBroken: (recordId: string, answer: "revert" | "dismiss") =>
+      Effect.gen(function* () {
+        const found = yield* kv.get(MergeRecord, recordKey(recordId));
+
+        if (Option.isNone(found)) return "That merge is not in the list any more.";
+
+        if (answer === "dismiss") yield* saveRecord({ ...found.value, dismissed: true });
+        else if (found.value.revertThreadId === null) yield* revert(found.value);
+
+        yield* deps.later(0);
+
+        return null;
+      }),
+
+    /** A thread changed: finished work goes in, and a repaired change goes on. */
+    threadChanged: (thread: ThreadSummary) =>
+      Effect.gen(function* () {
+        if (thread.kind !== "worker") return;
+
+        const mine = (yield* items).filter((item) => item.threadId === thread.id);
+
+        for (const item of mine) {
+          // While it merges, its thread says how that ends (`ended`), and what allowed it is kept.
+          if (item.ticket !== null) continue;
+
+          if (changeOf(thread, item.repository) === undefined) yield* kv.remove(itemKey(item.id));
+          else if (item.state === "fixing" && thread.state === "ReadyForReview")
+            yield* save({ ...item, state: "waiting", note: "Waits for its place" });
+        }
+
+        for (const item of yield* held)
+          if (item.threadId === thread.id) {
+            const change = changeOf(thread, item.repository);
+
+            // A new commit is a new question.
+            if (change === undefined || (item.head !== change.head && item.head !== ""))
+              yield* kv.remove(heldKey(idOf(item.threadId, item.repository)));
+          }
+
+        yield* consider(thread);
+
+        if (mine.length > 0 || (yield* items).some((item) => item.threadId === thread.id))
+          yield* deps.later(0);
+      }),
+
+    /** A review of a thread's change ended: what waited for it goes on. */
+    reviewEnded: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const waiting = (yield* held).filter(
+          (item) => item.threadId === threadId && item.forReview,
+        );
+
+        const thread = yield* deps.thread(threadId);
+
+        if (thread === null || waiting.length === 0) return;
+
+        for (const item of waiting) yield* kv.remove(heldKey(idOf(threadId, item.repository)));
+
+        yield* consider(thread);
+        yield* deps.later(0);
+      }),
+
+    /** A deleted thread leaves nothing in the queue. Its merges stay in the list. */
+    forget: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        for (const item of yield* items)
+          if (item.threadId === threadId) yield* kv.remove(itemKey(item.id));
+
+        for (const item of yield* held)
+          if (item.threadId === threadId)
+            yield* kv.remove(heldKey(idOf(item.threadId, item.repository)));
+
+        yield* deps.later(0);
+      }),
+
+    /** Start what can start, and look at what the last merges did. */
+    advance: Effect.gen(function* () {
+      for (const record of yield* records) if (record.after === "pending") yield* watch(record);
+
+      const all = yield* items;
+
+      for (const item of all)
+        if (item.state === "merging" && deps.now() - item.startedAt > LOST_MS)
+          yield* hold(item, "", "Its merge did not end. Look at its thread, then merge it.");
+
+      for (const repository of new Set(all.map((item) => item.repository))) {
+        const here = (yield* items).filter((item) => item.repository === repository);
+
+        if (here.some((item) => item.state === "merging")) continue;
+
+        const broken = (yield* records).find(
+          (record) => record.repository === repository && isBroken(record),
+        );
+
+        // One that cannot start now holds nobody up.
+        for (const item of here) if (item.state === "waiting" && (yield* next(item, broken))) break;
+      }
+
+      const more =
+        (yield* items).some((item) => item.state !== "fixing") ||
+        (yield* records).some((record) => record.after === "pending");
+
+      if (more) yield* deps.later(LOOK_MS);
+    }),
+  };
+};

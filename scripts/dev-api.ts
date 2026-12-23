@@ -10,6 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
+import { asksOf, patchOf, titleOf } from "../packages/server/src/lib/AgentEdits.ts";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
   type Review,
@@ -18,6 +19,8 @@ import {
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
+import { EMPTY_MERGES, MergeAllowed, type Merges } from "@farstep/contract/Merge";
+
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
 import type { LinearStatus } from "@farstep/contract/Linear";
 import {
@@ -26,6 +29,7 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
+import { type AgentEdit, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -1254,8 +1258,71 @@ addThread(
       at: now - 1 * MINUTE,
       text: "The side panel now has a Release tab: the threads and issues that are open, and whether their checks passed.",
     }),
+    Entry.cases.Notice.make({
+      id: "e10",
+      at: now - 1 * MINUTE,
+      text: "Proposed: Project instructions.",
+      edit: { projectId, editId: "edt_rule" },
+    }),
   ],
 );
+
+/** What agents changed in how agents work: one that waits, and one that took effect. */
+const agentEdits = new Map<
+  string,
+  Array<{ edit: AgentEdit; readonly before: string | null; readonly after: string | null }>
+>();
+
+const EDIT_STATE = { undo: "undone", apply: "applied", dismiss: "dismissed" } as const;
+
+const agentEditsOf = (key: string) => agentEdits.get(key) ?? [];
+
+const agentEdit = (
+  editId: string,
+  target: string,
+  reason: string,
+  before: string | null,
+  after: string,
+  minutes: number,
+) => {
+  const asks = asksOf(target, after, before, false);
+
+  return {
+    before,
+    after,
+    edit: {
+      id: editId,
+      at: now - minutes * MINUTE,
+      threadId: "thr_safari",
+      threadTitle: "Fix Safari export button",
+      title: titleOf(target),
+      target,
+      reason,
+      asks,
+      state: asks === null ? ("applied" as const) : ("proposed" as const),
+      patch: patchOf(before, after),
+    },
+  };
+};
+
+agentEdits.set("proj_farstep", [
+  agentEdit(
+    "edt_rule",
+    INSTRUCTIONS_TARGET,
+    "You closed a change with the words that research belongs in the project files, and asked the same again today.",
+    "Use Bun, not npm.\nKeep pull requests small.\n",
+    "Use Bun, not npm.\nKeep pull requests small.\nSave research and notes in the project files, not in a pull request.\n",
+    2,
+  ),
+  agentEdit(
+    "edt_skill",
+    ".claude/skills/release-notes/SKILL.md",
+    "You asked for release notes in this form three times this month.",
+    null,
+    "---\nname: release-notes\ndescription: Write release notes from merged changes.\n---\n\n1. List the changes merged since the last tag.\n2. Group them: new, better, fixed.\n3. Write one plain sentence for each.\n",
+    30,
+  ),
+]);
 
 addThread(
   summary("thr_safari", "Fix Safari export button", "ReadyForReview", 3, {
@@ -2402,6 +2469,76 @@ const devPageProject = (key: string) => {
   );
 };
 
+/** Merging per project, made at the first read. */
+const merges = new Map<string, Merges>();
+
+const keepMerges = (key: string, next: Merges) => {
+  merges.set(key, next);
+
+  return next;
+};
+
+const mergesOf = (key: string): Merges => merges.get(key) ?? keepMerges(key, sampleMerges(key));
+
+const sampleMerges = (key: string): Merges => {
+  const has = (thread: string) => threads.get(thread)?.summary.projectId === key;
+
+  if (!has("thr_csv") || !has("thr_safari")) return EMPTY_MERGES;
+
+  return {
+    ...EMPTY_MERGES,
+    queue: [
+      {
+        id: "thr_safari:kcc989/farstep",
+        threadId: ThreadId.make("thr_safari"),
+        title: "Fix Safari export button",
+        repository: "kcc989/farstep",
+        state: "merging",
+        note: "Brings it up to date and runs its checks",
+        allowed: MergeAllowed.cases.Rule.make({}),
+        at: now - 4 * MINUTE,
+      },
+    ],
+    held: [
+      {
+        threadId: ThreadId.make("thr_csv"),
+        repository: "field-notes",
+        head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+        reason: "It changes src/auth/session.ts, which always asks.",
+        forReview: false,
+      },
+    ],
+    records: [
+      {
+        id: "merge-2",
+        threadId: ThreadId.make("thr_csv"),
+        title: "Cache the font files",
+        repository: "field-notes",
+        commit: "4a436bc",
+        allowed: MergeAllowed.cases.Rule.make({}),
+        at: now - 12 * MINUTE,
+        after: "failed",
+        problem: "deploy: exited with 1",
+        revertThreadId: null,
+        dismissed: false,
+      },
+      {
+        id: "merge-1",
+        threadId: ThreadId.make("thr_safari"),
+        title: "Shorten the release notes",
+        repository: "kcc989/farstep",
+        commit: "1ef44c2",
+        allowed: MergeAllowed.cases.Person.make({ by: null }),
+        at: now - 50 * MINUTE,
+        after: "passed",
+        problem: null,
+        revertThreadId: null,
+        dismissed: false,
+      },
+    ],
+  };
+};
+
 const patchProject = (key: string, patch: Partial<Project>) =>
   Effect.map(projectOf(key), (project) => {
     const next = withConnections({ ...project, ...patch });
@@ -3204,6 +3341,72 @@ const handlers = Api.toLayer({
         Effect.andThen(Effect.sleep("3 seconds"), setState(threadId, "Resolved")),
       );
     }),
+  GetMerges: ({ projectId: key }) => Effect.sync(() => mergesOf(key)),
+  SaveMergeRule: ({ projectId: key, repository, rule }) =>
+    Effect.sync(() => {
+      const all = mergesOf(key);
+      const { [repository ?? ""]: _old, ...others } = all.rules.repositories;
+
+      return keepMerges(key, {
+        ...all,
+        rules:
+          repository === null
+            ? { ...all.rules, project: rule ?? all.rules.project }
+            : {
+                ...all.rules,
+                repositories: rule === null ? others : { ...others, [repository]: rule },
+              },
+      });
+    }),
+  GrantMerges: ({ projectId: key, until, allPaths }) =>
+    Effect.sync(() =>
+      keepMerges(key, {
+        ...mergesOf(key),
+        grant: until === null ? null : { until, allPaths, by: null, at: Date.now() },
+      }),
+    ),
+  QueueMerge: ({ threadId, on }) =>
+    Effect.gen(function* () {
+      const { summary: thread } = yield* threadOf(threadId);
+      const all = mergesOf(thread.projectId);
+      const repository = thread.change?.repository ?? "kcc989/farstep";
+      const others = all.queue.filter((item) => item.threadId !== threadId);
+
+      return keepMerges(thread.projectId, {
+        ...all,
+        held: all.held.filter((item) => item.threadId !== threadId),
+        queue: on
+          ? [
+              ...others,
+              {
+                id: `${threadId}:${repository}`,
+                threadId,
+                title: thread.title,
+                repository,
+                state: "waiting",
+                note: "Waits for its place",
+                allowed: MergeAllowed.cases.Person.make({ by: null }),
+                at: Date.now(),
+              },
+            ]
+          : others,
+      });
+    }),
+  AnswerBrokenMerge: ({ projectId: key, recordId, answer }) =>
+    Effect.sync(() => {
+      const all = mergesOf(key);
+
+      return keepMerges(key, {
+        ...all,
+        records: all.records.map((record) =>
+          record.id !== recordId
+            ? record
+            : answer === "dismiss"
+              ? { ...record, dismissed: true }
+              : { ...record, revertThreadId: ThreadId.make("thr_safari") },
+        ),
+      });
+    }),
   CreateCodeRepo: ({ projectId: key, name, fresh }) =>
     Effect.gen(function* () {
       const project = yield* projectOf(key);
@@ -3876,6 +4079,32 @@ const handlers = Api.toLayer({
             : parseSettings(new TextDecoder().decode(settings.bytes)),
         version: String(all.length),
       };
+    }),
+  ListAgentEdits: ({ projectId: key }) =>
+    Effect.sync(() => agentEditsOf(key).map(({ edit }) => edit)),
+  DecideAgentEdit: ({ projectId: key, editId, action }) =>
+    Effect.gen(function* () {
+      const found = agentEditsOf(key).find(({ edit }) => edit.id === editId);
+
+      if (found === undefined) return yield* missing("change", editId);
+
+      const { before, after } = found;
+      const { target } = found.edit;
+
+      if (action !== "dismiss") {
+        const text = action === "undo" ? before : after;
+
+        if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
+        else if (text === null) filesOf(key).delete(target);
+        else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
+      }
+
+      found.edit = {
+        ...found.edit,
+        state: EDIT_STATE[action],
+      };
+
+      return found.edit;
     }),
   WriteTextFile: ({ projectId: key, path, content }) =>
     Effect.sync(() => {

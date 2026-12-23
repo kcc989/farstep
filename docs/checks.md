@@ -190,7 +190,7 @@ give the pipelines and logs. The web component `checksBlock` draws a summary.
 - The log of a step appears when the step ends, not while it runs.
 - `.git` is not in the workspace, so a step cannot run git commands on the history.
 - No pipeline for a push that does not go through Farstep (see above).
-- A failed check does not block Merge.
+- A failed check does not block a person's Merge. It does stop the merge queue.
 - The Mac app has no Checks or Deploys page.
 
 ## Change the SDK's version

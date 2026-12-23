@@ -92,6 +92,13 @@ flowchart LR
 15. What deploys Farstep itself stays with the person who runs the setup: the browser sign-in in
     an Alchemy profile in their home folder, or the API token they pasted, in the copy's `.env`.
     Who can read those files can change the account.
+16. A container cannot write under `.claude/` in the project's files, because hooks, plugins and
+    settings there run in every thread. Agents change them only with `customize`
+    ([agent-tools.md](agent-tools.md)), which asks a person for all that runs by itself.
+17. An agent does not change the default branch of a project repository by itself. `Egress` refuses
+    its merges, ref changes and pushes there on GitHub, and a stored repository refuses the push.
+    A merge needs a person, the project's merge rule or a grant, and only a person changes the
+    rule or gives a grant (see [merging](merging.md)).
 
 ## Canary
 

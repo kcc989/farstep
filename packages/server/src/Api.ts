@@ -1,3 +1,8 @@
+import {
+  type AgentEdit,
+  type AgentEditAction,
+  INSTRUCTIONS_TARGET,
+} from "@farstep/contract/AgentEdit";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Api as ApiGroup } from "@farstep/contract/Api";
 import {
@@ -95,6 +100,7 @@ import {
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
+import { grantProblem, MergeAllowed, mergeRuleProblem } from "@farstep/contract/Merge";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
@@ -130,6 +136,7 @@ import {
 } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as PageProjects from "./lib/PageProject.ts";
@@ -153,6 +160,7 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
+import * as MergeGuard from "./lib/MergeGuard.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
@@ -256,12 +264,17 @@ const webRequest = Effect.flatMap(HttpServerRequest.HttpServerRequest, (request)
 const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
 
-const forward = (request: globalThis.Request, headers: Headers) =>
+const forward = (
+  request: globalThis.Request,
+  headers: Headers,
+  /** What a check already read from the request's body, and has to be sent in its place. */
+  body: BodyInit | null = request.body,
+) =>
   Effect.tryPromise(() =>
     fetch(request.url, {
       method: request.method,
       headers,
-      body: request.method === "GET" || request.method === "HEAD" ? null : request.body,
+      body: request.method === "GET" || request.method === "HEAD" ? null : body,
       redirect: "manual",
     }),
   ).pipe(
@@ -413,6 +426,15 @@ const validPath = (raw: string) => {
     : Effect.succeed(path);
 };
 
+const refuse = (reason: string) => ({ ok: false as const, reason });
+
+/** A path in the `.claude` folder, however it is written. One that is not valid is no path at all. */
+const inClaudeDir = (raw: string) => {
+  const path = normalizeFilePath(raw);
+
+  return path === CLAUDE_DIR || path?.startsWith(`${CLAUDE_DIR}/`) === true;
+};
+
 /** What a project answers for one automation: it, why it was not saved, or null for no such one. */
 const automationOr = (
   answer: Automation | string | null,
@@ -489,6 +511,88 @@ const withCors = (response: HttpServerResponse.HttpServerResponse) =>
  * endpoint for first use. Internal, by ctx.props on loopback stubs: the
  * egress proxy and MCP gateway for containers, and thread upcalls.
  */
+/** Whether a request of a thread is one of the thread's own steps, not its agent's. */
+const isSystem = ({ systemKey }: Extract<InterceptProps, { _tag: "Egress" }>, headers: Headers) =>
+  systemKey !== undefined &&
+  (headers.get(GITHUB_SYSTEM_HEADER) === systemKey ||
+    (headers.get("authorization") ?? "").includes(systemKey));
+
+/** The query of a GraphQL request to GitHub, or null. */
+const graphqlQuery = (request: globalThis.Request, url: URL) =>
+  url.hostname === "api.github.com" &&
+  /^\/graphql\/*$/.test(url.pathname) &&
+  request.method === "POST"
+    ? Effect.tryPromise(() => request.clone().text()).pipe(
+        Effect.map((text) =>
+          Schema.decodeUnknownOption(
+            Schema.fromJsonString(Schema.Struct({ query: Schema.String })),
+          )(text).pipe(
+            Option.map((body) => body.query),
+            Option.getOrNull,
+          ),
+        ),
+        Effect.orElseSucceed(() => null),
+      )
+    : Effect.succeed(null);
+
+/** The default branch of each repository of the project, by its name in any case. */
+const defaultIn = (branches: ReadonlyMap<string, string> | null) => (slug: string) =>
+  branches?.get(slug.toLowerCase());
+
+/**
+ * Keep an agent from changing the default branch of the project's repositories on GitHub:
+ * that is a merge, which the merge rule or a person allows. The body to send on comes back,
+ * because the start of a push has to be read.
+ */
+const guardDefaultBranch = (
+  props: Extract<InterceptProps, { _tag: "Egress" }>,
+  request: globalThis.Request,
+  url: URL,
+  branches: ReadonlyMap<string, string> | null,
+) =>
+  Effect.gen(function* () {
+    const body: BodyInit | null = request.body;
+    const on = { problem: null, body };
+
+    if (props.threadId === null || isSystem(props, request.headers)) return on;
+
+    const branchOf = defaultIn(branches);
+
+    const slug = url.hostname === "github.com" ? MergeGuard.pushedRepo(request.method, url) : null;
+
+    const main = slug === null ? undefined : branchOf(slug);
+
+    if (main !== undefined) {
+      if (request.headers.has("content-encoding"))
+        return { problem: "The push could not be read.", body: null };
+
+      const size = Number(request.headers.get("content-length") ?? "");
+
+      const peeked = yield* Effect.tryPromise(() =>
+        CodeRepo.peekPush(request.body, Number.isSafeInteger(size) && size > 0 ? size : null),
+      ).pipe(Effect.orElseSucceed(() => null));
+
+      return peeked === null
+        ? { problem: "The push could not be read.", body: null }
+        : { problem: MergeGuard.pushProblem(peeked.parsed, main), body: peeked.body };
+    }
+
+    if (url.hostname !== "api.github.com") return on;
+
+    const text = MergeGuard.readsBody(request.method, url)
+      ? yield* Effect.tryPromise(() => request.clone().text()).pipe(
+          Effect.orElseSucceed(() => null),
+        )
+      : null;
+
+    const query = yield* graphqlQuery(request, url);
+
+    return {
+      ...on,
+      problem: MergeGuard.apiProblem({ method: request.method, url, query, body: text }, branchOf),
+    };
+  });
+
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
   Effect.map(Effect.all([ProgramWorker, CiWorker, VaultWorker]), ([programs, ci, vault]) => ({
@@ -1029,30 +1133,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
       Effect.gen(function* () {
         const key = props.systemKey ?? null;
 
-        const system =
-          key !== null &&
-          (headers.get(GITHUB_SYSTEM_HEADER) === key ||
-            (headers.get("authorization") ?? "").includes(key));
+        const system = isSystem(props, headers);
 
         headers.delete(GITHUB_SYSTEM_HEADER);
 
-        const query =
-          url.hostname === "api.github.com" &&
-          url.pathname === "/graphql" &&
-          request.method === "POST"
-            ? yield* Effect.tryPromise(() => request.clone().text()).pipe(
-                Effect.map((text) =>
-                  Schema.decodeUnknownOption(
-                    Schema.fromJsonString(Schema.Struct({ query: Schema.String })),
-                  )(text).pipe(
-                    Option.map((body) => body.query),
-                    Option.getOrNull,
-                  ),
-                ),
-                Effect.orElseSucceed(() => null),
-              )
-            : null;
-
+        const query = yield* graphqlQuery(request, url);
         const kind = GitHubApp.classify(request.method, url, query);
 
         if (kind === null) return null;
@@ -1289,6 +1374,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return {
           environment,
           deploys: project.deploys === true,
+          /** The default branch of each repository on GitHub, by its name in lower case. */
+          branches: new Map(
+            project.repositories.flatMap((repo) =>
+              repositoryHost(repo) === "github"
+                ? [[repo.slug.toLowerCase(), repo.defaultBranch] as const]
+                : [],
+            ),
+          ),
           repoOwner:
             project.repositories
               .find((repo) => repositoryHost(repo) === "github")
@@ -1449,6 +1542,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         }
 
         const headers = new Headers(request.headers);
+        let body: BodyInit | null = request.body;
 
         for (const name of HOP_HEADERS) headers.delete(name);
 
@@ -1492,6 +1586,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }
 
           if (GitHubApp.isTokenHost(url.hostname)) {
+            const guarded = yield* guardDefaultBranch(props, request, url, place?.branches ?? null);
+
+            if (guarded.problem !== null) return denied(guarded.problem);
+
+            body = guarded.body;
+
             const refused = yield* githubAuth(
               props,
               request,
@@ -1510,7 +1610,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }
         }
 
-        const response = yield* forward(request, headers);
+        const response = yield* forward(request, headers, body);
 
         // Claude Code's replies carry its plan's rate limits: keep them for the Usage page.
         if (
@@ -1764,11 +1864,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           open: (title, content, repository) => stub.openChange(title, content, repository),
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
-          land: (id, repository, head) =>
-            threads
-              .getByName(id)
-              .landApproved(repository, head, id === threadId, info.mergeMethod ?? "auto"),
-          mergeMethod: info.mergeMethod ?? "auto",
+          mergeProblem: (id, repository, hasChecks) =>
+            project.mergeProblem(ThreadId.make(id), repository, hasChecks),
+          queueMerge: (id, repository, allowed) =>
+            project.queueMerge(ThreadId.make(id), repository, allowed),
+          mergePull: (slug, number, head) =>
+            stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
@@ -1833,8 +1934,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ? Effect.succeed(null)
               : owner().environment(info.environmentId),
           saveEnvironment: (next) => owner().saveEnvironment(next, {}),
-          saveInstructions: (instructions) => project.update({ instructions }),
           approve,
+          // The person answered a card a moment ago; the card does not say who.
+          grantMerges: (until, allPaths) =>
+            project.grantMerges({ until, allPaths, by: null, at: Date.now() }),
           ask: (question, options) => stub.askOwner(question, options),
           react: (emoji, on) => stub.agentReact(emoji, on),
           share: (paths, note) =>
@@ -1865,6 +1968,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
           {
             change,
             owner: ownerTools,
+            edits: {
+              customize: (asked) =>
+                customize(
+                  info,
+                  { id: threadId, title: self.title, worker: self.kind === "worker" },
+                  asked,
+                ),
+              read: (target, everywhere) =>
+                Effect.flatMap(editScope(info, everywhere), (scope) =>
+                  scope === null ? Effect.succeed(null) : targetText(scope, target),
+                ),
+              list: Effect.gen(function* () {
+                const { files } = yield* project.storage();
+
+                return {
+                  targets: files.flatMap((file) =>
+                    file.path.startsWith(`${CLAUDE_DIR}/`) ? [file.path] : [],
+                  ),
+                  edits: yield* project.agentEdits(),
+                };
+              }),
+            },
             submitReview: (result) => project.submitReview(threadId, result),
             submitProof: (given) =>
               Effect.gen(function* () {
@@ -2586,8 +2711,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const body = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(UpcallBody))(text);
         const project = projects.getByName(props.projectId);
 
+        // These two wait for an answer. Here "" is yes, and else it is why not.
+        if (UpcallBody.guards.MayMerge(body))
+          return HttpServerResponse.text(
+            (yield* project.mayMerge(body.threadId, body.repository, body.ticket)) ?? "",
+          );
+
+        if (UpcallBody.guards.CommitChecks(body)) {
+          const [found] = yield* checksOf(ProjectId.make(props.projectId), [
+            { repository: body.repository, sha: body.sha },
+          ]);
+
+          return HttpServerResponse.text(
+            JSON.stringify(found ?? Checks.noChecks(body.repository, body.sha)),
+          );
+        }
+
         yield* UpcallBody.match(body, {
+          MayMerge: () => Effect.void,
+          CommitChecks: () => Effect.void,
           Changed: (value) => project.threadChanged(value.summary),
+          MergeEnded: (value) =>
+            project.mergeEnded(
+              value.threadId,
+              value.repository,
+              value.ticket,
+              value.head,
+              value.result,
+            ),
           Usage: (value) =>
             project
               .recordUsage(value)
@@ -2801,11 +2952,164 @@ export default class Api extends Cloudflare.Worker<Api>()(
         )
           return denied("a reviewer cannot change the project's files");
 
-        return yield* filesHttp(
-          props.projectId,
-          decodeURIComponent(url.pathname.slice("/files".length)),
-          false,
-        );
+        const path = decodeURIComponent(url.pathname.slice("/files".length));
+
+        // Skills, hooks and settings change how every thread runs, so a workspace cannot write
+        // them here: `customize` records each change, and asks for what a person must decide.
+        if (request.method !== "GET" && inClaudeDir(path))
+          return HttpServerResponse.text(
+            "Files under .claude/ change only with the customize tool of the project server.\n",
+            { status: 403 },
+          );
+
+        return yield* filesHttp(props.projectId, path, false);
+      });
+
+    /* ---------- changes by agents to how agents work ---------- */
+
+    /** Whose storage an edit changes: the project's, or the person's general one. */
+    const editScope = (project: ProjectInfo, everywhere: boolean) =>
+      !everywhere
+        ? Effect.succeed(project.id)
+        : Effect.map(spaceOfProject(project.id), (space) =>
+            // A shared project belongs to no one person, so nothing general goes with it.
+            space === Spaces.TEAM_SPACE ? null : ProjectId.make(Spaces.generalScope(space)),
+          );
+
+    /** What is there now; null when there is nothing. */
+    const targetText = (scope: string, target: string) =>
+      target === INSTRUCTIONS_TARGET
+        ? projects
+            .getByName(scope)
+            .get()
+            .pipe(Effect.map((project) => project.instructions || null))
+        : bucket.get(fileKey(scope, target)).pipe(
+            Effect.flatMap((object) => (object === null ? Effect.succeed(null) : object.text())),
+            Effect.orDie,
+          );
+
+    /** Put `text` there. A string is why it was refused. */
+    const writeTarget = (scope: string, target: string, text: string | null) =>
+      target === INSTRUCTIONS_TARGET
+        ? projects
+            .getByName(scope)
+            .update({ instructions: text ?? "" })
+            .pipe(Effect.as(null))
+        : (text === null ? deleteFiles(scope, target) : storeText(scope, target, text)).pipe(
+            Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
+          );
+
+    /** An agent changes how agents work, or proposes it when a person must agree first. */
+    const customize = (
+      project: ProjectInfo,
+      thread: { readonly id: string; readonly title: string; readonly worker: boolean },
+      { target, after, reason, everywhere }: AgentEdits.Request,
+    ) =>
+      Effect.gen(function* () {
+        const scope = yield* editScope(project, everywhere);
+
+        if (scope === null)
+          return refuse("a shared project has no changes for every project: leave out everywhere");
+
+        const stub = projects.getByName(scope);
+        const before = yield* targetText(scope, target);
+
+        if (before === after) return refuse("it is like this already");
+
+        if ((before ?? "").length > AgentEdits.TEXT_LIMIT)
+          return refuse("the text that is there is too long to keep for Undo");
+
+        const problem = target.endsWith("/settings.json")
+          ? AgentEdits.settingsProblem(before, after)
+          : null;
+
+        const refused = problem ?? (yield* projects.getByName(project.id).countAgentEdit());
+
+        if (refused !== null) return refuse(refused);
+
+        const asks = AgentEdits.asksOf(target, after, before, everywhere);
+
+        const edit: AgentEdit = {
+          id: newId("edt"),
+          at: Date.now(),
+          threadId: thread.id,
+          threadTitle: thread.title,
+          title: AgentEdits.titleOf(target),
+          target,
+          reason,
+          asks,
+          state: asks === null ? "applied" : "proposed",
+          patch: AgentEdits.patchOf(before, after),
+        };
+
+        // The record comes first: no change is without its Undo.
+        yield* stub.addAgentEdit(edit, { before, after });
+
+        if (asks === null) {
+          const why = yield* writeTarget(scope, target, after);
+
+          if (why !== null) {
+            yield* stub.moveAgentEdit(edit.id, "applied", "undone");
+
+            return refuse(why);
+          }
+        }
+
+        const note = Entry.cases.Notice.make({
+          id: "",
+          at: 0,
+          text: `${asks === null ? "Changed" : "Proposed"}: ${edit.title}. ${reason}`,
+          edit: { projectId: everywhere ? GENERAL_SCOPE : project.id, editId: edit.id },
+        });
+
+        yield* threads.getByName(thread.id).note(note);
+
+        // People read the project chat, and may never open the worker's thread.
+        if (thread.worker) yield* threads.getByName(project.orchestratorId).note(note);
+
+        return { ok: true as const, edit };
+      });
+
+    /** A person answers a proposal, or takes a change back. */
+    const decideEdit = (scope: string, id: string, action: AgentEditAction) =>
+      Effect.gen(function* () {
+        const stub = projects.getByName(scope);
+        const found = yield* stub.agentEdit(id);
+
+        if (found === null) return yield* notFound("change", id);
+
+        const { target } = found.edit;
+        const { before, after } = found.texts;
+        const undo = action === "undo";
+        const from = undo ? "applied" : "proposed";
+
+        const move = (to: AgentEdit["state"]) =>
+          stub
+            .moveAgentEdit(id, from, to)
+            .pipe(
+              Effect.flatMap((moved) =>
+                moved === null
+                  ? Effect.fail(new Invalid({ message: "Someone decided this already." }))
+                  : Effect.succeed(moved),
+              ),
+            );
+
+        if (action === "dismiss") return yield* move("dismissed");
+
+        // Someone may have changed the same text since. That work is not overwritten.
+        if ((yield* targetText(scope, target)) !== (undo ? after : before))
+          return yield* new Invalid({
+            message: `${found.edit.title} changed since then, so this would overwrite newer text. Edit it by hand.`,
+          });
+
+        const moved = yield* move(undo ? "undone" : "applied");
+        const why = yield* writeTarget(scope, target, undo ? before : after);
+
+        if (why === null) return moved;
+
+        yield* stub.moveAgentEdit(id, moved.state, from);
+
+        return yield* new Invalid({ message: why });
       });
 
     /* ---------- RPC handlers ---------- */
@@ -3970,19 +4274,85 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
 
           LandThread: (payload) =>
-            threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub, summary }) =>
-                projectOf(summary.projectId).pipe(
-                  Effect.flatMap((project) => project.get()),
-                  Effect.flatMap((project) => stub.land(project.mergeMethod ?? "auto")),
-                ),
-              ),
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(payload.threadId);
+              const project = yield* projectOf(summary.projectId);
+
+              yield* project.mergePressed(summary.id, (yield* teamAuthor) ?? null);
+
+              return yield* stub.land((yield* project.get()).mergeMethod ?? "auto");
+            }).pipe(
               Effect.flatMap((ok) =>
                 ok
                   ? Effect.void
                   : Effect.fail(new Invalid({ message: "This thread has nothing to merge." })),
               ),
             ),
+
+          GetMerges: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((project) => project.merges())),
+
+          SaveMergeRule: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const { repository, rule } = payload;
+              const problem = rule === null ? null : mergeRuleProblem(rule);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              if (
+                repository !== null &&
+                !(yield* stub.get()).repositories.some((repo) => repo.slug === repository)
+              )
+                return yield* notFound("repository", repository);
+
+              yield* stub.saveMergeRule(repository, rule);
+
+              return yield* stub.merges();
+            }),
+
+          GrantMerges: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const { until, allPaths } = payload;
+              const now = Date.now();
+              const problem = until === null ? null : grantProblem(until, now);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              yield* stub.grantMerges(
+                until === null
+                  ? null
+                  : { until, allPaths, by: (yield* teamAuthor) ?? null, at: now },
+              );
+
+              return yield* stub.merges();
+            }),
+
+          QueueMerge: (payload) =>
+            Effect.gen(function* () {
+              const { summary } = yield* threadOf(payload.threadId);
+              const stub = yield* projectOf(summary.projectId);
+
+              if (payload.on) {
+                const allowed = MergeAllowed.cases.Person.make({ by: (yield* teamAuthor) ?? null });
+                const problem = yield* stub.queueMerge(summary.id, null, allowed);
+
+                if (problem !== null) return yield* new Invalid({ message: problem });
+              } else yield* stub.leaveQueue(summary.id);
+
+              return yield* stub.merges();
+            }),
+
+          AnswerBrokenMerge: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const problem = yield* stub.answerBrokenMerge(payload.recordId, payload.answer);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              return yield* stub.merges();
+            }),
 
           CreateCodeRepo: (payload) =>
             Effect.gen(function* () {
@@ -5009,6 +5379,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListCustomizations: (payload) =>
             storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.customization())),
+
+          ListAgentEdits: (payload) =>
+            storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.agentEdits())),
+
+          DecideAgentEdit: (payload) =>
+            storageOf(payload.projectId).pipe(
+              Effect.andThen(decideEdit(payload.projectId, payload.editId, payload.action)),
+            ),
 
           WriteTextFile: (payload) =>
             Effect.gen(function* () {

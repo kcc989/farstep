@@ -1,6 +1,7 @@
 import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { MergeAllowed } from "@farstep/contract/Merge";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -164,7 +165,6 @@ const setup = (caller: Caller, off = false) => {
       caller: caller.threadId,
       threads,
       remotes: [{ slug: "acme/app", host: GitHubHost.make(github) }],
-      mergeMethod: "auto",
       jobLog: () => Effect.succeed("log"),
       open: () => unused,
       storedDiff: () => unused,
@@ -174,12 +174,16 @@ const setup = (caller: Caller, off = false) => {
 
           return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
         }),
-      land: (id, repository, head) =>
+      mergeProblem: () => Effect.succeed("The merge rule asks each time."),
+      queueMerge: (id, repository, allowed) =>
         Effect.sync(() => {
-          landed.push(`${id} ${repository} ${head}`);
+          landed.push(
+            `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}`,
+          );
 
           return null;
         }),
+      mergePull: () => unused,
       reviews: () => Effect.succeed([]),
       checks: () => unused,
       pipeline: () => unused,
@@ -203,6 +207,7 @@ const setup = (caller: Caller, off = false) => {
     owner: {
       now: () => 0,
       remind: () => unused,
+      grantMerges: () => unused,
       timeZone: Effect.succeed(null),
       automations: unused,
       saveAutomation: () => unused,
@@ -212,13 +217,13 @@ const setup = (caller: Caller, off = false) => {
       project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,
-      saveInstructions: () => unused,
       approve: () => unused,
       ask: () => unused,
       react: () => unused,
       share: (paths) =>
         Effect.succeed(paths.includes("/tmp/none.png") ? "/tmp/none.png does not exist." : null),
     },
+    edits: { customize: () => unused, read: () => unused, list: unused },
     threads,
     act: (id, action) => Effect.sync(() => void acts.push(`${action} ${id}`)),
     rename: (id, title) => Effect.sync(() => void acts.push(`rename ${id} ${title}`)),

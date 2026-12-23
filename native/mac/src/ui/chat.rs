@@ -16,8 +16,8 @@ use super::thread::dock;
 use crate::app::{Filter, Route, State, ago, entry_at};
 use crate::beside::open_thread;
 use crate::generated::contract::{
-    ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection, Reaction, ThreadKind,
-    ThreadState, ThreadSummary, WorkerReport,
+    AgentEditRef, ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection,
+    Reaction, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -49,7 +49,7 @@ enum Item {
         attachments: Vec<Attachment>,
     },
     Threads(Vec<Link>),
-    Notice(String),
+    Notice(String, Option<AgentEditRef>),
     /// A page got a tab in the side panel or lost it: the entry, the artifact and the change.
     Tab(String, String, ArtifactTabChange),
 }
@@ -110,7 +110,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
                 }
             },
-            Entry::Notice { text, .. } => items.push(Item::Notice(text.clone())),
+            Entry::Notice { text, edit, .. } => items.push(Item::Notice(text.clone(), edit.clone())),
             Entry::Artifact { id, artifact_id, tab: Some(change), .. } => {
                 items.push(Item::Tab(id.clone(), artifact_id.clone(), change.clone()));
             }
@@ -342,7 +342,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         }
         Item::Threads(links) => col().children(links.iter().map(row_of)),
         Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, &id, &artifact_id, &change, true),
-        Item::Notice(text) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
+        Item::Notice(text, Some(at)) => super::edits::card(s, p, &at, &text),
+        Item::Notice(text, None) => label(text, sans(13.0, 19.5, 400.0), p.ink3.c()),
     });
 
     let project = s.data.project.as_ref().filter(|_| empty && !working);
@@ -579,7 +580,14 @@ fn threads_panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
             .scroll(ScrollSpec { stick_bottom: false })
             .children(threads.into_iter().map(|thread| panel_row(s, p, thread, room)))
     };
-    col().w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(head).child(body)
+    col()
+        .w(width)
+        .h_full()
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+        .border_layout()
+        .child(head)
+        .children(super::merging::panel(s, p, room))
+        .child(body)
 }
 
 /// `.rail-thread-change`: the open pull request or change request of a thread (`railChange`).

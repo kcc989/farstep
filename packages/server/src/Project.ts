@@ -40,6 +40,7 @@ import type {
   ArtifactTool,
   ArtifactToolGrant,
 } from "@farstep/contract/Artifact";
+import { AgentEdit } from "@farstep/contract/AgentEdit";
 import {
   Customization,
   ClaudeSettings,
@@ -55,6 +56,7 @@ import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
 import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
+import type { MergeAllowed, MergeGrant, MergeRule } from "@farstep/contract/Merge";
 import type { GoalAction, GoalDraft } from "@farstep/contract/Goal";
 import { Issue, issueTask, sortIssues, withIds } from "@farstep/contract/Issue";
 import {
@@ -76,6 +78,7 @@ import * as ArtifactData from "./lib/ArtifactData.ts";
 import * as ArtifactStore from "./lib/ArtifactStore.ts";
 import type * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as ArtifactTools from "./lib/ArtifactTools.ts";
+import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as GoalRuns from "./lib/GoalRuns.ts";
 import * as Goals from "./lib/Goals.ts";
@@ -103,6 +106,7 @@ import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
+import * as MergeQueue from "./lib/MergeQueue.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as Routing from "./lib/Routing.ts";
@@ -123,6 +127,15 @@ interface EventRunner {
 /** Moves the reviews of one thread's change on; set once the reviews exist. */
 interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** In a failure that the merge queue deals with, so that no second agent starts on it. */
+const TAKEN_BACK =
+  "Farstep has a thread that takes this merge back already. Start no other thread to fix it.";
+
+/** Moves the merge queue on; set once the queue exists. */
+interface MergeRunner {
+  run: Effect.Effect<void, never, RuntimeContext>;
 }
 
 /** Takes the next steps of the project's goal; set once the goals exist. */
@@ -312,6 +325,22 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
   "Project",
   Effect.gen(function* () {
     const threads = yield* Thread;
+
+    /** Every path that a change touches; null when not all could be read. */
+    const filesOf = (id: ThreadId, repository: string) =>
+      threads
+        .getByName(id)
+        .diff(repository)
+        .pipe(
+          Effect.map(({ diff }) =>
+            diff === null || diff.truncated
+              ? null
+              : diff.files.flatMap((file) =>
+                  file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+                ),
+          ),
+          Effect.catchCause(() => Effect.succeed(null)),
+        );
 
     /** A resolved thread runs nothing: a message to it would wait there for ever. */
     const openFor = (target: ThreadSummary) =>
@@ -775,7 +804,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
         const usage = [
           "# Project files",
-          `The project keeps files in project storage. You can use them at any time: list them with \`curl -s ${base}/\`, read one with \`curl -s ${base}/<path>\`, and save one with \`curl -s -T <local file> ${base}/<path>\`. Save files there only when the owner asks or when a later thread will need them. To save a reusable skill for this project, write \`.claude/skills/<name>/SKILL.md\` with YAML frontmatter (\`name\`, \`description\`) and the instructions below it.`,
+          `The project keeps files in project storage. You can use them at any time: list them with \`curl -s ${base}/\`, read one with \`curl -s ${base}/<path>\`, and save one with \`curl -s -T <local file> ${base}/<path>\`. Save files there only when the owner asks or when a later thread will need them. Skills and other files under \`.claude/\` change only with the \`customize\` tool.`,
         ].join("\n");
 
         let budget = PINNED_PROMPT_LIMIT;
@@ -840,6 +869,11 @@ This project is shared, so it has no general memory: use only the project scope,
           if (text === null) yield* kv.remove(`custom:${path}`);
           else yield* kv.put(Customization, `custom:${path}`, parseCustomization(kind, path, text));
         });
+
+      /** What agents changed or proposed in how agents work, newest first. */
+      const agentEdits = kv
+        .list(AgentEdit, "edit:")
+        .pipe(Effect.map((rows) => rows.map(([, edit]) => edit).toSorted((a, b) => b.at - a.at)));
 
       const customization = Effect.gen(function* () {
         const items = yield* kv
@@ -1072,6 +1106,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 { key: "preferences", text: prefs },
                 ...art.guide,
                 ...mem,
+                { key: "customize", text: AgentEdits.GUIDE },
                 { key: "mcp", text: mcpPrompt },
                 pageTools,
                 ...art.list,
@@ -1116,6 +1151,7 @@ This project is shared, so it has no general memory: use only the project scope,
             },
             ...art.guide,
             ...mem,
+            { key: "customize", text: AgentEdits.GUIDE },
             { key: "mcp", text: mcpPrompt },
             pageTools,
             ...fileContext,
@@ -1444,26 +1480,17 @@ This project is shared, so it has no general memory: use only the project scope,
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
         taskOf: (id) => threads.getByName(id).firstUserText(),
-        filesOf: (id, repository) =>
-          threads
-            .getByName(id)
-            .diff(repository)
-            .pipe(
-              Effect.map(({ diff }) =>
-                diff === null || diff.truncated
-                  ? null
-                  : diff.files.flatMap((file) =>
-                      file.previousPath === null ? [file.path] : [file.path, file.previousPath],
-                    ),
-              ),
-              Effect.catchCause(() => Effect.succeed(null)),
-            ),
+        filesOf,
         finished: (review) =>
           kv.get(ThreadSummary, `thread:${review.threadId}`).pipe(
             Effect.flatMap(
               Option.match({
                 onNone: () => Effect.void,
-                onSome: (author) => emit(Events.ofReview(review, author)),
+                onSome: (author) =>
+                  Effect.andThen(
+                    emit(Events.ofReview(review, author)),
+                    merges.reviewEnded(author.id),
+                  ),
               }),
             ),
           ),
@@ -1473,6 +1500,62 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       reviewRunner.run = reviews.advance;
+
+      /* ---------- the merge queue ---------- */
+
+      // The callback is made before the queue that it runs, so it reads it here.
+      const mergeRunner: MergeRunner = { run: Effect.void };
+
+      const mergeTick = yield* Alchemy.makeCallback(
+        "merges",
+        Effect.fn(function* () {
+          yield* mergeRunner.run;
+        }),
+      );
+
+      const merges = MergeQueue.make({
+        kv,
+        now: () => Date.now(),
+        newId: () => newId("mrg"),
+        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        threads: summaries,
+        changesOf: MergeQueue.openChanges,
+        filesOf,
+        reviews: reviews.standing,
+        start: (id, ticket) =>
+          Effect.flatMap(info, (project) =>
+            threads.getByName(id).takeTicket(ticket, project.mergeMethod ?? "auto"),
+          ),
+        look: (id) => threads.getByName(id).lookAtTicket(),
+        ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
+        waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
+        checksAfter: (record) =>
+          Effect.gen(function* () {
+            const repo = (yield* info).repositories.find((item) => item.slug === record.repository);
+
+            // A pipeline tells the project itself when it ends.
+            if (repo === undefined || repositoryHost(repo) === "farstep") return null;
+
+            return yield* threads
+              .getByName(record.threadId)
+              .commitChecks(record.repository, record.commit ?? "");
+          }).pipe(Effect.catchCause(() => Effect.succeed(null))),
+        startThread: (title, task, requestId) =>
+          startWorker(title, task, requestId, "checks").pipe(Effect.map((summary) => summary.id)),
+        note: (text, requestId) =>
+          Effect.flatMap(info, (project) =>
+            threads
+              .getByName(project.orchestratorId)
+              .note(Entry.cases.Notice.make({ id: "", at: 0, text }), requestId),
+          ),
+        later: (after) =>
+          mergeTick
+            // `progress`: a look that plans the next one is not a failed try, so no backoff.
+            .schedule("queue", { after, payload: null, progress: Date.now() })
+            .pipe(Effect.orDie),
+      });
+
+      mergeRunner.run = merges.advance;
 
       /* ---------- events and automations ---------- */
 
@@ -2419,6 +2502,18 @@ This project is shared, so it has no general memory: use only the project scope,
             const notice = Lifecycle.deployNotice(ended);
             const project = yield* info;
 
+            const decided = pipeline.state === "success" || pipeline.state === "failure";
+
+            // The queue can take the merge back by itself. Who hears of the failure must know that.
+            const dealt =
+              decided &&
+              (yield* merges.mainEnded(
+                pipeline.repository,
+                pipeline.sha,
+                pipeline.state === "success",
+                Lifecycle.failureText(ended),
+              ));
+
             if (notice !== null)
               yield* threads
                 .getByName(project.orchestratorId)
@@ -2432,7 +2527,9 @@ This project is shared, so it has no general memory: use only the project scope,
             const cause = pipeline.trigger === "merge" ? merged : null;
             const known = all.find((item) => item.id === cause)?.id ?? null;
 
-            yield* Effect.forEach(Events.ofPipeline(ended, known), (event) => emit(event));
+            yield* Effect.forEach(Events.ofPipeline(ended, known), (event) =>
+              emit(dealt ? { ...event, text: `${TAKEN_BACK}\n\n${event.text}` } : event),
+            );
           }),
 
         /** GitHub told of an issue or a pull request of one of the repositories. */
@@ -2503,6 +2600,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* kv.remove(`thread:${threadId}`);
 
+            yield* merges.forget(threadId);
+
             if (gone !== undefined) yield* goals.threadGone(gone);
           }),
 
@@ -2531,6 +2630,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* replyToLinear(previous, next);
             yield* deliverReport(previous, next);
             yield* reviews.authorChanged(previous, next);
+            yield* merges.threadChanged(next);
 
             const before = previous === null ? [] : mergedHere(previous);
 
@@ -2544,6 +2644,37 @@ This project is shared, so it has no general memory: use only the project scope,
             if (previous?.state !== next.state || standOf(previous) !== standOf(next))
               yield* goals.nudge;
           }),
+
+        merges: () => merges.state,
+
+        saveMergeRule: (repository: string | null, rule: MergeRule | null) =>
+          merges.saveRule(repository, rule),
+
+        grantMerges: (grant: MergeGrant | null) => merges.giveGrant(grant),
+
+        queueMerge: (threadId: ThreadId, repository: string | null, allowed: MergeAllowed) =>
+          merges.queue(threadId, repository, allowed),
+
+        mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
+          merges.problemOf(threadId, repository, hasChecks),
+
+        leaveQueue: (threadId: ThreadId) => merges.leave(threadId),
+
+        mergePressed: (threadId: ThreadId, by: Author | null) => merges.pressed(threadId, by),
+
+        mayMerge: (threadId: ThreadId, repository: string, ticket: string) =>
+          merges.mayMerge(threadId, repository, ticket),
+
+        mergeEnded: (
+          threadId: ThreadId,
+          repository: string,
+          ticket: string | null,
+          head: string,
+          result: MergeQueue.MergeResult,
+        ) => merges.ended(threadId, repository, ticket, head, result),
+
+        answerBrokenMerge: (recordId: string, answer: "revert" | "dismiss") =>
+          merges.answerBroken(recordId, answer),
 
         reviews: (threadId: ThreadId | null) => reviews.list(threadId),
 
@@ -3403,6 +3534,63 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         customization: () => customization,
+
+        agentEdits: () => agentEdits,
+
+        agentEdit: (id: string) =>
+          Effect.gen(function* () {
+            const edit = (yield* agentEdits).find((item) => item.id === id);
+            const texts = Option.getOrNull(yield* kv.get(AgentEdits.Texts, `edit-text:${id}`));
+
+            return edit === undefined || texts === null ? null : { edit, texts };
+          }),
+
+        /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
+        addAgentEdit: (edit: AgentEdit, texts: AgentEdits.Texts) =>
+          Effect.gen(function* () {
+            const all = yield* agentEdits;
+
+            const old = all.filter(
+              (item, index) =>
+                index >= AgentEdits.KEPT - 1 ||
+                (item.state === "proposed" && item.target === edit.target),
+            );
+
+            yield* Effect.forEach(old, (item) =>
+              Effect.andThen(kv.remove(`edit:${item.id}`), kv.remove(`edit-text:${item.id}`)),
+            );
+
+            yield* kv.put(AgentEdits.Texts, `edit-text:${edit.id}`, texts);
+            yield* kv.put(AgentEdit, `edit:${edit.id}`, edit);
+          }),
+
+        /** Count one change by an agent. A string is why it may not make one now. */
+        countAgentEdit: () =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const own = yield* lastHour("agent-edits", now);
+
+            if (own.length >= AgentEdits.HOUR_LIMIT)
+              return `agents make at most ${AgentEdits.HOUR_LIMIT} such changes an hour in one project`;
+
+            yield* kv.put(RelayLog, "agent-edits", { at: [...own, now] });
+
+            return null;
+          }),
+
+        /** Move an edit on, unless it is no longer in `from`: two presses do not both count. */
+        moveAgentEdit: (id: string, from: AgentEdit["state"], to: AgentEdit["state"]) =>
+          Effect.gen(function* () {
+            const edit = Option.getOrNull(yield* kv.get(AgentEdit, `edit:${id}`));
+
+            if (edit === null || edit.state !== from) return null;
+
+            const next = { ...edit, state: to };
+
+            yield* kv.put(AgentEdit, `edit:${id}`, next);
+
+            return next;
+          }),
 
         pinFile: (path: string, pinned: boolean, text: string | null) =>
           Effect.gen(function* () {
