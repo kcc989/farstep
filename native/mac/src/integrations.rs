@@ -139,6 +139,8 @@ pub fn credential_problem(label: &str, value: &str) -> Option<String> {
 pub fn error_text(error: RpcError, fallback: &str) -> String {
     match error {
         RpcError::Api(ApiFailure::Invalid { message }) => message,
+        // To try again can't help: only a sign-in can.
+        RpcError::Denied(_) => crate::deployments::NOT_SIGNED_IN.to_owned(),
         _ => fallback.to_owned(),
     }
 }

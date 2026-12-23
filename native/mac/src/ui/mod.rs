@@ -141,6 +141,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
     let right = s.right;
     let sheet = match &s.route {
+        _ if s.data.denied => account::gate(s, p),
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
         Route::Project(_) => chat::view(s, p, split, window, title_at),

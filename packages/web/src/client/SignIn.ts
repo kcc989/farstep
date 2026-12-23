@@ -35,6 +35,8 @@ const returnUrl = (hash: string) => `${globalThis.location.origin}/#${hash}`;
 const SIGNED_IN = "signed-in";
 const FAILED = "sign-in-failed";
 
+const CONNECT_NOTICE = "Sign in here first. Then you can connect the app on this Mac.";
+
 export class SignInError extends Schema.TaggedError<SignInError>()("SignInError", {
   message: Schema.String,
 }) {}
@@ -204,7 +206,7 @@ export const finishFromLink = Effect.gen(function* () {
 
     Session.setToken(token);
     // A new person adds a passkey first, on their account page.
-    globalThis.location.replace("/settings/account#welcome");
+    globalThis.location.replace(Session.waitingConnect() ?? "/settings/account#welcome");
 
     return null;
   }
@@ -291,7 +293,9 @@ export class StartSession extends Command.Service<StartSession>()("farstep/Start
         const notice = yield* finishFromLink.pipe(Effect.orElseSucceed(() => null));
         const session = yield* Session.resolveSession;
 
-        return { session, notice };
+        const connects = session === "needs-token" && Session.waitingConnect() !== null;
+
+        return { session, notice: notice ?? (connects ? CONNECT_NOTICE : null) };
       }),
     ),
   );

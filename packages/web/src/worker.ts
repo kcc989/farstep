@@ -77,7 +77,8 @@ const scriptJson = (handoff: Handoff) => JSON.stringify(handoff).replaceAll("<",
  * listens on a one-time port of 127.0.0.1 and opens this page; Access signs the
  * browser in first. Connect sends the Access token (only this Worker sees it,
  * in a header) and the owner token (only the page sees it, in localStorage) to
- * that port, nowhere else. The click keeps another site from sending them
+ * that port, nowhere else. A browser that is not signed in to Farstep signs in
+ * first: Access alone is not enough for the app. The click keeps another site from sending them
  * there unasked.
  */
 export const connectPage = (url: URL, accessToken: string) => {
@@ -98,18 +99,39 @@ main{max-width:420px;padding:32px;text-align:center}h1{font-size:22px;margin:0 0
 button{font:inherit;font-weight:600;padding:10px 20px;border-radius:10px;border:1px solid #3a3a3a;background:#ededed;color:#161616;cursor:pointer}
 </style></head><body><main>
 <h1>Connect the app</h1>
-<p id="text">The app on this Mac asked to sign in as you. Connect only if you just pressed Sign in with browser there.</p>
-<button id="go" type="button">Connect</button>
+<p id="text">Checking that you are signed in to Farstep here.</p>
+<button id="go" type="button" hidden>Connect</button>
 </main><script>
 const handoff = ${scriptJson(handoff)};
-document.getElementById("go").addEventListener("click", () => {
+const token = localStorage.getItem("farstep.token") ?? "";
+const text = document.getElementById("text");
+const go = document.getElementById("go");
+// The app needs this browser's Farstep sign-in. Without one the person signs in first, and the
+// web app brings the browser back here (Session.ts, continueConnect).
+const signInFirst = () => {
+  localStorage.setItem("farstep.connect", JSON.stringify({ path: location.pathname + location.search, at: Date.now() }));
+  location.replace("/");
+};
+const check = async () => {
+  if (token === "") return signInFirst();
+  const answer = await fetch("${API_PREFIX}/claim", { method: "POST", headers: { authorization: "Bearer " + token } }).catch(() => null);
+  if (answer !== null && (answer.status === 401 || answer.status === 403)) return signInFirst();
+  if (answer === null || !answer.ok) {
+    text.textContent = "Farstep did not answer. Reload this page to try again.";
+    return;
+  }
+  text.textContent = "The app on this Mac asked to sign in as you. Connect only if you just pressed Sign in with browser there.";
+  go.hidden = false;
+};
+check();
+go.addEventListener("click", () => {
   const query = new URLSearchParams({
     state: handoff.state,
     access: handoff.access,
     web: handoff.web,
-    token: localStorage.getItem("farstep.token") ?? "",
+    token,
   });
-  document.getElementById("text").textContent = "Connecting. You can close this tab when the app says it is signed in.";
+  text.textContent = "Connecting. You can close this tab when the app says it is signed in.";
   location.assign("http://127.0.0.1:" + handoff.port + "/callback?" + query);
 });
 </script></body></html>`;
