@@ -885,6 +885,9 @@ const program = Effect.gen(function* () {
                 }),
           }),
         );
+
+        // The probe leaves files in the project, and a bucket with files cannot be destroyed.
+        yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
       }
 
       return;
@@ -1597,7 +1600,7 @@ git push -q origin HEAD:main`,
 
       const mergeHeard = yield* heard(
         project.orchestratorId,
-        "failed after a merge (checks / test)",
+        "failed (checks / test). Automation: ",
       );
 
       const f = yield* work("Fix it", { "fixed.txt": "fixed" });
