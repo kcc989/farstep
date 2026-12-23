@@ -16,7 +16,6 @@ From your machine, settings are in `~/.farstep/copies/<name>/.env`, which `npx f
 | `FARSTEP_ACCESS_EMAIL`  | Variable | Email addresses that Access lets in, with commas between them                                                                         |
 | `FARSTEP_EMAIL_FROM`    | Variable | The sender of sign-in and invite emails, such as `Farstep <signin@example.com>`. Set up the domain in Cloudflare Email Service first. |
 | `FARSTEP_NAME`          | Variable | The start of every Cloudflare resource name. The default is `Farstep`.                                                                |
-| `AGENT_MEMORY_TOKEN`    | Secret   | Lets agents recall past conversations, for accounts in Cloudflare's Agent Memory beta                                                 |
 
 :::caution
 Set `FARSTEP_NAME` before the first deploy, and never change it. A new name makes a new, empty deployment beside the old one.

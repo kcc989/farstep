@@ -3,7 +3,6 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import * as Git from "./Git.ts";
-import { profileOf } from "./AgentMemory.ts";
 import { appendTo, isMemoryPath, rank, refusal, replaceOnce, search } from "./Memory.ts";
 import { callTool, type Deps } from "./MemoryMcp.ts";
 import type { Repo } from "./MemoryRepo.ts";
@@ -69,7 +68,6 @@ const setup = (worker: boolean) => {
     author: { name: "Fix login", email: "thr_1@farstep.internal" },
     open: (scope) => Effect.succeed(scope === "general" ? general.repo : project.repo),
     propose: (change) => Effect.sync(() => proposed.push(change)),
-    recall: () => Effect.succeed(null),
   };
 
   const run = (name: string, args: Readonly<Record<string, string>>) =>
@@ -121,10 +119,6 @@ describe("memory recall", () => {
     );
 
     expect(hits.map((hit) => hit.line)).toEqual([2]);
-  });
-
-  it("names a project's profile as Agent Memory allows", () => {
-    expect(profileOf("prj_74897bd9e4ee4d6e980e")).toMatch(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/);
   });
 });
 

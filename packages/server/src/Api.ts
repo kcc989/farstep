@@ -154,15 +154,8 @@ import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
-import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
-import {
-  API_DOMAIN,
-  EMAIL_FROM,
-  RESOURCE_PREFIX,
-  senderAddress,
-  WEB_DOMAIN,
-} from "./lib/DeployConfig.ts";
+import { API_DOMAIN, EMAIL_FROM, senderAddress, WEB_DOMAIN } from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
@@ -613,14 +606,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     compatibility: { flags: ["global_fetch_strictly_public"] },
     env: {
       FARSTEP_DATA_KEY: Alchemy.makeRandom("DataKey", { bytes: 32 }),
-      // The resource prefix, for names made at run time (the Agent Memory namespace).
-      FARSTEP_NAME: RESOURCE_PREFIX,
       // The commit, so logs show which build a Durable Object runs. CI sets GITHUB_SHA.
       FARSTEP_BUILD: Config.String("GITHUB_SHA").pipe(Config.withDefault("local")),
-      // Optional: a token with Agent Memory edit permission turns on recall. Empty turns it off.
-      FARSTEP_AGENT_MEMORY_TOKEN: Config.Redacted("AGENT_MEMORY_TOKEN").pipe(
-        Config.withDefault(Redacted.make("")),
-      ),
       // Optional: `bun run setup` sets it so only the new owner can claim. Empty: first token claims.
       FARSTEP_CLAIM_CODE: Config.Redacted("FARSTEP_CLAIM_CODE").pipe(
         Config.withDefault(Redacted.make("")),
@@ -654,7 +641,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const snapshots = yield* Cloudflare.R2.ReadWriteBucket(Snapshots);
     const macReleases = yield* Cloudflare.R2.ReadWriteBucket(MacReleases);
     const memoryRepos = yield* MemoryRepo.Binding;
-    const agentMemory = yield* AgentMemory.make;
     const claimCode = yield* ClaimCode.make;
     const codeRepos = yield* CodeRepo.Binding;
     const codeAccess = CodeRepo.makeAccess(codeRepos);
@@ -2029,9 +2015,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return repo;
             }),
           propose: (change) => owner().addPendingMemory(change),
-          recall: (scope, query) =>
-            // General memory is its files alone: raw chats filled its profile with looked-up facts.
-            scope === "general" ? Effect.succeed(null) : agentMemory.recall(props.projectId, query),
         };
 
         const text = yield* Effect.tryPromise(() => request.text()).pipe(
