@@ -61,10 +61,17 @@ fn when(at: f64, now: f64) -> String {
 /// The page wants to call a tool (`questionCard`). It takes no focus and no keys: the page picks
 /// the moment, and the person may be typing in it.
 fn question(p: &Palette, call: &Call) -> El {
+    let sends = call.message.is_some();
     let args = serde_json::from_str::<serde_json::Value>(&call.args_json)
         .and_then(|args| serde_json::to_string_pretty(&args))
         .unwrap_or_else(|_| call.args_json.clone());
-    let says = format!("This page wants to call {} on {}", call.tool, call.server);
+    let args = call.message.clone().unwrap_or(args);
+    let says = if sends {
+        "This page wants to send a message to the project chat, as you".to_owned()
+    } else {
+        format!("This page wants to call {} on {}", call.tool, call.server)
+    };
+    let words = if sends { sans(14.0, 21.0, 400.0) } else { mono(12.5, 18.75, 400.0) };
     let press = |button: El, grant: ArtifactToolGrant| button.on_press(move |s: &mut State| page::answer(s, grant));
     col()
         .w_full()
@@ -77,7 +84,7 @@ fn question(p: &Palette, call: &Call) -> El {
                 .w_full()
                 .gap(10.0)
                 .items_center()
-                .child(icon(&icons::LOCK, 15.0, p.ink.c()))
+                .child(icon(if sends { &icons::CHAT } else { &icons::LOCK }, 15.0, p.ink.c()))
                 .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0)),
         )
         .child(
@@ -90,7 +97,7 @@ fn question(p: &Palette, call: &Call) -> El {
                 .radius(tokens::RADIUS_CONTROL)
                 .fill(p.sunken.c())
                 .scroll(ScrollSpec { stick_bottom: false })
-                .child(label(args, mono(12.5, 18.75, 400.0), p.ink.c()).wrap().selectable(true).w_full()),
+                .child(label(args, words, p.ink.c()).wrap().selectable(true).w_full()),
         )
         .child(
             row()
@@ -98,11 +105,17 @@ fn question(p: &Palette, call: &Call) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(el().grow(1.0))
-                .child(press(quiet_button(p, "Deny"), ArtifactToolGrant::None).key("page-deny"))
                 .child(
-                    press(button(p, "Always for this page", false, 32.0), ArtifactToolGrant::Always).key("page-always"),
+                    press(quiet_button(p, if sends { "Cancel" } else { "Deny" }), ArtifactToolGrant::None)
+                        .key("page-deny"),
                 )
-                .child(press(button(p, "Allow once", true, 32.0), ArtifactToolGrant::Once).key("page-once")),
+                .children((!sends).then(|| {
+                    press(button(p, "Always for this page", false, 32.0), ArtifactToolGrant::Always).key("page-always")
+                }))
+                .child(
+                    press(button(p, if sends { "Send" } else { "Allow once" }, true, 32.0), ArtifactToolGrant::Once)
+                        .key("page-once"),
+                ),
         )
 }
 

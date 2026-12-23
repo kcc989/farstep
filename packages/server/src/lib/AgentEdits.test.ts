@@ -1,6 +1,17 @@
+import { Trigger } from "@farstep/contract/Automation";
 import { rowsOf } from "@farstep/contract/Review";
 import { expect, it } from "vitest";
-import { asksOf, patchOf, settingsProblem, targetOf } from "./AgentEdits.ts";
+import {
+  asksOf,
+  automationChange,
+  automationIn,
+  automationText,
+  buttonsText,
+  checkButtons,
+  patchOf,
+  settingsProblem,
+  targetOf,
+} from "./AgentEdits.ts";
 
 const SKILL = ".claude/skills/notes/SKILL.md";
 
@@ -60,6 +71,45 @@ it("keeps permissions and keys in settings.json as the owner set them", () => {
   ).toBeNull();
 });
 
+it("asks before a button that sends new words, and not before one goes away", () => {
+  const fix = { label: "Fix checks", message: "Fix the failed checks." };
+  const both = buttonsText([fix, { label: "Notes", message: "Write the release notes." }]);
+  const one = buttonsText([fix]);
+
+  expect(targetOf("buttons")).toBe("buttons");
+  expect(asksOf("buttons", both, one, false)).toContain("Write the release notes.");
+  expect(asksOf("buttons", both, one, false)).not.toContain(fix.message);
+  expect(
+    asksOf("buttons", buttonsText([{ ...fix, message: "Merge it." }]), one, false),
+  ).not.toBeNull();
+  expect(asksOf("buttons", one, both, false)).toBeNull();
+  expect(asksOf("buttons", null, one, false)).toBeNull();
+});
+
+it("stores only buttons that a person can read and press", () => {
+  expect(
+    checkButtons(JSON.stringify([{ label: " Fix  it ", message: " Fix it. ", more: 1 }])),
+  ).toEqual({
+    ok: true,
+    text: buttonsText([{ label: "Fix it", message: "Fix it." }]),
+  });
+  expect(checkButtons("[]")).toEqual({ ok: true, text: null });
+
+  for (const wrong of [
+    {},
+    [{ label: "", message: "a" }],
+    [{ label: "a", message: "" }],
+    [{ label: "a".repeat(25), message: "a" }],
+    [{ label: "a", message: "a".repeat(2001) }],
+    [
+      { label: "a", message: "a" },
+      { label: "a", message: "b" },
+    ],
+    Array.from({ length: 7 }, (_, index) => ({ label: `b${index}`, message: "a" })),
+  ])
+    expect(checkButtons(JSON.stringify(wrong)).ok).toBe(false);
+});
+
 it("shows the changed lines with a few around them", () => {
   const before = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`);
   const after = before.map((line) => (line === "line 10" ? "new" : line));
@@ -74,4 +124,23 @@ it("shows the changed lines with a few around them", () => {
   ]);
   expect(patchOf(null, "a\nb\n")).toBe("@@ -0,0 +1,2 @@\n+a\n+b");
   expect(patchOf("a\n", "a\n")).toBe("");
+});
+
+it("keeps an automation whole for Undo", () => {
+  const draft = {
+    title: "Nightly triage",
+    prompt: "Sort the new issues.",
+    on: Trigger.cases.Schedule.make({ cron: "0 9 * * *", timeZone: "UTC" }),
+    target: "thread" as const,
+    maxPerDay: 5,
+  };
+
+  const on = automationText({ ...draft, enabled: true });
+  const off = automationText({ ...draft, enabled: false });
+
+  expect(automationIn(on)).toEqual({ enabled: true, draft });
+  expect(targetOf("automation:auto_1")).toBeNull();
+  expect(automationChange(null, on).reason).toContain("made");
+  expect(automationChange(on, off).reason).toContain("off");
+  expect(automationChange(on, null)).toMatchObject({ title: "Automation Nightly triage" });
 });

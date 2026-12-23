@@ -1,6 +1,8 @@
 import {
   type AgentEdit,
   type AgentEditAction,
+  AUTOMATION_TARGET,
+  BUTTONS_TARGET,
   INSTRUCTIONS_TARGET,
 } from "@farstep/contract/AgentEdit";
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -2863,26 +2865,44 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** What is there now; null when there is nothing. */
     const targetText = (scope: string, target: string) =>
-      target === INSTRUCTIONS_TARGET
-        ? projects
-            .getByName(scope)
-            .get()
-            .pipe(Effect.map((project) => project.instructions || null))
-        : bucket.get(fileKey(scope, target)).pipe(
-            Effect.flatMap((object) => (object === null ? Effect.succeed(null) : object.text())),
-            Effect.orDie,
-          );
+      target.startsWith(AUTOMATION_TARGET)
+        ? projects.getByName(scope).automationText(target.slice(AUTOMATION_TARGET.length))
+        : target === INSTRUCTIONS_TARGET
+          ? projects
+              .getByName(scope)
+              .get()
+              .pipe(Effect.map((project) => project.instructions || null))
+          : target === BUTTONS_TARGET
+            ? projects
+                .getByName(scope)
+                .get()
+                .pipe(Effect.map((project) => AgentEdits.buttonsText(project.buttons ?? [])))
+            : bucket.get(fileKey(scope, target)).pipe(
+                Effect.flatMap((object) =>
+                  object === null ? Effect.succeed(null) : object.text(),
+                ),
+                Effect.orDie,
+              );
 
     /** Put `text` there. A string is why it was refused. */
     const writeTarget = (scope: string, target: string, text: string | null) =>
-      target === INSTRUCTIONS_TARGET
+      target.startsWith(AUTOMATION_TARGET)
         ? projects
             .getByName(scope)
-            .update({ instructions: text ?? "" })
-            .pipe(Effect.as(null))
-        : (text === null ? deleteFiles(scope, target) : storeText(scope, target, text)).pipe(
-            Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
-          );
+            .restoreAutomation(AutomationId.make(target.slice(AUTOMATION_TARGET.length)), text)
+        : target === INSTRUCTIONS_TARGET
+          ? projects
+              .getByName(scope)
+              .update({ instructions: text ?? "" })
+              .pipe(Effect.as(null))
+          : target === BUTTONS_TARGET
+            ? projects
+                .getByName(scope)
+                .update({ buttons: AgentEdits.buttonsIn(text) })
+                .pipe(Effect.as(null))
+            : (text === null ? deleteFiles(scope, target) : storeText(scope, target, text)).pipe(
+                Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
+              );
 
     /** An agent changes how agents work, or proposes it when a person must agree first. */
     const customize = (
@@ -2895,6 +2915,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (scope === null)
           return refuse("a shared project has no changes for every project: leave out everywhere");
+
+        if (target === BUTTONS_TARGET && project.kind === "conversation")
+          return refuse("a plain chat has no buttons, only a project has");
 
         const stub = projects.getByName(scope);
         const before = yield* targetText(scope, target);
@@ -2912,7 +2935,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (refused !== null) return refuse(refused);
 
-        const asks = AgentEdits.asksOf(target, after, before, everywhere);
+        const asks =
+          AgentEdits.asksOf(target, after, before, everywhere) ??
+          ((yield* projects.getByName(project.id).byItself(thread.id))
+            ? "An automation started this work, not a person."
+            : null);
 
         const edit: AgentEdit = {
           id: newId("edt"),

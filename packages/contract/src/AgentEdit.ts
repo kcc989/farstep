@@ -2,12 +2,18 @@ import * as Schema from "effect/Schema";
 
 /**
  * A change that an agent made, or asks to make, to how agents work: a skill, a subagent, a
- * command, hooks and plugins, or a project's instructions. The record is kept with the
+ * command, hooks and plugins, or a project's instructions or buttons. The record is kept with the
  * storage it changes: a project's, or the person's general `.claude` folder.
  */
 
 /** The target that is not a file: the project's instructions. */
 export const INSTRUCTIONS_TARGET = "instructions";
+
+/** The other one: the buttons in the project chat, as a JSON list of `ProjectButton`. */
+export const BUTTONS_TARGET = "buttons";
+
+/** Before the id of an automation: agents change those with tools of their own. */
+export const AUTOMATION_TARGET = "automation:";
 
 export const AgentEditState = Schema.Literals([
   /** Waits for a person. Nothing has changed. */
@@ -27,7 +33,7 @@ export const AgentEdit = Schema.Struct({
   threadTitle: Schema.String,
   /** What changes, such as `Skill release-notes`. */
   title: Schema.String,
-  /** A path under `.claude/`, or `instructions`. */
+  /** A path under `.claude/`, `instructions`, `buttons` or `automation:<id>`. */
   target: Schema.String,
   /** The agent's words: what it saw that asks for this. */
   reason: Schema.String,

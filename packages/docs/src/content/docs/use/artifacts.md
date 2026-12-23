@@ -21,6 +21,8 @@ It opens in a panel beside the chat and has its own link in your deployment. Ask
 
 The page becomes a tab beside Threads, Issues and Context, on the web and in the Mac app. It can show the project's own threads, issues and checks, and it reads them again while it is open. The chat shows a card with **Undo**. On the web, the pin above a page also adds or removes its tab.
 
+A page can also start work, for example with a **Start** button on each issue. Farstep shows you the message first, and sends it to the project chat when you press **Send**.
+
 A page runs in a sandbox. It cannot read your session or your other pages.
 
 A [shared chat link](/use/chats/#share-and-export) shows only an artifact's title.

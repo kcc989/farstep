@@ -179,7 +179,7 @@ export const AgentEdits = Html.component({
         h.p
           .class("setting-sub")
           .children(
-            "Agents improve their own skills, subagents and commands as they learn how you work. Project instructions, hooks, plugins, permissions and changes for every project wait for you. Controls, keys, people and spending limits are only yours to change.",
+            "Agents improve their own skills, subagents and commands as they learn how you work. Project instructions, new buttons, hooks, plugins, permissions and changes for every project wait for you. Controls, keys, people and spending limits are only yours to change.",
           ),
         AsyncResult.match(h.queries.edits, {
           onInitial: () => null,
