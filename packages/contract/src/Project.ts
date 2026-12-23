@@ -213,6 +213,19 @@ export const PROJECT_TAB_NAME_LIMIT = 24;
 export const tabNameOf = (text: string) =>
   text.replace(/\s+/g, " ").trim().slice(0, PROJECT_TAB_NAME_LIMIT).trim();
 
+/** A button over the message box of the project chat: a press sends its message there. */
+export const ProjectButton = Schema.Struct({
+  label: Schema.String,
+  message: Schema.String,
+});
+
+export type ProjectButton = typeof ProjectButton.Type;
+
+/** The most buttons one project may have. */
+export const PROJECT_BUTTON_LIMIT = 6;
+
+export const BUTTON_MESSAGE_LIMIT = 2000;
+
 /** When Farstep answers in a shared project's chat: when a message is for it, or only on @Farstep. */
 export const SharedReplies = Schema.Literals(["auto", "mention"]);
 
@@ -276,6 +289,8 @@ export const Project = Schema.Struct({
   mergeMethod: Schema.optional(MergeMethod),
   /** Artifacts in the side panel, after the built-in tabs, in this order. Missing: none. */
   tabs: Schema.optional(Schema.Array(ProjectTab)),
+  /** Buttons in the project chat, in this order. Missing: none. */
+  buttons: Schema.optional(Schema.Array(ProjectButton)),
   /** Missing on a project of one person. */
   sharing: Schema.optional(ProjectSharing),
   /** What its agents do now, a thread that needs the owner first. Read with the project, never stored. */

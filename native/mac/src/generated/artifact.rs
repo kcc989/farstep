@@ -223,7 +223,10 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
     call: async (server, tool, args) =>
       ask("tools.call", { server, tool, argsJson: jsonOf(args || {}) }),
   });
-  const project = Object.freeze({ get: () => ask("project.get", {}) });
+  const project = Object.freeze({
+    get: () => ask("project.get", {}),
+    send: async (text) => ask("project.send", { text: String(text) }),
+  });
   Object.defineProperty(window, "farstep", { value: Object.freeze({ data, project, tools }) });
 })();`;
   var ARTIFACT_CSP = [

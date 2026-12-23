@@ -292,6 +292,11 @@ what was saved, and Activity can restore the version before. The model runs on t
 Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
 account. Each memory has a switch, "Learn from threads".
 
+When the owner has to make a correction again that `corrections.md` has from another thread,
+the pass names that line. Farstep checks that it is there, and proposes it as a rule in the
+project's instructions: a card with Apply and Dismiss (`proposeRules` in `Project.ts`). A rule
+is proposed once.
+
 There are two passes. The project pass reads whole turns. The general pass reads only what a
 person wrote in the thread, never answers, tool output or tasks from other threads, so text
 from outside cannot reach general memory through it. That is why its lines need no approval.
@@ -368,6 +373,9 @@ versions, opens in a panel beside the chat, and has its own link
 - **Project data.** `farstep.project.get()` gives a page the project's threads, issues and
   checks, to read only (`lib/PageProject.ts`). It holds titles, states and pull
   request links, but no messages.
+- **Start work.** `farstep.project.send(text)` puts a message in the project chat as the
+  person. The app shows them the text first, each time, and there is no "always": the message
+  counts as their own words.
 - **Tabs.** A project has up to five pages as tabs in its side panel (`Project.tabs`). An agent
   gives a new page a tab with `tab="Name"` and `icon="..."` on the block, or an existing one
   with the `tab_set` tool. A person uses the pin in the page's header. A change by an agent is

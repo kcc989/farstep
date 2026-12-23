@@ -13,11 +13,11 @@ use super::prose::{live_prose, message_prose};
 use super::reactions;
 use super::tasks::over_composer;
 use super::thread::dock;
-use crate::app::{Filter, Route, State, ago, entry_at};
+use crate::app::{Filter, Route, State, ago, entry_at, send_text};
 use crate::beside::open_thread;
 use crate::generated::contract::{
     AgentEditRef, ArtifactTabChange, Attachment, CheckSummary, CheckSummaryState, Entry, EntryMessageDirection,
-    Reaction, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
+    ProjectButton, Reaction, ThreadKind, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -349,6 +349,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let project = s.data.project.as_ref().filter(|_| empty && !working);
     let start = project.map(|project| super::projects::start(s, p, project));
 
+    let buttons = project_buttons(s, p);
+
     // The transcript runs under the dock, pinned to its newest message.
     let scroll = col()
         .key(s.at("thread-scroll"))
@@ -356,7 +358,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         .h_full()
         .pt(31.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(170.0)
+        .pb(if buttons.is_some() { 216.0 } else { 170.0 })
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(
@@ -368,12 +370,33 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .children(working.then(|| activity_line(s, p, activity)))
                 .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
         );
-    let dock = dock(
+    let content = col().w_full().children(over_composer(s, p, room)).children(buttons).child(composer(
+        s,
         p,
-        split,
-        col().w_full().children(over_composer(s, p, room)).child(composer(s, p, &format!("Message {name}"))),
-    );
-    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock)
+        &format!("Message {name}"),
+    ));
+    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, content))
+}
+
+/// `.composer-buttons`: the project's own buttons. A press sends the button's message.
+fn project_buttons(s: &State, p: &Palette) -> Option<El> {
+    let buttons = s.data.project.as_ref()?.buttons.as_ref()?.as_ref().filter(|buttons| !buttons.is_empty())?;
+    let one = |button: &ProjectButton| {
+        let message = button.message.clone();
+        row()
+            .h(30.0)
+            .px(12.0)
+            .center()
+            .radius(999.0)
+            .fill(p.raised.c())
+            .border(1.0, p.line.c())
+            .hover_fill(p.sunken.c())
+            .child(label(&button.label, sans(13.0, 16.0, 500.0), p.ink2.c()))
+            .help(button.message.clone())
+            .key(s.at(&format!("project-button-{}", button.label)))
+            .on_press(move |s: &mut State| send_text(s, message.clone(), Vec::new()))
+    };
+    Some(row().w_full().mb(8.0).gap(6.0).flex_wrap().children(buttons.iter().map(one)))
 }
 
 /// A message with its toolbar over it while it is hovered (`msgActions`): the time, React,
