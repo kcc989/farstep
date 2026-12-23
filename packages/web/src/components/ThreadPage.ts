@@ -1252,7 +1252,7 @@ const header = (
                 .class("input thread-rename-input")
                 .attr("aria-label", "Thread title")
                 .attr("maxlength", "200")
-                .attr("autofocus", "")
+                .onMount(FocusField())
                 .value(edit.renaming)
                 .on("input", ({ value }) => ThreadPageMessage.ChangedTitle({ text: value }))
                 .on("keydown", ({ key }) =>
