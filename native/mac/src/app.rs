@@ -256,6 +256,8 @@ pub struct State {
     pub account: crate::account::Page,
     /// The forms on Plugins.
     pub plugins: crate::plugins::Page,
+    /// What agents changed in how agents work.
+    pub edits: crate::edits::Page,
     /// This state is the right side.
     pub right: bool,
     /// The pointer is over the right side.
@@ -668,6 +670,7 @@ impl Default for State {
             goal: crate::goals::Card::default(),
             issues: crate::issues::Panel::default(),
             page: crate::page::Panel::default(),
+            edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
             review_agents: crate::reviews::Agents::default(),
             automations: crate::automations::Page::default(),
@@ -746,6 +749,8 @@ pub enum Update {
     Tabs(Result<Box<Project>, ()>),
     /// What a call on the Plugins page brought back.
     Plugins(crate::plugins::News),
+    /// What a call on the changes by agents brought back.
+    Edits(crate::edits::News),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
     /// The section Automations of the project's settings.
@@ -917,6 +922,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.integrations = crate::integrations::Forms::default();
         s.account = crate::account::Page::default();
         s.plugins = crate::plugins::Page::default();
+        s.edits = crate::edits::Page::default();
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
         s.goal = crate::goals::Card::default();
@@ -1753,6 +1759,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Tabs(result) => crate::page::take(s, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
+            Update::Edits(news) => crate::edits::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),
             Update::Automations(news) => crate::automations::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
@@ -1931,6 +1938,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     track_cards(s, tx);
     changed |= crate::mcp_app::track(s, tx);
     changed |= crate::page::track(s, tx);
+    crate::edits::track(s);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let ticks = working && thread_on_show(s).is_some();
@@ -2634,7 +2642,7 @@ pub fn report(
 /// The `.claude` folder that the Plugins page on show edits: a project's, or `general`.
 pub fn customization_scope(route: &Route) -> Option<&str> {
     match route {
-        Route::Plugins(_, Part::Connections) => None,
+        Route::Plugins(_, Part::Connections | Part::Changes) => None,
         Route::Plugins(project_id, _) => Some(project_id.as_deref().unwrap_or(GENERAL_SCOPE)),
         _ => None,
     }

@@ -40,6 +40,7 @@ import type {
   ArtifactTool,
   ArtifactToolGrant,
 } from "@farstep/contract/Artifact";
+import { AgentEdit } from "@farstep/contract/AgentEdit";
 import {
   Customization,
   ClaudeSettings,
@@ -75,6 +76,7 @@ import * as ArtifactData from "./lib/ArtifactData.ts";
 import * as ArtifactStore from "./lib/ArtifactStore.ts";
 import type * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as ArtifactTools from "./lib/ArtifactTools.ts";
+import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as GoalRuns from "./lib/GoalRuns.ts";
 import * as Goals from "./lib/Goals.ts";
@@ -761,7 +763,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
         const usage = [
           "# Project files",
-          `The project keeps files in project storage. You can use them at any time: list them with \`curl -s ${base}/\`, read one with \`curl -s ${base}/<path>\`, and save one with \`curl -s -T <local file> ${base}/<path>\`. Save files there only when the owner asks or when a later thread will need them. To save a reusable skill for this project, write \`.claude/skills/<name>/SKILL.md\` with YAML frontmatter (\`name\`, \`description\`) and the instructions below it.`,
+          `The project keeps files in project storage. You can use them at any time: list them with \`curl -s ${base}/\`, read one with \`curl -s ${base}/<path>\`, and save one with \`curl -s -T <local file> ${base}/<path>\`. Save files there only when the owner asks or when a later thread will need them. Skills and other files under \`.claude/\` change only with the \`customize\` tool.`,
         ].join("\n");
 
         let budget = PINNED_PROMPT_LIMIT;
@@ -826,6 +828,11 @@ This project is shared, so it has no general memory: use only the project scope,
           if (text === null) yield* kv.remove(`custom:${path}`);
           else yield* kv.put(Customization, `custom:${path}`, parseCustomization(kind, path, text));
         });
+
+      /** What agents changed or proposed in how agents work, newest first. */
+      const agentEdits = kv
+        .list(AgentEdit, "edit:")
+        .pipe(Effect.map((rows) => rows.map(([, edit]) => edit).toSorted((a, b) => b.at - a.at)));
 
       const customization = Effect.gen(function* () {
         const items = yield* kv
@@ -1058,6 +1065,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 { key: "preferences", text: prefs },
                 ...art.guide,
                 ...mem,
+                { key: "customize", text: AgentEdits.GUIDE },
                 { key: "mcp", text: mcpPrompt },
                 pageTools,
                 ...art.list,
@@ -1102,6 +1110,7 @@ This project is shared, so it has no general memory: use only the project scope,
             },
             ...art.guide,
             ...mem,
+            { key: "customize", text: AgentEdits.GUIDE },
             { key: "mcp", text: mcpPrompt },
             pageTools,
             ...fileContext,
@@ -3482,6 +3491,63 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         customization: () => customization,
+
+        agentEdits: () => agentEdits,
+
+        agentEdit: (id: string) =>
+          Effect.gen(function* () {
+            const edit = (yield* agentEdits).find((item) => item.id === id);
+            const texts = Option.getOrNull(yield* kv.get(AgentEdits.Texts, `edit-text:${id}`));
+
+            return edit === undefined || texts === null ? null : { edit, texts };
+          }),
+
+        /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
+        addAgentEdit: (edit: AgentEdit, texts: AgentEdits.Texts) =>
+          Effect.gen(function* () {
+            const all = yield* agentEdits;
+
+            const old = all.filter(
+              (item, index) =>
+                index >= AgentEdits.KEPT - 1 ||
+                (item.state === "proposed" && item.target === edit.target),
+            );
+
+            yield* Effect.forEach(old, (item) =>
+              Effect.andThen(kv.remove(`edit:${item.id}`), kv.remove(`edit-text:${item.id}`)),
+            );
+
+            yield* kv.put(AgentEdits.Texts, `edit-text:${edit.id}`, texts);
+            yield* kv.put(AgentEdit, `edit:${edit.id}`, edit);
+          }),
+
+        /** Count one change by an agent. A string is why it may not make one now. */
+        countAgentEdit: () =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const own = yield* lastHour("agent-edits", now);
+
+            if (own.length >= AgentEdits.HOUR_LIMIT)
+              return `agents make at most ${AgentEdits.HOUR_LIMIT} such changes an hour in one project`;
+
+            yield* kv.put(RelayLog, "agent-edits", { at: [...own, now] });
+
+            return null;
+          }),
+
+        /** Move an edit on, unless it is no longer in `from`: two presses do not both count. */
+        moveAgentEdit: (id: string, from: AgentEdit["state"], to: AgentEdit["state"]) =>
+          Effect.gen(function* () {
+            const edit = Option.getOrNull(yield* kv.get(AgentEdit, `edit:${id}`));
+
+            if (edit === null || edit.state !== from) return null;
+
+            const next = { ...edit, state: to };
+
+            yield* kv.put(AgentEdit, `edit:${id}`, next);
+
+            return next;
+          }),
 
         pinFile: (path: string, pinned: boolean, text: string | null) =>
           Effect.gen(function* () {

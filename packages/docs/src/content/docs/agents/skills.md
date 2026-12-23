@@ -34,6 +34,16 @@ You can also upload a `.zip` that has a `SKILL.md`, or add the skill's own files
 
 To run a skill yourself, type `/` and its name. To stop the agent from using one by itself, add `disable-model-invocation: true` to its header.
 
+## Changes by agents
+
+Agents improve this setup as they learn how you work. When you correct the same thing twice, or ask for the same task again, an agent can save it as a skill, a command or a rule.
+
+- You see each change as a card in the chat, with the reason, the changed lines and **Undo**.
+- Project instructions, hooks, plugins, permissions and changes for all projects wait until you press **Apply**. The agent goes on with its task meanwhile.
+- Agents cannot change what they are allowed to do, your keys, the people in a project or spending limits.
+
+**Plugins > Changes by agents** lists all of them.
+
 ## Slash commands and subagents
 
 These are Markdown files in the project's storage. Add them in the **Context** tab, under **Files**:

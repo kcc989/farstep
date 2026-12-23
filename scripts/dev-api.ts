@@ -10,6 +10,7 @@
  */
 import { readFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
+import { asksOf, patchOf, titleOf } from "../packages/server/src/lib/AgentEdits.ts";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
   type Review,
@@ -26,6 +27,7 @@ import {
   parseCustomization,
   parseSettings,
 } from "@farstep/contract/Customization";
+import { type AgentEdit, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import { Api } from "@farstep/contract/Api";
 import {
   type Action,
@@ -1255,8 +1257,71 @@ addThread(
       at: now - 1 * MINUTE,
       text: "The side panel now has a Release tab: the threads and issues that are open, and whether their checks passed.",
     }),
+    Entry.cases.Notice.make({
+      id: "e10",
+      at: now - 1 * MINUTE,
+      text: "Proposed: Project instructions.",
+      edit: { projectId, editId: "edt_rule" },
+    }),
   ],
 );
+
+/** What agents changed in how agents work: one that waits, and one that took effect. */
+const agentEdits = new Map<
+  string,
+  Array<{ edit: AgentEdit; readonly before: string | null; readonly after: string | null }>
+>();
+
+const EDIT_STATE = { undo: "undone", apply: "applied", dismiss: "dismissed" } as const;
+
+const agentEditsOf = (key: string) => agentEdits.get(key) ?? [];
+
+const agentEdit = (
+  editId: string,
+  target: string,
+  reason: string,
+  before: string | null,
+  after: string,
+  minutes: number,
+) => {
+  const asks = asksOf(target, after, before, false);
+
+  return {
+    before,
+    after,
+    edit: {
+      id: editId,
+      at: now - minutes * MINUTE,
+      threadId: "thr_safari",
+      threadTitle: "Fix Safari export button",
+      title: titleOf(target),
+      target,
+      reason,
+      asks,
+      state: asks === null ? ("applied" as const) : ("proposed" as const),
+      patch: patchOf(before, after),
+    },
+  };
+};
+
+agentEdits.set("proj_farstep", [
+  agentEdit(
+    "edt_rule",
+    INSTRUCTIONS_TARGET,
+    "You closed a change with the words that research belongs in the project files, and asked the same again today.",
+    "Use Bun, not npm.\nKeep pull requests small.\n",
+    "Use Bun, not npm.\nKeep pull requests small.\nSave research and notes in the project files, not in a pull request.\n",
+    2,
+  ),
+  agentEdit(
+    "edt_skill",
+    ".claude/skills/release-notes/SKILL.md",
+    "You asked for release notes in this form three times this month.",
+    null,
+    "---\nname: release-notes\ndescription: Write release notes from merged changes.\n---\n\n1. List the changes merged since the last tag.\n2. Group them: new, better, fixed.\n3. Write one plain sentence for each.\n",
+    30,
+  ),
+]);
 
 addThread(
   summary("thr_safari", "Fix Safari export button", "ReadyForReview", 3, {
@@ -3862,6 +3927,32 @@ const handlers = Api.toLayer({
             : parseSettings(new TextDecoder().decode(settings.bytes)),
         version: String(all.length),
       };
+    }),
+  ListAgentEdits: ({ projectId: key }) =>
+    Effect.sync(() => agentEditsOf(key).map(({ edit }) => edit)),
+  DecideAgentEdit: ({ projectId: key, editId, action }) =>
+    Effect.gen(function* () {
+      const found = agentEditsOf(key).find(({ edit }) => edit.id === editId);
+
+      if (found === undefined) return yield* missing("change", editId);
+
+      const { before, after } = found;
+      const { target } = found.edit;
+
+      if (action !== "dismiss") {
+        const text = action === "undo" ? before : after;
+
+        if (target === INSTRUCTIONS_TARGET) yield* patchProject(key, { instructions: text ?? "" });
+        else if (text === null) filesOf(key).delete(target);
+        else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
+      }
+
+      found.edit = {
+        ...found.edit,
+        state: EDIT_STATE[action],
+      };
+
+      return found.edit;
     }),
   WriteTextFile: ({ projectId: key, path, content }) =>
     Effect.sync(() => {

@@ -944,6 +944,26 @@ export class ListCustomizations extends UiRpc.QueryService<ListCustomizations>()
   },
 ) {}
 
+export class ListAgentEdits extends UiRpc.QueryService<ListAgentEdits>()("farstep/ListAgentEdits", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListAgentEdits",
+  tags: [CustomizationsTag],
+  staleTime: "5 seconds",
+  refetchInterval: "20 seconds",
+}) {}
+
+export class DecideAgentEdit extends UiRpc.CommandService<DecideAgentEdit>()(
+  "farstep/DecideAgentEdit",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DecideAgentEdit",
+    // It can change a file or the project's instructions.
+    invalidates: () => [CustomizationsTag, FilesTag, ProjectsTag],
+  },
+) {}
+
 export class WriteTextFile extends UiRpc.CommandService<WriteTextFile>()("farstep/WriteTextFile", {
   group: Api,
   client: ApiClient,
