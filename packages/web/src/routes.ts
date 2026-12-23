@@ -55,6 +55,10 @@ export const AppRoute = Route.union({
     params: { projectId: Schema.String },
   }),
   Deploys: Route.make("/p/:projectId/deploys", { params: { projectId: Schema.String } }),
+  Automations: Route.make("/p/:projectId/automations", {
+    params: { projectId: Schema.String },
+  }),
+  /** Automations, by the address from when they were scheduled tasks. */
   Schedules: Route.make("/p/:projectId/schedules", { params: { projectId: Schema.String } }),
   Skills: Route.make("/p/:projectId/skills", { params: { projectId: Schema.String } }),
   Thread: Route.make("/p/:projectId/t/:threadId", {
@@ -90,7 +94,7 @@ export const ProjectSection = Schema.Literals([
   "projectControls",
   "reviewAgents",
   "deploys",
-  "schedules",
+  "automations",
 ]);
 
 export type ProjectSection = typeof ProjectSection.Type;
@@ -191,7 +195,7 @@ export const Section = Schema.Literals([
   "plugins",
   "reviewAgents",
   "deploys",
-  "schedules",
+  "automations",
   "projectControls",
   "usage",
   "runs",
@@ -299,10 +303,15 @@ export const focusOf = (
       threadId: null,
       section: "deploys" as const,
     }),
+    Automations: ({ params }) => ({
+      projectId: params.projectId,
+      threadId: null,
+      section: "automations" as const,
+    }),
     Schedules: ({ params }) => ({
       projectId: params.projectId,
       threadId: null,
-      section: "schedules" as const,
+      section: "automations" as const,
     }),
     Thread: ({ params }) => ({
       projectId: params.projectId,

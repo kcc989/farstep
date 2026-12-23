@@ -4275,12 +4275,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          * Add a system entry (routing, reports, notices) without running a turn. A caller that
          * may try again gives a `noteId`, and the entry is added once.
          */
-        /** A pipeline ended that this chat's agent must look at: run a turn on it. */
-        wake: (requestId: string, text: string, notice: string, context: TurnContext) =>
+        /** Something happened that this chat's agent must look at: run a turn on it. */
+        wake: (
+          source: MessageSource,
+          requestId: string,
+          text: string,
+          notice: string,
+          context: TurnContext,
+        ) =>
           Effect.gen(function* () {
             yield* saveMeta({ ...(yield* meta), context });
             yield* enqueue(
-              "checks",
+              source,
               requestId,
               text,
               Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
