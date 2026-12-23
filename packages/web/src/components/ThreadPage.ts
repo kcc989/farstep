@@ -106,6 +106,7 @@ import {
   pendingThread,
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
+import { GoalCard } from "./Goal.ts";
 import { IssuesPanel } from "./Issues.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";
@@ -4303,6 +4304,7 @@ export const ThreadPageNoDeps = Html.component({
                 ),
                 farstep: project?.sharing !== undefined,
               },
+              summary?.kind === "orchestrator" && project?.kind !== "conversation",
             );
 
         const tasks = tasksOf(value.entries);
@@ -4466,6 +4468,16 @@ export const ThreadPageNoDeps = Html.component({
                           icon(h, "arrowDown", 16, 2),
                           h.span.class("jump-label").children("New messages"),
                         ),
+                      orchestrator && project !== null
+                        ? GoalCard(h, {
+                            key: `goal-${project.id}`,
+                            props: { projectId: project.id },
+                            onEmit: {
+                              Opened: ({ threadId }) =>
+                                ThreadPageMessage.OpenedThread({ threadId }),
+                            },
+                          })
+                        : null,
                       h.div
                         .class("dock-status")
                         .children(

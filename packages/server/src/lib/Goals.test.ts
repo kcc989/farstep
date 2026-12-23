@@ -70,38 +70,48 @@ const failed = (number: number) =>
     waitingReason: waitingReasonOf(failedReport),
   });
 
+const words = Goals.Step.match({
+  Wait: () => "wait",
+  PlanningLost: () => "planning lost",
+  Close: ({ issueId }) => `close ${issueId}`,
+  Start: ({ issueId }) => `start ${issueId}`,
+  Plan: () => "plan",
+  Check: ({ closed, tries }) => `check ${closed} ${tries}`,
+  Pause: () => "pause",
+});
+
 const next = (
   goal: Goals.Stored,
   issues: ReadonlyArray<Issue>,
   threads: ReadonlyArray<ThreadSummary> = [],
   now = 0,
-) => Goals.next(goal, issues, threads, now);
+) => words(Goals.next(goal, issues, threads, now));
+
+const verdicts = (second: Goals.Verdict["result"]): ReadonlyArray<Goals.Verdict> => [
+  { id: "c1", result: "passed", evidence: "Imported a file." },
+  { id: "c2", result: second, evidence: "Looked at the list." },
+];
 
 it("does nothing before a person starts it, then asks for a plan", () => {
-  expect(next(proposed, [issue(1)])._tag).toBe("Wait");
-  expect(next(Goals.started(proposed), [])._tag).toBe("Plan");
+  expect(next(proposed, [issue(1)])).toBe("wait");
+  expect(next(Goals.started(proposed), [])).toBe("plan");
 });
 
 it("starts what is ready, up to the limit, and holds what waits for another issue", () => {
   const later = issue(3, { blockedBy: [1] });
 
-  expect(next(active, [taken(1), issue(2), later], [thread(1)])).toMatchObject({
-    _tag: "Start",
-    issueId: "iss_2",
-  });
-  expect(next(active, [taken(1), taken(2), issue(4)], [thread(1), thread(2)])._tag).toBe("Wait");
-  expect(next(active, [taken(1), later], [thread(1)])._tag).toBe("Wait");
-  expect(next(active, [issue(1, { state: "closed" }), later])).toMatchObject({ issueId: "iss_3" });
-  expect(next(active, [issue(1, { goalId: GoalId.make("goal_2") }), later])).toMatchObject({
-    _tag: "Pause",
-  });
+  expect(next(active, [taken(1), issue(2), later], [thread(1)])).toBe("start iss_2");
+  expect(next(active, [taken(1), taken(2), issue(4)], [thread(1), thread(2)])).toBe("wait");
+  expect(next(active, [taken(1), later], [thread(1)])).toBe("wait");
+  expect(next(active, [issue(1, { state: "closed" }), later])).toBe("start iss_3");
+  expect(next(active, [issue(1, { goalId: GoalId.make("goal_2") }), later])).toBe("pause");
 });
 
 it("closes finished work without a change, and waits for a merge of the rest", () => {
   const report = reported("done");
   const idle = thread(1, { state: "Idle", report });
 
-  expect(next(active, [taken(1)], [idle])).toMatchObject({ _tag: "Close", issueId: "iss_1" });
+  expect(next(active, [taken(1)], [idle])).toBe("close iss_1");
 
   const open = thread(1, {
     state: "ReadyForReview",
@@ -109,28 +119,28 @@ it("closes finished work without a change, and waits for a merge of the rest", (
     prUrl: "https://github.com/acme/app/pull/1",
   });
 
-  expect(next(active, [taken(1)], [open])._tag).toBe("Wait");
+  expect(next(active, [taken(1)], [open])).toBe("wait");
 });
 
 it("lets the planner look at a failure once, and asks a person after the second", () => {
-  const first = next(active, [taken(1)], [failed(1)]);
+  const goal = { ...active, ended: { thr_1: "run_1" } };
 
-  expect(first).toMatchObject({ _tag: "Plan", failures: { iss_1: { count: 1 } } });
+  expect(next(goal, [taken(1)], [failed(1)])).toBe("plan");
 
-  if (first._tag !== "Plan") return;
+  const counted = { ...goal, failures: { iss_1: { count: 1, key: "run_1" } } };
 
-  const known = { ...active, failures: first.failures, ended: { thr_1: "run_2" } };
-
-  expect(next(known, [taken(1)], [failed(1)])._tag).toBe("Pause");
+  // The same end does not count again.
+  expect(next(counted, [taken(1)], [failed(1)])).not.toBe("plan");
+  expect(next({ ...counted, ended: { thr_1: "run_2" } }, [taken(1)], [failed(1)])).toBe("pause");
 });
 
 it("stops at the limits for money and time", () => {
   const spent = { ...active, otherUsd: 10 };
   const long = { ...active, workedMs: HOUR, busySince: 0 };
 
-  expect(next(spent, [issue(1)])._tag).toBe("Pause");
-  expect(next(long, [issue(1)], [], HOUR / 2)._tag).toBe("Start");
-  expect(next(long, [issue(1)], [], HOUR)._tag).toBe("Pause");
+  expect(next(spent, [issue(1)])).toBe("pause");
+  expect(next(long, [issue(1)], [], HOUR / 2)).toBe("start iss_1");
+  expect(next(long, [issue(1)], [], HOUR)).toBe("pause");
 });
 
 it("runs the clock only while an agent works", () => {
@@ -150,17 +160,12 @@ it("runs the clock only while an agent works", () => {
 it("is done only when a check passed every criterion", () => {
   const closed = [issue(1, { state: "closed" })];
 
-  expect(next(active, closed)).toMatchObject({ _tag: "Check", closed: 1, tries: 1 });
+  expect(next(active, closed)).toBe("check 1 1");
 
   const checking = {
     ...active,
     check: { threadId: ThreadId.make("thr_9"), closed: 1, tries: 1 },
   };
-
-  const verdicts = (second: Goals.Verdict["result"]): ReadonlyArray<Goals.Verdict> => [
-    { id: "c1", result: "passed", evidence: "Imported a file." },
-    { id: "c2", result: second, evidence: "Looked at the list." },
-  ];
 
   expect(Goals.verdictProblem(checking, verdicts("passed").slice(1))).toContain("c1");
   expect(Goals.verdictProblem(checking, verdicts("passed"))).toBeNull();
@@ -169,9 +174,9 @@ it("is done only when a check passed every criterion", () => {
   const back = Goals.judged(checking, verdicts("blocked"));
 
   expect(back.state).toBe("active");
-  expect(next(back, closed)._tag).toBe("Plan");
+  expect(next(back, closed)).toBe("plan");
   // The planner planned nothing new: a second check would say the same.
-  expect(next({ ...back, replan: null }, closed)._tag).toBe("Pause");
+  expect(next({ ...back, replan: null }, closed)).toBe("pause");
 
   const again = Goals.judged({ ...back, check: checking.check }, verdicts("failed"));
 

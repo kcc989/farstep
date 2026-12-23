@@ -94,7 +94,7 @@ import {
   withTab,
 } from "@farstep/contract/Project";
 import * as Goals from "../packages/server/src/lib/Goals.ts";
-import { cleanGoal, DEFAULT_LIMITS, goalProblem } from "@farstep/contract/Goal";
+import { cleanGoal, DEFAULT_LIMITS, type GoalAction, goalProblem } from "@farstep/contract/Goal";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
 import { checkable, checksOf, pageProject } from "../packages/server/src/lib/PageProject.ts";
@@ -808,21 +808,24 @@ const sampleGoal = (): Goals.Stored => {
 
   if (goalPick === "proposed") return draft;
 
-  const criteria = draft.criteria.map((item, index) =>
-    index === 0
-      ? {
-          ...item,
-          result: "passed" as const,
-          evidence: "Imported a file of 10,000 lines in the running app: 10,000 notes, no error.",
-        }
-      : index === 2
-        ? {
-            ...item,
-            result: "failed" as const,
-            evidence: "A line with no title stops the import. The lines after it are missing.",
-          }
-        : item,
-  );
+  const checked = new Map([
+    [
+      "c1",
+      {
+        result: "passed" as const,
+        evidence: "Imported a file of 10,000 lines in the running app: 10,000 notes, no error.",
+      },
+    ],
+    [
+      "c3",
+      {
+        result: "failed" as const,
+        evidence: "A line with no title stops the import. The lines after it are missing.",
+      },
+    ],
+  ]);
+
+  const criteria = draft.criteria.map((item) => ({ ...item, ...checked.get(item.id) }));
 
   const active: Goals.Stored = {
     ...Goals.started(draft),
@@ -835,7 +838,10 @@ const sampleGoal = (): Goals.Stored => {
   };
 
   if (goalPick === "paused")
-    return Goals.paused(active, "It spent $25.03, and its limit is $25.00.");
+    return Goals.paused(
+      { ...active, otherUsd: 22.61 },
+      "It spent $25.03, and its limit is $25.00.",
+    );
 
   return goalPick === "done"
     ? {
@@ -861,6 +867,21 @@ if (goal !== null && goal.state !== "proposed")
     goalIssue(6, "Import a Markdown folder", "thr_csv"),
     goalIssue(7, "Write the import docs", null, { blockedBy: [5, 6] }),
   );
+
+const afterAction = (before: Goals.Stored, action: GoalAction): Goals.Stored => {
+  switch (action) {
+    case "pause":
+      return Goals.paused(before, null);
+    case "resume":
+      return Goals.started(before);
+    case "stop":
+      return { ...before, state: "stopped", reason: null };
+    case "finish":
+      return { ...before, state: "done", reason: null };
+    case "dismiss":
+      return { ...before, dismissed: true };
+  }
+};
 
 const goalView = () =>
   goal === null || goal.dismissed
@@ -3746,15 +3767,7 @@ const handlers = Api.toLayer({
     }),
   ActOnGoal: ({ action }) =>
     Effect.sync(() => {
-      if (goal !== null)
-        goal =
-          action === "pause"
-            ? Goals.paused(goal, null)
-            : action === "resume"
-              ? Goals.started(goal)
-              : action === "dismiss"
-                ? { ...goal, dismissed: true }
-                : { ...goal, state: action === "finish" ? "done" : "stopped", reason: null };
+      if (goal !== null) goal = afterAction(goal, action);
 
       return goalView();
     }),

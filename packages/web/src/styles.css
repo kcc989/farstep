@@ -4618,6 +4618,15 @@ input.search-input:focus {
   white-space: pre-wrap;
 }
 
+.issue-criteria {
+  font-size: 13.5px;
+}
+
+.issue-criteria ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 .issue-thread {
   display: inline-flex;
   min-width: 0;
@@ -9440,6 +9449,196 @@ a.game:hover .game-logo-image img {
   padding: 8px 10px;
   color: var(--danger);
   font-size: var(--text-meta);
+}
+
+/* ---------- The project's goal, over the message box ---------- */
+
+.goal {
+  overflow: hidden;
+  max-width: var(--composer-width);
+  margin: 0 auto 8px;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-control);
+  pointer-events: auto;
+}
+
+.goal-head {
+  display: flex;
+  width: 100%;
+  height: 38px;
+  align-items: center;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13.5px;
+  gap: 9px;
+  text-align: left;
+}
+
+.goal-glyph {
+  min-width: 14px;
+}
+
+.goal-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goal-name {
+  margin-right: 8px;
+  font-weight: 600;
+}
+
+.goal-meta {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-head .icon-chevronUp {
+  color: var(--ink-3);
+  transition: transform var(--duration) var(--ease-out);
+}
+
+.goal-open .icon-chevronUp {
+  transform: rotate(180deg);
+}
+
+.goal-body {
+  display: flex;
+  overflow: auto;
+  max-height: min(56vh, 560px);
+  flex-direction: column;
+  padding: 4px 14px 14px;
+  font-size: 13.5px;
+  gap: 8px;
+}
+
+.goal-body p {
+  margin: 0;
+}
+
+.goal-outcome,
+.goal-reason {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.goal-reason {
+  font-weight: 500;
+}
+
+.goal-label {
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.goal-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  gap: 6px;
+  list-style: none;
+}
+
+.goal-criterion {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.goal-mark {
+  display: grid;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-top: 3px;
+  color: var(--ink-2);
+  place-items: center;
+}
+
+.goal-open .goal-mark:empty {
+  width: 11px;
+  height: 11px;
+  margin: 5px 1.5px 0;
+  border: 1.5px solid var(--ink-3);
+  border-radius: var(--pill);
+}
+
+.goal-failed .goal-mark {
+  color: var(--danger);
+}
+
+.goal-criterion-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.goal-evidence {
+  display: block;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.goal-work {
+  display: flex;
+  align-items: center;
+  color: inherit;
+  gap: 9px;
+  text-decoration: none;
+}
+
+.goal-work-link:hover .goal-work-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.goal-work-glyph {
+  width: 14px;
+}
+
+.goal-work-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goal-work-phase {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.goal-work-phase.signal {
+  color: var(--signal);
+}
+
+.goal-usage {
+  margin-top: 4px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-form {
+  gap: 12px;
+}
+
+.goal-limits {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 /* ---------- The agent's tasks, over the message box ---------- */
