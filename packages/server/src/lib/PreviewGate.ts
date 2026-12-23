@@ -866,8 +866,9 @@ export const remove = async (accountId: string, prefix: string, send: Send): Pro
   const list = async <S extends Schema.Codec<unknown, unknown>>(schema: S, path: string) => {
     const response = await send(`${account}${path}`, { method: "GET" });
 
-    // The token may not have the product at all: then the preview made nothing there.
-    if (response.status === 403) return null;
+    // The token may not have the product at all: then the preview made nothing there. D1 says 401
+    // for that. Every token has Workers, so there the same answer means a token that ended.
+    if ([401, 403].includes(response.status) && path !== "/workers/scripts") return null;
 
     const found = response.ok ? await jsonOf(schema, response) : null;
 
