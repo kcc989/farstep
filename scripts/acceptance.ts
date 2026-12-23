@@ -1342,7 +1342,13 @@ git push -q origin HEAD:endless`,
       yield* Effect.sleep("15 seconds");
 
       const status = yield* client.GetCloudflare({});
-      const project = yield* newProject(`acceptance-vault-${Date.now()}`);
+      // The argument is the stage here, not a repository: the project gets only the stored one.
+      const project = yield* client.CreateProject({
+        name: `acceptance-vault-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+      });
+
       const name = `vault-${Date.now().toString(36)}`;
 
       yield* client.UpdateProject({ projectId: project.id, deploys: true });
@@ -1425,6 +1431,8 @@ process.exit(1);
 `,
         },
       });
+
+      console.log(JSON.stringify(change));
 
       const previewed = () =>
         client
