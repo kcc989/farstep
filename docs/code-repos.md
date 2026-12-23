@@ -37,7 +37,7 @@ lifecycle). The project's repository changes only when you merge.
   enters a container.
 - Only the thread itself can push to its copy. Other threads and pipelines of
   the project can read it. Nothing an agent does reaches the project's
-  repository: only the thread's own merge step (with its system key) writes it.
+  repository: only Farstep's own merge writes it, from a container that no agent uses (`Merges.ts`).
 - Artifacts does not keep a copy up to date, so the thread does. When a turn
   starts and when it ends, newer work on the default branch of `base` is merged
   into the thread's branch, if nothing is uncommitted and it merges cleanly. The

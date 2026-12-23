@@ -170,6 +170,7 @@ import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
 import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as GitGuard from "./lib/GitGuard.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
@@ -179,7 +180,6 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
 import * as Events from "./lib/Events.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
-import * as MergeGuard from "./lib/MergeGuard.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
@@ -189,9 +189,10 @@ import * as Voice from "./lib/Voice.ts";
 import * as Aside from "./lib/Aside.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import {
+  type GitCaller,
   GITHUB_PLACEHOLDER,
-  GITHUB_SYSTEM_HEADER,
   InterceptProps,
+  STEP_HEADER,
   UpcallBody,
 } from "./lib/Props.ts";
 import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
@@ -303,21 +304,8 @@ const forward = (
     ),
   );
 
-/** The query of a GraphQL request, or null when there is none to read. */
-const graphqlQuery = (request: globalThis.Request, url: URL) =>
-  url.pathname.endsWith("/graphql") && request.method === "POST"
-    ? Effect.tryPromise(() => request.clone().text()).pipe(
-        Effect.map((text) =>
-          Schema.decodeUnknownOption(
-            Schema.fromJsonString(Schema.Struct({ query: Schema.String })),
-          )(text).pipe(
-            Option.map((body) => body.query),
-            Option.getOrNull,
-          ),
-        ),
-        Effect.orElseSucceed(() => null),
-      )
-    : Effect.succeed(null);
+/** With these, some hosts take a request for one with another method than the guard judged. */
+const METHOD_HEADERS = ["x-http-method-override", "x-http-method", "x-method-override"];
 
 /** Where MCP authorization servers redirect after an OAuth sign-in. */
 /** How long after an answer the owner may want a suggested next message. */
@@ -549,91 +537,54 @@ const withCors = (response: HttpServerResponse.HttpServerResponse) =>
  * endpoint for first use. Internal, by ctx.props on loopback stubs: the
  * egress proxy and MCP gateway for containers, and thread upcalls.
  */
-/** Whether a request of a thread is one of the thread's own steps, not its agent's. */
-const isSystem = ({ systemKey }: Extract<InterceptProps, { _tag: "Egress" }>, headers: Headers) =>
-  systemKey !== undefined &&
-  (headers.get(GITHUB_SYSTEM_HEADER) === systemKey ||
-    (headers.get("authorization") ?? "").includes(systemKey));
-
 /**
- * Keep an agent from changing the default branch of the project's repositories on a Git host:
- * that is a merge, which the merge rule or a person allows. The body to send on comes back,
- * because the start of a push has to be read.
+ * Put the auth of a Git host on a request to it, within the chat's controls. Returns a
+ * refusal, or null to send the request on. `sign` makes the header; when it has none, an
+ * environment token set above stays.
  */
-const guardDefaultBranch = (
+const gitAuth = (
   props: Extract<InterceptProps, { _tag: "Egress" }>,
-  request: globalThis.Request,
   url: URL,
-  server: GitServer,
-  repositories: ReadonlyArray<Repository>,
+  headers: Headers,
+  write: boolean,
+  /** What the chat's controls allow; null for Farstep's own steps. */
+  caller: GitCaller | null,
+  sign: Effect.Effect<string | null, never, RuntimeContext>,
 ) =>
   Effect.gen(function* () {
-    const body: BodyInit | null = request.body;
-    const on = { problem: null, body };
+    if (write && props.ci !== undefined) return denied("a pipeline cannot change a Git host");
 
-    if (props.threadId === null || isSystem(props, request.headers)) return on;
+    if (write && props.reviewer === true) return denied("a reviewer cannot change a Git host");
 
-    const branches = new Map(
-      repositories.flatMap((repo) =>
-        serverOf(repo)?.address === server.address
-          ? [[repo.slug.toLowerCase(), repo.defaultBranch] as const]
-          : [],
-      ),
-    );
+    const access = caller ?? { read: true, write: "allow" as const };
 
-    const branchOf = (slug: string) => branches.get(slug.toLowerCase());
+    if (write && access.write !== "allow") {
+      yield* Effect.logInfo(
+        `egress: Git host write refused for ${props.threadId}: ${url.hostname}${url.pathname}`,
+      );
 
-    const slug =
-      url.hostname === "api.github.com" ? null : MergeGuard.pushedRepo(request.method, url);
-
-    const main = slug === null ? undefined : branchOf(slug);
-
-    if (main !== undefined) {
-      if (request.headers.has("content-encoding"))
-        return { problem: "The push could not be read.", body: null };
-
-      const size = Number(request.headers.get("content-length") ?? "");
-
-      const peeked = yield* Effect.tryPromise(() =>
-        CodeRepo.peekPush(request.body, Number.isSafeInteger(size) && size > 0 ? size : null),
-      ).pipe(Effect.orElseSucceed(() => null));
-
-      return peeked === null
-        ? { problem: "The push could not be read.", body: null }
-        : {
-            problem: MergeGuard.pushProblem(peeked.parsed, main, server.kind),
-            body: peeked.body,
-          };
+      return denied(
+        "Changes on GitHub and other Git hosts are off for this chat (Agent controls: Change GitHub). Ask the owner to do it or to allow it.",
+      );
     }
 
-    const api = MergeGuard.apiPath(server, url);
+    const current = headers.get("authorization") ?? "";
 
-    if (api === null) return on;
+    const placeholder = current.includes(GITHUB_PLACEHOLDER);
 
-    const text =
-      MergeGuard.readsBody(server.kind, request.method, api) &&
-      !request.headers.has("content-encoding")
-        ? yield* Effect.tryPromise(() => request.clone().text()).pipe(
-            Effect.orElseSucceed(() => null),
-          )
-        : null;
+    if (!access.read) {
+      headers.delete("authorization");
 
-    const query = yield* graphqlQuery(request, url);
+      return null;
+    }
 
-    return {
-      ...on,
-      problem: MergeGuard.apiProblem(
-        {
-          kind: server.kind,
-          method: request.method,
-          path: api,
-          search: url.searchParams,
-          query,
-          body: text,
-        },
-        branchOf,
-      ),
-    };
+    const signed = yield* sign;
+
+    if (signed !== null) headers.set("authorization", signed);
+    // No token anywhere: send the request bare, so public data still works.
+    else if (placeholder) headers.delete("authorization");
+
+    return null;
   });
 
 export default class Api extends Cloudflare.Worker<Api>()(
@@ -856,8 +807,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
      * `/fork/<thread>/<name>.git` is a thread's own copy (an Artifacts fork, made
      * on its first request). Only that thread pushes to it; the project's threads
      * and pipelines may read it. `/<name>.git` is the repository itself: every
-     * thread reads it, the thread's own steps (with its key) merge into it, and an
-     * agent's push may not move its default branch.
+     * thread reads it, Farstep merges into it from a container that no agent uses, and
+     * a push from a workspace may not move its default branch.
      */
     const codeHost = (
       props: Extract<InterceptProps, { _tag: "Egress" }>,
@@ -890,8 +841,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const source = yield* projects.getByName(props.projectId).codeStore(target.name);
         const stored = target.fork === null ? source : codeForkStore(source, target.fork);
-        const key = props.systemKey ?? null;
-        const system = key !== null && request.headers.get(GITHUB_SYSTEM_HEADER) === key;
+        const system = props.system === true;
 
         // The thread's own step removes its copy once the change is merged.
         if (target.path === "") {
@@ -1160,6 +1110,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** Installation tokens last an hour; each isolate keeps the ones it minted. */
     const githubTokens = new Map<number, GitHubApp.InstallationToken>();
 
+    /** The same for the tokens of projects, by what they are limited to. */
+    const projectTokens = new Map<
+      string,
+      { readonly token: string | null; readonly expiresAt: number }
+    >();
+
+    const TOKEN_MARGIN_MS = 5 * 60 * 1000;
+
+    const forgetTokens = Effect.sync(() => {
+      githubTokens.clear();
+      projectTokens.clear();
+    });
+
     /** A fresh App JWT, or null when no App is set up. */
     const githubJwt = Effect.gen(function* () {
       const record = yield* owner().githubApp();
@@ -1198,12 +1161,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
         }
 
         yield* owner().saveGithubInstallations(list);
-        githubTokens.clear();
+        yield* forgetTokens;
 
         return yield* owner().githubStatus(apiUrl);
       });
 
-    /** An installation token for a repository owner, or null when the App does not reach it. */
+    /**
+     * An installation token for a repository owner, or null when the App does not reach it.
+     * It reaches every repository of the installation, so it is only for the Api's own requests.
+     */
     const githubToken = (repoOwner: string | null) =>
       Effect.gen(function* () {
         const installations = yield* owner().githubInstallations();
@@ -1216,7 +1182,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const cached = githubTokens.get(install.id);
 
-        if (cached !== undefined && cached.expiresAt - Date.now() > 5 * 60 * 1000)
+        if (cached !== undefined && cached.expiresAt - Date.now() > TOKEN_MARGIN_MS)
           return cached.token;
 
         const jwt = yield* githubJwt;
@@ -1233,6 +1199,52 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Effect.logWarning(`GitHub token for ${repoOwner ?? "?"}: ${String(error)}`).pipe(
             Effect.as(null),
           ),
+        ),
+      );
+
+    /**
+     * The token for a project's requests to GitHub. It reaches only those repositories of the
+     * project that belong to `repoOwner`. Null when there are none or the App reaches none.
+     */
+    const projectToken = (
+      repositories: ReadonlyArray<Repository>,
+      repoOwner: string | null,
+      workflows: boolean,
+    ) =>
+      Effect.gen(function* () {
+        const slugs = repositories
+          .flatMap((repo) => (isOnGitHub(repo) ? [repo.slug.toLowerCase()] : []))
+          .filter((slug) => slug.split("/")[0] === repoOwner?.toLowerCase())
+          .toSorted();
+
+        if (slugs.length === 0) return null;
+
+        const install = GitHubApp.installationFor(yield* owner().githubInstallations(), repoOwner);
+
+        if (install === null) return null;
+
+        const key = `${install.id} ${workflows} ${slugs.join(" ")}`;
+        const cached = projectTokens.get(key);
+
+        if (cached !== undefined && cached.expiresAt - Date.now() > TOKEN_MARGIN_MS)
+          return cached.token;
+
+        const jwt = yield* githubJwt;
+
+        if (jwt === null) return null;
+
+        const fresh = (yield* GitHubApp.projectToken(jwt, install.id, slugs, workflows)) ?? {
+          token: null,
+          // Asked again after a minute: the owner can give the App access meanwhile.
+          expiresAt: Date.now() + TOKEN_MARGIN_MS + 60_000,
+        };
+
+        projectTokens.set(key, fresh);
+
+        return fresh.token;
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`GitHub token for a project: ${String(error)}`).pipe(Effect.as(null)),
         ),
       );
 
@@ -1285,74 +1297,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return other === undefined ? null : yield* githubToken(other.account);
       });
 
-    /**
-     * Put the auth of a Git host on a request to it, within the chat's controls. Returns a
-     * refusal, or null to send the request on. `sign` makes the header; when it has none, an
-     * environment token set above stays.
-     */
-    const gitAuth = (
-      props: Extract<InterceptProps, { _tag: "Egress" }>,
-      url: URL,
-      headers: Headers,
-      write: boolean,
-      sign: Effect.Effect<string | null, never, RuntimeContext>,
-    ) =>
-      Effect.gen(function* () {
-        const key = props.systemKey ?? null;
-
-        const system = isSystem(props, headers);
-
-        headers.delete(GITHUB_SYSTEM_HEADER);
-
-        if (write && props.ci !== undefined) return denied("a pipeline cannot change a Git host");
-
-        if (write && props.reviewer === true) return denied("a reviewer cannot change a Git host");
-
-        const access =
-          system || props.threadId === null
-            ? { read: true, write: "allow" as const }
-            : yield* threads.getByName(props.threadId).githubAccess();
-
-        if (write && access.write !== "allow") {
-          yield* Effect.logInfo(
-            `egress: Git host write refused for ${props.threadId}: ${url.hostname}${url.pathname}`,
-          );
-
-          return denied(
-            "Changes on GitHub and other Git hosts are off for this chat (Agent controls: Change GitHub). Ask the owner to do it or to allow it.",
-          );
-        }
-
-        const current = headers.get("authorization") ?? "";
-
-        const placeholder =
-          current.includes(GITHUB_PLACEHOLDER) || (key !== null && current.includes(key));
-
-        if (!access.read) {
-          headers.delete("authorization");
-
-          return null;
-        }
-
-        const signed = yield* sign;
-
-        if (signed !== null) headers.set("authorization", signed);
-        // No token anywhere: send the request bare, so public data still works.
-        else if (placeholder) headers.delete("authorization");
-
-        return null;
-      });
-
-    /** github.com and its API: the App's token. */
+    /** github.com and its API: the App's token, for the project's repositories only. */
     const githubAuth = (
       props: Extract<InterceptProps, { _tag: "Egress" }>,
       request: globalThis.Request,
       url: URL,
       headers: Headers,
-      primaryOwner: string | null,
+      caller: GitCaller | null,
+      workflows: boolean,
+      repositories: ReadonlyArray<Repository>,
     ) =>
       Effect.gen(function* () {
-        const query = url.hostname === "api.github.com" ? yield* graphqlQuery(request, url) : null;
+        const query =
+          url.hostname === "api.github.com" ? yield* GitGuard.graphqlQuery(request, url) : null;
 
         const kind = GitHubApp.classify(request.method, url, query);
 
@@ -1363,7 +1320,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           url,
           headers,
           kind.write,
-          githubToken(kind.owner ?? primaryOwner).pipe(
+          caller,
+          projectToken(
+            repositories,
+            kind.owner ?? repositories.find(isOnGitHub)?.slug.split("/")[0] ?? null,
+            workflows,
+          ).pipe(
             Effect.map((token) =>
               token === null ? null : GitHubApp.authorization(url.hostname, token),
             ),
@@ -1382,10 +1344,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
       url: URL,
       headers: Headers,
       host: GitHostRecord,
+      caller: GitCaller | null,
       repositories: ReadonlyArray<Repository>,
     ) =>
       Effect.gen(function* () {
-        const query = yield* graphqlQuery(request, url);
+        const query = yield* GitGuard.graphqlQuery(request, url);
 
         const { write, auth } = GitServers.classify(
           host,
@@ -1400,6 +1363,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           url,
           headers,
           write,
+          caller,
           auth === null
             ? Effect.succeed(null)
             : unseal(host.token).pipe(
@@ -1603,7 +1567,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
           environment,
           deploys: project.deploys === true,
           repositories: project.repositories,
-          repoOwner: project.repositories.find(isOnGitHub)?.slug.split("/")[0] ?? null,
         };
       });
 
@@ -1832,6 +1795,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         for (const name of HOP_HEADERS) headers.delete(name);
 
+        // A git step sends its key to every host: it is for this proxy only.
+        headers.delete(STEP_HEADER);
+
+        for (const name of METHOD_HEADERS) headers.delete(name);
+
         // A secret goes only over HTTPS, only to its own host, only after the request left the container.
         if (url.protocol === "https:") {
           for (const secret of secrets) {
@@ -1881,9 +1849,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ? GITHUB
             : place?.repositories.map(serverOf).find((at) => at?.address === url.hostname);
 
+          // What the thread may do there; null when the request is Farstep's own.
+          let caller: GitCaller | null = null;
+          let workflows = true;
+
           if (server != null) {
-            const guarded = yield* guardDefaultBranch(
-              props,
+            const asked =
+              props.system === true || props.threadId === null
+                ? null
+                : yield* threads
+                    .getByName(props.threadId)
+                    .gitCaller(request.headers.get(STEP_HEADER));
+
+            const guarded = yield* GitGuard.guard(
+              asked,
               request,
               url,
               server,
@@ -1893,6 +1872,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             if (guarded.problem !== null) return denied(guarded.problem);
 
             body = guarded.body;
+            caller = guarded.own ? null : asked;
+            workflows = guarded.workflows && props.ci === undefined;
           }
 
           if (GitHubApp.isTokenHost(url.hostname)) {
@@ -1901,7 +1882,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               request,
               url,
               headers,
-              place?.repoOwner ?? null,
+              caller,
+              workflows,
+              place?.repositories ?? [],
             );
 
             if (refused !== null) return refused;
@@ -1914,6 +1897,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               url,
               headers,
               gitHost,
+              caller,
               place?.repositories ?? [],
             );
 
@@ -1926,12 +1910,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
             if (refused !== null) return refused;
           }
         }
-
-        // The thread's own git and gh send its key to every host: it is for this proxy only.
-        headers.delete(GITHUB_SYSTEM_HEADER);
-
-        if (props.systemKey != null && headers.get("authorization")?.includes(props.systemKey))
-          headers.delete("authorization");
 
         const response = yield* forward(request, headers, body);
 
@@ -2211,7 +2189,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 {
                   slug: repo.slug,
                   host: GitServers.hostOf(server, askAt(server), (slug, job) =>
-                    githubJobLog(stub.githubAccess(), server, slug, job),
+                    githubJobLog(stub.gitCaller(null), server, slug, job),
                   ),
                 },
               ];
@@ -2776,7 +2754,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 clientSecret: yield* seal(created.clientSecret),
                 apiUrl: start.apiUrl,
               });
-              githubTokens.clear();
+              yield* forgetTokens;
 
               yield* Effect.logInfo(
                 `GitHub App ${created.info.slug} (${created.info.appId}) saved`,
@@ -6376,7 +6354,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ForgetGitHubApp: () =>
             owner()
               .forgetGithubApp()
-              .pipe(Effect.tap(() => Effect.sync(() => githubTokens.clear()))),
+              .pipe(Effect.tap(() => forgetTokens)),
 
           ListGitHosts: () =>
             owner()

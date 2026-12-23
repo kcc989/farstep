@@ -108,8 +108,9 @@ flowchart LR
     project chat waits for a yes, with its message in view, and `farstep.project.send` shows
     the text before each send. `change_merge` still follows the merge rule, whatever a
     message says.
-18. An agent does not change the default branch of a project repository by itself. `Egress` refuses
-    its merges, ref changes and pushes there on every Git host, and a stored repository refuses the push.
+18. An agent does not change the default branch of a repository by itself. `Egress` lets it write on
+    a Git host only what a list allows, and only in the project's repositories, and a stored
+    repository refuses the push. The key of a git step in the workspace cannot merge.
     A merge needs a person, the project's merge rule or a grant, and only a person changes the
     rule or gives a grant (see [merging](merging.md)).
 

@@ -7,6 +7,7 @@ import {
   mcpToolKey,
   patchControls,
   githubAccess,
+  WORKFLOW_PUSH,
   linearAccess,
   PROXY_KEYS,
   resolveControls,
@@ -99,6 +100,7 @@ import {
   sample,
 } from "./adapter/Pi.ts";
 import Credential from "./Credential.ts";
+import Merges from "./Merges.ts";
 import Owner from "./Owner.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as Box from "./lib/Box.ts";
@@ -134,8 +136,9 @@ import * as Artifacts from "./lib/Artifacts.ts";
 import * as McpThread from "./lib/McpThread.ts";
 import {
   GITHUB_PLACEHOLDER,
-  GITHUB_SYSTEM_HEADER,
+  type GitCaller,
   InterceptProps,
+  STEP_HEADER,
   UpcallBody,
   vendorHosts,
 } from "./lib/Props.ts";
@@ -592,6 +595,9 @@ const RESTED_KEY = "box:rested";
 /** Marks a workspace whose clones and setup are done. A restored one has it. */
 const READY_FILE = "/var/farstep/ready";
 
+/** Shell: what runs after this is the project's setup, which is not a git step of Farstep. */
+const NO_STEP = "unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0";
+
 /** Why the verifier's result cannot be taken now. */
 const proofRefused = (problem: string) => ({ ok: false as const, problem });
 
@@ -732,7 +738,8 @@ const githubPrompt = (controls: EffectiveControls) => {
 
   return [
     "# GitHub",
-    "The `gh` CLI and git are signed in to GitHub through the network proxy. Never print, ask for or set a token. Use `gh issue list/view/comment`, `gh pr view/diff/checks/review/comment` and `gh api` for issues, pull requests and reviews.",
+    "The `gh` CLI and git are signed in to GitHub through the network proxy. Never print, ask for or set a token. Use `gh issue list/view/comment`, `gh pr view/diff/checks/review/comment` and `gh api` for issues, pull requests and reviews. They reach the repositories of this project, and public data of others.",
+    "A push that changes a file in `.github/workflows` needs the owner's yes, because workflows run with the repository's secrets, so your own `git push` of one is refused. Commit it and call `change_open`: it asks the owner. When they said yes, call it again and change nothing in between.",
     access.write === "allow"
       ? ""
       : "GitHub is read-only for this chat: do not comment, review, open issues or pull requests yourself; tell the owner what you would do and ask.",
@@ -846,6 +853,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
   Effect.gen(function* () {
     const box = yield* Workspace;
     const credentials = yield* Credential;
+    const merges = yield* Merges;
     const sandboxOf = yield* CodeMode.makeSandbox;
     const ai = yield* SystemOne.AiBinding;
     const owners = yield* Owner;
@@ -1320,33 +1328,35 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         );
       };
 
+      /** The git steps that run in the workspace now, by their keys, with what each may push. */
+      const steps = new Map<string, NonNullable<GitCaller["step"]>>();
+
       /**
-       * This thread's own key for system steps (clone, push, open and merge the PR).
-       * Egress lets requests that carry it past the chat's GitHub controls. Agent
-       * commands never get it: it goes only on the env of the thread's own execs.
+       * Run a git step of Farstep in the agent's workspace. Its env has a key that lets it read
+       * the project's repositories and push the thread's own branch, whatever the chat's
+       * controls say. The agent can read that env, so the key ends with the step, and nothing
+       * that the agent may not get goes on it: Farstep merges and calls a host's API from here.
        */
-      const systemKey = Effect.gen(function* () {
-        const saved = yield* kv.get(Schema.String, "system-key");
+      const asStep = <A, E, R>(
+        step: (env: Readonly<Record<string, string>>) => Effect.Effect<A, E, R>,
+        workflows: NonNullable<GitCaller["step"]>["workflows"] = null,
+      ) =>
+        Effect.acquireUseRelease(
+          Effect.gen(function* () {
+            const key = `farstep-step-${crypto.randomUUID()}`;
 
-        if (Option.isSome(saved)) return saved.value;
+            steps.set(key, { branch: (yield* meta).summary.branch, workflows });
 
-        const key = `farstep-system-${crypto.randomUUID().replaceAll("-", "")}`;
-
-        yield* kv.put(Schema.String, "system-key", key);
-
-        return key;
-      });
-
-      /** Env for the thread's own GitHub steps: gh sends the key as its token, git as a header. */
-      const systemEnv = systemKey.pipe(
-        Effect.map((key) => ({
-          GH_TOKEN: key,
-          GH_ENTERPRISE_TOKEN: key,
-          GIT_CONFIG_COUNT: "1",
-          GIT_CONFIG_KEY_0: "http.extraHeader",
-          GIT_CONFIG_VALUE_0: `${GITHUB_SYSTEM_HEADER}: ${key}`,
-        })),
-      );
+            return key;
+          }),
+          (key) =>
+            step({
+              GIT_CONFIG_COUNT: "1",
+              GIT_CONFIG_KEY_0: "http.extraHeader",
+              GIT_CONFIG_VALUE_0: `${STEP_HEADER}: ${key}`,
+            }),
+          (key) => Effect.sync(() => steps.delete(key)),
+        );
 
       const egress = (
         projectId: string,
@@ -1364,7 +1374,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               extraHosts: [...vendorHosts[provider]],
               snapshotWrite,
               credentialId: choiceOf(current)?.credentialId ?? null,
-              systemKey: yield* systemKey,
               reviewer: current.summary.kind === "reviewer",
             }),
           );
@@ -1387,31 +1396,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         // Threads that do not write code still get the project's repositories to read.
         if (first === undefined || branch === null || current.summary.kind !== "worker") {
-          return systemEnv.pipe(
-            Effect.flatMap((env) =>
-              Box.sh(
-                box,
-                [
-                  "mkdir -p /workspace/scratch /var/farstep",
-                  // Above the checkout, so a CLI takes no settings from the reviewed code.
-                  `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
-                  ...places.map(WorkTree.clone),
-                  // The setup runs on the default branch, before the change is on the disk.
-                  ...(runsChange(current) && first !== undefined
-                    ? [
-                        "set -e",
-                        `cd /workspace/${quote(first.dir)}`,
-                        ...SetupCache.setupLines({
-                          environmentId: current.context?.environmentId ?? null,
-                          script: current.context?.setupScript ?? "",
-                          inputs: current.context?.cacheInputs ?? "",
-                        }),
-                      ]
-                    : []),
-                  `touch ${READY_FILE}`,
-                ].join("\n"),
-                env,
-              ),
+          return asStep((env) =>
+            Box.sh(
+              box,
+              [
+                "mkdir -p /workspace/scratch /var/farstep",
+                // Above the checkout, so a CLI takes no settings from the reviewed code.
+                `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
+                ...places.map(WorkTree.clone),
+                // The setup runs on the default branch, before the change is on the disk.
+                ...(runsChange(current) && first !== undefined
+                  ? [
+                      "set -e",
+                      `cd /workspace/${quote(first.dir)}`,
+                      NO_STEP,
+                      ...SetupCache.setupLines({
+                        environmentId: current.context?.environmentId ?? null,
+                        script: current.context?.setupScript ?? "",
+                        inputs: current.context?.cacheInputs ?? "",
+                      }),
+                    ]
+                  : []),
+                `touch ${READY_FILE}`,
+              ].join("\n"),
+              env,
             ),
           );
         }
@@ -1425,7 +1433,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const changed = changesOf(current.summary).map((change) => change.repository);
 
-        return Effect.flatMap(systemEnv, (env) =>
+        return asStep((env) =>
           Box.sh(
             box,
             [
@@ -1438,6 +1446,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ),
               `{ ${WorkTree.checkout(first, worker, true)}; } || exit 1`,
               `echo "$PWD" > /var/farstep/cwd`,
+              NO_STEP,
               ...SetupCache.setupLines({
                 environmentId: current.context?.environmentId ?? null,
                 script: current.context?.setupScript ?? "",
@@ -1463,19 +1472,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const base = `base/${quote(repo.defaultBranch)}`;
 
-          const out = yield* shIn(
-            [
-              `cd /workspace/${quote(dir)} 2>/dev/null || exit 0`,
-              "git remote get-url base >/dev/null 2>&1 || exit 0",
-              `git fetch -q base ${quote(repo.defaultBranch)} || exit 0`,
-              `N=$(git rev-list --count HEAD..${base})`,
-              '[ "$N" -gt 0 ] || exit 0',
-              `[ "$(git branch --show-current)" = ${quote(branch)} ] || exit 0`,
-              '[ -z "$(git status --porcelain)" ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0',
-              `if git merge -q --no-edit --no-verify ${base} >/dev/null 2>&1; then echo "followed:$N"; else git merge --abort; fi`,
-            ].join("\n"),
-            yield* systemEnv,
-          );
+          const script = [
+            `cd /workspace/${quote(dir)} 2>/dev/null || exit 0`,
+            "git remote get-url base >/dev/null 2>&1 || exit 0",
+            `git fetch -q base ${quote(repo.defaultBranch)} || exit 0`,
+            `N=$(git rev-list --count HEAD..${base})`,
+            '[ "$N" -gt 0 ] || exit 0',
+            `[ "$(git branch --show-current)" = ${quote(branch)} ] || exit 0`,
+            '[ -z "$(git status --porcelain)" ] && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || exit 0',
+            `if git merge -q --no-edit --no-verify ${base} >/dev/null 2>&1; then echo "followed:$N"; else git merge --abort; fi`,
+          ].join("\n");
+
+          const out = yield* asStep((env) => shIn(script, env));
 
           const taken = Number(/followed:(\d+)/.exec(out.output)?.[1] ?? "0");
 
@@ -1500,14 +1508,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (target === undefined || (!started && turn === followed)) return;
 
-          const out = yield* Box.sh(
-            box,
-            ReviewAgents.checkout(
-              target,
-              WorkTree.placesOf([target.repository])[0]?.dir ?? "repo",
-              WorkTree.defaultOf(target.repository.defaultBranch),
+          const out = yield* asStep((env) =>
+            Box.sh(
+              box,
+              ReviewAgents.checkout(
+                target,
+                WorkTree.placesOf([target.repository])[0]?.dir ?? "repo",
+                WorkTree.defaultOf(target.repository.defaultBranch),
+              ),
+              env,
             ),
-            yield* systemEnv,
           );
 
           if (out.exitCode !== 0)
@@ -1537,12 +1547,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         // The project chat answers from the code as it is now. It has no work of its own there.
         if (current.summary.kind === "orchestrator" && turn !== null && turn !== followed) {
-          yield* Box.sh(
-            box,
-            placesIn(current)
-              .map(({ dir }) => `git -C /workspace/${quote(dir)} pull -q --ff-only`)
-              .join("\n"),
-            yield* systemEnv,
+          yield* asStep((env) =>
+            Box.sh(
+              box,
+              placesIn(current)
+                .map(({ dir }) => `git -C /workspace/${quote(dir)} pull -q --ff-only`)
+                .join("\n"),
+              env,
+            ),
           );
           followed = turn;
 
@@ -2344,6 +2356,45 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         readonly problem: string | null;
       }
 
+      /**
+       * Push the branch. GitHub refuses changed workflow files, because a workflow runs with the
+       * repository's secrets as soon as it is pushed. Then the owner is asked, once for each
+       * commit, and with their yes exactly that commit goes out.
+       */
+      const pushWork = (place: WorkTree.Place, branch: string) =>
+        Effect.gen(function* () {
+          const push = (workflows: NonNullable<GitCaller["step"]>["workflows"]) =>
+            asStep((env) => shIn(WorkTree.push(place, branch), env), workflows).pipe(
+              Effect.map((out) => WorkTree.workOf(place.repo, branch, out.output)),
+            );
+
+          const work = yield* push(null);
+          const file = WorkTree.refusedWorkflow(work?.problem ?? null);
+          const head = work?.change.head;
+
+          if (work === null || file === null || head === undefined) return work;
+
+          const repository = place.repo.slug;
+          const askedKey = `workflow-asked:${repository.toLowerCase()}`;
+          const asked = Option.getOrNull(yield* kv.get(Schema.String, askedKey));
+
+          const verdict = yield* approvals.approve(
+            WORKFLOW_PUSH,
+            JSON.stringify({ repository, branch, commit: head, file }),
+            asked !== head,
+          );
+
+          // A push that fails after a yes may ask again.
+          yield* kv.put(Schema.String, askedKey, verdict.ok ? "" : head);
+
+          if (verdict.ok) return yield* push({ repository, head });
+
+          return {
+            ...work,
+            problem: `it changes ${file}. A workflow can use the repository's secrets, so the owner must approve this push first. ${verdict.message}`,
+          };
+        });
+
       /** Commit, push and propose the work in one repository. */
       const shipOne = (
         current: Meta,
@@ -2360,16 +2411,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
 
           const before: Shipped = { change: known ?? null, problem: null };
-          const env = yield* systemEnv;
-          const kept = yield* shIn(WorkTree.commit(place, branch, current.summary.title), env);
+          const kept = yield* shIn(WorkTree.commit(place, branch, current.summary.title));
 
           if (!/^work$/m.test(kept.output)) return before;
 
           // The owner reads, and the checks test, the work on top of the newest base.
           yield* followBase(current, place);
 
-          const out = yield* shIn(WorkTree.push(place, branch), env);
-          const work = WorkTree.workOf(repo, branch, out.output);
+          const work = yield* pushWork(place, branch);
 
           if (work === null) return before;
 
@@ -2800,7 +2849,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* ensureContainer(info.provider);
 
-          const env = yield* systemEnv;
           let failed = false;
 
           for (const place of placesIn(current)) {
@@ -2813,7 +2861,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             // Merged work is in the default branch now: a rewind does not take it out there.
             if (mark === undefined || merged) continue;
 
-            const out = yield* shIn(WorkTree.goBack(place, branch, mark), env);
+            const out = yield* asStep((env) => shIn(WorkTree.goBack(place, branch, mark), env));
 
             if (WorkTree.wentBack(out.output) === "failed") failed = true;
           }
@@ -3773,7 +3821,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               extraHosts: [],
             };
 
-            const plain = HttpClientRequest.make(method)(GitServers.apiUrl(server, path), {
+            const request = HttpClientRequest.make(method)(GitServers.apiUrl(server, path), {
               headers: {
                 accept:
                   server.kind === "gitlab" ? "application/json" : "application/vnd.github+json",
@@ -3781,14 +3829,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               },
             });
 
-            const key = who === "system" ? yield* systemKey : null;
-
             const proxy = yield* loopback(
-              InterceptProps.cases.Egress.make(key === null ? props : { ...props, systemKey: key }),
+              InterceptProps.cases.Egress.make({ ...props, system: who === "system" }),
             );
-
-            const request =
-              key === null ? plain : HttpClientRequest.setHeader(plain, GITHUB_SYSTEM_HEADER, key);
 
             const response = yield* proxy.fetch(
               body === null
@@ -3919,68 +3962,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /**
        * Merge the thread's change into the default branch of a repository stored
-       * in Farstep, the way the project prefers, from a fresh clone of the repository, pushed
-       * with the thread's own key. The branch comes from the thread's own copy (or
+       * in Farstep, the way the project prefers, from a fresh clone of the repository in a
+       * container that no agent uses. The branch comes from the thread's own copy (or
        * from the repository itself, for a thread from before the copies), and the
        * copy is removed after the merge. The exit code says what stopped it: 4 a conflict,
        * 5 a push that the repository did not take, 6 another commit than `head`.
        */
       const mergeStored = (current: Meta, change: ThreadChange, head: string | null) =>
         Effect.gen(function* () {
-          // Landing arms its own egress, so the next turn arms the agent's again.
-          prepared = null;
-
-          yield* touch;
-          yield* Box.start(
-            box,
-            {
-              egress: yield* loopback(
-                InterceptProps.cases.Egress.make({
-                  projectId: current.summary.projectId,
-                  threadId: current.summary.id,
-                  extraHosts: [],
-                  systemKey: yield* systemKey,
-                }),
-              ),
-              mcp: yield* loopback(
-                InterceptProps.cases.Mcp.make({
-                  projectId: current.summary.projectId,
-                  threadId: current.summary.id,
-                }),
-              ),
-            },
-            current.context?.size,
-          );
-
           const by = current.context?.commit ?? DEFAULT_COMMIT;
           const message = `${current.summary.title}\n\n${current.summary.report?.summary.slice(0, 4000) ?? ""}`;
           const copy = codeForkRemote(change.repository, current.summary.id);
 
-          const out = yield* Box.sh(
-            box,
-            [
-              "rm -rf /tmp/farstep-land",
-              `git clone -q ${quote(codeRemote(change.repository))} /tmp/farstep-land 2>&1 || exit 3`,
-              "cd /tmp/farstep-land",
-              `git checkout -q -B ${quote(change.base)} ${quote(`origin/${change.base}`)} 2>&1 || exit 3`,
-              `git fetch -q ${quote(copy)} ${quote(change.branch)} 2>/dev/null || git fetch -q origin ${quote(change.branch)} 2>&1 || exit 3`,
-              head === null
-                ? "true"
-                : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
-              ...MergeMethod.gitSteps(
-                MergeMethod.localWay(yield* landMethod),
-                `git -c user.name=${quote(by.name)} -c user.email=${quote(by.email)}`,
-                quote(change.base),
-                quote(message),
-              ),
-              `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
-              'echo "merged:$(git rev-parse HEAD)"',
-              `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
-              `curl -s -o /dev/null -X DELETE -H "$GIT_CONFIG_VALUE_0" ${quote(copy)} || true`,
-              "cd / && rm -rf /tmp/farstep-land",
-            ].join("\n"),
-            yield* systemEnv,
-          );
+          const script = [
+            `git clone -q ${quote(codeRemote(change.repository))} /tmp/farstep-land 2>&1 || exit 3`,
+            "cd /tmp/farstep-land",
+            `git checkout -q -B ${quote(change.base)} ${quote(`origin/${change.base}`)} 2>&1 || exit 3`,
+            `git fetch -q ${quote(copy)} ${quote(change.branch)} 2>/dev/null || git fetch -q origin ${quote(change.branch)} 2>&1 || exit 3`,
+            head === null ? "true" : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
+            ...MergeMethod.gitSteps(
+              MergeMethod.localWay(yield* landMethod),
+              `git -c user.name=${quote(by.name)} -c user.email=${quote(by.email)}`,
+              quote(change.base),
+              quote(message),
+            ),
+            `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
+            'echo "merged:$(git rev-parse HEAD)"',
+            `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
+            `curl -s -o /dev/null -X DELETE ${quote(copy)} || true`,
+          ].join("\n");
+
+          const out = yield* merges.getByName(current.summary.id).run({
+            projectId: current.summary.projectId,
+            threadId: current.summary.id,
+            size: current.context?.size,
+            script,
+          });
 
           return {
             exitCode: out.exitCode,
@@ -4186,8 +4203,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // No model runs: the key names the hosts that the workspace may reach.
           yield* ensureContainer("openrouter-key");
 
-          const env = yield* systemEnv;
-          const out = yield* shIn(WorkTree.catchUp(place, branch, change.head), env);
+          const { head } = change;
+          const out = yield* asStep((env) => shIn(WorkTree.catchUp(place, branch, head), env));
           const said = WorkTree.caughtUp(out.output);
 
           switch (said) {
@@ -4200,11 +4217,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               return { state: said, base: change.base || place.repo.defaultBranch };
             case "updated":
             case "moved": {
-              const work = WorkTree.workOf(
-                place.repo,
-                branch,
-                (yield* shIn(WorkTree.push(place, branch), env)).output,
-              );
+              const work = yield* pushWork(place, branch);
 
               if (work === null || work.problem !== null)
                 return {
@@ -5060,9 +5073,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           body: Schema.JsonObject | null,
         ) => callAs("agent", server)(method, path, body),
 
-        /** What this chat's agent may do on GitHub and the other Git hosts, for the egress proxy. */
-
-        githubAccess: () => meta.pipe(Effect.map((current) => githubAccess(controlsOf(current)))),
+        /**
+         * What a request of this chat may do on GitHub and the other Git hosts, for the egress
+         * proxy. `key` is the one that the request came with, if any.
+         */
+        gitCaller: (key: string | null) =>
+          meta.pipe(
+            Effect.map((current): GitCaller => ({
+              ...githubAccess(controlsOf(current)),
+              step: key === null ? null : (steps.get(key) ?? null),
+            })),
+          ),
 
         setControls: (patch: ControlsPatch) =>
           Effect.gen(function* () {
@@ -5734,10 +5755,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 "Changes on Git hosts are off for this chat (Agent controls: Change GitHub). Ask the owner to allow them.",
               );
 
-            const env = yield* systemEnv;
-
             const unsaved = yield* Effect.filter(allowed, (place) =>
-              shIn(WorkTree.dirty(place, branch), env).pipe(
+              shIn(WorkTree.dirty(place, branch)).pipe(
                 Effect.map((out) => /^dirty$/m.test(out.output)),
               ),
             );

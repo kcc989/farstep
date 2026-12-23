@@ -7,6 +7,7 @@ import {
   findRepository,
   listRepositories,
   mergeOf,
+  projectToken,
   pullEventOf,
   signatureValid,
 } from "./GitHubApp.ts";
@@ -26,6 +27,9 @@ describe("classify", () => {
       write: true,
     });
     expect(at("POST", "https://github.com/acme/app.git/git-upload-pack")?.write).toBe(false);
+    expect(
+      at("POST", "https://api.github.com/graphql", "query A { x } mutation B { y }")?.write,
+    ).toBe(true);
     expect(at("POST", "https://api.github.com/graphql", "query { viewer { login } }")?.write).toBe(
       false,
     );
@@ -111,6 +115,62 @@ const mergeBody = (merged: boolean) =>
     pull_request: { merged, base: { ref: "main" } },
     repository: { full_name: "acme/shop" },
   });
+
+/** A GitHub whose installation 7 has `acme/app` (id 1), once called `acme/old`. */
+const github = () => {
+  const minted: Array<unknown> = [];
+
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+
+    if (path === "/app/installations/7")
+      return Response.json({ permissions: { contents: "write", workflows: "write" } });
+
+    if (path === "/app/installations/7/access_tokens") {
+      const limits = init.body == null ? null : JSON.parse(String(init.body));
+
+      if (limits?.repositories?.some((name: string) => name !== "app"))
+        return new Response("{}", { status: 422 });
+
+      minted.push(limits);
+
+      return Response.json({ token: `t${minted.length}`, expires_at: "2027-01-01T00:00:00Z" });
+    }
+
+    if (path === "/repos/acme/old/installation") return Response.json({ id: 7 });
+
+    if (path === "/repos/acme/old") return Response.json({ id: 1 });
+
+    return new Response("{}", { status: 404 });
+  });
+
+  return minted;
+};
+
+describe("projectToken", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reaches the project's repositories, without workflow files for an agent", async () => {
+    const minted = github();
+
+    await Effect.runPromise(projectToken("jwt", 7, ["acme/app"], false));
+    await Effect.runPromise(projectToken("jwt", 7, ["acme/app"], true));
+
+    expect(minted).toEqual([
+      { repositories: ["app"], permissions: { contents: "write" } },
+      { repositories: ["app"], permissions: { contents: "write", workflows: "write" } },
+    ]);
+  });
+
+  it("leaves out a repository that the App does not reach, and follows a new name", async () => {
+    const minted = github();
+
+    await Effect.runPromise(projectToken("jwt", 7, ["acme/old", "acme/gone"], false));
+
+    expect(minted.at(-1)).toEqual({ repository_ids: [1], permissions: { contents: "write" } });
+    expect(await Effect.runPromise(projectToken("jwt", 7, ["acme/gone"], false))).toBeNull();
+  });
+});
 
 describe("mergeOf", () => {
   it("names the repository and branch of a merged pull request only", () => {

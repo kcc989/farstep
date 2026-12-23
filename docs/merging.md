@@ -12,10 +12,18 @@ Only a person loosens the rule or gives a grant. The server enforces this:
   needs a person's sign-in. No agent, automation or page has a tool for them.
 - An agent can ask with `merge_grant`. The tool is in `ALWAYS_ASKED`, so the person answers a card
   each time, and "allow in this chat" is not offered. The card shows the end time.
-- `Egress` refuses an agent's own change of a project repository's default branch on GitHub or GitLab
-  (`lib/MergeGuard.ts`): a merge or a ref change by REST or GraphQL, a file write with no branch,
-  and a push. The thread's own steps carry the system key and pass. Stored repositories already
-  refused such a push.
+- `Egress` lets an agent write on a Git host only what `lib/MergeGuard.ts` lists: issues, pull
+  requests, releases, runs of checks, and branches other than the default one, in the project's own
+  repositories. A merge, a push to the default branch and every request that is not on the
+  list are refused.
+- Farstep merges from outside the workspace. The `Thread` object calls the API of the host, and a
+  stored repository is merged in a container of its own (`Merges.ts`), where no agent and no code
+  of the repository runs. The props of these requests say `system`; a workspace cannot set them.
+- Farstep's git steps in the workspace (clone, fetch, push the thread's branch) send a key that
+  works only while the step runs. With it a request may read the project's repositories and push the
+  thread's own branch, also when the chat's controls are stricter. It allows nothing else.
+- A push that changes a file in `.github/workflows` waits for the owner's yes, for exactly that
+  commit (see [github.md](github.md)).
 
 ## The rule
 
@@ -66,8 +74,7 @@ watches the default branch after it, up to an hour. When its checks or deploy fa
   so an agent cannot add such a workflow without a person.
 - For a repository stored in Farstep, the list of changed files comes from git in the thread's
   container. An agent that breaks its own git could hide a path. On GitHub the list comes from GitHub.
-- The thread's own git steps run in the same container as the agent, with the system key in their
-  environment. An agent that reads another process could take that key and pass the guard. Branch
-  protection on GitHub closes this gap.
+- The guard knows the default branch that the project has saved. When it gets a new name on the host,
+  save the new one in the project too. Branch protection on the host is a second lock.
 - Proof is about the commit that the thread finished. The queue then brings in the newest base. The
   checks run again on the result, but the verifier does not.

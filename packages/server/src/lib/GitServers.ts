@@ -72,7 +72,7 @@ const GIT_PATH = /^\/(.+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pa
  * as make new tokens, so every other part goes without it. A project's own page is not here:
  * its answer has the secret that registers a runner.
  */
-const GITLAB_PARTS = new Set([
+export const GITLAB_PARTS: ReadonlySet<string> = new Set([
   "ci",
   "issues",
   "jobs",
