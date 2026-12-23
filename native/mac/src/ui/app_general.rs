@@ -5,7 +5,7 @@ use rune::{Color, El, col, el, row};
 use super::controls::switch;
 use super::flat::{line, page, primary, rows, section, segments, soft_button};
 use super::parts::{elevate, label};
-use crate::app::{Appearance, State, accept_connect, flip_detail, flip_suggests};
+use crate::app::{Appearance, State, flip_detail, flip_suggests};
 use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
 use crate::update::Offer;
@@ -64,19 +64,23 @@ fn theme(s: &State, p: &Palette, choice: Appearance, name: &str) -> El {
         .on_press(move |s: &mut State| s.appearance = choice)
 }
 
-/// A link asked the app to use another server: it waits here for a yes.
+/// A link asked the app to sign in to a server: it waits here for a yes.
 fn connect_card(s: &State, p: &Palette) -> Option<El> {
     let link = s.connect_link.as_ref()?;
     let host = link.api.split("://").nth(1).unwrap_or(&link.api);
-    let what = if link.token.is_some() { "its owner token" } else { "no owner token" };
+    let what = if link.token.is_some() { "a token" } else { "no token" };
+    let web = link.web.as_ref().map(|web| format!(", the server of {web},")).unwrap_or_default();
     let ask = line(
         p,
         None,
         &format!("Connect to {host}?"),
-        &format!("A link asks this app to use {} with {what}. Connect only if you opened it.", link.api),
+        &format!(
+            "A link asks this app to sign in to {}{web} with {what}. Your other deployments stay. Connect only if you opened it.",
+            link.api
+        ),
         [
             soft_button(p, "Cancel").key("connect-cancel").on_press(|s: &mut State| s.connect_link = None),
-            primary(p, "Connect").key("connect-accept").on_press(accept_connect),
+            primary(p, "Connect").key("connect-accept").on_press(crate::deployments::accept),
         ],
     );
     let card = el().w_full().py(4.0).px(16.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
