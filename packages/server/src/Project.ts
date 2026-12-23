@@ -105,7 +105,6 @@ import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
-import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import * as Gateway from "./lib/McpGateway.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
@@ -374,7 +373,6 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
     const ai = yield* SystemOne.AiBinding;
     const browserRun = yield* Cloudflare.Browser("BROWSER");
     const memoryRepos = yield* MemoryRepo.Binding;
-    const agentMemory = yield* AgentMemory.make;
     const dataKey = yield* Keys.dataKey;
 
     return Effect.gen(function* () {
@@ -2226,16 +2224,6 @@ This project is shared, so it has no general memory: use only the project scope,
               ),
             { concurrency: 2 },
           );
-
-          if (scopes.includes("project"))
-            yield* agentMemory.ingest(
-              project.id,
-              thread.id,
-              exchanges.flatMap((item): ReadonlyArray<AgentMemory.Message> => [
-                { role: "user", content: item.asked },
-                { role: "assistant", content: item.answer },
-              ]),
-            );
 
           for (const { scope, lessons } of results)
             if (lessons !== null && lessons.length > 0)

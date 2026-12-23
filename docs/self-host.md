@@ -275,12 +275,6 @@ Set `FARSTEP_EMAIL_FROM` (such as `Farstep <signin@example.com>`) to send
 magic links and invite emails through Cloudflare Email Service. The domain
 must be set up for sending there. See [people.md](people.md).
 
-### Agent Memory recall
-
-If your account is in the Cloudflare Agent Memory beta, set
-`AGENT_MEMORY_TOKEN` (a token with only the Agent Memory edit permission) in
-`.env` or as a repo secret. Without it, memory still works from its git files.
-
 ### The Mac app
 
 The Mac app works with any deployment. On the web, open Settings > General > Mac app:

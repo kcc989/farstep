@@ -276,22 +276,16 @@ baseline on 200+ labeled real examples, on accuracy and latency. See
 ## Memory
 
 Two scopes: **general memory** (about the owner, shared by every project and chat) and
-**project memory** (one project). Each has two layers.
+**project memory** (one project).
 
-- **Files in git.** Each scope is a Cloudflare Artifacts repository in the
-  `<name>-memory` namespace (`general`, `project-<id>`) of small Markdown files with
-  `MEMORY.md` as the index. A stage other than `prod` has its own, `<name>-memory-<stage>`,
-  so a test never touches the memory of production. The binding reads trees, files and the log; it cannot write,
-  so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-lived
-  token. Every change is one commit whose author is the owner or the thread that made it,
-  so the clients show history and restore any version. A new repository is seeded from
-  the memory stored in Durable Objects before this design.
-- **Agent Memory** (Cloudflare, private beta), for projects only. The turns of a quiet
-  thread are ingested into the project's profile, and `recall` answers a plain question
-  from what was learned. General memory has no such layer: raw chats filled it with
-  looked-up facts, such as scores and weather. It is called over the HTTP API with the optional
-  `AGENT_MEMORY_TOKEN` secret, because the Worker upload API has no `agent_memory`
-  binding yet. With no token the layer is off and memory uses the files alone.
+**Files in git.** Each scope is a Cloudflare Artifacts repository in the
+`<name>-memory` namespace (`general`, `project-<id>`) of small Markdown files with
+`MEMORY.md` as the index. A stage other than `prod` has its own, `<name>-memory-<stage>`,
+so a test never touches the memory of production. The binding reads trees, files and the log; it cannot write,
+so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-lived
+token. Every change is one commit whose author is the owner or the thread that made it,
+so the clients show history and restore any version. A new repository is seeded from
+the memory stored in Durable Objects before this design.
 
 **Learning** (`lib/Learn.ts`). Agents seldom save what they learn, so memory does not depend
 on it. Each finished turn waits in the `Project` object. When no turn of the thread ended for

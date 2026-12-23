@@ -105,8 +105,6 @@ jobs:
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          # Optional runtime token with only the Agent Memory edit permission. Unset turns recall off.
-          AGENT_MEMORY_TOKEN: ${{ secrets.AGENT_MEMORY_TOKEN }}
           # Cloudflare Access (docs/trust-boundaries.md): repo variable FARSTEP_ACCESS=on|off. Upstream defaults on, forks off.
           FARSTEP_ACCESS: ${{ vars.FARSTEP_ACCESS || (github.repository_owner == 'kcc989' && 'on' || 'off') }}
           # One email or a comma-separated list (docs/people.md).
