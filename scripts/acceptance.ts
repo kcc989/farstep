@@ -2516,6 +2516,7 @@ process.exit(1);
       if (threadId === null) throw new Error("fix: no thread started.");
 
       const over = Date.now() + 35 * MINUTE;
+      const maxUsd = Number(process.env["FARSTEP_FIX_USD"] ?? "2");
       let told = 0;
       let shown = 0;
       let patch = "";
@@ -2546,7 +2547,10 @@ process.exit(1);
           ({ id }) => id === threadId,
         );
 
-        const late = Date.now() > over;
+        const usd = thread?.spend?.costUsd ?? 0;
+        const late = Date.now() > over || usd > maxUsd;
+
+        if (late) yield* client.StopThread({ threadId });
 
         if (!late && (thread === undefined || !settled(thread.state))) continue;
 
@@ -2569,7 +2573,7 @@ process.exit(1);
         }
 
         console.log(
-          JSON.stringify({ state: thread?.state, late, lines: patch.split("\n").length }),
+          JSON.stringify({ state: thread?.state, late, usd, lines: patch.split("\n").length }),
         );
         break;
       }

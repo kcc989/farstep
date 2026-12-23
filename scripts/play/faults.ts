@@ -12,8 +12,11 @@ export const Result = Schema.Struct({
   id: Schema.String,
   title: Schema.String,
   text: Schema.String,
-  /** `unsteady`: it failed once and then passed, or was blocked once. */
-  result: Schema.Literals(["passed", "failed", "blocked", "unsteady"]),
+  /**
+   * `unsteady`: it failed once and then passed, or was blocked once. `withheld`: it did not pass,
+   * and may show a security weakness, so nothing more is said in public.
+   */
+  result: Schema.Literals(["passed", "failed", "blocked", "unsteady", "withheld"]),
   saw: Schema.String,
   steps: Schema.Array(Schema.String),
   errors: Schema.Array(Schema.String),
@@ -144,7 +147,7 @@ export const summaryOf = (run: Run, usd: number) => {
     run.results.filter(({ result }) => result === kind).length;
 
   return [
-    `${count("passed")} passed, ${count("failed")} failed, ${count("unsteady")} unsteady, ${count("blocked")} blocked. Model cost: $${usd.toFixed(3)}.`,
+    `${count("passed")} passed, ${count("failed")} failed, ${count("unsteady")} unsteady, ${count("blocked")} blocked${count("withheld") === 0 ? "" : `, ${count("withheld")} withheld`}. Model cost: $${usd.toFixed(3)}.`,
     "",
     "| Result | Scenario | What the player saw |",
     "| ------ | -------- | ------------------- |",
