@@ -21,6 +21,7 @@
  * agent, so it checks the canary, the egress proxy, cold start and restart
  * before any sign-in.
  */
+import type { ArtifactId } from "@farstep/contract/Artifact";
 import { Api } from "@farstep/contract/Api";
 import { AuthStep, pickerModels, type Credential } from "@farstep/contract/Credential";
 import {
@@ -566,6 +567,100 @@ const program = Effect.gen(function* () {
         return yield* Effect.fail(new Error("chat: the thread never left Idle; no turn ran"));
 
       break;
+    }
+
+    case "artifacts": {
+      // An agent makes a page, uses it, changes its data and then a part of it, as the owner asks.
+      const project = yield* client.CreateProject({
+        name: `acceptance-artifacts-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+        kind: "conversation",
+      });
+
+      const settings = yield* client.GetModelSettings({});
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("artifacts needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(settings, credential.provider)[0] ?? DEFAULT_MODEL[credential.provider],
+        },
+      });
+
+      const threadId = project.orchestratorId;
+      let seen = 0;
+
+      const say = (text: string) =>
+        Effect.gen(function* () {
+          const from = Date.now();
+
+          yield* Effect.all([untilSettled(threadId, 12 * MINUTE), send(threadId, text)], {
+            concurrency: "unbounded",
+          });
+
+          const entries = (yield* transcript(threadId)).slice(seen);
+
+          seen += entries.length;
+          console.log(`artifacts: "${text}" took ${Math.round((Date.now() - from) / 1000)} s`);
+
+          for (const entry of entries) console.log(`  ${JSON.stringify(entry).slice(0, 900)}`);
+
+          return entries;
+        });
+
+      const pages = client.ListArtifacts({ projectId: project.id });
+
+      const dataOf = (artifactId: ArtifactId) =>
+        client
+          .ArtifactData({
+            projectId: project.id,
+            artifactId,
+            request: { op: "list", prefix: "", after: "", limit: 50 },
+          })
+          .pipe(Effect.map((reply) => (reply.ok ? reply.json : reply.message)));
+
+      yield* say(
+        "Make a reading list page. I add a book with its title, mark it as done, and see how many are done. Keep what I enter.",
+      );
+
+      const [page] = yield* pages;
+
+      if (page === undefined)
+        return yield* Effect.fail(new Error("artifacts: the agent saved no page"));
+
+      yield* say(
+        "Use the page yourself: add the books Dune and Piranesi with its form, and mark Dune as done. Tell me what the page shows then.",
+      );
+
+      const data = yield* dataOf(page.id);
+
+      yield* say("Rename the heading of the page to My shelf. Change nothing else.");
+
+      const last = yield* client.GetArtifact({
+        projectId: project.id,
+        artifactId: page.id,
+        version: null,
+      });
+
+      const checks = {
+        booksSaved: data.includes("Dune") && data.includes("Piranesi"),
+        headingChanged:
+          last.current.html.includes("My shelf") && last.current.version > page.version,
+      };
+
+      console.log(`artifacts: data ${data.slice(0, 1500)}`);
+      console.log(`artifacts: page\n${last.current.html}`);
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
     }
 
     case "live": {
@@ -2197,7 +2292,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

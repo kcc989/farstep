@@ -562,6 +562,9 @@ const liveProse = (h: H, id: string, text: string) => {
  * turn, so the working time next to it is always in the same place.
  */
 const activityOf = (view: ThreadView): string => {
+  // A page can take minutes to write, and the answer shows none of it: say what is made.
+  if (view.making !== undefined) return `Making ${view.making}`;
+
   if (view.live !== null && !view.live.quiet) return "Writing";
 
   const last = blocksOf(view.entries).at(-1);
@@ -573,6 +576,21 @@ const activityOf = (view: ThreadView): string => {
   const running = last.calls.findLast((call) => !over.has(call.callId));
 
   return running === undefined ? stepsLive([], false) : stepsLive([stepNameOf(running)], true);
+};
+
+/** How many times the agents of this thread changed the saved data of a page. */
+const dataChanges = (entries: ReadonlyArray<Entry>) => {
+  const calls = new Set(
+    entries.flatMap((entry) =>
+      Entry.guards.ToolCall(entry) &&
+      /^mcp__artifacts__(data_set|data_delete|page_use)$/.test(entry.name)
+        ? [entry.callId]
+        : [],
+    ),
+  );
+
+  return entries.filter((entry) => Entry.guards.ToolResult(entry) && calls.has(entry.callId))
+    .length;
 };
 
 /** When the turn that runs now started: the last thing that sets a thread to work. */
@@ -4814,6 +4832,7 @@ export const ThreadPageNoDeps = Html.component({
                         artifactId: model.artifact.artifactId,
                         version: model.artifact.version,
                         standalone: false,
+                        dataRevision: dataChanges(value.entries),
                       },
                       onEmit: { Closed: () => ThreadPageMessage.ClosedArtifact() },
                     })

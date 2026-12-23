@@ -41,11 +41,12 @@ import {
   serverOf,
   tabOf,
 } from "@farstep/contract/Project";
-import type {
-  ArtifactDataRequest,
+import {
+  type ArtifactDataRequest,
   ArtifactId,
-  ArtifactTool,
-  ArtifactToolGrant,
+  type ArtifactTool,
+  type ArtifactToolGrant,
+  parseArtifactTools,
 } from "@farstep/contract/Artifact";
 import { AgentEdit, AUTOMATION_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import {
@@ -86,6 +87,7 @@ import * as ArtifactData from "./lib/ArtifactData.ts";
 import * as ArtifactStore from "./lib/ArtifactStore.ts";
 import type * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as ArtifactTools from "./lib/ArtifactTools.ts";
+import * as PageCheck from "./lib/PageCheck.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as GoalRuns from "./lib/GoalRuns.ts";
@@ -234,6 +236,11 @@ const FILE_LIST_LIMIT = 200;
 
 const isAutomation = Schema.is(Automation);
 
+const NO_BROWSER = {
+  ok: false,
+  text: "The browser is not available now, so the page was not opened. Try again later.",
+};
+
 const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
 
@@ -362,6 +369,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
     const owners = yield* Owner;
     const credentials = yield* Credential;
     const ai = yield* SystemOne.AiBinding;
+    const browserRun = yield* Cloudflare.Browser("BROWSER");
     const memoryRepos = yield* MemoryRepo.Binding;
     const agentMemory = yield* AgentMemory.make;
     const dataKey = yield* Keys.dataKey;
@@ -637,6 +645,144 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
       const artifacts = ArtifactStore.make(kv);
       const artifactData = ArtifactData.make(kv);
+
+      /**
+       * Save a version of a page, with a card in the thread that made it. A tool that the new
+       * version does not call loses its "always".
+       */
+      const savePage = (threadId: string, block: Artifacts.ArtifactBlock) =>
+        Effect.gen(function* () {
+          const why = Artifacts.refusal(yield* artifacts.list, block);
+
+          if (why !== null) return { refused: why };
+
+          const saved = yield* artifacts.save(block, (yield* info).id, ThreadId.make(threadId));
+
+          if (!saved.changed) return saved;
+
+          const { summary } = saved;
+          const thread = threads.getByName(threadId);
+
+          yield* artifactTools.prune(summary.id, summary.tools);
+
+          // Only a new page gets its tab here, so a tab the owner took away stays away.
+          const project = yield* info;
+          const tab = saved.created && project.kind !== "conversation" ? block.tab : undefined;
+
+          const full =
+            tab === undefined ? null : Artifacts.tabRefusal(project.tabs ?? [], summary.id);
+
+          const added = full === null ? tab : undefined;
+
+          if (added !== undefined) yield* saveTab(summary.id, added);
+
+          const card = {
+            id: "",
+            at: 0,
+            artifactId: summary.id,
+            title: summary.title,
+            version: summary.version,
+          };
+
+          yield* thread.note(
+            Entry.cases.Artifact.make(
+              added === undefined ? card : { ...card, tab: { change: "added", ...added } },
+            ),
+          );
+
+          if (full !== null)
+            yield* thread.note(
+              Entry.cases.Notice.make({ id: "", at: 0, text: `Tab not added: ${full}` }),
+            );
+
+          return saved;
+        });
+
+      /** Open a page in a browser with a copy of its data. Null: the browser gave no answer. */
+      const openPage = (id: string, html: string, use?: PageCheck.Use) =>
+        Effect.gen(function* () {
+          const data = yield* artifactData.run(
+            id,
+            { op: "list", prefix: "", after: "", limit: 0 },
+            true,
+          );
+
+          const { result } = yield* browserRun.content({
+            html: PageCheck.checkDocument({ html, data, use }),
+            waitForSelector: { selector: PageCheck.RESULT_SELECTOR, timeout: 20_000 },
+          });
+
+          return PageCheck.viewsIn(result);
+        }).pipe(
+          Effect.timeout("30 seconds"),
+          Effect.catchCause((cause) =>
+            Effect.logWarning(`page ${id} was not opened`, cause).pipe(Effect.as(null)),
+          ),
+        );
+
+      /** Save a page for a tool call, and say what a browser made of it. */
+      const saveAndOpen = (threadId: string, block: Artifacts.ArtifactBlock) =>
+        Effect.gen(function* () {
+          const all = yield* summaries;
+
+          if (!all.some((summary) => summary.id === threadId))
+            return { ok: false, text: "The thread is not in this project." };
+
+          const saved = yield* savePage(threadId, block);
+
+          if ("refused" in saved) return { ok: false, text: saved.refused };
+
+          if (!saved.changed) return { ok: true, text: "The page is the same as before." };
+
+          const views = yield* openPage(block.id, block.html);
+
+          return {
+            ok: true,
+            text: `Saved version ${saved.summary.version}. ${views === null ? "The browser is not available now, so the page was not opened." : PageCheck.describe(views, false)}`,
+          };
+        });
+
+      /**
+       * Tell the thread that its page does not work, so that it corrects it before the owner
+       * has to. After REPAIR_LIMIT requests in a row the page is left as it is.
+       */
+      const askForRepair = (
+        threadId: string,
+        id: string,
+        version: number | null,
+        problems: ReadonlyArray<string>,
+      ) =>
+        Effect.gen(function* () {
+          const key = `artfix:${id}`;
+
+          const asked = yield* kv
+            .get(Schema.Number, key)
+            .pipe(Effect.map(Option.getOrElse(() => 0)));
+
+          if (problems.length === 0) return yield* asked === 0 ? Effect.void : kv.remove(key);
+
+          const thread = threads.getByName(threadId);
+
+          const notice =
+            version === null
+              ? `Page not saved: ${problems.join(" ")}`
+              : `The page has an error: ${problems[0] ?? ""}`;
+
+          if (asked >= Artifacts.REPAIR_LIMIT) {
+            yield* kv.remove(key);
+            yield* thread.note(Entry.cases.Notice.make({ id: "", at: 0, text: notice }));
+
+            return;
+          }
+
+          yield* kv.put(Schema.Number, key, asked + 1);
+
+          yield* thread.ask(
+            `page:${id}:${version ?? newId("cut")}`,
+            Artifacts.repairRequest(id, version, problems),
+            `${notice} The agent corrects it.`,
+          );
+        });
 
       /** How to make artifacts, then the ones this project already has. */
       const artifactPrompt = Effect.all([artifacts.list, info]).pipe(
@@ -3934,6 +4080,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* artifacts.remove(id);
             yield* artifactData.clear(id);
             yield* artifactTools.clear(id);
+            yield* kv.remove(`artfix:${id}`);
             yield* saveTab(id, null);
           }),
 
@@ -4014,6 +4161,91 @@ This project is shared, so it has no general memory: use only the project scope,
             };
           }),
 
+        /** The page as it is now, for an agent. Null: no such artifact. */
+        artifactPage: (id: string) =>
+          artifacts.view(ArtifactId.make(id), null).pipe(
+            Effect.map((view) =>
+              view === null
+                ? null
+                : {
+                    title: view.current.title,
+                    version: view.current.version,
+                    html: view.current.html,
+                  },
+            ),
+          ),
+
+        /** An agent looks at a page. */
+        openArtifact: (id: string) =>
+          Effect.gen(function* () {
+            const view = yield* artifacts.view(ArtifactId.make(id), null);
+
+            if (view === null) return { ok: false, text: Artifacts.noPage(id) };
+
+            const views = yield* openPage(id, view.current.html);
+
+            return views === null
+              ? NO_BROWSER
+              : { ok: true, text: PageCheck.describe(views, true) };
+          }),
+
+        /** An agent uses a page as a person does. What the page saved is kept, unless it only tries. */
+        useArtifact: (id: string, request: ArtifactsMcp.UseRequest) =>
+          Effect.gen(function* () {
+            const view = yield* artifacts.view(ArtifactId.make(id), null);
+
+            if (view === null) return { ok: false, text: Artifacts.noPage(id) };
+
+            const views = yield* openPage(id, view.current.html, {
+              steps: request.steps ?? [],
+              script: request.script?.trim() || null,
+            });
+
+            if (views === null) return NO_BROWSER;
+
+            const keep = request.try !== true;
+            const lost: Array<string> = [];
+
+            for (const { key, json } of keep ? (views[0]?.changes ?? []) : []) {
+              const reply = yield* artifactData.run(
+                id,
+                json === null ? { op: "delete", key } : { op: "set", key, json },
+                true,
+              );
+
+              if (!reply.ok) lost.push(`${key} was not saved: ${reply.message}`);
+            }
+
+            return {
+              ok: true,
+              text: [PageCheck.describeUse(views, keep), ...lost].join("\n\n"),
+            };
+          }),
+
+        /** An agent saves a whole page: a new one, or a new version. Opened at once. */
+        writeArtifact: (threadId: string, block: Artifacts.ArtifactBlock) =>
+          saveAndOpen(threadId, block),
+
+        /** An agent changes parts of a page: a new version, opened at once. */
+        editArtifact: (threadId: string, id: string, change: ArtifactsMcp.PageChange) =>
+          Effect.gen(function* () {
+            const view = yield* artifacts.view(ArtifactId.make(id), null);
+
+            if (view === null) return { ok: false, text: Artifacts.noPage(id) };
+
+            const edited = Artifacts.editPage(view.current.html, change.edits);
+
+            if ("error" in edited) return { ok: false, text: edited.error };
+
+            return yield* saveAndOpen(threadId, {
+              id,
+              title: change.title?.trim() || view.current.title,
+              html: edited.html,
+              tools:
+                change.tools === undefined ? view.summary.tools : parseArtifactTools(change.tools),
+            });
+          }),
+
         /** Read or change an artifact's saved data, for its page or an agent. */
         artifactData: (id: string, request: ArtifactDataRequest) =>
           Effect.gen(function* () {
@@ -4049,56 +4281,24 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (!all.some((summary) => summary.id === threadId)) return;
 
-            const thread = threads.getByName(threadId);
-
             for (const block of blocks.slice(0, Artifacts.ARTIFACT_BLOCK_LIMIT)) {
-              const why = Artifacts.refusal(yield* artifacts.list, block);
+              const saved = yield* savePage(threadId, block);
 
-              if (why !== null) {
-                yield* thread.note(
-                  Entry.cases.Notice.make({ id: "", at: 0, text: `Artifact not saved: ${why}` }),
-                );
+              if ("refused" in saved) {
+                yield* askForRepair(threadId, block.id, null, [saved.refused]);
                 continue;
               }
 
-              const saved = yield* artifacts.save(block, (yield* info).id, ThreadId.make(threadId));
-
               if (!saved.changed) continue;
 
-              yield* artifactTools.prune(saved.summary.id, saved.summary.tools);
+              const views = yield* openPage(saved.summary.id, block.html);
 
-              // Only a new page gets its tab here, so a tab the owner took away stays away.
-              const project = yield* info;
-
-              const tab = saved.created && project.kind !== "conversation" ? block.tab : undefined;
-
-              const full =
-                tab === undefined
-                  ? null
-                  : Artifacts.tabRefusal(project.tabs ?? [], saved.summary.id);
-
-              const added = full === null ? tab : undefined;
-
-              if (added !== undefined) yield* saveTab(saved.summary.id, added);
-
-              const card = {
-                id: "",
-                at: 0,
-                artifactId: saved.summary.id,
-                title: saved.summary.title,
-                version: saved.summary.version,
-              };
-
-              yield* thread.note(
-                Entry.cases.Artifact.make(
-                  added === undefined ? card : { ...card, tab: { change: "added", ...added } },
-                ),
+              yield* askForRepair(
+                threadId,
+                saved.summary.id,
+                saved.summary.version,
+                views === null ? [] : PageCheck.problemsOf(views),
               );
-
-              if (full !== null)
-                yield* thread.note(
-                  Entry.cases.Notice.make({ id: "", at: 0, text: `Tab not added: ${full}` }),
-                );
             }
           }),
 
@@ -4243,5 +4443,6 @@ This project is shared, so it has no general memory: use only the project scope,
   }).pipe(
     Effect.provide(Cloudflare.AI.QueryGatewayBinding),
     Effect.provide(Cloudflare.Artifacts.ReadWriteNamespaceBinding),
+    Effect.provide(Cloudflare.BrowserBinding),
   ),
 ) {}

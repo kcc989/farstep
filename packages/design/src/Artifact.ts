@@ -96,10 +96,11 @@ export const usesArtifactStyle = (html: string) => LINK.test(html);
 
 /**
  * The page with the stylesheet in place of its link, so it needs no request
- * and a downloaded copy looks the same.
+ * and a downloaded copy looks the same. It adds no line, so an error names the page's own line.
  */
 export const withArtifactStyle = (html: string) =>
   html.replace(
     LINK,
-    () => `<link rel="stylesheet" href="${font.href}"><style>${artifactStyle()}</style>`,
+    () =>
+      `<link rel="stylesheet" href="${font.href}"><style>${artifactStyle().replaceAll("\n", "")}</style>`,
   );

@@ -2064,14 +2064,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /** The saved data and the tabs of the project's artifacts, for its threads. */
-    const artifactsServer = (
-      {
-        projectId,
-        threadId,
-      }: { readonly projectId: string; readonly threadId?: string | undefined },
-      request: Request,
-    ) =>
+    const artifactsServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
       Effect.gen(function* () {
+        const { projectId } = props;
+        // An agent in a container is named by threadId; a thread that is the client itself is not.
+        const threadId = props.threadId || props.clientId;
+
         if (request.method !== "POST")
           return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
 
@@ -2085,6 +2083,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const reply = yield* ArtifactsMcp.handle(
           {
+            page: (id) => projects.getByName(projectId).artifactPage(id),
+            write: (block) =>
+              threadId === undefined
+                ? Effect.succeed({ ok: false, text: "Only a thread can save a page." })
+                : projects.getByName(projectId).writeArtifact(threadId, block),
+            edit: (id, change) =>
+              threadId === undefined
+                ? Effect.succeed({ ok: false, text: "Only a thread can change a page." })
+                : projects.getByName(projectId).editArtifact(threadId, id, change),
+            open: (id) => projects.getByName(projectId).openArtifact(id),
+            use: (id, wanted) => projects.getByName(projectId).useArtifact(id, wanted),
             run: (id, data) => projects.getByName(projectId).artifactData(id, data),
             tab: (id, tab) =>
               threadId === undefined

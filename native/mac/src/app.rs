@@ -171,6 +171,8 @@ pub struct Data {
     pub goal: Option<crate::generated::contract::Goal>,
     /// The transcript of the thread on show (the project chat on a project screen).
     pub entries: Vec<Entry>,
+    /// The title of the page that the agent writes now: the answer shows none of it.
+    pub making: Option<String>,
     pub thread: Option<ThreadSummary>,
     pub credentials: Vec<Credential>,
     /// CI checks on the thread's pull request.
@@ -2105,11 +2107,17 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
                 *known = entry;
                 return;
             }
+            if !matches!(entry, Entry::User { .. }) {
+                data.making = None;
+            }
             // A stored entry ends the answer in progress: it has the complete text.
             data.entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
             data.entries.push(entry);
         }
-        ThreadEvent::Delta { entry_id, text, offset } => write_draft(&mut data.entries, &entry_id, &text, offset),
+        ThreadEvent::Delta { entry_id, text, offset, making } => {
+            data.making = making;
+            write_draft(&mut data.entries, &entry_id, &text, offset);
+        }
         // A rewind drops its entry and every later one.
         ThreadEvent::Rewound { from } => {
             if let Some(index) = data.entries.iter().position(|known| entry_id(known) == from) {
@@ -2310,6 +2318,10 @@ fn write_draft(entries: &mut Vec<Entry>, id: &str, delta: &str, offset: Num) {
             text.clear();
         }
         text.push_str(delta);
+        return;
+    }
+    // The agent writes a page, and no words yet.
+    if delta.is_empty() {
         return;
     }
     // A repeat for an entry that is already stored says nothing new.

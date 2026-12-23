@@ -206,6 +206,9 @@ pub fn step_group_label(kind: StepKind, count: usize) -> String {
     capital(&done_phrase(kind, count))
 }
 
+/// While the agent writes a page, which can take minutes: the answer shows none of it.
+pub const MAKING: &str = "Making a page";
+
 /// What the block says while its last step runs.
 pub fn steps_live(running: Option<&str>) -> &'static str {
     match running.map(step_kind_of) {

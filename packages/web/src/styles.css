@@ -5556,6 +5556,7 @@ input.search-input:focus {
   color: inherit;
   gap: 12px;
   text-align: left;
+  text-decoration: none;
 }
 
 .ctx-row-icon {
@@ -5987,6 +5988,28 @@ input.search-input:focus {
   flex: none;
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);
+}
+
+.artifact-fault {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.artifact-fault-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  font-size: 14px;
+}
+
+.artifact-fault-text > .artifact-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .artifact-tools-note {

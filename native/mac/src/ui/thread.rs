@@ -512,6 +512,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let at_of = |id: &str| times.get(id).copied().unwrap_or_default();
     // What the line under the transcript says, for the whole turn (`activityOf`).
     let activity = match blocks.last() {
+        _ if s.data.making.is_some() => crate::web::MAKING,
         _ if live.is_some() => "Writing",
         Some((_, Block::Steps(calls))) => {
             steps_live(calls.iter().rev().find(|call| !results.contains_key(call.call_id)).map(|call| call.name))

@@ -16,6 +16,7 @@ import { usesArtifactStyle, withArtifactStyle } from "@farstep/design/Artifact";
 export const ARTIFACT_BRIDGE = `(() => {
   const host = window.parent;
   const waiting = new Map();
+  const listeners = new Set();
   let next = 1;
   const ask = (op, params) => new Promise((resolve, reject) => {
     const id = next++;
@@ -25,6 +26,7 @@ export const ARTIFACT_BRIDGE = `(() => {
   window.addEventListener("message", (event) => {
     const message = event.data;
     if (event.source !== host || !message || message.farstep !== 1) return;
+    if (message.event === "data") return listeners.forEach((listener) => listener());
     const entry = waiting.get(message.id);
     if (!entry) return;
     waiting.delete(message.id);
@@ -43,6 +45,11 @@ export const ARTIFACT_BRIDGE = `(() => {
     set: async (key, value) => ask("data.set", { key, json: jsonOf(value) }),
     delete: (key) => ask("data.delete", { key }),
     list: (options) => ask("data.list", options || {}),
+    onChange: (listener) => {
+      const own = () => listener();
+      listeners.add(own);
+      return () => listeners.delete(own);
+    },
   });
   const tools = Object.freeze({
     list: () => ask("tools.list", {}),
@@ -54,6 +61,45 @@ export const ARTIFACT_BRIDGE = `(() => {
     send: async (text) => ask("project.send", { text: String(text) }),
   });
   Object.defineProperty(window, "farstep", { value: Object.freeze({ data, project, tools }) });
+})();`;
+
+/** A fault that a page tells the app about, as `{ farstep: 1, fault: { kind, text } }`. */
+export interface PageFault {
+  /** script: its own code failed. load: a file it needs did not come, or the policy stopped it. */
+  readonly kind: "script" | "load";
+  readonly text: string;
+}
+
+/** The most faults one page reports, and the most characters of each. */
+const FAULT_LIMIT = 8;
+
+const FAULT_CHARS = 300;
+
+/**
+ * Tells the app when the page's code fails, ahead of any page code. The text is the page's
+ * own: show it, never trust it. `before` is how many lines stand before the page's first one.
+ */
+const faultReport = (before: number) => `(() => {
+  const seen = new Set();
+  const tell = (kind, text) => {
+    text = String(text).slice(0, ${FAULT_CHARS});
+    if (seen.size === ${FAULT_LIMIT} || seen.has(text) || text.startsWith("ResizeObserver")) return;
+    seen.add(text);
+    window.parent.postMessage({ farstep: 1, fault: { kind, text } }, "*");
+  };
+  window.addEventListener("error", (event) => {
+    const from = event.target;
+    if (from && from !== window) return tell("load", "Could not load " + (from.src || from.href || from.tagName));
+    const line = event.lineno - ${before};
+    tell("script", event.message + (line > 0 && !/^https?:/.test(event.filename) ? " (line " + line + ")" : ""));
+  }, true);
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason;
+    if (reason && reason.code === "denied") return;
+    tell("script", "Unhandled rejection: " + ((reason && reason.message) || reason));
+  });
+  window.addEventListener("securitypolicyviolation", (event) =>
+    tell("load", "The page policy stopped " + (event.blockedURI || "a request") + " (" + event.effectiveDirective + ")"));
 })();`;
 
 /**
@@ -107,6 +153,8 @@ export const usesArtifactBridge = (html: string) => /\bfarstep\b(?!\.css)/.test(
  */
 export const ARTIFACT_SANDBOX = "allow-scripts allow-modals allow-downloads allow-forms";
 
+const linesOf = (text: string) => text.split("\n").length - 1;
+
 /**
  * The page as the frame loads it: the policy first, so no page markup can run
  * before it, then a canvas color that follows the page's own color scheme, so
@@ -116,6 +164,11 @@ export const ARTIFACT_SANDBOX = "allow-scripts allow-modals allow-downloads allo
  */
 export const sandboxDocument = (html: string, theme: "light" | "dark" | null = null) => {
   const bridge = usesArtifactBridge(html);
+  const styled = usesArtifactStyle(html);
 
-  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${usesArtifactStyle(html) ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
+  const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}`;
+
+  const report = linesOf(faultReport(0));
+
+  return `${head}<script>${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
 };

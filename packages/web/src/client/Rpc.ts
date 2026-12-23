@@ -620,6 +620,13 @@ export class ReadPagesAgain extends Command.Service<ReadPagesAgain>()("farstep/R
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
 }
 
+/** Asks the thread that made a page to correct it. */
+export class AskForFix extends UiRpc.CommandService<AskForFix>()("farstep/AskForFix", {
+  group: Api,
+  client: ApiClient,
+  tag: "SendMessage",
+}) {}
+
 export class ForgetArtifactTool extends UiRpc.CommandService<ForgetArtifactTool>()(
   "farstep/ForgetArtifactTool",
   { group: Api, client: ApiClient, tag: "ForgetArtifactTool", invalidates: () => [ArtifactsTag] },

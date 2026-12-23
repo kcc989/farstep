@@ -299,6 +299,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
     let items = items_of(&entries);
     let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
     let activity = match entries.last() {
+        _ if s.data.making.is_some() => crate::web::MAKING,
         _ if live => "Writing",
         Some(Entry::ToolCall { name, .. }) => steps_live(Some(name)),
         _ => steps_live(None),

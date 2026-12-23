@@ -5,6 +5,8 @@ import * as SystemOne from "./SystemOne.ts";
 /** How every block that the chat does not show starts. */
 const OPENER = "```farstep-";
 
+const ARTIFACT_BLOCK = Artifacts.ARTIFACT_FENCE;
+
 /** The same text the finished entry shows: the control blocks are for Farstep, not the reader. */
 export const shown = (text: string) =>
   Artifacts.withoutArtifactBlocks(SystemOne.withoutMessageBlocks(Report.withoutReportBlock(text)));
@@ -28,6 +30,14 @@ export const visible = (raw: string) => {
   const cut = open === -1 ? text : text.slice(0, open);
 
   return cut.slice(0, cut.length - heldBack(cut)).trimEnd();
+};
+
+/** The title of the page that is being written at the end of the text, or null. */
+export const making = (raw: string) => {
+  const text = raw.replace(ARTIFACT_BLOCK, "");
+  const line = /^```farstep-artifact\b([^\n]*)\n/m.exec(text)?.[1];
+
+  return line === undefined ? null : (/\btitle="([^"]+)"/.exec(line)?.[1] ?? Artifacts.A_PAGE);
 };
 
 /** An answer in progress: all the model wrote, and what the watchers have of it. */

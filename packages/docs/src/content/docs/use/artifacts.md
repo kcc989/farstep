@@ -11,6 +11,16 @@ An artifact is a web page that an agent makes: a report, a chart, a dashboard, a
 
 It opens in a panel beside the chat and has its own link in your deployment. Ask for a change and the agent saves a new version. You can look at earlier versions, see the code, or download the page.
 
+Farstep opens each page in a browser before you do, at the width of a phone and of a wide window. When the page has an error, the agent gets it and corrects the page. If something still fails while you use a page, a bar above it shows the error: press **Ask for a fix**.
+
+The **Context** tab of a project lists all its pages.
+
+**Agents can use a page too.** They click, type and read as you do, and what they save on the page is there for you:
+
+> Add Dune to my reading list and mark it as done.
+
+> What is still open on the launch board?
+
 **Artifacts can save data.** Ask for a tracker or a checklist, and what you enter is there on your next visit, on every device. Agents in the project can read and change the same data: "Add these six books to my reading list."
 
 **Artifacts can use your tools.** A page can call tools from the project's [MCP connections](/connect/mcp/), for example to show live issues. The panel lists each tool the page can call, and the page asks you before it uses one. Choose **Allow once** or **Always for this page**.
