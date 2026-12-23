@@ -51,11 +51,11 @@ with the text from before, so Undo puts that back. Undo and Apply refuse when so
 the text since. The thread and the project chat show a card, and Plugins > Changes by agents
 lists them all.
 
-| Group            | What                                                                                                                                                                                                                                                                       |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| At once          | Text of a skill, subagent or command that only says what to do.                                                                                                                                                                                                            |
-| Waits for a yes  | Instructions, a button in the project chat with new words (`Project.buttons`), hooks, plugins, everything for all projects, files that can run, and a header that sets more than a name and a description (`allowed-tools`, `hooks`, `model`) or text that runs a command. |
-| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                                                                                                |
+| Group            | What                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| At once          | Taking a button away.                                                                                                                                                                                                          |
+| Waits for a yes  | Skills, subagents and commands, also plain text and a delete, because later agents follow them. Instructions, a button in the project chat with new words (`Project.buttons`), hooks, plugins and everything for all projects. |
+| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                                                    |
 
 What an agent does to an automation is recorded too (`automation:<id>`), with Undo; it takes
 effect at once. When an automation started the agent's work, no person asked for it, so every

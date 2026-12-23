@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Auth from "./Auth.ts";
 
 /** SqlStorage's exec, on node:sqlite. */
@@ -31,6 +31,58 @@ const memorySql = (): Auth.SqlLike => {
 };
 
 const site = { origin: "https://farstep.test", prefix: "/api" };
+
+const cookies = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .map((item) => item.split(";")[0])
+    .join("; ");
+
+/** Sign in with a GitHub account whose main email is `email`, as the browser would. */
+const signInWithGitHub = async (auth: Auth.Auth, email: string, verified: boolean) => {
+  vi.stubGlobal("fetch", (input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+
+    if (url.endsWith("/login/oauth/access_token"))
+      return Promise.resolve(
+        Response.json({ access_token: "t", token_type: "bearer", scope: "user:email" }),
+      );
+
+    if (url.endsWith("/user/emails"))
+      return Promise.resolve(
+        Response.json([{ email, primary: true, verified, visibility: "public" }]),
+      );
+
+    if (url.endsWith("/user"))
+      return Promise.resolve(Response.json({ id: 7, login: "someone", name: "Someone", email }));
+
+    return Promise.reject(new Error(`unexpected request to ${url}`));
+  });
+
+  const started = await auth.handler(
+    new Request(`${site.origin}/api/auth/sign-in/social`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: site.origin },
+      body: JSON.stringify({ provider: "github", callbackURL: "/#signed-in" }),
+    }),
+  );
+
+  // SAFETY: better-auth answers a social sign-in with the address to open.
+  const { url } = (await started.json()) as { url: string };
+  const state = new URL(url).searchParams.get("state") ?? "";
+
+  const done = await auth.handler(
+    new Request(`${site.origin}/api/auth/callback/github?code=c&state=${state}`, {
+      headers: { cookie: cookies(started) },
+    }),
+  );
+
+  return { cookie: cookies(done), location: done.headers.get("location") ?? "" };
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("Auth", () => {
   it("makes the first person the admin of the existing space, then invites others", async () => {
@@ -202,5 +254,40 @@ describe("Auth", () => {
 
     expect((await options("Bearer " + "0".repeat(64))).status).toBeGreaterThanOrEqual(400);
     expect((await options("")).status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("links a GitHub account only by an email that GitHub verified, and keeps linked ones", async () => {
+    const sql = memorySql();
+
+    Auth.migrate(sql);
+
+    const added = Auth.addMember(sql, { name: "Casey", email: "casey@example.com", role: "admin" });
+
+    if (!added.ok) throw new Error(added.reason);
+
+    Auth.markVerified(sql, added.userId);
+
+    const auth = Auth.makeAuth(sql, {
+      secret: "s".repeat(64),
+      site,
+      providers: [{ provider: "github", clientId: "id", clientSecret: "secret" }],
+      email: false,
+      outbox: [],
+    });
+
+    const signedIn = async (verified: boolean) => {
+      const { cookie } = await signInWithGitHub(auth, "casey@example.com", verified);
+
+      return Auth.exchange(sql, auth, new Headers({ cookie }), "Browser");
+    };
+
+    expect(await signedIn(false)).toBeNull();
+    expect(Auth.member(sql, added.userId)?.providers).toEqual([]);
+
+    expect(await signedIn(true)).not.toBeNull();
+    expect(Auth.member(sql, added.userId)?.providers).toEqual(["github"]);
+
+    // Linked before: it signs in by the account's id, whatever its email is now.
+    expect(await signedIn(false)).not.toBeNull();
   });
 });
