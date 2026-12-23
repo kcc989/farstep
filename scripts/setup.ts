@@ -229,9 +229,10 @@ if (deploys === "on" && oldTokens.deploys === "") extras.push("deploys");
 if (browser) {
   const before = readProfile();
 
-  // An earlier answer was no, so the sign-in that is saved cannot make these tokens.
+  // The saved sign-in cannot make these tokens: an earlier answer was no, or this version needs
+  // more than the one before. An update has all its answers (--yes), but a person can approve.
   const again =
-    !yes &&
+    process.stdin.isTTY === true &&
     extras.length > 0 &&
     before !== undefined &&
     scopesFor(extras).some((scope) => !before.text.includes(`"${scope}"`));
@@ -239,6 +240,9 @@ if (browser) {
   if (before !== undefined && !again) {
     refreshSignIn();
   } else {
+    if (again)
+      say("\n  Farstep's own tokens need permissions that your saved sign-in does not have.");
+
     say(
       "\n  Approve the sign-in in the browser. It asks only for what Farstep needs (docs/self-host.md).\n",
     );

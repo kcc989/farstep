@@ -200,7 +200,8 @@ a token and puts it on the `Vault` Worker, not in `.env`. Tokens that an older s
 an API token that has Account API Tokens: Edit. If Cloudflare refuses, the setup goes on.
 
 When a new version of Farstep needs a permission that the tokens lack, the next deploy makes new
-ones and deletes the old ones. The browser sign-in may only make tokens, so there the setup tells
+ones and deletes the old ones. If your browser sign-in lacks the permission too, the setup opens
+the browser for a new approval. The browser sign-in may only make tokens, so there the setup tells
 you which one to delete. With GitHub Actions (path B), do this once:
 
 1. Add **Account API Tokens: Edit** to the token in the secret `CLOUDFLARE_API_TOKEN`. An edit on
