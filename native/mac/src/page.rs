@@ -778,6 +778,7 @@ pub fn try_page() {
             },
             versions: vec![Num(1.0)],
             tools: Vec::new(),
+            explains: None,
         }
     }
 
