@@ -7585,7 +7585,10 @@ button.attach-chip:hover {
 }
 
 .turn-edit-note {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 4px;
   padding-left: 4px;
   color: var(--ink-3);
   font-size: var(--text-meta);
@@ -8592,6 +8595,12 @@ button.attach-chip:hover {
 
 .review-head .icon-button:disabled {
   cursor: default;
+}
+
+.review-scope {
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
 }
 
 .review-title-block {

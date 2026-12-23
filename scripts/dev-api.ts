@@ -3666,7 +3666,7 @@ const handlers = Api.toLayer({
       "packages/web/src/components/Sidebar.ts",
       "packages/server/src/Thread.ts",
     ]),
-  GetThreadDiff: ({ threadId }) =>
+  GetThreadDiff: ({ threadId, scope }) =>
     Effect.map(threadOf(threadId), (thread) =>
       thread.summary.branch === null
         ? { diff: null, problem: "This thread has no branch yet." }
@@ -3676,7 +3676,7 @@ const handlers = Api.toLayer({
               base: "main",
               head: thread.summary.branch,
               headSha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
-              files: SAMPLE_DIFF,
+              files: scope === "turn" ? SAMPLE_DIFF.slice(0, 1) : SAMPLE_DIFF,
               truncated: false,
               url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
             },
@@ -3744,7 +3744,7 @@ const handlers = Api.toLayer({
 
       return { projectId: source.summary.projectId, threadId: fork };
     }),
-  RewindThread: ({ threadId, entryId }) =>
+  RewindThread: ({ threadId, entryId, files: back }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
       const index = thread.entries.findIndex((entry) => entry.id === entryId);
@@ -3760,7 +3760,10 @@ const handlers = Api.toLayer({
         Entry.cases.Notice.make({
           id: id("e"),
           at: Date.now(),
-          text: "Rewound to an earlier message. Files and branches did not change.",
+          text:
+            back === true
+              ? "Rewound to an earlier message. The files went back too. The later work stays in the branch's history."
+              : "Rewound to an earlier message. Files and branches did not change.",
         }),
       );
       yield* setState(threadId, "Idle");

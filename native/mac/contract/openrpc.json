@@ -20650,6 +20650,24 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "scope",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "turn"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -20818,6 +20836,20 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "turn"
+                ]
               },
               {
                 "type": "null"
@@ -23275,6 +23307,20 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "files",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -23300,6 +23346,16 @@
           },
           "entryId": {
             "type": "string"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

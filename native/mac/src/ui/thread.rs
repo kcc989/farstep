@@ -448,7 +448,13 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         .color(p.ink.c())
         .on_edit(move |s: &mut State| s.side(right).edit_text())
         .on_submit(move |s: &mut State, _| on_side(s, right, submit_edit));
-    let note = "Removes the messages after this one. Files and branches do not change.";
+    let note = "Removes the messages after this one.";
+    let files = matches!(s.route, Route::Thread(..)).then(|| {
+        super::mcp_input::check(p, "Bring the files back to that point too", !s.edit_keeps_files)
+            .pl(4.0)
+            .key("edit-files")
+            .on_press(|s: &mut State| s.edit_keeps_files = !s.edit_keeps_files)
+    });
     let foot = row()
         .w_full()
         .gap(6.0)
@@ -458,6 +464,7 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         .child(button(p, "Send", true, 32.0).key("edit-send").on_press(submit_edit));
     elevate(col().w_full().max_w(640.0).padding(12.0).gap(10.0).radius(18.0).fill(p.raised.c()), p.control)
         .child(input)
+        .children(files)
         .child(foot)
 }
 
@@ -533,6 +540,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             let (id, text) = (id.to_owned(), text.to_owned());
                             move |s: &mut State, tx: &mut Tx| {
                                 s.editing = Some((id.clone(), rune::TextEdit::new(text.clone())));
+                                s.edit_keeps_files = false;
                                 tx.focus(s.at("turn-edit"), false);
                             }
                         });
@@ -985,6 +993,7 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
         _ => None,
     });
     s.editing = last;
+    s.edit_keeps_files = false;
     tx.focus(s.at("turn-edit"), false);
     s.editing.is_some()
 }

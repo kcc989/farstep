@@ -5,6 +5,7 @@ import {
   commentKey,
   type DiffFile,
   type DiffRow,
+  DiffScope,
   MAX_REVIEW_COMMENTS,
   MAX_REVIEW_TEXT,
   ReviewComment,
@@ -37,6 +38,7 @@ const Message = UiSchema.TaggedEnum({
   RemovedComment: { key: Schema.String },
   ChangedNote: { text: Schema.String },
   ToggledFile: { path: Schema.String },
+  PickedScope: { scope: DiffScope },
   ClickedRefresh: {},
   ClickedSend: {},
   Sent: {},
@@ -111,6 +113,8 @@ const statusLabel: Record<DiffFile["status"], string> = {
   removed: "Deleted",
   renamed: "Renamed",
 };
+
+const scopeLabel: Record<DiffScope, string> = { all: "All changes", turn: "Last turn" };
 
 const SIGN = { add: "+", del: "−", context: "" } as const;
 
@@ -352,8 +356,11 @@ export const ReviewPanel = Html.component({
     threadId: Schema.String,
     /** Which change of a thread with several; null: its only one. */
     repository: Schema.NullOr(Schema.String),
+    /** Whether the thread has a change. Before that, only the last turn can show something. */
+    pushed: Schema.Boolean,
   }),
   model: Schema.Struct({
+    scope: DiffScope,
     /** Comments added and not sent yet. */
     comments: Schema.Array(ReviewComment),
     /** The line whose comment box is open, with the text typed so far. */
@@ -369,9 +376,10 @@ export const ReviewPanel = Html.component({
   queries: {
     diff: {
       query: GetThreadDiff,
-      args: ({ props }) => ({
+      args: ({ props, model }) => ({
         threadId: ThreadId.make(props.threadId),
         repository: props.repository ?? undefined,
+        scope: model.scope,
       }),
     },
     reviews: {
@@ -386,6 +394,7 @@ export const ReviewPanel = Html.component({
   .make({
     init: ($) => ({
       ...loadSaved(placeOf($.props)),
+      scope: $.props.pushed ? "all" : "turn",
       editing: null,
       collapsed: [],
       notice: null,
@@ -441,6 +450,7 @@ export const ReviewPanel = Html.component({
               ? collapsed.filter((item) => item !== path)
               : [...collapsed, path],
         }),
+      PickedScope: ($, { scope }) => $.evolve({ scope, editing: null }),
       ClickedRefresh: ($) => $.run(RefreshDiff.make({}).pipe(Command.map(() => Message.Noop()))),
       ClickedSend: ($) =>
         $.model.comments.length === 0 && $.model.note.trim() === ""
@@ -528,7 +538,9 @@ export const ReviewPanel = Html.component({
                 : h.span
                     .class("review-sub")
                     .children(
-                      `${diff.head} → ${diff.base} · ${total.files}`,
+                      model.scope === "turn"
+                        ? `Since your last message · ${total.files}`
+                        : `${diff.head} → ${diff.base} · ${total.files}`,
                       counts(h, total.additions, total.deletions),
                     ),
             ),
@@ -560,6 +572,24 @@ export const ReviewPanel = Html.component({
             .on("click", Message.ClickedClose())
             .children(icon(h, "close", 16)),
         ),
+        h.div.class("review-scope").children(
+          h.div
+            .class("segmented")
+            .attr("role", "radiogroup")
+            .attr("aria-label", "Changes to show")
+            .children(
+              DiffScope.literals.map((scope) =>
+                h.button
+                  .key(scope)
+                  .class("segment", model.scope === scope && "selected")
+                  .attr("type", "button")
+                  .attr("role", "radio")
+                  .attr("aria-checked", model.scope === scope ? "true" : "false")
+                  .on("click", Message.PickedScope({ scope }))
+                  .children(scopeLabel[scope]),
+              ),
+            ),
+        ),
         AsyncResult.match(h.queries.diff, {
           onInitial: () => h.div.class("review-empty").children("Reading the diff"),
           onFailure: () => h.div.class("review-empty").children("The diff could not be read."),
@@ -569,7 +599,11 @@ export const ReviewPanel = Html.component({
               : value.diff.files.length === 0
                 ? h.div
                     .class("review-empty")
-                    .children(`No changes on ${value.diff.head} against ${value.diff.base} yet.`)
+                    .children(
+                      model.scope === "turn"
+                        ? "No changes since your last message."
+                        : `No changes on ${value.diff.head} against ${value.diff.base} yet.`,
+                    )
                 : h.div.class("review-files").children(
                     value.diff.truncated
                       ? h.p

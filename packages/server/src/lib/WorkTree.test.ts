@@ -159,3 +159,42 @@ it.each([APP, NOTES])("takes the newest base into a change, or says why not", (a
   expect(follow(next?.change.head ?? "")).toBe("conflict");
   expect(sh(`${into}; git status --porcelain; git rev-parse HEAD`).trim()).toBe(next?.change.head);
 });
+
+it("goes back to the files before a message, and keeps newer work of others", () => {
+  const { sh, ship } = workspace();
+  const at = (script: string) => sh(`cd /workspace/app && ${script}`).trim();
+  const mark = () => WorkTree.markOf(sh(WorkTree.mark(APP, WORKER.branch))) ?? "";
+  const back = (to: string) => WorkTree.wentBack(sh(WorkTree.goBack(APP, WORKER.branch, to)));
+
+  sh(WorkTree.checkout(APP, WORKER, false));
+
+  expect(mark()).toBe(WorkTree.NO_WORK);
+
+  // One file is committed and one is not: both are the thread's work.
+  at("echo one > one && git add . && git commit -q -m one && echo loose > loose");
+
+  const second = mark();
+
+  expect(at("git status --porcelain")).toBe("?? loose");
+
+  at("echo two > two && echo changed > one && rm loose");
+  sh(
+    "git clone -q app.git other; cd other; echo theirs > theirs; git add .; git commit -q -m theirs; git push -q origin main",
+  );
+  at("git add -A; git commit -q -m two; git fetch -q origin; git merge -q --no-edit origin/main");
+
+  const patch = sh(WorkTree.since(APP, WORKER.branch, second));
+
+  expect(patch).toContain("b/two");
+  expect(patch).not.toContain("theirs");
+
+  expect(back(second)).toBe("done");
+  expect(at("ls; cat one")).toBe("a\nloose\none\ntheirs\none");
+  expect(back(second)).toBe("same");
+  expect(ship(APP)).toMatchObject({ problem: null, change: { files: 2 } });
+
+  expect(back(WorkTree.NO_WORK)).toBe("done");
+  expect(at("ls")).toBe("a\ntheirs");
+  expect(ship(APP)).toMatchObject({ problem: null, change: { files: 0 } });
+  expect(back("0123456789012345678901234567890123456789")).toBe("failed");
+});

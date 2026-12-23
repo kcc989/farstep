@@ -51,7 +51,7 @@ Press ⌘; to ask a side question, such as "Why did it change that file?" The an
 
 ## Change what you said
 
-Point at a message to copy or edit it. **Edit** removes the messages after it and sends your new text. Files and branches do not change.
+Point at a message to copy or edit it. **Edit** removes the messages after it and sends your new text. In a thread, the files go back to that point too, unless you clear **Bring the files back to that point too**. The later work stays in the branch's history, and changes that others merged stay. A message that the agent read in the middle of its work has no point of its own, so there the files do not change.
 
 **Fork from here** starts a new thread with a copy of the conversation to that point. The first thread stays as it is.
 

@@ -415,6 +415,8 @@ pub struct State {
     pub copied: Option<(String, f64)>,
     /// The owner message that is edited in its place, and its text.
     pub editing: Option<(String, rune::TextEdit)>,
+    /// The files stay as they are when the edited message is sent; else they go back too.
+    pub edit_keeps_files: bool,
     /// The question whose Deny was pressed, and what to tell the agent.
     pub denying: Option<(String, rune::TextEdit)>,
     /// What stands over the app: search, a side question, the keys, or a delete to confirm.
@@ -654,6 +656,7 @@ impl Default for State {
             confirm_delete: None,
             copied: None,
             editing: None,
+            edit_keeps_files: false,
             denying: None,
             layer: None,
             slash: crate::slash::Menu::default(),
@@ -2895,7 +2898,7 @@ pub fn copy(s: &mut State, tx: &mut rune::Tx, id: String, text: String) {
 
 /// Removes an owner message and everything after it, and sends `text` with its files in its
 /// place: the changed message, or the same one again.
-fn send_instead(s: &mut State, entry_id: &str, text: String) {
+fn send_instead(s: &mut State, entry_id: &str, text: String, files_back: bool) {
     let Some(thread_id) = thread_on_show(s) else { return };
     let files = s.data.entries.iter().find_map(|entry| match entry {
         Entry::User { id, attachments, .. } if id == entry_id => Some(attachments.clone()),
@@ -2908,7 +2911,11 @@ fn send_instead(s: &mut State, entry_id: &str, text: String) {
     let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
     crate::config::spawn(move || {
         let client = client();
-        let back = client.call::<RewindThread>(&RewindThreadPayload { thread_id: thread_id.clone(), entry_id });
+        let back = client.call::<RewindThread>(&RewindThreadPayload {
+            thread_id: thread_id.clone(),
+            entry_id,
+            files: Some(Some(files_back)),
+        });
         let update = match back {
             Err(_) => Update::SendFailed("Could not change the message. Try again.".into(), String::new(), Vec::new()),
             Ok(_) => match client.call::<SendMessage>(&message(thread_id, text, files.flatten())) {
@@ -2930,7 +2937,9 @@ pub fn submit_edit(s: &mut State) {
     let Some((id, _)) = s.editing.as_ref().filter(|(_, text)| !text.text.trim().is_empty()) else { return };
     let id = id.clone();
     if let Some((_, text)) = s.editing.take() {
-        send_instead(s, &id, text.text.trim().to_owned());
+        // Only a thread has files; a chat is on another route.
+        let files_back = matches!(s.route, Route::Thread(..)) && !s.edit_keeps_files;
+        send_instead(s, &id, text.text.trim().to_owned(), files_back);
     }
 }
 
@@ -2941,7 +2950,7 @@ pub fn retry(s: &mut State) {
         _ => None,
     });
     if let Some((id, text)) = last {
-        send_instead(s, &id, text);
+        send_instead(s, &id, text, false);
     }
 }
 
