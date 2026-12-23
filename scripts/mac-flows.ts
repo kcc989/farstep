@@ -27,7 +27,7 @@ const FLOWS = {
   attach: { scene: "home", shows: "Here is a screenshot" },
   automations: { scene: "automations", shows: "Automations" },
   context: { scene: "chat", shows: "Context" },
-  // A file dropped on the project chat stays there while the pointer was last over the thread beside.
+  // A file dropped on the project chat stays there, also after a press on the thread beside.
   drop: { scene: "chat", shows: "dropped.md" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
