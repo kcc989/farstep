@@ -1,6 +1,8 @@
+import { EMPTY_MODEL_SETTINGS } from "@farstep/contract/Credential";
 import { CredentialId } from "@farstep/contract/Ids";
 import { mayOpen } from "@farstep/contract/Project";
 import { describe, expect, it } from "vitest";
+import { defaultsOf } from "./DefaultModels.ts";
 import * as Team from "./Team.ts";
 
 const key = (id: string, provider: "anthropic-key" | "openrouter-key" | "claude-subscription") => ({
@@ -52,16 +54,17 @@ describe("shared projects", () => {
   });
 
   it("moves a project to an organization key, never to a subscription", () => {
-    const before = { credentialId: CredentialId.make("own"), model: "claude-sonnet-5-5" };
+    const before = { credentialId: CredentialId.make("own"), model: "claude-opus-5-5" };
 
-    expect(Team.teamModel(before, [key("a", "claude-subscription")])).toBeNull();
-    expect(Team.teamModel(before, [key("o", "openrouter-key"), key("a", "anthropic-key")])).toEqual(
-      {
-        credentialId: "a",
-        model: "claude-sonnet-5-5",
-      },
-    );
-    expect(Team.teamModel(before, [{ ...key("a", "anthropic-key"), status: "failed" }])).toBeNull();
+    const move = (keys: Parameters<typeof Team.teamModel>[1]) =>
+      Team.teamModel(before, keys, { ...EMPTY_MODEL_SETTINGS, defaults: defaultsOf([]) });
+
+    expect(move([key("a", "claude-subscription")])).toBeNull();
+    expect(move([key("o", "openrouter-key"), key("a", "anthropic-key")])).toEqual({
+      credentialId: "a",
+      model: "claude-opus-5-5",
+    });
+    expect(move([{ ...key("a", "anthropic-key"), status: "failed" }])).toBeNull();
   });
 
   it("names the highest mark a cost crosses, once", () => {

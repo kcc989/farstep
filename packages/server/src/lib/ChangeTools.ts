@@ -2,18 +2,18 @@ import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Chec
 import { type ChangeDiff, type ChangeRequest, type ThreadSummary } from "@farstep/contract/Thread";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { mergeProblem, type Review as AgentReview } from "@farstep/contract/ReviewAgent";
+import type { MergeMethod } from "@farstep/contract/Project";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
-import * as GitHubCi from "./GitHubCi.ts";
+import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
-import * as GitHubWork from "./GitHubWork.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 
 /**
- * The change and CI tools of the `project` server. A change is a pull request on GitHub or a
+ * The change and CI tools of the `project` server. A change is a pull request on a Git host or a
  * change request on a repository stored in Farstep, and CI is GitHub's checks or Farstep's
  * pipelines. The agent names a change the same way for both, and reads the same words back.
  */
@@ -31,10 +31,10 @@ export const fail = (text: string): Result => ({ text, isError: true });
 export interface Deps {
   readonly caller: string;
   readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
-  readonly githubRepos: ReadonlyArray<string>;
-  readonly github: GitHubWork.Call;
-  /** The log of a GitHub Actions job; null when it cannot be read from here. */
-  readonly githubLog: (
+  /** The project's repositories that are on a Git host. */
+  readonly remotes: ReadonlyArray<Remote>;
+  /** The log of a check's job on its host; null when it cannot be read from here. */
+  readonly jobLog: (
     slug: string,
     job: string,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
@@ -48,6 +48,8 @@ export interface Deps {
     threadId: string,
     head: string,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** How the project prefers to merge. */
+  readonly mergeMethod: MergeMethod;
   /** What the project's review agents found in a thread's change. */
   readonly reviews: (
     threadId: string,
@@ -192,41 +194,43 @@ export const Args = Schema.Struct({
 
 type Args = typeof Args.Type;
 
-/** A change, on either host. `thread` is the project's thread that made it, if one did. */
+/** A change, on a Git host or (`host` is null) stored in Farstep. `thread` is the project's thread that made it, if one did. */
 export type Target =
   | {
-      readonly host: "github";
+      readonly host: Host;
       readonly slug: string;
       readonly number: number;
       readonly thread: ThreadSummary | undefined;
     }
-  | { readonly host: "farstep"; readonly change: ChangeRequest; readonly thread: ThreadSummary };
+  | { readonly host: null; readonly change: ChangeRequest; readonly thread: ThreadSummary };
 
-const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
 const PR_REF = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
 
-const refused = (message: string) => new GitHubWork.GitHubRefused({ message });
+const refused = (message: string) => new HostRefused({ message });
 
 /** The change that an agent's `change` argument names. */
 export const targetOf = (deps: Deps, name: string) =>
   Effect.gen(function* () {
     const threads = yield* deps.threads;
     const wanted = name.trim() === "" ? deps.caller : name.trim();
-    const match = PR_REF.exec(wanted) ?? PR_URL.exec(wanted);
+    const hosts = deps.remotes.map((remote) => remote.host);
+    const [, slug = "", number = ""] = PR_REF.exec(wanted) ?? [];
+    const named = slug === "" ? pullAt(hosts, wanted) : { slug, number: Number(number) };
 
-    if (match !== null) {
-      const [, written = "", number = ""] = match;
-      const slug = deps.githubRepos.find((item) => item.toLowerCase() === written.toLowerCase());
+    if (named !== null) {
+      const remote = deps.remotes.find(
+        (item) => item.slug.toLowerCase() === named.slug.toLowerCase(),
+      );
 
-      if (slug === undefined)
-        return yield* refused(`${written} is not a GitHub repository of this project.`);
+      if (remote === undefined)
+        return yield* refused(`${named.slug} is not a repository of this project on a Git host.`);
 
-      const url = `https://github.com/${slug}/pull/${number}`.toLowerCase();
+      const url = remote.host.urlOf(remote.slug, named.number).toLowerCase();
 
       const target: Target = {
-        host: "github",
-        slug,
-        number: Number(number),
+        host: remote.host,
+        slug: remote.slug,
+        number: named.number,
         thread: threads.find((item) => item.prUrl?.toLowerCase() === url),
       };
 
@@ -238,12 +242,12 @@ export const targetOf = (deps: Deps, name: string) =>
     if (thread === undefined) return yield* refused(`This project has no thread ${wanted}.`);
 
     if (thread.change !== undefined) {
-      const target: Target = { host: "farstep", change: thread.change, thread };
+      const target: Target = { host: null, change: thread.change, thread };
 
       return target;
     }
 
-    const own = PR_URL.exec(thread.prUrl ?? "");
+    const own = pullAt(hosts, thread.prUrl);
 
     if (own === null)
       return yield* refused(
@@ -252,57 +256,16 @@ export const targetOf = (deps: Deps, name: string) =>
           : `The thread "${thread.title}" has no change yet.`,
       );
 
-    const target: Target = {
-      host: "github",
-      slug: own[1] ?? "",
-      number: Number(own[2]),
-      thread,
-    };
+    const target: Target = { ...own, thread };
 
     return target;
   });
 
 /** How a change is named in the answers, and in `change` again. */
 export const refOf = (target: Target) =>
-  target.host === "github" ? `${target.slug}#${target.number}` : target.thread.id;
+  target.host !== null ? `${target.slug}#${target.number}` : target.thread.id;
 
-const Person = Schema.NullOr(Schema.Struct({ login: Schema.String }));
-
-const Pull = Schema.Struct({
-  title: Schema.String,
-  body: Schema.NullOr(Schema.String),
-  state: Schema.String,
-  merged: Schema.Boolean,
-  draft: Schema.Boolean,
-  html_url: Schema.String,
-  user: Person,
-  head: Schema.Struct({ sha: Schema.String, ref: Schema.String }),
-  base: Schema.Struct({ ref: Schema.String }),
-});
-
-const PullRow = Schema.Struct({
-  number: Schema.Number,
-  title: Schema.String,
-  draft: Schema.Boolean,
-  html_url: Schema.String,
-});
-
-const Review = Schema.Struct({
-  user: Person,
-  body: Schema.NullOr(Schema.String),
-  state: Schema.String,
-});
-
-const Comment = Schema.Struct({ user: Person, body: Schema.String });
-
-const LineComment = Schema.Struct({
-  user: Person,
-  body: Schema.String,
-  path: Schema.String,
-  line: Schema.NullOr(Schema.Number),
-});
-
-type CheckRow = Pick<Check, "name" | "state" | "run" | "job">;
+type CheckRow = Check;
 
 export interface Ci {
   readonly state: CiState;
@@ -313,21 +276,16 @@ export interface Ci {
   readonly problem: string | null;
 }
 
-const pullOf = (deps: Deps, slug: string, number: number) =>
-  GitHubWork.ask(deps.github, Pull, "GET", `${GitHubWork.repoPath(slug)}/pulls/${number}`);
-
-const githubCi = (deps: Deps, slug: string, sha: string) =>
-  GitHubCi.read(deps.github, slug, sha).pipe(
-    Effect.map((found): Ci => ({ ...found, sha, pipelineId: null })),
-  );
+const hostCi = (host: Host, slug: string, sha: string) =>
+  host.ci(slug, sha).pipe(Effect.map((found): Ci => ({ ...found, sha, pipelineId: null })));
 
 /** The checks of a change's newest commit. */
 export const ciOf = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
-    if (target.host === "github") {
-      const pull = yield* pullOf(deps, target.slug, target.number);
+    if (target.host !== null) {
+      const pull = yield* target.host.pull(target.slug, target.number);
 
-      return yield* githubCi(deps, target.slug, pull.head.sha);
+      return yield* hostCi(target.host, target.slug, pull.head);
     }
 
     const sha = target.change.head ?? "";
@@ -336,7 +294,16 @@ export const ciOf = (deps: Deps, target: Target) =>
     const ci: Ci = {
       state: found.state,
       sha,
-      checks: found.checks.map((check) => ({ ...check, run: null, job: null })),
+      checks: found.checks.map((check) => ({
+        ...check,
+        result: check.state,
+        title: "",
+        summary: "",
+        url: null,
+        seconds: null,
+        run: null,
+        job: null,
+      })),
       pipelineId: found.pipelineId,
       problem: null,
     };
@@ -363,19 +330,14 @@ const list = (deps: Deps) =>
     const threads = (yield* deps.threads).filter(hasOpenChange);
 
     const pulls = yield* Effect.forEach(
-      deps.githubRepos,
-      (slug) =>
-        GitHubWork.ask(
-          deps.github,
-          Schema.Array(PullRow),
-          "GET",
-          `${GitHubWork.repoPath(slug)}/pulls?state=open&per_page=100`,
-        ).pipe(
+      deps.remotes,
+      ({ slug, host }) =>
+        host.openPulls(slug).pipe(
           Effect.map((rows) =>
             rows.map((row) => {
-              const thread = threads.find((item) => item.prUrl === row.html_url);
+              const thread = threads.find((item) => item.prUrl === row.url);
 
-              return `- ${slug}#${row.number} ${row.title}${row.draft ? " (draft)" : ""}${thread === undefined ? "" : ` (thread ${thread.id})`}`;
+              return `- ${slug}#${row.number} ${row.title}${row.state === "draft" ? " (draft)" : ""}${thread === undefined ? "" : ` (thread ${thread.id})`}`;
             }),
           ),
           Effect.catch((error) => Effect.succeed([`- ${slug}: ${error.message}`])),
@@ -398,8 +360,18 @@ const list = (deps: Deps) =>
 
 const TEXT_LIMIT = 3000;
 
-const said = (who: { readonly login: string } | null, text: string) =>
-  `${who?.login ?? "someone"}: ${text.trim().slice(0, TEXT_LIMIT)}`;
+const said = ({ who, text }: Remark) => `${who}: ${text.trim().slice(0, TEXT_LIMIT)}`;
+
+const describeRemark = (remark: Remark) => {
+  switch (remark.kind) {
+    case "review":
+      return `Review, ${remark.result}. ${said(remark)}`;
+    case "line":
+      return `On ${remark.path}${remark.line === null ? "" : `:${remark.line}`}. ${said(remark)}`;
+    case "talk":
+      return said(remark);
+  }
+};
 
 const reviewsOf = (deps: Deps, target: Target) =>
   target.thread === undefined ? Effect.succeed([]) : deps.reviews(target.thread.id);
@@ -409,7 +381,7 @@ const read = (deps: Deps, target: Target) =>
     const found = ReviewAgents.describe(yield* reviewsOf(deps, target), Date.now());
     const agents = found === "" ? [] : [found];
 
-    if (target.host === "farstep") {
+    if (target.host === null) {
       const { change: item, thread } = target;
 
       return ok(
@@ -422,82 +394,50 @@ const read = (deps: Deps, target: Target) =>
       );
     }
 
-    const root = GitHubWork.repoPath(target.slug);
-    const at = `${root}/pulls/${target.number}`;
+    const { host, slug, number } = target;
 
-    const [pull, reviews, lines, comments] = yield* Effect.all(
-      [
-        pullOf(deps, target.slug, target.number),
-        GitHubWork.ask(deps.github, Schema.Array(Review), "GET", `${at}/reviews?per_page=100`),
-        GitHubWork.ask(
-          deps.github,
-          Schema.Array(LineComment),
-          "GET",
-          `${at}/comments?per_page=100`,
-        ),
-        GitHubWork.ask(
-          deps.github,
-          Schema.Array(Comment),
-          "GET",
-          `${root}/issues/${target.number}/comments?per_page=100`,
-        ),
-      ],
-      { concurrency: 4 },
+    const [pull, remarks] = yield* Effect.all(
+      [host.pull(slug, number), host.remarks(slug, number, null)],
+      {
+        concurrency: 2,
+      },
     );
 
-    const ci = yield* githubCi(deps, target.slug, pull.head.sha);
-    const state = pull.merged ? "merged" : pull.draft ? "draft" : pull.state;
+    const ci = yield* hostCi(host, slug, pull.head);
 
     return ok(
       [
-        `${pull.title} (pull request, ${state})\n${pull.html_url}\n${pull.head.ref} into ${pull.base.ref}, by ${pull.user?.login ?? "someone"}`,
-        (pull.body ?? "").trim() || "(no description)",
+        `${pull.title} (${host.noun}, ${pull.state})\n${pull.url}\n${pull.branch} into ${pull.base}, by ${pull.author}`,
+        pull.body.trim() || "(no description)",
         describeCi(target, ci),
         ...agents,
-        ...reviews.map(
-          (review) =>
-            `Review, ${review.state.toLowerCase()}. ${said(review.user, review.body ?? "")}`,
-        ),
-        ...lines.map(
-          (line) =>
-            `On ${line.path}${line.line === null ? "" : `:${line.line}`}. ${said(line.user, line.body)}`,
-        ),
-        ...comments.map((comment) => said(comment.user, comment.body)),
+        ...remarks.map(describeRemark),
       ].join("\n\n"),
     );
   });
 
 const DIFF_LIMIT = 50_000;
 
-const File = Schema.Struct({
-  filename: Schema.String,
-  status: Schema.String,
-  patch: Schema.optionalKey(Schema.String),
-});
-
 const diff = (deps: Deps, target: Target, offset: number) =>
   Effect.gen(function* () {
     const patch =
-      target.host === "farstep"
+      target.host === null
         ? yield* deps
             .storedDiff(target.thread.id)
             .pipe(Effect.map((found) => `${found.patch}${found.truncated ? "\n(cut here)" : ""}`))
-        : yield* GitHubWork.ask(
-            deps.github,
-            Schema.Array(File),
-            "GET",
-            `${GitHubWork.repoPath(target.slug)}/pulls/${target.number}/files?per_page=100`,
-          ).pipe(
-            Effect.map((files) =>
-              [
-                ...files.map(
-                  (file) =>
-                    `--- ${file.filename} (${file.status})\n${file.patch ?? "(no text diff)"}`,
-                ),
-                ...(files.length === 100 ? ["(only the first 100 files)"] : []),
-              ].join("\n"),
-            ),
-          );
+        : yield* target.host
+            .pullDiff(target.slug, target.number)
+            .pipe(
+              Effect.map((found) =>
+                [
+                  ...found.files.map(
+                    (file) =>
+                      `--- ${file.path} (${file.status})\n${file.patch ?? "(no text diff)"}`,
+                  ),
+                  ...(found.truncated ? [`(only the first ${found.files.length} files)`] : []),
+                ].join("\n"),
+              ),
+            );
 
     if (patch.trim() === "") return ok("The diff is empty.");
 
@@ -508,38 +448,29 @@ const diff = (deps: Deps, target: Target, offset: number) =>
     return ok(`${patch.slice(start, end)}${more}`);
   });
 
-const Written = Schema.Struct({ html_url: Schema.String });
-
-const comment = (deps: Deps, target: Target, text: string) =>
+const comment = (target: Target, text: string) =>
   Effect.gen(function* () {
     if (text.trim() === "") return fail("Give text.");
 
-    if (target.host === "farstep")
+    if (target.host === null)
       return fail(
         `A change request has no comments. Message its thread with thread_message (to ${target.thread.id}).`,
       );
 
-    const written = yield* GitHubWork.ask(
-      deps.github,
-      Written,
-      "POST",
-      `${GitHubWork.repoPath(target.slug)}/issues/${target.number}/comments`,
-      { body: `${text.trim()}\n\n${MARKER}` },
+    const url = yield* target.host.remark(
+      target.slug,
+      target.number,
+      `${text.trim()}\n\n${MARKER}`,
     );
 
-    return ok(`Commented: ${written.html_url}`);
+    return ok(`Commented: ${url}`);
   });
-
-const Merged = Schema.Struct({ merged: Schema.Boolean });
 
 const merge = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
-    const pull = target.host === "github" ? yield* pullOf(deps, target.slug, target.number) : null;
+    const pull = target.host !== null ? yield* target.host.pull(target.slug, target.number) : null;
 
-    const isOpen =
-      target.host === "github"
-        ? pull?.state === "open" && !pull.draft
-        : target.change.state === "open";
+    const isOpen = target.host !== null ? pull?.state === "open" : target.change.state === "open";
 
     if (!isOpen) return fail(`${refOf(target)} is not open for a merge.`);
 
@@ -583,17 +514,15 @@ const merge = (deps: Deps, target: Target) =>
       );
     }
 
-    if (target.host !== "github") return fail("The change has no thread.");
+    if (target.host === null || pull === null) return fail("The change has no thread.");
 
-    const merged = yield* GitHubWork.ask(
-      deps.github,
-      Merged,
-      "PUT",
-      `${GitHubWork.repoPath(target.slug)}/pulls/${target.number}/merge`,
-      { merge_method: "squash", sha: ci.sha },
+    const outcome = yield* target.host.merge(pull, deps.mergeMethod, ci.sha);
+
+    return ok(
+      outcome === "merged"
+        ? `Merged ${refOf(target)}.`
+        : `${target.host.name} merges ${refOf(target)} when its rules allow.`,
     );
-
-    return merged.merged ? ok(`Merged ${refOf(target)}.`) : fail("GitHub did not merge it.");
   });
 
 const status = (deps: Deps, target: Target) =>
@@ -613,7 +542,7 @@ const log = (deps: Deps, target: Target, name: string) =>
   Effect.gen(function* () {
     const ci = yield* ciOf(deps, target);
 
-    if (target.host === "farstep") {
+    if (target.host === null) {
       if (ci.pipelineId === null) return fail("No pipeline ran on this commit.");
 
       const { repository } = target.change;
@@ -633,20 +562,22 @@ const log = (deps: Deps, target: Target, name: string) =>
     if (check === undefined) return fail(`No check is named ${name}.\n${describeCi(target, ci)}`);
 
     if (check.job === null)
-      return fail(`${name} is not a GitHub Actions job, so its log is not on GitHub.`);
+      return fail(
+        `${name} ran outside ${target.host.name}, so its log is not there. ${check.url ?? ""}`,
+      );
 
-    const text = yield* deps.githubLog(target.slug, check.job);
+    const text = yield* deps.jobLog(target.slug, check.job);
 
     return text === null
       ? fail(
-          "The log cannot be read from here: it may not be ready, or Farstep's GitHub App may lack access to Actions.",
+          `The log cannot be read from here: it may not be ready, or Farstep may lack access to it on ${target.host.name}.`,
         )
       : ok(tail(text) || "(empty)");
   });
 
 const start = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
-    if (target.host === "farstep") {
+    if (target.host === null) {
       const { branch, repository } = target.change;
 
       const pipeline = yield* deps.startPipeline(
@@ -661,31 +592,10 @@ const start = (deps: Deps, target: Target) =>
 
     const ci = yield* ciOf(deps, target);
 
-    const runs = new Set(
-      ci.checks.flatMap((check) =>
-        check.state === "failure" && check.run !== null ? [check.run] : [],
-      ),
-    );
-
-    if (runs.size === 0)
+    if (!(yield* target.host.rerun(target.slug, ci.checks)))
       return fail(
-        `No failed GitHub Actions job to run again. A new push starts CI.\n${describeCi(target, ci)}`,
+        `No failed job that ${target.host.name} can run again. A new push starts CI.\n${describeCi(target, ci)}`,
       );
-
-    for (const run of runs) {
-      const answer = yield* deps.github(
-        "POST",
-        `${GitHubWork.repoPath(target.slug)}/actions/runs/${run}/rerun-failed-jobs`,
-        null,
-      );
-
-      if (answer.status === 403)
-        return fail(
-          "GitHub refused. This chat's controls may turn GitHub changes off, or Farstep's GitHub App may lack \"Actions: write\", which the owner can add in the App's settings on GitHub. A new push also starts CI.",
-        );
-
-      if (answer.status >= 300) return fail(`GitHub answered ${answer.status} for run ${run}.`);
-    }
 
     return ok("The failed jobs run again. Use ci_wait to hear the result.");
   });
@@ -711,7 +621,7 @@ export const call = (deps: Deps, name: string, args: Args) =>
       case "change_diff":
         return yield* diff(deps, target, args.offset ?? 0);
       case "change_comment":
-        return yield* comment(deps, target, args.text ?? "");
+        return yield* comment(target, args.text ?? "");
       case MERGE_TOOL:
         return yield* merge(deps, target);
       case "ci_status":

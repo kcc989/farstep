@@ -35,6 +35,7 @@ import {
   type CloudflareStatus,
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
+import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
@@ -647,6 +648,14 @@ const filesOf = (key: string) => {
   return fresh;
 };
 
+/** The picture that the thread `thr_safari` shows with `share_files`. */
+const SHARED_SHOT = {
+  path: "attachments/thr_safari/5d1e0c77-export.png",
+  name: "export.png",
+  contentType: "image/png",
+  size: 48_200,
+};
+
 const putFile = (key: string, rawPath: string, bytes: Uint8Array, contentType: string) => {
   const path = normalizeFilePath(rawPath);
 
@@ -666,6 +675,13 @@ const putFile = (key: string, rawPath: string, bytes: Uint8Array, contentType: s
 
   return file;
 };
+
+putFile(
+  projectId,
+  SHARED_SHOT.path,
+  readFileSync(new URL("../native/mac/assets/dmg/background@2x.png", import.meta.url)),
+  SHARED_SHOT.contentType,
+);
 
 const schedules: Array<ScheduledTask> = [
   {
@@ -982,6 +998,7 @@ addThread(
         testsFailed: 0,
         failureCause: null,
       },
+      attachments: [SHARED_SHOT],
     }),
     Entry.cases.User.make({
       id: "e7",
@@ -1013,7 +1030,8 @@ addThread(
     Entry.cases.User.make({
       id: "s1",
       at: now - 40 * MINUTE,
-      text: "The export button does nothing on Safari.",
+      text: "The export button does nothing on Safari. Can you look?",
+      forwarded: { note: "This is the export of notes, not the usage export from PR 9." },
     }),
     Entry.cases.Thinking.make({
       id: "s2",
@@ -1145,6 +1163,12 @@ addThread(
       id: "s7",
       at: now - 3 * MINUTE,
       text: "Fixed. Safari ignores `click()` on an anchor that is not in the document, so the link is now appended first and removed after.\n\n```ts\ndocument.body.append(link);\nlink.click();\nlink.remove();\n```\n\nOpened [PR 12](https://github.com/kcc989/farstep/pull/12). All 48 tests pass.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "s7p",
+      at: now - 3 * MINUTE,
+      text: "The export in WebKit after the fix.",
+      attachments: [SHARED_SHOT],
     }),
     Entry.cases.Artifact.make({
       id: "s8",
@@ -2673,7 +2697,8 @@ const handlers = Api.toLayer({
     Effect.gen(function* () {
       const project = yield* projectOf(key);
       const by = callerId(headers);
-      const model = teamModel(project.model, teamCredentials);
+      const settings = { ...modelSettings, defaults: defaultsOf([]) };
+      const model = teamModel(project.model, teamCredentials, settings);
 
       if (model === null)
         return yield* new Invalid({
@@ -2683,7 +2708,7 @@ const handlers = Api.toLayer({
 
       return yield* patchProject(key, {
         model,
-        orchestratorModel: teamModel(modelOf(project, "orchestrator"), teamCredentials),
+        orchestratorModel: teamModel(modelOf(project, "orchestrator"), teamCredentials, settings),
         gateway: {
           servers: keepConnections
             ? project.mcp.map((item) => ({ connectionId: item.id, tools: null, userId: by }))
@@ -3355,11 +3380,11 @@ const handlers = Api.toLayer({
       ];
     }),
 
-  GetModelSettings: () => Effect.sync(() => modelSettings),
+  GetModelSettings: () => Effect.sync(() => ({ ...modelSettings, defaults: defaultsOf([]) })),
   ListModelEfforts: () =>
     Effect.sync(() =>
       Provider.literals.flatMap((provider) =>
-        knownModels(modelSettings, provider).map((model) => ({
+        knownModels({ ...modelSettings, defaults: defaultsOf([]) }, provider).map((model) => ({
           provider,
           model,
           efforts: effortsOf(provider, model),
@@ -3376,7 +3401,7 @@ const handlers = Api.toLayer({
     Effect.sync(() =>
       provider === "antigravity-subscription"
         ? {
-            models: [{ id: "gemini-3-pro", name: null }],
+            models: catalog(provider),
             source: "catalog" as const,
             note: "this provider has no model list",
             checkedAt: Date.now() - 3_600_000,

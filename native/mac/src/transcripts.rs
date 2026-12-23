@@ -163,7 +163,13 @@ mod tests {
     fn keeps_stored_messages_for_their_owner() {
         let dir = std::env::temp_dir().join(format!("farstep-transcripts-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let said = |id: &str| Entry::Assistant { id: id.into(), at: Num(1.0), text: "Hello".into(), reactions: None };
+        let said = |id: &str| Entry::Assistant {
+            id: id.into(),
+            at: Num(1.0),
+            text: "Hello".into(),
+            attachments: None,
+            reactions: None,
+        };
         let output = "é".repeat(LONGEST);
         let result = Entry::ToolResult { id: "2".into(), at: Num(1.0), call_id: "c".into(), output, is_error: false };
         write(&dir, "me", "p", "t", &[said("1"), result, said(&format!("{DRAFT_ID}3"))]).unwrap();

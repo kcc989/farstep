@@ -67,7 +67,7 @@ export const isGeneralScope = (id: string) =>
  * and the old claim.
  */
 const INSTANCE_METHOD =
-  /^(cloudflare|forgetCloudflare|shareByToken|shareOf|saveShare|removeShare|providerModels|saveProviderModels|claim|claimed|verify)$|^(github|saveGithub|moveGithub|forgetGithub|noteGithub|startGithub|takeGithub|linear|saveLinear|moveLinear|signOutLinear|forgetLinear|setLinear|noteLinear|startLinear|takeLinear|linkLinear)/;
+  /^(cloudflare|forgetCloudflare|shareByToken|shareOf|saveShare|removeShare|providerModels|saveProviderModels|defaultLists|takeDueLists|saveDefaultList|claim|claimed|verify)$|^(github|saveGithub|moveGithub|forgetGithub|noteGithub|startGithub|takeGithub|linear|saveLinear|moveLinear|signOutLinear|forgetLinear|setLinear|noteLinear|startLinear|takeLinear|linkLinear)/;
 
 export const isInstanceMethod = (name: string) => INSTANCE_METHOD.test(name);
 

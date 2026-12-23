@@ -6,8 +6,8 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 use super::composer::composer;
 use super::look::{glyph, project_icon};
 use super::parts::{
-    activity_line, copy_button, elevate, icon, icon_button, label, link, state_glyph, tool_button, underlined,
-    user_message, waiting_messages, working_dots,
+    activity_line, copy_button, elevate, icon, icon_button, label, link, shared_files, state_glyph, tool_button,
+    underlined, user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
@@ -38,13 +38,15 @@ struct Link {
 /// The project chat as people read it (`chatItemsOf`).
 enum Item {
     User(At, String, Vec<Attachment>),
-    Agent(At, String, Vec<Link>),
+    Agent(At, String, Vec<Attachment>, Vec<Link>),
     FromThread {
         at: At,
         thread_id: String,
         title: String,
         text: String,
         report: Option<WorkerReport>,
+        /// What the thread showed in the turn it reports.
+        attachments: Vec<Attachment>,
     },
     Threads(Vec<Link>),
     Notice(String),
@@ -61,7 +63,7 @@ struct At {
 fn items_of(entries: &[Entry]) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     let hang = |items: &mut Vec<Item>, link: Link| match items.last_mut() {
-        Some(Item::Agent(_, _, links) | Item::Threads(links)) => {
+        Some(Item::Agent(_, _, _, links) | Item::Threads(links)) => {
             if !links.iter().any(|known| known.thread_id == link.thread_id) {
                 links.push(link);
             }
@@ -74,7 +76,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             Entry::User { text, attachments, .. } => {
                 items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default()))
             }
-            Entry::Assistant { text, .. } => {
+            Entry::Assistant { text, attachments, .. } => {
                 let held = match items.last() {
                     Some(Item::Threads(_)) => match items.pop() {
                         Some(Item::Threads(links)) => links,
@@ -82,17 +84,18 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     },
                     _ => Vec::new(),
                 };
-                items.push(Item::Agent(at, text.clone(), held));
+                items.push(Item::Agent(at, text.clone(), attachments.clone().unwrap_or_default(), held));
             }
             Entry::Routed { thread_id, title, .. } => {
                 hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
             }
-            Entry::Report { thread_id, report, .. } => items.push(Item::FromThread {
+            Entry::Report { thread_id, report, attachments, .. } => items.push(Item::FromThread {
                 at,
                 thread_id: thread_id.clone(),
                 title: String::new(),
                 text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
                 report: Some(report.clone()),
+                attachments: attachments.clone().unwrap_or_default(),
             }),
             Entry::Message { direction, thread_id, title, text, .. } => match direction {
                 EntryMessageDirection::In => items.push(Item::FromThread {
@@ -101,6 +104,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     title: title.clone(),
                     text: text.clone(),
                     report: None,
+                    attachments: Vec::new(),
                 }),
                 EntryMessageDirection::Out => {
                     hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() })
@@ -307,18 +311,19 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         Item::User(at, text, attachments) => {
             message(s, p, &at, reactions_of(&at.id), &text, true, user_message(s, p, &text, &attachments))
         }
-        Item::Agent(at, text, links) => {
+        Item::Agent(at, text, attachments, links) => {
             let mut body = col().w_full().child(if live && newest == Some(index) {
                 live_prose(&text, p)
             } else {
                 message_prose(s, &text, p)
             });
+            body = body.children(shared_files(s, p, &attachments));
             if !links.is_empty() {
                 body = body.child(col().mt(10.0).children(links.iter().map(row_of)));
             }
             message(s, p, &at, reactions_of(&at.id), &text, false, body)
         }
-        Item::FromThread { at, thread_id, title, text, report } => {
+        Item::FromThread { at, thread_id, title, text, report, attachments } => {
             let title = by_id(&thread_id).map(|thread| thread.title.clone()).unwrap_or(if title.is_empty() {
                 "A thread".into()
             } else {
@@ -328,7 +333,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .w_full()
                 .child(opens(from_thread_head(p, &title), &thread_id))
                 .child(el().h(4.0))
-                .child(message_prose(s, &text, p));
+                .child(message_prose(s, &text, p))
+                .children(shared_files(s, p, &attachments));
             if let Some(report) = report {
                 body = body.child(report_meta(p, &report));
             }

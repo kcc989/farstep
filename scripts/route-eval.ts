@@ -13,7 +13,7 @@
  * "openrouter" needs OPENROUTER_API_KEY. Runs on demand only: never in CI on push.
  *
  * The project chat gets its real tool definitions, over fixed threads: a call changes
- * nothing (scripts/route-eval/tools.ts). Workers get no tools. A run costs about 100
+ * nothing (scripts/route-eval/tools.ts). A run costs about 100
  * short calls per repeat.
  */
 import { spawn } from "node:child_process";
@@ -26,7 +26,7 @@ import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { ORCHESTRATOR_ROLE, WORKER_ROLE } from "../packages/server/src/lib/Routing.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
 import { judge, outcomeOf, type Outcome, type Reply, type Verdict } from "./route-eval/score.ts";
-import { answer, TOOLS, type Handoff } from "./route-eval/tools.ts";
+import { answer, type Caller, type Handoff, toolsOf } from "./route-eval/tools.ts";
 
 const args = process.argv.slice(2);
 
@@ -74,8 +74,8 @@ const systemOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<Thread
 interface Prompt {
   readonly system: string;
   readonly turns: ReadonlyArray<Turn>;
-  /** The project chat gets its tools. A worker's messages are blocks, so it needs none. */
-  readonly tools: boolean;
+  /** Whose tools it gets, and the owner's message, which goes to a thread word for word. */
+  readonly caller: Caller;
 }
 
 const promptOf = (testCase: Case): Prompt => {
@@ -90,7 +90,7 @@ const promptOf = (testCase: Case): Prompt => {
     return {
       system: systemOf("orchestrator", THREADS),
       turns: [...(testCase.history ?? []), { role: "user", text }],
-      tools: true,
+      caller: { kind: "orchestrator", words: from === undefined ? testCase.message : "" },
     };
   }
 
@@ -98,7 +98,7 @@ const promptOf = (testCase: Case): Prompt => {
 
   return {
     system: systemOf("worker", others),
-    tools: false,
+    caller: { kind: "worker", words: "" },
     turns: [
       ...(testCase.history ?? []),
       {
@@ -117,13 +117,14 @@ interface ToolCall {
   readonly function: { readonly name: string; readonly arguments: string };
 }
 
-/** The project chat's tools in the shape of the chat completions API. */
-const FUNCTIONS = TOOLS.map((tool) => ({
-  type: "function",
-  function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
-}));
+/** The caller's tools in the shape of the chat completions API. */
+const functionsOf = (caller: Caller) =>
+  toolsOf(caller.kind).map((tool) => ({
+    type: "function",
+    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+  }));
 
-const complete = async (messages: ReadonlyArray<object>, tools: boolean) => {
+const complete = async (messages: ReadonlyArray<object>, caller: Caller) => {
   const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: {
@@ -134,8 +135,7 @@ const complete = async (messages: ReadonlyArray<object>, tools: boolean) => {
       model,
       max_tokens: 4000,
       messages,
-      // Left out of the JSON when undefined.
-      tools: tools ? FUNCTIONS : undefined,
+      tools: functionsOf(caller),
     }),
   });
 
@@ -157,7 +157,7 @@ const argsOf = (text: string) =>
     () => ({}),
   );
 
-const openrouter = async ({ system, turns, tools }: Prompt): Promise<Reply> => {
+const openrouter = async ({ system, turns, caller }: Prompt): Promise<Reply> => {
   const handoffs: Array<Handoff> = [];
   const texts: Array<string> = [];
 
@@ -167,7 +167,7 @@ const openrouter = async ({ system, turns, tools }: Prompt): Promise<Reply> => {
   ];
 
   for (let step = 0; step < MAX_STEPS; step += 1) {
-    const message = await complete(messages, tools);
+    const message = await complete(messages, caller);
     const calls = message.tool_calls ?? [];
 
     texts.push(message.content ?? "");
@@ -177,7 +177,7 @@ const openrouter = async ({ system, turns, tools }: Prompt): Promise<Reply> => {
     messages.push({ role: "assistant", content: message.content ?? "", tool_calls: calls });
 
     for (const { id, function: called } of calls) {
-      const result = answer(called.name, argsOf(called.arguments), handoffs);
+      const result = answer(caller, called.name, argsOf(called.arguments), handoffs);
 
       if (result.handoff !== null) handoffs.push(result.handoff);
 
@@ -193,14 +193,14 @@ const openrouter = async ({ system, turns, tools }: Prompt): Promise<Reply> => {
 };
 
 /** The options that give the CLI the eval's tools, which write their handoffs to `log`. */
-const toolArgs = (log: string) => [
+const toolArgs = (log: string, caller: Caller) => [
   "--mcp-config",
   JSON.stringify({
     mcpServers: {
       project: {
         command: "bun",
         args: [join(import.meta.dirname, "route-eval/mcp.ts")],
-        env: { ROUTE_EVAL_LOG: log },
+        env: { ROUTE_EVAL_LOG: log, ROUTE_EVAL_KIND: caller.kind, ROUTE_EVAL_WORDS: caller.words },
       },
     },
   }),
@@ -209,7 +209,7 @@ const toolArgs = (log: string) => [
 ];
 
 /** `claude -p` takes one prompt: earlier turns go in front, like a carried conversation. */
-const claudeText = ({ system, turns, tools }: Prompt, log: string) =>
+const claudeText = ({ system, turns, caller }: Prompt, log: string) =>
   new Promise<string>((resolve, reject) => {
     const earlier = turns.slice(0, -1);
     const last = turns.at(-1)?.text ?? "";
@@ -236,7 +236,7 @@ const claudeText = ({ system, turns, tools }: Prompt, log: string) =>
         "--strict-mcp-config",
         "--setting-sources",
         "",
-        ...(tools ? toolArgs(log) : []),
+        ...toolArgs(log, caller),
       ],
       { stdio: ["ignore", "pipe", "pipe"] },
     );

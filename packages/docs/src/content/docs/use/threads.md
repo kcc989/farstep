@@ -11,6 +11,8 @@ Write what you want in the project chat. To start several tasks, put them in one
 
 > Update our dependencies, fix the flaky login test, and tell me why the build got slower last week.
 
+A thread starts with your own message and its files, marked **Forwarded from project chat**. The project chat adds a short note when the thread needs one.
+
 Small questions get an answer in the chat, with no thread.
 
 ## Follow threads
@@ -30,7 +32,7 @@ Write to a thread at any time. You do not need to stop it first. When a thread s
 - **A plan.** Approve it, or write what to change.
 - **A sign-in to renew.** Sign in again, or choose another credential.
 
-Threads can also message each other when one depends on another's work. You see these messages in both threads.
+Threads can also message each other when one depends on another's work. You see these messages in both threads. An agent can read what was written in another thread of the same project.
 
 ## Choose a model for a thread
 

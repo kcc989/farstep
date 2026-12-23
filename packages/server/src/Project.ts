@@ -61,6 +61,7 @@ import {
   Entry,
   ThreadSummary,
   type Attachment,
+  type Forwarded,
   type Notification,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -254,6 +255,7 @@ export type ProjectPatch = {
       | "icon"
       | "hue"
       | "deploys"
+      | "mergeMethod"
   ]?: ProjectInfo[K];
 };
 
@@ -1164,11 +1166,21 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const project = yield* info;
 
-          yield* threads
-            .getByName(project.orchestratorId)
-            .note(
-              Entry.cases.Report.make({ id: "", at: 0, threadId: next.id, report: next.report }),
-            );
+          // A report without its pictures is better than none.
+          const shown = yield* threads
+            .getByName(next.id)
+            .sharedLately()
+            .pipe(Effect.catchCause(() => Effect.succeed([])));
+
+          yield* threads.getByName(project.orchestratorId).note(
+            Entry.cases.Report.make({
+              id: "",
+              at: 0,
+              threadId: next.id,
+              report: next.report,
+              attachments: shown,
+            }),
+          );
         });
 
       /* ---------- Linear agent sessions ---------- */
@@ -1222,6 +1234,7 @@ This project is shared, so it has no general memory: use only the project scope,
         source: MessageSource,
         attachments: ReadonlyArray<Attachment> = [],
         author?: Author,
+        forwarded?: Forwarded,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -1245,6 +1258,7 @@ This project is shared, so it has no general memory: use only the project scope,
             attachments,
             author,
             source,
+            forwarded,
           );
 
           return summary;
@@ -1578,16 +1592,26 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /**
-       * The project chat hands work to a thread, for the message that it answers now: the
-       * thread gets that message's files and author. The same call twice is one call.
+       * The project chat hands work to a thread, for the message that it answers now. The
+       * thread gets a person's message word for word, with its files and author, and `note`
+       * as what the chat adds. When no person wrote it, `note` is the whole task. The same
+       * call twice is one call.
        */
-      const routeFromChat = (decision: Routing.RouteDecision, task: string) =>
+      const routeFromChat = (decision: Routing.RouteDecision, note: string) =>
         Effect.gen(function* () {
           const project = yield* info;
           const chat = threads.getByName(project.orchestratorId);
           const asked = yield* chat.asked();
 
           if (asked === null) return refused("no message is being answered now");
+
+          const passesOn = asked.words.trim() !== "" || asked.attachments.length > 0;
+          const problem = Routing.noteProblem(note, passesOn);
+
+          if (problem !== null) return refused(problem);
+
+          const task = passesOn ? asked.words : note;
+          const forwarded = passesOn ? { note } : undefined;
 
           const target =
             decision.threadId === null
@@ -1599,7 +1623,7 @@ This project is shared, so it has no general memory: use only the project scope,
           if (decision.threadId !== null && target === undefined)
             return refused(`no worker thread has the id ${decision.threadId}`);
 
-          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${task}`)}`;
+          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${note}`)}`;
           const key = `routes:${asked.requestId}`;
           const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
 
@@ -1625,6 +1649,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 asked.attachments,
                 asked.author,
                 "route",
+                forwarded,
               );
           }
 
@@ -1637,6 +1662,7 @@ This project is shared, so it has no general memory: use only the project scope,
               "route",
               asked.attachments,
               asked.author,
+              forwarded,
             ));
 
           yield* chat.note(

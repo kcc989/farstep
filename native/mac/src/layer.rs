@@ -285,6 +285,7 @@ pub fn pin(s: &mut State, id: String, pinned: bool) {
     project.pinned = Some(Some(pinned));
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id,
         name: None,
         instructions: None,
@@ -323,6 +324,7 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
     crate::window::tell_page(s);
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id.to_owned(),
         name: None,
         instructions: None,
@@ -349,6 +351,7 @@ pub fn rename_chat(s: &mut State) {
     chat.name.clone_from(&name);
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id,
         name: Some(Some(name)),
         instructions: None,

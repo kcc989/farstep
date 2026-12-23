@@ -9,9 +9,8 @@ use rune::{FileDialogOptions, TextEdit, Tx};
 use crate::app::{Route, State, Update, navigate, new_chat_options, run_jobs};
 use crate::files::{Staged, on_disk, put, safe_file_name};
 use crate::generated::contract::{
-    CreateCodeRepo, CreateCodeRepoPayload, CreateProject, CreateProjectPayload, EmptyPayload, GetModelSettings,
-    ListCredentials, ModelChoice, Project, Repository, RepositoryHost, SendMessage, SendMessagePayload, UpdateProject,
-    UpdateProjectPayload,
+    CreateCodeRepo, CreateCodeRepoPayload, CreateProject, CreateProjectPayload, ListCredentials, ModelChoice, Project,
+    Repository, RepositoryHost, SendMessage, SendMessagePayload, UpdateProject, UpdateProjectPayload,
 };
 use crate::integrations::error_text;
 use crate::layer::Layer;
@@ -145,9 +144,9 @@ pub fn fresh(s: &mut State) {
     // Not every page has the models.
     run_jobs(s, |client, send| {
         let credentials = client.call::<ListCredentials>(&());
-        let settings = client.call::<GetModelSettings>(&EmptyPayload {});
+        let settings = crate::models::load(client);
         if let Ok(credentials) = credentials {
-            send(Update::Models(credentials, settings.ok()));
+            send(Update::Models(credentials, settings));
         }
     });
 }
@@ -249,6 +248,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
     client
         .call::<UpdateProject>(&UpdateProjectPayload {
             deploys: None,
+            merge_method: None,
             project_id: form.id.clone(),
             name: Some(Some(name)),
             instructions: None,

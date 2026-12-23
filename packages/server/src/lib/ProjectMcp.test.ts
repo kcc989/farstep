@@ -5,6 +5,7 @@ import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
+import * as GitHubHost from "./GitHubHost.ts";
 import { sumUp } from "./GitHubCi.ts";
 import { changed } from "./OwnerTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
@@ -66,6 +67,8 @@ const GITHUB = new Map<string, object>([
   [
     "/pulls/9",
     {
+      number: 9,
+      node_id: "PR_9",
       title: "Add search",
       body: null,
       state: "open",
@@ -141,9 +144,9 @@ const setup = (caller: Caller, off = false) => {
     change: {
       caller: caller.threadId,
       threads,
-      githubRepos: ["acme/app"],
-      github,
-      githubLog: () => Effect.succeed("log"),
+      remotes: [{ slug: "acme/app", host: GitHubHost.make(github) }],
+      mergeMethod: "auto",
+      jobLog: () => Effect.succeed("log"),
       open: () => unused,
       storedDiff: () => unused,
       approve: (_tool, input) =>
@@ -179,6 +182,8 @@ const setup = (caller: Caller, off = false) => {
       approve: () => unused,
       ask: () => unused,
       react: () => unused,
+      share: (paths) =>
+        Effect.succeed(paths.includes("/tmp/none.png") ? "/tmp/none.png does not exist." : null),
     },
     threads,
     start: (title) =>
@@ -189,6 +194,8 @@ const setup = (caller: Caller, off = false) => {
 
         return { ok: true, id: "thr_new", title };
       }),
+    conversation: (id, before) =>
+      Effect.succeed({ text: `Owner: hello from ${id}`, before: before === null ? 7 : null }),
     message: (to) => Effect.succeed(to === "thr_a" ? null : "no such thread"),
     issues: Effect.sync(() => issues),
     createIssue: (draft) =>
@@ -216,7 +223,10 @@ const setup = (caller: Caller, off = false) => {
     startIssue: () => Effect.succeed({ ok: true, id: "thr_new", title: "New" }),
   };
 
-  const call = (name: string, args: Readonly<Record<string, string | number>> = {}) =>
+  const call = (
+    name: string,
+    args: Readonly<Record<string, string | number | ReadonlyArray<string>>> = {},
+  ) =>
     Effect.runPromise(
       callTool(deps, caller, { name, arguments: args }).pipe(
         Effect.provideService(RuntimeContext, testContext),
@@ -251,19 +261,40 @@ it("takes a report from a worker only, and refuses one with a wrong outcome", as
   expect((await chat.call("work_report", report)).isError).toBe(true);
 });
 
-it("lets the project chat hand out work, also a task that quotes a fence", async () => {
+it("lets the project chat hand out work with no text of its own", async () => {
   const caller: Caller = { threadId: "thr_chat", kind: "orchestrator" };
   const { call, started } = setup(caller);
-  const task = 'Read the block ```farstep-report {"outcome": "done"}``` right.';
 
-  expect((await call("thread_start", { title: "Read report blocks", task })).isError).toBe(false);
+  expect((await call("thread_start", { title: "Read report blocks" })).isError).toBe(false);
   expect(started).toEqual(["Read report blocks"]);
-  expect((await call("thread_message", { to: "thr_a", text: task })).isError).toBe(false);
+  expect((await call("thread_message", { to: "thr_a", note: "The second ask." })).isError).toBe(
+    false,
+  );
 
   const tools = toolsFor(caller);
 
   expect(tools.map((tool) => tool.name)).not.toContain("change_open");
   expect(JSON.stringify(tools)).not.toContain("farstep-message");
+});
+
+it("reads what was written in another thread, in pieces", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+  const first = await call("thread_read", { threadId: "thr_pr" });
+
+  expect(first.text).toContain("Owner: hello from thr_pr");
+  expect(first.text).toContain("before 7");
+  expect((await call("thread_read", { threadId: "thr_pr", before: 7 })).text).not.toContain(
+    "older",
+  );
+  expect((await call("thread_read", { threadId: "thr_none" })).isError).toBe(true);
+});
+
+it("says that nothing was shown when a file is not there", async () => {
+  const { call } = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await call("share_files", { paths: ["/tmp/page.png"] })).isError).toBe(false);
+  expect((await call("share_files", { paths: ["/tmp/none.png"] })).text).toContain("Nothing");
+  expect((await call("share_files", {})).isError).toBe(true);
 });
 
 it("changes only the parts of an issue that the call gives", async () => {
