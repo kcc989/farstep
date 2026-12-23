@@ -6,6 +6,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as AgentEdits from "./AgentEdits.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
@@ -136,6 +137,7 @@ export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
 export interface Deps {
   readonly change: ChangeTools.Deps;
   readonly owner: OwnerTools.Deps;
+  readonly edits: AgentEdits.Deps;
   readonly goals: GoalTools.Deps;
   /** Take a reviewer's result. A string is why it was not taken. */
   readonly submitReview: (
@@ -360,7 +362,10 @@ const WORK_TOOLS = [
 
 const PROJECT_TOOLS = [...WORK_TOOLS, ...ChangeTools.TOOLS, ...OwnerTools.PROJECT_TOOLS];
 
-const TOOLS = [...PROJECT_TOOLS, ...OwnerTools.CHAT_TOOLS];
+/** For every chat, also one that belongs to no project. */
+const CHAT_TOOLS = [...OwnerTools.CHAT_TOOLS, ...AgentEdits.TOOLS];
+
+const TOOLS = [...PROJECT_TOOLS, ...CHAT_TOOLS];
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
 
@@ -381,7 +386,7 @@ export const toolsFor = (caller: Caller) => {
   if (caller.kind === "reviewer")
     return [caller.runs === true ? Acceptance.TOOL : ReviewAgents.TOOL, ...CHECK_TOOLS];
 
-  if (caller.kind === "chat") return OwnerTools.CHAT_TOOLS;
+  if (caller.kind === "chat") return CHAT_TOOLS;
 
   return caller.kind === "worker"
     ? [
@@ -825,6 +830,14 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       return Option.isNone(given)
         ? fail(WRONG_ARGS)
         : yield* ChangeTools.call(deps.change, call.name, given.value);
+    }
+
+    if (isOneOf(AgentEdits.TOOLS, call.name)) {
+      const given = Schema.decodeUnknownOption(AgentEdits.Args)(call.arguments ?? {});
+
+      return Option.isNone(given)
+        ? fail(WRONG_ARGS)
+        : yield* AgentEdits.call(deps.edits, call.name, given.value);
     }
 
     if (isOneOf(OwnerTools.PROJECT_TOOLS, call.name) || isOneOf(OwnerTools.CHAT_TOOLS, call.name)) {

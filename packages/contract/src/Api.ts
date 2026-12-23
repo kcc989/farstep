@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { AgentEdit, AgentEditAction } from "./AgentEdit.ts";
 import { Rpc, RpcGroup } from "effect/rpc";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import {
@@ -444,6 +445,11 @@ export const ProbeResult = Schema.Struct({
   programTry: Schema.optional(Schema.String),
   /** What the Antigravity CLI prints for a turn's command with no sign-in: shows a refused flag. */
   agyTry: Schema.optional(Schema.String),
+  /**
+   * HTTP status of a write to `.claude/settings.json` in the project's files, which the
+   * context host refuses. The probe also calls `customize` for a skill and for a hook.
+   */
+  claudeWriteStatus: Schema.optional(Schema.Number),
   /** HTTP status of a request to the listed host, from inside the container. */
   listedStatus: Schema.Number,
   /** HTTP status of a request to an unlisted host; the proxy should answer 403. */
@@ -962,6 +968,20 @@ const ListFiles = Rpc.make("ListFiles", {
 const ListCustomizations = Rpc.make("ListCustomizations", {
   payload: { projectId: ProjectId },
   success: ProjectCustomization,
+  error: ApiError,
+});
+
+/** What agents changed or proposed in how agents work, newest first. */
+const ListAgentEdits = Rpc.make("ListAgentEdits", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(AgentEdit),
+  error: ApiError,
+});
+
+/** Let a proposed change take effect, turn it down, or undo one that took effect. */
+const DecideAgentEdit = Rpc.make("DecideAgentEdit", {
+  payload: { projectId: ProjectId, editId: Schema.String, action: AgentEditAction },
+  success: AgentEdit,
   error: ApiError,
 });
 
@@ -1859,6 +1879,8 @@ export class Api extends RpcGroup.make(
   ForgetArtifactTool,
   ListFiles,
   ListCustomizations,
+  ListAgentEdits,
+  DecideAgentEdit,
   WriteTextFile,
   PinFile,
   DeleteFile,

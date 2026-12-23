@@ -594,6 +594,14 @@ pub struct ArtifactTabChange {
     pub icon: ProjectIcon,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentEditRef {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "editId")]
+    pub edit_id: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum McpInputRequestMode {
     #[serde(rename = "form")]
@@ -732,7 +740,13 @@ pub enum Entry {
         tab: Option<ArtifactTabChange>,
     },
     #[serde(rename = "Notice")]
-    Notice { id: String, at: Num, text: String },
+    Notice {
+        id: String,
+        at: Num,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<AgentEditRef>,
+    },
     #[serde(rename = "McpInput")]
     McpInput {
         id: String,
@@ -1303,6 +1317,13 @@ pub struct ProbeResult {
     pub program_try: Option<Option<String>>,
     #[serde(rename = "agyTry", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub agy_try: Option<Option<String>>,
+    #[serde(
+        rename = "claudeWriteStatus",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub claude_write_status: Option<Option<Num>>,
     #[serde(rename = "listedStatus")]
     pub listed_status: Num,
     #[serde(rename = "unlistedStatus")]
@@ -2476,6 +2497,54 @@ pub struct ProjectCustomization {
     pub items: Vec<Customization>,
     pub settings: ClaudeSettings,
     pub version: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AgentEditState {
+    #[serde(rename = "proposed")]
+    Proposed,
+    #[serde(rename = "applied")]
+    Applied,
+    #[serde(rename = "dismissed")]
+    Dismissed,
+    #[serde(rename = "undone")]
+    Undone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AgentEdit {
+    pub id: String,
+    pub at: Num,
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "threadTitle")]
+    pub thread_title: String,
+    pub title: String,
+    pub target: String,
+    pub reason: String,
+    #[serde(default)]
+    pub asks: Option<String>,
+    pub state: AgentEditState,
+    pub patch: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AgentEditAction {
+    #[serde(rename = "apply")]
+    Apply,
+    #[serde(rename = "dismiss")]
+    Dismiss,
+    #[serde(rename = "undo")]
+    Undo,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecideAgentEditPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "editId")]
+    pub edit_id: String,
+    pub action: AgentEditAction,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4718,6 +4787,26 @@ impl Rpc for ListCustomizations {
     const TAG: &'static str = "ListCustomizations";
     type Payload = ListCustomizationsPayload;
     type Success = ProjectCustomization;
+}
+
+pub type ListAgentEditsPayload = GetProjectPayload;
+
+/// The `ListAgentEdits` RPC.
+pub struct ListAgentEdits;
+
+impl Rpc for ListAgentEdits {
+    const TAG: &'static str = "ListAgentEdits";
+    type Payload = ListAgentEditsPayload;
+    type Success = Vec<AgentEdit>;
+}
+
+/// The `DecideAgentEdit` RPC.
+pub struct DecideAgentEdit;
+
+impl Rpc for DecideAgentEdit {
+    const TAG: &'static str = "DecideAgentEdit";
+    type Payload = DecideAgentEditPayload;
+    type Success = AgentEdit;
 }
 
 /// The `WriteTextFile` RPC.
