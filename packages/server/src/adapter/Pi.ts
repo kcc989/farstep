@@ -110,6 +110,11 @@ export interface PiHost {
       entryId: EntryRecord["id"] | null,
     ) => Effect.Effect<void, never, RuntimeContext>;
   };
+  /** The answer that a person stopped last, until the next message told the model of it. */
+  readonly stopped: {
+    readonly get: Effect.Effect<StoppedAnswer | undefined, never, RuntimeContext>;
+    readonly put: (answer: StoppedAnswer | null) => Effect.Effect<void, never, RuntimeContext>;
+  };
   /** The DO's native SQLite storage, for the Pi Durable harness. */
   readonly storage: Parameters<typeof openDurableObjectSqliteStorage>[0];
   /** A fresh grant from the Credential DO; never a refresh token. */
@@ -164,6 +169,34 @@ export interface PiHost {
   /** The bytes of a project file, or null when it is gone. */
   readonly readFile: (path: string) => Effect.Effect<Uint8Array | null, never, RuntimeContext>;
 }
+
+/** An answer cut off by Stop, or by a message sent at once. */
+export interface StoppedAnswer {
+  /** A rewound chat starts a new conversation, and the stop is not part of that one. */
+  readonly generation: number;
+  /** What the person saw of it. */
+  readonly text: string;
+}
+
+/** The most text of a stopped answer that goes back to the model: its end counts. */
+const STOPPED_TEXT_LIMIT = 6000;
+
+/**
+ * The harness leaves a stopped answer out of the model's context. The model would then see
+ * two messages with no answer between them, and do the stopped one again.
+ */
+export const afterStop = (text: string, stopped: string) => {
+  const kept = stopped.trim().slice(-STOPPED_TEXT_LIMIT);
+
+  return [
+    "<stopped>",
+    "The person stopped your work on the message before this one. Do not go on with that work, and do not start it again, unless the message below asks for it.",
+    ...(kept === "" ? [] : ["The end of what you had written, which the person can see:", kept]),
+    "</stopped>",
+    "",
+    text,
+  ].join("\n");
+};
 
 /**
  * A user message with its attachments as content parts: small images as image
@@ -1271,6 +1304,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       /** The turn this session reads for, and whether its cursor is the one in storage. */
       let activeTurn = "";
+      /** An idle session is stopped too, when its thread is resolved: no answer is cut then. */
+      let answering = false;
 
       /**
        * Start reading after the newest entry. One read from the newest end: a page from the
@@ -1471,18 +1506,25 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
                 ? input.text
                 : `${input.text}\n\n<hook-context>\n${hooked.context}\n</hook-context>`;
 
+            const cut = await host.runPromise(host.stopped.get);
             const expanded = await host.runPromise(host.mcp.expand(prompt));
+
+            const told =
+              cut?.generation === context.generation ? afterStop(expanded, cut.text) : expanded;
 
             const submission = await conversation.submit(
               {
                 type: "input",
-                content: userContent(expanded, await filesOf(input)),
+                content: userContent(told, await filesOf(input)),
                 requestId: input.requestId,
               },
               ctx,
             );
 
             submissionId = submission.id;
+            answering = true;
+
+            if (cut !== undefined) await host.runPromise(host.stopped.put(null));
           },
           catch: (cause) =>
             new AdapterError({ message: `submit: ${String(cause)}`, retryable: true }),
@@ -1615,6 +1657,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         Stream.tap((event) =>
           Effect.sync(() => {
             if (AgentEvent.guards.Text(event)) lastText = event.text;
+
+            if (AgentEvent.guards.TurnEnded(event)) answering = false;
           }),
         ),
         Stream.mapEffect((event) =>
@@ -1665,7 +1709,12 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           }),
         stream,
         join,
-        stop: Effect.promise(() => conversation.abort(ctx)).pipe(Effect.ignore),
+        // The text is read before the abort: the harness drops it then.
+        stop: Effect.suspend(() =>
+          answering
+            ? host.stopped.put({ generation: context.generation, text: partial })
+            : Effect.void,
+        ).pipe(Effect.andThen(Effect.promise(() => conversation.abort(ctx))), Effect.ignore),
         answer: Effect.sync(() => lastText),
       };
 
