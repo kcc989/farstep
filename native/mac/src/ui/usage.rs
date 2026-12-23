@@ -61,7 +61,7 @@ fn token_text(value: f64) -> String {
     }
 }
 
-fn dollars(value: f64) -> String {
+pub fn dollars(value: f64) -> String {
     if value >= 100.0 { format!("${value:.0}") } else { format!("${value:.2}") }
 }
 

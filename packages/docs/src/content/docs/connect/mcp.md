@@ -42,6 +42,8 @@ In older versions a connection belonged to one project. Those connections moved 
 - Type `/` to run a prompt that the server offers.
 - Type `@` to attach one of its resources.
 - Some tools show an app in the conversation, with controls you can use. These work on the web and in the Mac app.
+- When an app wants to send a message to the agent, Farstep shows you the text first. It goes only after you press **Send**, and the chat shows which app it is from.
+- An app follows the same tool rules as the agent. If a tool asks first, the question shows in the chat. Allow it, then use the app again.
 - A server can ask you a question. The form shows in the thread, and the agent gets the result after you answer.
 - A server can offer skills. You approve each skill once per chat before an agent can load it.
 

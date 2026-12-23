@@ -17,11 +17,11 @@ Keep pull requests small. One change each.
 
 If a message in a thread says something different, the message wins.
 
-For rules that apply to all your work, use **Settings > Preferences**. You can also choose a response style there: Normal, Concise, Explanatory, Formal or Learning.
+For rules that apply to all your work, use **Settings > Preferences**. You can also choose a response style there: Normal, Concise, Explanatory or Formal.
 
 ## Repositories
 
-Every thread clones all the project's repositories. Threads that change code each work on a branch of their own. Add a repository from [GitHub](/connect/github/), or [store one in Farstep](/use/review/#code-stored-in-farstep).
+Every thread clones all the project's repositories. Threads that change code each work on a branch of their own. Add a repository from [GitHub](/connect/github/) or [another Git host](/connect/git-hosts/), or [store one in Farstep](/use/review/#code-stored-in-farstep).
 
 ## Files
 

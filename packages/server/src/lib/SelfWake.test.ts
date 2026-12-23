@@ -44,7 +44,7 @@ const setup = () => {
     kv,
     now: () => now,
     append: () => Effect.void,
-    enqueue: (_id, text) => Effect.sync(() => void heard.push(text)),
+    enqueue: (_source, _id, text) => Effect.sync(() => void heard.push(text)),
     scheduleReminder: () => Effect.void,
     startCi: Effect.void,
     stopCi: Effect.void,

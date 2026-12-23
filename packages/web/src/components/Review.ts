@@ -5,6 +5,7 @@ import {
   commentKey,
   type DiffFile,
   type DiffRow,
+  DiffScope,
   MAX_REVIEW_COMMENTS,
   MAX_REVIEW_TEXT,
   ReviewComment,
@@ -20,6 +21,7 @@ import { Html } from "effect/ui/html";
 import { DiffTag, GetThreadDiff, ListReviews, SendReview } from "../client/Rpc.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { codeSpans } from "./Code.ts";
+import { FocusText } from "./Focus.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { severityMark } from "./ReviewAgents.ts";
 
@@ -37,6 +39,7 @@ const Message = UiSchema.TaggedEnum({
   RemovedComment: { key: Schema.String },
   ChangedNote: { text: Schema.String },
   ToggledFile: { path: Schema.String },
+  PickedScope: { scope: DiffScope },
   ClickedRefresh: {},
   ClickedSend: {},
   Sent: {},
@@ -61,10 +64,14 @@ const SavedJson = Schema.fromJsonString(Saved);
 
 const storageKey = (threadId: string) => `farstep.review.${threadId}`;
 
-const loadSaved = (threadId: string): Saved => {
+/** What the saved comments belong to: a thread, or one of its changes. */
+const placeOf = (props: { readonly threadId: string; readonly repository: string | null }) =>
+  props.repository === null ? props.threadId : `${props.threadId}:${props.repository}`;
+
+const loadSaved = (place: string): Saved => {
   try {
     return Option.getOrElse(
-      Schema.decodeUnknownOption(SavedJson)(globalThis.localStorage.getItem(storageKey(threadId))),
+      Schema.decodeUnknownOption(SavedJson)(globalThis.localStorage.getItem(storageKey(place))),
       () => ({ comments: [], note: "" }),
     );
   } catch {
@@ -74,13 +81,13 @@ const loadSaved = (threadId: string): Saved => {
 
 const SaveReview = Command.make(
   "farstep/SaveReview",
-  { args: { threadId: Schema.String, saved: Saved } },
-  ({ threadId, saved }) =>
+  { args: { place: Schema.String, saved: Saved } },
+  ({ place, saved }) =>
     Effect.sync(() => {
       try {
         if (saved.comments.length === 0 && saved.note === "")
-          globalThis.localStorage.removeItem(storageKey(threadId));
-        else globalThis.localStorage.setItem(storageKey(threadId), JSON.stringify(saved));
+          globalThis.localStorage.removeItem(storageKey(place));
+        else globalThis.localStorage.setItem(storageKey(place), JSON.stringify(saved));
       } catch {
         // Private mode: the comments stay in the open pane only.
       }
@@ -108,6 +115,8 @@ const statusLabel: Record<DiffFile["status"], string> = {
   renamed: "Renamed",
 };
 
+const scopeLabel: Record<DiffScope, string> = { all: "All changes", turn: "Last turn" };
+
 const SIGN = { add: "+", del: "−", context: "" } as const;
 
 const pendingHint = (pending: number) => {
@@ -129,7 +138,7 @@ const commentBox = (h: H, text: string) =>
     h.textarea
       .class("review-input")
       .attr("rows", "3")
-      .attr("autofocus", "autofocus")
+      .onMount(FocusText())
       .attr("maxlength", String(MAX_REVIEW_TEXT))
       .attr("placeholder", "Tell the agent what to change on this line")
       .attr("aria-label", "Comment")
@@ -343,8 +352,16 @@ const summaryLine = (diff: BranchDiff) => {
 
 export const ReviewPanel = Html.component({
   name: "ReviewPanel",
-  props: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
+  props: Schema.Struct({
+    projectId: Schema.String,
+    threadId: Schema.String,
+    /** Which change of a thread with several; null: its only one. */
+    repository: Schema.NullOr(Schema.String),
+    /** Whether the thread has a change. Before that, only the last turn can show something. */
+    pushed: Schema.Boolean,
+  }),
   model: Schema.Struct({
+    scope: DiffScope,
     /** Comments added and not sent yet. */
     comments: Schema.Array(ReviewComment),
     /** The line whose comment box is open, with the text typed so far. */
@@ -360,7 +377,11 @@ export const ReviewPanel = Html.component({
   queries: {
     diff: {
       query: GetThreadDiff,
-      args: ({ props }) => ({ threadId: ThreadId.make(props.threadId) }),
+      args: ({ props, model }) => ({
+        threadId: ThreadId.make(props.threadId),
+        repository: props.repository ?? undefined,
+        scope: model.scope,
+      }),
     },
     reviews: {
       query: ListReviews,
@@ -373,7 +394,8 @@ export const ReviewPanel = Html.component({
 })
   .make({
     init: ($) => ({
-      ...loadSaved($.props.threadId),
+      ...loadSaved(placeOf($.props)),
+      scope: $.props.pushed ? "all" : "turn",
       editing: null,
       collapsed: [],
       notice: null,
@@ -400,7 +422,7 @@ export const ReviewPanel = Html.component({
 
         return $.evolve({ comments, editing: null }).run(
           SaveReview.make({
-            threadId: $.props.threadId,
+            place: placeOf($.props),
             saved: { comments, note: $.model.note },
           }).pipe(Command.asNoop),
         );
@@ -410,7 +432,7 @@ export const ReviewPanel = Html.component({
 
         return $.evolve({ comments }).run(
           SaveReview.make({
-            threadId: $.props.threadId,
+            place: placeOf($.props),
             saved: { comments, note: $.model.note },
           }).pipe(Command.asNoop),
         );
@@ -418,7 +440,7 @@ export const ReviewPanel = Html.component({
       ChangedNote: ($, { text }) =>
         $.evolve({ note: text }).run(
           SaveReview.make({
-            threadId: $.props.threadId,
+            place: placeOf($.props),
             saved: { comments: $.model.comments, note: text },
           }).pipe(Command.asNoop),
         ),
@@ -429,6 +451,7 @@ export const ReviewPanel = Html.component({
               ? collapsed.filter((item) => item !== path)
               : [...collapsed, path],
         }),
+      PickedScope: ($, { scope }) => $.evolve({ scope, editing: null }),
       ClickedRefresh: ($) => $.run(RefreshDiff.make({}).pipe(Command.map(() => Message.Noop()))),
       ClickedSend: ($) =>
         $.model.comments.length === 0 && $.model.note.trim() === ""
@@ -439,6 +462,7 @@ export const ReviewPanel = Html.component({
                 requestId: crypto.randomUUID(),
                 comments: $.model.comments,
                 note: $.model.note,
+                repository: $.props.repository ?? undefined,
               }).pipe(
                 Command.match({
                   onSuccess: () => Message.Sent(),
@@ -451,7 +475,7 @@ export const ReviewPanel = Html.component({
         $.evolve({ comments: [], note: "", editing: null })
           .run(
             SaveReview.make({
-              threadId: $.props.threadId,
+              place: placeOf($.props),
               saved: { comments: [], note: "" },
             }).pipe(Command.asNoop),
           )
@@ -468,7 +492,9 @@ export const ReviewPanel = Html.component({
         h.queries.reviews,
         (): ReadonlyArray<Review> => [],
       ).flatMap((review) =>
-        openFindings(review).map((finding): Found => ({ agent: review.agentName, finding })),
+        h.props.repository !== null && review.repository !== h.props.repository
+          ? []
+          : openFindings(review).map((finding): Found => ({ agent: review.agentName, finding })),
       );
 
       const drafts = { comments: model.comments, editing: model.editing, found };
@@ -501,13 +527,21 @@ export const ReviewPanel = Html.component({
           h.div
             .class("review-title-block")
             .children(
-              h.h2.class("review-title").children("Review changes"),
+              h.h2
+                .class("review-title")
+                .children(
+                  h.props.repository === null
+                    ? "Review changes"
+                    : `Review changes to ${h.props.repository}`,
+                ),
               diff === null || total === null
                 ? null
                 : h.span
                     .class("review-sub")
                     .children(
-                      `${diff.head} → ${diff.base} · ${total.files}`,
+                      model.scope === "turn"
+                        ? `Since your last message · ${total.files}`
+                        : `${diff.head} → ${diff.base} · ${total.files}`,
                       counts(h, total.additions, total.deletions),
                     ),
             ),
@@ -539,6 +573,24 @@ export const ReviewPanel = Html.component({
             .on("click", Message.ClickedClose())
             .children(icon(h, "close", 16)),
         ),
+        h.div.class("review-scope").children(
+          h.div
+            .class("segmented")
+            .attr("role", "radiogroup")
+            .attr("aria-label", "Changes to show")
+            .children(
+              DiffScope.literals.map((scope) =>
+                h.button
+                  .key(scope)
+                  .class("segment", model.scope === scope && "selected")
+                  .attr("type", "button")
+                  .attr("role", "radio")
+                  .attr("aria-checked", model.scope === scope ? "true" : "false")
+                  .on("click", Message.PickedScope({ scope }))
+                  .children(scopeLabel[scope]),
+              ),
+            ),
+        ),
         AsyncResult.match(h.queries.diff, {
           onInitial: () => h.div.class("review-empty").children("Reading the diff"),
           onFailure: () => h.div.class("review-empty").children("The diff could not be read."),
@@ -548,7 +600,11 @@ export const ReviewPanel = Html.component({
               : value.diff.files.length === 0
                 ? h.div
                     .class("review-empty")
-                    .children(`No changes on ${value.diff.head} against ${value.diff.base} yet.`)
+                    .children(
+                      model.scope === "turn"
+                        ? "No changes since your last message."
+                        : `No changes on ${value.diff.head} against ${value.diff.base} yet.`,
+                    )
                 : h.div.class("review-files").children(
                     value.diff.truncated
                       ? h.p

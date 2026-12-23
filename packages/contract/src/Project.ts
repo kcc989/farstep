@@ -23,16 +23,37 @@ export const RepositoryHost = Schema.Literals(["github", "farstep"]);
 
 export type RepositoryHost = typeof RepositoryHost.Type;
 
+/** A Git host with its own address: GitHub Enterprise Server, GitLab.com or a GitLab of one's own. */
+export const GitServer = Schema.Struct({
+  kind: Schema.Literals(["github", "gitlab"]),
+  /** Its host name, such as gitlab.example.com. */
+  address: Schema.String,
+});
+
+export type GitServer = typeof GitServer.Type;
+
 export const Repository = Schema.Struct({
-  /** owner/name on GitHub; a plain name for a repository stored in Farstep. */
+  /** owner/name on a Git host (GitLab can have more groups); a plain name when stored in Farstep. */
   slug: Schema.String,
   defaultBranch: Schema.String,
+  /** "github" also for the other Git hosts: `server` says which one. */
   host: Schema.optionalKey(RepositoryHost),
+  /** The Git host, when it is not github.com. */
+  server: Schema.optionalKey(GitServer),
 });
 
 export type Repository = typeof Repository.Type;
 
 export const repositoryHost = (repo: Repository): RepositoryHost => repo.host ?? "github";
+
+export const GITHUB: GitServer = { kind: "github", address: "github.com" };
+
+/** The Git host of a repository; null for one that is stored in Farstep. */
+export const serverOf = (repo: Repository): GitServer | null =>
+  repositoryHost(repo) === "farstep" ? null : (repo.server ?? GITHUB);
+
+/** On github.com, where the GitHub App, its webhooks and its issues are. */
+export const isOnGitHub = (repo: Repository) => serverOf(repo)?.address === GITHUB.address;
 
 /** The host workspaces clone and push Farstep-stored repositories at; the proxy answers it. */
 export const CODE_HOST = "code.farstep.internal";
@@ -144,6 +165,16 @@ export const McpEventSubscription = Schema.Struct({
 
 export type McpEventSubscription = typeof McpEventSubscription.Type;
 
+/** The ways to put a change into the default branch, the one to use first when all are allowed. */
+export const MergeMethods = Schema.Literals(["squash", "merge", "rebase"]);
+
+export type MergeWay = typeof MergeMethods.Type;
+
+/** What a project prefers. "auto" leaves it to the settings of each repository. */
+export const MergeMethod = Schema.Literals(["auto", ...MergeMethods.literals]);
+
+export type MergeMethod = typeof MergeMethod.Type;
+
 /** Standing context plus the orchestrator thread. */
 /** A project holds repositories and threads; a conversation is a plain chat with no project. */
 export const ProjectKind = Schema.Literals(["project", "conversation"]);
@@ -202,6 +233,19 @@ export const PROJECT_TAB_NAME_LIMIT = 24;
 /** A tab's name on one line, cut to fit. "" when nothing is left. */
 export const tabNameOf = (text: string) =>
   text.replace(/\s+/g, " ").trim().slice(0, PROJECT_TAB_NAME_LIMIT).trim();
+
+/** A button over the message box of the project chat: a press sends its message there. */
+export const ProjectButton = Schema.Struct({
+  label: Schema.String,
+  message: Schema.String,
+});
+
+export type ProjectButton = typeof ProjectButton.Type;
+
+/** The most buttons one project may have. */
+export const PROJECT_BUTTON_LIMIT = 6;
+
+export const BUTTON_MESSAGE_LIMIT = 2000;
 
 /** When Farstep answers in a shared project's chat: when a message is for it, or only on @Farstep. */
 export const SharedReplies = Schema.Literals(["auto", "mention"]);
@@ -262,8 +306,12 @@ export const Project = Schema.Struct({
   hue: Schema.optional(ProjectHue),
   /** Its deploy steps use the Cloudflare account connected to this Farstep. Missing: no. */
   deploys: Schema.optional(Schema.Boolean),
+  /** How its changes are merged, where the repository allows it. Missing: "auto". */
+  mergeMethod: Schema.optional(MergeMethod),
   /** Artifacts in the side panel, after the built-in tabs, in this order. Missing: none. */
   tabs: Schema.optional(Schema.Array(ProjectTab)),
+  /** Buttons in the project chat, in this order. Missing: none. */
+  buttons: Schema.optional(Schema.Array(ProjectButton)),
   /** Missing on a project of one person. */
   sharing: Schema.optional(ProjectSharing),
   /** What its agents do now, a thread that needs the owner first. Read with the project, never stored. */

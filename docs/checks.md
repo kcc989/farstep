@@ -56,15 +56,15 @@ export default {
 
 The options of a step:
 
-| Option           | What it does                                                                 |
-| ---------------- | ---------------------------------------------------------------------------- |
-| `name`           | The name of the check. Each step needs its own.                              |
-| `command`        | The shell command.                                                           |
-| `cwd`            | A folder in the repository to run it in.                                     |
-| `env`            | Plain values. Do not put a secret there.                                     |
-| `cache.inputs`   | Files (globs). When none of them changed, the last result is used instead.   |
-| `config.timeout` | Milliseconds. 15 minutes when not given, 30 minutes at most.                 |
-| `deploy`         | A deploy step. It runs only on the default branch, and is skipped on others. |
+| Option           | What it does                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `name`           | The name of the check. Each step needs its own.                                                                    |
+| `command`        | The shell command.                                                                                                 |
+| `cwd`            | A folder in the repository to run it in.                                                                           |
+| `env`            | Plain values. Do not put a secret there.                                                                           |
+| `cache.inputs`   | Files (globs). When none of them changed, the last result is used instead.                                         |
+| `config.timeout` | Milliseconds. 15 minutes when not given, 30 minutes at most.                                                       |
+| `deploy`         | A deploy step: production on the default branch, a preview for a change (see Previews). Skipped on other branches. |
 
 The file must stand alone: it cannot import another file or a package. Types are
 taken out, not checked.
@@ -103,12 +103,12 @@ newer one. A queued merge or an action started by hand is not cancelled by a pla
 When a pipeline ends, the `Pipeline` object tells its project (`pipelineEnded`), by alarm and
 again until the project took it. `lib/Lifecycle.ts` decides what happens then:
 
-| What ended                                          | Who hears it                                                                                                                                       |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Failed checks on the newest commit of a change      | The change's thread gets a turn with the failed step and the end of its output. After three fixes in a row that fail, it stops and asks the owner. |
-| Failed actions after a merge                        | The project chat's agent gets a turn: it tells the owner, and starts a thread when the fix is clear.                                               |
-| A deploy that worked                                | The project chat shows a line with the live address. No turn runs.                                                                                 |
-| Cancelled, or started by hand on the default branch | Nobody, except the line for a deploy.                                                                                                              |
+| What ended                                          | Who hears it                                                                                                                                                                      |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Failed checks on the newest commit of a change      | The change's thread gets a turn with the failed step and the end of its output. After three fixes in a row that fail, it stops and asks the owner.                                |
+| Failed actions after a merge                        | The project chat's agent gets a turn from an automation that every project has ([automations.md](automations.md)): it tells the owner, and starts a thread when the fix is clear. |
+| A deploy that worked                                | The project chat shows a line with the live address. No turn runs.                                                                                                                |
+| Cancelled, or started by hand on the default branch | Nobody, except the line for a deploy.                                                                                                                                             |
 
 **Auto-fix** on the thread's change card turns the first one off. It is on for changes stored
 in Farstep. For a pull request on GitHub it stays off until somebody turns it on, and there the
@@ -124,17 +124,19 @@ it once: in the welcome flow, step **Choose where projects deploy**, or later in
 Settings > Tools > Cloudflare. **Create a token on Cloudflare** opens
 Cloudflare's form for an account token with the permissions filled in
 (`CLOUDFLARE_TOKEN_URL`). Farstep checks that the token works for Workers in the
-account, and keeps it sealed in the first space's `Owner` Durable Object. When the
+account, and keeps it sealed in the `Vault` Worker, which also sends the deploy steps'
+requests to Cloudflare ([trust-boundaries.md](trust-boundaries.md)). When the
 person allows deploys in `bun run setup`, the installer makes the token instead
 (`scripts/cloudflare-tokens.ts`), for the account Farstep runs in.
 
 Then turn deploys on in Project settings > Deploys. That only says that the project may use
 the account. When it deploys is up to the actions. A step with `deploy: true` runs only on
-the default branch, never in a thread's copy.
+the default branch. For a change it deploys a preview.
 
 Without a CI file, a project with deploys on has a built-in action that runs on `merge`, after
 the checks: the `deploy` script of `package.json`, or else `npx wrangler deploy` when the root
-has `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`. A Deploy pressed by hand fails and
+has `wrangler.jsonc`, `wrangler.json` or `wrangler.toml`, or `cf deploy` when it has
+`cloudflare.config.ts`. A Deploy pressed by hand fails and
 says what to add when there is neither.
 
 The page shows how the last deploy went and where the project is live: the
@@ -151,6 +153,53 @@ The older way still works while a project's deploys are off: a network secret in
 environment for host `api.cloudflare.com` (header `authorization`, template
 `Bearer {secret}`). Use it when one project must deploy to a different account; set
 `CLOUDFLARE_ACCOUNT_ID` in the step's `env` if its token reaches several.
+
+## Previews
+
+In a project with deploys on, each open change runs at an address of its own before the merge:
+a thread's change to a stored repository, and a pull request on GitHub whose branch is in the
+same repository (never one from a fork: anyone can open that). The address is on the change's
+card, in `preview_read` for agents, and in the event `preview.ready`.
+
+The preview comes from the same deploy command as production. For a change, the action named
+`deploy` runs after the actions on `push`, and its `deploy: true` steps have the kind `preview`.
+Without a CI file, the built-in deploy does the same, when the repository has a Wrangler file
+or `cloudflare.config.ts`. GitHub runs its own checks, so there only the deploy action runs.
+
+What keeps it apart from production is `lib/PreviewGate.ts`, in the Vault Worker. Each request
+of the deploy command to Cloudflare's API goes through it:
+
+| The deploy names                         | The preview gets                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------ |
+| A Worker, Workflow or queue              | The same with the prefix `fsp-<12 hex digits>-`                    |
+| A KV namespace, D1 database or R2 bucket | One of its own, which starts empty                                 |
+| A route, a custom domain, a schedule     | Nothing. The tool is told that all is well                         |
+| Hyperdrive, Vectorize and the like       | The binding is left out, and the preview says which                |
+| A secret of production                   | Nothing. It has the project's test keys, and what the change sets  |
+| Any other call                           | A refusal. The step then counts as not run, with the reason on top |
+
+- `FARSTEP_PREVIEW` is `true` in the deploy command and in the Worker. Use it to add test data:
+  `wrangler d1 migrations apply DB --remote && [ -z "$FARSTEP_PREVIEW" ] || bun run seed`.
+- **Test keys** are in Project settings > Deploys > Previews. One kind is a value that all
+  previews share. The other is an OpenRouter management key: Farstep makes a key for each
+  preview, with a limit in US dollars and an end after 30 days, and deletes it with the preview.
+- A new `workers.dev` address does not answer everywhere at once. The preview is `ready` when it
+  gave five good answers in a row, or after 90 seconds.
+- A new push deploys over the same preview, so its data stays. The `Pipeline` object keeps which
+  commit the addresses serve.
+- The preview goes away when the change is merged or closed, the thread is deleted, deploys are
+  turned off, or the repository leaves the project. The alarm of the `Pipeline` object deletes
+  all with its prefix, and looks a second time three minutes later for what a last request made.
+- An environment with Limited network lets the project's threads reach the project's previews.
+- Everybody who has the address can open it. The prefix cannot be guessed, and that is all.
+- Not in a preview: containers, and static assets on Workers for Platforms.
+
+`app_errors` reads the errors of a preview or of production from Workers Logs, by commit. The
+Vault asks Cloudflare, only for Workers that the project's own pipelines deployed. It needs the
+permission **Workers Observability: Edit**, which Cloudflare wants for a query. A token from
+before previews does not have it: the tool then says so, and the rest works. A deploy replaces
+the installer's token by itself ([self-host.md](self-host.md)). Previews always
+keep logs. Production does when its Wrangler file has `observability`.
 
 ## How it runs
 
@@ -189,8 +238,8 @@ give the pipelines and logs. The web component `checksBlock` draws a summary.
 - The log of a step appears when the step ends, not while it runs.
 - `.git` is not in the workspace, so a step cannot run git commands on the history.
 - No pipeline for a push that does not go through Farstep (see above).
-- A failed check does not block Merge.
-- The Mac app has no Checks or Deploys page.
+- A failed check does not block a person's Merge. It does stop the merge queue.
+- The Mac app has no Checks or Deploys page, and does not show previews.
 
 ## Change the SDK's version
 

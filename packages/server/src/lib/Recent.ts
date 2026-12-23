@@ -11,12 +11,14 @@ export const conversationLines = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry): ReadonlyArray<string> =>
     Entry.match(entry, {
       User: (value) => [
-        value.author === undefined
-          ? `Owner: ${value.text}`
-          : Team.withAuthor(value.text, value.author),
+        `${
+          value.author === undefined
+            ? `Owner: ${value.text}`
+            : Team.withAuthor(value.text, value.author)
+        }${(value.attachments ?? []).map((file) => `\n(with the file ${file.path})`).join("")}`,
       ],
       Assistant: (value) => [
-        `You: ${value.text}`,
+        `${value.shell === true ? "Output of the owner's command" : "You"}: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
         ...(value.reactions ?? []).map(
           (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
         ),
@@ -44,6 +46,23 @@ export const conversationLines = (entries: ReadonlyArray<Entry>) =>
 
 /** How much of the recent conversation a fresh turn carries, in characters (about 10K tokens). */
 export const RECENT_LIMIT = 40_000;
+
+/** How many of the newest entries `recentOf` gets: storage reads no more of a long chat. */
+export const RECENT_ENTRIES = 400;
+
+/**
+ * The entries before the message that a turn answers: the model gets that one as its prompt.
+ * A message from a thread is stored without the line that names its sender.
+ */
+export const beforeMessage = (entries: ReadonlyArray<Entry>, text: string) => {
+  const own = entries.findLastIndex(
+    (entry) =>
+      (Entry.guards.User(entry) && entry.text === text) ||
+      (Entry.guards.Message(entry) && entry.direction === "in" && text.endsWith(entry.text)),
+  );
+
+  return own < 0 ? entries : entries.slice(0, own);
+};
 
 const RECENT_HEAD =
   "This is the recent part of the project chat, oldest first. Older turns are not shown: what lasts is in project memory, the thread list and the threads' reports. Save to memory what a later turn will need.";

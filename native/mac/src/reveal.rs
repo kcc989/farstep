@@ -333,7 +333,14 @@ mod tests {
     use crate::generated::contract::Num;
 
     fn entry(id: &str, text: &str) -> Entry {
-        Entry::Assistant { id: id.into(), at: Num(1.0), text: text.into(), reactions: None }
+        Entry::Assistant {
+            id: id.into(),
+            at: Num(1.0),
+            text: text.into(),
+            attachments: None,
+            reactions: None,
+            shell: None,
+        }
     }
 
     fn length(answer: &Option<Answer>, entries: &[Entry]) -> usize {

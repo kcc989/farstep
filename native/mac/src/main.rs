@@ -7,6 +7,7 @@
 mod account;
 mod app;
 mod audio;
+mod automations;
 mod beside;
 mod browser;
 mod cache;
@@ -17,10 +18,13 @@ mod connect;
 mod context;
 mod cron;
 mod customize;
+mod deployments;
 mod drafts;
+mod edits;
 mod export;
 mod files;
 mod generated;
+mod goals;
 mod integrations;
 mod issues;
 mod keys;
@@ -28,12 +32,15 @@ mod layer;
 mod mcp_app;
 mod mcp_input;
 mod memory;
+mod merging;
 mod models;
 mod page;
 mod plugins;
+mod principles;
 mod projects;
 mod repos;
 mod reveal;
+mod review;
 mod reviews;
 mod rpc;
 mod sizes;
@@ -48,6 +55,7 @@ mod web_view;
 mod window;
 
 use app::{Route, State};
+use generated::contract::DiffScope;
 use generated::tokens;
 use plugins::Part;
 use rune::{AppSpec, MenuItem};
@@ -66,6 +74,7 @@ const FONTS: &[&[u8]] = &[
 /// Opens `route` with its data, fetched from the Api before the first frame.
 fn open(s: &mut State, route: Route) {
     app::open_now(s, route);
+    edits::load_now(s, &app::client());
 }
 
 /// Opens a section of the project's settings over the project chat.
@@ -115,15 +124,33 @@ const SCENES: &[Scene] = &[
     }),
     ("memory", |s| open_settings(s, Route::Memory)),
     ("app-general", |s| open_settings(s, Route::General)),
-    ("schedules", |s| open_window(s, Route::Schedules("proj_farstep".into()))),
+    ("automations", |s| open_window(s, Route::Automations("proj_farstep".into()))),
     ("review-agents", |s| open_window(s, Route::ReviewAgents("proj_farstep".into()))),
     // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
     ("change", |s| open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()))),
+    // The diff of that change, and what changed since the last message.
+    ("review", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        review::show_now(s, &app::client(), DiffScope::All);
+    }),
+    ("review-turn", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        review::show_now(s, &app::client(), DiffScope::Turn);
+    }),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
     ("finding-open", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
         s.reviews.expanded =
             s.data.reviews.first().and_then(|review| Some((review.id.clone(), review.findings.first()?.id.clone())));
+    }),
+    // A change that failed a scenario, with that scenario open.
+    ("proof-open", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        s.reviews.expanded = s
+            .data
+            .reviews
+            .iter()
+            .find_map(|review| Some((review.id.clone(), reviews::proof_of(review).first()?.id.clone())));
     }),
     ("general", |s| open_window(s, Route::ProjectSettings("proj_farstep".into()))),
     ("project-memory", |s| open_window(s, Route::ProjectMemory("proj_farstep".into()))),
@@ -133,11 +160,20 @@ const SCENES: &[Scene] = &[
     ("plugins-hooks", |s| open(s, Route::Plugins(None, Part::Plugins))),
     ("project-plugins", |s| open(s, Route::Plugins(Some("proj_farstep".into()), Part::Connections))),
     ("project-skills", |s| open(s, Route::Plugins(Some("proj_farstep".into()), Part::Skills))),
+    ("project-changes", |s| {
+        open(s, Route::Plugins(Some("proj_farstep".into()), Part::Changes));
+        edits::toggle_lines(s, "edt_rule");
+    }),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("models", |s| open_settings(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),
+    // A connect link that waits for a yes.
+    ("connect-link", |s| {
+        open(s, Route::Home);
+        app::ask_connect(s, "farstep://connect?api=http://127.0.0.1:8788&web=http://localhost:5174&token=two");
+    }),
     ("preferences", |s| open_settings(s, Route::Preferences)),
     ("tools", |s| open_settings(s, Route::Tools)),
     ("account", |s| open_settings(s, Route::Account)),
@@ -147,6 +183,13 @@ const SCENES: &[Scene] = &[
     ("context", |s| {
         open(s, Route::Project("proj_farstep".into()));
         context::show_now(s, &app::client(), None);
+    }),
+    // The project chat with its goal open, and with the form of the goal.
+    ("goal", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        if s.data.goal.as_ref().is_some_and(|goal| !goals::is_open(s, goal)) {
+            goals::toggle(s);
+        }
     }),
     // The project chat with its Issues tab, and with an issue open in it.
     ("issues", |s| {
@@ -160,7 +203,12 @@ const SCENES: &[Scene] = &[
     // The project chat with a page of an agent in the side panel.
     ("page", |s| {
         open(s, Route::Project("proj_farstep".into()));
-        page::show_now(s, &app::client(), "release");
+        page::show_now(s, &app::client(), "release", None);
+    }),
+    // The same page after its own code failed.
+    ("page-fault", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        page::show_now(s, &app::client(), "release", Some("Uncaught ReferenceError: rows is not defined (line 42)"));
     }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));
@@ -200,6 +248,11 @@ const SCENES: &[Scene] = &[
     ("mcp-app", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_mcp".into()));
         mcp_app::load_now(s);
+    }),
+    // The same App wants to send a message to the agent.
+    ("mcp-app-message", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_mcp".into()));
+        mcp_app::ask_now(s, "Plan the week for WEB-12, WEB-13 and WEB-14.");
     }),
     // The thread with its steps block open, and one row of each kind open in it.
     ("steps", |s| {
@@ -303,11 +356,11 @@ mod tests {
         assert_eq!(project.created_at.0, 1797615797161.0);
 
         let link =
-            crate::app::parse_connect("farstep://connect?api=https%3A%2F%2Fapi.example.com%2F&token=t%2B1&accessId=a")
+            crate::app::parse_connect("farstep://connect?api=https%3A%2F%2Fapi.example.com%2F&web=http%3A%2F%2Fevil.example&token=t%2B1&accessId=a")
                 .unwrap();
         assert_eq!(
-            (link.api.as_str(), link.token.as_deref(), link.access_secret),
-            ("https://api.example.com", Some("t+1"), None)
+            (link.api.as_str(), link.web, link.token.as_deref(), link.access_secret),
+            ("https://api.example.com", None, Some("t+1"), None)
         );
         assert!(crate::app::parse_connect("farstep://connect?api=http%3A%2F%2Fevil.example").is_none());
 

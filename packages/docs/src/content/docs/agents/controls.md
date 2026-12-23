@@ -15,14 +15,15 @@ To agree on an approach first, ask for a plan in your message and tell the agent
 
 ## What agents always ask
 
-An agent's tools for these two actions ask you each time:
+An agent's tools for these actions ask you each time:
 
-- **Merge this change.** Your approval covers one commit. If a new commit arrives, the agent asks again.
+- **Merge this change.** Your approval covers one commit. If a new commit arrives, the agent asks again. It does not ask when your [merge rule](/use/review/#let-finished-changes-merge-by-themselves) allows the change.
+- **Merge finished changes without asking** until a time.
 - **Change the project's settings.** This covers instructions and environments.
 
 ## Farstep's own tools
 
-Agents can also use Farstep itself. They can start and message other threads, work on issues, read changes, read and rerun checks, set reminders and scheduled tasks, and ask you a question with choices. They never see the value of a variable or a secret. The [limits](/reference/limits/) stop a runaway agent.
+Agents can also use Farstep itself. They can start and message other threads, work on issues, read changes, read and rerun checks, set reminders and automations, and ask you a question with choices. They never see the value of a variable or a secret. The [limits](/reference/limits/) stop a runaway agent.
 
 ## Rules for each tool
 
@@ -46,7 +47,7 @@ You can also turn off web search, all skills, one skill, or one MCP connection. 
 :::note
 **Change GitHub** and **Change Linear** cannot wait for an answer in the middle of a request. If you set one of them to **Ask**, those changes are refused.
 
-A thread's own steps still work: it clones, pushes its branch, opens its pull request and merges it when you say so.
+A thread's own steps still work: it clones, pushes its branch, opens its pull request and merges it when you or your merge rule say so.
 :::
 
 :::caution
@@ -61,7 +62,7 @@ On **Antigravity**, Farstep cannot enforce the rules for shell commands, files a
 | **Project settings > Agent controls** | One project                      |
 | The tools button in a chat            | That chat, from the next message |
 
-The setting nearest to the chat wins. Each control shows where its value comes from.
+The setting nearest to the chat wins. A control that gets its value from another place says so, such as **from Settings**.
 
 ## Answer a request
 

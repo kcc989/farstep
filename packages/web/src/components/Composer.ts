@@ -8,6 +8,7 @@ import { Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { GetProject, ListCustomizations, ListPlanUsage } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import type { MenuRow, SlashItem } from "../ui/Slash.ts";
 import { creditCount, money, tokenCount } from "../ui/View.ts";
 import { ControlsEditor, skillNames } from "./Controls.ts";
 
@@ -63,6 +64,37 @@ export const ComposerFocus = Mount.make("ComposerFocus", {}, (input: HTMLTextAre
   }),
 );
 
+/* ---------- The / and @ menu ---------- */
+
+export const slashMenu = <Msg>(
+  h: Html.H<Msg>,
+  rows: ReadonlyArray<MenuRow>,
+  active: number,
+  pick: (item: SlashItem) => Msg,
+) =>
+  h.div
+    .class("slash-menu")
+    .attr("role", "listbox")
+    .attr("aria-label", "Commands and resources")
+    .children(
+      rows.flatMap((row, index) => [
+        index === 0 || rows[index - 1]?.group !== row.group
+          ? h.div.key(`g-${row.group}-${index}`).class("slash-group").children(row.group)
+          : null,
+        h.button
+          .key(row.key)
+          .class("slash-row", index === active && "slash-row-on")
+          .attr("type", "button")
+          .attr("role", "option")
+          .attr("aria-selected", index === active ? "true" : "false")
+          .on("mousedown", pick(row.item), { preventDefault: true })
+          .children(
+            h.span.class("slash-label").children(row.label),
+            h.span.class("slash-detail").children(row.detail),
+          ),
+      ]),
+    );
+
 /* ---------- The plus menu ---------- */
 
 const PlusMessage = UiSchema.TaggedEnum({
@@ -89,6 +121,8 @@ export const PlusMenu = Html.component({
     projectId: Schema.NullOr(Schema.String),
     /** Null before the chat exists: then there are only files to add. */
     threadId: Schema.NullOr(Schema.String),
+    /** A thread with a workspace, where a person can run commands. */
+    shell: Schema.Boolean,
   }),
   model: Schema.Struct({ open: Schema.NullOr(Schema.Literals(["menu", "tools"])) }),
   message: PlusMessage,
@@ -173,6 +207,7 @@ export const PlusMenu = Html.component({
               .children(h.span.class("model-menu-name").children("Files or images"), files),
             start("/", "Skills and commands"),
             start("@", "Files and resources"),
+            h.props.shell ? start("!", "Run a command") : null,
             h.div.class("model-menu-divider").attr("role", "separator"),
             h.button
               .class("model-menu-row")

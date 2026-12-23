@@ -1,0 +1,5 @@
+[
+  { "t": 0.5, "type": "tap", "key": "automation-auto_bugs" },
+  { "t": 2.0, "type": "tap", "key": "automation-switch-sch_triage" },
+  { "t": 3.5, "type": "mark", "name": "end" }
+]

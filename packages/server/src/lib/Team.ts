@@ -1,7 +1,8 @@
 import {
   type Credential,
-  DEFAULT_MODELS,
+  knownModels,
   type ModelChoice,
+  type ModelSettings,
   TEAM_PROVIDERS,
 } from "@farstep/contract/Credential";
 import type { ProjectSharing } from "@farstep/contract/Project";
@@ -84,19 +85,21 @@ export const judged = (raw: string): boolean | null => {
 export const teamModel = (
   before: ModelChoice | null,
   keys: ReadonlyArray<Pick<Credential, "id" | "provider" | "status">>,
+  settings: ModelSettings,
 ): ModelChoice | null => {
   const working = keys
     .filter((key) => key.status !== "failed" && TEAM_PROVIDERS.includes(key.provider))
     .toSorted((a, b) => TEAM_PROVIDERS.indexOf(a.provider) - TEAM_PROVIDERS.indexOf(b.provider));
 
   const same = working.find(
-    (key) => before !== null && DEFAULT_MODELS[key.provider].includes(before.model),
+    (key) => before !== null && knownModels(settings, key.provider).includes(before.model),
   );
 
   if (same !== undefined && before !== null) return { credentialId: same.id, model: before.model };
 
   const first = working[0];
-  const model = first === undefined ? undefined : DEFAULT_MODELS[first.provider][0];
+
+  const model = settings.defaults?.find((entry) => entry.provider === first?.provider)?.model;
 
   return first === undefined || model === undefined ? null : { credentialId: first.id, model };
 };

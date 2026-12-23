@@ -241,6 +241,7 @@ const setup = () => {
         Effect.sync(() => {
           turns.push(text);
         }),
+      gateApp: () => Effect.succeed({ ok: false, message: "Ask first." }),
       schedulePoll: () => Effect.void,
       roots: Effect.succeed([]),
       sample: () => Effect.succeed({ text: "", model: "" }),
@@ -279,6 +280,30 @@ describe.each(["old", "new"])("a call that asks for input, on the %s protocol", 
     await run(thread.answer(forms[0]?.inputId ?? "", input));
     await vi.waitFor(() => expect(turns[0]).toContain('"name":"Ann"'));
     expect([...rows.keys()]).toEqual([]);
+  });
+});
+
+describe.each(["old", "new"])("the page of an App, on the %s protocol", (server) => {
+  it("does not reach a tool that the controls hold back", async () => {
+    const { forms, makeThread, rows } = setup();
+
+    const stored = {
+      appId: "a",
+      server,
+      tool: tools[0],
+      args: {},
+      result: {},
+      html: "",
+      csp: { connectDomains: [], resourceDomains: [], frameDomains: [], baseUriDomains: [] },
+      prefersBorder: false,
+    };
+
+    rows.set("mcpapp:a", JSON.stringify(stored));
+
+    const result = await run(makeThread().appRequest("a", "tools/call", { name: "greet" }));
+
+    expect(result).toEqual({ content: [{ type: "text", text: "Ask first." }], isError: true });
+    expect(forms).toEqual([]);
   });
 });
 

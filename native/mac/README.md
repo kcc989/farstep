@@ -113,9 +113,16 @@ https://pub-e168cc3b072647f4b76d030549553fb8.r2.dev (`latest.json`, then the zip
 Anyone can download the signed app there. A server whose own `/mac/latest.json` has nothing
 makes the app update from that feed instead.
 
-Connect link: `farstep://connect?api=<url>&token=<owner token>&accessId=<id>&accessSecret=<secret>`
+Connect link: `farstep://connect?api=<url>&web=<url>&token=<owner token>&accessId=<id>&accessSecret=<secret>`
 (values URL-encoded; all but `api` optional; `api` must be https, or http on localhost). The app
-opens Settings > Account and asks before it saves anything.
+opens Settings > General and asks before it saves anything. A server the app does not know is added
+to the ones it is signed in to.
+
+Several deployments: the one in use is at the top of `config.json`, the others under `others`. Each
+keeps its drafts, cache and messages apart: the first one beside the config, the rest in
+`deployments/<id>/`. A job off the UI thread must start with `config::spawn`, so that it stays with
+the deployment it was started for (`src/deployments.rs`). Updates come from the feed of the
+deployment in use, else the public one.
 
 ## MCP Apps
 
@@ -170,6 +177,12 @@ lists, searches, sorts, uploads (files or a folder), opens, edits, pins and dele
 project's files. `parity/flows/context.json` is its scripted check against the dev Api; it
 reads `/tmp/site`, `/tmp/notes.md` and `/tmp/shot.png`, so create those first.
 
+Review: the diff of a thread's change beside its chat (`src/review.rs`, `src/ui/review.rs`), with
+"All changes" and "Last turn", comments on lines and the open findings of the review agents. ⌘\ or
+Review changes opens it. Comments that are not sent stay in `reviews.json`.
+`parity/flows/review-pane.json` is its scripted check against the dev Api; `--scene review` and
+`--scene review-turn` render it.
+
 Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs`) lists the
 project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
 its scripted check against the dev Api; `--scene issues` and `--scene issue-open` render it.
@@ -180,10 +193,15 @@ of the last 200 chats and threads that were open are in `transcripts` beside it
 (`src/transcripts.rs`). Sign out deletes both.
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
-Dismiss, and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
+Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
 `parity/flows/reviews.json` (on `--scene finding-open`) and `parity/flows/review-agents.json`
 (on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
 `--scene reviewer` and `--scene review-agents` render it.
+
+Merging: the merge rule and a grant are in Project settings, the merge queue is at the top of the
+Threads panel, and a change has Merge when ready (`src/merging.rs`, `src/ui/merging.rs`).
+`parity/flows/merging.json` (on `--scene general`, 1280x1000) is its scripted check; it changes the rule and
+ends the grant. `--scene chat` and `--scene change` render the rest.
 
 The widths of the sidebar, the side panel and a thread beside the page can be dragged
 (`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
@@ -196,6 +214,10 @@ and closes the window; the message must still be in the box.
 ```sh
 cargo run -- --scene chat --script parity/flows/reply.json --at 3 --snap out.png
 ```
+
+All flows run in CI, and at a desk with `bun scripts/mac-flows.ts` from the root (30 seconds,
+after `cargo build`). A new flow needs a line in that script: its scene, and words that the window
+must hold at the end.
 
 ## Pixel parity
 
@@ -212,7 +234,6 @@ differ by more than 16):
 | Home                 | 0.4%  | 0.4% |
 | Project chat         | 3.2%  | 2.7% |
 | Thread               | 2.8%  | 2.7% |
-| Scheduled tasks      | 0.9%  | 0.9% |
 | Project settings     | 2.1%  | 1.8% |
 | Environment          | 1.8%  | 1.6% |
 | Agent controls       | 1.3%  | 1.1% |
@@ -254,7 +275,7 @@ What still differs:
 - "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
 - Settings: the Mac app does not send notifications yet, so General has no switch for them.
   A new passkey, the sign-in methods and the web addresses open or stay in the web app.
-- Scheduled tasks: New task and Edit work; Repeat and Day open the system pop-up menu, and
+- Automations: Starts when, Then, Repeat and Day open the system pop-up menu, and
   the Time field takes 24-hour `HH:MM` where the browser shows a time picker. Project settings: the default model and
   credential pick from the system pop-up menu and save with Save; New file, Add repository and
   Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add

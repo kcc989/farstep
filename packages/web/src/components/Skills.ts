@@ -511,7 +511,7 @@ export const SkillsPage = Html.component({
           .children(
             general
               ? "For every project and chat. A project's own skill with the same name wins."
-              : "Only for this project. They live in its .claude folder, so agents can add skills too.",
+              : "Only for this project. They live in its .claude folder, and agents can change them too: see Changes by agents.",
           ),
         model.editor === "none" && model.notice !== null
           ? h.p.class("mcp-error bad").attr("role", "alert").children(model.notice)

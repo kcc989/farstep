@@ -1,18 +1,23 @@
 import { Credential, EMPTY_MODEL_SETTINGS, ModelSettings } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
+  ACCEPTANCE_DIR,
   type Finding,
   findingComments,
   isRunning,
+  isVerifier,
   MAX_REVIEW_ROUNDS,
   openFindings,
   openHigh,
+  openProblems,
+  type Proof,
   type Review,
   REVIEW_FILE,
   ReviewAgent,
   reviewAgentProblem,
   reviewLabel,
   type Severity,
+  VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -31,8 +36,10 @@ import {
   SetFinding,
   StartReview,
 } from "../client/Rpc.ts";
+import { SendWithFiles } from "../client/Attachments.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
+import { messageAttachments } from "./Attachments.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
 import { field } from "../ui/View.ts";
 
@@ -47,6 +54,9 @@ const Message = UiSchema.TaggedEnum({
   ClickedFinding: { key: Schema.String },
   ToggledClosed: {},
   ClickedReview: {},
+  ClickedVerify: {},
+  /** Ask the thread to put a scenario of the verifier into the repository. */
+  ClickedKeep: { proofId: Schema.String },
   ClickedDismiss: { reviewId: Schema.String, findingId: Schema.String },
   ClickedReopen: { reviewId: Schema.String, findingId: Schema.String },
   ClickedSend: { reviewId: Schema.String, findingId: Schema.String },
@@ -147,21 +157,101 @@ const findingRow = (h: H, review: Review, finding: Finding, expanded: boolean) =
     );
 };
 
+/* ---------- What the verifier saw ---------- */
+
+const RESULT: Record<Proof["result"], string> = {
+  passed: "Passed",
+  failed: "Failed",
+  blocked: "Not run",
+};
+
+const SOURCE: Record<Proof["source"], string> = {
+  project: "Acceptance check",
+  change: "Acceptance check, new in this change",
+  task: "Written from the task",
+};
+
+const proofRow = (
+  h: H,
+  at: { readonly projectId: string; readonly open: boolean },
+  review: Review,
+  item: Proof,
+  model: { readonly expanded: string | null; readonly kept: ReadonlyArray<string> },
+) => {
+  const key = `${review.id}/${item.id}`;
+  const expanded = model.expanded === key;
+
+  return h.li
+    .key(key)
+    .class("finding")
+    .children(
+      h.button
+        .class("finding-row")
+        .attr("type", "button")
+        .attr("aria-expanded", expanded ? "true" : "false")
+        .on("click", Message.ClickedFinding({ key }))
+        .children(
+          h.span.class("finding-severity", `proof-${item.result}`).children(RESULT[item.result]),
+          h.span.class("finding-text").children(h.span.class("finding-title").children(item.title)),
+        ),
+      expanded
+        ? h.div.class("finding-detail").children(
+            h.p.class("muted").children(item.text),
+            h.p.children(item.notes),
+            messageAttachments(h, at.projectId, item.shots),
+            item.output === "" ? null : h.pre.class("proof-output").children(item.output),
+            h.p.class("muted").children(SOURCE[item.source]),
+            at.open && item.source === "task" && item.result === "passed"
+              ? h.div.class("button-row").children(
+                  h.button
+                    .class("button button-small")
+                    .attr("type", "button")
+                    .attr(
+                      "title",
+                      "Your agent adds it to the repository, so later changes get it too",
+                    )
+                    .disabled(h.isRunning(SendWithFiles) || model.kept.includes(key))
+                    .on("click", Message.ClickedKeep({ proofId: item.id }))
+                    .children(model.kept.includes(key) ? "Asked" : "Keep as an acceptance check"),
+                )
+              : null,
+          )
+        : null,
+    );
+};
+
+/** What the thread is asked for "Keep as an acceptance check". */
+const keepText = (item: Proof, repository: string) =>
+  `Add this scenario to the acceptance checks of the repository ${repository}, in a Markdown file under ${ACCEPTANCE_DIR}, as a "## " heading with the text below it. Put it in the file that fits, or in a new one. Change nothing else.\n\n## ${item.title}\n${item.text}`;
+
 const reviewBlock = (
   h: H,
-  projectId: string,
+  at: { readonly projectId: string; readonly open: boolean; readonly head: string | null },
   review: Review,
-  model: { readonly expanded: string | null; readonly showClosed: boolean },
+  model: {
+    readonly expanded: string | null;
+    readonly showClosed: boolean;
+    readonly kept: ReadonlyArray<string>;
+  },
   now: number,
 ) => {
+  const { projectId } = at;
   const running = isRunning(review, now);
   const open = openFindings(review);
   const closed = review.findings.filter((finding) => finding.status !== "open");
   const shown = model.showClosed ? [...open, ...closed] : open;
 
-  const glyph = running
-    ? spinner(h, 13)
-    : icon(h, review.state === "done" && open.length === 0 ? "check" : "forward", 13, 2);
+  const proof = review.proof ?? [];
+
+  const old = proof.length > 0 && at.head !== null && review.proofHead !== at.head;
+
+  const good =
+    review.state === "done" &&
+    !old &&
+    open.length === 0 &&
+    proof.every((item) => item.result === "passed");
+
+  const glyph = running ? spinner(h, 13) : icon(h, good ? "check" : "forward", 13, 2);
 
   return h.div
     .key(review.id)
@@ -182,6 +272,13 @@ const reviewBlock = (
         h.span.class("spacer"),
         h.span.class("review-agent-state").children(reviewLabel(review, now)),
       ),
+      old
+        ? h.p
+            .class("review-agent-note")
+            .children(
+              `This is for the older commit ${(review.proofHead ?? "").slice(0, 7)}. It says nothing about the newest one.`,
+            )
+        : null,
       review.state === "failed" && review.problem !== null
         ? h.p.class("review-agent-note").children(review.problem)
         : null,
@@ -197,6 +294,11 @@ const reviewBlock = (
                 findingRow(h, review, finding, model.expanded === `${review.id}/${finding.id}`),
               ),
             ),
+      proof.length === 0
+        ? null
+        : h.ul
+            .class("findings", old && "proof-old")
+            .children(proof.map((item) => proofRow(h, at, review, item, model))),
     );
 };
 
@@ -205,13 +307,19 @@ export const ReviewFindings = Html.component({
   props: Schema.Struct({
     projectId: Schema.String,
     threadId: Schema.String,
+    /** The change of a thread with several; null: all of the thread's reviews. */
+    repository: Schema.NullOr(Schema.String),
     /** The change is open: it can be reviewed, and the owner can merge it. */
     open: Schema.Boolean,
+    /** The newest commit of the change; null when it is not known. */
+    head: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     /** The open row, as `<review>/<finding>`. */
     expanded: Schema.NullOr(Schema.String),
     showClosed: Schema.Boolean,
+    /** Scenarios that the thread was asked to keep. */
+    kept: Schema.Array(Schema.String),
     notice: Schema.NullOr(Schema.String),
   }),
   message: Message,
@@ -226,7 +334,7 @@ export const ReviewFindings = Html.component({
   },
 })
   .make({
-    init: () => ({ expanded: null, showClosed: false, notice: null }),
+    init: () => ({ expanded: null, showClosed: false, kept: [], notice: null }),
     update: {
       ClickedFinding: ($, { key }) =>
         $.evolve({ expanded: $.model.expanded === key ? null : key, notice: null }),
@@ -237,6 +345,41 @@ export const ReviewFindings = Html.component({
             finished("The review did not start. Try again."),
           ),
         ),
+      ClickedVerify: ($) =>
+        $.evolve({ notice: null }).run(
+          StartReview.make({
+            threadId: ThreadId.make($.props.threadId),
+            agentId: VERIFIER.id,
+          }).pipe(finished("The verifier did not start. Try again.")),
+        ),
+      ClickedKeep: ($, { proofId }) => {
+        const { repository } = $.props;
+
+        const review = AsyncResult.getOrElse(
+          $.queries.reviews,
+          (): ReadonlyArray<Review> => [],
+        ).find(
+          (item) =>
+            item.agentId === VERIFIER.id && (repository === null || item.repository === repository),
+        );
+
+        const item = review?.proof?.find((entry) => entry.id === proofId);
+
+        return review === undefined || item === undefined
+          ? $.model
+          : $.evolve({ kept: (kept) => [...kept, `${review.id}/${proofId}`], notice: null }).run(
+              SendWithFiles.make({
+                projectId: $.props.projectId,
+                threadId: ThreadId.make($.props.threadId),
+                text: keepText(item, review.repository),
+                files: [],
+              }).pipe(
+                Command.map(({ ok }) =>
+                  Message.Finished({ notice: ok ? null : "The message was not sent. Try again." }),
+                ),
+              ),
+            );
+      },
       ClickedDismiss: ($, at) =>
         $.evolve({ notice: null }).run(
           SetFinding.make({
@@ -263,13 +406,14 @@ export const ReviewFindings = Html.component({
 
         const finding = review?.findings.find((item) => item.id === at.findingId);
 
-        return finding === undefined
+        return review === undefined || finding === undefined
           ? $.model
           : $.evolve({ expanded: null, notice: null }).run(
               SendReview.make({
                 threadId: ThreadId.make($.props.threadId),
                 requestId: crypto.randomUUID(),
                 comments: findingComments([finding]),
+                repository: review.repository,
                 note: "",
               }).pipe(finished("The finding was not sent. Try again.")),
             );
@@ -278,23 +422,33 @@ export const ReviewFindings = Html.component({
     },
     view: (h, model) => {
       const now = Date.now();
-      const reviews = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []);
+      const { repository } = h.props;
+
+      const reviews = AsyncResult.getOrElse(
+        h.queries.reviews,
+        (): ReadonlyArray<Review> => [],
+      ).filter((review) => repository === null || review.repository === repository);
 
       if (reviews.length === 0 && !h.props.open) return h.div.class("review-agents-none");
 
       const busy = reviews.some((review) => isRunning(review, now));
       const high = reviews.flatMap(openHigh).length;
+      const failed = reviews.reduce((sum, review) => sum + openProblems(review), 0) - high;
+      const read = reviews.some((review) => review.agentId !== VERIFIER.id);
+      const ran = reviews.some((review) => review.agentId === VERIFIER.id);
 
       const closed = reviews
         .flatMap((review) => review.findings)
         .filter((finding) => finding.status !== "open").length;
 
       return h.div.class("review-agents").children(
-        reviews.map((review) => reviewBlock(h, h.props.projectId, review, model, now)),
-        h.props.open && high > 0
+        reviews.map((review) => reviewBlock(h, h.props, review, model, now)),
+        h.props.open && high + failed > 0
           ? h.p
               .class("review-agent-note")
-              .children("Your agent cannot merge while a high finding is open. You still can.")
+              .children(
+                `Your agent cannot merge while ${high > 0 ? "a high finding is open" : "a scenario fails"}. You still can.`,
+              )
           : null,
         model.notice === null
           ? null
@@ -307,7 +461,16 @@ export const ReviewFindings = Html.component({
                 .attr("title", "Review the newest commit now")
                 .disabled(h.isRunning(StartReview))
                 .on("click", Message.ClickedReview())
-                .children(reviews.length === 0 ? "Run a review" : "Review again")
+                .children(read ? "Review again" : "Run a review")
+            : null,
+          h.props.open && !busy
+            ? h.button
+                .class("button button-quiet button-small")
+                .attr("type", "button")
+                .attr("title", "A separate agent runs the newest commit and uses it like a person")
+                .disabled(h.isRunning(StartReview))
+                .on("click", Message.ClickedVerify())
+                .children(ran ? "Check again that it works" : "Check that it works")
             : null,
           closed === 0
             ? null
@@ -322,7 +485,13 @@ export const ReviewFindings = Html.component({
     },
   })
   .pipe(
-    Component.provide([ListReviews.layer, StartReview.layer, SetFinding.layer, SendReview.layer]),
+    Component.provide([
+      ListReviews.layer,
+      StartReview.layer,
+      SetFinding.layer,
+      SendReview.layer,
+      SendWithFiles.layer,
+    ]),
   );
 
 /* ---------- The agents, in the project's settings ---------- */
@@ -398,11 +567,16 @@ const agentForm = (
       ),
       field(
         h,
-        "What to look for",
+        isVerifier(agent) ? "How to run and check it" : "What to look for",
         h.textarea
           .attr("rows", "6")
-          .attr("placeholder", "The faults it must find, and what it must leave alone.")
-          .attr("aria-label", "What to look for")
+          .attr(
+            "placeholder",
+            isVerifier(agent)
+              ? "How to start the app, and which sign-in or data to use."
+              : "The faults it must find, and what it must leave alone.",
+          )
+          .attr("aria-label", isVerifier(agent) ? "How to run and check it" : "What to look for")
           .value(agent.instructions)
           .on("input", ({ value }) => PageMessage.Changed({ field: "instructions", value })),
       ),
@@ -440,18 +614,27 @@ const agentForm = (
         .class("review-agent-fix")
         .children(
           h.div.children(
-            h.span.class("setting-title").children("Fix high findings"),
+            h.span
+              .class("setting-title")
+              .children(isVerifier(agent) ? "Fix failed scenarios" : "Fix high findings"),
             h.p
               .class("setting-sub")
               .children(
-                `Sends open high findings to the thread's agent, then reviews the fix. At most ${MAX_REVIEW_ROUNDS} rounds.`,
+                isVerifier(agent)
+                  ? `Sends failed scenarios to the thread's agent, then runs the fix. At most ${MAX_REVIEW_ROUNDS} rounds.`
+                  : `Sends open high findings to the thread's agent, then reviews the fix. At most ${MAX_REVIEW_ROUNDS} rounds.`,
               ),
           ),
-          switchOf(h, agent.fix, "Fix high findings", PageMessage.ToggledFix()),
+          switchOf(
+            h,
+            agent.fix,
+            isVerifier(agent) ? "Fix failed scenarios" : "Fix high findings",
+            PageMessage.ToggledFix(),
+          ),
         ),
       h.div.class("button-row end").children(
         notice === null ? null : h.span.class("save-notice").children(notice),
-        form.isNew
+        form.isNew || isVerifier(agent)
           ? null
           : h.button
               .class("button button-quiet")
@@ -615,7 +798,7 @@ export const ReviewAgentsPage = Html.component({
                 h.p
                   .class("page-sub")
                   .children(
-                    `Agents that read each new commit of a thread's change and report what is wrong. They cannot change code. Put rules for all of them in ${REVIEW_FILE} on the default branch.`,
+                    `Agents that check each new commit of a thread's change. The verifier runs it and plays the acceptance checks in ${ACCEPTANCE_DIR}. The others read it and follow ${REVIEW_FILE}. Both come from the default branch, and no agent here can change code.`,
                   ),
               ),
             h.div
@@ -643,7 +826,9 @@ export const ReviewAgentsPage = Html.component({
                         .key(agent.id)
                         .class("set-row review-agent-row")
                         .children(
-                          h.span.class("set-row-icon").children(icon(h, "search", 16)),
+                          h.span
+                            .class("set-row-icon")
+                            .children(icon(h, isVerifier(agent) ? "terminal" : "search", 16)),
                           h.div
                             .class("review-agent-row-text")
                             .children(
@@ -653,8 +838,8 @@ export const ReviewAgentsPage = Html.component({
                                 .children(
                                   agent.enabled
                                     ? agent.paths.length === 0
-                                      ? "Reviews every change"
-                                      : `Reviews changes in ${agent.paths.join(", ")}`
+                                      ? `${isVerifier(agent) ? "Runs" : "Reviews"} every change`
+                                      : `${isVerifier(agent) ? "Runs" : "Reviews"} changes in ${agent.paths.join(", ")}`
                                     : "Off",
                                 ),
                             ),

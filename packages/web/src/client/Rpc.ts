@@ -14,12 +14,13 @@ export const CredentialsTag = Query.Tag("credentials");
 export const EnvironmentsTag = Query.Tag("environments");
 export const MemoryTag = Query.Tag("memory");
 export const ArtifactsTag = Query.Tag("artifacts");
-export const SchedulesTag = Query.Tag("schedules");
+export const AutomationsTag = Query.Tag("automations");
 export const IssuesTag = Query.Tag("issues");
 export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 export const PipelinesTag = Query.Tag("pipelines");
 export const ReviewsTag = Query.Tag("reviews");
+const MergesTag = Query.Tag("merges");
 
 /*
  * Queries and stream queries: fetched and cached by the runtime, never copied into a Model.
@@ -262,6 +263,48 @@ export class ListChecks extends UiRpc.QueryService<ListChecks>()("farstep/ListCh
   refetchInterval: "10 seconds",
 }) {}
 
+export class GetPreview extends UiRpc.QueryService<GetPreview>()("farstep/GetPreview", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetPreview",
+  tags: [PipelinesTag],
+  staleTime: "5 seconds",
+  refetchInterval: "10 seconds",
+}) {}
+
+export const PreviewKeysTag = Query.Tag("preview-keys");
+
+export class ListPreviewKeys extends UiRpc.QueryService<ListPreviewKeys>()(
+  "farstep/ListPreviewKeys",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListPreviewKeys",
+    tags: [PreviewKeysTag],
+    staleTime: "30 seconds",
+  },
+) {}
+
+export class SavePreviewKey extends UiRpc.CommandService<SavePreviewKey>()(
+  "farstep/SavePreviewKey",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SavePreviewKey",
+    invalidates: () => [PreviewKeysTag],
+  },
+) {}
+
+export class DeletePreviewKey extends UiRpc.CommandService<DeletePreviewKey>()(
+  "farstep/DeletePreviewKey",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DeletePreviewKey",
+    invalidates: () => [PreviewKeysTag],
+  },
+) {}
+
 export class ListActions extends UiRpc.QueryService<ListActions>()("farstep/ListActions", {
   group: Api,
   client: ApiClient,
@@ -413,8 +456,49 @@ export class LandThread extends UiRpc.CommandService<LandThread>()("farstep/Land
   group: Api,
   client: ApiClient,
   tag: "LandThread",
-  invalidates: () => [ThreadsTag],
+  invalidates: () => [ThreadsTag, MergesTag],
 }) {}
+
+/** The merge rule, a grant, the queue and the last merges of a project. */
+export class GetMerges extends UiRpc.QueryService<GetMerges>()("farstep/GetMerges", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetMerges",
+  tags: [MergesTag],
+  staleTime: "3 seconds",
+  refetchInterval: "6 seconds",
+}) {}
+
+export class SaveMergeRule extends UiRpc.CommandService<SaveMergeRule>()("farstep/SaveMergeRule", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveMergeRule",
+  invalidates: () => [MergesTag],
+}) {}
+
+export class GrantMerges extends UiRpc.CommandService<GrantMerges>()("farstep/GrantMerges", {
+  group: Api,
+  client: ApiClient,
+  tag: "GrantMerges",
+  invalidates: () => [MergesTag],
+}) {}
+
+export class QueueMerge extends UiRpc.CommandService<QueueMerge>()("farstep/QueueMerge", {
+  group: Api,
+  client: ApiClient,
+  tag: "QueueMerge",
+  invalidates: () => [MergesTag, ThreadsTag],
+}) {}
+
+export class AnswerBrokenMerge extends UiRpc.CommandService<AnswerBrokenMerge>()(
+  "farstep/AnswerBrokenMerge",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerBrokenMerge",
+    invalidates: () => [MergesTag, ThreadsTag],
+  },
+) {}
 
 export class SetAutoFix extends UiRpc.CommandService<SetAutoFix>()("farstep/SetAutoFix", {
   group: Api,
@@ -464,6 +548,22 @@ export class MemoryHistory extends UiRpc.QueryService<MemoryHistory>()("farstep/
   tags: [MemoryTag],
   staleTime: "10 seconds",
 }) {}
+
+export class GetMemoryLearning extends UiRpc.QueryService<GetMemoryLearning>()(
+  "farstep/GetMemoryLearning",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetMemoryLearning",
+    tags: [MemoryTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class SetMemoryLearning extends UiRpc.CommandService<SetMemoryLearning>()(
+  "farstep/SetMemoryLearning",
+  { group: Api, client: ApiClient, tag: "SetMemoryLearning", invalidates: () => [MemoryTag] },
+) {}
 
 export class ReadMemoryVersion extends UiRpc.QueryService<ReadMemoryVersion>()(
   "farstep/ReadMemoryVersion",
@@ -519,6 +619,13 @@ export class ReadPagesAgain extends Command.Service<ReadPagesAgain>()("farstep/R
 }) {
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
 }
+
+/** Asks the thread that made a page to correct it. */
+export class AskForFix extends UiRpc.CommandService<AskForFix>()("farstep/AskForFix", {
+  group: Api,
+  client: ApiClient,
+  tag: "SendMessage",
+}) {}
 
 export class ForgetArtifactTool extends UiRpc.CommandService<ForgetArtifactTool>()(
   "farstep/ForgetArtifactTool",
@@ -580,41 +687,81 @@ export class StartMcpSignIn extends UiRpc.CommandService<StartMcpSignIn>()(
   { group: Api, client: ApiClient, tag: "StartMcpSignIn", invalidates: () => [] },
 ) {}
 
-export class ListScheduledTasks extends UiRpc.QueryService<ListScheduledTasks>()(
-  "farstep/ListScheduledTasks",
+export class ListAutomations extends UiRpc.QueryService<ListAutomations>()(
+  "farstep/ListAutomations",
   {
     group: Api,
     client: ApiClient,
-    tag: "ListScheduledTasks",
-    tags: [SchedulesTag],
+    tag: "ListAutomations",
+    tags: [AutomationsTag],
     staleTime: "10 seconds",
-    refetchInterval: "60 seconds",
+    refetchInterval: "30 seconds",
   },
 ) {}
 
-export class SaveScheduledTask extends UiRpc.CommandService<SaveScheduledTask>()(
-  "farstep/SaveScheduledTask",
-  { group: Api, client: ApiClient, tag: "SaveScheduledTask", invalidates: () => [SchedulesTag] },
-) {}
+/** It reads the project's code, so it is not asked again and again. */
+export class ListRoutines extends UiRpc.QueryService<ListRoutines>()("farstep/ListRoutines", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRoutines",
+  tags: [AutomationsTag],
+  staleTime: "5 minutes",
+}) {}
 
-export class PauseScheduledTask extends UiRpc.CommandService<PauseScheduledTask>()(
-  "farstep/PauseScheduledTask",
-  { group: Api, client: ApiClient, tag: "PauseScheduledTask", invalidates: () => [SchedulesTag] },
-) {}
-
-export class DeleteScheduledTask extends UiRpc.CommandService<DeleteScheduledTask>()(
-  "farstep/DeleteScheduledTask",
-  { group: Api, client: ApiClient, tag: "DeleteScheduledTask", invalidates: () => [SchedulesTag] },
-) {}
-
-export class RunScheduledTask extends UiRpc.CommandService<RunScheduledTask>()(
-  "farstep/RunScheduledTask",
+export class ListAutomationRuns extends UiRpc.QueryService<ListAutomationRuns>()(
+  "farstep/ListAutomationRuns",
   {
     group: Api,
     client: ApiClient,
-    tag: "RunScheduledTask",
-    invalidates: () => [SchedulesTag, ThreadsTag],
+    tag: "ListAutomationRuns",
+    tags: [AutomationsTag],
+    staleTime: "10 seconds",
+    refetchInterval: "30 seconds",
   },
+) {}
+
+export class ListProjectEvents extends UiRpc.QueryService<ListProjectEvents>()(
+  "farstep/ListProjectEvents",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListProjectEvents",
+    tags: [AutomationsTag],
+    staleTime: "10 seconds",
+    refetchInterval: "30 seconds",
+  },
+) {}
+
+export class SaveAutomation extends UiRpc.CommandService<SaveAutomation>()(
+  "farstep/SaveAutomation",
+  { group: Api, client: ApiClient, tag: "SaveAutomation", invalidates: () => [AutomationsTag] },
+) {}
+
+export class SetAutomationEnabled extends UiRpc.CommandService<SetAutomationEnabled>()(
+  "farstep/SetAutomationEnabled",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SetAutomationEnabled",
+    invalidates: () => [AutomationsTag],
+  },
+) {}
+
+export class DeleteAutomation extends UiRpc.CommandService<DeleteAutomation>()(
+  "farstep/DeleteAutomation",
+  { group: Api, client: ApiClient, tag: "DeleteAutomation", invalidates: () => [AutomationsTag] },
+) {}
+
+export class RunAutomation extends UiRpc.CommandService<RunAutomation>()("farstep/RunAutomation", {
+  group: Api,
+  client: ApiClient,
+  tag: "RunAutomation",
+  invalidates: () => [AutomationsTag, ThreadsTag],
+}) {}
+
+export class GetErrorAddress extends UiRpc.CommandService<GetErrorAddress>()(
+  "farstep/GetErrorAddress",
+  { group: Api, client: ApiClient, tag: "GetErrorAddress", invalidates: () => [] },
 ) {}
 
 /* Issues. */
@@ -656,6 +803,56 @@ export class StartIssue extends UiRpc.CommandService<StartIssue>()("farstep/Star
   invalidates: () => [IssuesTag, ThreadsTag],
 }) {}
 
+/* Goals. */
+
+export const GoalTag = Query.Tag("goal");
+
+/** A turn that ends or a thread that moves changes the goal, so it reads again with them. */
+export class GetGoal extends UiRpc.QueryService<GetGoal>()("farstep/GetGoal", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetGoal",
+  tags: [GoalTag, IssuesTag, ThreadsTag],
+  staleTime: "5 seconds",
+  refetchInterval: "10 seconds",
+}) {}
+
+export class SaveGoal extends UiRpc.CommandService<SaveGoal>()("farstep/SaveGoal", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveGoal",
+  invalidates: () => [GoalTag],
+}) {}
+
+export class ActOnGoal extends UiRpc.CommandService<ActOnGoal>()("farstep/ActOnGoal", {
+  group: Api,
+  client: ApiClient,
+  tag: "ActOnGoal",
+  invalidates: () => [GoalTag],
+}) {}
+
+/* Principles. */
+
+export const PrinciplesTag = Query.Tag("principles");
+
+export class GetPrinciples extends UiRpc.QueryService<GetPrinciples>()("farstep/GetPrinciples", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetPrinciples",
+  tags: [PrinciplesTag],
+  staleTime: "5 minutes",
+}) {}
+
+export class AnswerPrinciples extends UiRpc.CommandService<AnswerPrinciples>()(
+  "farstep/AnswerPrinciples",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "AnswerPrinciples",
+    invalidates: () => [PrinciplesTag, ThreadsTag],
+  },
+) {}
+
 /* Project storage. */
 
 export const FilesTag = Query.Tag("files");
@@ -684,6 +881,12 @@ export class SavePreferences extends UiRpc.CommandService<SavePreferences>()(
   "farstep/SavePreferences",
   { group: Api, client: ApiClient, tag: "SavePreferences", invalidates: () => [PreferencesTag] },
 ) {}
+
+export class NoteTimeZone extends UiRpc.CommandService<NoteTimeZone>()("farstep/NoteTimeZone", {
+  group: Api,
+  client: ApiClient,
+  tag: "NoteTimeZone",
+}) {}
 
 export const PlanUsageTag = Query.Tag("plan-usage");
 
@@ -818,6 +1021,26 @@ export class ListCustomizations extends UiRpc.QueryService<ListCustomizations>()
     // Any file change can be a .claude change.
     tags: [CustomizationsTag, FilesTag],
     staleTime: "10 seconds",
+  },
+) {}
+
+export class ListAgentEdits extends UiRpc.QueryService<ListAgentEdits>()("farstep/ListAgentEdits", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListAgentEdits",
+  tags: [CustomizationsTag],
+  staleTime: "5 seconds",
+  refetchInterval: "20 seconds",
+}) {}
+
+export class DecideAgentEdit extends UiRpc.CommandService<DecideAgentEdit>()(
+  "farstep/DecideAgentEdit",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DecideAgentEdit",
+    // It can change a file or the project's instructions.
+    invalidates: () => [CustomizationsTag, FilesTag, ProjectsTag],
   },
 ) {}
 
@@ -977,6 +1200,52 @@ export class FindGitHubRepo extends UiRpc.QueryService<FindGitHubRepo>()("farste
 export class ForgetGitHubApp extends UiRpc.CommandService<ForgetGitHubApp>()(
   "farstep/ForgetGitHubApp",
   { group: Api, client: ApiClient, tag: "ForgetGitHubApp", invalidates: () => [GitHubTag] },
+) {}
+
+/* The other Git hosts: GitHub Enterprise and GitLab. */
+
+export const GitHostsTag = Query.Tag("git-hosts");
+
+export class ListGitHosts extends UiRpc.QueryService<ListGitHosts>()("farstep/ListGitHosts", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListGitHosts",
+  tags: [GitHostsTag],
+  staleTime: "30 seconds",
+}) {}
+
+export class ConnectGitHost extends UiRpc.CommandService<ConnectGitHost>()(
+  "farstep/ConnectGitHost",
+  { group: Api, client: ApiClient, tag: "ConnectGitHost", invalidates: () => [GitHostsTag] },
+) {}
+
+export class ForgetGitHost extends UiRpc.CommandService<ForgetGitHost>()("farstep/ForgetGitHost", {
+  group: Api,
+  client: ApiClient,
+  tag: "ForgetGitHost",
+  invalidates: () => [GitHostsTag],
+}) {}
+
+export class ListGitHostRepos extends UiRpc.QueryService<ListGitHostRepos>()(
+  "farstep/ListGitHostRepos",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListGitHostRepos",
+    tags: [GitHostsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class FindGitHostRepo extends UiRpc.QueryService<FindGitHostRepo>()(
+  "farstep/FindGitHostRepo",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "FindGitHostRepo",
+    tags: [GitHostsTag],
+    staleTime: "10 seconds",
+  },
 ) {}
 
 /* Linear. */

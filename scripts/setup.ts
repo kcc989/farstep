@@ -4,17 +4,18 @@
  *   npx farstep          gets the code and Bun, then runs this file (packages/install)
  *   bun run setup        the same, in a checkout you made yourself
  *
- * It signs you in to Cloudflare in the browser (or takes an API token), picks
- * the account, checks what the
- * account needs (workers.dev subdomain, R2), makes a claim code, saves all of it
+ * It asks what Farstep may do in your account, signs you in to Cloudflare in the
+ * browser (or takes an API token), picks the account, checks what the
+ * account needs (workers.dev subdomain, R2), makes a claim code, saves the answers
  * in .env (git ignores it), builds the container images in that account
  * (scripts/cloud-build.ts, so no Docker is needed here), deploys with Alchemy and prints the link that claims the new deployment. Run it again to
  * redeploy: it reuses .env and asks nothing it already knows.
  *
  * Flags: --stage <name> (default prod), --yes (no questions; read .env and the
- * process environment only), --check (run the checks and save .env, no deploy). See docs/self-host.md.
+ * process environment only; the browser sign-in still needs a person), --check (run the checks and save .env, no deploy),
+ * --verbose (show the whole log of the deploy; else it goes to deploy.log). See docs/self-host.md.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +25,9 @@ import {
   toHostname,
 } from "../packages/server/src/lib/DeployConfig.ts";
 import { buildImages, type Images } from "./cloud-build.ts";
-import { type TokenUse, tokenRequest } from "./cloudflare-tokens.ts";
+import { claimedAt } from "./claimed.ts";
+import { type Extra, scopesFor } from "./cloudflare-sign-in.ts";
+import { placeTokens, SECRETS } from "./vault-tokens.ts";
 
 const CF = "https://api.cloudflare.com/client/v4";
 
@@ -35,7 +38,7 @@ const TOKEN_PERMISSIONS = [
   "Account / Artifacts / Edit",
   "Account / AI Gateway / Edit",
   "Account / Account Settings / Read",
-  "Account / Account API Tokens / Edit   (only so that Farstep can show its cost without another token)",
+  "Account / Account API Tokens / Edit   (only if Farstep makes its own tokens, for the cost or for deploys)",
   "Account / Access: Apps and Policies / Edit   (only for Cloudflare Access)",
   "Zone / Zone / Read, Zone / DNS / Edit, Zone / Workers Routes / Edit   (only for your own domain)",
 ];
@@ -85,12 +88,11 @@ const readEnvFile = () => {
 const saved = readEnvFile();
 const known = (name: string) => process.env[name] || saved.get(name) || "";
 
+/** Adds to what is saved. */
 const writeEnvFile = (values: Record<string, string>) => {
-  const merged = new Map(saved);
+  for (const [key, value] of Object.entries(values)) saved.set(key, value);
 
-  for (const [key, value] of Object.entries(values)) merged.set(key, value);
-
-  const body = [...merged].map(([key, value]) => `${key}=${value}`).join("\n");
+  const body = [...saved].map(([key, value]) => `${key}=${value}`).join("\n");
 
   writeFileSync(ENV_FILE, `${body}\n`, { mode: 0o600 });
 };
@@ -146,7 +148,39 @@ step("Checking local tools");
 
 say(`  Bun ${Bun.version}.`);
 
-// 2. Sign in: in the browser through Alchemy's Cloudflare OAuth (the default),
+// 2. What Farstep itself may do in the account. Before the sign-in, because the answers
+// decide which permissions it asks for.
+step("What Farstep may do in your Cloudflare account (optional)");
+
+/** The tokens that an older setup kept in .env. They move to the Vault Worker after the deploy. */
+const oldTokens = { usage: known(SECRETS.usage), deploys: known(SECRETS.deploys) };
+
+let cost = known("FARSTEP_COST") || (oldTokens.usage === "" ? "" : "on");
+let deploys = known("FARSTEP_DEPLOYS");
+
+if (!yes && (cost === "" || deploys === "")) {
+  say("  For each yes, Farstep makes a token in your account and keeps it in a Worker of its own.");
+  say("  If you answer no, the sign-in does not ask for the permission to make tokens. You can");
+  say("  also connect Cloudflare later in the app, on the Usage page and in Settings > Tools.\n");
+}
+
+// With --yes nobody answers, so the next run by hand asks again.
+if (cost === "" && !yes)
+  cost = confirm("  Show what this Farstep costs? The token can only read usage.", false)
+    ? "on"
+    : "off";
+
+if (deploys === "" && !yes)
+  deploys = confirm(
+    "  Let your projects deploy to this account? The token can change its Workers.",
+    false,
+  )
+    ? "on"
+    : "off";
+
+say(`  Cost ${cost === "on" ? "on" : "off"}, deploys ${deploys === "on" ? "on" : "off"}.`);
+
+// 3. Sign in: in the browser through Alchemy's Cloudflare OAuth (the default),
 // or with an API token (needed for CI, and for anyone who prefers one).
 step("Cloudflare sign-in");
 
@@ -156,7 +190,7 @@ step("Cloudflare sign-in");
  */
 const PROFILE = RESOURCE_PREFIX;
 
-/** The OAuth session Alchemy saved for the profile: its access token and account. */
+/** The OAuth session Alchemy saved for the profile: its access token, account and permissions. */
 const readProfile = () => {
   const root = process.env["ALCHEMY_HOME"] || join(homedir(), ".alchemy");
   const file = join(root, "profiles", PROFILE, "cloudflare.json");
@@ -167,7 +201,7 @@ const readProfile = () => {
   const access = /"access"\s*:\s*"([^"]+)"/.exec(text)?.[1];
   const account = /"accountId"\s*:\s*"([a-f0-9]{32})"/.exec(text)?.[1];
 
-  return access === undefined ? undefined : { access, account: account ?? "" };
+  return access === undefined ? undefined : { access, account: account ?? "", text };
 };
 
 let token = known("CLOUDFLARE_API_TOKEN");
@@ -177,17 +211,42 @@ let browser = token === "" && known("ALCHEMY_PROFILE") === PROFILE;
 if (token === "" && !browser) {
   say("  1. Sign in with Cloudflare in the browser (recommended)");
   say("  2. Paste an API token");
-  browser = ask("  Which?", yes ? "2" : "1") === "1";
+  // With nobody to answer, such as when a coding agent runs this, the person can still approve
+  // the sign-in in the browser. CI has nobody at all.
+  browser = ask("  Which?", process.env["CI"] ? "2" : "1") === "1";
 }
 
+/** The saved access token is short-lived, and the calls in this file use it directly. */
+const refreshSignIn = () =>
+  Bun.spawnSync(["bun", "alchemy", "profile", "refresh", "--profile", PROFILE], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+
+/** The tokens to make that a sign-in needs more permissions for. */
+const extras: Array<Extra> = [];
+
+if (cost === "on" && oldTokens.usage === "") extras.push("cost");
+
+if (deploys === "on" && oldTokens.deploys === "") extras.push("deploys");
+
 if (browser) {
-  if (readProfile() !== undefined) {
-    // The saved access token is short-lived, and the checks below use it directly.
-    Bun.spawnSync(["bun", "alchemy", "profile", "refresh", "--profile", PROFILE], {
-      stdout: "ignore",
-      stderr: "ignore",
-    });
+  const before = readProfile();
+
+  // The saved sign-in cannot make these tokens: an earlier answer was no, or this version needs
+  // more than the one before. An update has all its answers (--yes), but a person can approve.
+  const again =
+    process.stdin.isTTY === true &&
+    extras.length > 0 &&
+    before !== undefined &&
+    scopesFor(extras).some((scope) => !before.text.includes(`"${scope}"`));
+
+  if (before !== undefined && !again) {
+    refreshSignIn();
   } else {
+    if (again)
+      say("\n  Farstep's own tokens need permissions that your saved sign-in does not have.");
+
     say(
       "\n  Approve the sign-in in the browser. It asks only for what Farstep needs (docs/self-host.md).\n",
     );
@@ -196,9 +255,10 @@ if (browser) {
       stderr: "ignore",
     });
 
-    const signIn = Bun.spawnSync(["bun", "scripts/cloudflare-sign-in.ts", PROFILE], {
-      stdio: ["inherit", "inherit", "inherit"],
-    });
+    const signIn = Bun.spawnSync(
+      ["bun", "scripts/cloudflare-sign-in.ts", PROFILE, again ? "reconfigure" : "add", ...extras],
+      { stdio: ["inherit", "inherit", "inherit"] },
+    );
 
     if (signIn.exitCode !== 0)
       fail(`The Cloudflare sign-in did not finish. Run \`${COMMAND}\` again.`);
@@ -224,10 +284,10 @@ if (browser) {
     token = ask("  Paste the token:");
   }
 
-  if (token === "") fail("No API token. Set CLOUDFLARE_API_TOKEN or run without --yes.");
+  if (token === "") fail("No API token. Set CLOUDFLARE_API_TOKEN.");
 }
 
-// 3. The account.
+// 4. The account.
 step("Cloudflare account");
 
 if (accountId === "") {
@@ -279,7 +339,7 @@ if (canCheck) {
   say("  Could not read the sign-in here, so the account checks are skipped.");
 }
 
-// 4. workers.dev subdomain: both Workers answer on it.
+// 5. workers.dev subdomain: both Workers answer on it.
 step("workers.dev subdomain");
 
 let workersDev = "";
@@ -296,7 +356,11 @@ if (canCheck) {
     const wanted = ask("  This account has no workers.dev subdomain yet. Pick one:");
 
     if (wanted === "")
-      fail("A workers.dev subdomain is needed. Pick one in the dashboard, then retry.");
+      fail(
+        "This account has no workers.dev subdomain yet. Pick one at\n" +
+          "  https://dash.cloudflare.com/?to=/:account/workers-and-pages, then run\n" +
+          `  \`${COMMAND}\` again.`,
+      );
 
     const created = await cf<{ subdomain: string }>(
       token,
@@ -315,7 +379,7 @@ if (canCheck) {
   say(`  ${workersDev}.workers.dev`);
 }
 
-// 5. A copy with this name that this folder did not make. A deploy would
+// 6. A copy with this name that this folder did not make. A deploy would
 // change that copy, because Alchemy keeps its state in the account, by name.
 step(`Name "${STACK_NAME}"`);
 
@@ -325,7 +389,7 @@ interface Script {
 }
 
 /** The Workers of this copy and stage, newest first. */
-const workersOf = async (part: "api" | "web") => {
+const workersOf = async (part: "api" | "web" | "vault") => {
   const scripts = await cf<ReadonlyArray<Script>>(token, `/accounts/${accountId}/workers/scripts`);
 
   if (!scripts.success) return fail(`Could not list the Workers: ${errorsOf(scripts)}`);
@@ -360,7 +424,7 @@ if (!ours) {
 
 say(ours ? "  Installed from this folder. This run updates it." : "  Free in this account.");
 
-// 6. R2 must be turned on once in the dashboard (free tier, needs a payment method).
+// 7. R2 must be turned on once in the dashboard (free tier, needs a payment method).
 step("R2");
 
 const r2IsOn = async () => {
@@ -388,13 +452,23 @@ say(
   `\n  ${dim("Containers and Artifacts need the Workers Paid plan ($5/month). On the free plan the deploy stops with Cloudflare's message.")}`,
 );
 
-// 7. Optional Cloudflare Access in front of both Workers.
+// 8 and 9 are for few people, and both can come later: one question, not four.
+const extrasLater =
+  !yes &&
+  known("FARSTEP_ACCESS") === "" &&
+  known("FARSTEP_DOMAIN") === "" &&
+  !confirm("\n  Set up your own domain or Cloudflare Access now? You can do both later.", false);
+
+// 8. Optional Cloudflare Access in front of both Workers.
 step("Cloudflare Access (optional)");
 
 let access = known("FARSTEP_ACCESS");
 let accessEmail = known("FARSTEP_ACCESS_EMAIL");
 
-if (access === "") {
+if (extrasLater) {
+  say("  Later.");
+  access = "off";
+} else if (access === "") {
   say("  Access puts a Cloudflare sign-in in front of the app. It needs Zero Trust (free) on the");
   say("  account and Access: Apps and Policies Edit on the token. You can turn it on later.");
   access = confirm("  Turn on Access now?", false) ? "on" : "off";
@@ -402,7 +476,7 @@ if (access === "") {
   if (access === "on") accessEmail = ask("  Email allowed in (blank: account members only):");
 }
 
-// 8. Optional own domain, on a zone already in this account.
+// 9. Optional own domain, on a zone already in this account.
 step("Your own domain (optional)");
 
 const zoneOf = async (host: string) => {
@@ -444,12 +518,14 @@ const pickDomain = async (name: string, question: string) => {
   return host;
 };
 
-if (known("FARSTEP_DOMAIN") === "")
+if (known("FARSTEP_DOMAIN") === "" && !extrasLater)
   say(
     "  Serve the app on a hostname of a domain already on Cloudflare, such as farstep.example.com.",
   );
 
-const domain = await pickDomain("FARSTEP_DOMAIN", "  Hostname for the app (blank: workers.dev):");
+const domain = extrasLater
+  ? ""
+  : await pickDomain("FARSTEP_DOMAIN", "  Hostname for the app (blank: workers.dev):");
 
 const apiDomain =
   domain === ""
@@ -461,24 +537,6 @@ const apiDomain =
 
 if (domain === "") say("  workers.dev only.");
 
-// 9. Whether projects may deploy to this account.
-step("Deploys from your projects (optional)");
-
-let deploys = known("FARSTEP_DEPLOYS");
-
-if (deploys === "") {
-  say(
-    "  Farstep can put your projects live in this same account. For that it keeps a token that can",
-  );
-  say("  change every Worker in the account, Farstep too. Only deploy steps use it, in projects");
-  say("  where you turn deploys on. You can also connect an account later, in Settings > Tools.");
-
-  // With --yes nobody answers, so the next run by hand asks again.
-  if (!yes) deploys = confirm("  Allow deploys to this account?", false) ? "on" : "off";
-} else {
-  say(`  ${deploys === "on" ? "On" : "Off"}.`);
-}
-
 // 10. The last look before anything is made or changed.
 if (!flag("check")) {
   step(ours ? "Ready to update" : "Ready to deploy");
@@ -489,38 +547,7 @@ if (!flag("check")) {
   if (!yes && !confirm("  Deploy?", true)) fail("Stopped. Nothing was deployed.");
 }
 
-/** A token of Farstep's own: the one it has, or a new one. Empty when Cloudflare refuses. */
-const ownToken = async (use: TokenUse, name: string) => {
-  const have = known(name);
-
-  if (have !== "" || !canCheck || flag("check")) return have;
-
-  const made = await cf<{ value?: string }>(token, `/accounts/${accountId}/tokens`, {
-    method: "POST",
-    body: JSON.stringify(tokenRequest(use, RESOURCE_PREFIX, accountId)),
-  });
-
-  if (made.success && made.result.value !== undefined) {
-    say(`  Made the token "${RESOURCE_PREFIX} ${use}".`);
-
-    return made.result.value;
-  }
-
-  say(`  Could not make a token for ${use}: ${errorsOf(made)}`);
-  say(
-    use === "usage"
-      ? "  The deploy goes on. To see the cost, connect Cloudflare on the Usage page."
-      : "  The deploy goes on. To deploy projects, connect Cloudflare in Settings > Tools.",
-  );
-
-  return "";
-};
-
-// 11. Farstep's own tokens: to read what it costs, and for deploys when wanted.
-const usageToken = await ownToken("usage", "FARSTEP_USAGE_TOKEN");
-const deployToken = deploys === "on" ? await ownToken("deploys", "FARSTEP_DEPLOY_TOKEN") : "";
-
-// 12. The claim code: only someone who has it can claim the new deployment.
+// 11. The claim code: only someone who has it can claim the new deployment.
 const claimCode = known("FARSTEP_CLAIM_CODE") || randomBytes(12).toString("hex");
 
 writeEnvFile({
@@ -534,9 +561,8 @@ writeEnvFile({
   FARSTEP_ACCESS_EMAIL: accessEmail,
   FARSTEP_DOMAIN: domain,
   FARSTEP_API_DOMAIN: apiDomain,
+  FARSTEP_COST: cost,
   FARSTEP_DEPLOYS: deploys,
-  FARSTEP_USAGE_TOKEN: usageToken,
-  FARSTEP_DEPLOY_TOKEN: deployToken,
 });
 
 say(`\n  Saved to ${ENV_FILE} (git ignores it).`);
@@ -546,7 +572,7 @@ if (flag("check")) {
   process.exit(0);
 }
 
-// 13. The container images, built in the account. Only a change to them builds again.
+// 12. The container images, built in the account. Only a change to them builds again.
 step("Building the container images in your Cloudflare account (the first time: some minutes)");
 
 if (!canCheck)
@@ -568,11 +594,17 @@ const makeImages = async (): Promise<Images> => {
 
 const images = await makeImages();
 
-// 14. Deploy.
-step(`Deploying stage "${stage}"`);
+// 13. Deploy.
+step("Deploying (about 2 minutes)");
 
-const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--yes"], {
-  stdio: ["inherit", "inherit", "inherit"],
+/** The deploy lists each resource, which says little to most people. It is here if it fails. */
+const LOG_FILE = "deploy.log";
+const verbose = flag("verbose");
+const log = verbose ? undefined : openSync(LOG_FILE, "w", 0o600);
+const output = log ?? "inherit";
+
+const deploy = Bun.spawn(["bun", "alchemy", "deploy", "--stage", stage, "--yes"], {
+  stdio: [verbose ? "inherit" : "ignore", output, output],
   env: {
     ...process.env,
     // Empty counts as unset, so a browser sign-in deploys with its Alchemy profile.
@@ -585,41 +617,95 @@ const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--y
     FARSTEP_ACCESS_EMAIL: accessEmail,
     FARSTEP_DOMAIN: domain,
     FARSTEP_API_DOMAIN: apiDomain,
-    FARSTEP_USAGE_TOKEN: usageToken,
-    FARSTEP_DEPLOY_TOKEN: deployToken,
     FARSTEP_ACCOUNT_NAME: accountName,
     FARSTEP_WORKSPACE_IMAGE: images.workspace,
     FARSTEP_SANDBOX_IMAGE: images.sandbox,
   },
 });
 
-if (deploy.exitCode !== 0)
-  fail(`The deploy failed. Fix the error above, then run \`${COMMAND}\` again.`);
+const startedAt = Date.now();
 
-// 15. Find the web Worker and print the claim link.
+const alive = setInterval(() => {
+  if (!verbose) say(`  Still working (${Math.round((Date.now() - startedAt) / 1000)} s)`);
+}, 30_000);
+
+await deploy.exited;
+
+clearInterval(alive);
+
+if (log !== undefined) closeSync(log);
+
+if (deploy.exitCode !== 0) {
+  if (!verbose) {
+    say(`\n  The end of the log:\n`);
+    say(readFileSync(LOG_FILE, "utf8").trimEnd().split("\n").slice(-25).join("\n"));
+    say(`\n  The whole log is in ${join(process.cwd(), LOG_FILE)}`);
+  }
+
+  fail(`The deploy failed. Fix the error above, then run \`${COMMAND}\` again.`);
+}
+
+if (!verbose) say("  Done.");
+
+// 14. Farstep's own tokens go to the Vault Worker, which the deploy just made.
+step("Farstep's own tokens");
+
+if (browser) {
+  refreshSignIn();
+  token = readProfile()?.access ?? token;
+}
+
+const vault = (await workersOf("vault"))[0];
+
+if (vault === undefined) {
+  say("  The deploy made no Vault Worker, so there is no place for them.");
+} else {
+  const settled = await placeTokens({
+    call: (path, init) => cf(token, path, init),
+    accountId,
+    worker: vault.id,
+    prefix: RESOURCE_PREFIX,
+    wanted: { usage: cost === "on", deploys: deploys === "on" },
+    old: oldTokens,
+    say: (text) => say(`  ${text}`),
+  });
+
+  for (const use of settled) saved.delete(SECRETS[use]);
+
+  writeEnvFile({});
+  say(`  Cost ${cost === "on" ? "on" : "off"}, deploys ${deploys === "on" ? "on" : "off"}.`);
+}
+
+// 15. Find the web Worker. A deployment without an owner needs the claim link.
 const web = canCheck ? (await workersOf("web"))[0] : undefined;
 
 const workersDevUrl =
-  web === undefined ? "<the Web URL above>" : `https://${web.id}.${workersDev}.workers.dev`;
+  web === undefined
+    ? `<the Web URL in ${LOG_FILE}>`
+    : `https://${web.id}.${workersDev}.workers.dev`;
 
 // A new custom domain can take a few minutes for its certificate.
 const webUrl = domain === "" ? workersDevUrl : `https://${domain}`;
 
-say(`\n${bold("✓ Deployed.")}`);
+const claimed = await claimedAt([...new Set([webUrl, workersDevUrl])]);
 
-say(`\n  Open this link to claim it. The device you open it on becomes the owner:`);
+say(`\n${bold("✓ Your Farstep is ready.")}`);
 
-say(`\n    ${bold(`${webUrl}/#claim=${claimCode}`)}`);
+if (claimed === true) {
+  say(`\n    ${bold(webUrl)}`);
+} else {
+  say(
+    claimed === null && ours
+      ? `\n  If this copy has no owner yet, open this link to claim it. The device you open it on\n  becomes the owner:`
+      : `\n  Open this link to start. The device you open it on becomes the owner:`,
+  );
 
-say(`\n  Or open ${webUrl} and paste the claim code: ${claimCode}`);
+  say(`\n    ${bold(`${webUrl}/#claim=${claimCode}`)}`);
 
-if (domain !== "")
-  say(`  A new domain's certificate can take a few minutes. Until then use ${workersDevUrl}.`);
+  say(`\n  Or open ${webUrl} and paste the claim code: ${claimCode}`);
 
-say(
-  `  Then follow the welcome flow: sign in to a model provider, and choose the Cloudflare account that your projects deploy to. See docs/self-host.md.`,
-);
+  if (domain !== "")
+    say(`  A new domain's certificate can take a few minutes. Until then use ${workersDevUrl}.`);
 
-say(
-  `  To let agents work in GitHub and Linear, connect your own apps under Settings > Tools (docs/github.md, docs/linear.md).`,
-);
+  say("  The app then takes you through three short steps to your first answer.");
+}

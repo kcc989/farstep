@@ -1,0 +1,365 @@
+/* Colors, fonts and corners are the app's tokens (packages/design/src/Tokens.ts). */
+
+:root {
+  /* The Forest green, a little darker so that white text on it is easy to read. */
+  --action: color-mix(in srgb, var(--primary) 86%, black);
+  --action-hover: color-mix(in srgb, var(--primary) 74%, black);
+  /* The dark sections: the same green, deep enough for white text. */
+  --forest: color-mix(in srgb, var(--primary) 28%, black);
+  --forest-step: color-mix(in srgb, var(--primary) 62%, black);
+  --on-forest: color-mix(in srgb, var(--on-primary) 86%, var(--primary));
+  --on-forest-2: color-mix(in srgb, var(--on-primary) 68%, var(--primary));
+  --gap: clamp(5rem, 11vw, 9rem);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--sheet);
+  color: var(--prose);
+  font-family: var(--font-sans);
+  font-size: 1.125rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+.wrap {
+  width: min(100% - 2.5rem, 70rem);
+  margin-inline: auto;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: clamp(2.5rem, 4.7vw, 3.875rem);
+  line-height: 1.04;
+  letter-spacing: -0.035em;
+}
+
+h2 {
+  font-size: clamp(1.875rem, 3.8vw, 2.75rem);
+  line-height: 1.1;
+  letter-spacing: -0.025em;
+}
+
+h3 {
+  font-size: 1.125rem;
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--ink);
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-color: currentColor;
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+}
+
+/* ---- top and bottom ---- */
+
+header,
+footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem 2rem;
+  font-size: 1rem;
+}
+
+header {
+  position: relative;
+  z-index: 1;
+  padding-block: 1.25rem;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  color: var(--ink);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+}
+
+nav a {
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+nav a:hover {
+  color: var(--ink);
+}
+
+nav .button,
+nav .button:hover {
+  padding: 0.5rem 1rem;
+  border-radius: var(--radius-button);
+  background: var(--ink);
+  color: var(--on-ink);
+  font-weight: 500;
+}
+
+header.over {
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+.over .brand,
+.over nav a {
+  color: var(--on-primary);
+}
+
+.over nav .button {
+  background: var(--on-primary);
+  color: var(--forest);
+}
+
+footer {
+  flex-wrap: wrap;
+  padding-block: 2rem 3rem;
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+/* ---- dark sections: the steps of the logo rise behind them ---- */
+
+.forest {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--forest);
+  color: var(--on-forest);
+}
+
+.forest::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: var(--forest-step);
+  clip-path: var(--steps);
+}
+
+.forest h1,
+.forest h2 {
+  color: var(--on-primary);
+}
+
+.forest .needs,
+.forest ol {
+  color: var(--on-forest-2);
+}
+
+.forest summary {
+  color: inherit;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(2.5rem, 5vw, 4.5rem);
+}
+
+.lead {
+  max-width: 35rem;
+  margin-block: 1.25rem 1.75rem;
+  font-size: clamp(1.125rem, 1.7vw, 1.3125rem);
+  line-height: 1.45;
+}
+
+.needs {
+  max-width: 30rem;
+  margin-top: 1rem;
+  color: var(--ink-2);
+  font-size: 0.9375rem;
+}
+
+.needs a {
+  color: inherit;
+}
+
+.frame {
+  overflow: hidden;
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  box-shadow: var(--e2);
+}
+
+/* ---- sections ---- */
+
+main > section + section {
+  margin-top: var(--gap);
+}
+
+.intro {
+  max-width: 38rem;
+  margin-top: 1rem;
+}
+
+.intro + .frame {
+  margin-top: 2.5rem;
+}
+
+.list {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2rem clamp(2rem, 4vw, 3.5rem);
+  margin: 2.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list strong {
+  color: var(--ink);
+}
+
+.list a,
+.list strong {
+  font-weight: 600;
+}
+
+.list p {
+  margin-top: 0.375rem;
+}
+
+.install-now {
+  --steps: polygon(
+    55% calc(100% - 3rem),
+    70% calc(100% - 3rem),
+    70% calc(100% - 6rem),
+    85% calc(100% - 6rem),
+    85% calc(100% - 9rem),
+    100% calc(100% - 9rem),
+    100% 100%,
+    55% 100%
+  );
+  padding-block: clamp(4rem, 8vw, 6.5rem) 12rem;
+}
+
+.install-now .columns {
+  align-items: start;
+}
+
+.install-now .install {
+  margin-top: 1.75rem;
+}
+
+.install-now ol {
+  margin: 0.5rem 0 0;
+  padding-left: 1.5rem;
+}
+
+.install-now li + li {
+  margin-top: 1rem;
+}
+
+.install-now details {
+  margin-top: 1.25rem;
+}
+
+pre {
+  max-height: 26rem;
+  margin: 1rem 0 0;
+  padding: 1.25rem;
+  overflow: auto;
+  border-radius: var(--radius-card);
+  background: var(--sunken);
+  box-shadow: var(--shadow-group);
+  color: var(--prose);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+summary {
+  color: var(--ink);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.missing {
+  padding-block: 8rem;
+}
+
+.missing p {
+  margin-top: 1.5rem;
+}
+
+@media (max-width: 60rem) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .install-now {
+    --steps: polygon(0 0);
+    padding-bottom: 4rem;
+  }
+}
+
+@media (max-width: 52rem) {
+  body {
+    font-size: 1.0625rem;
+  }
+
+  .list {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+}
+
+@media (max-width: 36rem) {
+  .wide {
+    display: none;
+  }
+
+  header nav {
+    gap: 1rem;
+  }
+}

@@ -16,7 +16,7 @@ The ring below a message box shows the current chat's context. Press it to see w
 
 ## Run history
 
-**Usage > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which scheduled task costs the most. Each project keeps its newest 2,000 runs.
+**Usage > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which automation costs the most. Each project keeps its newest 2,000 runs.
 
 ## What Cloudflare bills
 
@@ -24,7 +24,7 @@ Farstep needs the Workers Paid plan, which costs $5 a month. Above the plan's al
 
 ### See the cost in Farstep
 
-An admin can see what this Farstep's own resources cost, under **Usage > Cloudflare**. `npx farstep` sets this up when you sign in through the browser. It makes a token in your account that can only read usage.
+An admin can see what this Farstep's own resources cost, under **Usage > Cloudflare**. `npx farstep` asks if you want this. If you answer yes, it makes a token in your account that can only read usage.
 
 If the page asks for a token:
 
@@ -34,7 +34,7 @@ If the page asks for a token:
 
 The table shows the month so far, in UTC: what Farstep used, what the whole account used, what the plan includes, and the cost. Farstep reads the numbers again when they are more than an hour old. **Check now** reads them at once.
 
-- **Usage is measured.** The numbers come from Cloudflare. Farstep finds its own resources by name, so other apps and other copies of Farstep on the account are not counted. Two stages of one copy share their Artifacts namespaces, so those count for both.
+- **Usage is measured.** The numbers come from Cloudflare. Farstep finds its own resources by name, so other apps and other copies of Farstep on the account are not counted.
 - **Cost is an estimate.** The included amounts belong to the whole account. Farstep works out what the account pays above them at list prices, and takes the part that matches its own usage. Cloudflare bills some products in whole units and starts your month on its own day, so the invoice can differ.
 - **Not counted:** the $5 plan, model calls (Workers AI), Browser Run, logs, email, Workflows storage, and the Workers that agents' programs start. Cloudflare does not say which app used most of these.
 

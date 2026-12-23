@@ -1,0 +1,144 @@
+/**
+ * Plays the scripted flows of the Mac app with no window, each against sample data of its own.
+ *
+ *   cargo build                      # in native/mac
+ *   bun scripts/mac-flows.ts [name]
+ *
+ * A flow fails when it wants to press something that is not there or is covered, and when the
+ * window at the end does not hold the words that the flow is about.
+ */
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+
+const APP = "native/mac/target/debug/farstep-mac";
+const OUT = "test-results/mac";
+const FIRST_PORT = 9300;
+const AT_ONCE = 4;
+
+interface Flow {
+  /** Where the app starts: a name from `--list-scenes`. */
+  readonly scene: string;
+  /** Words in the window at the end. */
+  readonly shows: string;
+  /** Settings of the sample data (scripts/dev-api.ts). */
+  readonly data?: Readonly<Record<string, string>>;
+}
+
+const FLOWS = {
+  attach: { scene: "home", shows: "Here is a screenshot" },
+  automations: { scene: "automations", shows: "Automations" },
+  routine: { scene: "automations", shows: "Not run yet" },
+  context: { scene: "chat", shows: "Context" },
+  goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
+  issues: { scene: "home", shows: "Add a search box to the notes list" },
+  "mcp-input": { scene: "mcp-app", shows: "Farstep" },
+  "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
+  merging: { scene: "general", shows: "Merge finished changes" },
+  "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
+  "page-list": { scene: "chat", shows: "All pages" },
+  "page-tab": { scene: "home", shows: "Farstep" },
+  plugins: { scene: "chat", shows: "Plugins" },
+  reply: { scene: "home", shows: "Hello from the Mac app" },
+  "review-agents": { scene: "review-agents", shows: "Review agents" },
+  reviews: { scene: "finding-open", shows: "Farstep" },
+  "review-pane": { scene: "chat", shows: "Small fix only" },
+  settings: { scene: "chat", shows: "half a thought" },
+} satisfies Readonly<Record<string, Flow>>;
+
+const waitFor = async (address: string) => {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const up = await fetch(address).then(
+      () => true,
+      () => false,
+    );
+
+    if (up) return;
+
+    await Bun.sleep(200);
+  }
+
+  throw new Error(`${address} does not answer.`);
+};
+
+const play = async (name: string, { scene, shows, data }: Flow, port: number) => {
+  const api = `http://localhost:${port}`;
+
+  const server = Bun.spawn(["bun", "scripts/dev-api.ts"], {
+    env: { ...process.env, ...data, PORT: String(port), FARSTEP_DEV_TOKEN: "devtoken" },
+    stdio: ["ignore", "ignore", "ignore"],
+  });
+
+  try {
+    await waitFor(api);
+
+    const app = Bun.spawn(
+      // One option and its value on each line.
+      // oxfmt-ignore
+      [
+        APP,
+        "--scene", scene,
+        "--script", `native/mac/parity/flows/${name}.json`,
+        "--size", "1280x1000",
+        "--scale", "1",
+        "--at", "mark:end",
+        "--snap", `${OUT}/${name}.png`,
+        "--tree", `${OUT}/${name}.json`,
+      ],
+      {
+        env: {
+          ...process.env,
+          // A home of its own: the app keeps its settings and lists there.
+          HOME: `${process.cwd()}/${OUT}/home-${name}`,
+          FARSTEP_API_URL: api,
+          FARSTEP_TOKEN: "devtoken",
+        },
+        stdio: ["ignore", "ignore", "pipe"],
+        timeout: 90_000,
+      },
+    );
+
+    const said = await new Response(app.stderr).text();
+    const code = await app.exited;
+    const why = said.split("\n").filter((line) => line !== "" && !line.startsWith("rune:"));
+
+    if (code !== 0) return why.join(" ") || `The app ended with ${code}.`;
+
+    return readFileSync(`${OUT}/${name}.json`, "utf8").includes(shows)
+      ? ""
+      : `The window does not show "${shows}".`;
+  } catch (error) {
+    return String(error);
+  } finally {
+    server.kill();
+  }
+};
+
+const wanted = Object.entries(FLOWS).filter(([name]) => name.includes(process.argv[2] ?? ""));
+
+mkdirSync(OUT, { recursive: true });
+
+mkdirSync("/tmp/site", { recursive: true });
+
+// What the flows attach and upload.
+writeFileSync("/tmp/notes.md", "# Notes\n");
+
+writeFileSync("/tmp/site/index.html", "<p>Hello</p>\n");
+
+copyFileSync("native/mac/assets/dmg/background.png", "/tmp/shot.png");
+
+const waiting = [...wanted.entries()];
+let failed = 0;
+
+const worker = async () => {
+  for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+    const [index, [name, flow]] = next;
+    const problem = await play(name, flow, FIRST_PORT + index);
+
+    console.log(problem === "" ? `passed  ${name}` : `FAILED  ${name}: ${problem}`);
+
+    if (problem !== "") failed += 1;
+  }
+};
+
+await Promise.all(Array.from({ length: AT_ONCE }, worker));
+
+process.exit(failed === 0 ? 0 : 1);

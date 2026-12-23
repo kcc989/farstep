@@ -78,15 +78,16 @@ bun run setup
 Both ways run the same setup. It stops, and changes nothing, when the account
 already has a Farstep with that name that this folder did not deploy.
 
-`setup` first asks how to sign in. The default opens the Cloudflare sign-in
+`setup` first asks two questions about your account: may Farstep show what it costs, and
+may your projects deploy there. The default for both is no. Then it asks how to sign in. The default opens the Cloudflare sign-in
 in your browser (Alchemy's OAuth login, the same device-code flow as
 Cloudflare's own CLI). It asks only for what Farstep uses: Workers, containers,
 R2, Artifacts, AI Gateway, Secrets Store (for the deploy's own state), DNS and
-routes for your own domain, Access, and what the tokens for the cost page and
-for your projects' deploys can hold (KV, D1, Queues, analytics). The list is
-`SCOPES` in `scripts/cloudflare-sign-in.ts`. Approve it and pick
+routes for your own domain, and Access. Only if you answered yes, it also asks to
+create API tokens, and for what those tokens can hold (analytics for the cost; KV, D1
+and Queues for deploys). The lists are `SCOPES` and `EXTRA_SCOPES` in `scripts/cloudflare-sign-in.ts`. Approve it and pick
 the account. The sign-in stays on your machine in an Alchemy profile
-with the name of the copy, not in `.env`. Or paste an API token instead. Then `setup` creates a workers.dev subdomain if the account has none,
+with the name of the copy, not in `.env`. Or paste an API token instead, which `setup` keeps in `.env`. Then `setup` creates a workers.dev subdomain if the account has none,
 checks that R2 is on, asks whether to turn on Cloudflare Access and whether to
 use your own domain, makes a claim
 code, saves all of it in `.env` (git ignores it) and deploys. The first deploy
@@ -99,6 +100,10 @@ takes about 5 to 10 minutes. At the end it prints:
 
     https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
 ```
+
+A copy that already has an owner gets only its address there, for example after an
+update. When `setup` cannot tell (Cloudflare Access is in front of it), it still
+prints the link.
 
 ### How it builds without Docker
 
@@ -122,15 +127,22 @@ To update later: `npx farstep update`, or in your own checkout
 ## Path B: fork and let GitHub Actions deploy
 
 1. Fork [kcc989/farstep](https://github.com/kcc989/farstep/fork). In the fork, open Actions and turn workflows on.
-2. Settings > Secrets and variables > Actions:
+2. Settings > Environments > New environment, with the name `prod`. Under **Deployment
+   branches and tags**, choose **Selected branches and tags** and add `main`. Put the secrets
+   there and not in the repository's own secrets: a workflow on any branch can read those, so an
+   agent or a person who can push a branch could take the token. Add:
    - Secret `CLOUDFLARE_API_TOKEN`: the token from above.
    - Secret `FARSTEP_CLAIM_CODE`: any long random string, for example the
      output of `openssl rand -hex 12`. Keep it: you claim with it.
-   - Variable `CLOUDFLARE_ACCOUNT_ID`: your account ID (dashboard > Workers &
-     Pages, right column).
+
+   Then Settings > Secrets and variables > Actions > Variables:
+   - Variable `CLOUDFLARE_ACCOUNT_ID`, only if the token reaches several
+     accounts: the ID of the one to use (dashboard > Workers & Pages, right
+     column). Without it the deploy uses the token's one account.
    - Optional variable `FARSTEP_ACCESS=on` (see Cloudflare Access below).
    - Optional variables `FARSTEP_DOMAIN` and `FARSTEP_API_DOMAIN` (see Your own
      domain below).
+
 3. Actions > CI > Run workflow on `main`. The run checks the code and deploys
    stage `prod`. Every later push to `main` deploys again, so "Sync fork"
    updates your copy.
@@ -143,21 +155,19 @@ deployment, signs that device in and opens the app. Without
 the link the app asks for the claim code. Nobody without the code can claim
 it, so it does not matter who finds the workers.dev URL first.
 
-A new deployment then opens the welcome flow (`/welcome`), which walks you
-through:
+A new deployment then opens the welcome flow (`/welcome`), which takes you to a
+first answer in three steps:
 
 1. Connect a model: sign in to at least one provider (Claude, ChatGPT,
    Antigravity or an OpenRouter key). This is the only step agents need.
-2. Connect GitHub and Linear (optional, see below).
-3. Choose where projects deploy (optional, see below).
-4. Tell agents about you (optional): your preferences.
-5. Start your first chat, from a suggested first message or your own.
+2. Save your sign-in: your name and a passkey. Until there is a passkey, only
+   the browser that opened the claim link can get in.
+3. Start your first chat, from a suggested first message or your own.
 
-Each step is the settings page it stands for, so you can change anything later
-in Settings. The flow reads what is set up from the deployment, so another
-device shows the same progress. Close it with **Skip setup** or **Finish
-later**; Home shows a small "Finish setting up" card until you finish or hide
-it, and Search (⌘K) > "Set up Farstep" opens it again.
+GitHub and Linear, where projects deploy, and your preferences are beside the
+steps, for when you have time. The flow reads what is set up from the
+deployment, so another device shows the same progress. After you leave it, Home
+shows a small card with what is next, until all is done or you close the card.
 
 Then, in Settings > Account, add your email and a passkey, so you
 can sign in on your other devices. To let others in, use Settings > Team:
@@ -191,9 +201,27 @@ project environment still works.
 ## The Cloudflare account for projects
 
 Farstep can put your projects live on Cloudflare. The setup asks if they may use the
-account that runs Farstep, and makes a token for it. It also makes a token that only
-reads usage, for the cost on the Usage page. This works with the browser sign-in, or with
+account that runs Farstep, and if it may show the cost on the Usage page. For each yes it makes
+a token and puts it on the `Vault` Worker, not in `.env`. Tokens that an older setup kept in
+`.env` move there at the next `npx farstep update`. To change an answer, set `FARSTEP_COST` or
+`FARSTEP_DEPLOYS` to `on` or `off` in `.env` and run the setup again. This works with the browser sign-in, or with
 an API token that has Account API Tokens: Edit. If Cloudflare refuses, the setup goes on.
+
+When a new version of Farstep needs a permission that the tokens lack, the next deploy makes new
+ones and deletes the old ones. If your browser sign-in lacks the permission too, the setup opens
+the browser for a new approval. The browser sign-in may only make tokens, so there the setup tells
+you which one to delete. With GitHub Actions (path B), do this once:
+
+1. Add **Account API Tokens: Edit** to the token in the secret `CLOUDFLARE_API_TOKEN` of the environment `prod`. An edit on
+   Cloudflare does not change its value, so the secret stays the same.
+2. Set the repository variables `FARSTEP_DEPLOYS` and `FARSTEP_COST` to `on` or `off`. Without
+   them, the deploy leaves the tokens alone.
+
+To get new tokens at any time, run Actions > CI > Run workflow with **Make new Cloudflare tokens**.
+A token with Account API Tokens: Edit can make other tokens, so who can change the workflows on
+`main` can get all that your account allows. A refusal is a warning in the run, and the
+old token stays. A token that you pasted in the app stays the one for deploys until you press
+**Disconnect**. Errors of deployed apps are read with the new one.
 
 You can also connect an account in the app, this one or another. In the welcome flow, or in Settings > Tools >
 Cloudflare, press **Create a token on Cloudflare**, pick the account, create the
@@ -246,12 +274,6 @@ under Settings > Account > Connection details. See
 Set `FARSTEP_EMAIL_FROM` (such as `Farstep <signin@example.com>`) to send
 magic links and invite emails through Cloudflare Email Service. The domain
 must be set up for sending there. See [people.md](people.md).
-
-### Agent Memory recall
-
-If your account is in the Cloudflare Agent Memory beta, set
-`AGENT_MEMORY_TOKEN` (a token with only the Agent Memory edit permission) in
-`.env` or as a repo secret. Without it, memory still works from its git files.
 
 ### The Mac app
 

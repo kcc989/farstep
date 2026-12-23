@@ -12,6 +12,7 @@
  *   farstep credentials
  *   farstep connect <claude|chatgpt|antigravity> [credentialId]
  *                                               sign in with the provider's CLI in this machine's browser
+ *   farstep shadow [on|off]                     System One trial in your space; off deletes its records
  *   farstep shadow <extract|decide> [limit]     unlabeled System One examples
  *   farstep label <key> baseline|system-one|<json>
  *   farstep eval                                accuracy and latency on labeled examples
@@ -82,7 +83,7 @@ const entryLine = (entry: Entry) =>
     ToolResult: ({ isError, output }) => (isError ? `  error: ${output.slice(0, 200)}` : ""),
     Routed: ({ action, title, threadId }) => `-> ${action} ${title} (${threadId})`,
     Report: ({ report }) =>
-      `[report ${report.outcome}] ${report.summary}${report.prUrl === null ? "" : ` ${report.prUrl}`}`,
+      `[report ${report.missing === true ? "missing" : report.outcome}] ${report.summary}${report.prUrl === null ? "" : ` ${report.prUrl}`}`,
     StateChanged: ({ state }) => `[${state}]`,
     Artifact: ({ title, artifactId, version }) => `[artifact] ${title} (${artifactId} v${version})`,
     Notice: ({ text }) => `! ${text}`,
@@ -246,7 +247,22 @@ const program = Effect.gen(function* () {
     case "shadow": {
       const [kind = "", limit = "20"] = args;
 
-      if (!isKind(kind)) return yield* line("usage: shadow <extract|decide> [limit]");
+      if (kind === "")
+        return yield* line(
+          `The System One trial is ${(yield* client.GetShadow()) ? "on" : "off"}.`,
+        );
+
+      if (kind === "on" || kind === "off") {
+        yield* client.SetShadow({ on: kind === "on" });
+
+        return yield* line(
+          kind === "on"
+            ? "The System One trial is on. It records your turns in your own space."
+            : "The System One trial is off, and its records are deleted.",
+        );
+      }
+
+      if (!isKind(kind)) return yield* line("usage: shadow [on|off] | <extract|decide> [limit]");
 
       const entries = yield* client.ListShadow({ kind, limit: ALL_SHADOW });
       const unlabeled = entries.filter(({ record }) => record.label === null).slice(-Number(limit));

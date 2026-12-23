@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use crate::generated::contract::{Entry, EntryMessageDirection, EntryRoutedAction};
+use crate::generated::contract::{Attachment, Entry, EntryMessageDirection, EntryRoutedAction};
 
 /// Longest tool input or output that a full export keeps, in characters.
 const TOOL_TEXT_LIMIT: usize = 4000;
@@ -49,15 +49,20 @@ fn wire<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
 }
 
+fn files_list(files: Option<&[Attachment]>) -> String {
+    let names: Vec<String> = files.unwrap_or_default().iter().map(|file| format!("- {}", file.name)).collect();
+    if names.is_empty() { String::new() } else { format!("\n\nFiles:\n{}", names.join("\n")) }
+}
+
 fn entry_markdown(entry: &Entry, detail: Detail) -> Option<String> {
     let full = detail == Detail::Full;
     match entry {
         Entry::User { at, text, attachments, .. } => {
-            let files: Vec<String> = attachments.iter().flatten().map(|file| format!("- {}", file.name)).collect();
-            let files = if files.is_empty() { String::new() } else { format!("\n\nFiles:\n{}", files.join("\n")) };
-            Some(format!("## You · {}\n\n{text}{files}", stamp(at.0)))
+            Some(format!("## You · {}\n\n{text}{}", stamp(at.0), files_list(attachments.as_deref())))
         }
-        Entry::Assistant { at, text, .. } => Some(format!("## Agent · {}\n\n{text}", stamp(at.0))),
+        Entry::Assistant { at, text, attachments, .. } => {
+            Some(format!("## Agent · {}\n\n{text}{}", stamp(at.0), files_list(attachments.as_deref())))
+        }
         Entry::Thinking { text, .. } => {
             full.then(|| format!("<details><summary>Thinking</summary>\n\n{text}\n\n</details>"))
         }
@@ -133,6 +138,7 @@ mod tests {
                 attachments: None,
                 author: None,
                 unanswered: None,
+                forwarded: None,
                 reactions: None,
             },
             Entry::ToolCall {

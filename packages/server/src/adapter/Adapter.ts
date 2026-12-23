@@ -1,7 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import type { EffectiveControls } from "@farstep/contract/Controls";
 import type { Provider } from "@farstep/contract/Credential";
-import type { Attachment, WorkerReport } from "@farstep/contract/Thread";
+import type { Attachment } from "@farstep/contract/Thread";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
@@ -12,6 +12,8 @@ import type * as Stream from "effect/Stream";
  */
 export const AgentEvent = Schema.TaggedUnion({
   TextDelta: { text: Schema.String },
+  /** The agent writes a page now, in a tool call that is not whole yet. Null: no longer. */
+  Making: { title: Schema.NullOr(Schema.String) },
   Text: { text: Schema.String },
   Thinking: { text: Schema.String },
   ToolCall: { callId: Schema.String, name: Schema.String, input: Schema.String },
@@ -97,6 +99,8 @@ export const attachmentNote = (
 export interface SessionContext {
   readonly threadId: string;
   readonly kind: "orchestrator" | "worker" | "reviewer";
+  /** A reviewer that runs the change: it has a shell. */
+  readonly runs: boolean;
   readonly model: string;
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */
@@ -112,7 +116,7 @@ export interface SessionContext {
 }
 
 /**
- * The one adapter interface: start, send, stream, stop, resume, report.
+ * The one adapter interface: start, send, stream, stop, resume, answer.
  * A session belongs to one thread. Turns run one at a time.
  */
 export interface AgentSession {
@@ -131,8 +135,8 @@ export interface AgentSession {
   readonly stop: Effect.Effect<void, never, RuntimeContext>;
   /** Re-attach after DO eviction or container death; continues the running turn. */
   readonly resume: (input: TurnInput) => Effect.Effect<void, AdapterFailure, RuntimeContext>;
-  /** Typed worker report from the session's final output. */
-  readonly report: Effect.Effect<WorkerReport, AdapterFailure, RuntimeContext>;
+  /** The last text of the turn: the agent's final message. */
+  readonly answer: Effect.Effect<string, AdapterFailure, RuntimeContext>;
 }
 
 export interface Adapter {

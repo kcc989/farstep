@@ -38,6 +38,23 @@ address to find one that is not in the list, such as a public repository.
 - The App is private to the account that made it, so GitHub installs it on that account
   only. To use an organization's repositories, make the App in the organization.
 
+## Other Git hosts
+
+GitHub Enterprise Server and GitLab have no App. An admin gives each host an access token
+(Settings > Tools > Other Git hosts); the Owner object keeps it sealed under `git-hosts`.
+
+- `Repository.server` names the host; without it a repository is on github.com.
+- `lib/GitServers.ts` has one place for each kind of host: its API address, the
+  Authorization header and `classify`, which decides if a request gets the token. It gets
+  it only for the project's repositories and only for the parts that agents work on: the
+  token of an admin could otherwise make new tokens.
+- `lib/GitLabHost.ts` and `lib/GitHubHost.ts` are the two adapters behind `Host`
+  (`lib/GitHost.ts`). A new kind of host is one more adapter and one more kind in `GitServers`.
+- A change, a review and a pipeline name their repository by its slug, so a project cannot
+  have the same slug on two hosts.
+- Not there yet: webhooks (a thread asks for the state of its own changes), issues in the
+  `issue_*` tools, Farstep's own pipelines and deploys, and a page for hosts in the Mac app.
+
 ## How it works
 
 - The list comes from `GET /installation/repositories` for each installation (at most
@@ -46,17 +63,24 @@ address to find one that is not in the list, such as a public repository.
 
 - The App's private key, webhook secret and client secret are sealed in the Owner
   Durable Object. The Api mints installation tokens (1 hour) and caches them per isolate.
+- The token for a project's threads reaches only the project's repositories. An agent that needs
+  another repository needs it in the project. Public data of others stays readable.
+- That token cannot change files in `.github/workflows`, because a workflow runs with the
+  repository's secrets when it is pushed, before anyone merges it. When GitHub refuses such a push,
+  the thread asks the owner with a card. A yes is good for that one commit: `Egress` then sends the
+  push with a token that may change workflows. A merge by Farstep uses such a token too. The tokens
+  of other Git hosts come from an admin and have the permissions that the admin gave.
 - Containers never hold a token. `gh` gets the placeholder `GH_TOKEN=farstep-egress`;
   Egress replaces the Authorization header on github.com, api.github.com and
-  uploads.github.com with the installation token for the repository owner in the
+  uploads.github.com with the token for the repository owner in the
   path (else the project's first repository's owner).
 - Without an installation for that owner, an environment `GITHUB_TOKEN` secret
   (a personal token) still works as before.
 - Agent controls: **Read GitHub** (`github`) off sends requests without a token;
   **Change GitHub** (`github_write`) not allowed refuses pushes, REST writes and
   GraphQL mutations with a 403. Without a rule, both are
-  allowed. An "ask" rule refuses writes (the proxy cannot wait for an answer). The thread's own steps
-  (clone, WIP push, open and merge its PR) carry a per-thread system key and pass.
+  allowed. An "ask" rule refuses writes (the proxy cannot wait for an answer). Farstep's own steps
+  (clone, push the thread's branch, open and merge its PR) pass (see [merging.md](merging.md)).
 - Webhooks: installation events refresh the installation list. A merged pull
   request starts the `merge` actions of its repository when the project has deploys on
   (see [checks.md](checks.md)). Other events are accepted and counted for now (issue and PR mentions to threads come later).

@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { compactCommand, Entry, SharedEntry, sharedEntriesOf } from "./Thread.ts";
+import { ProjectId, ThreadId } from "./Ids.ts";
+import {
+  changesOf,
+  compactCommand,
+  Entry,
+  SharedEntry,
+  sharedEntriesOf,
+  mcpAppMessage,
+  shellCommand,
+  type ThreadChange,
+  type ThreadSummary,
+  withChanges,
+} from "./Thread.ts";
 import { transcriptFileName, transcriptMarkdown } from "./Export.ts";
 
 describe("shared links", () => {
@@ -10,6 +22,7 @@ describe("shared links", () => {
       Entry.cases.ToolCall.make({ id: "3", at: 0, callId: "c", name: "bash", input: "cat .env" }),
       Entry.cases.ToolResult.make({ id: "4", at: 0, callId: "c", output: "KEY=x", isError: false }),
       Entry.cases.Assistant.make({ id: "5", at: 0, text: "Done" }),
+      Entry.cases.Assistant.make({ id: "6", at: 0, text: "KEY=x", shell: true }),
     ]);
 
     expect(shared.map((entry) => SharedEntry.guards.Tool(entry))).toEqual([false, true, false]);
@@ -28,6 +41,26 @@ describe("/compact", () => {
   });
 });
 
+describe("!", () => {
+  it("is a command at the start of a message only", () => {
+    expect(shellCommand("!bun test")).toBe("bun test");
+    expect(shellCommand(" ! ls -la\npwd ")).toBe("ls -la\npwd");
+    expect(shellCommand("!")).toBeNull();
+    expect(shellCommand("Stop! Now")).toBeNull();
+    expect(shellCommand("![shot](a.png)")).toBeNull();
+  });
+
+  it("reads no command in a message of an MCP App", () => {
+    for (const text of ["!ls", "/compact"]) {
+      const message = mcpAppMessage("My\nserver", text);
+
+      expect(message).toBe(`From the My server app:\n\n${text}`);
+      expect(shellCommand(message)).toBeNull();
+      expect(compactCommand(message)).toBeNull();
+    }
+  });
+});
+
 describe("export", () => {
   const entries = [
     Entry.cases.User.make({ id: "1", at: 0, text: "Fix the build" }),
@@ -43,5 +76,64 @@ describe("export", () => {
     expect(short).not.toContain("bash");
     expect(full).toContain("````\necho ```\n````");
     expect(transcriptFileName("Fix: the build!", "md")).toBe("fix-the-build.md");
+  });
+});
+
+describe("the changes of a thread", () => {
+  const thread: ThreadSummary = {
+    id: ThreadId.make("thr_a"),
+    projectId: ProjectId.make("prj_a"),
+    kind: "worker",
+    title: "T",
+    state: "ReadyForReview",
+    waitingReason: null,
+    reauthUrl: null,
+    branch: "b",
+    prUrl: null,
+    model: null,
+    report: null,
+    updatedAt: 0,
+  };
+
+  const stored: ThreadChange = {
+    repository: "notes",
+    branch: "b",
+    base: "main",
+    head: "a".repeat(40),
+    commits: 1,
+    files: 1,
+    insertions: 1,
+    deletions: 0,
+    state: "open",
+    url: null,
+  };
+
+  const pull: ThreadChange = {
+    ...stored,
+    repository: "group/sub/app",
+    head: "b".repeat(40),
+    url: "https://gitlab.example.com/group/sub/app/-/merge_requests/7",
+  };
+
+  it("read the same from a thread that knew only one", () => {
+    const url = "https://github.com/acme/app/pull/9";
+
+    expect(changesOf(thread)).toEqual([]);
+    expect(changesOf({ ...thread, prUrl: url, prHead: "c" })).toMatchObject([
+      { repository: "acme/app", branch: "b", head: "c", state: "open", url },
+    ]);
+  });
+
+  it("show the first open one to clients that know only one", () => {
+    const first = withChanges(thread, [stored, pull]);
+
+    expect(first).toMatchObject({ prUrl: null, change: { repository: "notes" } });
+    expect(first.change).not.toHaveProperty("url");
+
+    const then = withChanges(first, [{ ...stored, state: "merged" }, pull]);
+
+    expect(then).toMatchObject({ prUrl: pull.url, prHead: pull.head });
+    expect(then).not.toHaveProperty("change");
+    expect(changesOf(then)).toHaveLength(2);
   });
 });

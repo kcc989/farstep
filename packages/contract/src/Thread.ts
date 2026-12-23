@@ -1,3 +1,4 @@
+import { AgentEditRef } from "./AgentEdit.ts";
 import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
@@ -13,6 +14,11 @@ export type ThreadKind = typeof ThreadKind.Type;
 /** Typed fields pulled from a worker's output for its report. */
 export const WorkerReport = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),
+  /**
+   * The agent ended its turn with no report, so nobody knows if the work is done. The outcome
+   * is then "blocked", which older clients read too, and `summary` is the agent's last text.
+   */
+  missing: Schema.optionalKey(Schema.Boolean),
   summary: Schema.String,
   prUrl: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
@@ -22,6 +28,16 @@ export const WorkerReport = Schema.Struct({
 });
 
 export type WorkerReport = typeof WorkerReport.Type;
+
+const OUTCOME_LABEL: Record<WorkerReport["outcome"], string> = {
+  done: "Done",
+  blocked: "Blocked",
+  failed: "Failed",
+};
+
+/** A report's outcome in the words that people read. */
+export const outcomeLabel = (report: WorkerReport) =>
+  report.missing === true ? "No report" : OUTCOME_LABEL[report.outcome];
 
 /**
  * How full the model's context window is, from the last model call. `windowTokens`
@@ -63,6 +79,24 @@ export const compactCommand = (text: string): { readonly instructions: string | 
 };
 
 /**
+ * `!command`: a person runs a command in the thread's workspace, with no model. Null when the
+ * text is not one. A Markdown image (`![…`) is a message.
+ */
+export const shellCommand = (text: string): string | null =>
+  /^!(?!\[)\s*(\S[\s\S]*)$/.exec(text.trim())?.[1] ?? null;
+
+/** The longest message that the page of an MCP App may send: the person has to be able to read it. */
+export const MCP_APP_MESSAGE_LIMIT = 4000;
+
+/**
+ * A message that the page of an MCP App wrote, as the chat shows it and the agent reads it. The
+ * first line says whose words these are, so the text is never a command (`!`, `/`) of the
+ * person's own, also when they edit it or send it again.
+ */
+export const mcpAppMessage = (server: string, text: string) =>
+  `From the ${server.replaceAll(/\s+/g, " ").trim()} app:\n\n${text}`;
+
+/**
  * A worker's change to a repository stored in Farstep: its branch against the
  * default branch. It takes the place of a pull request; the owner merges it here.
  */
@@ -91,6 +125,18 @@ export const ChangeRequest = Schema.Struct({
 });
 
 export type ChangeRequest = typeof ChangeRequest.Type;
+
+/**
+ * A worker's change to one repository of its project. A worker can change several, and has
+ * one of these for each.
+ */
+export const ThreadChange = Schema.Struct({
+  ...ChangeRequest.fields,
+  /** Its pull request on the Git host; null for a repository stored in Farstep. */
+  url: Schema.NullOr(Schema.String),
+});
+
+export type ThreadChange = typeof ThreadChange.Type;
 
 /** The diff of a change request. `truncated`: the patch was cut to fit. */
 export const ChangeDiff = Schema.Struct({
@@ -162,6 +208,12 @@ export const ThreadSummary = Schema.Struct({
   prHead: Schema.optionalKey(Schema.String),
   /** The change to a repository stored in Farstep, which has no pull requests. */
   change: Schema.optionalKey(ChangeRequest),
+  /**
+   * The changes to all repositories, first the one that the worker starts in. Missing on
+   * older threads: read them with `changesOf`. `prUrl`, `prHead` and `change` show one of
+   * these, for clients that know only one.
+   */
+  changes: Schema.optionalKey(Schema.Array(ThreadChange)),
   model: Schema.NullOr(ModelChoice),
   report: Schema.NullOr(WorkerReport),
   /** Context window use after the last model call; missing before the first one. */
@@ -185,12 +237,77 @@ export const THREAD_TITLE_LIMIT = 200;
 
 export type ThreadSummary = typeof ThreadSummary.Type;
 
+const CHANGE_URL = /^https?:\/\/[^/]+\/(.+?)\/(?:pull|-\/merge_requests)\/(\d+)/;
+
+/** The repository and number in the web address of a pull request, or null. */
+export const changeAt = (url: string) => {
+  const match = CHANGE_URL.exec(url);
+
+  return match === null ? null : { repository: match[1] ?? "", number: Number(match[2]) };
+};
+
+/** Names of repositories are the same in any case. */
+export const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** What `changesOf` reads. */
+export type Changed = Pick<ThreadSummary, "change" | "changes" | "prHead" | "prUrl"> & {
+  readonly branch?: string | null;
+};
+
+/** The thread's changes, also of a thread from before it could have several. */
+export const changesOf = (summary: Changed): ReadonlyArray<ThreadChange> => {
+  if (summary.changes !== undefined) return summary.changes;
+
+  if (summary.change !== undefined) return [{ ...summary.change, url: null }];
+
+  if (summary.prUrl === null) return [];
+
+  const change: ThreadChange = {
+    repository: changeAt(summary.prUrl)?.repository ?? "",
+    branch: summary.branch ?? "",
+    base: "",
+    commits: 0,
+    files: 0,
+    insertions: 0,
+    deletions: 0,
+    state: "open",
+    url: summary.prUrl,
+  };
+
+  return [summary.prHead === undefined ? change : { ...change, head: summary.prHead }];
+};
+
+/** The one change that stands for all: the first that is open, else the first. */
+export const mainChangeOf = (changes: ReadonlyArray<ThreadChange>) =>
+  changes.find((change) => change.state === "open") ?? changes[0];
+
+/** A summary with these changes, also in the fields for clients that know only one. */
+export const withChanges = (
+  { change: _change, prHead: _prHead, ...rest }: ThreadSummary,
+  changes: ReadonlyArray<ThreadChange>,
+): ThreadSummary => {
+  const main = mainChangeOf(changes);
+  const summary = { ...rest, changes, prUrl: main?.url ?? null };
+
+  if (main === undefined) return summary;
+
+  if (main.url !== null)
+    return main.head === undefined ? summary : { ...summary, prHead: main.head };
+
+  const { url: _url, ...change } = main;
+
+  return { ...summary, change };
+};
+
 /**
- * Whether auto-fix is on. A change stored in Farstep has it on until the owner turns it off;
- * a pull request on GitHub has it off until they turn it on.
+ * Whether auto-fix is on. With only changes stored in Farstep it is on until the owner turns
+ * it off; with a pull request it is off until they turn it on.
  */
-export const autoFixes = (summary: Pick<ThreadSummary, "autoFix" | "change" | "prUrl">) =>
-  summary.autoFix ?? (summary.prUrl === null && summary.change !== undefined);
+export const autoFixes = (summary: Changed & Pick<ThreadSummary, "autoFix">) => {
+  const changes = changesOf(summary);
+
+  return summary.autoFix ?? (changes.length > 0 && changes.every((change) => change.url === null));
+};
 
 /** The Notice a turn shows when it picks up again after its container stopped. */
 export const RESUMED_NOTICE = "Resumed after the container stopped.";
@@ -331,6 +448,14 @@ export type ArtifactTabChange = typeof ArtifactTabChange.Type;
 
 const reactions = Schema.optionalKey(Schema.Array(Reaction));
 
+/** A person wrote the message in the project chat, which passed it on word for word. */
+export const Forwarded = Schema.Struct({
+  /** What the project chat adds for the thread's agent; empty when the message says it all. */
+  note: Schema.String,
+});
+
+export type Forwarded = typeof Forwarded.Type;
+
 /** One transcript entry. The transcript is the thread's source of truth for clients. */
 export const Entry = Schema.TaggedUnion({
   User: {
@@ -342,9 +467,19 @@ export const Entry = Schema.TaggedUnion({
     author: Schema.optionalKey(Author),
     /** People wrote to each other: the agent read it and did not reply. */
     unanswered: Schema.optionalKey(Schema.Boolean),
+    forwarded: Schema.optionalKey(Forwarded),
     reactions,
   },
-  Assistant: { id: Schema.String, at: Schema.Number, text: Schema.String, reactions },
+  Assistant: {
+    id: Schema.String,
+    at: Schema.Number,
+    text: Schema.String,
+    /** Files that the agent shows, such as a screenshot (`share_files`). */
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    /** The output of a person's own command (`!`), which is not the agent's words. */
+    shell: Schema.optionalKey(Schema.Boolean),
+    reactions,
+  },
   Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },
   ToolCall: {
     id: Schema.String,
@@ -374,6 +509,8 @@ export const Entry = Schema.TaggedUnion({
     at: Schema.Number,
     threadId: ThreadId,
     report: WorkerReport,
+    /** What the worker showed with `share_files` in the turn that it reports. */
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
     reactions,
   },
   /** A message between two threads of one project: "out" on the sender, "in" on the receiver. */
@@ -397,7 +534,13 @@ export const Entry = Schema.TaggedUnion({
     /** The thread also put the page in the side panel as a tab, or took its tab away. */
     tab: Schema.optionalKey(ArtifactTabChange),
   },
-  Notice: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  Notice: {
+    id: Schema.String,
+    at: Schema.Number,
+    text: Schema.String,
+    /** The change to how agents work that it tells of. */
+    edit: Schema.optionalKey(AgentEditRef),
+  },
   /** An MCP server asked the owner for input (elicitation) before a tool call can finish. */
   McpInput: {
     id: Schema.String,
@@ -454,7 +597,13 @@ export const ThreadEvent = Schema.TaggedUnion({
    * likely get; `offset` is where `text` starts in the answer so far, so a repeat does no harm.
    * The `Appended` entry that follows replaces it.
    */
-  Delta: { entryId: Schema.String, text: Schema.String, offset: Schema.Number },
+  Delta: {
+    entryId: Schema.String,
+    text: Schema.String,
+    offset: Schema.Number,
+    /** The title of the page that the agent writes now. The answer shows none of its HTML. */
+    making: Schema.optionalKey(Schema.String),
+  },
   Summary: { thread: ThreadSummary },
   /** The thread was rewound: drop every entry whose id is `from` or later. */
   Rewound: { from: Schema.String },
@@ -510,9 +659,11 @@ export const sharedEntriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Sh
       User: (value) => [
         SharedEntry.cases.User.make({ id: value.id, at: value.at, text: value.text }),
       ],
-      Assistant: (value) => [
-        SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text }),
-      ],
+      // The output of a command can hold secrets, as a tool's can.
+      Assistant: (value) =>
+        value.shell === true
+          ? []
+          : [SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text })],
       ToolCall: (value) => [
         SharedEntry.cases.Tool.make({ id: value.id, at: value.at, name: value.name }),
       ],

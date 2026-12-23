@@ -3,7 +3,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import * as Git from "./Git.ts";
-import { appendTo, isMemoryPath, refusal, replaceOnce, search } from "./Memory.ts";
+import { appendTo, isMemoryPath, rank, refusal, replaceOnce, search } from "./Memory.ts";
 import { callTool, type Deps } from "./MemoryMcp.ts";
 import type { Repo } from "./MemoryRepo.ts";
 
@@ -68,7 +68,6 @@ const setup = (worker: boolean) => {
     author: { name: "Fix login", email: "thr_1@farstep.internal" },
     open: (scope) => Effect.succeed(scope === "general" ? general.repo : project.repo),
     propose: (change) => Effect.sync(() => proposed.push(change)),
-    recall: () => Effect.succeed(null),
   };
 
   const run = (name: string, args: Readonly<Record<string, string>>) =>
@@ -107,6 +106,19 @@ describe("memory rules", () => {
     expect(hits).toEqual([
       { scope: "general", path: "p.md", line: 1, text: "likes short replies" },
     ]);
+  });
+});
+
+describe("memory recall", () => {
+  it("answers a plain question that no line repeats in full", () => {
+    const hits = rank(
+      "general",
+      [{ path: "p.md", content: "# Notes\nCasey deploys on Tuesday\nLikes short replies" }],
+      "When does the owner want deployments to happen?",
+      5,
+    );
+
+    expect(hits.map((hit) => hit.line)).toEqual([2]);
   });
 });
 

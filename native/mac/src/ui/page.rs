@@ -6,32 +6,44 @@ use rune::{El, ScrollSpec, col, el, row};
 use super::look::glyph;
 use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
 use crate::app::{State, ago};
-use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectTab};
+use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectIcon};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::page::{self, Call};
+use crate::page::{self, Asked, Call};
 use crate::theme::{mono, sans};
 
-pub fn panel(s: &State, p: &Palette, width: f32, tab: &ProjectTab) -> El {
+pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
     let meta = sans(12.5, 18.75, 400.0);
     let wait = |text: &str| el().w_full().grow(1.0).center().child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
     let frame = s.page.frame.as_ref();
     let view = frame.and_then(|frame| frame.view.as_ref()?.as_ref());
-    let id = tab.artifact_id.clone();
+    let id = artifact_id.to_owned();
+    let on = page::tab_of(s, artifact_id).is_some();
+    // A page from the list has no tab that says its name.
+    let back = (!on).then(|| icon_button(p, &icons::BACK).help("All pages").key("page-back").on_press(page::close));
+    let title = view
+        .filter(|_| !on)
+        .map(|view| label(&view.summary.title, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate());
+    let name = view.map(|view| page::tab_name(&view.summary.title)).unwrap_or_default();
     let head = row()
         .w_full()
         .h(40.0)
-        .pl(12.0)
+        .pl(if on { 12.0 } else { 4.0 })
         .pr(10.0)
+        .gap(8.0)
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .children(back)
+        .children(title)
         .children(view.map(|view| label(format!("Updated {}", when(view.current.at.0, s.now)), meta, p.ink3.c())))
         .child(el().grow(1.0))
         .child(
             icon_button(p, &icons::PIN)
-                .help("Remove the tab")
-                .key("page-unpin")
-                .on_press(move |s: &mut State| page::set_tab(s, id.clone(), None)),
+                .help(if on { "Remove the tab" } else { "Show as a tab" })
+                .key(if on { "page-unpin" } else { "page-pin" })
+                .on_press(move |s: &mut State| {
+                    page::set_tab(s, id.clone(), (!on).then(|| (name.clone(), ProjectIcon::Chart)));
+                }),
         );
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the page"),
@@ -47,8 +59,40 @@ pub fn panel(s: &State, p: &Palette, width: f32, tab: &ProjectTab) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
         .child(head)
+        .children(frame.and_then(|frame| Some(fault_bar(p, frame.fault.as_deref()?, frame.asked))))
         .child(body)
         .children(frame.and_then(|frame| frame.question()).map(|call| question(p, call)))
+}
+
+/// The page's code failed: the thread that made it can correct it (`faultBar`).
+fn fault_bar(p: &Palette, fault: &str, asked: Asked) -> El {
+    let says = match asked {
+        Asked::No => "Something on this page does not work.",
+        Asked::Sent => "The agent corrects this page.",
+        Asked::Failed => "The message could not be sent. Try again.",
+    };
+    let words = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .child(label(says, sans(14.0, 21.0, 400.0), p.ink.c()).truncate())
+        .child(label(fault, sans(12.5, 18.75, 400.0), p.ink3.c()).truncate());
+    row()
+        .key("page-fault")
+        .w_full()
+        .py(10.0)
+        .pl(16.0)
+        .pr(10.0)
+        .gap(10.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(words)
+        .children(
+            (asked != Asked::Sent)
+                .then(|| button(p, "Ask for a fix", false, 32.0).key("page-fix").on_press(page::ask_for_fix)),
+        )
+        .child(icon_button(p, &icons::CLOSE).help("Close").key("page-fault-close").on_press(page::ignore_fault))
 }
 
 fn when(at: f64, now: f64) -> String {
@@ -61,10 +105,17 @@ fn when(at: f64, now: f64) -> String {
 /// The page wants to call a tool (`questionCard`). It takes no focus and no keys: the page picks
 /// the moment, and the person may be typing in it.
 fn question(p: &Palette, call: &Call) -> El {
+    let sends = call.message.is_some();
     let args = serde_json::from_str::<serde_json::Value>(&call.args_json)
         .and_then(|args| serde_json::to_string_pretty(&args))
         .unwrap_or_else(|_| call.args_json.clone());
-    let says = format!("This page wants to call {} on {}", call.tool, call.server);
+    let args = call.message.clone().unwrap_or(args);
+    let says = if sends {
+        "This page wants to send a message to the project chat, as you".to_owned()
+    } else {
+        format!("This page wants to call {} on {}", call.tool, call.server)
+    };
+    let words = if sends { sans(14.0, 21.0, 400.0) } else { mono(12.5, 18.75, 400.0) };
     let press = |button: El, grant: ArtifactToolGrant| button.on_press(move |s: &mut State| page::answer(s, grant));
     col()
         .w_full()
@@ -77,33 +128,41 @@ fn question(p: &Palette, call: &Call) -> El {
                 .w_full()
                 .gap(10.0)
                 .items_center()
-                .child(icon(&icons::LOCK, 15.0, p.ink.c()))
+                .child(icon(if sends { &icons::CHAT } else { &icons::LOCK }, 15.0, p.ink.c()))
                 .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0)),
         )
-        .child(
-            col()
-                .key("page-question-args")
-                .w_full()
-                .max_h(180.0)
-                .py(10.0)
-                .px(12.0)
-                .radius(tokens::RADIUS_CONTROL)
-                .fill(p.sunken.c())
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(label(args, mono(12.5, 18.75, 400.0), p.ink.c()).wrap().selectable(true).w_full()),
-        )
+        .child(asked_text(p, args, words).key("page-question-args"))
         .child(
             row()
                 .w_full()
                 .gap(8.0)
                 .items_center()
                 .child(el().grow(1.0))
-                .child(press(quiet_button(p, "Deny"), ArtifactToolGrant::None).key("page-deny"))
                 .child(
-                    press(button(p, "Always for this page", false, 32.0), ArtifactToolGrant::Always).key("page-always"),
+                    press(quiet_button(p, if sends { "Cancel" } else { "Deny" }), ArtifactToolGrant::None)
+                        .key("page-deny"),
                 )
-                .child(press(button(p, "Allow once", true, 32.0), ArtifactToolGrant::Once).key("page-once")),
+                .children((!sends).then(|| {
+                    press(button(p, "Always for this page", false, 32.0), ArtifactToolGrant::Always).key("page-always")
+                }))
+                .child(
+                    press(button(p, if sends { "Send" } else { "Allow once" }, true, 32.0), ArtifactToolGrant::Once)
+                        .key("page-once"),
+                ),
         )
+}
+
+/// The text that a question is about. A long one scrolls.
+pub fn asked_text(p: &Palette, text: String, font: rune::TextStyle) -> El {
+    col()
+        .w_full()
+        .max_h(180.0)
+        .py(10.0)
+        .px(12.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.sunken.c())
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(label(text, font, p.ink.c()).wrap().selectable(true).w_full())
 }
 
 /// A thread put a page in the side panel, or took it out. The button turns that around, whoever

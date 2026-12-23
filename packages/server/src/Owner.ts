@@ -3,14 +3,20 @@ import { Controls, type ControlsPatch, patchControls } from "@farstep/contract/C
 import {
   EMPTY_MODEL_SETTINGS,
   ModelSettings,
-  type Provider,
+  Provider,
   ProviderModels,
 } from "@farstep/contract/Credential";
 import { ProjectCustomization } from "@farstep/contract/Customization";
-import { DEFAULT_PREFERENCES, Preferences } from "@farstep/contract/Preferences";
+import {
+  commitAuthor,
+  DEFAULT_PREFERENCES,
+  fromStored,
+  Preferences,
+  StoredPreferences,
+} from "@farstep/contract/Preferences";
 import { Environment } from "@farstep/contract/Environment";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
-import { CloudflareAccount, CloudflareCostReport } from "@farstep/contract/Cloudflare";
+import { GitHostInfo } from "@farstep/contract/GitHosts";
 import { LinearWorkspace } from "@farstep/contract/Linear";
 import {
   CredentialId,
@@ -27,11 +33,13 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as McpConnections from "./lib/McpConnections.ts";
 import type { OwnClient } from "./lib/McpAuth.ts";
 import * as Team from "./lib/Team.ts";
+import { CostRecord, DeployRecord } from "./lib/Vault.ts";
 import { ShadowRecord } from "@farstep/contract/SystemOne";
 
 /** A project as the owner's list holds it. */
@@ -44,6 +52,9 @@ export const ProjectRef = Schema.Struct({
 export type ProjectRef = typeof ProjectRef.Type;
 
 const Ids = Schema.Array(Schema.String);
+
+/** The model ids a provider offered at `checkedAt`; none when they could not be read. */
+const DefaultList = Schema.Struct({ models: Ids, checkedAt: Schema.Number });
 
 /** Sealed (AES-GCM) secret values of one environment, by secret name. */
 const SealedValues = Schema.Record(Schema.String, Schema.String);
@@ -104,27 +115,10 @@ export const LinearAuthRecord = Schema.Struct({
 
 export type LinearAuthRecord = typeof LinearAuthRecord.Type;
 
-/** The Cloudflare account projects deploy to; the token sealed by the data key. */
-export const CloudflareRecord = Schema.Struct({
-  account: CloudflareAccount,
-  token: Schema.String,
-  connectedAt: Schema.Number,
-});
+/** A connected Git host; the token sealed by the data key. */
+export const GitHostRecord = Schema.Struct({ ...GitHostInfo.fields, token: Schema.String });
 
-export type CloudflareRecord = typeof CloudflareRecord.Type;
-
-/**
- * What reads this Farstep's own Cloudflare usage: the token sealed by the data key, and the last
- * report. An empty token: the installer's (FARSTEP_USAGE_TOKEN) read it.
- */
-export const CloudflareCostRecord = Schema.Struct({
-  token: Schema.String,
-  report: CloudflareCostReport,
-  /** The token is the one for deploys, so it goes when that one goes. */
-  shared: Schema.optionalKey(Schema.Boolean),
-});
-
-export type CloudflareCostRecord = typeof CloudflareCostRecord.Type;
+export type GitHostRecord = typeof GitHostRecord.Type;
 
 /** Which thread works on a Linear agent session. */
 export const LinearSessionLink = Schema.Struct({
@@ -167,6 +161,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
           Effect.flatMap((list) => kv.put(Ids, key, list.includes(id) ? list : [...list, id])),
         );
 
+      const gitHosts = kv
+        .get(Schema.Array(GitHostRecord), "git-hosts")
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<GitHostRecord> => [])));
+
       const removeId = (key: string, id: string) =>
         ids(key).pipe(
           Effect.flatMap((list) =>
@@ -177,6 +175,10 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             ),
           ),
         );
+
+      const preferences = kv
+        .get(StoredPreferences, "preferences")
+        .pipe(Effect.map(Option.match({ onNone: () => DEFAULT_PREFERENCES, onSome: fromStored })));
 
       const teamSpend = Effect.gen(function* () {
         const month = Team.monthOf(Date.now());
@@ -191,6 +193,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         return spend;
       });
+
+      const trial = kv.get(Schema.Boolean, "trial").pipe(Effect.map(Option.getOrElse(() => false)));
 
       return {
         /* ---------- this person's MCP connections: tokens live here and only here ---------- */
@@ -293,12 +297,28 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               .pipe(Effect.orDie);
           }),
 
-        preferences: () =>
-          kv
-            .get(Preferences, "preferences")
-            .pipe(Effect.map(Option.getOrElse(() => DEFAULT_PREFERENCES))),
+        preferences: () => preferences,
 
-        savePreferences: (value: Preferences) => kv.put(Preferences, "preferences", value),
+        /** An older app does not know every key: what it leaves out stays. */
+        savePreferences: (value: Preferences) =>
+          Effect.flatMap(preferences, (before) =>
+            kv.put(Preferences, "preferences", { ...before, ...value }),
+          ),
+
+        /** The zone of the device the person used last. */
+        noteTimeZone: (timeZone: string) => kv.put(Schema.String, "device-zone", timeZone),
+
+        /** What agents need to know of the person they work for, next to the preferences. */
+        person: () =>
+          Effect.gen(function* () {
+            const saved = yield* preferences;
+            const device = yield* kv.get(Schema.String, "device-zone");
+
+            return {
+              timeZone: saved.timeZone?.trim() || Option.getOrNull(device),
+              commit: commitAuthor(saved),
+            };
+          }),
 
         modelSettings: () =>
           kv
@@ -309,10 +329,11 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         saveModelSettings: (value: ModelSettings) =>
           kv.get(ModelSettings, "model-settings").pipe(
             Effect.flatMap((before) => {
+              const { defaults: _, ...changes } = value;
               const saved = Option.getOrElse(before, () => EMPTY_MODEL_SETTINGS);
 
               return kv.put(ModelSettings, "model-settings", {
-                ...value,
+                ...changes,
                 favorites: value.favorites ?? saved.favorites,
                 claudeChats: value.claudeChats ?? saved.claudeChats,
               });
@@ -419,24 +440,43 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               Effect.map(Option.getOrNull),
             ),
 
-        /* ---------- Cloudflare: where projects deploy ---------- */
+        /* ---------- Git hosts beside github.com ---------- */
 
-        cloudflare: () => kv.get(CloudflareRecord, "cloudflare").pipe(Effect.map(Option.getOrNull)),
+        gitHosts: () => gitHosts,
 
-        saveCloudflare: (record: CloudflareRecord) =>
-          kv.put(CloudflareRecord, "cloudflare", record),
+        saveGitHost: (record: GitHostRecord) =>
+          gitHosts.pipe(
+            Effect.flatMap((all) =>
+              kv.put(Schema.Array(GitHostRecord), "git-hosts", [
+                ...all.filter((host) => host.address !== record.address),
+                record,
+              ]),
+            ),
+          ),
+
+        forgetGitHost: (address: string) =>
+          gitHosts.pipe(
+            Effect.flatMap((all) =>
+              kv.put(
+                Schema.Array(GitHostRecord),
+                "git-hosts",
+                all.filter((host) => host.address !== address),
+              ),
+            ),
+          ),
+
+        /* ---------- Cloudflare: tokens from before the Vault Worker ---------- */
+
+        cloudflare: () => kv.get(DeployRecord, "cloudflare").pipe(Effect.map(Option.getOrNull)),
 
         forgetCloudflare: () => kv.remove("cloudflare"),
 
-        /* ---------- Cloudflare: what this Farstep costs ---------- */
-
         cloudflareCost: () =>
-          kv.get(CloudflareCostRecord, "cloudflare-cost").pipe(Effect.map(Option.getOrNull)),
-
-        saveCloudflareCost: (record: CloudflareCostRecord) =>
-          kv.put(CloudflareCostRecord, "cloudflare-cost", record),
+          kv.get(CostRecord, "cloudflare-cost").pipe(Effect.map(Option.getOrNull)),
 
         forgetCloudflareCost: () => kv.remove("cloudflare-cost"),
+
+        /* ---------- deploys from GitHub ---------- */
 
         /** The projects that deploy a GitHub repository after each merge. */
         githubDeploys: (slug: string) => ids(`github:deploys:${slug.toLowerCase()}`),
@@ -453,6 +493,22 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
             for (const slug of after)
               yield* addId(`github:deploys:${slug.toLowerCase()}`, projectId);
+          }),
+
+        /** The projects that use a GitHub repository: they hear of its issues and changes. */
+        githubProjects: (slug: string) => ids(`github:projects:${slug.toLowerCase()}`),
+
+        noteGithubProjects: (
+          projectId: string,
+          before: ReadonlyArray<string>,
+          after: ReadonlyArray<string>,
+        ) =>
+          Effect.gen(function* () {
+            for (const slug of before)
+              yield* removeId(`github:projects:${slug.toLowerCase()}`, projectId);
+
+            for (const slug of after)
+              yield* addId(`github:projects:${slug.toLowerCase()}`, projectId);
           }),
 
         /* ---------- Linear ---------- */
@@ -567,6 +623,39 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         saveProviderModels: (provider: Provider, value: ProviderModels) =>
           kv.put(ProviderModels, `provider-models:${provider}`, value),
+
+        /** The lists that the default models are chosen from. They are read again on their own. */
+        defaultLists: () =>
+          Effect.forEach(Provider.literals, (provider) =>
+            kv.get(DefaultList, `default-list:${provider}`).pipe(
+              Effect.map((list) => ({
+                provider,
+                models: Option.isNone(list) ? [] : list.value.models,
+              })),
+            ),
+          ),
+
+        saveDefaultList: (provider: Provider, models: ReadonlyArray<string>) =>
+          kv.put(DefaultList, `default-list:${provider}`, { models, checkedAt: Date.now() }),
+
+        /** Which of these lists to read now. Each counts as read, so only one caller gets it. */
+        takeDueLists: (providers: ReadonlyArray<Provider>) =>
+          Effect.filter(providers, (provider) =>
+            Effect.gen(function* () {
+              const key = `default-list:${provider}`;
+              const list = yield* kv.get(DefaultList, key);
+
+              if (Option.isSome(list) && !DefaultModels.isDue(provider, list.value.checkedAt))
+                return false;
+
+              yield* kv.put(DefaultList, key, {
+                models: Option.isNone(list) ? [] : list.value.models,
+                checkedAt: Date.now(),
+              });
+
+              return true;
+            }),
+          ),
 
         /** The general `.claude/` folder as parsed by its storage scope; kept here for prompts. */
         generalCustomization: () =>
@@ -750,11 +839,37 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         watchNotifications: () => Stream.fromPubSub(notifications),
 
+        /** Whether general memory learns from what this person writes. On until they turn it off. */
+        learning: () =>
+          kv.get(Schema.Boolean, "learning").pipe(Effect.map(Option.getOrElse(() => true))),
+
+        setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
+
+        /** Whether this person takes part in the System One trial. Off until they turn it on. */
+        trial: () => trial,
+
+        /** Turning the trial off also deletes the records it kept. */
+        setTrial: (on: boolean) =>
+          Effect.gen(function* () {
+            yield* kv.put(Schema.Boolean, "trial", on);
+
+            if (on) return;
+
+            for (const [key] of yield* kv.list(ShadowRecord, "shadow:")) yield* kv.remove(key);
+          }),
+
+        /** A turn that ran while the person turned the trial off leaves no record. */
         recordShadow: (record: ShadowRecord) =>
-          kv.put(
-            ShadowRecord,
-            `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
-            record,
+          trial.pipe(
+            Effect.flatMap((on) =>
+              on
+                ? kv.put(
+                    ShadowRecord,
+                    `shadow:${record.kind}:${String(record.at).padStart(15, "0")}:${crypto.randomUUID()}`,
+                    record,
+                  )
+                : Effect.void,
+            ),
           ),
 
         shadowRecords: (kind: ShadowRecord["kind"], limit: number) =>

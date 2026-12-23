@@ -1,20 +1,43 @@
 //! Settings, Project, Environment (`Environment.ts`): the container template every
 //! thread of the project starts from.
 
-use rune::{El, col, el, row, text_input};
+use rune::{El, PopupMenu, Tx, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
 use super::parts::{
     button, elevate, icon, label, list_box, quiet_button, segmented, setting_head, window_head, window_page,
 };
-use crate::app::{State, fill_forms, run_then_reload, save_environment};
-use crate::generated::contract::{ClearSetupCache, GetSetupCachePayload, NetworkAccess};
+use crate::app::{DEFAULT_SIZE, State, fill_forms, run_then_reload, save_environment};
+use crate::generated::contract::{ClearSetupCache, GetSetupCachePayload, NetworkAccess, WorkspaceSize};
 use crate::generated::icons;
 use crate::generated::network::PACKAGE_MANAGER_HOSTS;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 
 const GITHUB: &str = "GITHUB_TOKEN";
+
+/// `SIZE_LABEL`, in `WorkspaceSize.literals` order.
+const SIZES: [(WorkspaceSize, &str, &str); 5] = [
+    (WorkspaceSize::Basic, "basic", "1/4 vCPU, 1 GB memory, 4 GB disk"),
+    (WorkspaceSize::Standard1, "standard-1", "1/2 vCPU, 4 GB memory, 8 GB disk"),
+    (WorkspaceSize::Standard2, "standard-2", "1 vCPU, 6 GB memory, 12 GB disk"),
+    (WorkspaceSize::Standard3, "standard-3", "2 vCPU, 8 GB memory, 16 GB disk"),
+    (WorkspaceSize::Standard4, "standard-4", "4 vCPU, 12 GB memory, 20 GB disk"),
+];
+
+fn size_title(size: WorkspaceSize, text: &str) -> String {
+    if size == DEFAULT_SIZE { format!("{text} (default)") } else { text.to_owned() }
+}
+
+fn pick_size(s: &mut State, tx: &mut Tx) {
+    let selected = SIZES.iter().find(|(size, ..)| *size == s.env_size).map_or("standard-1", |(_, id, _)| id);
+    let items = SIZES.iter().map(|(size, id, text)| ((*id).to_owned(), size_title(*size, text)));
+    tx.popup_menu(PopupMenu::picker(items, selected), "env-size", |s: &mut State, picked, _| {
+        if let Some((size, ..)) = SIZES.iter().find(|(_, id, _)| Some(*id) == picked) {
+            s.env_size = *size;
+        }
+    });
+}
 
 pub fn view(s: &State, p: &Palette) -> El {
     let actions = row()
@@ -30,13 +53,22 @@ pub fn view(s: &State, p: &Palette) -> El {
     );
 
     let title = |text: &str| label(text, sans(14.0, 21.0, 600.0), p.ink.c());
-    let image = col()
+    let size_text = SIZES.iter().find(|(size, ..)| *size == s.env_size).map_or("", |(_, _, text)| text);
+    let size = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(6.0)
-        .child(title("Image"))
-        .child(select_box(p, "farstep/workspace · Debian, Node 22, git, gh"));
+        .child(title("Workspace size"))
+        .child(select_box(p, &size_title(s.env_size, size_text)).key("env-size").on_press(pick_size))
+        .child(
+            label(
+                "Larger workspaces cost more. A workspace takes a new size at its next start.",
+                sans(tokens::TYPE_META, 18.75, 400.0),
+                p.ink3.c(),
+            )
+            .wrap(),
+        );
     let name = col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(6.0).child(title("Name")).child(
         field_box(p, 38.0).items_center().child(
             text_input(&s.env_name, sans(14.0, 21.0, 400.0))
@@ -47,7 +79,7 @@ pub fn view(s: &State, p: &Palette) -> El {
                 .grow(1.0),
         ),
     );
-    let pair = row().w_full().gap(16.0).child(image).child(name);
+    let pair = row().w_full().gap(16.0).child(size).child(name);
 
     let sub = sans(tokens::TYPE_META, 18.75, 400.0);
     let mut setup = col()
@@ -241,10 +273,8 @@ fn code_editor(
         .child(input)
 }
 
-/// `.network-limited`: package managers, their hosts, and the extra allowed hosts.
-fn limited(s: &State, p: &Palette) -> El {
-    let count: usize = PACKAGE_MANAGER_HOSTS.iter().map(|(_, hosts)| hosts.len()).sum();
-    let on = s.env_package_managers;
+/// `.check-row`: a checkbox with its text.
+fn check_row(p: &Palette, on: bool, text: &str) -> El {
     let check = row()
         .size(13.0, 13.0)
         .center()
@@ -252,16 +282,19 @@ fn limited(s: &State, p: &Palette) -> El {
         .fill(if on { p.signal.c() } else { p.raised.c() })
         .border(1.0, if on { p.signal.c() } else { p.ink3.c() });
     let check = if on { check.child(icon(&icons::CHECK_W24, 11.0, p.on_ink.c())) } else { check };
+    row().gap(8.0).items_center().pl(4.0).child(check).child(label(text, sans(14.0, 21.0, 400.0), p.ink.c()))
+}
+
+const WEB_PAGES_NOTE: &str = "Agents can read a page that you, a search or a page they read named. Commands and the browser reach only the hosts above, and package managers are for downloads only.";
+
+/// `.network-limited`: package managers, their hosts, and the extra allowed hosts.
+fn limited(s: &State, p: &Palette) -> El {
+    let count: usize = PACKAGE_MANAGER_HOSTS.iter().map(|(_, hosts)| hosts.len()).sum();
     let toggle_row = row()
         .gap(8.0)
         .items_center()
         .child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .pl(4.0)
-                .child(check)
-                .child(label("Allow package managers", sans(14.0, 21.0, 400.0), p.ink.c()))
+            check_row(p, s.env_package_managers, "Allow package managers")
                 .on_press(|s: &mut State| s.env_package_managers = !s.env_package_managers),
         )
         .child(
@@ -328,6 +361,11 @@ fn limited(s: &State, p: &Palette) -> El {
         );
     body.child(label("Allowed hosts", sans(14.0, 21.0, 600.0), p.ink.c()))
         .child(row().w_full().gap(8.0).items_center().children(chips).child(add))
+        .child(
+            check_row(p, s.env_web_pages, "Read web pages of other hosts")
+                .on_press(|s: &mut State| s.env_web_pages = !s.env_web_pages),
+        )
+        .child(label(WEB_PAGES_NOTE, sans(12.5, 18.75, 400.0), p.ink3.c()).wrap())
 }
 
 /// "184 MB", "1.2 GB", "12 KB" (`formatBytes` on this page).

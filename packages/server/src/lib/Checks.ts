@@ -5,6 +5,7 @@ import {
   LOG_LIMIT,
   type Check,
   type CheckSummary,
+  type Preview,
   type Pipeline,
   type PipelineState,
   type PipelineStep,
@@ -43,6 +44,12 @@ const KNOWN_SCRIPTS = ["lint", "typecheck", "test", "build"];
 
 /** The files that say how Wrangler deploys a repository. */
 export const WRANGLER_FILES = ["wrangler.jsonc", "wrangler.json", "wrangler.toml"] as const;
+
+/** The file of `cf`, Cloudflare's newer tool. It calls Wrangler, and sends the same requests. */
+export const CF_FILES = ["cloudflare.config.ts"] as const;
+
+/** The tool that a repository is set up for. */
+export type DeployTool = "wrangler" | "cf";
 
 export const LOCKFILES = [
   "bun.lock",
@@ -89,6 +96,8 @@ export const RunRequest = Schema.Struct({
   host: Schema.optionalKey(RepositoryHost),
   /** The connected Cloudflare account its deploy steps use; null or missing: none. */
   accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** The commit is a change's, and its deploy steps deploy a preview of it. */
+  preview: Schema.optionalKey(Schema.Boolean),
   /** Missing: a push. */
   trigger: Schema.optionalKey(PipelineTrigger),
   /** The one action to run; null or missing: those that listen to the trigger. */
@@ -128,8 +137,13 @@ export type Report = typeof Report.Type;
 /** The header that names the pipeline on a call from the Ci Worker, as JSON of a RunRef. */
 export const RUN_HEADER = "x-farstep-ci-run";
 
-/** Set on a request that a step's container made: "check" or "deploy". Absent on a report. */
+/** Set on a request that a step's container made. Absent on a report. */
 export const STEP_HEADER = "x-farstep-ci-step";
+
+/** What a step's container may do on the network. */
+export const StepRole = Schema.Literals(["check", "deploy", "preview"]);
+
+export type StepRole = typeof StepRole.Type;
 
 /* ---------- steps ---------- */
 
@@ -141,7 +155,10 @@ export const StepOptions = Schema.Struct({
   env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   cache: Schema.optionalKey(Schema.Struct({ inputs: Schema.Array(Schema.String) })),
   config: Schema.optionalKey(Schema.Struct({ timeout: Schema.optionalKey(Schema.Number) })),
-  /** Runs only on the default branch, and is the only step that can use the Cloudflare token. */
+  /**
+   * The only step that can use the Cloudflare token. On the default branch it deploys; for a
+   * change it deploys the change's preview; on other branches it does not run.
+   */
   deploy: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -186,6 +203,7 @@ export const stepCommand = (
     readonly branch: string;
     readonly sha: string;
     readonly accountId?: string | null;
+    readonly preview?: boolean;
   },
 ) => {
   const values: Record<string, string> = {};
@@ -200,6 +218,8 @@ export const stepCommand = (
     values["CLOUDFLARE_API_TOKEN"] = TOKEN_PLACEHOLDER;
 
     if (facts.accountId != null) values["CLOUDFLARE_ACCOUNT_ID"] = facts.accountId;
+
+    if (facts.preview === true) values["FARSTEP_PREVIEW"] = "true";
   }
 
   for (const [name, value] of Object.entries(options.env ?? {})) {
@@ -241,12 +261,12 @@ const packageManager = (lockfile: string | null) => {
 
 /**
  * What a repository without a CI file gets: install, then its known package.json
- * scripts. `deploys`: then its `deploy` script, or Wrangler when it has a Wrangler file.
+ * scripts. `deploys`: then its `deploy` script, or the tool whose file it has.
  */
 export const defaultSteps = (
   packageJson: string | null,
   lockfile: string | null,
-  deploys: { readonly wrangler: boolean } | null = null,
+  deploys: { readonly tool: DeployTool | null } | null = null,
 ) => {
   const manifest =
     packageJson === null
@@ -265,9 +285,9 @@ export const defaultSteps = (
       ? null
       : scripts["deploy"] !== undefined
         ? `${manager.run} deploy`
-        : deploys.wrangler
-          ? "npx --yes wrangler deploy"
-          : null;
+        : deploys.tool === null
+          ? null
+          : `npx --yes ${deploys.tool} deploy`;
 
   const deploy: StepOptions | null =
     deployCommand === null ? null : { name: "deploy", command: deployCommand, deploy: true };
@@ -300,7 +320,7 @@ export const keepLog = (text: string) => {
 };
 
 /** Why a pipeline that had to deploy did not. */
-export const NO_DEPLOY_NOTE = `Nothing says how to deploy this repository. Add a Wrangler file (wrangler.jsonc), a deploy script in package.json, or a step with deploy: true in ${CI_FILE}.`;
+export const NO_DEPLOY_NOTE = `Nothing says how to deploy this repository. Add a Wrangler file (wrangler.jsonc) or cloudflare.config.ts, a deploy script in package.json, or a step with deploy: true in ${CI_FILE}.`;
 
 const HOSTNAME = "(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}";
 
@@ -310,9 +330,12 @@ const OWN_ADDRESS = new RegExp(
   "g",
 );
 
-/** Wrangler's line for a custom domain or a route: `  shop.example.com (custom domain)`. */
+/**
+ * Wrangler's line for a custom domain or a route: `  shop.example.com (custom domain)`. `cf` draws
+ * a line at its left.
+ */
 const DOMAIN_LINE = new RegExp(
-  `^\\s*(${HOSTNAME})(?:/\\*)? \\((?:custom domain|zone name: )`,
+  `^[\\s|│]*(${HOSTNAME})(?:/\\*)? \\((?:custom domain|zone name: )`,
   "gm",
 );
 
@@ -433,6 +456,33 @@ export const summaryOf = (pipeline: Pipeline): CheckSummary => {
     checks: pipeline.steps.map((item) => checkOf(item, live)),
     pipelineId: pipeline.id,
     updatedAt: pipeline.endedAt ?? pipeline.startedAt ?? pipeline.createdAt,
+  };
+};
+
+/** How a change's preview stands, from its newest pipeline and what runs at its addresses. */
+export const previewOf = (
+  newest: Pipeline | undefined,
+  served: Pick<Preview, "sha" | "addresses" | "left">,
+): Preview => {
+  const { sha, addresses, left } = served;
+  const step = newest?.steps.find((item) => item.kind === "preview");
+  const live = newest?.state === "queued" || newest?.state === "running";
+
+  const state =
+    live && step?.state !== "success"
+      ? "building"
+      : step?.state === "success" && newest?.sha === sha
+        ? "ready"
+        : step?.state === "failure"
+          ? "failed"
+          : "none";
+
+  return {
+    state,
+    sha,
+    addresses,
+    left,
+    note: step?.state === "skipped" ? (newest?.note ?? null) : null,
   };
 };
 

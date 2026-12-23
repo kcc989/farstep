@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compactAt, compactionFor, RESERVE_TOKENS, type ThreadKind } from "./ContextBudget.ts";
 
-/**
- * What `compactAt` must return once its rule is written: window, kind, size. The test of the rule
- * comes with it (see compactAt's TODO); the test below already checks the bounds on these rows.
- */
+/** Window, kind of thread, and the size at which it compacts. */
 const RULE: ReadonlyArray<readonly [number, ThreadKind, number]> = [
   // A worker on a 1M model compacts near 400K, as Claude Code does.
   [1_000_000, "worker", 400_000],
@@ -29,11 +26,8 @@ const settingsOf = (window: number, kind: ThreadKind) => {
 };
 
 describe("compactAt", () => {
-  it("leaves room for the answer and is never negative", () => {
-    for (const [window, kind] of RULE) {
-      expect(compactAt(window, kind)).toBeLessThanOrEqual(Math.max(0, window - RESERVE_TOKENS));
-      expect(compactAt(window, kind)).toBeGreaterThanOrEqual(0);
-    }
+  it("is the cap of the kind, or the window less the reserve", () => {
+    for (const [window, kind, size] of RULE) expect(compactAt(window, kind)).toBe(size);
   });
 });
 

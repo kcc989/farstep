@@ -6,11 +6,16 @@ import { Html } from "effect/ui/html";
 import {
   doneCount,
   doneSteps,
+  FIRST_STEPS,
+  keepFirstMessage,
+  keepStep,
+  laterStepsFor,
+  type LaterStep,
   MarkOnboarding,
-  REQUIRED_STEPS,
+  readFirstMessage,
+  readStep,
   SetupStep,
   starterPrompts,
-  stepsFor,
 } from "../client/Onboarding.ts";
 import { holdChat, newProjectId } from "../client/PendingChat.ts";
 import {
@@ -24,18 +29,20 @@ import {
   ListProjects,
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
-import { icon } from "../ui/Icons.ts";
+import { icon, type IconName } from "../ui/Icons.ts";
+import { modelName } from "../ui/View.ts";
+import { SignInStep } from "./Account.ts";
 import { CloudflareSection } from "./Cloudflare.ts";
 import { CredentialsPage } from "./Credentials.ts";
 import { IntegrationsPage } from "./Integrations.ts";
-import { newChatOptions, readNewChatModel } from "./Pages.ts";
+import { choiceOf, newChatOptions, readNewChatModel } from "./Pages.ts";
 import { PreferencesPage } from "./Preferences.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
 const Message = UiSchema.TaggedEnum({
   PickedStep: { step: SetupStep },
-  ClickedSkipAll: {},
+  ClickedLeave: {},
   ChangedDraft: { text: Schema.String },
   PickedStarter: { text: Schema.String },
   /** choice is the model as "credentialId|model", as on Home, or "" when there is none. */
@@ -49,6 +56,7 @@ type H = Html.H<Msg>;
 
 const stepTitle = {
   model: "Connect a model",
+  account: "Save your sign-in",
   tools: "Connect GitHub and Linear",
   deploys: "Choose where projects deploy",
   you: "Tell agents about you",
@@ -57,54 +65,74 @@ const stepTitle = {
 
 const stepSub = {
   model:
-    "Sign in with a subscription you already pay for, or add an API key. Agents need at least one model.",
+    "This is what answers you. Sign in with a plan you already pay for, or add an API key. One is enough, and you can add more later.",
+  account:
+    "Only this browser is signed in now. With a passkey you can sign in again, here and on your other devices.",
   tools:
-    "Optional. Agents open pull requests, answer reviews and pick up Linear issues once these are connected. You can do this later in Settings > Tools.",
+    "With GitHub, agents open pull requests and answer reviews. With Linear, they pick up issues.",
   deploys:
-    "Optional. Connect the Cloudflare account that your projects go live on. It can be the account that runs Farstep, or another one.",
-  you: "Optional. A few lines about you and how you like answers. They go into every chat and thread.",
+    "Connect the Cloudflare account that your projects go live on. It can be the account that runs Farstep, or another one.",
+  you: "A few lines about you and how you like answers. They go into every chat and thread.",
   chat: "Ask anything. A chat can search the web, write and run code, and make pages you can share.",
 } as const satisfies Record<SetupStep, string>;
 
-const next = (steps: ReadonlyArray<SetupStep>, step: SetupStep, by: number): SetupStep =>
-  steps[Math.min(Math.max(steps.indexOf(step) + by, 0), steps.length - 1)] ?? step;
+const row = (
+  h: H,
+  step: SetupStep,
+  mark: string,
+  glyph: IconName | null,
+  current: SetupStep,
+  done: boolean,
+) =>
+  h.li.key(step).children(
+    h.button
+      .class("welcome-step", step === current && "current", done && "done")
+      .attr("type", "button")
+      .attr("aria-current", step === current ? "step" : undefined)
+      .attr("aria-label", `${stepTitle[step]}${done ? ", done" : ""}`)
+      .on("click", Message.PickedStep({ step }))
+      .children(
+        h.span
+          .class("welcome-step-mark")
+          .attr("aria-hidden", "true")
+          .children(done ? icon(h, "check", 13, 2.4) : glyph === null ? mark : icon(h, glyph, 12)),
+        h.span.class("welcome-step-text").children(stepTitle[step]),
+      ),
+  );
 
+const laterIcon = {
+  tools: "plug",
+  deploys: "cloud",
+  you: "person",
+} as const satisfies Record<LaterStep, IconName>;
+
+/** The three steps to a first answer, then what can wait. */
 const rail = (
   h: H,
-  steps: ReadonlyArray<SetupStep>,
+  later: ReadonlyArray<LaterStep>,
   current: SetupStep,
   done: ReadonlySet<SetupStep>,
 ) =>
-  h.ol.class("welcome-steps").children(
-    steps.map((step, index) =>
-      h.li.key(step).children(
-        h.button
-          .class("welcome-step", step === current && "current", done.has(step) && "done")
-          .attr("type", "button")
-          .attr("aria-current", step === current ? "step" : undefined)
-          .on("click", Message.PickedStep({ step }))
-          .children(
-            h.span
-              .class("welcome-step-mark")
-              .attr("aria-hidden", "true")
-              .children(done.has(step) ? icon(h, "check", 13, 2.4) : String(index + 1)),
-            h.span
-              .class("welcome-step-text")
-              .children(
-                h.span.class("welcome-step-name").children(stepTitle[step]),
-                !REQUIRED_STEPS.has(step) && step !== "chat"
-                  ? h.span.class("welcome-step-meta").children("Optional")
-                  : null,
-              ),
+  h.div
+    .class("welcome-rail")
+    .children(
+      h.ol
+        .class("welcome-steps")
+        .children(
+          FIRST_STEPS.map((step, index) =>
+            row(h, step, String(index + 1), null, current, done.has(step)),
           ),
-      ),
-    ),
-  );
+        ),
+      h.p.class("welcome-later").children("When you have time"),
+      h.ul
+        .class("welcome-steps")
+        .children(later.map((step) => row(h, step, "", laterIcon[step], current, done.has(step)))),
+    );
 
 /**
- * The welcome flow for a new deployment: connect a model, then GitHub and
- * Linear, then the Cloudflare account for deploys, then preferences, then a first chat. Each step embeds the settings
- * page it stands for, so what is set here is what Settings shows.
+ * The welcome flow for a new deployment: connect a model, save the sign-in, start a first chat.
+ * GitHub and Linear, the account for deploys and preferences are beside it, for later. The steps
+ * embed the settings page they stand for, so what is set here is what Settings shows.
  */
 export const WelcomePage = Html.component({
   name: "WelcomePage",
@@ -126,16 +154,18 @@ export const WelcomePage = Html.component({
 })
   .make({
     init: ($) =>
-      $.set({ step: "model", draft: "" }).run(
+      $.set({ step: readStep(), draft: readFirstMessage() }).run(
         MarkOnboarding.make({ mark: "seen" }).pipe(Command.asNoop),
       ),
     update: {
-      PickedStep: ($, { step }) => $.evolve({ step }),
-      ClickedSkipAll: ($) =>
-        $.run(
-          MarkOnboarding.make({ mark: "done" }).pipe(Command.asNoop),
-          Navigation.Home.push().pipe(Command.map(() => Message.Navigated())),
-        ),
+      PickedStep: ($, { step }) => {
+        keepStep(step);
+
+        return $.evolve({ step });
+      },
+      // Home keeps a card with what is next, which the person can close.
+      ClickedLeave: ($) =>
+        $.run(Navigation.Home.push().pipe(Command.map(() => Message.Navigated()))),
       ChangedDraft: ($, { text }) => $.evolve({ draft: text }),
       PickedStarter: ($, { text }) => $.evolve({ draft: text }),
       /** As on Home: open the chat's page at once; that page makes the chat and sends. */
@@ -148,8 +178,9 @@ export const WelcomePage = Html.component({
 
         holdChat(projectId, { text, files: [], choice });
 
+        keepFirstMessage("");
+
         return $.evolve({ draft: "" }).run(
-          MarkOnboarding.make({ mark: "done" }).pipe(Command.asNoop),
           Navigation.Chat.push({ params: { projectId } }).pipe(
             Command.map(() => Message.Navigated()),
           ),
@@ -162,6 +193,8 @@ export const WelcomePage = Html.component({
 
       const github = AsyncResult.getOrElse(h.queries.github, () => null);
 
+      const member = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
+
       const done = doneSteps({
         credentials,
         github,
@@ -169,19 +202,25 @@ export const WelcomePage = Html.component({
         cloudflare: AsyncResult.getOrElse(h.queries.cloudflare, () => null),
         preferences: AsyncResult.getOrElse(h.queries.preferences, () => null),
         projects: AsyncResult.getOrElse(h.queries.projects, () => null),
+        member,
       });
 
       const hasModel = done.has("model");
+      const later = laterStepsFor(member?.role ?? null);
+      const isLater = !FIRST_STEPS.includes(model.step);
 
-      const steps = stepsFor(AsyncResult.getOrElse(h.queries.me, () => null)?.member.role ?? null);
-
-      // A member never lands on the admin-only step, even from an old link.
-      const step = steps.includes(model.step) ? model.step : (steps[0] ?? model.step);
+      // A member never lands on an admin-only step, even from an old link.
+      const step = isLater && !later.some((one) => one === model.step) ? "you" : model.step;
+      const path = isLater ? later : FIRST_STEPS;
+      const before = path[path.findIndex((one) => one === step) - 1];
+      const after = path[path.findIndex((one) => one === step) + 1];
 
       const body = (() => {
         switch (step) {
           case "model":
             return CredentialsPage(h, { key: "welcome-credentials" });
+          case "account":
+            return SignInStep(h, { key: "welcome-account" });
           case "tools":
             return IntegrationsPage(h, {
               key: "welcome-integrations",
@@ -197,7 +236,7 @@ export const WelcomePage = Html.component({
               hasModel,
               github: github?.app != null,
               credentials,
-              choice: firstChatChoice(
+              model: firstChatModel(
                 credentials ?? [],
                 AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS),
               ),
@@ -205,55 +244,67 @@ export const WelcomePage = Html.component({
         }
       })();
 
-      const last = step === steps[steps.length - 1];
-
       return h.section.class("page welcome").children(
-        h.div.class("welcome-head").children(
-          h.div.children(
-            h.p.class("welcome-kicker").children("Welcome to Farstep"),
-            h.h1.class("page-title").children("Let's get you set up"),
-            h.p
-              .class("page-sub")
-              .children(
-                `${doneCount(steps, done)} of ${steps.length} done. Every step can be changed later in Settings.`,
-              ),
+        h.div
+          .class("welcome-head")
+          .children(
+            h.div.children(
+              h.h1.class("page-title").children("Welcome to Farstep"),
+              h.p
+                .class("page-sub")
+                .children(
+                  doneCount(FIRST_STEPS, done) === FIRST_STEPS.length
+                    ? "You are set up. The rest can wait, and all of it is in Settings too."
+                    : "Three short steps to your first answer. You can change all of it later in Settings.",
+                ),
+            ),
+            h.button
+              .class("button button-quiet")
+              .attr("type", "button")
+              .on("click", Message.ClickedLeave())
+              .children("Finish later"),
           ),
-          h.button
-            .class("button button-quiet")
-            .attr("type", "button")
-            .on("click", Message.ClickedSkipAll())
-            .children(hasModel ? "Finish later" : "Skip setup"),
-        ),
         h.div.class("welcome-body").children(
-          rail(h, steps, step, done),
+          rail(h, later, step, done),
           h.div.class("welcome-panel").children(
             h.div
               .class("welcome-panel-head")
               .children(
                 h.h2.class("welcome-panel-title").children(stepTitle[step]),
                 h.p.class("welcome-panel-sub").children(stepSub[step]),
+                step === "model" && !hasModel && model.draft.trim() !== ""
+                  ? h.p
+                      .class("welcome-panel-sub")
+                      .children("Your message is kept. You send it in step 3.")
+                  : null,
               ),
             h.div.class("welcome-embed").children(body),
-            last
+            step === "chat"
               ? null
               : h.div.class("welcome-nav").children(
-                  step === steps[0]
-                    ? h.span.class("spacer")
+                  before === undefined
+                    ? null
                     : h.button
                         .class("button button-quiet")
                         .attr("type", "button")
-                        .on("click", Message.PickedStep({ step: next(steps, step, -1) }))
+                        .on("click", Message.PickedStep({ step: before }))
                         .children("Back"),
                   h.span.class("spacer"),
                   h.button
-                    .class(
-                      "button",
-                      (done.has(step) || !REQUIRED_STEPS.has(step)) && "button-primary",
-                    )
+                    .class("button", done.has(step) && "button-primary")
                     .attr("type", "button")
-                    .on("click", Message.PickedStep({ step: next(steps, step, 1) }))
+                    .on(
+                      "click",
+                      after === undefined
+                        ? Message.ClickedLeave()
+                        : Message.PickedStep({ step: after }),
+                    )
                     .children(
-                      done.has(step) ? "Continue" : "Skip for now",
+                      after === undefined
+                        ? "Go to Farstep"
+                        : done.has(step)
+                          ? "Continue"
+                          : "Skip for now",
                       icon(h, "arrowRight", 14),
                     ),
                 ),
@@ -276,10 +327,15 @@ export const WelcomePage = Html.component({
   );
 
 /** The model Home would start a chat on: the last pick on this device, else the first one. */
-const firstChatChoice = (
+const firstChatModel = (
   credentials: ReadonlyArray<Credential>,
   settings: typeof EMPTY_MODEL_SETTINGS,
-) => newChatOptions(credentials, settings, readNewChatModel()).current;
+) => {
+  const { current } = newChatOptions(credentials, settings, readNewChatModel());
+  const picked = choiceOf(current);
+
+  return { choice: current, name: picked === null ? "" : modelName(picked.model) };
+};
 
 const firstChat = (
   h: H,
@@ -288,13 +344,13 @@ const firstChat = (
     hasModel,
     github,
     credentials,
-    choice,
+    model: { choice, name },
   }: {
     readonly draft: string;
     readonly hasModel: boolean;
     readonly github: boolean;
     readonly credentials: ReadonlyArray<Credential> | null;
-    readonly choice: string;
+    readonly model: { readonly choice: string; readonly name: string };
   },
 ) => {
   if (!hasModel)
@@ -346,11 +402,7 @@ const firstChat = (
         h.div.class("composer-row").children(
           h.span
             .class("composer-hint")
-            .children(
-              choice === ""
-                ? "Starts on your default model"
-                : `Starts on ${choice.split("|")[1] ?? "your default model"}`,
-            ),
+            .children(name === "" ? "Starts on your default model" : `Starts on ${name}`),
           h.span.class("spacer"),
           h.button
             .class("send-button")

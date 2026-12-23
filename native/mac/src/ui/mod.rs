@@ -4,14 +4,17 @@
 mod account;
 mod accounts;
 mod app_general;
+mod automations;
 mod cards;
 mod chat;
 mod composer;
 mod context;
 pub(crate) mod controls;
+mod edits;
 mod environment;
 mod flat;
 mod general;
+mod goals;
 mod home;
 mod integrations;
 mod issues;
@@ -20,17 +23,19 @@ mod look;
 mod mcp;
 mod mcp_input;
 mod memory;
+mod merging;
 mod models;
 mod page;
 pub mod parts;
 mod plugins;
 mod preferences;
+mod principles;
 mod projects;
 mod prose;
 mod reactions;
 mod repos;
+mod review;
 mod reviews;
-mod schedules;
 mod share;
 pub(crate) mod sidebar;
 mod skills;
@@ -41,6 +46,7 @@ mod team;
 pub(crate) mod thread;
 mod tools;
 mod usage;
+mod user_menu;
 mod window;
 
 use rune::{Cx, El, col, row};
@@ -82,6 +88,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let hidden = s.sidebar_hidden;
     // What the page and a thread beside it have together.
     let space = window - sizes::sidebar(s);
+    let page_room = if split { space - sizes::beside(s, space) } else { space };
     let show = hidden.then(|| {
         sidebar::toggle(&p, "Show sidebar").pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None)
     });
@@ -109,7 +116,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                     row()
                         .w_full()
                         .h_full()
-                        .child(side(page, &p, split, window, title_at))
+                        .child(side(page, &p, split, window, page_room, title_at))
                         .children(second.map(|second| beside(second, &p, sizes::beside(s, space))))
                         .children(second.map(|_| {
                             let width = sizes::beside(s, space);
@@ -134,14 +141,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(layer::view(s, &p, cx.window_height()))
 }
 
-/// One side: its screen, with a chat's title `title_at` from the left, and the pointer over it puts it in use.
-fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
+/// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer over it puts it in use.
+fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32) -> El {
     let right = s.right;
     let sheet = match &s.route {
+        _ if s.data.denied => account::gate(s, p),
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
-        Route::Thread(..) => thread::view(s, p, split, title_at),
+        Route::Thread(..) => thread::view(s, p, split, room, title_at),
         Route::Usage => usage::view(s, p),
         Route::Plugins(project_id, part) => plugins::view(s, p, project_id.as_deref(), *part),
         // These stand over the page (`window.rs`).
@@ -157,7 +165,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
         | Route::Environment(_)
         | Route::ProjectControls(_)
         | Route::ReviewAgents(_)
-        | Route::Schedules(_) => col(),
+        | Route::Automations(_) => col(),
     };
 
     col()
@@ -181,7 +189,7 @@ fn beside(s: &State, p: &Palette, width: f32) -> El {
         .key("beside-close")
         .on_press(crate::beside::close)
         .pin(Some(14.0), Some(10.0), None, None);
-    side(s, p, true, crate::beside::ROOM, 54.0)
+    side(s, p, true, crate::beside::ROOM, width, 54.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
         .border_layout()
         .grow(0.0)

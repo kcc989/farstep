@@ -28,19 +28,46 @@ You need macOS or Linux, git.
    npx farstep
    ```
 
-2. Choose the browser sign-in and approve it on Cloudflare. It asks only for the permissions that Farstep needs. If you prefer a token, paste an [API token](#api-token-permissions) instead.
+2. Answer whether Farstep may show what it costs, and whether your projects may deploy to this account. If you answer no to both, the sign-in does not ask for the permission to create tokens.
 
-3. Answer the questions about [Cloudflare Access](/deploy/access/) and [your own domain](/deploy/domain/). You can skip both and add them later.
+3. Choose the browser sign-in and approve it on Cloudflare. It asks only for the permissions that Farstep needs. If you prefer a token, paste an [API token](#api-token-permissions) instead.
 
-4. Open the claim link that the setup prints at the end:
+4. Say whether you want to set up [your own domain](/deploy/domain/) or [Cloudflare Access](/deploy/access/) now. You can do both later.
+
+5. Open the claim link that the setup prints at the end:
 
    ```txt
    https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
    ```
 
-The code and your answers are in `~/.farstep/copies/<name>`. Keep that folder, because you need it to [update or remove](/deploy/update/) the copy. `npx farstep --check` runs every check and does not deploy.
+The code and your answers are in `~/.farstep/copies/<name>`. Keep that folder, because you need it to [update or remove](/deploy/update/) the copy. `npx farstep --check` runs every check and does not deploy. The whole log of a deploy is in `deploy.log` in that folder.
 
 To work in a checkout of your own, clone the repository and run `bun install && bun run setup` there.
+
+</TabItem>
+<TabItem label="With your coding agent">
+
+Your agent runs the installer and explains each step. You need macOS or Linux, and an agent that can run commands on your machine, such as Claude Code or Codex. Paste this:
+
+```txt
+Install Farstep (https://github.com/kcc989/farstep) on my Cloudflare account.
+Use plain words, tell me only what I must know or do, and do not show me the full log.
+
+1. Check that this is macOS or Linux, with git and Node 20 or newer. Ask me before you install anything that is missing.
+2. Tell me that I need the Workers Paid plan ($5 a month) and R2 turned on in Cloudflare. Then ask me, in one message:
+   - What is the name for this copy? (default: farstep)
+   - May Farstep show me what it costs? This makes a token that can only read usage. (default: no)
+   - May my projects deploy to this Cloudflare account? This makes a token that can change Workers there. (default: no)
+3. Run this command with my answers. It takes 5 to 15 minutes, so run it in the background and write its output to a log file:
+   FARSTEP_COST=off FARSTEP_DEPLOYS=off npx --yes farstep --name farstep --yes
+4. The log shows a Cloudflare address and a code, and the page can open by itself. Give me both and wait. I sign in and approve it myself, within 5 minutes. Never do that for me, and never ask me for a password or an API token.
+5. If the command stops, tell me in one sentence what I must do, with the link from the log. When I am done, run the same command again: it goes on from there. If it lists several Cloudflare accounts, ask me which one, and put CLOUDFLARE_ACCOUNT_ID=<id> before the command.
+6. At the end, give me the claim link from the log. I open it myself, because the first device that opens it becomes the owner. Do not open it, and do not send it anywhere else.
+
+Do not change Farstep's code. Do not open the .env file of the copy or the files in ~/.alchemy. Do not delete anything on Cloudflare.
+```
+
+You approve the sign-in on Cloudflare's own page, and you open the claim link. The agent does not need your password or a token. The sign-in stays on your machine, in `~/.alchemy`.
 
 </TabItem>
 <TabItem label="From a GitHub fork">
@@ -51,13 +78,13 @@ You need only a browser. GitHub Actions builds and deploys for you.
 
 2. Create an [API token](#api-token-permissions) in the Cloudflare dashboard.
 
-3. In the fork, open **Settings > Secrets and variables > Actions** and add these:
+3. In the fork, open **Settings > Environments** and make an environment named `prod`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `main`, so no other branch can read its secrets. Add these secrets and variables to it:
 
-   | Name                    | Kind     | Value                                                                 |
-   | ----------------------- | -------- | --------------------------------------------------------------------- |
-   | `CLOUDFLARE_API_TOKEN`  | Secret   | The token from step 2                                                 |
-   | `FARSTEP_CLAIM_CODE`    | Secret   | A long random string, such as the output of `openssl rand -hex 12`    |
-   | `CLOUDFLARE_ACCOUNT_ID` | Variable | Your account ID, on the right of **Workers & Pages** in the dashboard |
+   | Name                    | Kind     | Value                                                                                                                      |
+   | ----------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
+   | `CLOUDFLARE_API_TOKEN`  | Secret   | The token from step 2                                                                                                      |
+   | `FARSTEP_CLAIM_CODE`    | Secret   | A long random string, such as the output of `openssl rand -hex 12`                                                         |
+   | `CLOUDFLARE_ACCOUNT_ID` | Variable | Only if the token reaches several accounts: the ID of the one to use, on the right of **Workers & Pages** in the dashboard |
 
 4. Open **Actions > CI** and run the workflow on `main`.
 
@@ -70,11 +97,11 @@ Each later push to `main` deploys again, so **Sync fork** updates your copy.
 
 ## Claim it
 
-Open the claim link on the device you want as the first admin. The link signs that device in. Nobody can claim the deployment without the code.
+Open the claim link on the device you want as the owner's. The link signs that device in. Nobody can claim the deployment without the code.
 
-After that, open **Settings > Account** and add a passkey, so you can sign in on your other devices.
+Farstep then takes you through three steps: connect a model, add a passkey, and start a first chat. The passkey lets you sign in again, on this device and on your others. Until you add one, only this browser can get in.
 
-The welcome flow then helps you connect a model, GitHub and Linear, and the [Cloudflare account](/connect/cloudflare/) that your projects deploy to.
+GitHub and Linear, the [Cloudflare account](/connect/cloudflare/) that your projects deploy to, and your preferences can wait. Home shows what is next.
 
 Next: [start your first project](/start/first-project/).
 

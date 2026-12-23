@@ -15,6 +15,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute, PluginsTab } from "../routes.ts";
 import { segments, toggle } from "../ui/Settings.ts";
+import { AgentEdits } from "./AgentEdits.ts";
 import { McpPage, monogram, shortUrl, statusText } from "./Mcp.ts";
 import { McpEvents } from "./McpEvents.ts";
 import { SkillsPage } from "./Skills.ts";
@@ -360,6 +361,7 @@ const TABS: ReadonlyArray<readonly [PluginsTab, string]> = [
   ["connections", "Connections"],
   ["skills", "Skills"],
   ["plugins", "Plugins and hooks"],
+  ["changes", "Changes by agents"],
 ];
 
 /** Everything that adds to what agents can do: of the person, or as one project uses it. */
@@ -415,11 +417,13 @@ export const PluginsPage = Html.component({
             ),
         ),
         segments(h, "Part", TABS, tab, (next) => Message.PickedTab({ tab: next })),
-        tab !== "connections"
-          ? SkillsPage(h, { key: `${tab}-${scope}`, props: { projectId: scope, part: tab } })
-          : projectId === null
-            ? McpPage(h, { key: "connections" })
-            : ProjectConnections(h, { key: `connections-${projectId}`, props: { projectId } }),
+        tab === "changes"
+          ? AgentEdits(h, { key: `changes-${scope}`, props: { projectId: scope } })
+          : tab !== "connections"
+            ? SkillsPage(h, { key: `${tab}-${scope}`, props: { projectId: scope, part: tab } })
+            : projectId === null
+              ? McpPage(h, { key: "connections" })
+              : ProjectConnections(h, { key: `connections-${projectId}`, props: { projectId } }),
       );
     },
   })

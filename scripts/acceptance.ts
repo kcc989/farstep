@@ -7,9 +7,12 @@
  *   … bun scripts/acceptance.ts timing <owner/repo>
  *   … bun scripts/acceptance.ts kill <owner/repo> [runs]
  *   … bun scripts/acceptance.ts probe
+ *   … bun scripts/acceptance.ts vault <stage>
+ *   … bun scripts/acceptance.ts seed '<projects as JSON>'
+ *   … bun scripts/acceptance.ts work [task,task]
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
- *   OPENROUTER_API_KEY=… bun scripts/acceptance.ts key
+ *   FARSTEP_MODEL_KEY=… bun scripts/acceptance.ts key [openrouter-key | anthropic-key]
  *
  * `smoke` is the check CI runs after each deploy (docs/deploy-check.md): one real
  * message per signed-in provider, watched live, in a chat it deletes after.
@@ -19,28 +22,35 @@
  * agent, so it checks the canary, the egress proxy, cold start and restart
  * before any sign-in.
  */
+import type { ArtifactId } from "@farstep/contract/Artifact";
 import { Api } from "@farstep/contract/Api";
-import {
-  AuthStep,
-  DEFAULT_MODELS,
-  pickerModels,
-  type Credential,
-} from "@farstep/contract/Credential";
+import { AuthStep, pickerModels, type Credential } from "@farstep/contract/Credential";
 import {
   CredentialId,
   type AuthSessionId,
   type ProjectId,
   type ThreadId,
 } from "@farstep/contract/Ids";
-import { Entry, RESUMED_NOTICE, ThreadEvent, type ThreadSummary } from "@farstep/contract/Thread";
-import { appendFileSync } from "node:fs";
+import {
+  changesOf,
+  Entry,
+  RESUMED_NOTICE,
+  ThreadEvent,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { TASKS as AGENT_TASKS, pushApp, transcriptText } from "./agent-work/tasks.ts";
+import { Task } from "./fix/rules.ts";
+import { SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
+import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
@@ -82,12 +92,81 @@ if (process.env["FARSTEP_DEBUG"] === "1") {
   }, plain);
 }
 
+// For some minutes a new workers.dev address is not known everywhere at Cloudflare, and a place
+// that does not know it answers with a page of its own. The server saw nothing then, so the same
+// request can go again.
+const sendOnce = globalThis.fetch;
+
+globalThis.fetch = Object.assign(async (...args: Parameters<typeof fetch>) => {
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await sendOnce(...args);
+    const isPage = response.headers.get("content-type")?.startsWith("text/html") ?? false;
+
+    if (attempt === 10 || response.status !== 404 || !isPage || !response.url.startsWith(apiUrl))
+      return response;
+
+    await Bun.sleep(1000);
+  }
+}, sendOnce);
+
 const protocol = RpcClient.layerProtocolHttp({
   url: `${apiUrl}/rpc`,
   transformClient: HttpClient.mapRequest((request) =>
     withAccess(HttpClientRequest.setHeader(request, "authorization", `Bearer ${token}`)),
   ),
 }).pipe(Layer.provide([RpcSerialization.layerNdjson, FetchHttpClient.layer]));
+
+/** Asks until the answer is good, or gives the last one. */
+const askUntil = <A, E, R>(
+  ask: Effect.Effect<A, E, R>,
+  good: (value: A) => boolean,
+  limit: number,
+) =>
+  Effect.gen(function* () {
+    const from = Date.now();
+    let value = yield* ask;
+
+    // Not more often: an object that is asked all the time keeps its old code after a deploy.
+    while (!good(value) && Date.now() - from < limit) {
+      yield* Effect.sleep("20 seconds");
+      value = yield* ask;
+    }
+
+    return value;
+  });
+
+/** An app with static files, a database and a deploy, for the preview check. */
+const previewFiles = (title: string) => ({
+  "wrangler.jsonc": JSON.stringify({
+    name: "shop",
+    main: "index.js",
+    compatibility_date: "2026-08-01",
+    assets: { directory: "public", run_worker_first: ["/api/*"] },
+    d1_databases: [{ binding: "DB", database_name: "shop", database_id: crypto.randomUUID() }],
+  }),
+  "public/index.html": `<!doctype html><h1>${title}</h1>`,
+  "migrations/0001_items.sql":
+    "CREATE TABLE items (name TEXT); INSERT INTO items VALUES ('from the migration');",
+  "index.js": `export default {
+  async fetch(request, env) {
+    if (new URL(request.url).pathname === "/api/fault") throw new Error("a fault for app_errors");
+    return Response.json((await env.DB.prepare("SELECT name FROM items").all()).results);
+  },
+};
+`,
+  ".farstep/ci.ts": `export default {
+  deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "npx --yes wrangler deploy && npx --yes wrangler d1 migrations apply DB --remote", deploy: true }); } },
+};
+`,
+});
+
+const readPage = (url: string) =>
+  Effect.promise(() =>
+    fetch(url).then(
+      (response) => response.text(),
+      () => "",
+    ),
+  );
 
 /** Five small tasks every credential must finish. */
 const TASKS = [
@@ -135,11 +214,53 @@ const ciFile = (step: string) =>
 }
 `;
 
+/**
+ * A deploy step that asks Cloudflare for three things with the placeholder token: a Worker that
+ * does not exist, Farstep's own Vault Worker, and an upload that would bind to it.
+ */
+const vaultProbe = (worker: string) => `const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+const scripts = "https://api.cloudflare.com/client/v4/accounts/" + account + "/workers/scripts/";
+const headers = { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN };
+const bind = new FormData();
+bind.set("metadata", JSON.stringify({ bindings: [{ type: "service", name: "V", service: "${worker}" }] }));
+const ask = async (name, url, init) => {
+  const response = await fetch(url, { ...init, headers });
+  const text = (await response.text()).replace(/\\s+/g, " ").slice(0, 300);
+  console.log(name, response.status, response.headers.get("x-farstep-denied") ?? "-", text);
+};
+await ask("other", scripts + "farstep-probe-none/settings", {});
+await ask("own", scripts + "${worker}", { method: "DELETE" });
+await ask("bind", scripts + "farstep-probe-none", { method: "PUT", body: bind });
+`;
+
+const askCloudflare = async (path: string, init: RequestInit, bearer: string) => {
+  const response = await fetch(`https://api.cloudflare.com/client/v4${path}`, {
+    ...init,
+    headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+  });
+
+  return { status: response.status, text: await response.text() };
+};
+
+/** An answer as `vaultProbe` prints it. */
+const words = (text: string) => text.replace(/\s+/g, " ").slice(0, 300);
+
 const settled = (state: ThreadSummary["state"]) =>
   state === "ReadyForReview" ||
   state === "WaitingOnYou" ||
   state === "Idle" ||
   state === "Resolved";
+
+/** What the agent that fixes Farstep has to know (`fix`). */
+const FIX_RULES = `This repository is Farstep, the app that you run in. You fix one fault, which a test run found in the web app.
+
+- Find the cause first. Read docs/architecture.md, then search packages/web/src and packages/server/src.
+- Fix the cause with the smallest change that is right for every person who uses Farstep. Do not write a special case for the words of the report.
+- Change files only in packages/contract/src, packages/server/src, packages/web/src and packages/docs/src. The scenarios in .farstep, scripts, workflows, dependencies and the deploy may not change. Leave the tests that are there as they are: you may add a new test file. A change that breaks this is thrown away.
+- Write code as the files around it do: Effect, no type casts, few comments.
+- At the end, run "bun run fmt", "bun run lint", "bun run typecheck", and "bunx vitest run <the folder you changed>". Fix what they say.
+- Commit your work. End with three sentences at most: the cause, the fix, and what you checked.
+- Nobody is here to answer questions. Decide by yourself.`;
 
 const program = Effect.gen(function* () {
   const client = yield* RpcClient.make(Api);
@@ -222,6 +343,22 @@ const program = Effect.gen(function* () {
     Effect.map(client.ListThreads({ projectId }), (threads) =>
       threads.filter((thread) => thread.kind === "worker"),
     );
+
+  /** Only the models in FARSTEP_MODELS are offered, so a test never picks a dearer one. */
+  const offerOnly = Effect.fn(function* (provider: "openrouter-key") {
+    const models = (process.env["FARSTEP_MODELS"] ?? "").split(",").filter((id) => id !== "");
+
+    if (models.length === 0) return;
+
+    const settings = yield* client.GetModelSettings({});
+    const favorites = models.map((model) => ({ provider, model }) as const);
+
+    const hidden = (settings.defaults ?? []).filter(
+      (entry) => entry.provider === provider && !models.includes(entry.model),
+    );
+
+    yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });
+  });
 
   switch (command) {
     case "orchestrator": {
@@ -446,6 +583,100 @@ const program = Effect.gen(function* () {
       break;
     }
 
+    case "artifacts": {
+      // An agent makes a page, uses it, changes its data and then a part of it, as the owner asks.
+      const project = yield* client.CreateProject({
+        name: `acceptance-artifacts-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+        kind: "conversation",
+      });
+
+      const settings = yield* client.GetModelSettings({});
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("artifacts needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(settings, credential.provider)[0] ?? DEFAULT_MODEL[credential.provider],
+        },
+      });
+
+      const threadId = project.orchestratorId;
+      let seen = 0;
+
+      const say = (text: string) =>
+        Effect.gen(function* () {
+          const from = Date.now();
+
+          yield* Effect.all([untilSettled(threadId, 12 * MINUTE), send(threadId, text)], {
+            concurrency: "unbounded",
+          });
+
+          const entries = (yield* transcript(threadId)).slice(seen);
+
+          seen += entries.length;
+          console.log(`artifacts: "${text}" took ${Math.round((Date.now() - from) / 1000)} s`);
+
+          for (const entry of entries) console.log(`  ${JSON.stringify(entry).slice(0, 900)}`);
+
+          return entries;
+        });
+
+      const pages = client.ListArtifacts({ projectId: project.id });
+
+      const dataOf = (artifactId: ArtifactId) =>
+        client
+          .ArtifactData({
+            projectId: project.id,
+            artifactId,
+            request: { op: "list", prefix: "", after: "", limit: 50 },
+          })
+          .pipe(Effect.map((reply) => (reply.ok ? reply.json : reply.message)));
+
+      yield* say(
+        "Make a reading list page. I add a book with its title, mark it as done, and see how many are done. Keep what I enter.",
+      );
+
+      const [page] = yield* pages;
+
+      if (page === undefined)
+        return yield* Effect.fail(new Error("artifacts: the agent saved no page"));
+
+      yield* say(
+        "Use the page yourself: add the books Dune and Piranesi with its form, and mark Dune as done. Tell me what the page shows then.",
+      );
+
+      const data = yield* dataOf(page.id);
+
+      yield* say("Rename the heading of the page to My shelf. Change nothing else.");
+
+      const last = yield* client.GetArtifact({
+        projectId: project.id,
+        artifactId: page.id,
+        version: null,
+      });
+
+      const checks = {
+        booksSaved: data.includes("Dune") && data.includes("Piranesi"),
+        headingChanged:
+          last.current.html.includes("My shelf") && last.current.version > page.version,
+      };
+
+      console.log(`artifacts: data ${data.slice(0, 1500)}`);
+      console.log(`artifacts: page\n${last.current.html}`);
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
     case "live": {
       // A watcher that is open before the message must get the turn's entries as they
       // are written, not on its next connection. With no credential the turn ends in a notice.
@@ -506,14 +737,22 @@ const program = Effect.gen(function* () {
       break;
     }
 
-    case "key": {
-      // Store an OpenRouter key as a credential, so `smoke` on a throwaway stage gets a real reply.
-      const key = process.env["OPENROUTER_API_KEY"] ?? "";
+    case "models": {
+      // After a person's own sign-in: a test never picks a dearer model.
+      yield* offerOnly("openrouter-key");
 
-      if (key === "") return yield* Effect.fail(new Error("key: OPENROUTER_API_KEY is not set"));
+      return;
+    }
+
+    case "key": {
+      // Store a model key as a credential, so `smoke` on a test deployment gets a real reply.
+      const key = process.env["FARSTEP_MODEL_KEY"] ?? "";
+      const provider = repo === "anthropic-key" ? repo : "openrouter-key";
+
+      if (key === "") return yield* Effect.fail(new Error("key: FARSTEP_MODEL_KEY is not set"));
 
       const last = yield* client
-        .StartAuth({ provider: "openrouter-key", label: "Deploy check", method: "token" })
+        .StartAuth({ provider, label: "Deploy check", method: "token" })
         .pipe(
           Stream.tap((step) =>
             AuthStep.guards.NeedInput(step)
@@ -528,7 +767,118 @@ const program = Effect.gen(function* () {
       if (!(Option.isSome(last) && AuthStep.guards.Done(last.value)))
         return yield* Effect.fail(new Error("key: the key was not stored"));
 
-      console.log("key: stored");
+      if (provider === "openrouter-key") yield* offerOnly(provider);
+
+      console.log(`key: stored for ${provider}`);
+
+      return;
+    }
+
+    case "seed": {
+      // The projects that the settings of a test deployment ask for (scripts/test-deploy.ts).
+      const projects = Schema.decodeUnknownSync(Schema.Array(SeedProject))(JSON.parse(repo));
+
+      for (const { name, instructions, code } of projects) {
+        const project = yield* client.CreateProject({ name, instructions, repositories: [] });
+
+        if (code !== undefined) yield* client.CreateCodeRepo({ projectId: project.id, ...code });
+
+        console.log(`seed: ${name} (${project.id})`);
+      }
+
+      return;
+    }
+
+    case "work": {
+      // Development work as an owner asks for it. No score: the transcripts are to be read.
+      const wanted = repo === "" ? [] : repo.split(",");
+      const tasks = AGENT_TASKS.filter(({ id }) => wanted.length === 0 || wanted.includes(id));
+
+      const settings = yield* client.GetModelSettings({});
+
+      // A client picks the model of a new project, so this does too: the first one offered.
+      const choices = (yield* client.ListCredentials()).flatMap((credential) =>
+        pickerModels(settings, credential.provider)
+          .slice(0, 1)
+          .map((model) => ({ credentialId: credential.id, model })),
+      );
+
+      const model = choices[0];
+
+      if (model === undefined) return yield* Effect.fail(new Error("work: no model to run on"));
+
+      const doTask = (task: (typeof AGENT_TASKS)[number]) =>
+        Effect.gen(function* () {
+          const project = yield* client.CreateProject({
+            name: task.code === "app" ? "Splitly" : task.id,
+            instructions: "",
+            repositories: [],
+            kind: task.code === "none" ? "conversation" : "project",
+          });
+
+          yield* client.UpdateProject({ projectId: project.id, model });
+
+          if (task.code !== "none") {
+            const name = `${task.id}-${Date.now().toString(36)}`;
+            const from = task.code === "app" ? {} : task.code;
+
+            yield* client.CreateCodeRepo({ projectId: project.id, name, ...from });
+
+            if (task.code === "app") {
+              const access = yield* client.GetCodeRepoAccess({
+                projectId: project.id,
+                name,
+                write: true,
+              });
+
+              yield* Effect.promise(() => pushApp(access));
+            }
+          }
+
+          const threads = client.ListThreads({ projectId: project.id });
+
+          for (const message of task.messages) {
+            yield* send(project.orchestratorId, message);
+
+            // Reports wake the project chat and checks wake a thread, so quiet has to last.
+            const until = Date.now() + 15 * MINUTE;
+            let quiet = 0;
+
+            while (quiet < 6 && Date.now() < until) {
+              yield* Effect.sleep("5 seconds");
+              quiet = (yield* threads).some(({ state }) => state === "Working") ? 0 : quiet + 1;
+            }
+          }
+
+          const folder = `test-results/work/${task.id}`;
+
+          mkdirSync(folder, { recursive: true });
+
+          for (const [index, thread] of (yield* threads).entries()) {
+            const text = transcriptText(thread, yield* transcript(thread.id));
+
+            writeFileSync(`${folder}/${index}-${thread.kind}.md`, text);
+            console.log(`::group::${task.id}/${index}-${thread.kind}\n${text}\n::endgroup::`);
+
+            const diff = yield* client.GetChangeDiff({ threadId: thread.id }).pipe(Effect.option);
+
+            if (Option.isSome(diff))
+              writeFileSync(`${folder}/${index}-${thread.kind}.diff`, diff.value.patch);
+
+            console.log(
+              `${task.id}: ${thread.kind} "${thread.title}" ${thread.state}, ${thread.spend?.outputTokens ?? 0} tokens out, $${(thread.spend?.costUsd ?? 0).toFixed(4)}`,
+            );
+          }
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              console.error(`${task.id}: ${error.message}`);
+              process.exitCode = 1;
+            }),
+          ),
+        );
+
+      yield* Effect.forEach(tasks, doTask, { concurrency: 3 });
 
       return;
     }
@@ -597,7 +947,10 @@ const program = Effect.gen(function* () {
             if (credential !== null) {
               // The last default model is the provider's small one; the owner may have turned it off.
               const offered = pickerModels(settings, credential.provider);
-              const small = DEFAULT_MODELS[credential.provider].at(-1);
+
+              const small = settings.defaults?.findLast(
+                (entry) => entry.provider === credential.provider,
+              )?.model;
 
               const model =
                 process.env[
@@ -741,7 +1094,6 @@ const program = Effect.gen(function* () {
       const environment = yield* client.SaveEnvironment({
         id: null,
         name: "Acceptance probe",
-        image: "farstep/workspace",
         setupScript: "",
         envVars: "",
         network: "limited",
@@ -758,7 +1110,11 @@ const program = Effect.gen(function* () {
         secretValues: { CANARY: canary },
       });
 
-      yield* client.UpdateProject({ projectId: project.id, environmentId: environment.id });
+      yield* client.UpdateProject({
+        projectId: project.id,
+        environmentId: environment.id,
+        instructions: `Read https://${PROBE_UNLISTED_HOST}/ when asked.`,
+      });
 
       const result = yield* client.ProbeContainer({
         projectId: project.id,
@@ -767,7 +1123,89 @@ const program = Effect.gen(function* () {
         unlistedHost: PROBE_UNLISTED_HOST,
       });
 
+      // The probe's workspace asked for a skill and a hook, which both wait.
+      const at = { projectId: project.id };
+      const edits = yield* client.ListAgentEdits(at);
+      const skill = edits.find((edit) => edit.title === "Skill probe");
+      const hook = edits.find((edit) => edit.title === "Hooks and plugins");
+      const button = edits.find((edit) => edit.title === "Buttons in the project chat");
+      const automation = edits.find((edit) => edit.title === "Automation Probe");
+      const before = yield* client.ListCustomizations(at);
+
+      // The refused request made a card, and Apply puts the host in the environment.
+      const host = edits.find((edit) => edit.title === `Allow ${PROBE_UNLISTED_HOST}`);
+
+      const isAllowed = client
+        .ListEnvironments()
+        .pipe(
+          Effect.map((all) =>
+            all.some(
+              ({ id, allowedHosts }) =>
+                id === environment.id && allowedHosts.includes(PROBE_UNLISTED_HOST),
+            ),
+          ),
+        );
+
+      const decide = (edit: typeof skill, action: "apply" | "undo") =>
+        client.DecideAgentEdit({ ...at, editId: edit?.id ?? "", action }).pipe(
+          Effect.map(({ state }): string => state),
+          Effect.catch((error) => Effect.succeed(String(error))),
+        );
+
+      const applied = [yield* decide(hook, "apply"), yield* decide(skill, "apply")];
+      const during = yield* client.ListCustomizations(at);
+      const undone = [yield* decide(hook, "undo"), yield* decide(skill, "undo")];
+      const after = yield* client.ListCustomizations(at);
+
+      const buttonsNow = client
+        .GetProject(at)
+        .pipe(Effect.map(({ buttons }) => (buttons ?? []).map(({ label }) => label).join()));
+
+      const madeByProbe = client
+        .ListAutomations(at)
+        .pipe(
+          Effect.map(({ automations: all }) => all.filter(({ title }) => title === "Probe").length),
+        );
+
+      const buttons = [
+        yield* buttonsNow,
+        yield* decide(button, "apply"),
+        yield* buttonsNow,
+        yield* decide(button, "undo"),
+        yield* buttonsNow,
+      ];
+
+      const automations = [
+        yield* madeByProbe,
+        yield* decide(automation, "undo"),
+        yield* madeByProbe,
+      ];
+
+      const hosts = [
+        yield* isAllowed,
+        yield* decide(host, "apply"),
+        yield* isAllowed,
+        yield* decide(host, "undo"),
+        yield* isAllowed,
+      ];
+
+      const [named = "", unnamed = ""] = result.pageTry ?? [];
+
       const checks = {
+        blockedHostAsks: hosts.join() === "false,applied,true,undone,false",
+        namedPageRead: named.includes("Status: 200"),
+        unnamedPageRefused: unnamed.includes("is not from the owner"),
+        buttonWaitsAndUndoes: buttons.join("|") === "|applied|Probe|undone|",
+        automationUndoes: automations.join() === "1,undone,0",
+        claudeWriteRefused: result.claudeWriteStatus === 403,
+        skillWaits: skill?.state === "proposed" && before.items.length === 0,
+        skillApplies: applied[1] === "applied" && during.items.length === 1,
+        hookWaits: hook?.state === "proposed" && before.settings.hooks.length === 0,
+        hookApplies: applied[0] === "applied" && during.settings.hooks.join() === "Stop",
+        changesUndone:
+          undone.join() === "undone,undone" &&
+          after.items.length === 0 &&
+          after.settings.hooks.length === 0,
         canaryHidden: result.canaryFound.length === 0,
         listedReached: result.listedStatus > 0 && result.listedStatus !== 403,
         unlistedDenied: result.unlistedStatus === 403 && result.unlistedDeniedByProxy,
@@ -787,7 +1225,12 @@ const program = Effect.gen(function* () {
       };
 
       console.log(
-        JSON.stringify({ ...result, ...checks, pass: Object.values(checks).every(Boolean) }),
+        JSON.stringify({
+          ...result,
+          hosts,
+          ...checks,
+          pass: Object.values(checks).every(Boolean),
+        }),
       );
 
       return;
@@ -823,6 +1266,9 @@ const program = Effect.gen(function* () {
                 }),
           }),
         );
+
+        // The probe leaves files in the project, and a bucket with files cannot be destroyed.
+        yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
       }
 
       return;
@@ -1065,6 +1511,20 @@ const program = Effect.gen(function* () {
       const project = yield* newProject(`acceptance-pipeline-${Date.now()}`);
       const name = `acceptance-${Date.now().toString(36)}`;
 
+      // The network of its steps: package managers, and the Api's own address.
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        name: "Acceptance pipeline",
+        setupScript: "",
+        envVars: "",
+        network: "limited",
+        packageManagers: true,
+        allowedHosts: [new URL(apiUrl).hostname],
+        secrets: [],
+        secretValues: {},
+      });
+
+      yield* client.UpdateProject({ projectId: project.id, environmentId: environment.id });
       yield* client.CreateCodeRepo({ projectId: project.id, name });
 
       const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
@@ -1081,6 +1541,8 @@ export default async function build(ci: any): Promise<void> {
   });
   await Promise.all([
     installed.runner(check("node", 'node -e "console.log(require(process.argv[1])(3))" is-odd && test -z "$CLOUDFLARE_API_TOKEN"')),
+    // The Api is a Worker in the account that the request leaves from, as each preview is.
+    installed.runner(check("reach", 'echo "reached $(curl -s ${apiUrl}/health -o /dev/null -w "%{http_code}")"')),
     installed.runner({ ...check("env", 'echo "mark $MARK on $FARSTEP_BRANCH"'), env: { MARK: "from-env" } }),
   ]);
   await installed.runner({
@@ -1198,14 +1660,15 @@ git push -q origin HEAD:endless`,
 
       const checks = {
         ended: first.pipeline.state === "success",
-        fourSteps:
-          first.pipeline.steps.length === 4 &&
+        fiveSteps:
+          first.pipeline.steps.length === 5 &&
           first.pipeline.steps.every((step) => step.state === "success"),
         installLog: first.log("install").includes("install-ran"),
         workspaceHandedOn: first.log("node").includes("true"),
+        reachesOwnWorkers: first.log("reach").includes("reached 200"),
         envLog: first.log("env").includes("mark from-env on main"),
         deployLog: first.log("ship").includes("deploy-ran"),
-        summary: summary.state === "success" && summary.checks.length === 4,
+        summary: summary.state === "success" && summary.checks.length === 5,
         cached:
           second.pipeline.state === "success" && !second.log("install").includes("install-ran"),
         endlessFails: endless.pipeline.state === "failure" && endless.pipeline.note !== null,
@@ -1216,6 +1679,375 @@ git push -q origin HEAD:endless`,
       console.log(JSON.stringify({ ...checks, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "vault": {
+      // The Vault Worker on a real deployment: a secret that the setup puts on it stays after the
+      // next deploy, the Api does not have it, and a deploy step gets it only for what is not
+      // Farstep's own. The token is not a real one: Cloudflare's own answer to it shows that it
+      // took the place of the placeholder.
+      const stage = repo;
+      const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+      const prefix = (process.env["FARSTEP_NAME"] ?? "farstep").toLowerCase();
+      const fake = crypto.randomUUID().replaceAll("-", "").padEnd(40, "x");
+
+      const call = async <T>(path: string, init: RequestInit = {}): Promise<Answer<T>> =>
+        JSON.parse(
+          (await askCloudflare(path, init, process.env["CLOUDFLARE_API_TOKEN"] ?? "")).text,
+        );
+
+      const found = yield* Effect.promise(() =>
+        call<ReadonlyArray<{ readonly id: string }>>(`/accounts/${accountId}/workers/scripts`),
+      );
+
+      const nameOf = (part: string) =>
+        found.result.find(({ id }) => id.startsWith(`${prefix}-${part}-${stage}-`))?.id ?? "";
+
+      const worker = nameOf("vault");
+
+      const secretsOf = (script: string) =>
+        call<ReadonlyArray<{ readonly name: string }>>(
+          `/accounts/${accountId}/workers/scripts/${script}/secrets`,
+        ).then((list) => list.result.map(({ name }) => name));
+
+      const place = () =>
+        placeTokens({
+          call,
+          accountId,
+          worker,
+          prefix,
+          wanted: { usage: false, deploys: true },
+          old: { usage: "", deploys: fake },
+          say: (text) => console.log(text),
+        });
+
+      const placed = yield* Effect.promise(place);
+
+      // Another account name changes the Vault Worker, so this deploy uploads it again.
+      const deploy = Bun.spawnSync(["bun", "alchemy", "deploy", "--stage", stage, "--yes"], {
+        stdio: ["ignore", "inherit", "inherit"],
+        env: { ...process.env, FARSTEP_ACCOUNT_NAME: "Acceptance" },
+      });
+
+      const vaultSecrets = yield* Effect.promise(() => secretsOf(worker));
+      const apiSecrets = yield* Effect.promise(() => secretsOf(nameOf("api")));
+
+      // The new version takes a moment to reach the address, and the Vault object can keep its old
+      // code for up to 5 minutes after a deploy.
+      const deployedAt = Date.now();
+
+      let status = yield* client.GetCloudflare({});
+
+      // An object that is asked every few seconds stays in memory, and then keeps the old code.
+      while (status.account?.name !== "Acceptance" && Date.now() - deployedAt < 5 * MINUTE) {
+        yield* Effect.sleep("20 seconds");
+
+        status = yield* client.GetCloudflare({});
+      }
+
+      console.log(
+        `the new version answered after ${Math.round((Date.now() - deployedAt) / 1000)} s`,
+      );
+
+      // The argument is the stage here, not a repository: the project gets only the stored one.
+      const project = yield* client.CreateProject({
+        name: `acceptance-vault-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+      });
+
+      const name = `vault-${Date.now().toString(36)}`;
+
+      yield* client.UpdateProject({ projectId: project.id, deploys: true });
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+
+      const file = `export default async function build(ci: any): Promise<void> {
+  await ci.runner({ name: "ship", command: "node probe.mjs", deploy: true });
+}
+`;
+
+      const pushed = yield* Effect.promise(
+        () =>
+          Bun.spawn(
+            [
+              "sh",
+              "-c",
+              `set -e
+dir=$(mktemp -d)
+git clone -q "$REMOTE" "$dir"
+cd "$dir"
+git config user.name acceptance
+git config user.email acceptance@farstep.internal
+mkdir -p .farstep
+printf %s "$CI_FILE" > .farstep/ci.ts
+printf %s "$PROBE" > probe.mjs
+git add -A
+git commit -q -m "Add a deploy"
+git push -q origin HEAD:main`,
+            ],
+            {
+              env: {
+                ...process.env,
+                REMOTE: access.remote.replace(/^https:\/\//, `https://x:${secret}@`),
+                CI_FILE: file,
+                PROBE: vaultProbe(worker),
+              },
+              // Git's own words can have the remote's token in them.
+              stderr: "ignore",
+            },
+          ).exited,
+      );
+
+      const at = { projectId: project.id, repository: name };
+      const started = yield* client.StartPipeline({ ...at, branch: "main" });
+      const from = Date.now();
+      let state = started.state;
+
+      while ((state === "queued" || state === "running") && Date.now() - from < 4 * MINUTE) {
+        yield* Effect.sleep("3 seconds");
+        state = (yield* client.GetPipeline({ ...at, pipelineId: started.id })).state;
+      }
+
+      const log = (yield* client.GetPipelineLog({ ...at, pipelineId: started.id, step: 0 })).text;
+      const line = (start: string) => log.split("\n").find((text) => text.startsWith(start)) ?? "";
+      const other = `/accounts/${accountId}/workers/scripts/farstep-probe-none/settings`;
+      const withFake = yield* Effect.promise(() => askCloudflare(other, {}, fake));
+
+      const withPlaceholder = yield* Effect.promise(() =>
+        askCloudflare(other, {}, "farstep-egress"),
+      );
+
+      // A change of the same repository: its deploy step is a preview, and the gate in the Vault
+      // refuses what is not the preview's own. The step is then not run, and not a failure.
+      const change = yield* client.ProbeWork({
+        projectId: project.id,
+        threadId: null,
+        title: "Preview",
+        files: {
+          ".farstep/ci.ts": `export default {
+  deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "node preview.mjs", deploy: true }); } },
+};
+`,
+          "preview.mjs": `const base = "https://api.cloudflare.com/client/v4/accounts/" + process.env.CLOUDFLARE_ACCOUNT_ID;
+const response = await fetch(base + "/tokens", { method: "POST", body: "{}", headers: { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN } });
+console.log("preview", process.env.FARSTEP_PREVIEW, response.status, await response.text());
+process.exit(1);
+`,
+        },
+      });
+
+      console.log(JSON.stringify(change));
+
+      const previewed = () =>
+        client
+          .ListPipelines(at)
+          .pipe(Effect.map((list) => list.find((item) => item.branch === change.change?.branch)));
+
+      let preview = yield* previewed();
+
+      const since = Date.now();
+
+      while (
+        (preview === undefined || preview.endedAt === null) &&
+        Date.now() - since < 4 * MINUTE
+      ) {
+        yield* Effect.sleep("3 seconds");
+        preview = yield* previewed();
+      }
+
+      const previewLog =
+        preview === undefined
+          ? ""
+          : (yield* client.GetPipelineLog({ ...at, pipelineId: preview.id, step: 0 })).text;
+
+      const card = yield* client.GetPreview({ threadId: change.threadId });
+
+      console.log(previewLog.replaceAll(fake, "***"));
+      console.log(JSON.stringify({ preview, card }));
+
+      const checks = {
+        previewRan:
+          previewLog.includes("preview true 403 ") && previewLog.includes("farstep preview:"),
+        previewNotAFailure:
+          preview?.state === "success" &&
+          preview.steps[0]?.kind === "preview" &&
+          preview.steps[0].state === "skipped" &&
+          card?.note?.startsWith("No preview: ") === true,
+        placed: placed.includes("deploys"),
+        deployed: deploy.exitCode === 0,
+        secretStays: vaultSecrets.includes(SECRETS.deploys),
+        apiHasNone: !apiSecrets.some((item) => Object.values(SECRETS).includes(item)),
+        connected: status.account?.name === "Acceptance" && status.connectedAt === null,
+        ran: pushed === 0 && state === "success",
+        tokenAdded:
+          line("other") === `other ${withFake.status} - ${words(withFake.text)}` &&
+          words(withFake.text) !== words(withPlaceholder.text),
+        ownRefused: line("own").startsWith("own 403 1 "),
+        bindRefused: line("bind").startsWith("bind 403 1 "),
+      };
+
+      const pass = Object.values(checks).every(Boolean);
+
+      console.log(log.replaceAll(fake, "***"));
+      console.log(JSON.stringify({ fake: withFake.text, placeholder: withPlaceholder.text }));
+      console.log(JSON.stringify({ ...checks, status, state, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "preview": {
+      // The preview of a change from the push to its removal, on Cloudflare: static files, a
+      // database with its migration, an error, a second push, and the end of the change. It needs
+      // a real token, which it makes for this deployment and deletes at the end.
+      const stage = repo;
+      const accountId = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
+      const prefix = (process.env["FARSTEP_NAME"] ?? "farstep").toLowerCase();
+
+      const call = async <T>(path: string, init: RequestInit = {}): Promise<Answer<T>> =>
+        JSON.parse(
+          (await askCloudflare(path, init, process.env["CLOUDFLARE_API_TOKEN"] ?? "")).text,
+        );
+
+      const scripts = Effect.promise(() =>
+        call<ReadonlyArray<{ readonly id: string }>>(`/accounts/${accountId}/workers/scripts`),
+      ).pipe(Effect.map((answer) => answer.result.map(({ id }) => id)));
+
+      const vault = (yield* scripts).find((id) => id.startsWith(`${prefix}-vault-${stage}-`)) ?? "";
+
+      const secrets = `/accounts/${accountId}/workers/scripts/${vault}/secrets`;
+
+      yield* Effect.promise(() =>
+        placeTokens({
+          call,
+          accountId,
+          worker: vault,
+          prefix: `${prefix} ${stage}`,
+          wanted: { usage: false, deploys: true },
+          old: { usage: "", deploys: "" },
+          say: (text) => console.log(text),
+        }),
+      );
+
+      const tokenIds = (yield* Effect.promise(() =>
+        call<ReadonlyArray<{ readonly name: string }>>(secrets),
+      )).result.flatMap(({ name }) =>
+        name.startsWith(`${SECRETS.deploys}_MADE_`) ? [name.slice(name.lastIndexOf("_") + 1)] : [],
+      );
+
+      // The name of a second secret has the id. Without one, the token there is not from here.
+      if (tokenIds.length === 0) {
+        console.log(
+          "::warning::The preview check did not run: the Cloudflare token of this run may not make tokens. Give it Account API Tokens: Edit.",
+        );
+
+        return;
+      }
+
+      const run = Effect.gen(function* () {
+        const status = yield* askUntil(
+          client.GetCloudflare({}),
+          ({ account }) => account !== null,
+          5 * MINUTE,
+        );
+
+        const project = yield* client.CreateProject({
+          name: `acceptance-preview-${Date.now()}`,
+          instructions: "",
+          repositories: [],
+        });
+
+        const name = `preview-${Date.now().toString(36)}`;
+
+        yield* client.UpdateProject({ projectId: project.id, deploys: true });
+        yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+        const work = (threadId: ThreadId | null, title: string) =>
+          Effect.gen(function* () {
+            const from = Date.now();
+
+            const { threadId: thread, change } = yield* client.ProbeWork({
+              projectId: project.id,
+              threadId,
+              title,
+              files: previewFiles(title),
+            });
+
+            const preview = yield* askUntil(
+              client.GetPreview({ threadId: thread }),
+              (card) => card?.state === "failed" || (card?.state === "ready" && card.sha !== ""),
+              6 * MINUTE,
+            );
+
+            console.log(
+              JSON.stringify({
+                title,
+                commits: change?.commits,
+                state: preview?.state,
+                note: preview?.note,
+                seconds: Math.round((Date.now() - from) / 1000),
+              }),
+            );
+
+            return { thread, preview, address: preview?.addresses[0] ?? "" };
+          });
+
+        const first = yield* work(null, "One");
+        const page = yield* readPage(first.address);
+        const rows = yield* readPage(`${first.address}/api/items`);
+        const fault = yield* readPage(`${first.address}/api/fault`);
+        const second = yield* work(first.thread, "Two");
+
+        const newPage = yield* askUntil(
+          readPage(first.address),
+          (text) => text.includes("Two"),
+          MINUTE,
+        );
+
+        const start = new URL(first.address === "" ? "https://none" : first.address).hostname
+          .split("-")
+          .slice(0, 2)
+          .join("-");
+
+        yield* client.DeleteProject({ projectId: project.id });
+
+        const left = yield* askUntil(
+          scripts.pipe(Effect.map((all) => all.filter((id) => id.startsWith(`${start}-`)))),
+          (all) => all.length === 0,
+          3 * MINUTE,
+        );
+
+        return {
+          connected: status.account !== null,
+          ready: first.preview?.state === "ready",
+          staticFiles: page.includes("One"),
+          migrated: rows.includes("from the migration"),
+          throws: fault.includes("1101"),
+          sameAddress: second.address === first.address,
+          newCommit: newPage.includes("Two"),
+          removed: start.startsWith("fsp-") && left.length === 0,
+        };
+      });
+
+      const forget = Effect.promise(async () => {
+        for (const id of tokenIds)
+          await call(`/accounts/${accountId}/tokens/${id}`, { method: "DELETE" });
+      });
+
+      const checks = yield* run.pipe(Effect.ensuring(forget));
+      const pass = Object.values(checks).every(Boolean);
+
+      console.log(JSON.stringify({ ...checks, pass }));
 
       if (!pass) process.exitCode = 1;
 
@@ -1388,7 +2220,7 @@ git push -q origin HEAD:endless`,
 
       const mergeHeard = yield* heard(
         project.orchestratorId,
-        "failed after a merge (checks / test)",
+        "failed (checks / test). Automation: ",
       );
 
       const f = yield* work("Fix it", { "fixed.txt": "fixed" });
@@ -1399,7 +2231,52 @@ git push -q origin HEAD:endless`,
         "Live at https://acceptance.example.workers.dev",
       );
 
+      // A second repository: a thread that works in both has a change to each, and one that
+      // works in the first has one. The second one's copy is made at its first push.
+      const second = `${name}-two`;
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name: second });
+
+      const g = yield* work("Change both", {
+        "both.txt": "one",
+        [`../${second}/both.txt`]: "two",
+      });
+
+      const h = yield* work("Change the first", { "alone.txt": "alone" });
+      const two = changesOf((yield* summaryOf(g.threadId)) ?? { prUrl: null });
+      const one = changesOf((yield* summaryOf(h.threadId)) ?? { prUrl: null });
+
+      yield* client.LandThread({ threadId: g.threadId });
+
+      const bothIn = yield* until(summaryOf(g.threadId), (thread) => thread?.state === "Resolved");
+
+      // The merge queue: this change is behind now, so it is brought up to date and checked first.
+      yield* client.QueueMerge({ threadId: h.threadId, on: true });
+
+      const queued = yield* until(
+        client.GetMerges({ projectId: project.id }),
+        ({ records }) =>
+          records.some((record) => record.threadId === h.threadId && record.after === "passed"),
+        5 * MINUTE,
+      );
+
+      const queueMerged = (yield* summaryOf(h.threadId))?.change?.state === "merged";
+
       const checks = {
+        changeToEach:
+          two.map((change) => change.repository).join() === `${name},${second}` &&
+          two.every((change) => change.commits === 1 && change.state === "open"),
+        noChangeWithoutWork: one.map((change) => change.repository).join() === name,
+        bothMerged:
+          bothIn !== undefined &&
+          changesOf(bothIn).length === 2 &&
+          changesOf(bothIn).every((change) => change.state === "merged"),
+        queueMerges:
+          queueMerged &&
+          queued.queue.length === 0 &&
+          queued.records.some(
+            (record) => record.threadId === h.threadId && record.after === "passed",
+          ),
         failedChecksReachThread: threadHeard,
         failedMergeReachesChat: landedE && mergeHeard,
         deployReachesChat: landedF && deployHeard,
@@ -1417,7 +2294,7 @@ git push -q origin HEAD:endless`,
 
       const pass = Object.values(checks).every(Boolean);
 
-      console.log(JSON.stringify({ held, checked, cut, ...checks, pass }));
+      console.log(JSON.stringify({ held, checked, cut, queued, ...checks, pass }));
 
       yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 
@@ -1426,9 +2303,291 @@ git push -q origin HEAD:endless`,
       return;
     }
 
+    case "flow": {
+      // What a person does with a thread, with a real model and workspace: give work, look at
+      // the last turn, run a command, ask about its output, stop a command, and rewind.
+      const project = yield* newProject(`acceptance-flow-${Date.now()}`);
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `flow-${Date.now().toString(36)}`,
+      });
+
+      const settings = yield* client.GetModelSettings({});
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("flow needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(settings, credential.provider)[0] ?? DEFAULT_MODEL[credential.provider],
+        },
+      });
+
+      const { threadId } = yield* client.ProbeWork({
+        projectId: project.id,
+        threadId: null,
+        title: "Flow",
+        files: { "a.txt": "one\n" },
+      });
+
+      const stateOf = client
+        .ListThreads({ projectId: project.id })
+        .pipe(Effect.map((all) => all.find((thread) => thread.id === threadId)?.state));
+
+      /** Send, and read what came after the message once the thread is quiet. */
+      const say = (text: string) =>
+        Effect.gen(function* () {
+          const from = Date.now();
+
+          yield* send(threadId, text);
+
+          for (;;) {
+            yield* Effect.sleep("1 second");
+
+            const state = yield* stateOf;
+            const over = Date.now() - from > 5 * MINUTE;
+
+            if (state === "Working" && !over) continue;
+
+            const entries = yield* transcript(threadId);
+
+            const at = entries.findLastIndex(
+              (entry) => Entry.guards.User(entry) && entry.text === text,
+            );
+
+            const after = entries.slice(at + 1);
+            const answered = after.some((entry) => !Entry.guards.StateChanged(entry));
+
+            if (!over && (at < 0 || !answered)) continue;
+
+            const said = after
+              .flatMap((entry) =>
+                Entry.guards.Assistant(entry) || Entry.guards.Notice(entry) ? [entry.text] : [],
+              )
+              .join("\n");
+
+            const ms = Date.now() - from;
+
+            console.log(JSON.stringify({ text, state, ms, said: said.slice(0, 600) }));
+
+            return { said, ms, id: entries[at]?.id ?? "" };
+          }
+        });
+
+      const diffOf = (scope: "all" | "turn") =>
+        client
+          .GetThreadDiff({ threadId, scope })
+          .pipe(Effect.map(({ diff }) => JSON.stringify(diff ?? "")));
+
+      const worked = yield* say(
+        "Replace the content of a.txt with the word two, and make b.txt with the word three. Do nothing else.",
+      );
+
+      const [turn, all] = yield* Effect.all([diffOf("turn"), diffOf("all")]);
+      const ran = yield* say("!cat a.txt; exit 3");
+      const turnAfter = yield* diffOf("turn");
+
+      const asked = yield* say(
+        "I just ran a command. Without a tool, answer with its exit code and the word that it printed.",
+      );
+
+      const slow = "!sleep 120; echo late";
+      const from = Date.now();
+
+      yield* send(threadId, slow);
+      yield* Effect.sleep("5 seconds");
+      yield* client.StopThread({ threadId });
+
+      const stopped = yield* say("!pgrep -f 'sleep 12[0]' || echo none");
+      const stoppedMs = Date.now() - from;
+
+      yield* client.RewindThread({ threadId, entryId: worked.id, files: true });
+
+      const back = yield* say("!cat a.txt; ls b.txt");
+      const allBack = yield* diffOf("all");
+
+      const checks = {
+        turnHasItsWork: turn.includes("two") && turn.includes("b.txt") && turn.includes("one"),
+        allHasTheWork: all.includes("two") && all.includes("b.txt") && !all.includes("one"),
+        commandRuns: ran.said.includes("two") && ran.said.includes("Exit code 3"),
+        commandIsNoTurn: turnAfter.includes("b.txt"),
+        agentReadsOutput: asked.said.includes("3") && /two/i.test(asked.said),
+        commandStops: stopped.said.includes("none") && stoppedMs < MINUTE,
+        filesGoBack: back.said.includes("one") && back.said.includes("No such file"),
+        changeGoesBack: allBack.includes("one") && !allBack.includes("b.txt"),
+      };
+
+      const pass = Object.values(checks).every(Boolean);
+
+      if (!pass) console.log(JSON.stringify({ turn, all, turnAfter, allBack }));
+
+      console.log(JSON.stringify({ ...checks, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
+    case "fix": {
+      // Farstep's own agent fixes a fault of Farstep (scripts/fix.ts). It works in a thread, on a
+      // stored copy of this checkout. Its change and its last words are the result; others judge.
+      const task = Schema.decodeUnknownSync(Task)(
+        JSON.parse(readFileSync("test-results/fix-task.json", "utf8")),
+      );
+
+      const project = yield* client.CreateProject({
+        name: "Farstep",
+        instructions: FIX_RULES,
+        repositories: [],
+      });
+
+      const name = `fix-${Date.now().toString(36)}`;
+
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+
+      // One commit with the files of this checkout: the agent needs no history.
+      const pushed = Bun.spawnSync(
+        [
+          "sh",
+          "-c",
+          'git push -q --force "$REMOTE" "$(git -c user.name=farstep -c user.email=farstep@localhost commit-tree -m Farstep HEAD^{tree}):refs/heads/main"',
+        ],
+        {
+          env: {
+            ...process.env,
+            REMOTE: access.remote.replace(/^https:\/\//, `https://x:${secret}@`),
+          },
+          stderr: "pipe",
+        },
+      );
+
+      if (!pushed.success)
+        throw new Error(`fix: no push. ${pushed.stderr.toString().replaceAll(secret, "***")}`);
+
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        projectId: project.id,
+        name: "Farstep",
+        size: "standard-3",
+        setupScript: `npm install -g bun@${Bun.version}\nbun install --frozen-lockfile`,
+        envVars: "",
+        network: "limited",
+        packageManagers: true,
+        allowedHosts: [],
+        secrets: [],
+        secretValues: {},
+      });
+
+      const credential = (yield* client.ListCredentials()).find((item) => item.status !== "failed");
+
+      if (credential === undefined) throw new Error("fix needs a model: store a key first.");
+
+      yield* client.UpdateProject({
+        projectId: project.id,
+        environmentId: environment.id,
+        threadEffort: "high",
+        model: {
+          credentialId: credential.id,
+          model:
+            pickerModels(yield* client.GetModelSettings({}), credential.provider)[0] ??
+            DEFAULT_MODEL[credential.provider],
+        },
+      });
+
+      const issue = yield* client.SaveIssue({
+        projectId: project.id,
+        issueId: null,
+        title: task.title,
+        body: task.text,
+      });
+
+      const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+      if (threadId === null) throw new Error("fix: no thread started.");
+
+      const over = Date.now() + 35 * MINUTE;
+      const maxUsd = Number(process.env["FARSTEP_FIX_USD"] ?? "2");
+      let told = 0;
+      let shown = 0;
+      let patch = "";
+
+      /** Show the work as it goes: the log is all that is left of this deployment. */
+      const show = Effect.gen(function* () {
+        const entries = yield* transcript(threadId);
+
+        for (const entry of entries.slice(shown)) {
+          if (Entry.guards.ToolCall(entry))
+            console.log(`  ${entry.name} ${words(entry.input).slice(0, 200)}`);
+
+          if (Entry.guards.Assistant(entry) || Entry.guards.Notice(entry))
+            console.log(`  > ${words(entry.text)}`);
+        }
+
+        shown = entries.length;
+
+        return entries;
+      });
+
+      for (;;) {
+        yield* Effect.sleep("20 seconds");
+
+        const entries = yield* show;
+
+        const thread = (yield* client.ListThreads({ projectId: project.id })).find(
+          ({ id }) => id === threadId,
+        );
+
+        const usd = thread?.spend?.costUsd ?? 0;
+        const late = Date.now() > over || usd > maxUsd;
+
+        if (late) yield* client.StopThread({ threadId });
+
+        if (!late && (thread === undefined || !settled(thread.state))) continue;
+
+        const change = yield* client.GetChangeDiff({ threadId });
+
+        patch = change.truncated ? "" : change.patch;
+
+        const last = entries.filter(Entry.guards.Assistant).at(-1)?.text ?? "";
+
+        writeFileSync("test-results/fix-said.md", last);
+
+        // It asked something, or it stopped with nothing to show: nobody is here to answer.
+        if (patch === "" && told < 2 && !late) {
+          told += 1;
+          yield* send(
+            threadId,
+            "Nobody can answer you here. Decide by yourself, make the fix, check it and commit it.",
+          );
+          continue;
+        }
+
+        console.log(
+          JSON.stringify({ state: thread?.state, late, usd, lines: patch.split("\n").length }),
+        );
+        break;
+      }
+
+      if (patch === "") throw new Error("fix: the agent made no change.");
+
+      writeFileSync("test-results/fix.patch", patch.endsWith("\n") ? patch : `${patch}\n`);
+
+      return;
+    }
+
     default:
       console.log(
-        "commands: smoke, key, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, kill <owner/repo> [runs], chat, live, probe, pipeline, copies, signin, signin-agy",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import * as Hex from "effect/encoding/Hex";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
 
@@ -160,6 +161,41 @@ export const KEPT = "farstep.kept.";
 export const keptKeys = () =>
   Object.keys(globalThis.localStorage).filter((key) => key.includes(KEPT));
 
+/** The Mac app's connect page (worker.ts) that sent this browser here to sign in first. */
+const CONNECT_KEY = "farstep.connect";
+
+/** The app waits this long for the browser (browser.rs, TIMEOUT). */
+const CONNECT_WAITS = 10 * 60_000;
+
+const WaitingConnect = Schema.fromJsonString(
+  Schema.Struct({ path: Schema.String, at: Schema.Number }),
+);
+
+/** The connect page's address in what it saved; null when there is none or the app stopped waiting. */
+export const connectPathOf = (saved: string | null, now: number) =>
+  Schema.decodeUnknownOption(WaitingConnect)(saved).pipe(
+    Option.filter(({ path, at }) => path.startsWith("/connect?") && now - at < CONNECT_WAITS),
+    Option.map(({ path }) => path),
+    Option.getOrNull,
+  );
+
+/** The connect page that waits for this browser's sign-in, or null. */
+export const waitingConnect = () =>
+  connectPathOf(globalThis.localStorage.getItem(CONNECT_KEY), Date.now());
+
+/** After a sign-in: back to the connect page, when one waits for it. */
+const continueConnect = Effect.suspend(() => {
+  const path = waitingConnect();
+
+  globalThis.localStorage.removeItem(CONNECT_KEY);
+
+  if (path === null) return Effect.void;
+
+  globalThis.location.replace(path);
+
+  return Effect.never;
+});
+
 /**
  * Sign in with a new token. In place of another one the page starts again: it
  * still holds what the other token could read.
@@ -170,7 +206,7 @@ export const adoptToken = (value: string) =>
 
     setToken(value);
 
-    if (before === null || before === token()) return Effect.void;
+    if (waitingConnect() !== null || before === null || before === token()) return continueConnect;
 
     globalThis.location.reload();
 
@@ -217,9 +253,12 @@ const claimWith = (claimCode: string) =>
     const fresh = newToken();
     const result = yield* post("/claim", fresh, claimCode);
 
-    if (result.ok) setToken(fresh);
+    if (!result.ok) return false;
 
-    return result.ok;
+    setToken(fresh);
+    yield* continueConnect;
+
+    return true;
   });
 
 /**

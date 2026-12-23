@@ -1,0 +1,185 @@
+name: Fix a fault
+
+# Farstep fixes Farstep (docs/scenarios.md, "The fix"). An agent on a test deployment takes one open
+# issue with the label "scenario". Its change is checked, deployed as a second Farstep and played
+# there. A fix that holds becomes a pull request, which a person merges. Nothing here merges.
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "The number of an issue with a scenario. Empty: the oldest open one."
+        type: string
+        default: ""
+      model:
+        description: "The OpenRouter model of the agent."
+        type: string
+        default: "deepseek/deepseek-v4.1-flash-1214"
+  # After the plays of the night (diag.yml) wrote their issues. Off until the owner sets the
+  # variable FARSTEP_FIX to "on": it deploys code that no person has read. It also needs
+  # FARSTEP_TEST_GUARD, so that this code gets no Cloudflare token (docs/test-deployments.md).
+  schedule:
+    - cron: "17 8 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fix
+
+env:
+  CI: "true"
+  FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
+
+jobs:
+  # Three jobs, so that no job has both the agent's code and the right to write here.
+  work:
+    if: github.event_name == 'workflow_dispatch' || (vars.FARSTEP_FIX == 'on' && vars.FARSTEP_TEST_GUARD != '')
+    environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'test' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      # GitHub signs who this job is, for the test guard.
+      id-token: write
+    env:
+      FARSTEP_TEST_GUARD: ${{ github.ref != 'refs/heads/main' && vars.FARSTEP_TEST_GUARD || '' }}
+    outputs:
+      issue: ${{ steps.pick.outputs.issue }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Choose the issue
+        id: pick
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+        run: bun scripts/fix.ts pick "$ISSUE"
+      - name: Find the Cloudflare account
+        if: steps.pick.outputs.issue != '' && env.FARSTEP_TEST_GUARD == ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash "$GITHUB_WORKSPACE/.github/cloudflare-account.sh"
+      - name: Let the agent work on a test deployment
+        if: steps.pick.outputs.issue != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
+          MODEL: ${{ inputs.model || 'deepseek/deepseek-v4.1-flash-1214' }}
+        run: |
+          bun scripts/test-deploy.ts run --config \
+            "$(jq -nc --arg model "$MODEL" '{models: [$model], checks: [{name: "fix"}]}')"
+      - name: Remove after a stop
+        if: cancelled() && env.FARSTEP_TEST_STAGE != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+        run: |
+          pkill -KILL -x bun || true
+          sleep 2
+          bun scripts/test-deploy.ts down "$FARSTEP_TEST_STAGE"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.pick.outputs.issue != ''
+        with:
+          name: fix
+          path: test-results/
+          retention-days: 14
+
+  judge:
+    needs: work
+    if: ${{ !cancelled() && needs.work.outputs.issue != '' }}
+    # The changed code can reach what this job is given. With FARSTEP_TEST_GUARD that is no
+    # Cloudflare token. Without it, let a person approve each run (docs/test-deployments.md).
+    environment: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: read
+      # GitHub signs who this job is, for the test guard.
+      id-token: write
+    env:
+      FARSTEP_TEST_GUARD: ${{ vars.FARSTEP_TEST_GUARD }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: fix
+          path: test-results/
+      - name: Take the change, if the rules allow it
+        run: bun scripts/fix.ts apply
+      # The first run of the changed code: this step has no key.
+      - name: Format, lint, types, tests
+        run: bun scripts/fix.ts check
+      - name: Find the Cloudflare account
+        if: env.FARSTEP_TEST_GUARD == ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash "$GITHUB_WORKSPACE/.github/cloudflare-account.sh"
+      - name: Deploy the changed Farstep and play it
+        id: play
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # A good fix must not be refused because two players slipped in another scenario.
+          FARSTEP_PLAYS: "3"
+        run: bun scripts/test-deploy.ts run --config "$(bun scripts/fix.ts config)"
+      - name: Remove after a stop
+        if: cancelled() && env.FARSTEP_TEST_STAGE != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ env.FARSTEP_TEST_GUARD == '' && secrets.CLOUDFLARE_API_TOKEN || '' }}
+        run: |
+          pkill -KILL -x bun || true
+          sleep 2
+          bun scripts/test-deploy.ts down "$FARSTEP_TEST_STAGE"
+      - name: Read the plays
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bun scripts/fix.ts judge
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: judged
+          path: test-results/
+          retention-days: 14
+
+  # Runs none of the changed code.
+  propose:
+    needs: [work, judge]
+    if: ${{ !cancelled() && needs.work.outputs.issue != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: judged
+          path: test-results/
+      - run: bun scripts/fix.ts propose
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

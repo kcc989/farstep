@@ -1,6 +1,7 @@
 import { Entry } from "@farstep/contract/Thread";
+import { ThreadId } from "@farstep/contract/Ids";
 import { describe, expect, it } from "vitest";
-import { recentOf } from "./Recent.ts";
+import { beforeMessage, recentOf } from "./Recent.ts";
 
 const owner = (text: string) => Entry.cases.User.make({ id: "", at: 0, text });
 
@@ -37,6 +38,23 @@ describe("the recent conversation of a turn in a new context", () => {
     expect(text).not.toContain("message 30 ");
     // Each line kept is whole.
     expect(text.match(/Owner: message \d+ x{80}/g)?.length).toBeGreaterThan(5);
+  });
+
+  it("leaves out the message of the turn, also one from a thread", () => {
+    const news = Entry.cases.Message.make({
+      id: "",
+      at: 0,
+      direction: "in",
+      threadId: ThreadId.make("thr_a"),
+      title: "Search",
+      text: "Which index?",
+    });
+
+    expect(beforeMessage([owner("a"), owner("b")], "b")).toEqual([owner("a")]);
+    expect(beforeMessage([owner("a"), news], 'From "Search":\n\nWhich index?')).toEqual([
+      owner("a"),
+    ]);
+    expect(beforeMessage([owner("a")], "new")).toEqual([owner("a")]);
   });
 
   it("cuts only the newest entry when it alone is too long", () => {

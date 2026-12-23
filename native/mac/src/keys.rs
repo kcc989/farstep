@@ -44,6 +44,7 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
         || s.editing.take().is_some()
         || s.renaming.take().is_some()
         || s.share.take().is_some()
+        || s.review.as_mut().is_some_and(|pane| pane.editing.take().is_some())
     {
         // The field that had the keys is gone.
         tx.blur();
@@ -91,7 +92,13 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => open_search(s, tx),
         },
         Key::Command('/') => s.layer = if s.layer == Some(Layer::Keys) { None } else { Some(Layer::Keys) },
-        Key::Command(',') if s.layer.is_none() => crate::window::open_settings(s),
+        // The menu of the person names this key.
+        Key::Command(',') if matches!(s.layer, None | Some(Layer::User { .. })) => {
+            s.layer = None;
+            crate::window::open_settings(s);
+        }
+        Key::Down if matches!(s.layer, Some(Layer::User { .. })) => tx.focus_next_in("layer", true),
+        Key::Up if matches!(s.layer, Some(Layer::User { .. })) => tx.focus_previous_in("layer", true),
         Key::Command('n') if s.layer.is_none() => new_chat(s, tx),
         Key::Command('o') if ev.mods.shift && s.layer.is_none() => new_chat(s, tx),
         Key::Command(';') => match s.layer {
@@ -99,6 +106,7 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => open_aside(s, tx),
         },
         Key::Command('\'') if chat => flip_detail(s),
+        Key::Command('\\') if chat => crate::review::toggle(s),
         Key::Command('.') if chat && !ev.mods.shift => pick_thread_model(s, tx),
         Key::Up | Key::Down if ev.mods.alt && s.layer.is_none() => {
             let by = if ev.key == Key::Up { -1 } else { 1 };

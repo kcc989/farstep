@@ -3,6 +3,7 @@ import {
   type ArtifactDataReply,
   type ArtifactDataRequest,
   isArtifactId,
+  parseArtifactTools,
 } from "@farstep/contract/Artifact";
 import { PROJECT_TAB_NAME_LIMIT, ProjectIcon, tabNameOf } from "@farstep/contract/Project";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -10,11 +11,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { LIST_LIMIT } from "./ArtifactData.ts";
-import { ARTIFACTS_SERVER } from "./Artifacts.ts";
+import { type ArtifactBlock, ARTIFACTS_SERVER, noPage, tabIconOf } from "./Artifacts.ts";
+import * as PageCheck from "./PageCheck.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 
 /**
- * The built-in `artifacts` MCP server: an artifact's saved data and its tab in
+ * The built-in `artifacts` MCP server: an artifact's page, its saved data and its tab in
  * the side panel, for every thread of its project. The page reads and writes the same data through the
  * app, so an agent can fill a tracker, read what the owner entered, or fix a
  * value, in a chat with or without a workspace.
@@ -24,7 +26,34 @@ import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 export const READ_TOOLS: ReadonlyArray<string> = [
   `mcp__${ARTIFACTS_SERVER}__data_list`,
   `mcp__${ARTIFACTS_SERVER}__data_get`,
+  `mcp__${ARTIFACTS_SERVER}__page_read`,
+  `mcp__${ARTIFACTS_SERVER}__page_open`,
 ];
+
+/** What page_edit changes. What is left out stays as it is. */
+export const PageChange = Schema.Struct({
+  edits: Schema.Array(
+    Schema.Struct({
+      find: Schema.String,
+      replace: Schema.String,
+      all: Schema.optional(Schema.Boolean),
+    }),
+  ),
+  title: Schema.optional(Schema.String),
+  /** As in the block's `tools` attribute. */
+  tools: Schema.optional(Schema.String),
+});
+
+export type PageChange = typeof PageChange.Type;
+
+/** What page_use does. */
+export const UseRequest = Schema.Struct({
+  steps: Schema.optional(Schema.Array(PageCheck.Step)),
+  script: Schema.optional(Schema.String),
+  try: Schema.optional(Schema.Boolean),
+});
+
+export type UseRequest = typeof UseRequest.Type;
 
 /** What an agent asks for a page's tab: its new name and icon, or null to take it away. */
 export type TabRequest = { readonly name: string; readonly icon: string | undefined } | null;
@@ -32,7 +61,35 @@ export type TabRequest = { readonly name: string; readonly icon: string | undefi
 /** Characters of one answer the model reads. */
 const RESULT_LIMIT = 60_000;
 
+/** The whole page of an artifact now, or null when the project has none with this id. */
+export interface PageNow {
+  readonly title: string;
+  readonly version: number;
+  readonly html: string;
+}
+
+/** What a tool says, and whether it did not work. */
+export interface Said {
+  readonly ok: boolean;
+  readonly text: string;
+}
+
 export interface Deps {
+  readonly page: (artifactId: string) => Effect.Effect<PageNow | null, never, RuntimeContext>;
+  /** Save a whole page, and open it. */
+  readonly write: (block: ArtifactBlock) => Effect.Effect<Said, never, RuntimeContext>;
+  /** Save a new version with these changes, and open it. */
+  readonly edit: (
+    artifactId: string,
+    change: PageChange,
+  ) => Effect.Effect<Said, never, RuntimeContext>;
+  /** Open the page in a browser. */
+  readonly open: (artifactId: string) => Effect.Effect<Said, never, RuntimeContext>;
+  /** Use the page as a person does. `keep`: what it saves stays saved. */
+  readonly use: (
+    artifactId: string,
+    request: UseRequest,
+  ) => Effect.Effect<Said, never, RuntimeContext>;
   /** `known`: the project has an artifact with this id. */
   readonly run: (
     artifactId: string,
@@ -43,17 +100,149 @@ export interface Deps {
     RuntimeContext
   >;
   /** Give a page a tab in the side panel, or take it away. The text says what happened. */
-  readonly tab: (
-    artifactId: string,
-    tab: TabRequest,
-  ) => Effect.Effect<{ readonly ok: boolean; readonly text: string }, never, RuntimeContext>;
+  readonly tab: (artifactId: string, tab: TabRequest) => Effect.Effect<Said, never, RuntimeContext>;
 }
 
 const artifact = { type: "string", description: "The artifact's id, such as sales-report." };
 
 const key = { type: "string", description: 'The key, such as "task/42".' };
 
+/** A model that reaches its output limit sends a call with no arguments, or only the first ones. */
+const CUT_CALL =
+  "Nothing was saved: the call has no id, title or page. Your answer was probably cut off because it was too long. Call page_write again now with a shorter page, and write the page only in the call, not in your thoughts. You can add more with page_edit after that.";
+
 export const TOOLS = [
+  {
+    name: "page_write",
+    description:
+      "Make an artifact: save a whole HTML page under an id. An id that exists gets a new version. Farstep then opens the page in a browser and gives you the errors it found.",
+    inputSchema: {
+      type: "object",
+      // The title comes first, so that the owner can read what is made while the page is written.
+      properties: {
+        title: { type: "string", description: "The title the owner sees, such as Sales report." },
+        artifact: {
+          type: "string",
+          description: 'Lowercase letters, digits and "-", at most 64, such as sales-report.',
+        },
+        tools: {
+          type: "string",
+          description: "The MCP tools the page calls, as server/tool with spaces between them.",
+        },
+        tab: {
+          type: "string",
+          description: "Only when the owner wants the page as a tab: its name.",
+        },
+        icon: { type: "string", enum: ProjectIcon.literals, description: "The icon of the tab." },
+        html: { type: "string", description: "The whole page, from <!DOCTYPE html> to </html>." },
+      },
+      required: ["title", "artifact", "html"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "page_read",
+    description: `Read the HTML of an artifact's page as it is now, at most ${RESULT_LIMIT} characters at a time.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        artifact,
+        from: { type: "number", description: "Start at this character. Omit for the start." },
+      },
+      required: ["artifact"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "page_edit",
+    description:
+      "Change parts of a page that exists and save it as a new version. Each edit replaces text that is in the page exactly once. All edits are saved together, or none. Farstep then opens the page in a browser and gives you the errors it found.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        artifact,
+        edits: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              find: { type: "string", description: "Text of the page, exactly as it is there." },
+              replace: { type: "string", description: "The new text in its place." },
+              all: { type: "boolean", description: "Replace it at each place where it is." },
+            },
+            required: ["find", "replace"],
+            additionalProperties: false,
+          },
+        },
+        title: { type: "string", description: "A new title. Omit to keep the title." },
+        tools: {
+          type: "string",
+          description:
+            "All MCP tools the page calls, as server/tool with spaces between them. Omit when they stay the same.",
+        },
+      },
+      required: ["artifact", "edits"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "page_open",
+    description:
+      "Look at an artifact's page in a browser, with its saved data, on a phone's width and a wide one. Gives its errors, the text it shows, and the names of what you can click or fill in with page_use. It changes nothing.",
+    inputSchema: {
+      type: "object",
+      properties: { artifact },
+      required: ["artifact"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "page_use",
+    description:
+      "Use an artifact's page as the owner does: click, type, choose, then read what it shows. What the page saves is saved, and the owner sees it. With try, it works on a copy and nothing is kept: use that to test a page. Each call opens the page again, so do what belongs together in one call. The page cannot call MCP tools or send messages here: call those tools yourself.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        artifact,
+        steps: {
+          type: "array",
+          maxItems: PageCheck.STEP_LIMIT,
+          description: "What to do, in order. It stops at the first step that cannot be done.",
+          items: {
+            type: "object",
+            properties: {
+              action: { type: "string", enum: PageCheck.Step.fields.action.literals },
+              target: {
+                type: "string",
+                description:
+                  'The name of the button or field as page_open lists it, such as "Add", or "Done #2" for the second of the same name. A CSS selector works too.',
+              },
+              value: {
+                type: "string",
+                description:
+                  "The text to type, the option to choose, the key to press (such as Enter), or the milliseconds to wait.",
+              },
+            },
+            required: ["action"],
+            additionalProperties: false,
+          },
+        },
+        script: {
+          type: "string",
+          description:
+            "For what steps cannot do: the body of an async JavaScript function that runs in the page after them. You get what it returns.",
+        },
+        try: { type: "boolean", description: "true works on a copy: nothing is kept." },
+      },
+      required: ["artifact"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
   {
     name: "data_list",
     description: `List an artifact's saved data in key order: each key, its value and when it was saved, at most ${LIST_LIMIT} at a time.`,
@@ -82,7 +271,7 @@ export const TOOLS = [
   },
   {
     name: "data_set",
-    description: `Save one value of an artifact, in place of the value the key has. The value is any JSON, at most ${ARTIFACT_DATA_VALUE_LIMIT} characters. The open page sees it when it reads the key again.`,
+    description: `Save one value of an artifact, in place of the value the key has. The value is any JSON, at most ${ARTIFACT_DATA_VALUE_LIMIT} characters. An open page is told that its data changed.`,
     inputSchema: {
       type: "object",
       properties: { artifact, key, value: { description: "Any JSON value." } },
@@ -133,6 +322,7 @@ const Args = Schema.Struct({
   name: Schema.optional(Schema.String),
   icon: Schema.optional(Schema.String),
   remove: Schema.optional(Schema.Boolean),
+  from: Schema.optional(Schema.Number),
 });
 
 const ok = (text: string) => ({ text, isError: false });
@@ -172,7 +362,13 @@ export const callTool = (deps: Deps, call: ToolCall) =>
     const args = decoded.value;
     const id = args.artifact ?? "";
 
+    if (call.name === "page_write" && args.artifact === undefined) {
+      return fail(CUT_CALL);
+    }
+
     if (!isArtifactId(id)) return fail("Give the artifact's id.");
+
+    if (PAGE_TOOLS.includes(call.name)) return yield* pageTool(deps, call, id, args);
 
     if (call.name === "tab_set") {
       const name = tabNameOf(args.name ?? "");
@@ -204,6 +400,90 @@ export const callTool = (deps: Deps, call: ToolCall) =>
         ? `${reply.json.slice(0, RESULT_LIMIT)}\n[Cut at ${RESULT_LIMIT} characters. List with a prefix, or read one key.]`
         : reply.json,
     );
+  });
+
+/** One part of a page, and how to read on when there is more. */
+const pagePart = ({ title, version, html }: PageNow, from: number) => {
+  const start = Math.max(0, Math.trunc(from));
+  const end = start + RESULT_LIMIT;
+
+  return [
+    `"${title}", version ${version}, ${html.length} characters${html.length > end ? `. Read on with from ${end}` : ""}:`,
+    html.slice(start, end),
+  ].join("\n");
+};
+
+/** What page_write takes, apart from the page's id. */
+const NewPage = Schema.Struct({
+  title: Schema.String,
+  html: Schema.String,
+  tools: Schema.optional(Schema.String),
+  tab: Schema.optional(Schema.String),
+  icon: Schema.optional(Schema.String),
+});
+
+const PAGE_TOOLS: ReadonlyArray<string> = [
+  "page_write",
+  "page_read",
+  "page_edit",
+  "page_open",
+  "page_use",
+];
+
+const pageTool = (deps: Deps, call: ToolCall, id: string, args: typeof Args.Type) =>
+  Effect.gen(function* () {
+    if (call.name === "page_read") {
+      const page = yield* deps.page(id);
+
+      return page === null ? fail(noPage(id)) : ok(pagePart(page, args.from ?? 0));
+    }
+
+    if (call.name === "page_write") {
+      const page = Schema.decodeUnknownOption(NewPage)(call.arguments ?? {});
+
+      if (Option.isNone(page)) return fail(CUT_CALL);
+
+      const { title, html, tools, icon } = page.value;
+      const tab = tabNameOf(page.value.tab ?? "");
+
+      const saved = yield* deps.write({
+        id,
+        title: title.trim() || id,
+        html,
+        tools: parseArtifactTools(tools ?? ""),
+        ...(tab === "" ? undefined : { tab: { name: tab, icon: tabIconOf(icon) } }),
+      });
+
+      return saved.ok ? ok(saved.text) : fail(saved.text);
+    }
+
+    if (call.name === "page_open") {
+      const seen = yield* deps.open(id);
+
+      return seen.ok ? ok(seen.text) : fail(seen.text);
+    }
+
+    if (call.name === "page_use") {
+      const request = Schema.decodeUnknownOption(UseRequest)(call.arguments ?? {});
+
+      if (Option.isNone(request)) return fail("The arguments do not match the tool's schema.");
+
+      if ((request.value.steps?.length ?? 0) > PageCheck.STEP_LIMIT)
+        return fail(`Give at most ${PageCheck.STEP_LIMIT} steps.`);
+
+      const used = yield* deps.use(id, request.value);
+
+      return used.ok ? ok(used.text) : fail(used.text);
+    }
+
+    const change = Schema.decodeUnknownOption(PageChange)(call.arguments ?? {});
+
+    if (Option.isNone(change))
+      return fail("Give edits: a list of { find, replace }, both of them text.");
+
+    const saved = yield* deps.edit(id, change.value);
+
+    return saved.ok ? ok(saved.text) : fail(saved.text);
   });
 
 const answer = (deps: Deps, request: Request) =>

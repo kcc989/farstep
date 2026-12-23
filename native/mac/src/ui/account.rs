@@ -9,8 +9,9 @@ use super::flat::{
 };
 use super::parts::{icon, label, quiet_button};
 use crate::account::{Form, make_token, no_email, remove_passkey, revoke_device, save_profile, toggle};
-use crate::app::{State, ago, save_access, save_server, save_token, sign_in_with_browser, sign_out};
-use crate::config;
+use crate::app::{State, ago, save_access, save_server, save_token};
+use crate::config::{self, Deployment};
+use crate::deployments::{rename, sign_out, start_sign_in, switch};
 use crate::generated::contract::{Device, Passkey, Role};
 use crate::generated::icons;
 use crate::generated::tokens::Palette;
@@ -33,8 +34,9 @@ fn day_of(secs: i64) -> String {
 
 /// Not signed in, or a server that did not answer: the way in, and nothing else to read first.
 fn signed_out(s: &State, p: &Palette) -> El {
-    let title = if config::token().is_some() { "Farstep did not answer" } else { "Sign in" };
-    let sub = if config::token().is_some() {
+    let silent = config::token().is_some() && !s.data.denied;
+    let title = if silent { "Farstep did not answer" } else { "Sign in" };
+    let sub = if silent {
         "Check the server under Connection details, or sign in again."
     } else {
         "Your browser signs you in and sends you back here."
@@ -42,18 +44,111 @@ fn signed_out(s: &State, p: &Palette) -> El {
     section(p, title, None, [note(p, sub).mb(10.0), browser_form(s, p)])
 }
 
+/// The page while the server does not take this Mac's sign-in: nothing on it would work.
+pub fn gate(s: &State, p: &Palette) -> El {
+    let middle = |el: El| row().w_full().justify_center().child(el);
+    col().w_full().h_full().items_center().pt(148.0).child(
+        col()
+            .w(480.0)
+            .gap(12.0)
+            .child(middle(icon(&icons::MARK, 52.0, p.primary.c())))
+            .child(middle(label("Sign in to Farstep", sans(28.0, 42.0, 600.0).tracking(-0.56), p.ink.c())))
+            .child(middle(note(p, "Your browser signs you in and sends you back here.")))
+            .child(browser_form(s, p))
+            .children(s.device_notice.as_ref().map(|notice| middle(note(p, notice)))),
+    )
+}
+
+fn sign_in_here(s: &mut State) {
+    let web = s.web_address.text.clone();
+    start_sign_in(s, &web);
+}
+
+fn sign_in_more(s: &mut State) {
+    let web = s.account.text.text.clone();
+    start_sign_in(s, &web);
+}
+
+fn sign_out_here(s: &mut State) {
+    sign_out(s, config::here().id);
+}
+
+/// One deployment: its name, its address, and Switch when another one is in use.
+fn deployment_row(s: &State, p: &Palette, one: &Deployment, here: bool) -> El {
+    let (id, key) = (one.id.clone(), one.id.as_deref().unwrap_or("first"));
+    let state = match (here, one.token.is_some()) {
+        (true, _) => Some("In use"),
+        (false, false) => Some("Signed out"),
+        (false, true) => None,
+    };
+    let address = Some(one.address()).filter(|address| *address != one.label());
+    let sub: Vec<&str> = address.into_iter().chain(state).collect();
+    let form = Form::Rename(id.clone());
+    if s.account.form.as_ref() == Some(&form) {
+        let name = input(p, "deployment-name", "Name", &s.account.text, false, one.address())
+            .on_edit(|s: &mut State| &mut s.account.text)
+            .on_submit(|s: &mut State, _| rename(s));
+        let save = primary(p, "Save").key("deployment-save").on_press(rename);
+        let cancel = quiet_button(p, "Cancel").key("deployment-cancel").on_press(|s: &mut State| s.account.form = None);
+        return row().w_full().min_h(52.0).py(9.0).gap(8.0).items_center().child(share(name)).children([save, cancel]);
+    }
+    let name = one.name.clone().unwrap_or_default();
+    let edit = quiet_button(p, "Rename").key(format!("rename-{key}")).on_press(move |s: &mut State| {
+        toggle(s, form.clone());
+        s.account.text = rune::TextEdit::new(name.clone());
+    });
+    let (out, go) = (id.clone(), id);
+    let leave =
+        quiet_button(p, "Sign out").key(format!("leave-{key}")).on_press(move |s: &mut State| sign_out(s, out.clone()));
+    let open = (!here).then(|| {
+        soft_button(p, "Switch").key(format!("switch-{key}")).on_press(move |s: &mut State| switch(s, go.clone()))
+    });
+    line(p, None, one.label(), &sub.join(" · "), [edit, leave].into_iter().chain(open))
+}
+
+/// The deployments of Farstep that this Mac is signed in to. With one there is nothing to choose,
+/// so only the way to add another shows.
+fn deployments(s: &State, p: &Palette) -> El {
+    let here = config::here().id;
+    let many = s.deployments.len() > 1;
+    let known = s.deployments.iter().filter(|_| many).map(|one| deployment_row(s, p, one, one.id == here));
+    let adding = s.account.form == Some(Form::Deployment);
+    let button = if adding { quiet_button(p, "Cancel") } else { soft_button(p, "Add") };
+    let add = line(
+        p,
+        None,
+        "Add a deployment",
+        "Stay signed in here, and switch from the menu at the bottom left.",
+        [button.key("deployment-add").on_press(|s: &mut State| toggle(s, Form::Deployment))],
+    );
+    let form = adding.then(|| {
+        let address = input(p, "deployment-address", "Web app address", &s.account.text, true, "https://")
+            .on_edit(|s: &mut State| &mut s.account.text)
+            .on_submit(|s: &mut State, _| sign_in_more(s));
+        row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(share(address))
+            .child(browser_button(s, p).key("deployment-sign-in").on_press(sign_in_more))
+    });
+    section(p, "Deployments", None, [Some(rows(p, known.chain([add]))), form].into_iter().flatten())
+}
+
+fn browser_button(s: &State, p: &Palette) -> El {
+    if s.browser_sign_in.is_some() { soft_button(p, "Cancel") } else { primary(p, "Sign in with browser") }
+}
+
 fn browser_form(s: &State, p: &Palette) -> El {
     let address = input(p, "web-address", "Web app address", &s.web_address, true, "https://")
         .on_edit(|s: &mut State| &mut s.web_address)
-        .on_submit(|s: &mut State, _| sign_in_with_browser(s));
-    let button =
-        if s.browser_sign_in.is_some() { soft_button(p, "Cancel") } else { primary(p, "Sign in with browser") };
+        .on_submit(|s: &mut State, _| sign_in_here(s));
     row()
         .w_full()
         .gap(8.0)
         .items_center()
         .child(share(address))
-        .child(button.key("browser-sign-in").on_press(sign_in_with_browser))
+        .child(browser_button(s, p).key("browser-sign-in").on_press(sign_in_here))
 }
 
 fn profile(s: &State, p: &Palette) -> El {
@@ -105,7 +200,7 @@ fn device_row(s: &State, p: &Palette, device: &Device) -> El {
     let id = device.id.clone();
     let button = quiet_button(p, "Sign out").key(format!("device-{id}"));
     let button = if device.current {
-        button.on_press(sign_out)
+        button.on_press(sign_out_here)
     } else {
         button.on_press(move |s: &mut State| revoke_device(s, id.clone()))
     };
@@ -236,7 +331,7 @@ fn details(s: &State, p: &Palette) -> El {
     let id = input(p, "access-id", "Access client ID", &s.access_id, true, "Client ID")
         .on_edit(|s: &mut State| &mut s.access_id)
         .on_submit(|s: &mut State, _| save_access(s));
-    let saved = config::read().access_client_secret.is_some();
+    let saved = config::here().access_client_secret.is_some();
     let secret = input(
         p,
         "access-secret",
@@ -264,6 +359,12 @@ pub fn view(s: &State, p: &Palette) -> El {
     let lists = known.then(|| [devices(s, p), passkeys(s, p)]).into_iter().flatten();
     page(
         "account-page",
-        [profile(s, p)].into_iter().chain(failed).chain(quiet(&s.device_notice)).chain(lists).chain([details(s, p)]),
+        [profile(s, p)]
+            .into_iter()
+            .chain(failed)
+            .chain(quiet(&s.device_notice))
+            .chain([deployments(s, p)])
+            .chain(lists)
+            .chain([details(s, p)]),
     )
 }

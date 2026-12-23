@@ -1,8 +1,9 @@
 import { Run } from "@farstep/contract/Run";
-import { Attachment, Author, ThreadSummary } from "@farstep/contract/Thread";
+import { Author, ThreadSummary } from "@farstep/contract/Thread";
+import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
 import { ArtifactBlock } from "./Artifacts.ts";
-import { RouteDecision } from "./Routing.ts";
+import { MergeResult } from "./MergeQueue.ts";
 
 /**
  * Props a Durable Object puts on the stub it hands a container intercept.
@@ -19,15 +20,32 @@ export const InterceptProps = Schema.TaggedUnion({
     snapshotWrite: Schema.optional(Schema.Boolean),
     /** The thread's credential, so the proxy can note Claude's rate-limit headers for it. */
     credentialId: Schema.optional(Schema.NullOr(Schema.String)),
-    /** The thread's key for its own GitHub steps, which pass the chat's GitHub controls. */
-    systemKey: Schema.optional(Schema.String),
+    /**
+     * The request is Farstep's own: a Durable Object makes it, or a container that no agent
+     * uses. It passes the chat's Git controls and may merge. Never set for an agent's workspace.
+     */
+    system: Schema.optional(Schema.Boolean),
     /**
      * Set for a pipeline's step. Any branch can hold any code, so a step only reads code
      * hosts, and the secrets of Cloudflare's API go to a deploy step alone.
      */
-    ci: Schema.optional(Schema.Literals(["check", "deploy"])),
+    ci: Schema.optional(Schema.Literals(["check", "deploy", "preview"])),
+    /** The pipeline of that step, and for a change the start of its preview's names. */
+    pipeline: Schema.optional(
+      Schema.Struct({
+        store: Schema.String,
+        id: Schema.String,
+        key: Schema.String,
+        preview: Schema.NullOr(Schema.String),
+      }),
+    ),
     /** Set for a review agent: it reads code hosts, and gets no secret of the project. */
     reviewer: Schema.optional(Schema.Boolean),
+    /**
+     * Set when the web fetch tool reads a page, which no container can do: true when the page's
+     * address was named to the agent, false when the agent wrote it itself. See Pages.ts.
+     */
+    page: Schema.optional(Schema.Boolean),
   },
   /**
    * threadId names the caller for the built-in memory server; missing on older stubs.
@@ -40,7 +58,11 @@ export const InterceptProps = Schema.TaggedUnion({
     clientId: Schema.optional(Schema.String),
   },
   /** Project files for agents, at CONTEXT_HOST: read, list and save. */
-  Context: { projectId: Schema.String },
+  Context: {
+    projectId: Schema.String,
+    /** Set for a review agent: it saves only into this thread's attachments. */
+    reviewer: Schema.optional(Schema.String),
+  },
   /** A thread tells its project that its summary changed (threads never bind the Project DO). */
   Upcall: { projectId: Schema.String },
 });
@@ -50,8 +72,12 @@ export type InterceptProps = typeof InterceptProps.Type;
 /** What gh in a container sends as its token; Egress puts the real one in its place. */
 export const GITHUB_PLACEHOLDER = "farstep-egress";
 
-/** The header git sends the system key in (gh sends it as its token). Egress drops it. */
-export const GITHUB_SYSTEM_HEADER = "x-farstep-system";
+/**
+ * The header with the key of a git step that Farstep runs in the agent's workspace. An agent
+ * could read the key there, so it works only while the step runs and allows only what the step
+ * does: read the project's repositories and push the thread's own branch. Egress drops it.
+ */
+export const STEP_HEADER = "x-farstep-step";
 
 /** Hosts each vendor CLI needs to reach its own service. */
 export const vendorHosts = {
@@ -77,18 +103,28 @@ export const vendorHosts = {
 
 /** What a thread sends its project through the Upcall loopback. */
 export const UpcallBody = Schema.TaggedUnion({
+  /** Read a web page and answer a question about it; the answer is the text for the agent. */
+  ReadPage: { threadId: Schema.String, url: Schema.String, question: Schema.String },
+  /** Addresses that a search found: the project's agents may read them. */
+  Pages: { urls: Schema.Array(Schema.String) },
   Changed: { summary: ThreadSummary },
-  /** The orchestrator decided how to route an owner message. */
-  Route: {
+  /** May this thread's change merge now? The answer's text is why not, or empty. */
+  MayMerge: { threadId: ThreadId, repository: Schema.String, ticket: Schema.String },
+  /** The checks of a commit of a repository stored in Farstep; the answer is a CheckSummary. */
+  CommitChecks: { repository: Schema.String, sha: Schema.String },
+  /** A try to merge a change ended. `ticket` is null when a person pressed Merge. */
+  MergeEnded: {
+    threadId: ThreadId,
+    repository: Schema.String,
+    ticket: Schema.NullOr(Schema.String),
+    head: Schema.String,
+    result: MergeResult,
+  },
+  /** The project chat finished with a message: its routes are compared with System One's. */
+  Routed: {
     threadId: Schema.String,
     requestId: Schema.String,
     message: Schema.String,
-    /** In order; one "answer" when the reply routes nothing. */
-    decisions: Schema.Array(RouteDecision),
-    /** Who wrote the message, in a shared project: the work is theirs. */
-    author: Schema.optionalKey(Author),
-    /** The owner message's attachments, passed on to the worker. */
-    attachments: Schema.optionalKey(Schema.Array(Attachment)),
   },
   /** A thread sent a message to another thread of its project. */
   Relay: {
@@ -97,10 +133,12 @@ export const UpcallBody = Schema.TaggedUnion({
     text: Schema.String,
     requestId: Schema.String,
   },
-  /** A turn finished: its prompt and final answer, for Agent Memory to learn from. */
+  /** A turn finished: its prompt and final answer, for memory to learn from. */
   Turn: {
     threadId: Schema.String,
     user: Schema.String,
+    /** The part of `user` that a person wrote in this thread. */
+    person: Schema.String,
     assistant: Schema.String,
   },
   /** A model call or CLI turn reported tokens and cost. */
@@ -125,3 +163,16 @@ export const UpcallBody = Schema.TaggedUnion({
 });
 
 export type UpcallBody = typeof UpcallBody.Type;
+
+/** What a request from a thread may do on a Git host. */
+export interface GitCaller {
+  readonly read: boolean;
+  readonly write: "allow" | "ask" | "deny";
+  /** Set when the request has the key of a git step that runs now. */
+  readonly step: {
+    /** The branch it may push, whatever the chat's controls say. */
+    readonly branch: string | null;
+    /** The one push with changed workflow files that the owner approved. */
+    readonly workflows: { readonly repository: string; readonly head: string } | null;
+  } | null;
+}

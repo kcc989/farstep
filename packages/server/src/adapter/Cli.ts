@@ -1,6 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
-import { compactCommand, type WorkerReport } from "@farstep/contract/Thread";
+import { compactCommand } from "@farstep/contract/Thread";
+import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -150,6 +151,8 @@ const Line = Schema.Struct({
   is_error: Schema.optional(Schema.Boolean),
   result: Schema.optional(Schema.String),
   code: Schema.optional(Schema.Number),
+  /** `chat-turn` puts this on a result that is not the turn's last one. */
+  farstep_more: Schema.optional(Schema.Boolean),
   message: Schema.optional(
     Schema.Struct({
       content: Schema.optional(Schema.Union([Schema.String, Schema.Array(Block)])),
@@ -180,6 +183,8 @@ const Line = Schema.Struct({
   /** Claude Code `--include-partial-messages`: one raw model stream event. */
   event: Schema.optional(
     Schema.Struct({
+      type: Schema.optional(Schema.String),
+      content_block: Schema.optional(Schema.Struct({ name: Schema.optional(Schema.String) })),
       delta: Schema.optional(
         Schema.Struct({
           type: Schema.optional(Schema.String),
@@ -308,11 +313,14 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
       // Text as the model writes it. A subagent's text is not part of the answer.
       if (line.type === "stream_event") {
         const delta = line.event?.delta;
+        const main = (line.parent_tool_use_id ?? null) === null;
 
-        return delta?.type === "text_delta" &&
-          delta.text !== undefined &&
-          delta.text !== "" &&
-          (line.parent_tool_use_id ?? null) === null
+        if (main && line.event?.type === "content_block_start")
+          return line.event.content_block?.name?.endsWith(PAGE_WRITE) === true
+            ? [AgentEvent.cases.Making.make({ title: A_PAGE })]
+            : [];
+
+        return delta?.type === "text_delta" && delta.text !== undefined && delta.text !== "" && main
           ? [AgentEvent.cases.TextDelta.make({ text: delta.text })]
           : [];
       }
@@ -418,7 +426,8 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         );
       }
 
-      if (line.type === "result") {
+      // The CLI goes on with a message that joined the turn while it wrote this answer.
+      if (line.type === "result" && line.farstep_more !== true) {
         const failed = line.is_error === true || line.status === "error";
         const error = failed ? (line.result ?? stringOf(line.error)) : null;
 
@@ -455,18 +464,21 @@ interface CommandInput {
   readonly servers: ReadonlyArray<string>;
   /** A review agent: it reads code that another agent wrote, and takes nothing from it. */
   readonly reviewer: boolean;
+  /** A reviewer that runs the change, so it has a shell. */
+  readonly runs: boolean;
 }
 
 /**
  * A reviewer's checkout holds a change that nobody looked at yet. Its settings, hooks, MCP
  * servers and CLAUDE.md must not load, and the CLI has no tool that writes or runs.
+ * The verifier has a shell, because it runs the change.
  */
-const REVIEWER_FLAGS = [
+const reviewerFlags = (runs: boolean) => [
   "--setting-sources",
   "user",
   "--strict-mcp-config",
   "--tools",
-  "Read,Grep,Glob",
+  runs ? "Bash,Read,Grep,Glob" : "Read,Grep,Glob",
 ];
 
 interface CliSpec {
@@ -503,8 +515,9 @@ const claudeFlags = ({
   controls,
   servers,
   reviewer,
+  runs,
 }: Omit<CommandInput, "prompt" | "sessionId">) => [
-  ...(reviewer ? REVIEWER_FLAGS : []),
+  ...(reviewer ? reviewerFlags(runs) : []),
   "--output-format",
   "stream-json",
   "--verbose",
@@ -618,6 +631,21 @@ const fetchAttachments = (host: CliHost, input: TurnInput) =>
     return files;
   });
 
+/**
+ * What a turn says to the CLI when the container died under it. A conversation that goes on needs
+ * only the news; a turn in a new context has no conversation, so it gets its whole message again.
+ */
+export const textAfterRestart = (
+  input: Pick<TurnInput, "text" | "newContext">,
+  sessionId: string | null,
+) => {
+  if (sessionId === null) return input.text;
+
+  return input.newContext === true
+    ? `<restarted>\nThe container restarted while you worked on the message below. Some of its steps may be done already: check before you repeat one.\n</restarted>\n\n${input.text}`
+    : "The container restarted and the last tool call did not finish. Check the workspace state and continue the task.";
+};
+
 /** Mode B: an unmodified vendor CLI in the container, driven through headless stream output. */
 const cliAdapter =
   (spec: CliSpec) =>
@@ -684,6 +712,7 @@ const cliAdapter =
               controls: context.controls,
               servers: context.servers,
               reviewer: context.kind === "reviewer",
+              runs: context.runs,
             };
 
             const once = `/opt/farstep/bin/turn ${quote(turnId)} ${spec
@@ -693,13 +722,16 @@ const cliAdapter =
 
             // A command (`/compact`, a skill) runs in a process of its own: the open process
             // ends first, so two processes never write one conversation.
-            // A new conversation ends the open process too: it would go on with the old one.
+            const endOpen = `{ [ ! -x ${CHAT_TURN} ] || ${CHAT_TURN} --end; } && `;
+
+            // A new conversation ends the open process too: it would go on with the old one. The
+            // new process stays open, so that this turn can still take a message (`join`).
             const run =
               spec.chat === null
                 ? once
-                : prompt.startsWith("/") || restart
-                  ? `{ [ ! -x ${CHAT_TURN} ] || ${CHAT_TURN} --end; } && ${once}`
-                  : `if [ -x ${CHAT_TURN} ]; then ${CHAT_TURN} ${quote(turnId)} ${quote(prompt)} ${quote(sessionId ?? "")} ${spec
+                : prompt.startsWith("/")
+                  ? `${endOpen}${once}`
+                  : `${restart ? endOpen : ""}if [ -x ${CHAT_TURN} ]; then ${CHAT_TURN} ${quote(turnId)} ${quote(prompt)} ${quote(sessionId ?? "")} ${spec
                       .chat(settings)
                       .map(quote)
                       .join(" ")}; else ${once}; fi`;
@@ -853,6 +885,24 @@ const cliAdapter =
           answered === undefined ? tailed : Stream.fromIterable(answered),
         );
 
+        /**
+         * Only a turn on the open process takes a message. A container from an older image
+         * answers with its usage and an error, and the message then waits for a turn of its own.
+         */
+        const join = (input: TurnInput) =>
+          Effect.gen(function* () {
+            if (turnId === "" || answered !== undefined) return false;
+
+            const files = yield* fetchAttachments(host, input);
+            const prompt = `${input.text}${attachmentNote(files)}`;
+
+            const given = yield* host.sh(
+              `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}`,
+            );
+
+            return given.exitCode === 0;
+          }).pipe(Effect.catch(() => Effect.succeed(false)));
+
         const session: AgentSession = {
           start: host.ensureContainer.pipe(Effect.asVoid),
           send: launch,
@@ -870,10 +920,7 @@ const cliAdapter =
               yield* host.saveOffset(input.requestId, 1);
               yield* launch({
                 ...input,
-                text:
-                  sessionId === null
-                    ? input.text
-                    : "The container restarted and the last tool call did not finish. Check the workspace state and continue the task.",
+                text: textAfterRestart(input, sessionId),
               });
             }),
           stream,
@@ -886,18 +933,10 @@ const cliAdapter =
                   `if [ -x /opt/farstep/bin/stop-turn ]; then /opt/farstep/bin/stop-turn ${quote(turnId)}; else pkill -f /opt/farstep/bin/turn || true; fi`,
                 ),
           ).pipe(Effect.ignore),
-          report: Effect.sync((): WorkerReport => ({
-            outcome: "done",
-            summary: lastText,
-            prUrl: null,
-            branch: null,
-            testsPassed: null,
-            testsFailed: null,
-            failureCause: null,
-          })),
+          answer: Effect.sync(() => lastText),
         };
 
-        return session;
+        return spec.chat === null ? session : { ...session, join };
       }),
   });
 

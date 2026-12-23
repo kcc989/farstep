@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Splitly</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Splitly</h1>
+      <form id="add">
+        <input name="title" placeholder="What was it?" required />
+        <input name="amount" type="number" step="0.01" min="0.01" placeholder="Amount" required />
+        <input name="paidBy" placeholder="Who paid?" required />
+        <input name="people" placeholder="Who shares it? (Ana, Ben)" required />
+        <input name="date" type="date" required />
+        <button>Add</button>
+      </form>
+      <h2>Expenses</h2>
+      <ul id="expenses"></ul>
+      <h2>To settle up</h2>
+      <ul id="payments"></ul>
+    </main>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

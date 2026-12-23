@@ -211,6 +211,18 @@ export const members = (sql: SqlLike) =>
       return found === null ? [] : [found];
     });
 
+/** The space of the person with this email address, or null when nobody here has it. */
+export const spaceOfEmail = (sql: SqlLike, email: string) => {
+  const row = sql
+    .exec(
+      `select "member"."space" as "space" from "member" join "user" on "user"."id" = "member"."userId" where "user"."email" = ?`,
+      email.trim().toLowerCase(),
+    )
+    .toArray()[0];
+
+  return row === undefined ? null : text(row, "space");
+};
+
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export const normalEmail = (email: string) => {
@@ -413,8 +425,11 @@ export const revokeDevice = (sql: SqlLike, userId: string, id: string) =>
 
 const INVITE_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** How long a code that carries a sign-in to another address works: one redirect. */
+export const CARRY_MS = 2 * 60 * 1000;
+
 /** A new one-time invite code for a person who has not joined; replaces older codes. */
-export const newInvite = async (sql: SqlLike, userId: string) => {
+export const newInvite = async (sql: SqlLike, userId: string, lifeMs = INVITE_MS) => {
   const code = randomToken(24);
 
   sql.exec(`delete from "invite" where "userId" = ?`, userId);
@@ -422,7 +437,7 @@ export const newInvite = async (sql: SqlLike, userId: string) => {
     `insert into "invite" ("hash", "userId", "expiresAt") values (?, ?, ?)`,
     await sha256(code),
     userId,
-    Date.now() + INVITE_MS,
+    Date.now() + lifeMs,
   );
 
   return code;
@@ -500,6 +515,23 @@ export const removeOrigin = (sql: SqlLike, origin: string) =>
       .join("\n"),
   );
 
+/**
+ * Whether sign-in may run on a web address: one an admin used, or the domain
+ * this deployment was set up with (FARSTEP_DOMAIN), which needs no first visit.
+ */
+export const isTrusted = (sql: SqlLike, origin: string, domain: string | null) =>
+  origin === domain || origins(sql).includes(origin);
+
+/** The deployment's web addresses other than the ones in `except`, its own domain first. */
+export const otherAddresses = (
+  sql: SqlLike,
+  domain: string | null,
+  except: ReadonlyArray<string>,
+): ReadonlyArray<string> =>
+  [...new Set([...(domain === null ? [] : [domain]), ...origins(sql)])].filter(
+    (item) => !except.includes(item),
+  );
+
 /* ---------- better-auth ---------- */
 
 export interface Provider {
@@ -559,9 +591,8 @@ export const makeAuth = (
     // The session lasts only until it is traded for a device token.
     session: { expiresIn: 60 * 60, updateAge: 60 * 60 },
     rateLimit: { enabled: true, storage: "database", window: 60, max: 30 },
-    account: {
-      accountLinking: { enabled: true, trustedProviders: ["github", "google"] },
-    },
+    // An account is linked by an email that its provider verified. No provider is trusted without.
+    account: { accountLinking: { enabled: true } },
     advanced: {
       cookiePrefix: "farstep",
       useSecureCookies: site.origin.startsWith("https://"),

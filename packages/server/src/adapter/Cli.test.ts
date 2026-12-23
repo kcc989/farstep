@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "./Adapter.ts";
-import { eventsOfLine, exitMessage, isAuthError, parseTurnRead, turnCost } from "./Cli.ts";
+import {
+  eventsOfLine,
+  exitMessage,
+  isAuthError,
+  parseTurnRead,
+  textAfterRestart,
+  turnCost,
+} from "./Cli.ts";
 
 describe("turn log reads", () => {
   it("keeps a line that is still being written for the next read", () => {
@@ -105,5 +112,15 @@ describe("Claude Code's compact boundary", () => {
     expect(eventsOfLine(boundary("manual"))[0]).toEqual(
       AgentEvent.cases.Compacted.make({ auto: false }),
     );
+  });
+});
+
+describe("a turn whose container restarted", () => {
+  it("gets its whole message again when it has a context of its own", () => {
+    const text = "<recent-conversation>…</recent-conversation>\n\nStart the search work.";
+
+    expect(textAfterRestart({ text, newContext: true }, "s1")).toContain(text);
+    expect(textAfterRestart({ text, newContext: false }, "s1")).not.toContain(text);
+    expect(textAfterRestart({ text, newContext: true }, null)).toBe(text);
   });
 });

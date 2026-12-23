@@ -1,11 +1,12 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type { MemoryFile, MemoryVersion } from "@farstep/contract/Project";
+import { Stage } from "alchemy/Stage";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Git from "./Git.ts";
 import { MEMORY_INDEX } from "./Memory.ts";
-import { RESOURCE_PREFIX } from "./DeployConfig.ts";
+import { RESOURCE_PREFIX, artifactsNamespace } from "./DeployConfig.ts";
 
 /**
  * Memory repositories in Cloudflare Artifacts: `general` for the owner, and
@@ -14,9 +15,11 @@ import { RESOURCE_PREFIX } from "./DeployConfig.ts";
  * says who made it, so history and undo come from git.
  */
 
-export const Namespace = Cloudflare.Artifacts.Namespace("Memory", {
-  namespace: `${RESOURCE_PREFIX}-memory`,
-});
+export const Namespace = Effect.flatMap(Stage, (stage) =>
+  Cloudflare.Artifacts.Namespace("Memory", {
+    namespace: artifactsNamespace(RESOURCE_PREFIX, "memory", stage),
+  }),
+);
 
 export const Binding = Cloudflare.Artifacts.ReadWriteNamespace(Namespace);
 

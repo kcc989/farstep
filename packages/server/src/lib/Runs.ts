@@ -1,7 +1,14 @@
-import { type Run, RUN_PROMPT_LIMIT, type RunOutcome, triggerOf } from "@farstep/contract/Run";
+import {
+  MessageSource,
+  type Run,
+  RUN_PROMPT_LIMIT,
+  type RunOutcome,
+  TRIGGER_OF,
+} from "@farstep/contract/Run";
 import { Author, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AgentEvent } from "../adapter/Adapter.ts";
+import { sourceOf } from "./Source.ts";
 
 /** The `author` field of a message, entry or run, left out when there is none. */
 export const authored = (author: Author | undefined) => {
@@ -13,6 +20,7 @@ export const authored = (author: Author | undefined) => {
 /** A run in progress, kept in the thread's storage until the run ends. */
 export const Draft = Schema.Struct({
   id: Schema.String,
+  source: Schema.optional(MessageSource),
   author: Schema.optionalKey(Author),
   prompt: Schema.String,
   model: Schema.String,
@@ -37,6 +45,7 @@ export type Draft = typeof Draft.Type;
 
 export interface Start {
   readonly requestId: string;
+  readonly source: MessageSource;
   readonly author?: Author | undefined;
   readonly text: string;
   readonly model: string;
@@ -48,6 +57,7 @@ export interface Start {
 
 export const start = (from: Start): Draft => ({
   id: from.requestId,
+  source: from.source,
   ...authored(from.author),
   prompt: from.text.trim().slice(0, RUN_PROMPT_LIMIT),
   model: from.model,
@@ -86,6 +96,7 @@ export const note = (draft: Draft, event: AgentEvent): Draft | null =>
     ToolResult: (value) => (value.isError ? { ...draft, toolErrors: draft.toolErrors + 1 } : null),
     TurnEnded: (value) => ({ ...draft, stop: value.stopReason, error: value.error }),
     TextDelta: () => null,
+    Making: () => null,
     Text: () => null,
     Thinking: () => null,
     Session: () => null,
@@ -108,35 +119,40 @@ export interface End {
 }
 
 /** The finished record of a run. */
-export const finish = (draft: Draft, end: End): Run => ({
-  id: draft.id,
-  projectId: end.thread.projectId,
-  threadId: end.thread.id,
-  threadTitle: end.thread.title,
-  threadKind: end.thread.kind,
-  trigger: triggerOf(draft.id),
-  ...authored(draft.author),
-  prompt: draft.prompt,
-  model: draft.model,
-  credentialId: draft.credentialId,
-  startedAt: draft.startedAt,
-  endedAt: end.endedAt,
-  outcome: end.stopped ? "stopped" : outcomeOf(draft),
-  error: end.stopped ? null : draft.error,
-  resumes: draft.resumes,
-  inputTokens: draft.inputTokens,
-  outputTokens: draft.outputTokens,
-  cacheReadTokens: draft.cacheReadTokens,
-  cacheWriteTokens: draft.cacheWriteTokens,
-  costUsd: draft.costUsd,
-  calls: draft.calls,
-  tools: Object.entries(draft.tools)
-    .map(([name, count]) => ({ name, count }))
-    .toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
-  toolErrors: draft.toolErrors,
-  firstEntryId: draft.firstEntryId,
-  lastEntryId: Math.max(end.lastEntryId, draft.firstEntryId),
-});
+export const finish = (draft: Draft, end: End): Run => {
+  const source = sourceOf({ requestId: draft.id, source: draft.source });
+
+  return {
+    id: draft.id,
+    projectId: end.thread.projectId,
+    threadId: end.thread.id,
+    threadTitle: end.thread.title,
+    threadKind: end.thread.kind,
+    trigger: TRIGGER_OF[source],
+    source,
+    ...authored(draft.author),
+    prompt: draft.prompt,
+    model: draft.model,
+    credentialId: draft.credentialId,
+    startedAt: draft.startedAt,
+    endedAt: end.endedAt,
+    outcome: end.stopped ? "stopped" : outcomeOf(draft),
+    error: end.stopped ? null : draft.error,
+    resumes: draft.resumes,
+    inputTokens: draft.inputTokens,
+    outputTokens: draft.outputTokens,
+    cacheReadTokens: draft.cacheReadTokens,
+    cacheWriteTokens: draft.cacheWriteTokens,
+    costUsd: draft.costUsd,
+    calls: draft.calls,
+    tools: Object.entries(draft.tools)
+      .map(([name, count]) => ({ name, count }))
+      .toSorted((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+    toolErrors: draft.toolErrors,
+    firstEntryId: draft.firstEntryId,
+    lastEntryId: Math.max(end.lastEntryId, draft.firstEntryId),
+  };
+};
 
 /** The storage key of a run in its project: ordered by end time, then id. */
 export const runKey = (run: Pick<Run, "endedAt" | "id">) =>

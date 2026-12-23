@@ -4,16 +4,24 @@ Every thread has a built-in MCP server, `project`, with Farstep's own actions. P
 Claude Code and Antigravity threads get the same tools. Antigravity asks no one before a call,
 so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A chat that belongs to no project gets the last group only.
 
-| Tools                                                                         | What they do                                                                           |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `thread_list`, `thread_read`, `thread_start`, `thread_message`                | Other threads. The result says at once whether a thread started or a message was sent. |
-| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`     | The project's issues, or with `repository` the issues of a GitHub repository.          |
-| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`  | Pull requests on GitHub and change requests on stored repositories.                    |
-| `change_merge`                                                                | Merge, always with the owner's approval.                                               |
-| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                  | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
-| `settings_read`, `settings_update`, `secret_request`                          | Instructions and environment. A change always needs the owner's approval.              |
-| `wake_me`, `schedule_list`, `schedule_create`, `schedule_update`, `ask_owner` | Reminders, tasks that repeat, and a question card.                                     |
-| `react`                                                                       | An emoji on the message that the agent answers.                                        |
+| Tools                                                                          | What they do                                                                                                   |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `thread_list`, `thread_read`, `thread_start`, `thread_message`                 | Other threads. The result says at once whether a thread started or a message was sent.                         |
+| `thread_update`                                                                | Only the project chat: stop, resolve, reopen or rename a worker thread.                                        |
+| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`      | The project's issues, or with `repository` the issues of a GitHub repository.                                  |
+| `goal_read`, `goal_propose`, `goal_pause`                                      | The project's goal (docs/goals.md). Only the project chat proposes and pauses.                                 |
+| `goal_check`                                                                   | Only the thread that checks a goal: a result with evidence for each criterion.                                 |
+| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                                            |
+| `change_merge`                                                                 | Merge, with the owner's approval unless the merge rule allows it.                                              |
+| `merge_grant`                                                                  | Ask the owner to let finished changes merge without a question until a time.                                   |
+| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                 |
+| `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)). |
+| `settings_read`, `settings_update`, `secret_request`                           | The environment. A change always needs the owner's approval.                                                   |
+| `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins, instructions and buttons, with Undo.                              |
+| `wake_me`, `ask_owner`                                                         | Reminders and a question card.                                                                                 |
+| `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).                                  |
+| `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                                             |
+| `react`                                                                        | An emoji on the message that the agent answers.                                                                |
 
 ## One name for a change
 
@@ -24,15 +32,48 @@ use the caller's own change. The same tools work on both hosts.
 
 - The tools pass the same gate as every tool (`lib/Approvals.ts`). The server also applies the
   chat's "off" rules itself, for a CLI that asks no one.
-- `change_merge` and `settings_update` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
+- `change_merge`, `merge_grant` and `settings_update` (`ALWAYS_ASKED` in `contract/Controls.ts`) ask the owner
   each time. One yes is good for one call with the same input, and there is no
   "allow in this chat". For a merge the input holds the commit: a push after the approval asks
-  again, and the merge itself takes only that commit.
+  again, and the merge itself takes only that commit. `change_merge` does not ask when the
+  project's merge rule or a grant allows the change (see [merging](merging.md)).
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the
   environment's network access apply. Only repositories of the project can be named. Job logs
   are read by the Api Worker, with the App's token.
 - No tool shows the value of a variable or a secret. `secret_request` asks the owner to add
   one in Settings.
+
+## How agents change the way agents work
+
+`customize` (`lib/AgentEdits.ts`) is the only way in. Each change is an `AgentEdit` with the
+agent's reason and the changed lines. The project (or the person's general storage) keeps it
+with the text from before, so Undo puts that back. Undo and Apply refuse when someone changed
+the text since. The thread and the project chat show a card, and Plugins > Changes by agents
+lists them all.
+
+| Group            | What                                                                                                                                                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| At once          | Taking a button away.                                                                                                                                                                                                          |
+| Waits for a yes  | Skills, subagents and commands, also plain text and a delete, because later agents follow them. Instructions, a button in the project chat with new words (`Project.buttons`), hooks, plugins and everything for all projects. |
+| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                                                    |
+
+What an agent does to an automation is recorded too (`automation:<id>`), with Undo; it takes
+effect at once. When an automation started the agent's work, no person asked for it, so every
+`customize` waits for a yes.
+
+A proposal does not stop the agent: it goes on with its task. `customize_read` shows what the
+owner dismissed or undid, so that it is not proposed again. A chat's rule for
+`mcp__project__customize` (ask or off) holds as for any tool.
+
+## Reports
+
+A worker ends each turn with `work_report` (`lib/Report.ts`). The thread keeps the report with
+the running turn, and the last call counts. A message that joins the turn drops an earlier
+report. The tool is never asked about.
+
+A turn with no report never counts as done: the thread waits for the owner, opens no pull
+request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).
+An agent whose prompt is from before the tool may still write a `farstep-report` block.
 
 ## Reactions
 
@@ -49,26 +90,61 @@ same id; older clients skip an id they know. The rules are in `lib/Reactions.ts`
 
 ## Reviewers
 
-A review agent's thread ([review-agents.md](review-agents.md)) gets only `review_submit`,
-`ci_status` and `ci_log`. In other threads `change_read` shows the findings, and
+A review agent's thread ([review-agents.md](review-agents.md)) gets only `review_submit` (the verifier `proof_submit`),
+`ci_status` and `ci_log`. The verifier also gets `preview_read` and `app_errors`, for its own
+change only. In other threads `change_read` shows the findings, and
 `change_merge` refuses while a high one is open.
 
 ## Limits
 
-| What                                         | Limit                                                      |
-| -------------------------------------------- | ---------------------------------------------------------- |
-| Threads started by one worker's agent        | 3 an hour                                                  |
-| Threads started by all agents of a project   | 10 an hour (the project chat's routing blocks not counted) |
-| Messages from one thread                     | 6 an hour, with the `farstep-message` blocks               |
-| Issues created by one thread                 | 20 an hour                                                 |
-| Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                     |
-| Scheduled tasks                              | 10 in a project, each at most once an hour                 |
+| What                                         | Limit                                                       |
+| -------------------------------------------- | ----------------------------------------------------------- |
+| Threads started by one worker's agent        | 3 an hour                                                   |
+| Threads started by all agents of a project   | 10 an hour (`thread_start` by the project chat not counted) |
+| Threads the project chat starts or continues | 4 for one message                                           |
+| Messages from one worker                     | 6 an hour, also counting `farstep-message` blocks           |
+| Issues created by one thread                 | 20 an hour                                                  |
+| Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                      |
+| Changes with `customize`                     | 20 an hour in one project; the last 100 are kept            |
+| Automations made by agents                   | 10 in a project; a schedule at most once an hour            |
 
-## The project chat still routes with blocks
+## The project chat
 
-`thread_start` and `thread_message` are for workers. The project chat keeps its
-`farstep-route` blocks, which the routing eval measures (docs/routing-eval.md). Move it to the
-tools only when the eval shows they are at least as good.
+The project chat hands out work with the same `thread_start` and `thread_message`, with a
+schema of its own (`FOR_PROJECT_CHAT` in `lib/ProjectMcp.ts`). It writes no task. The thread
+gets the person's message word for word, with its files and author, and clients show it as
+"Forwarded from project chat" (`forwarded` on the `User` entry). The chat may add a `note` of at
+most 800 characters: which ask is the thread's part, or a fact from the chat. When a thread's
+message started the turn there are no words to forward, so the note is the whole message.
+
+`Project.routeFromChat` runs the call for the message that is answered now. The chat learns in
+the same turn when a call fails. A call starts the work at once: a Stop after it does not take
+it back. The chat's controls apply, so a rule that turns `thread_start` off stops the project
+chat from starting threads.
+
+`thread_start` also takes a `model` and an `effort` there. A name such as "opus" or "sonnet 5.6"
+means the first model of the owner's list that has all of its words, in order (`lib/ThreadSetup.ts`); a name
+or effort that does not fit fails, and the result lists those that do. Without them the thread
+follows the project. They are the thread's own settings, as if a person chose them in the thread.
+
+`thread_update` does what the buttons in a thread do. "Stopped by the project chat." stands in
+the transcript of a thread that it stopped. `thread_message` to a resolved
+thread reopens it first, also when a worker sends it; the hourly limit stops two threads that
+reopen each other.
+
+## Reading other threads
+
+`thread_read` gives a thread's state, its last report and its newest messages: what people and
+the agent wrote, with the paths of files, without tool calls (`lib/Conversation.ts`). One read is
+about 14,000 characters; `before` reads on. "project" is the project chat.
+
+## Sharing files
+
+`share_files` puts an answer with `attachments` in the transcript. A path that is no project file
+is one in the workspace: the thread runs a script there that sends the file to the project files
+host (`lib/Share.ts`), under `attachments/<thread id>/`. A chat with no workspace can show
+project files only, such as a picture that a thread shared. The project chat shows a worker's
+pictures under its report. Limits: 10 files a call, 30 MB a file. They are not in share links.
 
 ## GitHub App permission
 

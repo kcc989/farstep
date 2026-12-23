@@ -184,12 +184,14 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
 }`;
   var LINK = /<link\b[^>]*\bhref=["']?(?:\.?\/)?farstep\.css["']?[^>]*>/i;
   var usesArtifactStyle = (html) => LINK.test(html);
-  var withArtifactStyle = (html) => html.replace(LINK, () => `<link rel="stylesheet" href="${font.href}"><style>${artifactStyle()}</style>`);
+  var withArtifactStyle = (html) => html.replace(LINK, () => `<link rel="stylesheet" href="${font.href}"><style>${artifactStyle().replaceAll(`
+`, "")}</style>`);
 
   // packages/contract/src/ArtifactPage.ts
   var ARTIFACT_BRIDGE = `(() => {
   const host = window.parent;
   const waiting = new Map();
+  const listeners = new Set();
   let next = 1;
   const ask = (op, params) => new Promise((resolve, reject) => {
     const id = next++;
@@ -199,6 +201,7 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
   window.addEventListener("message", (event) => {
     const message = event.data;
     if (event.source !== host || !message || message.farstep !== 1) return;
+    if (message.event === "data") return listeners.forEach((listener) => listener());
     const entry = waiting.get(message.id);
     if (!entry) return;
     waiting.delete(message.id);
@@ -217,14 +220,46 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
     set: async (key, value) => ask("data.set", { key, json: jsonOf(value) }),
     delete: (key) => ask("data.delete", { key }),
     list: (options) => ask("data.list", options || {}),
+    onChange: (listener) => {
+      const own = () => listener();
+      listeners.add(own);
+      return () => listeners.delete(own);
+    },
   });
   const tools = Object.freeze({
     list: () => ask("tools.list", {}),
     call: async (server, tool, args) =>
       ask("tools.call", { server, tool, argsJson: jsonOf(args || {}) }),
   });
-  const project = Object.freeze({ get: () => ask("project.get", {}) });
+  const project = Object.freeze({
+    get: () => ask("project.get", {}),
+    send: async (text) => ask("project.send", { text: String(text) }),
+  });
   Object.defineProperty(window, "farstep", { value: Object.freeze({ data, project, tools }) });
+})();`;
+  var FAULT_LIMIT = 8;
+  var FAULT_CHARS = 300;
+  var faultReport = (before) => `(() => {
+  const seen = new Set();
+  const tell = (kind, text) => {
+    text = String(text).slice(0, ${FAULT_CHARS});
+    if (seen.size === ${FAULT_LIMIT} || seen.has(text) || text.startsWith("ResizeObserver")) return;
+    seen.add(text);
+    window.parent.postMessage({ farstep: 1, fault: { kind, text } }, "*");
+  };
+  window.addEventListener("error", (event) => {
+    const from = event.target;
+    if (from && from !== window) return tell("load", "Could not load " + (from.src || from.href || from.tagName));
+    const line = event.lineno - ${before};
+    tell("script", event.message + (line > 0 && !/^https?:/.test(event.filename) ? " (line " + line + ")" : ""));
+  }, true);
+  window.addEventListener("unhandledrejection", (event) => {
+    const reason = event.reason;
+    if (reason && reason.code === "denied") return;
+    tell("script", "Unhandled rejection: " + ((reason && reason.message) || reason));
+  });
+  window.addEventListener("securitypolicyviolation", (event) =>
+    tell("load", "The page policy stopped " + (event.blockedURI || "a request") + " (" + event.effectiveDirective + ")"));
 })();`;
   var ARTIFACT_CSP = [
     "default-src 'none'",
@@ -251,9 +286,14 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
   ].join("; ");
   var usesArtifactBridge = (html) => /\bfarstep\b(?!\.css)/.test(html);
   var ARTIFACT_SANDBOX = "allow-scripts allow-modals allow-downloads allow-forms";
+  var linesOf = (text) => text.split(`
+`).length - 1;
   var sandboxDocument = (html, theme = null) => {
     const bridge = usesArtifactBridge(html);
-    return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${usesArtifactStyle(html) ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
+    const styled = usesArtifactStyle(html);
+    const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}`;
+    const report = linesOf(faultReport(0));
+    return `${head}<script>${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
   };
 
   // scripts/native/artifact-host.ts
@@ -263,15 +303,20 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
     frame.setAttribute("sandbox", ARTIFACT_SANDBOX);
     frame.setAttribute("title", "Page");
     frame.srcdoc = sandboxDocument(page.html, page.theme);
-    if (!usesArtifactBridge(page.html)) {
-      document.body.appendChild(frame);
-      return;
-    }
+    const bridge = usesArtifactBridge(page.html);
     window.addEventListener("message", (event) => {
-      if (event.source === frame.contentWindow && event.data?.farstep === 1)
+      if (event.source !== frame.contentWindow || event.data?.farstep !== 1)
+        return;
+      if (event.data.fault === undefined ? bridge : event.data.fault?.kind === "script")
         window.ipc.postMessage(JSON.stringify(event.data));
     });
     document.body.appendChild(frame);
+    if (!bridge)
+      return;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible")
+        frame.contentWindow?.postMessage({ farstep: 1, event: "data" }, "*");
+    });
     for (;; ) {
       try {
         const messages = await (await fetch("/next")).json();

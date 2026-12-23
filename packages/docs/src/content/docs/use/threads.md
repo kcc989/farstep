@@ -11,6 +11,8 @@ Write what you want in the project chat. To start several tasks, put them in one
 
 > Update our dependencies, fix the flaky login test, and tell me why the build got slower last week.
 
+A thread starts with your own message and its files, marked **Forwarded from project chat**. The project chat adds a short note when the thread needs one.
+
 Small questions get an answer in the chat, with no thread.
 
 ## Follow threads
@@ -23,22 +25,24 @@ Inside a thread you see each step the agent took. Press ⌘' to show more or les
 
 ## Step in
 
-Write to a thread at any time. You do not need to stop it first. When a thread shows **Needs you**, it has one of these:
+Write to a thread at any time. You do not need to stop it first: the agent reads your message after its current step and goes on with it. When a thread shows **Needs you**, it has one of these:
 
 - **A question.** Answer it in the thread.
 - **A tool to approve.** Press 1 to allow it once, 2 to allow it in this chat, or 3 to deny it and say what to do instead. See [Agent controls](/agents/controls/).
 - **A plan.** Approve it, or write what to change.
 - **A sign-in to renew.** Sign in again, or choose another credential.
 
-Threads can also message each other when one depends on another's work. You see these messages in both threads.
+Threads can also message each other when one depends on another's work. You see these messages in both threads. An agent can read what was written in another thread of the same project.
 
 ## Choose a model for a thread
 
-A project has two model settings, in **Project settings > General**: the **orchestrator model** answers you in the project chat, and the **thread model** does the work. Each has its own effort. You can choose another model for one thread below its message box.
+A project has two model settings, in **Project settings > General**: the **orchestrator model** answers you in the project chat, and the **thread model** does the work. Each has its own effort. You can choose another model for one thread below its message box. You can also ask for it in the project chat, for example "Fix the login bug with Opus, high effort".
 
 ## Finish
 
 Press **Resolve** when you are done with a thread. A merge resolves its thread for you. You can reopen a resolved thread and write to it again.
+
+The project chat can also stop, resolve, reopen and rename threads. Tell it, for example, "Stop the dark mode thread" or "Resolve the threads that are done".
 
 **Delete** removes a thread and its transcript for good.
 
