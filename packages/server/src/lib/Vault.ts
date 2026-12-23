@@ -181,8 +181,13 @@ export const make = (store: Store, settings: Settings) => {
   /** The errors of the Workers named, for the project that deployed them. */
   const errors = (query: AppErrors.ErrorQuery) =>
     Effect.gen(function* () {
-      const token = yield* deployToken;
       const { account } = yield* status;
+
+      // A pasted token can be from before logs were read. A deploy keeps the installer's up to date.
+      const token =
+        settings.deployToken !== "" && account?.id === settings.account.id
+          ? settings.deployToken
+          : yield* deployToken;
 
       if (token === null || account === null)
         return yield* new CloudflareError({ message: "No Cloudflare account is connected." });

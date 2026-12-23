@@ -194,7 +194,8 @@ of the deploy command to Cloudflare's API goes through it:
 `app_errors` reads the errors of a preview or of production from Workers Logs, by commit. The
 Vault asks Cloudflare, only for Workers that the project's own pipelines deployed. It needs the
 permission **Workers Observability: Edit**, which Cloudflare wants for a query. A token from
-before previews does not have it: the tool then says so, and the rest works. Previews always
+before previews does not have it: the tool then says so, and the rest works. A deploy replaces
+the installer's token by itself ([self-host.md](self-host.md)). Previews always
 keep logs. Production does when its Wrangler file has `observability`.
 
 ## How it runs

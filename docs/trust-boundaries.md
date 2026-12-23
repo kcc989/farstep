@@ -95,7 +95,9 @@ flowchart LR
 14. The installer can make both tokens in the deployment's own account. It asks first, the default
     is no, and only a yes makes the sign-in ask for the permission to create tokens. It puts them
     on the Vault Worker as secrets, straight to Cloudflare: they are not in `.env` and not in
-    Alchemy's state. An account that an admin connects in the app goes before the installer's.
+    Alchemy's state. A later deploy replaces a token whose permissions are not those of the code
+    (`scripts/vault-tokens.ts`), also from GitHub Actions (`scripts/deploy-tokens.ts`), if the deploy's
+    own token may make tokens. That right is as strong as the account, so it is not a default. An account that an admin connects in the app goes before the installer's.
 15. What deploys Farstep itself stays with the person who runs the setup: the browser sign-in in
     an Alchemy profile in their home folder, or the API token they pasted, in the copy's `.env`.
     Who can read those files can change the account.
