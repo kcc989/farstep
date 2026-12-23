@@ -4,7 +4,7 @@ import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import {
   DeleteIssue,
   ListIssues,
@@ -96,7 +96,14 @@ const issueDetail = (
   return h.div.class("issue-detail").children(
     issue.body === ""
       ? h.p.class("issue-body muted").children("No description.")
-      : h.p.class("issue-body").children(issue.body),
+      : h.div
+          .class("issue-body prose")
+          .children(
+            Markdown.view(
+              h,
+              MarkdownParser.parseMarkdownLenient(issue.body, { islands: {} }).document,
+            ),
+          ),
     issue.criteria === undefined || issue.criteria.length === 0
       ? null
       : h.div

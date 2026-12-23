@@ -14,17 +14,17 @@ import * as Session from "./Session.ts";
  * call sends from then on (see Session).
  */
 
-const makeClient = () =>
+const makeClient = (headers: Record<string, string>) =>
   createAuthClient({
     baseURL: `${Session.apiUrl()}/auth`,
-    fetchOptions: { credentials: "include", headers: Session.accessHeaders() },
+    fetchOptions: { credentials: "include", headers },
     plugins: [passkeyClient(), magicLinkClient()],
   });
 
 let client: ReturnType<typeof makeClient> | null = null;
 
 const auth = () => {
-  client ??= makeClient();
+  client ??= makeClient(Session.accessHeaders());
 
   return client;
 };
@@ -36,6 +36,12 @@ const SIGNED_IN = "signed-in";
 const FAILED = "sign-in-failed";
 
 const CONNECT_NOTICE = "Sign in here first. Then you can connect the app on this Mac.";
+
+const CLAIMED_NOTICE =
+  "This Farstep already has an owner, so its claim link does not work any more. Sign in instead.";
+
+const WRONG_CODE_NOTICE =
+  "The code in that link was not accepted. Copy the whole link, or paste the code here.";
 
 export class SignInError extends Schema.TaggedError<SignInError>()("SignInError", {
   message: Schema.String,
@@ -125,15 +131,16 @@ export const signInWithProvider = (provider: OAuthProvider) =>
     }),
   ).pipe(Effect.asVoid);
 
-/** Add a passkey for the person signed in on this device (its device token says who). */
+/**
+ * Add a passkey for the person signed in on this device. Its device token says who, and it must
+ * be on every request: better-auth sends the headers given to `addPasskey` only with the last one.
+ */
 export const addPasskey = (name: string) =>
-  fromResult(() => {
-    const fetchOptions = { headers: Session.apiHeaders() };
-
-    return name.trim() === ""
-      ? auth().passkey.addPasskey({ fetchOptions })
-      : auth().passkey.addPasskey({ name: name.trim(), fetchOptions });
-  }).pipe(Effect.asVoid);
+  fromResult(() =>
+    makeClient(Session.apiHeaders()).passkey.addPasskey(
+      name.trim() === "" ? {} : { name: name.trim() },
+    ),
+  ).pipe(Effect.asVoid);
 
 /** The page, on an address where this browser is signed in, that carries the sign-in here. */
 export const carryUrl = (from: string) =>
@@ -290,12 +297,22 @@ export class StartSession extends Command.Service<StartSession>()("farstep/Start
       Effect.gen(function* () {
         yield* Session.loadServedUrl;
 
+        const claims = globalThis.location.hash.includes("claim=");
+
         const notice = yield* finishFromLink.pipe(Effect.orElseSucceed(() => null));
         const session = yield* Session.resolveSession;
 
         const connects = session === "needs-token" && Session.waitingConnect() !== null;
 
-        return { session, notice: notice ?? (connects ? CONNECT_NOTICE : null) };
+        // A claim link that did not make this browser the owner.
+        const unclaimed =
+          claims && session === "needs-token"
+            ? CLAIMED_NOTICE
+            : claims && session === "unclaimed"
+              ? WRONG_CODE_NOTICE
+              : null;
+
+        return { session, notice: notice ?? unclaimed ?? (connects ? CONNECT_NOTICE : null) };
       }),
     ),
   );

@@ -51,6 +51,7 @@ const Check = Schema.Struct({
     "speed",
     "signin",
     "signin-agy",
+    "first-run",
     "scenarios",
     "search",
   ]),

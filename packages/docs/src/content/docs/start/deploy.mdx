@@ -32,7 +32,7 @@ You need macOS or Linux, git.
 
 3. Choose the browser sign-in and approve it on Cloudflare. It asks only for the permissions that Farstep needs. If you prefer a token, paste an [API token](#api-token-permissions) instead.
 
-4. Answer the questions about [Cloudflare Access](/deploy/access/) and [your own domain](/deploy/domain/). You can skip both and add them later.
+4. Say whether you want to set up [your own domain](/deploy/domain/) or [Cloudflare Access](/deploy/access/) now. You can do both later.
 
 5. Open the claim link that the setup prints at the end:
 
@@ -40,7 +40,7 @@ You need macOS or Linux, git.
    https://<name>-web-prod-<id>.<subdomain>.workers.dev/#claim=<code>
    ```
 
-The code and your answers are in `~/.farstep/copies/<name>`. Keep that folder, because you need it to [update or remove](/deploy/update/) the copy. `npx farstep --check` runs every check and does not deploy.
+The code and your answers are in `~/.farstep/copies/<name>`. Keep that folder, because you need it to [update or remove](/deploy/update/) the copy. `npx farstep --check` runs every check and does not deploy. The whole log of a deploy is in `deploy.log` in that folder.
 
 To work in a checkout of your own, clone the repository and run `bun install && bun run setup` there.
 
@@ -97,11 +97,11 @@ Each later push to `main` deploys again, so **Sync fork** updates your copy.
 
 ## Claim it
 
-Open the claim link on the device you want as the first admin. The link signs that device in. Nobody can claim the deployment without the code.
+Open the claim link on the device you want as the owner's. The link signs that device in. Nobody can claim the deployment without the code.
 
-After that, open **Settings > Account** and add a passkey, so you can sign in on your other devices.
+Farstep then takes you through three steps: connect a model, add a passkey, and start a first chat. The passkey lets you sign in again, on this device and on your others. Until you add one, only this browser can get in.
 
-The welcome flow then helps you connect a model, GitHub and Linear, and the [Cloudflare account](/connect/cloudflare/) that your projects deploy to.
+GitHub and Linear, the [Cloudflare account](/connect/cloudflare/) that your projects deploy to, and your preferences can wait. Home shows what is next.
 
 Next: [start your first project](/start/first-project/).
 

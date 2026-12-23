@@ -52,6 +52,13 @@ The check `preview` deploys the preview of a real change: static files, a databa
 and the removal. It makes a Cloudflare token for the test and deletes it at the end. The token of
 the run needs **Account API Tokens: Edit** for that. Without it the check does nothing and says so.
 
+## The first run
+
+The check `first-run` (`scripts/first-run.ts`) is the person who just installed Farstep. In a browser
+it opens the claim link, connects a model, adds a passkey, gets an answer, signs out and signs in
+again. It needs a deployment with no owner, so it runs alone: `{"checks":[{"name":"first-run"}]}`.
+The pictures of each screen are in the artifact `test-results` of the run.
+
 ## Removal
 
 `down` runs `alchemy destroy`, deletes the memory and code repositories (Alchemy does not know

@@ -981,15 +981,34 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.catchCause(() => Effect.succeed([])),
       );
 
-      /** A chosen model on the credential that runs it best for what the thread does. */
+      /** The models that the owner can use now, in the order of their list. */
+      const offersNow = Effect.all(
+        [workingCredentials, owner.modelSettings(), owner.defaultLists()],
+        { concurrency: 3 },
+      ).pipe(
+        Effect.map(([working, settings, lists]) =>
+          offersOf({ ...settings, defaults: DefaultModels.defaultsOf(lists) }, working),
+        ),
+      );
+
+      /**
+       * A chosen model on the credential that runs it best for what the thread does. With no
+       * model chosen, the first of the owner's list: a client can send a chat's first message
+       * before it knows the list, and that chat must answer too.
+       */
       const runsOn = (chosen: ModelChoice | null, use: ModelRoute.Use) =>
-        chosen === null
-          ? Effect.succeed(null)
-          : Effect.all([workingCredentials, owner.modelSettings()], { concurrency: 2 }).pipe(
-              Effect.map(([working, settings]) =>
-                ModelRoute.route(chosen, working, use, settings.claudeChats),
-              ),
-            );
+        Effect.gen(function* () {
+          const choice = chosen ?? (yield* offersNow)[0]?.choice ?? null;
+
+          if (choice === null) return null;
+
+          const [working, settings] = yield* Effect.all(
+            [workingCredentials, owner.modelSettings()],
+            { concurrency: 2 },
+          );
+
+          return ModelRoute.route(choice, working, use, settings.claudeChats);
+        });
 
       const contextNow = (kind: "orchestrator" | "worker", author?: Author) =>
         Effect.gen(function* () {
@@ -2159,15 +2178,7 @@ This project is shared, so it has no general memory: use only the project scope,
           if (wanted.model === undefined && wanted.effort === undefined)
             return { ok: true as const, setup: { model: null, effort: null } };
 
-          const [working, settings, lists] = yield* Effect.all(
-            [workingCredentials, owner.modelSettings(), owner.defaultLists()],
-            { concurrency: 3 },
-          );
-
-          const offers = offersOf(
-            { ...settings, defaults: DefaultModels.defaultsOf(lists) },
-            working,
-          );
+          const offers = yield* offersNow;
 
           return ThreadSetup.choose(
             wanted,
