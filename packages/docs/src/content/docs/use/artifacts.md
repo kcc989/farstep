@@ -11,7 +11,7 @@ An artifact is a web page that an agent makes: a report, a chart, a dashboard, a
 
 It opens in a panel beside the chat and has its own link in your deployment. Ask for a change and the agent saves a new version. You can look at earlier versions, see the code, or download the page.
 
-Farstep opens each page in a browser before you do, at the width of a phone and of a computer. When the page has an error, the agent gets it and corrects the page. If something still fails while you use a page, a bar above it shows the error: press **Ask for a fix**.
+Farstep opens each page in a browser before you do, at the width of a phone and of a wide window. When the page has an error, the agent gets it and corrects the page. If something still fails while you use a page, a bar above it shows the error: press **Ask for a fix**.
 
 The **Context** tab of a project lists all its pages.
 

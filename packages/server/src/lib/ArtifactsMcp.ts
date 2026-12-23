@@ -109,7 +109,7 @@ const key = { type: "string", description: 'The key, such as "task/42".' };
 
 /** A model that reaches its output limit sends a call with no arguments, or only the first ones. */
 const CUT_CALL =
-  "Nothing was saved: the call has no id or no page. Your answer was probably cut off because it was too long. Call page_write again now with a shorter page, and write the page only in the call, not in your thoughts. You can add more with page_edit after that.";
+  "Nothing was saved: the call has no id, title or page. Your answer was probably cut off because it was too long. Call page_write again now with a shorter page, and write the page only in the call, not in your thoughts. You can add more with page_edit after that.";
 
 export const TOOLS = [
   {
@@ -362,7 +362,7 @@ export const callTool = (deps: Deps, call: ToolCall) =>
     const args = decoded.value;
     const id = args.artifact ?? "";
 
-    if (call.name === "page_write" && (args.artifact === undefined || args.html === undefined)) {
+    if (call.name === "page_write" && args.artifact === undefined) {
       return fail(CUT_CALL);
     }
 
@@ -441,7 +441,7 @@ const pageTool = (deps: Deps, call: ToolCall, id: string, args: typeof Args.Type
     if (call.name === "page_write") {
       const page = Schema.decodeUnknownOption(NewPage)(call.arguments ?? {});
 
-      if (Option.isNone(page)) return fail("Give a title and html, both of them text.");
+      if (Option.isNone(page)) return fail(CUT_CALL);
 
       const { title, html, tools, icon } = page.value;
       const tab = tabNameOf(page.value.tab ?? "");
