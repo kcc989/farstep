@@ -885,6 +885,9 @@ const program = Effect.gen(function* () {
                 }),
           }),
         );
+
+        // The probe leaves files in the project, and a bucket with files cannot be destroyed.
+        yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
       }
 
       return;
