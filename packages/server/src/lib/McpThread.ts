@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { MCP_HOST } from "./Box.ts";
+import type { Verdict } from "./Approvals.ts";
 import type * as Kv from "./Kv.ts";
 import type * as Mcp from "./Mcp.ts";
 import * as Legacy from "./McpLegacy.ts";
@@ -218,6 +219,13 @@ export interface Host<R> {
     text: string,
     shown: Entry,
   ) => Effect.Effect<void, never, R>;
+  /** Whether the page of an App may call this tool of its server now, by the chat's controls. */
+  readonly gateApp: (
+    appId: string,
+    server: string,
+    tool: string,
+    input: string,
+  ) => Effect.Effect<Verdict, never, R>;
   /** Run `pollTasks` again after a delay. */
   readonly schedulePoll: (afterMs: number) => Effect.Effect<void, never, R>;
   /** The thread's roots: its /workspace repositories, as file:// URIs. */
@@ -1576,6 +1584,15 @@ export const make = <R>(host: Host<R>) => {
       const tool = tools.find((item) => item.name === toolName);
 
       if (tool === undefined) return yield* fail(`${name} has no tool ${toolName}`);
+
+      const verdict = yield* host.gateApp(appId, name, toolName, JSON.stringify(args));
+
+      if (!verdict.ok) {
+        return {
+          content: [{ type: "text", text: verdict.message }],
+          isError: true,
+        } satisfies Modern.JsonObject;
+      }
 
       if (!modern) {
         // An App's own call has no turn to wait for the owner in: input requests are refused.

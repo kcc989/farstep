@@ -85,6 +85,17 @@ export const compactCommand = (text: string): { readonly instructions: string | 
 export const shellCommand = (text: string): string | null =>
   /^!(?!\[)\s*(\S[\s\S]*)$/.exec(text.trim())?.[1] ?? null;
 
+/** The longest message that the page of an MCP App may send: the person has to be able to read it. */
+export const MCP_APP_MESSAGE_LIMIT = 4000;
+
+/**
+ * A message that the page of an MCP App wrote, as the chat shows it and the agent reads it. The
+ * first line says whose words these are, so the text is never a command (`!`, `/`) of the
+ * person's own, also when they edit it or send it again.
+ */
+export const mcpAppMessage = (server: string, text: string) =>
+  `From the ${server.replaceAll(/\s+/g, " ").trim()} app:\n\n${text}`;
+
 /**
  * A worker's change to a repository stored in Farstep: its branch against the
  * default branch. It takes the place of a pull request; the owner merges it here.

@@ -1,0 +1,116 @@
+import { DEFAULT_CONTROLS, type EffectiveControls } from "@farstep/contract/Controls";
+import { Entry } from "@farstep/contract/Thread";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { describe, expect, it } from "vitest";
+import * as Approvals from "./Approvals.ts";
+
+const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  // SAFETY: the runtime context is only for the Durable Object's own calls.
+  Effect.runPromise(effect as Effect.Effect<A, E>);
+
+const setup = (controls: Partial<EffectiveControls>) => {
+  const rows = new Map<string, string>();
+  const asked: Array<typeof Entry.cases.Approval.Type> = [];
+  const turns: Array<string> = [];
+  let grants: Approvals.Grants = { always: [], once: [] };
+
+  const kv: Approvals.Deps["kv"] = {
+    get: (schema, key) =>
+      Effect.sync(() =>
+        Option.flatMap(Option.fromUndefinedOr(rows.get(key)), (raw) =>
+          Schema.decodeUnknownOption(Schema.fromJsonString(schema))(raw),
+        ),
+      ),
+    put: (schema, key, value) =>
+      Schema.encodeEffect(Schema.fromJsonString(schema))(value).pipe(
+        Effect.map((raw) => {
+          rows.set(key, raw);
+        }),
+        Effect.orDie,
+      ),
+    list: (schema, prefix) =>
+      Effect.sync(() =>
+        rows
+          .entries()
+          .filter(([key]) => key.startsWith(prefix))
+          .map(
+            ([key, raw]) =>
+              [key, Schema.decodeUnknownSync(Schema.fromJsonString(schema))(raw)] as const,
+          )
+          .toArray(),
+      ),
+    remove: (key) =>
+      Effect.sync(() => {
+        rows.delete(key);
+      }),
+    // SAFETY: approvals use the four functions above only.
+    state: undefined as never,
+  };
+
+  const approvals = Approvals.make({
+    kv,
+    controls: Effect.succeed({ ...DEFAULT_CONTROLS, ...controls }),
+    grants: Effect.sync(() => grants),
+    saveGrants: (next) =>
+      Effect.sync(() => {
+        grants = next;
+      }),
+    append: (entry) =>
+      Effect.sync(() => {
+        if (Entry.guards.Approval(entry)) asked.push(entry);
+      }),
+    enqueue: (_id, text) =>
+      Effect.sync(() => {
+        turns.push(text);
+      }),
+  });
+
+  const page = async (input = "{}") =>
+    (await run(approvals.gateApp("app_1", "linear", "create_issue", input))).ok;
+
+  const answer = (decision: Approvals.Decision, reason?: string) =>
+    run(approvals.answer(asked.at(-1)?.approvalId ?? "", decision, reason));
+
+  return { answer, approvals, asked, page, turns };
+};
+
+const KEY = "mcp__linear__create_issue";
+
+describe("a tool call from the page of an MCP App", () => {
+  it("follows the rules of the chat", async () => {
+    expect(await setup({}).page()).toBe(true);
+    expect(await setup({ rules: { [KEY]: "deny" } }).page()).toBe(false);
+    expect(await setup({ rules: { mcp__linear: "deny" } }).page()).toBe(false);
+    expect(await setup({ servers: { linear: false } }).page()).toBe(false);
+  });
+
+  it("asks once, and one yes is good for one call of the page", async () => {
+    const { answer, approvals, asked, page, turns } = setup({ rules: { [KEY]: "ask" } });
+
+    expect([await page(), await page(), await page('{"a":1}')]).toEqual([false, false, false]);
+    expect(asked).toHaveLength(1);
+    expect(await run(approvals.open)).toBe(0);
+
+    await answer("once");
+
+    expect((await run(approvals.gate(KEY, "{}"))).ok).toBe(false);
+    expect([await page(), await page()]).toEqual([true, false]);
+    expect(turns).toEqual([]);
+  });
+
+  it("gets no more questions after three denials", async () => {
+    const { answer, asked, page, turns } = setup({ rules: { [KEY]: "ask" } });
+
+    for (const reason of ["", "", "Not this team."]) {
+      expect(await page()).toBe(false);
+      await answer("deny", reason);
+    }
+
+    expect(await page()).toBe(false);
+    expect(asked).toHaveLength(3);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toContain("Not this team.");
+  });
+});
