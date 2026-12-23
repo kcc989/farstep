@@ -46,3 +46,21 @@ export const route = <
 
   return other === undefined ? chosen : { credentialId: other.id, model: chosen.model };
 };
+
+/**
+ * Whether each chosen model runs on a credential of the space, or on one that the thing had
+ * already (`kept`): a client sends a whole reviewer back, also when its credential is gone.
+ * What runs checks the credential again, so a kept one gives no access.
+ */
+export const allOwned = (
+  chosen: ReadonlyArray<ModelChoice | null | undefined>,
+  owned: ReadonlyArray<string>,
+  kept: ReadonlyArray<ModelChoice | null | undefined>,
+) =>
+  chosen.every(
+    (model) =>
+      model === null ||
+      model === undefined ||
+      owned.includes(model.credentialId) ||
+      kept.some((item) => item?.credentialId === model.credentialId),
+  );

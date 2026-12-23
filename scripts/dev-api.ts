@@ -1315,6 +1315,7 @@ const agentEdit = (
   before: string | null,
   after: string,
   minutes: number,
+  applied = false,
 ) => {
   const asks = asksOf(target, after, before, false);
 
@@ -1330,7 +1331,7 @@ const agentEdit = (
       target,
       reason,
       asks,
-      state: asks === null ? ("applied" as const) : ("proposed" as const),
+      state: asks === null || applied ? ("applied" as const) : ("proposed" as const),
       patch: patchOf(before, after),
     },
   };
@@ -1374,6 +1375,7 @@ agentEdits.set("proj_farstep", [
     null,
     "---\nname: release-notes\ndescription: Write release notes from merged changes.\n---\n\n1. List the changes merged since the last tag.\n2. Group them: new, better, fixed.\n3. Write one plain sentence for each.\n",
     30,
+    true,
   ),
 ]);
 

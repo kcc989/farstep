@@ -280,6 +280,8 @@ export const TurnContext = Schema.Struct({
   controls: Schema.optionalKey(Schema.Array(Controls)),
   /** The space that keeps the System One trial's records. Null: the trial is off. */
   trial: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
+  /** The space of the project, whose credentials the thread may use. Missing on older contexts. */
+  space: Schema.optionalKey(Schema.String),
   /** Only for a reviewer: the commit that its workspace shows. */
   review: Schema.optionalKey(ReviewAgents.Target),
 });
@@ -1295,6 +1297,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The effective credential and model: the thread override, else the project's. */
       const choiceOf = (current: Meta) => current.override ?? current.context?.model ?? null;
 
+      /** Whether the thread's space has this credential now: not another space's, not deleted. */
+      const mayUse = (current: Meta, credentialId: string) => {
+        const space = current.context?.space;
+
+        return space === undefined
+          ? Effect.succeed(true)
+          : owners
+              .getByName(space)
+              .credentialIds()
+              .pipe(Effect.map((ids) => ids.some((id) => id === credentialId)));
+      };
+
       /** Settings, then project, then this chat. */
       const controlsOf = (current: Meta): EffectiveControls =>
         resolveControls(
@@ -1973,7 +1987,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Without a system prompt of its own, the CLI gets the current one with each message.
           if (live !== null && live.key === liveKey && keepsPrompt(live.provider)) return live;
 
-          const info = yield* credentials.getByName(choice.credentialId).info();
+          const info = (yield* mayUse(current, choice.credentialId))
+            ? yield* credentials.getByName(choice.credentialId).info()
+            : null;
 
           if (info === null) {
             return yield* new AdapterError({
@@ -2934,6 +2950,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const grantedAt = turn.grantedAt ?? Date.now();
 
           if (choice !== null) {
+            if (!(yield* mayUse(current, choice.credentialId)))
+              return yield* new CredentialRejected({
+                reason: "This model account is not in Settings any more. Choose another model.",
+              });
+
             yield* grantOf(choice.credentialId).pipe(
               Effect.mapError((error) => new CredentialRejected({ reason: error.message })),
             );
@@ -3724,7 +3745,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (choice === null)
               return yield* new McpThread.McpThreadError({ message: "No model is set." });
 
-            const info = yield* credentials.getByName(choice.credentialId).info();
+            const info = (yield* mayUse(current, choice.credentialId))
+              ? yield* credentials.getByName(choice.credentialId).info()
+              : null;
 
             if (
               info === null ||
