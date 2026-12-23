@@ -259,10 +259,7 @@ pub fn add_deployment(s: &mut State, tx: &mut Tx) {
 /// lists others.
 pub fn leave_deployment(s: &mut State, id: Option<String>) {
     s.layer = None;
-    // The last one: Account says that it is signed out, and how to sign in again.
-    if s.deployments.len() < 2 {
-        go(s, Route::Account);
-    }
+    // After the last one the page says that the Mac is signed out, and how to sign in again.
     crate::deployments::sign_out(s, id);
     if s.deployments.len() > 1 {
         s.layer = Some(Layer::User { leaving: None });

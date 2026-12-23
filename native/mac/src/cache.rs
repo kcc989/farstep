@@ -133,13 +133,6 @@ pub fn save() {
     }
 }
 
-/// Forgets everything of this thread's deployment, in the file too.
-pub fn clear() {
-    let _writing = WRITING.lock().unwrap_or_else(|broken| broken.into_inner());
-    with(|cache| *cache = Cache::default());
-    crate::config::remove_cache();
-}
-
 /// Forgets this thread's deployment, which goes from this Mac: its cache, messages and drafts.
 pub fn forget() {
     let _writing = WRITING.lock().unwrap_or_else(|broken| broken.into_inner());

@@ -207,7 +207,7 @@ pub fn transcripts_dir() -> Option<PathBuf> {
     Some(folder()?.join("transcripts"))
 }
 
-pub fn remove_cache() {
+fn remove_cache() {
     if let Some(dir) = transcripts_dir() {
         let _gone = std::fs::remove_dir_all(dir);
     }
@@ -227,6 +227,13 @@ pub fn remove_kept() {
     {
         let _gone = std::fs::remove_dir_all(dir);
     }
+}
+
+/// Whether this Mac has no deployment saved and none given: a new install, or one that was reset.
+pub fn nothing_saved() -> bool {
+    let saved = read();
+    let given = env("API_URL").is_some() || env("TOKEN").is_some();
+    !given && saved.here.api_url.is_none() && saved.here.token.is_none() && saved.others.is_empty()
 }
 
 /// The Api's base URL.
