@@ -66,7 +66,7 @@ import {
   tabNameOf,
 } from "@farstep/contract/Project";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
-import { MAX_REVIEW_AGENTS, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
+import { MAX_REVIEW_AGENTS, type Proof, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
 import { scheduleProblem } from "@farstep/contract/Schedule";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
@@ -102,6 +102,7 @@ import * as Stream from "effect/Stream";
 import Credential from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
+import * as Acceptance from "./lib/Acceptance.ts";
 import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
@@ -1789,6 +1790,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
           watch: (name) => stub.watchCi(name),
         };
 
+        /** Copy a file of the caller's workspace to project storage. */
+        const storedFrom = (path: string) =>
+          Effect.gen(function* () {
+            const stored = yield* stub.storeShared(path);
+
+            if (!stored.ok) return stored;
+
+            const file = yield* project.file(stored.path);
+
+            return file === null
+              ? { ok: false as const, reason: `${path} was not stored.` }
+              : { ok: true as const, file: Share.attachmentOf(file, path) };
+          });
+
         const ownerTools: OwnerTools.Deps = {
           now: () => Date.now(),
           remind: (minutes, note) => stub.remind(minutes, note),
@@ -1819,15 +1834,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   continue;
                 }
 
-                const stored = yield* stub.storeShared(path);
+                const stored = yield* storedFrom(path);
 
                 if (!stored.ok) return stored.reason;
 
-                const file = yield* project.file(stored.path);
-
-                if (file === null) return `${path} was not stored.`;
-
-                files.push(Share.attachmentOf(file, path));
+                files.push(stored.file);
               }
 
               return yield* stub.agentShare(files, note);
@@ -1839,6 +1850,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
             change,
             owner: ownerTools,
             submitReview: (result) => project.submitReview(threadId, result),
+            submitProof: (given) =>
+              Effect.gen(function* () {
+                const wanted = yield* stub.proofFor(given);
+
+                if (!wanted.ok) return wanted.problem;
+
+                const proof: Array<Proof> = [];
+
+                for (const item of given.scenarios) {
+                  const shots: Array<Attachment> = [];
+
+                  for (const path of item.files ?? []) {
+                    const shot = yield* storedFrom(path);
+
+                    if (!shot.ok) return shot.reason;
+
+                    shots.push(shot.file);
+                  }
+
+                  proof.push(Acceptance.proofOf(wanted.scenarios, item, shots));
+                }
+
+                return yield* project.submitReview(threadId, {
+                  summary: given.summary,
+                  findings: [],
+                  proof,
+                });
+              }),
             report: (report) => stub.keepReport(report),
             refusal: (tool) => stub.refusalOf(tool),
             threads: project.threads(),
@@ -1879,6 +1918,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           {
             threadId,
             kind: info.kind === "conversation" ? "chat" : self.kind,
+            runs: self.kind === "reviewer" && (yield* project.runsChange(threadId)),
           },
           body.value,
         );
@@ -2660,6 +2700,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (!url.pathname.startsWith("/files"))
           return HttpServerResponse.text("Not found\n", { status: 404 });
+
+        // The verifier runs code that nobody looked at yet: it must not write the project's
+        // files, which other agents read (instructions and skills among them).
+        if (
+          props.reviewer !== undefined &&
+          request.method !== "GET" &&
+          !url.pathname.startsWith(`/files/${ATTACHMENTS_FOLDER}/${props.reviewer}/`)
+        )
+          return denied("a reviewer cannot change the project's files");
 
         return yield* filesHttp(
           props.projectId,

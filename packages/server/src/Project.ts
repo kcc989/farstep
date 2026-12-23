@@ -1272,6 +1272,10 @@ This project is shared, so it has no general memory: use only the project scope,
           const project = yield* info;
           const chosen = agent.model ?? modelOf(project, "worker");
 
+          // The verifier runs the software, so it gets the same setup as the author. Variables of
+          // the environment are not secret; the secrets stay behind Egress, which it cannot use.
+          const own = target.runs === true ? yield* contextNow("worker") : null;
+
           const context: TurnContext = {
             sections: [
               { key: "role", text: ReviewAgents.role(agent) },
@@ -1283,12 +1287,12 @@ This project is shared, so it has no general memory: use only the project scope,
             ],
             model: yield* runsOn(chosen, "code"),
             repositories: [target.repository],
-            setupScript: "",
+            setupScript: own?.setupScript ?? "",
             mcp: [PROJECT_SERVER],
-            environmentId: null,
-            envVars: [],
+            environmentId: own?.environmentId ?? null,
+            envVars: own?.envVars ?? [],
             trial: null,
-            cacheInputs: "",
+            cacheInputs: own?.cacheInputs ?? "",
             controls: yield* controlLayers("worker"),
             review: target,
           };
@@ -2004,6 +2008,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         reviewer: (threadId: string) => reviews.reviewer(threadId),
 
+        /** Whether this thread runs a change to prove it. */
+        runsChange: (threadId: string) => reviews.runs(threadId),
+
         startReview: (threadId: ThreadId, agentId: string | null) =>
           reviews.startNow(threadId, agentId),
 
@@ -2014,7 +2021,7 @@ This project is shared, so it has no general memory: use only the project scope,
           status: Exclude<Finding["status"], "fixed">,
         ) => reviews.setFinding(threadId, reviewId, findingId, status),
 
-        submitReview: (reviewer: string, result: ReviewAgents.Submission) =>
+        submitReview: (reviewer: string, result: ReviewAgents.Result) =>
           reviews.submit(reviewer, result),
 
         reviewAgents: () => reviews.agents,

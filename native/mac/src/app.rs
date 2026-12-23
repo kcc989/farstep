@@ -1444,7 +1444,7 @@ fn deliver(client: &Client, project_id: &str, thread_id: String, text: &str, fil
 }
 
 /// A message with a request id of its own, so that a repeat of the call does not send it twice.
-fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
+pub fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
     let request_id = format!("mac-{}-{}", now_ms() as u64, NEXT_REQUEST.fetch_add(1, Ordering::Relaxed));
     SendMessagePayload { thread_id, text, request_id, attachments }
 }
@@ -1505,6 +1505,7 @@ fn ask_thumbs(s: &mut State, wait: bool) {
             _ => None,
         })
         .flatten()
+        .chain(s.data.reviews.iter().flat_map(crate::reviews::proof_of).flat_map(|item| &item.shots))
         .filter(|item| crate::files::IMAGE_TYPES.contains(&item.content_type.as_str()))
         .map(|item| item.path.clone())
         .filter(|path| !s.thumbs_asked.contains(path))

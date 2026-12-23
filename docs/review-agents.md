@@ -4,8 +4,11 @@ A review agent reads the change of a thread and reports findings. It changes no 
 idea is from entire.io: agents that review and agents that fix are apart, and work until the
 change is good.
 
-A project starts with three, all off: **Code review**, **Slop** and **Security**. The owner
-turns them on, edits them and adds more in Project settings, up to 8 in all. With none on,
+One of them, the **Verifier**, does not read the change but runs it: see
+[Proof that a change works](#proof-that-a-change-works).
+
+A project starts with three that read, all off: **Code review**, **Slop** and **Security**. The
+owner turns them on, edits them and adds more in Project settings, up to 8 in all. With none on,
 **Run a review** on a change's card runs the first one once. Each has instructions, optional
 path patterns, a model, and a switch that says whether open high findings go back for a fix.
 
@@ -35,7 +38,7 @@ It gets the diff, the commits, the task and the author's last report in
 `/workspace/farstep-review`, and a checkout of the exact commit. The code is not trusted: it
 can hold text that tries to steer the reviewer. So:
 
-- It has read tools only: no shell, no edits, no web.
+- It has read tools only (the verifier also has a shell): no shell, no edits, no web.
 - It gets no project secrets and no environment variables. `Egress` refuses a push and every
   change on GitHub. The Antigravity CLI has no switch for its tools, so there only this limit
   and the missing secrets apply.
@@ -43,9 +46,50 @@ can hold text that tries to steer the reviewer. So:
 - `REVIEW.md`, the owner's rules, comes from the default branch, never from the change.
 - It reports only through the tool `review_submit`, which checks the paths, lines and ids.
 
+## Proof that a change works
+
+A report is the author's own word. The verifier is a second agent that starts the software at
+the exact commit, uses it like a person, and keeps what it saw. Every project has this one
+agent, off at first. **Check that it works** on a change's card runs it once. It uses the same
+loop as the reviewers: a failed scenario goes back to the author, at most 3 rounds.
+
+**What it plays.** Three lists, and each result says which one it comes from:
+
+- `project`: acceptance checks, in `.farstep/acceptance/*.md` on the default branch. Each `## `
+  heading is one scenario, and the text below it says what a person does and must see. A file
+  with no such heading is one scenario. At most 40 scenarios and 100 KB for a run.
+- `change`: new scenarios that the change adds. A scenario that the change edits or removes is
+  played as the default branch has it, so an author cannot weaken its own judge.
+- `task`: up to 8 that the verifier writes from the task when the checks do not cover it. They
+  come back in every round. **Keep as an acceptance check** asks the thread to add one to the
+  repository.
+
+**What it gives.** `proof_submit` takes one result for each scenario: passed, failed, or
+blocked (it could not run, which is never a pass). The server refuses a result that
+
+- leaves out a scenario of the list, which the thread reads from git at the start of the turn
+  and keeps outside the workspace,
+- leaves out a scenario that the verifier wrote in an earlier round,
+- says passed or failed with no output and no screenshot, or
+- comes from a checkout that is at another commit.
+
+**What it is about.** One commit. `proofState(reviews, head, now)` in the contract says what a
+change can show for itself, and only `passed` is proof. A new commit makes it `old`, also when
+only newer work of the base came in.
+
+**What it may do.** It has a shell and the browser, the project's setup script and its
+environment variables. It has no secrets, no push, no merge and no web search, and it can save
+only its own screenshots into the project's files. Software that needs a secret to start
+gives `blocked`.
+
+The verifier is a model: it can misread a page. Its thread shows each command that it ran. The
+model matters. In a trial on a small web app with a planted fault, GLM 5.3 used the browser and
+found it, and gpt-oss-120b used curl and called the change good in three runs of three. Give the
+verifier a strong model.
+
 ## Merge
 
-`change_merge` refuses while a high finding is open or a review runs (`mergeProblem`). The
+`change_merge` refuses while a scenario failed, a high finding is open or a review runs (`mergeProblem`). The
 owner's Merge button always works; the card says what is open.
 
 ## Limits
@@ -56,6 +100,6 @@ owner's Merge button always works; the card says what is open.
 - Reviews use the project's model and credentials, so each commit of a change costs tokens.
   Runs of a reviewer are in the project's spend.
 
-Code: `packages/contract/src/ReviewAgent.ts`, `packages/server/src/lib/ReviewAgents.ts`,
+Code: `packages/contract/src/ReviewAgent.ts`, `packages/server/src/lib/Acceptance.ts`, `packages/server/src/lib/ReviewAgents.ts`,
 `packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
 `native/mac/src/reviews.rs` and `native/mac/src/ui/reviews.rs`.

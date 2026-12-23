@@ -87,6 +87,8 @@ export const attachmentNote = (
 export interface SessionContext {
   readonly threadId: string;
   readonly kind: "orchestrator" | "worker" | "reviewer";
+  /** A reviewer that runs the change: it has a shell. */
+  readonly runs: boolean;
   readonly model: string;
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */

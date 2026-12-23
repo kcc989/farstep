@@ -60,7 +60,7 @@ same id; older clients skip an id they know. The rules are in `lib/Reactions.ts`
 
 ## Reviewers
 
-A review agent's thread ([review-agents.md](review-agents.md)) gets only `review_submit`,
+A review agent's thread ([review-agents.md](review-agents.md)) gets only `review_submit` (the verifier `proof_submit`),
 `ci_status` and `ci_log`. In other threads `change_read` shows the findings, and
 `change_merge` refuses while a high one is open.
 
