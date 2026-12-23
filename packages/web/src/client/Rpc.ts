@@ -1477,6 +1477,49 @@ export class DeleteReviewAgent extends UiRpc.CommandService<DeleteReviewAgent>()
   },
 ) {}
 
+/* ---------- pages that explain a change ---------- */
+
+/** One is made in minutes. */
+export class ListExplanations extends UiRpc.QueryService<ListExplanations>()(
+  "farstep/ListExplanations",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListExplanations",
+    tags: [ReviewsTag],
+    staleTime: "3 seconds",
+    refetchInterval: "6 seconds",
+  },
+) {}
+
+export class ExplainChange extends UiRpc.CommandService<ExplainChange>()("farstep/ExplainChange", {
+  group: Api,
+  client: ApiClient,
+  tag: "ExplainChange",
+  invalidates: () => [ReviewsTag, ArtifactsTag],
+}) {}
+
+export class GetExplainSettings extends UiRpc.QueryService<GetExplainSettings>()(
+  "farstep/GetExplainSettings",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "GetExplainSettings",
+    tags: [ReviewsTag],
+    staleTime: "10 seconds",
+  },
+) {}
+
+export class SaveExplainSettings extends UiRpc.CommandService<SaveExplainSettings>()(
+  "farstep/SaveExplainSettings",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SaveExplainSettings",
+    invalidates: () => [ReviewsTag],
+  },
+) {}
+
 /* ---------- people ---------- */
 
 export const MeTag = Query.Tag("me");

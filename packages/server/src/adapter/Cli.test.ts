@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { AgentEvent } from "./Adapter.ts";
-import { eventsOfLine, exitMessage, isAuthError, parseTurnRead, turnCost } from "./Cli.ts";
+import {
+  eventsOfLine,
+  exitMessage,
+  isAuthError,
+  parseTurnRead,
+  textAfterRestart,
+  turnCost,
+} from "./Cli.ts";
 
 describe("turn log reads", () => {
   it("keeps a line that is still being written for the next read", () => {
@@ -85,5 +92,35 @@ describe("the cost of a turn from a running total", () => {
     // Another conversation, or a count that started again, has no earlier part.
     expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s2", 0.25)).toBe(0.25);
     expect(turnCost({ sessionId: "s1", totalUsd: 0.5 }, "s1", 0.125)).toBe(0.125);
+  });
+});
+
+/** A Claude Code `compact_boundary` line. */
+const boundary = (trigger: string) =>
+  JSON.stringify({
+    type: "system",
+    subtype: "compact_boundary",
+    compact_metadata: { trigger, pre_tokens: 380_000, post_tokens: 24_000 },
+  });
+
+describe("Claude Code's compact boundary", () => {
+  it("says whether the CLI compacted by itself, and the new context size", () => {
+    expect(eventsOfLine(boundary("auto"))).toEqual([
+      AgentEvent.cases.Compacted.make({ auto: true }),
+      AgentEvent.cases.Context.make({ usedTokens: 24_000, windowTokens: null }),
+    ]);
+    expect(eventsOfLine(boundary("manual"))[0]).toEqual(
+      AgentEvent.cases.Compacted.make({ auto: false }),
+    );
+  });
+});
+
+describe("a turn whose container restarted", () => {
+  it("gets its whole message again when it has a context of its own", () => {
+    const text = "<recent-conversation>…</recent-conversation>\n\nStart the search work.";
+
+    expect(textAfterRestart({ text, newContext: true }, "s1")).toContain(text);
+    expect(textAfterRestart({ text, newContext: false }, "s1")).not.toContain(text);
+    expect(textAfterRestart({ text, newContext: true }, null)).toBe(text);
   });
 });

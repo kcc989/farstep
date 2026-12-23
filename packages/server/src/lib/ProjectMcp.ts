@@ -5,12 +5,14 @@ import { changesOf, THREAD_TITLE_LIMIT, type ThreadSummary } from "@farstep/cont
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as AgentEdits from "./AgentEdits.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
+import * as Explain from "./Explain.ts";
 import * as GoalTools from "./GoalTools.ts";
 import * as OwnerTools from "./OwnerTools.ts";
 import * as Report from "./Report.ts";
@@ -125,6 +127,8 @@ export interface Caller {
   readonly cli?: boolean;
   /** The reviewer that runs a change: what it runs. Its result is proof, not findings. */
   readonly runs?: PreviewTools.Checked | null;
+  /** The thread that explains a change: its result is a page. */
+  readonly explains?: boolean;
 }
 
 /** A thread that was started, or why none was. */
@@ -151,6 +155,10 @@ export interface Deps {
   readonly submitProof: (
     result: Acceptance.Submission,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Check a page that explains code against that code, and save it. */
+  readonly explain: (
+    given: Explain.Submission,
+  ) => Effect.Effect<{ readonly ok: boolean; readonly text: string }, never, RuntimeContext>;
   /** Keep a worker's report until its turn ends. A string is why it was not taken. */
   readonly report: (
     report: Report.Submitted,
@@ -374,6 +382,7 @@ const PROJECT_TOOLS = [
   ...ChangeTools.TOOLS,
   ...PreviewTools.TOOLS,
   ...OwnerTools.PROJECT_TOOLS,
+  Explain.TOOL,
 ];
 
 /** For every chat, also one that belongs to no project. */
@@ -417,6 +426,8 @@ const CHECK_TOOLS = ChangeTools.TOOLS.filter(
 
 /** The tools one caller sees and may call. */
 export const toolsFor = (caller: Caller) => {
+  if (caller.explains === true) return [Explain.TOOL];
+
   if (caller.kind === "reviewer")
     return (caller.runs ?? null) === null
       ? [ReviewAgents.TOOL, ...CHECK_TOOLS]
@@ -863,6 +874,20 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       const problem = yield* deps.submitProof(given.value);
 
       return problem === null ? ok("The result is saved. End your turn now.") : fail(problem);
+    }
+
+    if (call.name === Explain.EXPLAIN_TOOL) {
+      // The content is deep, so the answer has to say which field is wrong.
+      const given = yield* Effect.result(
+        Schema.decodeUnknownEffect(Explain.Submission)(call.arguments ?? {}),
+      );
+
+      if (Result.isFailure(given))
+        return fail(`${WRONG_ARGS} ${given.failure.message.slice(0, 1500)}`);
+
+      const { ok: isSaved, text } = yield* deps.explain(given.success);
+
+      return isSaved ? ok(text) : fail(text);
     }
 
     if (call.name === Report.REPORT_TOOL) {

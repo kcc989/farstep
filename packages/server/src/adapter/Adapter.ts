@@ -36,6 +36,11 @@ export const AgentEvent = Schema.TaggedUnion({
     usedTokens: Schema.NullOr(Schema.Number),
     windowTokens: Schema.NullOr(Schema.Number),
   },
+  /**
+   * The provider summarized the older turns so the conversation fits its window. `auto` when
+   * it did so on its own, not for `/compact`. Only what the model sees changes.
+   */
+  Compacted: { auto: Schema.Boolean },
   TurnEnded: {
     stopReason: Schema.Literals(["end", "interrupted", "error"]),
     error: Schema.NullOr(Schema.String),
@@ -62,6 +67,11 @@ export interface TurnInput {
   readonly requestId: string;
   /** Files sent with the message, in project storage. */
   readonly attachments: ReadonlyArray<Attachment>;
+  /**
+   * Start this turn in a new provider context: the model sees only the system prompt and this
+   * input, which then carries the recent conversation itself. The earlier context is not resumed.
+   */
+  readonly newContext?: boolean;
 }
 
 /** Where Mode B puts a turn's attachments in the container. Outside the repository, on purpose. */

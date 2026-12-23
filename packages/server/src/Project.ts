@@ -5,6 +5,7 @@ import {
   patchControls,
   resolveControls,
 } from "@farstep/contract/Controls";
+import type { ExplainSettings } from "@farstep/contract/Explain";
 import { type ModelChoice, offerFor, offersOf } from "@farstep/contract/Credential";
 import {
   Automation,
@@ -90,6 +91,9 @@ import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as PageCheck from "./lib/PageCheck.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as Explain from "./lib/Explain.ts";
+import * as Explanations from "./lib/Explanations.ts";
+import { ROLE as EXPLAIN_ROLE } from "./lib/ExplainRole.ts";
 import * as GoalRuns from "./lib/GoalRuns.ts";
 import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
@@ -138,6 +142,20 @@ interface EventRunner {
 }
 
 /** Moves the reviews of one thread's change on; set once the reviews exist. */
+/** A thread that reads the change of another one: what it is told, its model and the commit. */
+interface Reader {
+  readonly role: string;
+  /** The owner's choice for it; null: none. */
+  readonly model: ModelChoice | null;
+  readonly target: ReviewAgents.Target;
+}
+
+const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
+  role: ReviewAgents.role(agent),
+  model: agent.model,
+  target,
+});
+
 interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
 }
@@ -1399,6 +1417,9 @@ This project is shared, so it has no general memory: use only the project scope,
             ...environmentContext,
             claude,
             controls: layers,
+            // Like the Claude Code Projects coordinator: each turn starts from the recent
+            // conversation, the thread list and memory, never from its whole history.
+            freshTurns: kind === "orchestrator",
           };
 
           return context;
@@ -1430,7 +1451,7 @@ This project is shared, so it has no general memory: use only the project scope,
           reviewers,
           ([, { id }]) =>
             Effect.gen(function* () {
-              const reviewed = yield* reviews.contextOf(id);
+              const reviewed = yield* readerContextOf(id);
 
               // Also when its change is gone: no thread keeps a sign-in of the sharer.
               yield* threads
@@ -1438,7 +1459,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 .joinTeam(
                   reviewed === null
                     ? yield* contextNow("worker")
-                    : yield* reviewContextNow(reviewed.agent, reviewed.target),
+                    : yield* reviewContextNow(reviewed),
                 );
             }),
           { concurrency: 4, discard: true },
@@ -1640,10 +1661,15 @@ This project is shared, so it has no general memory: use only the project scope,
       /* ---------- review agents ---------- */
 
       /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
-      const reviewContextNow = (agent: ReviewAgent, target: ReviewAgents.Target) =>
+      const reviewContextNow = ({ role, model, target }: Reader) =>
         Effect.gen(function* () {
           const project = yield* info;
-          const chosen = agent.model ?? modelOf(project, "worker");
+          const standard = modelOf(project, "worker");
+
+          const chosen =
+            target.explains === true
+              ? Explanations.modelFor(model, standard, yield* workingCredentials)
+              : (model ?? standard);
 
           // The verifier runs the software, so it gets the same setup as the author. Variables of
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.
@@ -1654,7 +1680,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const context: TurnContext = {
             sections: [
-              { key: "role", text: ReviewAgents.role(agent) },
+              { key: "role", text: role },
               ...(inTeam() ? [{ key: "team", text: Team.TEAM_GUIDE }] : []),
               {
                 key: "project",
@@ -1678,8 +1704,8 @@ This project is shared, so it has no general memory: use only the project scope,
           return context;
         });
 
-      const reviewContext = (agent: ReviewAgent, target: ReviewAgents.Target) =>
-        Effect.andThen(settleMove, reviewContextNow(agent, target));
+      const reviewContext = (reader: Reader) =>
+        Effect.andThen(settleMove, reviewContextNow(reader));
 
       // The callback is made before the reviews that it runs, so it reads them here.
       const reviewRunner: ReviewRunner = { run: () => Effect.void };
@@ -1703,7 +1729,7 @@ This project is shared, so it has no general memory: use only the project scope,
             ),
           ),
         send: (reviewer, agent, target, text, requestId) =>
-          reviewContext(agent, target).pipe(
+          reviewContext(readerOf(agent, target)).pipe(
             Effect.flatMap((context) =>
               threads
                 .getByName(reviewer)
@@ -1732,7 +1758,67 @@ This project is shared, so it has no general memory: use only the project scope,
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
       });
 
-      reviewRunner.run = reviews.advance;
+      /* ---------- explanations ---------- */
+
+      const explanations = Explanations.make({
+        kv,
+        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        repositories: info.pipe(Effect.map((project) => project.repositories)),
+        newThreadId: () => ThreadId.make(newId("thr")),
+        open: (id, title) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            const summary = yield* threads
+              .getByName(id)
+              .init({ id, projectId: project.id, kind: "reviewer", title });
+
+            // With the reviewers' threads: they are in no list, and their runs count.
+            yield* kv.put(ThreadSummary, `reviewer:${id}`, summary);
+
+            return summary;
+          }),
+        send: (guide, model, target, text, requestId) =>
+          reviewContext({ role: EXPLAIN_ROLE, model, target }).pipe(
+            Effect.flatMap((context) =>
+              threads
+                .getByName(guide)
+                .send(text, requestId, context, undefined, [], undefined, "review"),
+            ),
+          ),
+        taskOf: (id) => threads.getByName(id).firstUserText(),
+        diffOf: (id, repository) =>
+          threads
+            .getByName(id)
+            .diff(repository)
+            .pipe(
+              Effect.map(({ diff }) => diff?.files ?? null),
+              Effect.catchCause(() => Effect.succeed(null)),
+            ),
+        inReview: (id, repository) =>
+          reviews.standing(id, repository).pipe(Effect.map(({ running }) => running)),
+        erase: (guide) =>
+          Effect.andThen(kv.remove(`reviewer:${guide}`), threads.getByName(guide).erase()),
+      });
+
+      /** What a thread that reads another one's change needs for its next turn; null: it is none. */
+      const readerContextOf = (id: string) =>
+        Effect.gen(function* () {
+          const reviewed = yield* reviews.contextOf(id);
+
+          return reviewed === null
+            ? yield* explanations.contextOf(id)
+            : readerOf(reviewed.agent, reviewed.target);
+        });
+
+      reviewRunner.run = (id) =>
+        Effect.andThen(
+          reviews.advance(id),
+          // A page is a nicety: a fault here must not run the reviews again.
+          explanations
+            .advance(id)
+            .pipe(Effect.catchCause((cause) => Effect.logError("explanation failed", cause))),
+        );
 
       /* ---------- the merge queue ---------- */
 
@@ -2718,6 +2804,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 (agent) => reviews.saveAgent({ ...agent, model: null }),
                 { discard: true },
               );
+              yield* explanations.saveSettings({ ...(yield* explanations.settings), model: null });
 
               // Repositories made before keep the names they are stored under.
               yield* Effect.forEach(
@@ -3057,7 +3144,11 @@ This project is shared, so it has no general memory: use only the project scope,
         /** A thread's summary changed (from its upcall). */
         threadChanged: (next: ThreadSummary) =>
           Effect.gen(function* () {
-            if (next.kind === "reviewer") return yield* reviews.reviewerChanged(next);
+            if (next.kind === "reviewer") {
+              yield* explanations.guideChanged(yield* reviews.reviewer(next.id), next);
+
+              return yield* reviews.reviewerChanged(next);
+            }
 
             const previous = yield* kv
               .get(ThreadSummary, `thread:${next.id}`)
@@ -3148,7 +3239,52 @@ This project is shared, so it has no general memory: use only the project scope,
         deleteReviewAgent: (agentId: string) => reviews.deleteAgent(agentId),
 
         /** Remove the reviews of one thread, or all, with their reviewer threads. */
-        dropReviews: (threadId: ThreadId | null) => reviews.drop(threadId),
+        dropReviews: (threadId: ThreadId | null) =>
+          Effect.andThen(reviews.drop(threadId), explanations.drop(threadId)),
+
+        explanations: (threadId: ThreadId | null) => explanations.list(threadId),
+
+        explains: (threadId: string) => explanations.explains(threadId),
+
+        explainChange: (threadId: ThreadId, repository: string | null) =>
+          explanations.startNow(threadId, repository),
+
+        explainSettings: () => explanations.settings,
+
+        saveExplainSettings: (settings: ExplainSettings) => explanations.saveSettings(settings),
+
+        /** Save a page that explains code. Its code was checked in the thread's workspace. */
+        saveExplanation: (
+          threadId: string,
+          page: { readonly title: string; readonly head: string; readonly html: string },
+        ) =>
+          Effect.gen(function* () {
+            const guide = yield* explanations.explains(threadId);
+
+            const saved = yield* savePage(threadId, {
+              id: Explain.pageIdOf(guide ? threadId : page.title),
+              title: page.title,
+              html: page.html,
+              tools: [],
+            });
+
+            if ("refused" in saved)
+              return {
+                ok: false,
+                text: `${saved.refused} Show less code, or leave out the parts that matter least.`,
+              };
+
+            const { id, version } = saved.summary;
+
+            yield* explanations.saved(threadId, { artifactId: id, version, head: page.head });
+
+            return {
+              ok: true,
+              text: guide
+                ? "The page is saved. End your turn now."
+                : `The page is saved as ${id}, and the chat shows a card that opens it. Say in one line what it is about; do not repeat it.`,
+            };
+          }),
 
         /**
          * A Linear mention or delegation: a new worker thread, or in a conversation,
@@ -3200,7 +3336,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (source === "person") yield* automations.clearChain(threadId);
 
-            const reviewed = yield* reviews.contextOf(threadId);
+            const reviewed = yield* readerContextOf(threadId);
 
             // A question to a reviewer: it stays read-only, on the commit that it reviewed.
             if (reviewed !== null)
@@ -3209,7 +3345,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 .send(
                   text,
                   requestId,
-                  yield* reviewContext(reviewed.agent, reviewed.target),
+                  yield* reviewContext(reviewed),
                   undefined,
                   attachments,
                   sender?.author,
@@ -4172,7 +4308,11 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return view === null
               ? null
-              : { ...view, tools: yield* artifactTools.states(id, view.summary.tools) };
+              : {
+                  ...view,
+                  tools: yield* artifactTools.states(id, view.summary.tools),
+                  explains: yield* explanations.ofPage(id),
+                };
           }),
 
         deleteArtifact: (id: ArtifactId) =>

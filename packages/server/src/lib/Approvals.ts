@@ -15,7 +15,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import type { RuntimeContext } from "alchemy";
+import type { Answered, Opinion } from "./AutoMode.ts";
 import type * as Kv from "./Kv.ts";
+import { isSafe } from "./SafeCalls.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import * as ArtifactsMcp from "./ArtifactsMcp.ts";
 import { sha256Hex } from "./Crypto.ts";
@@ -29,6 +31,10 @@ import { MEMORY_SERVER } from "./Memory.ts";
  * the agent gets a "denied, asked the owner" result and ends its turn. When the owner
  * answers, the thread queues a short message and the agent calls the tool again,
  * which a grant then lets through. Nothing is held open, so eviction loses nothing.
+ *
+ * A call with no rule of the owner's is in auto mode: it runs when it is plainly safe
+ * (SafeCalls.ts) or when a second model sees no harm in it (AutoMode.ts). Else the owner gets
+ * the question, with the model's reason.
  */
 
 const PendingApproval = Schema.Struct({
@@ -39,7 +45,11 @@ const PendingApproval = Schema.Struct({
   grant: Schema.optionalKey(Schema.String),
   /** The MCP App whose page makes the call. The agent does not wait for this answer. */
   app: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** Auto mode stopped this call: the whole input, for later calls like it. */
+  stopped: Schema.optionalKey(Schema.String),
 });
+
+const AnsweredCall = Schema.Struct({ tool: Schema.String, input: Schema.String });
 
 /** Whether the page of an MCP App asked, and not the agent. */
 const fromPage = (item: typeof PendingApproval.Type) => (item.app ?? null) !== null;
@@ -48,6 +58,10 @@ const fromPage = (item: typeof PendingApproval.Type) => (item.app ?? null) !== n
 export const Grants = Schema.Struct({
   always: Schema.Array(Schema.String),
   once: Schema.Array(Schema.String),
+  /** Calls that auto mode stopped and the owner allowed from now on, with others like them. */
+  alike: Schema.optionalKey(Schema.Array(AnsweredCall)),
+  /** Calls that the owner denied. Auto mode stops another way to the same end. */
+  denied: Schema.optionalKey(Schema.Array(AnsweredCall)),
 });
 
 export type Grants = typeof Grants.Type;
@@ -66,6 +80,11 @@ const OPEN_LIMIT = 5;
 
 /** After this many denials, the page of an MCP App gets no more questions for a while. */
 const APP_DENIAL_LIMIT = 3;
+
+/** How many of the owner's answers about calls auto mode reads, and how much of each. */
+const ANSWERS_KEPT = 20;
+
+const ANSWER_LIMIT = 2000;
 
 const ALLOW: Verdict = { ok: true };
 
@@ -149,21 +168,16 @@ export const claudeArgs = (
   for (const server of servers)
     if (ruleFor(controls, `mcp__${server}`) === "deny") denied.add(`${mcpToolKey(server, "")}*`);
 
-  const anyAsk = rules.some(([, rule]) => rule === "ask");
-
-  // With nothing to ask about, the CLI asks no one and runs every tool that is not denied.
+  // The CLI runs what only reads by itself, and asks Farstep about the rest. Its own auto mode is
+  // not used: see docs/auto-mode.md.
   return [
     "--permission-mode",
-    anyAsk ? "default" : "bypassPermissions",
-    ...(anyAsk
-      ? [
-          "--permission-prompt-tool",
-          "mcp__farstep__permit",
-          "--allowedTools",
-          "mcp__memory__*",
-          ...READ_TOOLS,
-        ]
-      : []),
+    "default",
+    "--permission-prompt-tool",
+    "mcp__farstep__permit",
+    "--allowedTools",
+    "mcp__memory__*",
+    ...READ_TOOLS,
     "--disallowedTools",
     ...denied,
   ];
@@ -175,6 +189,15 @@ export interface Deps {
   readonly grants: Effect.Effect<Grants, never, RuntimeContext>;
   readonly saveGrants: (grants: Grants) => Effect.Effect<void, never, RuntimeContext>;
   readonly append: (entry: Entry) => Effect.Effect<unknown, never, RuntimeContext>;
+  /** What auto mode thinks of a call that is not plainly safe. */
+  readonly judge: (
+    tool: string,
+    input: string,
+    answers: {
+      readonly allowed: ReadonlyArray<Answered>;
+      readonly denied: ReadonlyArray<Answered>;
+    },
+  ) => Effect.Effect<Opinion, never, RuntimeContext>;
   /** Queue a message for the agent, shown as `shown`. */
   readonly enqueue: (
     requestId: string,
@@ -184,6 +207,9 @@ export interface Deps {
 }
 
 const key = (approvalId: string) => `appr:${approvalId}`;
+
+const noted = (list: ReadonlyArray<Answered> | undefined, tool: string, input: string) =>
+  [...(list ?? []), { tool, input: input.slice(0, ANSWER_LIMIT) }].slice(-ANSWERS_KEPT);
 
 /** What one yes allows: this exact call. A long input goes in as its hash, not cut short. */
 const grantFor = (tool: string, input: string) =>
@@ -207,6 +233,11 @@ export const make = (deps: Deps) => {
   /** How many calls of each MCP App's page the owner denied. */
   const appDenials = new Map<string, number>();
 
+  /** The questions that wait for the owner and that the agent, not a page, asked. */
+  const waits = deps.kv
+    .list(PendingApproval, "appr:")
+    .pipe(Effect.map((rows) => rows.map(([, item]) => item).filter((item) => !fromPage(item))));
+
   /** File the question for the owner, and tell the agent to wait for the answer. */
   const ask = (
     tool: string,
@@ -214,32 +245,74 @@ export const make = (deps: Deps) => {
     limit: number,
     grant: string,
     app: string | null = null,
+    reason: string | null = null,
   ) =>
     Effect.gen(function* () {
       const approvalId = crypto.randomUUID();
       const shown = shownOf(input, limit);
 
-      yield* deps.kv.put(PendingApproval, key(approvalId), {
-        approvalId,
-        tool,
-        input: shown,
-        grant,
-        app,
-      });
-      yield* deps.append(
-        Entry.cases.Approval.make({ id: "", at: 0, approvalId, tool, input: shown }),
+      const pending = { approvalId, tool, input: shown, grant, app };
+      const entry = { id: "", at: 0, approvalId, tool, input: shown };
+
+      yield* deps.kv.put(
+        PendingApproval,
+        key(approvalId),
+        reason === null ? pending : { ...pending, stopped: input.slice(0, ANSWER_LIMIT) },
       );
+      yield* deps.append(Entry.cases.Approval.make(reason === null ? entry : { ...entry, reason }));
 
       return refuse(
         "This call needs the owner's approval, and they have been asked. Do not retry it now: end your turn with one short line saying what you are waiting for. Their answer arrives as your next message.",
       );
     });
 
+  /** Auto mode stopped a call: the owner can still allow it, and the agent hears why. */
+  const stop = (tool: string, input: string, reason: string, program: string | undefined) =>
+    Effect.gen(function* () {
+      const grant = yield* grantFor(tool, input);
+      const open = yield* waits;
+      const why = `Auto mode stopped this call. ${reason}`;
+
+      if (open.some((item) => item.grant === grant))
+        return refuse(`${why} The owner has this question already. ${AFTER_STOP}`);
+
+      if (open.length >= OPEN_LIMIT)
+        return refuse(
+          `${why} The owner has several open questions from this chat, so this one was not asked. ${AFTER_STOP}`,
+        );
+
+      if (program !== undefined) {
+        if (waiting.has(program)) return refuse(ONE_QUESTION);
+
+        waiting.add(program);
+      }
+
+      yield* ask(tool, input, INPUT_LIMIT, grant, null, reason);
+
+      return refuse(`${why} The owner has been asked and can allow it. ${AFTER_STOP}`);
+    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+
   /**
    * Whether one call may run now. An "ask" files an Approval and refuses this call. `program`
    * names the program that makes the call, if one does: each asks the owner once.
    */
   const gate = (tool: string, input: string, program?: string) =>
+    Effect.gen(function* () {
+      const ruled = yield* byRule(tool, input, program);
+
+      if (ruled !== null) return ruled;
+
+      if (isSafe(tool, input)) return ALLOW;
+
+      // Outside the lock: calls that run side by side are judged side by side.
+      const { alike = [], denied = [] } = yield* deps.grants;
+      const opinion = yield* deps.judge(tool, input, { allowed: alike, denied });
+
+      return opinion.kind === "run" ? ALLOW : yield* stop(tool, input, opinion.reason, program);
+    });
+
+  /** The answer of the owner's rules and earlier yeses, or null when they leave it to auto mode. */
+  const byRule = (tool: string, input: string, program?: string) =>
     Effect.gen(function* () {
       const server = /^mcp__(.+?)__/.exec(tool)?.[1];
 
@@ -261,7 +334,12 @@ export const make = (deps: Deps) => {
 
       if (verdict === "deny") return refuse(denyText(tool));
 
-      if (verdict === "allow" || grants.always.includes(tool)) return ALLOW;
+      const rule = ruleFor(controls, tool);
+
+      if (rule === "allow" || grants.always.includes(tool)) return ALLOW;
+
+      if (grants.alike?.some((item) => item.tool === tool && item.input === input) === true)
+        return ALLOW;
 
       const single = yield* grantFor(tool, input);
 
@@ -273,6 +351,8 @@ export const make = (deps: Deps) => {
 
         return ALLOW;
       }
+
+      if (rule === null) return null;
 
       if (program !== undefined) {
         if (waiting.has(program)) return refuse(ONE_QUESTION);
@@ -305,18 +385,16 @@ export const make = (deps: Deps) => {
         return ALLOW;
       }
 
-      const waits = (yield* deps.kv.list(PendingApproval, "appr:"))
-        .map(([, item]) => item)
-        .filter((item) => !fromPage(item));
+      const open = yield* waits;
 
-      if (waits.some((item) => item.tool === tool && item.input === input))
+      if (open.some((item) => item.tool === tool && item.input === input))
         return refuse(
           "The owner has this question already. End your turn; the answer arrives as your next message.",
         );
 
       if (!mayAsk) return refuse("The owner did not approve it. Ask them in words what to do.");
 
-      if (waits.length >= OPEN_LIMIT)
+      if (open.length >= OPEN_LIMIT)
         return refuse(
           "The owner has several open questions from this chat. End your turn and wait.",
         );
@@ -353,9 +431,9 @@ export const make = (deps: Deps) => {
       if ((appDenials.get(app) ?? 0) >= APP_DENIAL_LIMIT)
         return refuse(`The owner did not allow ${tool}.`);
 
-      const waits = yield* deps.kv.list(PendingApproval, "appr:");
+      const asked = yield* deps.kv.list(PendingApproval, "appr:");
 
-      if (!waits.some(([, item]) => item.app === app))
+      if (!asked.some(([, item]) => item.app === app))
         yield* ask(name, input, INPUT_LIMIT, single, app);
 
       return refuse(
@@ -392,7 +470,20 @@ export const make = (deps: Deps) => {
           once: [...grants.once, pending.grant ?? `${pending.tool}|${pending.input}`],
         });
 
-      if (decision === "always" && !grants.always.includes(pending.tool))
+      const { stopped } = pending;
+
+      if (decision === "deny" && stopped !== undefined)
+        yield* deps.saveGrants({ ...grants, denied: noted(grants.denied, pending.tool, stopped) });
+
+      // Not the whole tool: a yes to one command is no yes to every command.
+      if (decision === "always" && stopped !== undefined)
+        yield* deps.saveGrants({
+          ...grants,
+          once: [...grants.once, pending.grant ?? `${pending.tool}|${pending.input}`],
+          alike: noted(grants.alike, pending.tool, stopped),
+        });
+
+      if (decision === "always" && stopped === undefined && !grants.always.includes(pending.tool))
         yield* deps.saveGrants({ ...grants, always: [...grants.always, pending.tool] });
 
       const app = pending.app ?? null;
@@ -419,7 +510,7 @@ export const make = (deps: Deps) => {
           ? workflowAnswer(decision, reason)
           : decision === "deny"
             ? `The owner denied the ${pending.tool} call. Do not call it again with that input; ${reason.trim() === "" ? "go on another way, or ask the owner." : `the owner says: ${reason.trim()}`}`
-            : `The owner approved the ${pending.tool} call${decision === "always" ? ", and every later call of it in this chat" : ""}. Run it again now with the same input and go on with the task.`;
+            : `The owner approved the ${pending.tool} call${decision === "always" ? (stopped === undefined ? ", and every later call of it in this chat" : ", and later calls like it in this chat") : ""}. Run it again now with the same input and go on with the task.`;
 
       yield* deps.enqueue(
         `appr-${approvalId}`,
@@ -429,13 +520,17 @@ export const make = (deps: Deps) => {
     }).pipe(Effect.orDie);
 
   /** The questions that the agent waits for. */
-  const open = deps.kv.list(PendingApproval, "appr:").pipe(
-    Effect.map((rows) => rows.filter(([, item]) => !fromPage(item)).length),
+  const open = waits.pipe(
+    Effect.map((items) => items.length),
     Effect.orDie,
   );
 
   return { gate, gateApp, approve, answer, open };
 };
+
+/** What an agent does after auto mode stopped a call. */
+const AFTER_STOP =
+  "Do not retry it now, and do not reach the same result another way. Go on with the work that does not need it. When nothing is left, end your turn with one short line that says what you wait for: the owner's answer arrives as a message.";
 
 const ONE_QUESTION =
   "This call needs the owner's approval too, but they already have a question about another call of this program. End your turn and wait for that answer, then run a program for the calls that are left.";

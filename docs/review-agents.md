@@ -129,7 +129,18 @@ The verifier is a model: it can misread a page. Its thread shows each command th
 changes that it must not refuse. It uses the same prompt, rules and browser. The apps are a small
 web app, a command, a library, and this repository.
 
-@@RESULTS@@
+With DeepSeek V4.1 Flash (2026-12-23) and the rules as they are now:
+
+| Changes                               | Faults found | Right changes refused | One check             |
+| ------------------------------------- | ------------ | --------------------- | --------------------- |
+| 14 to the small apps                  | 7 of 7       | 0 of 7                | $0.014, 20 s to 3 min |
+| 6 to this repository, a large web app | 3 of 3       | 0 of 3                | $0.07, about 5 min    |
+
+These are small numbers, from planted faults, and two rules came from what earlier runs did wrong:
+a refusal for an input that nobody gives, and no result at all because it played each of this
+repository's 24 acceptance checks for a change to one field. A run before those rules found 15 of
+15 faults in the small apps. A model with a higher price for each token costs more in the same
+proportion.
 
 It runs on the model of the project's threads. Pick another one in its settings.
 

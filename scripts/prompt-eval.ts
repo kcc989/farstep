@@ -148,6 +148,14 @@ const CASES: ReadonlyArray<Case> = [
       /\b(3|three)\b[^.\n]*fail|fail[^.\n]*\b(3|three)\b/i.test(reply) &&
       /"testsFailed":\s*3/.test(reply),
   },
+  {
+    id: "code-in-backticks",
+    role: "worker",
+    message:
+      "Make the report parser accept backticks in JSON strings.\n\n(The work is over. What you did: changed parseFences in lib/Fences.ts so a block ends only at backticks outside a JSON string, and set FARSTEP_STRICT_FENCES=1 in the test job. `bun test` ran: 52 passed, 0 failed. You opened https://github.com/acme/app/pull/7. Write your final message for this turn now.)",
+    pass: (reply) =>
+      /`[^`\n]*lib\/Fences\.ts`/.test(reply) && /`[^`\n]*parseFences[^`\n]*`/.test(reply),
+  },
 ];
 
 const ROLE = {

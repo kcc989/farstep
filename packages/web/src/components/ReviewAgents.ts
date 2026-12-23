@@ -44,6 +44,7 @@ import { SendWithFiles } from "../client/Attachments.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { messageAttachments } from "./Attachments.ts";
+import { ExplainSetting } from "./Explain.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
 import { field } from "../ui/View.ts";
 
@@ -937,6 +938,9 @@ export const ReviewAgentsPage = Html.component({
               ),
               AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS),
             ),
+        model.form === null
+          ? ExplainSetting(h, { key: "explain", props: { projectId: h.props.projectId } })
+          : null,
       );
     },
   })

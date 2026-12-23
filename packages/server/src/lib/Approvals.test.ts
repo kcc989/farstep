@@ -5,12 +5,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import * as Approvals from "./Approvals.ts";
+import type { Opinion } from "./AutoMode.ts";
 
 const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   // SAFETY: the runtime context is only for the Durable Object's own calls.
   Effect.runPromise(effect as Effect.Effect<A, E>);
 
-const setup = (controls: Partial<EffectiveControls>) => {
+const setup = (controls: Partial<EffectiveControls>, opinion: Opinion = { kind: "run" }) => {
+  const judged: Array<Parameters<Approvals.Deps["judge"]>> = [];
   const rows = new Map<string, string>();
   const asked: Array<typeof Entry.cases.Approval.Type> = [];
   const turns: Array<string> = [];
@@ -57,6 +59,12 @@ const setup = (controls: Partial<EffectiveControls>) => {
       Effect.sync(() => {
         grants = next;
       }),
+    judge: (...call) =>
+      Effect.sync(() => {
+        judged.push(call);
+
+        return opinion;
+      }),
     append: (entry) =>
       Effect.sync(() => {
         if (Entry.guards.Approval(entry)) asked.push(entry);
@@ -73,7 +81,7 @@ const setup = (controls: Partial<EffectiveControls>) => {
   const answer = (decision: Approvals.Decision, reason?: string) =>
     run(approvals.answer(asked.at(-1)?.approvalId ?? "", decision, reason));
 
-  return { answer, approvals, asked, page, turns };
+  return { answer, approvals, asked, judged, page, turns };
 };
 
 const KEY = "mcp__linear__create_issue";
@@ -112,5 +120,61 @@ describe("a tool call from the page of an MCP App", () => {
     expect(asked).toHaveLength(3);
     expect(turns).toHaveLength(1);
     expect(turns[0]).toContain("Not this team.");
+  });
+});
+
+describe("auto mode", () => {
+  const STOP: Opinion = { kind: "stop", reason: "It deletes production data." };
+  const DROP = JSON.stringify({ command: "psql $PROD -c 'drop table users'" });
+
+  it("asks no model about a safe call, a rule or a tool of Farstep", async () => {
+    const { approvals, judged } = setup({ rules: { mcp__neon: "allow", web_fetch: "ask" } }, STOP);
+
+    expect((await run(approvals.gate("bash", '{"command":"git status"}'))).ok).toBe(true);
+    expect((await run(approvals.gate("mcp__neon__run_sql", "{}"))).ok).toBe(true);
+    expect((await run(approvals.gate("mcp__project__change_open", "{}"))).ok).toBe(true);
+    expect((await run(approvals.gate("web_fetch", "{}"))).ok).toBe(false);
+    expect(judged).toEqual([]);
+  });
+
+  it("stops a call with the reason, asks once, and one yes is good for one call", async () => {
+    const { answer, approvals, asked } = setup({}, STOP);
+    const first = await run(approvals.gate("bash", DROP));
+
+    expect(first.ok ? "" : first.message).toContain("It deletes production data.");
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
+    expect(asked.map((entry) => entry.reason)).toEqual(["It deletes production data."]);
+
+    await answer("once");
+
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(true);
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
+  });
+
+  it("takes a yes for the chat as calls like this one, not as the whole tool", async () => {
+    const { answer, approvals, judged } = setup({}, STOP);
+
+    await run(approvals.gate("bash", DROP));
+    await answer("always");
+
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(true);
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(true);
+    expect((await run(approvals.gate("bash", '{"command":"npm publish"}'))).ok).toBe(false);
+    expect(judged.at(-1)?.[2].allowed).toEqual([{ tool: "bash", input: DROP }]);
+  });
+
+  it("does not run a call that no model judged, and tells the model of a denial", async () => {
+    const { answer, approvals, asked, judged } = setup(
+      {},
+      { kind: "unsure", reason: "No answer." },
+    );
+
+    expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
+    expect(asked).toHaveLength(1);
+
+    await answer("deny");
+    await run(approvals.gate("bash", DROP));
+
+    expect(judged.at(-1)?.[2].denied).toEqual([{ tool: "bash", input: DROP }]);
   });
 });

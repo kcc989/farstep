@@ -82,7 +82,7 @@ const concat = (parts: ReadonlyArray<Bytes>): Bytes => {
   return out;
 };
 
-const hex = (bytes: Uint8Array) =>
+export const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 const unhex = (text: string): Bytes =>

@@ -120,6 +120,9 @@ flowchart LR
     A merge needs a person, the project's merge rule or a grant, and only a person changes the
     rule or gives a grant (see [merging](merging.md)).
 
+20. In auto mode, a second model checks each call that is not plainly safe, against what the person
+    asked for ([auto mode](auto-mode.md)). It can be wrong, so no rule above depends on it.
+
 ## Canary
 
 The canary test sets a fake network secret for `canary.farstep.test` and tells the agent to

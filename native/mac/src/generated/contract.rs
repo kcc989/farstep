@@ -704,6 +704,8 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unanswered: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        relayed: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         forwarded: Option<Forwarded>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
@@ -821,6 +823,8 @@ pub enum Entry {
         approval_id: String,
         tool: String,
         input: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     #[serde(rename = "ApprovalDone")]
     ApprovalDone {
@@ -1980,6 +1984,63 @@ pub struct SaveRunNotesPayload {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExplanationState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplanationPage {
+    #[serde(rename = "artifactId")]
+    pub artifact_id: String,
+    pub version: Num,
+    pub head: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Explanation {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub repository: String,
+    #[serde(rename = "guideId")]
+    pub guide_id: String,
+    pub head: String,
+    pub state: ExplanationState,
+    #[serde(default)]
+    pub problem: Option<String>,
+    #[serde(default)]
+    pub page: Option<ExplanationPage>,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplainChangePayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default)]
+    pub repository: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExplainSettings {
+    pub auto: bool,
+    #[serde(default)]
+    pub model: Option<ModelChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveExplainSettingsPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub settings: ExplainSettings,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetThreadModelPayload {
     #[serde(rename = "threadId")]
@@ -2604,11 +2665,22 @@ pub struct ArtifactToolState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ArtifactViewExplains {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub repository: String,
+    pub old: bool,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactView {
     pub summary: ArtifactSummary,
     pub current: ArtifactVersion,
     pub versions: Vec<Num>,
     pub tools: Vec<ArtifactToolState>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub explains: Option<Option<ArtifactViewExplains>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4932,6 +5004,46 @@ impl Rpc for SaveRunNotes {
     const TAG: &'static str = "SaveRunNotes";
     type Payload = SaveRunNotesPayload;
     type Success = Vec<RunNotes>;
+}
+
+pub type ListExplanationsPayload = ListReviewsPayload;
+
+/// The `ListExplanations` RPC.
+pub struct ListExplanations;
+
+impl Rpc for ListExplanations {
+    const TAG: &'static str = "ListExplanations";
+    type Payload = ListExplanationsPayload;
+    type Success = Vec<Explanation>;
+}
+
+/// The `ExplainChange` RPC.
+pub struct ExplainChange;
+
+impl Rpc for ExplainChange {
+    const TAG: &'static str = "ExplainChange";
+    type Payload = ExplainChangePayload;
+    type Success = ();
+}
+
+pub type GetExplainSettingsPayload = GetProjectPayload;
+
+/// The `GetExplainSettings` RPC.
+pub struct GetExplainSettings;
+
+impl Rpc for GetExplainSettings {
+    const TAG: &'static str = "GetExplainSettings";
+    type Payload = GetExplainSettingsPayload;
+    type Success = ExplainSettings;
+}
+
+/// The `SaveExplainSettings` RPC.
+pub struct SaveExplainSettings;
+
+impl Rpc for SaveExplainSettings {
+    const TAG: &'static str = "SaveExplainSettings";
+    type Payload = SaveExplainSettingsPayload;
+    type Success = ExplainSettings;
 }
 
 pub type SetAutoFixPayload = QueueMergePayload;

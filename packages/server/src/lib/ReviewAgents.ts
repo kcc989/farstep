@@ -64,6 +64,8 @@ export const Target = Schema.Struct({
   previous: Schema.NullOr(Schema.String),
   /** The verifier: it has a shell and runs the commit. Missing in older records: it reads. */
   runs: Schema.optionalKey(Schema.Boolean),
+  /** The thread explains the commit to the owner (lib/Explanations.ts), and reviews nothing. */
+  explains: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Target = typeof Target.Type;

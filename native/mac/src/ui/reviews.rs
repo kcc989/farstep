@@ -344,6 +344,7 @@ pub fn change_card(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El>
                 .child(label(format!("+{}", change.insertions.0), small, p.signal.c()))
                 .child(label(format!("−{}", change.deletions.0), small, p.danger.c())),
         )
+        .children(super::explain::on_card(s, p, thread))
         .children(findings(s, p, thread))
         .children(super::merging::when_ready(s, p, thread))
         .child(row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread)));
@@ -370,7 +371,8 @@ pub fn view(s: &State, p: &Palette) -> El {
         None => list_box(p, s.data.review_agents.iter().map(|agent| agent_row(p, agent))),
     };
     let failed = open.notice.as_ref().filter(|_| open.form.is_none()).map(|text| note(text, true, p));
-    window_page([Some(head), failed, Some(body)].into_iter().flatten())
+    let explain = open.form.is_none().then(|| super::explain::setting(s, p)).flatten();
+    window_page([Some(head), failed, Some(body), explain].into_iter().flatten())
 }
 
 /// `.review-agent-row`.

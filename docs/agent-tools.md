@@ -95,6 +95,12 @@ A review agent's thread ([review-agents.md](review-agents.md)) gets only `review
 change only. In other threads `change_read` shows the findings, and
 `change_merge` refuses while a high one is open.
 
+## Explain a change
+
+`explain_page` makes the page that explains a change or a part of the code
+([explanations.md](explanations.md)). It is the only tool of the thread that explains a large
+change; workers and the project chat have it for when a person asks.
+
 ## Limits
 
 | What                                         | Limit                                                       |

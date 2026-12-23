@@ -108,6 +108,7 @@ import * as BrowserBox from "./lib/BrowserBox.ts";
 import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as Approvals from "./lib/Approvals.ts";
+import * as AutoMode from "./lib/AutoMode.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
@@ -117,7 +118,11 @@ import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { type Host, type PullAt, pullAt } from "./lib/GitHost.ts";
+import * as CodeFiles from "./lib/CodeFiles.ts";
+import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
+import * as Explain from "./lib/Explain.ts";
+import * as ExplainPage from "./lib/ExplainPage.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -159,6 +164,7 @@ import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
+import { beforeMessage, conversationLines, RECENT_ENTRIES, recentOf } from "./lib/Recent.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -282,6 +288,11 @@ export const TurnContext = Schema.Struct({
   ),
   /** Settings and project layers of agent controls; the chat's own layer goes on top. */
   controls: Schema.optionalKey(Schema.Array(Controls)),
+  /**
+   * Each turn starts in a new model context that holds only the prompt and the recent
+   * conversation (`recentOf`), so the chat never fills its window. The project chat.
+   */
+  freshTurns: Schema.optionalKey(Schema.Boolean),
   /** The space that keeps the System One trial's records. Null: the trial is off. */
   trial: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed(null))),
   /** The space of the project, whose credentials the thread may use. Missing on older contexts. */
@@ -433,6 +444,9 @@ type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K>
 /** An entry before the thread gives it an id and a time. */
 export type EntryDraft = DistributiveOmit<Entry, "id" | "at">;
 
+/** Why a page that explains code was not made. */
+const notExplained = (problem: string) => ({ ok: false as const, problem });
+
 /** Why `change_open` did nothing, as its result. */
 const notOpened = (text: string) => ({ text, isError: true });
 
@@ -458,13 +472,20 @@ const MAX_FAILURES = 5;
 /** A route or relay the project did not take is tried this many times before the chat says so. */
 const UPCALL_TRIES = 3;
 
+/** What the owner reads when the agent compacted its context by itself. */
+export const AUTO_COMPACT_NOTICE =
+  "Context compacted: the agent now works from a summary of the earlier turns. This chat still shows all of them.";
+
 /** What the chat shows when a turn ends with no text from the model and no error. */
 export const NO_REPLY_NOTICE =
   "The model ended the turn without a reply. Send the message again, or choose another model.";
 
-/** The project chat reads the project's code, in a workspace that starts when it first does. */
+/** The project chat reads the project's code: in its own storage, or in a workspace (`codeAt`). */
 const readsCode = (current: Meta) =>
   current.summary.kind === "orchestrator" && (current.context?.repositories ?? []).length > 0;
+
+/** How long the first look at a repository may take before the workspace is the better way. */
+const CODE_WAIT = "60 seconds";
 
 const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`;
 
@@ -496,42 +517,6 @@ const CARRY_LIMIT = 60_000;
 /** Entries in one storage read, and the most reads, when another agent reads this thread. */
 const READ_PAGE = 200;
 const READ_PAGES = 10;
-
-/** The conversation as text, one item for each entry that says something. */
-const conversationLines = (entries: ReadonlyArray<Entry>) =>
-  entries.flatMap((entry): ReadonlyArray<string> =>
-    Entry.match(entry, {
-      User: (value) => [
-        value.author === undefined
-          ? `Owner: ${value.text}`
-          : Team.withAuthor(value.text, value.author),
-      ],
-      Assistant: (value) => [
-        `${value.shell === true ? "Output of the owner's command" : "You"}: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
-        ...(value.reactions ?? []).map(
-          (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
-        ),
-      ],
-      Thinking: () => [],
-      ToolCall: (value) => [`You called ${value.name}: ${value.input.slice(0, 300)}`],
-      ToolResult: (value) => [
-        `${value.isError ? "Tool error" : "Tool result"}: ${value.output.slice(0, 500)}`,
-      ],
-      Routed: (value) => [`You ${value.action} thread "${value.title}".`],
-      Report: (value) => [`Report from a thread: ${value.report.summary.slice(0, 500)}`],
-      Message: (value) => [
-        `${value.direction === "in" ? "Message from" : "Message to"} thread "${value.title}": ${value.text}`,
-      ],
-      StateChanged: () => [],
-      Artifact: (value) => [`You saved artifact "${value.title}" (${value.artifactId}).`],
-      Notice: (value) => [`Notice: ${value.text}`],
-      McpInput: () => [],
-      McpInputDone: () => [],
-      McpApp: () => [],
-      Approval: () => [],
-      ApprovalDone: () => [],
-    }),
-  );
 
 /**
  * The earlier conversation as text for a new provider session, after a rewind or a fork.
@@ -651,6 +636,10 @@ const askedIn = (turn: Turn) => ({
 /** The forwarded part of a message, for a copy of it. */
 const passedOn = (forwarded: Forwarded | undefined) =>
   forwarded === undefined ? {} : { forwarded };
+
+/** Marks a message in the transcript that is not a person's own words. */
+const relayedFrom = (source: MessageSource, forwarded: Forwarded | undefined) =>
+  source === "person" || forwarded !== undefined ? {} : { relayed: source };
 
 /** A message as the agent reads it. Only a person's own words carry their name. */
 const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
@@ -1801,6 +1790,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
+          code: codeAt,
           sh: (script) => ensureContainer(provider).pipe(Effect.andThen(shIn(script))),
           gate: (tool, input, program) => approvals.gate(tool, input, program),
           mcp: {
@@ -2241,6 +2231,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               yield* setSummary({ context });
             }),
+          Compacted: (value) => {
+            compacted = true;
+
+            // `/compact` says so in its own reply; a compaction the agent chose needs a line.
+            return value.auto
+              ? append(Entry.cases.Notice.make({ id: "", at: 0, text: AUTO_COMPACT_NOTICE }))
+              : Effect.void;
+          },
           TurnEnded: (value) =>
             value.error === null
               ? Effect.void
@@ -2571,6 +2569,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             attachments: [...(item.attachments ?? [])],
             ...Runs.authored(item.author),
             ...passedOn(item.forwarded),
+            ...relayedFrom(sourceOf(item), item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
@@ -2959,16 +2958,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A command must open the message, so its turn leaves the news for the next one.
           const tells = keepsPrompt(provider) && !turn.text.startsWith("/");
           const promptOfTurn = promptNow(current, provider, choiceOf(current)?.model ?? "unknown");
+          // A turn in a new context, which hears only the prompt the session started with.
+          const fresh = current.context?.freshTurns === true && !turn.text.startsWith("/");
+          const toldBefore = tells ? yield* toldAt(promptKey) : null;
+          const heard = fresh ? toldBefore?.first : toldBefore?.now;
 
-          const update =
-            turn.update ??
-            (tells ? Prompt.changes((yield* toldAt(promptKey))?.now ?? [], promptOfTurn) : "");
+          const update = turn.update ?? (tells ? Prompt.changes(heard ?? [], promptOfTurn) : "");
 
           const input = {
             // A command goes alone: the CLI only reads it at the start of the prompt.
             text: compacting ? turn.text : `${update}${turn.prefix ?? ""}${spoken(turn)}`,
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
+            newContext: fresh,
           };
 
           // Check the credential before any work, so a failure lands in WaitingOnYou.
@@ -3114,7 +3116,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const done = (yield* meta).turn ?? turn;
 
           if (current.summary.kind === "worker") yield* finishWorkerTurn(session, done);
-          // Its result went to the project with `review_submit`.
+          // Its result went to the project with `review_submit`, or as a page.
           else if (current.summary.kind === "reviewer") yield* setState("Idle");
           else yield* finishOrchestratorTurn(session, done);
         });
@@ -3282,7 +3284,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           } else {
             if (current.carry !== undefined && current.carry !== "")
               turn = { ...turn, prefix: current.carry };
-            else {
+            else if (current.context?.freshTurns === true && !next.text.startsWith("/")) {
+              // A new context each turn: the recent conversation before this message comes with it.
+              // A command must open the message, so its turn goes on in the last context.
+              const said = yield* entriesAfter(Math.max(0, current.seq - RECENT_ENTRIES));
+
+              turn = {
+                ...turn,
+                prefix: recentOf(next.waiting === true ? said : beforeMessage(said, next.text)),
+              };
+            } else {
               // Another model or credential (the owner's pick, or the routing between the
               // Anthropic key and the Claude subscription) opens a session that knows nothing.
               const choice = choiceOf(current);
@@ -3645,6 +3656,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* kick;
         });
 
+      /** What auto mode knows of this chat. A rewind empties it. */
+      let chatRecord = AutoMode.EMPTY;
+
       const approvals = Approvals.make({
         kv,
         controls: meta.pipe(Effect.map(controlsOf)),
@@ -3652,6 +3666,49 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         saveGrants: (grants) =>
           meta.pipe(Effect.flatMap((current) => saveMeta({ ...current, grants }))),
         append: (entry) => append(entry),
+        judge: (tool, input, answers) =>
+          Effect.gen(function* () {
+            const binding = yield* ai.raw;
+            const id = yield* ai.id;
+            const current = yield* meta;
+
+            // Read only what is new: a long chat has thousands of entries.
+            for (;;) {
+              const page = yield* entriesAfter(chatRecord.upTo, 500);
+
+              if (page.length === 0) break;
+
+              chatRecord = AutoMode.recorded(chatRecord, page);
+            }
+
+            // What woke the agent is not in the transcript in full.
+            const { turn } = current;
+
+            const woken =
+              turn === null || sourceOf(turn) === "person" || turn.forwarded !== undefined
+                ? []
+                : [{ from: sourceOf(turn), text: turn.text }];
+
+            return yield* AutoMode.judge(
+              (model, body) =>
+                Effect.tryPromise(() =>
+                  // SAFETY: Workers AI accepts any JSON input for a catalog model; AutoMode decodes the answer.
+                  binding.run(model as Parameters<typeof binding.run>[0], body, {
+                    gateway: { id },
+                  }),
+                ),
+              {
+                repositories: (current.context?.repositories ?? []).map(
+                  (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
+                ),
+                said: [...chatRecord.said, ...woken],
+                actions: chatRecord.actions,
+                ...answers,
+              },
+              tool,
+              input,
+            );
+          }),
         enqueue: (requestId, text, shown) => enqueue("approval", requestId, text, shown),
       });
 
@@ -3860,6 +3917,131 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         return GitServers.hostOf(server, callAs(who, server));
       };
+
+      /** One request with this chat's access, for files. */
+      const openFiles: CodeSource.Open = (url, body) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const proxy = yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            }),
+          );
+
+          const {
+            ok,
+            status,
+            headers,
+            body: files,
+          } = yield* Effect.promise(() =>
+            proxy.raw.fetch(url, {
+              method: body === null ? "GET" : "POST",
+              headers: { host: new URL(url).host, "user-agent": "farstep" },
+              body,
+              redirect: "manual",
+            }),
+          );
+
+          return {
+            ok,
+            status,
+            location: headers.get("location"),
+            // SAFETY: the body of a response from the network is a stream of bytes.
+            body: files as ReadableStream<Uint8Array<ArrayBuffer>> | null,
+          };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning("code: request failed", cause), {
+              ok: false,
+              status: 502,
+              location: null,
+              body: null,
+            }),
+          ),
+        );
+
+      /** Null for a host whose files are read in a workspace. */
+      const codeSourceOf = (repo: Repository) => {
+        if (isStored(repo)) return CodeSource.stored(openFiles, repo.slug);
+
+        const server = serverOf(repo) ?? GITHUB;
+
+        return server.kind === "gitlab"
+          ? null
+          : CodeSource.github(
+              callAs("agent", server),
+              openFiles,
+              (path) => GitServers.apiUrl(server, path),
+              repo.slug,
+            );
+      };
+
+      /** Made at the first look: most threads read their code in a workspace. */
+      let codeFiles: CodeFiles.CodeFiles | null = null;
+
+      /** The repositories looked at in the turn, and whether their files are here. */
+      let lookedAt: { readonly turn: string | null; readonly fits: Map<string, boolean> } | null =
+        null;
+
+      const codeLock = yield* Semaphore.make(1);
+
+      /** The project's code for the project chat, as it is when the turn first looks at it. */
+      const codeAt: PiHost["code"] = (path) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          if (!readsCode(current)) return null;
+
+          const places = placesIn(current);
+          const needed = CodeFiles.rootsFor(places, path);
+
+          if (needed === null) return null;
+
+          codeFiles ??= CodeFiles.make(state.raw.storage.sql);
+
+          const turn = current.turn?.requestId ?? null;
+
+          if (lookedAt === null || lookedAt.turn !== turn) {
+            lookedAt = { turn, fits: new Map() };
+            codeFiles.tidy(places.map(({ repo }) => repo.slug));
+          }
+
+          const roots: Array<CodeFiles.Root<RuntimeContext>> = [];
+
+          for (const { repo, dir } of needed) {
+            const source = codeSourceOf(repo);
+
+            if (source === null) return null;
+
+            const root = { slug: repo.slug, dir, source };
+
+            const fits =
+              lookedAt.fits.get(repo.slug) ??
+              (yield* codeFiles.sync(root).pipe(
+                Effect.timeout(CODE_WAIT),
+                Effect.as(true),
+                Effect.catch((error) =>
+                  Effect.as(
+                    Effect.logInfo(
+                      `thread ${current.summary.id}: code read in the workspace: ${error.message}`,
+                    ),
+                    false,
+                  ),
+                ),
+              ));
+
+            lookedAt.fits.set(repo.slug, fits);
+
+            if (!fits) return null;
+
+            roots.push(root);
+          }
+
+          return codeFiles.reader(roots);
+        }).pipe(Semaphore.withPermit(codeLock));
 
       const landMethod = kv
         .get(MergeMethodSetting, LAND_METHOD)
@@ -4742,6 +4924,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     attachments: [...attachments],
                     ...Runs.authored(author),
                     ...passed,
+                    ...relayedFrom(source, forwarded),
                   }),
               );
             }
@@ -5528,6 +5711,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const { rewoundForward: _older, ...current } = yield* meta;
             const { forwarded } = target.value;
 
+            chatRecord = AutoMode.EMPTY;
+
             const rewound: Meta = {
               ...current,
               sessionId: null,
@@ -5938,6 +6123,78 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }).pipe(
             Effect.catch((error) =>
               Effect.succeed(proofRefused(`The workspace did not answer: ${String(error)}`)),
+            ),
+          ),
+
+        /** The page that explains code, checked against the workspace's commit; or what is wrong. */
+        explained: (given: Explain.Submission) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const target = current.context?.review;
+            const places = placesIn(current);
+            const wanted = given.repository?.toLowerCase();
+
+            const place =
+              wanted === undefined
+                ? places[0]
+                : places.find((item) => item.repo.slug.toLowerCase() === wanted);
+
+            if (place === undefined)
+              return notExplained(
+                places.length === 0
+                  ? "This thread has no repository."
+                  : `Give one of these repositories: ${places.map((item) => item.repo.slug).join(", ")}.`,
+              );
+
+            // The change that a guide explains is known, so its base is not the agent's to say.
+            const base = target === undefined ? (given.base ?? null) : null;
+
+            if (base !== null && !Explain.isRef(base))
+              return notExplained(`"${base}" does not name a commit.`);
+
+            const mark = `farstep-${crypto.randomUUID()}`;
+
+            const out = yield* Box.sh(
+              box,
+              Explain.readScript(
+                place.dir,
+                base,
+                place.repo.defaultBranch,
+                Explain.sourcesOf(given),
+                mark,
+              ),
+            );
+
+            if (out.exitCode !== 0)
+              return notExplained(
+                `The code could not be read: ${`${out.stdout}${out.stderr}`.trim().slice(0, 400)}`,
+              );
+
+            // The task and the author's report reach a guide as messages, a worker's task too.
+            const said = (yield* entriesAfter(Math.max(0, current.seq - 500), 500)).flatMap(
+              (entry) => (Entry.guards.User(entry) ? [entry.text] : []),
+            );
+
+            const code = Explain.codeOf(out.stdout, mark, place.repo.slug, said);
+
+            if (target !== undefined && code.head !== target.head)
+              return notExplained(`The checkout is not at ${target.head}.`);
+
+            const checked = Explain.check(given, code);
+
+            return "problems" in checked
+              ? notExplained(Explain.problemsText(checked.problems))
+              : {
+                  ok: true as const,
+                  page: {
+                    title: checked.content.title,
+                    head: code.head,
+                    html: ExplainPage.render(checked.content),
+                  },
+                };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed(notExplained(`The workspace did not answer: ${String(error)}`)),
             ),
           ),
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { afterStop, isAuthFailure, thinkingOf, unansweredMessage } from "./Pi.ts";
+import { afterStop, compactedOf, isAuthFailure, thinkingOf, unansweredMessage } from "./Pi.ts";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 
 describe("a run that ends without an answer", () => {
@@ -15,6 +15,24 @@ describe("a run that ends without an answer", () => {
     expect(isAuthFailure(unansweredMessage("model_error", "401 Unauthorized"))).toBe(true);
     expect(isAuthFailure(unansweredMessage("model_error", "429 rate limit reached"))).toBe(false);
     expect(isAuthFailure(unansweredMessage("turn_limit", undefined))).toBe(false);
+  });
+});
+
+describe("a compaction summary in the transcript", () => {
+  it("tells the thread whether Pi compacted on its own", () => {
+    expect(compactedOf({ kind: "pi.compaction", data: { reason: "threshold" } })).toMatchObject({
+      auto: true,
+    });
+    expect(compactedOf({ kind: "pi.compaction", data: { reason: "overflow" } })).toMatchObject({
+      auto: true,
+    });
+    expect(compactedOf({ kind: "pi.compaction", data: { reason: "manual" } })).toMatchObject({
+      auto: false,
+    });
+  });
+
+  it("leaves other entries to their messages", () => {
+    expect(compactedOf({ kind: "pi.message", data: { reason: "threshold" } })).toBeNull();
   });
 });
 

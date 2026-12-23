@@ -166,6 +166,7 @@ import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as PageProjects from "./lib/PageProject.ts";
+import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as Principles from "./lib/Principles.ts";
 import * as Routines from "./lib/Routines.ts";
@@ -810,6 +811,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
         { discard: true },
       );
 
+    /** The files of a stored repository, for a project chat that reads code without a workspace. */
+    const readCode = (
+      source: string,
+      part: CodeRepo.ReadRoute["part"],
+      request: globalThis.Request,
+    ) =>
+      Effect.gen(function* () {
+        if (part === "tree") {
+          const tree = yield* CodeRepo.listFiles(codeRepos, source, CodeFiles.REPO_LIMIT.files);
+
+          return tree === null
+            ? HttpServerResponse.empty({ status: 404 })
+            : HttpServerResponse.text(yield* Schema.encodeEffect(CodeRepo.Tree)(tree));
+        }
+
+        const hashes = yield* Effect.tryPromise(() => request.text()).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(CodeRepo.Hashes)),
+        );
+
+        const archive = yield* CodeRepo.archive(codeRepos, source, hashes);
+
+        return archive === null
+          ? HttpServerResponse.empty({ status: 404 })
+          : HttpServerResponse.fromWeb(new Response(archive));
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logWarning("code: files not read", error),
+            HttpServerResponse.empty({ status: 502 }),
+          ),
+        ),
+      );
+
     /**
      * git for a workspace at CODE_HOST: clone, fetch and push of the project's own
      * Farstep-stored repositories. The token is put on here.
@@ -826,7 +860,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
       url: URL,
     ) =>
       Effect.gen(function* () {
-        const target = CodeRepo.route(url);
+        const reads = CodeRepo.readRoute(request.method, url);
+
+        const target =
+          reads === null
+            ? CodeRepo.route(url)
+            : { name: reads.name, fork: null, path: "", write: false };
 
         if (target === null || props.projectId === null)
           return HttpServerResponse.text("Not a git request\n", { status: 404 });
@@ -852,6 +891,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const source = yield* projects.getByName(props.projectId).codeStore(target.name);
         const stored = target.fork === null ? source : codeForkStore(source, target.fork);
         const system = props.system === true;
+
+        if (reads !== null) return yield* readCode(source, reads.part, request);
 
         // The thread's own step removes its copy once the change is merged.
         if (target.path === "") {
@@ -2435,6 +2476,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 return refused;
               }),
+            explain: (given) =>
+              Effect.gen(function* () {
+                const made = yield* stub.explained(given);
+
+                return made.ok
+                  ? yield* project.saveExplanation(threadId, made.page)
+                  : { ok: false, text: made.problem };
+              }),
             report: (report) => stub.keepReport(report),
             refusal: (tool) => stub.refusalOf(tool),
             readPage: (url, question) => readPage(info.id, threadId, url, question),
@@ -2499,6 +2548,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             cli: props.threadId !== undefined,
             checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
+            explains: self.kind === "reviewer" && (yield* project.explains(threadId)),
           },
           body.value,
         );
@@ -5501,6 +5551,39 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* stub.saveRunNotes(payload.repository, payload.text);
 
               return yield* stub.runNotes();
+            }).pipe(asApiError),
+
+          ListExplanations: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.explanations(payload.threadId)),
+              asApiError,
+            ),
+
+          ExplainChange: (payload) =>
+            Effect.gen(function* () {
+              const { summary } = yield* threadOf(payload.threadId);
+
+              const problem = yield* projects
+                .getByName(summary.projectId)
+                .explainChange(payload.threadId, payload.repository);
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+            }).pipe(asApiError),
+
+          GetExplainSettings: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.explainSettings()),
+              asApiError,
+            ),
+
+          SaveExplainSettings: (payload) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(payload.projectId);
+              const known = yield* stub.explainSettings();
+
+              yield* onlyOwnThings([payload.settings.model], null, [known.model]);
+
+              return yield* stub.saveExplainSettings(payload.settings);
             }).pipe(asApiError),
 
           SetAutoFix: (payload) =>

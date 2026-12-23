@@ -15,6 +15,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  ExplainChange,
   ForgetArtifactTool,
   GetArtifact,
   GetProject,
@@ -55,6 +56,9 @@ const Message = UiSchema.TaggedEnum({
   ClickedFix: { threadId: Schema.String, version: Schema.Number },
   SentFix: { sent: Schema.Boolean },
   ClickedIgnore: {},
+  /** Make the page of a change again, at its newest commit. */
+  ClickedUpdate: { threadId: Schema.String, repository: Schema.String },
+  AskedUpdate: {},
 });
 
 const Events = UiSchema.TaggedEnum({ Closed: {} });
@@ -257,6 +261,33 @@ const faultBar = (h: H, view: ArtifactView, fault: string, asked: "no" | "sent" 
         .children(icon(h, "close", 14)),
     );
 
+/** The page explains a commit that is not the change's newest one any more. */
+const oldBar = (h: H, { threadId, repository, running }: NonNullable<ArtifactView["explains"]>) =>
+  h.div
+    .key("old")
+    .class("artifact-fault")
+    .attr("role", "status")
+    .children(
+      h.div
+        .class("artifact-fault-text")
+        .children(
+          h.span.children("The change has newer commits than this page."),
+          h.span
+            .class("artifact-sub")
+            .children(
+              running ? "An agent makes a new page now." : "What it says can be wrong now.",
+            ),
+        ),
+      running
+        ? null
+        : h.button
+            .class("button")
+            .attr("type", "button")
+            .disabled(h.isRunning(ExplainChange))
+            .on("click", Message.ClickedUpdate({ threadId, repository }))
+            .children("Update the page"),
+    );
+
 /** Puts the page in the project's side panel as a tab, or takes it out. A plain chat has no panel. */
 const tabButton = (h: H, project: Project | null, view: ArtifactView, failed: boolean) => {
   if (project === null || project.kind === "conversation") return null;
@@ -443,6 +474,16 @@ export const ArtifactPanel = Html.component({
             }),
           ),
         ),
+      ClickedUpdate: ($, { threadId, repository }) =>
+        $.run(
+          ExplainChange.make({ threadId: ThreadId.make(threadId), repository }).pipe(
+            Command.match({
+              onSuccess: () => Message.AskedUpdate(),
+              onFailure: () => Message.AskedUpdate(),
+            }),
+          ),
+        ),
+      AskedUpdate: ($) => $.model,
       Forgot: ($, { name }) =>
         $.evolve({ allowed: $.model.allowed.filter((item) => item !== name) }),
     },
@@ -544,6 +585,9 @@ export const ArtifactPanel = Html.component({
               model.fault !== null && view.current.version === view.summary.version
                 ? faultBar(h, view, model.fault, model.asked)
                 : null,
+              view.explains?.old === true && view.current.version === view.summary.version
+                ? oldBar(h, view.explains)
+                : null,
               model.mode === "preview"
                 ? frame(h, view, h.props.dataRevision ?? 0, model.answer)
                 : h.pre.class("code artifact-code").children(view.current.html),
@@ -559,6 +603,7 @@ export const ArtifactPanel = Html.component({
       SetArtifactTab.layer,
       ForgetArtifactTool.layer,
       AskForFix.layer,
+      ExplainChange.layer,
       ArtifactHost.layer,
     ]),
   );
