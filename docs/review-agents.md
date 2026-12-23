@@ -73,6 +73,12 @@ blocked (it could not run, which is never a pass). The server refuses a result t
 - says passed or failed with no output and no screenshot, or
 - comes from a checkout that is at another commit.
 
+**With a preview.** When the project deploys previews ([checks.md](checks.md)), the verifier
+can use the one of its change, for example for a scenario that needs a test key. `preview_read`
+gives it an address only when the preview serves the exact commit that it checks. `app_errors`
+gives it the errors of that preview, never those of production. The result does not depend on a
+preview: with none, the verifier uses the checkout.
+
 **What it is about.** One commit. `proofState(reviews, { repository, head }, now)` in the contract says what a
 change can show for itself, and only `passed` is proof. A new commit makes it `old`, also when
 only newer work of the base came in.

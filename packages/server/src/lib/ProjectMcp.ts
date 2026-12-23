@@ -121,8 +121,8 @@ export interface Caller {
   readonly kind: "orchestrator" | "worker" | "reviewer" | "chat";
   /** This worker checks the project's goal. */
   readonly checks?: boolean;
-  /** The reviewer that runs the change: its result is proof, not findings. */
-  readonly runs?: boolean;
+  /** The reviewer that runs a change: what it runs. Its result is proof, not findings. */
+  readonly runs?: PreviewTools.Checked | null;
 }
 
 /** A thread that was started, or why none was. */
@@ -391,7 +391,9 @@ const CHECK_TOOLS = ChangeTools.TOOLS.filter(
 /** The tools one caller sees and may call. */
 export const toolsFor = (caller: Caller) => {
   if (caller.kind === "reviewer")
-    return [caller.runs === true ? Acceptance.TOOL : ReviewAgents.TOOL, ...CHECK_TOOLS];
+    return (caller.runs ?? null) === null
+      ? [ReviewAgents.TOOL, ...CHECK_TOOLS]
+      : [Acceptance.TOOL, ...CHECK_TOOLS, ...PreviewTools.PROOF_TOOLS];
 
   if (caller.kind === "chat") return CHAT_TOOLS;
 
@@ -837,9 +839,13 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
     if (isOneOf(PreviewTools.TOOLS, call.name)) {
       const given = Schema.decodeUnknownOption(PreviewTools.Args)(call.arguments ?? {});
 
-      return Option.isNone(given)
-        ? fail(WRONG_ARGS)
-        : yield* PreviewTools.call(deps.preview, call.name, given.value);
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      const checked = caller.runs ?? null;
+
+      return yield* checked === null
+        ? PreviewTools.call(deps.preview, call.name, given.value)
+        : PreviewTools.callChecked(deps.preview, checked, call.name, given.value);
     }
 
     if (isOneOf(ChangeTools.TOOLS, call.name)) {

@@ -47,6 +47,7 @@ const GITHUB_ISSUE = {
 };
 
 const SHA = "a".repeat(40);
+const PREVIEW_URL = "https://pr-notes.acme.workers.dev";
 
 const STORED: Omit<ThreadChange, "repository" | "url"> = {
   branch: "b",
@@ -132,6 +133,7 @@ const setup = (caller: Caller, off = false) => {
   const landed: Array<string> = [];
   const proposed: Array<string> = [];
   const acts: Array<string> = [];
+  const previews: Array<string> = [];
   const unused = Effect.die("not used in this test");
 
   const threads = Effect.succeed([
@@ -155,53 +157,59 @@ const setup = (caller: Caller, off = false) => {
         : { status: 200, text: JSON.stringify(found) };
     });
 
+  const change: Deps["change"] = {
+    caller: caller.threadId,
+    threads,
+    remotes: [
+      {
+        slug: "acme/app",
+        host: GitHubHost.make(github, "github.com", () => Effect.succeed("log")),
+      },
+    ],
+    open: () => unused,
+    storedDiff: () => unused,
+    approve: (_tool, input) =>
+      Effect.sync(() => {
+        approvals.push(input);
+
+        return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
+      }),
+    mergeProblem: () => Effect.succeed("The merge rule asks each time."),
+    queueMerge: (id, repository, allowed) =>
+      Effect.sync(() => {
+        landed.push(
+          `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}`,
+        );
+
+        return null;
+      }),
+    mergePull: () => unused,
+    reviews: () => Effect.succeed([]),
+    checks: () => unused,
+    pipeline: () => unused,
+    pipelineLog: () => unused,
+    startPipeline: () => unused,
+    watch: () => Effect.succeed(null),
+  };
+
   const deps: Deps = {
     submitReview: () => Effect.succeed(null),
     submitProof: () => Effect.succeed(null),
     report: () => Effect.succeed(null),
     refusal: (tool) =>
       Effect.succeed(tool === "mcp__project__issue_start" && off ? "Turned off." : null),
-    change: {
-      caller: caller.threadId,
-      threads,
-      remotes: [
-        {
-          slug: "acme/app",
-          host: GitHubHost.make(github, "github.com", () => Effect.succeed("log")),
-        },
-      ],
-      open: () => unused,
-      storedDiff: () => unused,
-      approve: (_tool, input) =>
-        Effect.sync(() => {
-          approvals.push(input);
-
-          return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
-        }),
-      mergeProblem: () => Effect.succeed("The merge rule asks each time."),
-      queueMerge: (id, repository, allowed) =>
-        Effect.sync(() => {
-          landed.push(
-            `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}`,
-          );
-
-          return null;
-        }),
-      mergePull: () => unused,
-      reviews: () => Effect.succeed([]),
-      checks: () => unused,
-      pipeline: () => unused,
-      pipelineLog: () => unused,
-      startPipeline: () => unused,
-      watch: () => Effect.succeed(null),
-    },
+    change,
     preview: {
       now: () => 0,
-      // SAFETY: the tests here call no preview tool.
-      change: {} as never,
-      previewOf: () => unused,
+      change,
+      previewOf: (repository, line) =>
+        Effect.sync(() => {
+          previews.push(`${repository} ${line}`);
+
+          return { state: "ready", sha: SHA, addresses: [PREVIEW_URL], left: [], note: null };
+        }),
       deployed: unused,
-      errors: () => unused,
+      errors: () => Effect.succeed([]),
     },
     goals: {
       goal: Effect.succeed(null),
@@ -291,7 +299,7 @@ const setup = (caller: Caller, off = false) => {
       ),
     );
 
-  return { acts, approvals, call, issues, landed, proposed, requests, started };
+  return { acts, approvals, call, issues, landed, previews, proposed, requests, started };
 };
 
 it("tells the agent at once when a thread did not start", async () => {
@@ -520,4 +528,21 @@ it("a reviewer can only read checks and give its result", () => {
   const names = toolsFor({ threadId: "thr_r", kind: "reviewer" }).map((tool) => tool.name);
 
   expect(names).toEqual(["review_submit", "ci_status", "ci_log"]);
+});
+
+const verifierAt = (head: string) =>
+  setup({ threadId: "thr_v", kind: "reviewer", runs: { change: "thr_two:notes", head } });
+
+it("the verifier gets the preview of its own change, only at the commit that it checks", async () => {
+  const same = verifierAt(SHA);
+
+  // It cannot name another change, and not production.
+  expect((await same.call("preview_read", { change: "thr_pr" })).text).toContain(PREVIEW_URL);
+  expect(same.previews).toEqual(["notes thr_two"]);
+  expect((await same.call("app_errors", { app: "production" })).text).toContain("pr-notes");
+
+  const other = await verifierAt("b".repeat(40)).call("preview_read");
+
+  expect(other.text).toContain("no preview");
+  expect(other.text).not.toContain(PREVIEW_URL);
 });
