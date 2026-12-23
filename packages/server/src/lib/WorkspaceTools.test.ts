@@ -84,6 +84,8 @@ describe("finding files", () => {
     expect(found("**/*")).toEqual(["README.md", "src/a.ts", "src/lib/b.ts"]);
     expect(found("*.ts")).toEqual(["src/a.ts", "src/lib/b.ts"]);
     expect(found("src/*.ts")).toEqual(["src/a.ts"]);
+    expect(found("**/*.{md,js}")).toEqual(["README.md"]);
+    expect(found("*/*")).toEqual(["src/a.ts"]);
     expect(sh(readScript(top)).output).toContain("README.md\nnode_modules/\nsrc/");
   });
 });

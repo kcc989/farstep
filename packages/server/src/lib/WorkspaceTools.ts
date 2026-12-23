@@ -93,9 +93,35 @@ if last < len(lines) or start > 1:
     [path, String(Math.round(offset)), String(Math.round(limit))],
   );
 
-/** The files under a folder whose path fits a pattern. The last globs win, so the two folders stay out. */
-export const globScript = (pattern: string, path: string) =>
-  `cd ${quote(path)} && rg --files --hidden --sort path -g ${quote(pattern)} -g '!.git' -g '!node_modules' | sed "s|^|$PWD/|" | head -500`;
+const GLOB = /\*\*\/|\*\*|\*|\?|\{[^{}]*\}|[^*?{}]+|[{}]/g;
+
+/** A glob as an extended regular expression. With no slash it fits a name at any depth. */
+const globPattern = (glob: string): string =>
+  [...(glob.includes("/") ? glob.replace(/^\.?\//, "") : `**/${glob}`).matchAll(GLOB)]
+    .map(([part]) => {
+      if (part === "**/") return "(.*/)?";
+
+      if (part === "**") return ".*";
+
+      if (part === "*") return "[^/]*";
+
+      if (part === "?") return "[^/]";
+
+      if (part.length > 1 && part.startsWith("{"))
+        return `(${part.slice(1, -1).split(",").map(literal).join("|")})`;
+
+      return literal(part);
+    })
+    .join("");
+
+const literal = (text: string) => text.replace(/[\\^$.|+()[\]{}*?]/g, "\\$&");
+
+/** The files under a folder whose path fits a glob. */
+export const globScript = (glob: string, path: string) =>
+  [
+    `cd ${quote(path)} || exit 1`,
+    `find . \\( -name .git -o -name node_modules \\) -prune -o -type f -print | sed 's|^\\./||' | grep -E -e ${quote(`^${globPattern(glob)}$`)} | LC_ALL=C sort | sed "s|^|$PWD/|" | head -500`,
+  ].join("\n");
 
 /** Write a file from base64, so any character goes through the shell. */
 export const writeScript = (path: string, base64: string) =>
