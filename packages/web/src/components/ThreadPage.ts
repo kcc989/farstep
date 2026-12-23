@@ -120,7 +120,14 @@ import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
 import type { ApiClient } from "../client/ApiClient.ts";
 import { AuthFlow } from "./Credentials.ts";
-import { ComposerFocus, FocusOnOpen, isAlmostFull, PlusMenu, UsageRing } from "./Composer.ts";
+import {
+  ComposerFocus,
+  FocusOnOpen,
+  isAlmostFull,
+  PlusMenu,
+  UsageRing,
+  slashMenu,
+} from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
 import { MergePanel, MergeWhenReady } from "./Merging.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
@@ -170,7 +177,6 @@ import { AppRoute } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { type ThreadLink, chatItemsOf, quoteOf } from "../ui/Chat.ts";
 import {
-  type MenuRow,
   PromptArgument,
   promptCommand,
   replaceToken,
@@ -2844,33 +2850,6 @@ const fetchPrompt = (
     }),
   );
 
-/** The / or @ menu over the composer. */
-const slashMenu = (h: H, rows: ReadonlyArray<MenuRow>, active: number) =>
-  h.div
-    .class("slash-menu")
-    .attr("role", "listbox")
-    .attr("aria-label", "Commands and resources")
-    .children(
-      rows.flatMap((row, index) => [
-        index === 0 || rows[index - 1]?.group !== row.group
-          ? h.div.key(`g-${row.group}-${index}`).class("slash-group").children(row.group)
-          : null,
-        h.button
-          .key(row.key)
-          .class("slash-row", index === active && "slash-row-on")
-          .attr("type", "button")
-          .attr("role", "option")
-          .attr("aria-selected", index === active ? "true" : "false")
-          .on("mousedown", ThreadPageMessage.PickedSlash({ item: row.item }), {
-            preventDefault: true,
-          })
-          .children(
-            h.span.class("slash-label").children(row.label),
-            h.span.class("slash-detail").children(row.detail),
-          ),
-      ]),
-    );
-
 const PromptForm = Schema.Struct({
   server: Schema.String,
   name: Schema.String,
@@ -4673,7 +4652,11 @@ export const ThreadPageNoDeps = Html.component({
                         .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }))
                         .children(
                           model.prompt === null ? null : promptForm(h, model.prompt),
-                          rows.length === 0 ? null : slashMenu(h, rows, active),
+                          rows.length === 0
+                            ? null
+                            : slashMenu(h, rows, active, (item) =>
+                                ThreadPageMessage.PickedSlash({ item }),
+                              ),
                           stagedFiles(h, model.files, (file) =>
                             ThreadPageMessage.RemovedFile({ file }),
                           ),

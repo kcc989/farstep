@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { replaceToken, rowsOf, tokenOf } from "./Slash.ts";
+import { newChatRows, replaceToken, rowsOf, tokenOf } from "./Slash.ts";
 
 const catalog = [
   {
@@ -28,4 +28,20 @@ describe("composer menus", () => {
     ]);
     expect(rowsOf("@iss", catalog, [], false).map((row) => row.label)).toEqual(["Issue 1"]);
   });
+});
+
+it("lists a person's skills and commands before the chat exists", () => {
+  const own = (["skill", "command", "agent"] as const).map((kind) => ({
+    kind,
+    name: `my-${kind}`,
+    description: "",
+    argumentHint: null,
+  }));
+
+  const labels = (draft: string) => newChatRows(draft, own).map((row) => row.label);
+
+  expect(labels("/")).toEqual(["/my-skill", "/my-command"]);
+  // Inside a message only a skill has a meaning.
+  expect(labels("please /my")).toEqual(["/my-skill"]);
+  expect(labels("@my")).toEqual([]);
 });
