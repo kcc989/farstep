@@ -16,7 +16,7 @@ The ring below a message box shows the current chat's context. Press it to see w
 
 ## Run history
 
-**Usage > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which scheduled task costs the most. Each project keeps its newest 2,000 runs.
+**Usage > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which automation costs the most. Each project keeps its newest 2,000 runs.
 
 ## What Cloudflare bills
 
@@ -24,7 +24,7 @@ Farstep needs the Workers Paid plan, which costs $5 a month. Above the plan's al
 
 ### See the cost in Farstep
 
-An admin can see what this Farstep's own resources cost, under **Usage > Cloudflare**. `npx farstep` sets this up when you sign in through the browser. It makes a token in your account that can only read usage.
+An admin can see what this Farstep's own resources cost, under **Usage > Cloudflare**. `npx farstep` asks if you want this. If you answer yes, it makes a token in your account that can only read usage.
 
 If the page asks for a token:
 

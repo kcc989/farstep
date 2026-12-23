@@ -2251,13 +2251,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { discard: true },
         );
 
-      /** Hand the finished turn to the project, which feeds it to Agent Memory. */
+      /** Hand the finished turn to the project, whose memory learns from it. */
       const learnTurn = (current: Meta, turn: Turn, answer: string) =>
         upcall(
           current.summary.projectId,
           UpcallBody.cases.Turn.make({
             threadId: current.summary.id,
             user: askedIn(turn).text,
+            person: [turn, ...(turn.joined ?? [])]
+              .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
+              .join("\n\n"),
             assistant: SystemOne.withoutMessageBlocks(Report.withoutReportBlock(answer)),
           }),
         );
@@ -4434,12 +4437,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          * Add a system entry (routing, reports, notices) without running a turn. A caller that
          * may try again gives a `noteId`, and the entry is added once.
          */
-        /** A pipeline ended that this chat's agent must look at: run a turn on it. */
-        wake: (requestId: string, text: string, notice: string, context: TurnContext) =>
+        /** Something happened that this chat's agent must look at: run a turn on it. */
+        wake: (
+          source: MessageSource,
+          requestId: string,
+          text: string,
+          notice: string,
+          context: TurnContext,
+        ) =>
           Effect.gen(function* () {
             yield* saveMeta({ ...(yield* meta), context });
             yield* enqueue(
-              "checks",
+              source,
               requestId,
               text,
               Entry.cases.Notice.make({ id: "", at: 0, text: notice }),

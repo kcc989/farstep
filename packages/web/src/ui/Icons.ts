@@ -156,6 +156,8 @@ export const iconPaths = {
   menu: ["M4 7h16M4 12h16M4 17h10"],
   key: [ring(8, 15, 4), "m11 12 9-9M17 6l3 3"],
   clock: [ring(12, 12, 9), "M12 7v5l3 2"],
+  /** Work that starts by itself. */
+  bolt: ["M13 3 5 14h6l-1 7 8-11h-6z"],
   smile: [ring(12, 12, 9), "M8.5 14.5a4.5 4.5 0 0 0 7 0", "M9 9.5v.5M15 9.5v.5"],
   reply: ["m9 14-5-5 5-5", "M4 9h10a6 6 0 0 1 6 6v4"],
   copy: [tile(9, 9, 12, 2), "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"],

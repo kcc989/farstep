@@ -3073,19 +3073,37 @@ input.chip-input {
   gap: 14px;
 }
 
-/* Scheduled tasks */
+/* Automations */
 
-.schedule-row {
-  display: grid;
-  align-items: center;
-  padding: 14px 16px;
+.auto-item {
   border-top: 1px solid var(--line);
-  gap: 14px;
-  grid-template-columns: auto minmax(0, 1.2fr) minmax(150px, 1fr) auto;
 }
 
-.schedule-row:first-child {
+.auto-item:first-child {
   border-top: 0;
+}
+
+.auto-row {
+  display: flex;
+  align-items: center;
+  padding-right: 16px;
+  gap: 14px;
+}
+
+.auto-open {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  padding: 14px 0 14px 16px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  gap: 14px;
+  grid-template-columns: auto minmax(0, 1.5fr) minmax(120px, 1fr);
+  text-align: left;
 }
 
 .schedule-tile {
@@ -3099,47 +3117,177 @@ input.chip-input {
   color: var(--ink-2);
 }
 
-.schedule-title {
+.auto-name,
+.auto-status {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.auto-title {
   font-size: 14px;
   font-weight: 500;
 }
 
-.schedule-when,
-.schedule-last {
-  overflow: hidden;
+.auto-when,
+.auto-last {
   color: var(--ink-3);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.schedule-status {
+.auto-status {
   color: var(--ink-2);
   font-size: 13px;
 }
 
-.schedule-status a.schedule-last {
-  display: block;
-  text-decoration: none;
-}
-
-.schedule-status a.schedule-last:hover {
-  color: var(--ink);
-}
-
-.schedule-last.failed,
+.auto-last.failed,
 .schedule-preview.failed {
   color: var(--danger);
 }
 
-.schedule-row.paused .schedule-title,
-.schedule-row.paused .schedule-status {
+.auto-item.off .auto-title,
+.auto-item.off .auto-status {
   color: var(--ink-3);
 }
 
-.schedule-row .button-row {
+.auto-details {
+  display: flex;
+  flex-direction: column;
+  padding: 0 16px 16px 64px;
+  gap: 12px;
+}
+
+.auto-details .button-row {
   align-items: center;
   padding-top: 0;
+}
+
+.auto-prompt {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.auto-runs-title {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.auto-runs {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  gap: 8px;
+  list-style: none;
+}
+
+.auto-run {
+  display: grid;
+  font-size: 13px;
+  gap: 12px;
+  grid-template-columns: 58px minmax(0, 1fr) auto;
+}
+
+.auto-run.event {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.auto-run-outcome,
+.auto-run-reason,
+.auto-run-at,
+.auto-by {
+  color: var(--ink-3);
+}
+
+.auto-run.failed .auto-run-outcome {
+  color: var(--danger);
+}
+
+.auto-run-cause a {
+  color: var(--ink);
+}
+
+.auto-run-reason {
+  display: block;
+  font-size: 12px;
+}
+
+.auto-by {
+  font-size: 12px;
+}
+
+.auto-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  color: var(--ink-3);
+  font-size: 13px;
+  gap: 8px;
+}
+
+.auto-idea {
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+}
+
+.auto-idea:hover {
+  background: var(--sunken);
+}
+
+.auto-filters {
+  display: grid;
+  gap: 14px 16px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.auto-address {
+  padding: 14px 16px;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+}
+
+.auto-address p {
+  margin: 0 0 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.auto-address-row {
+  display: flex;
+  gap: 8px;
+}
+
+.auto-address-row input {
+  min-width: 0;
+  flex: 1;
+}
+
+.auto-log {
+  margin-top: 20px;
+}
+
+.auto-log-head {
+  display: flex;
+  align-items: center;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  gap: 6px;
+}
+
+.auto-log-head[aria-expanded="true"] svg {
+  transform: rotate(90deg);
 }
 
 .schedule-form {
@@ -5913,13 +6061,24 @@ input.search-input:focus {
     grid-column: 2 / -1;
   }
 
-  .schedule-row {
+  .auto-open {
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .schedule-status,
-  .schedule-row .button-row {
-    grid-column: 2 / -1;
+  .auto-status {
+    grid-column: 2;
+  }
+
+  .auto-details {
+    padding-left: 16px;
+  }
+
+  .auto-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .auto-address-row {
+    flex-wrap: wrap;
   }
 
   .shell,

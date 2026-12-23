@@ -86,6 +86,7 @@ const project = async () => {
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
     taskOf: () => Effect.succeed("Import notes from CSV."),
     filesOf: () => Effect.succeed(null),
+    finished: () => Effect.void,
     erase: () => Effect.void,
     later: () => Effect.void,
   });

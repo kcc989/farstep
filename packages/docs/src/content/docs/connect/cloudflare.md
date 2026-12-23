@@ -38,6 +38,8 @@ With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy do
 
 ## Who can use the token
 
-Agents never get the token. The proxy adds it only to a deploy step, and only in projects where deploys are on. Everyone on your Farstep can turn on deploys in their own projects, and their deploy steps can do what the token allows. Deploys use the default branch, so anyone who can merge to it can change what goes live.
+Farstep keeps the token in a Worker of its own, and the rest of Farstep cannot read it. Agents never get it. The proxy adds it only to a deploy step, and only in projects where deploys are on. Everyone on your Farstep can turn on deploys in their own projects, and their deploy steps can do what the token allows. Deploys use the default branch, so anyone who can merge to it can change what goes live.
 
-To stop all deploys, press **Disconnect**. Then delete the token on Cloudflare. If the installer set up the account, set `FARSTEP_DEPLOYS=off` and an empty `FARSTEP_DEPLOY_TOKEN` in the `.env` file of your copy, run `npx farstep` again, and delete the token on Cloudflare.
+A deploy step cannot use the token to change Farstep itself. Farstep refuses requests for its own Workers, storage and domain. If you give the token more permissions than the link fills in, Farstep does not guard those.
+
+To stop all deploys, press **Disconnect**. Then delete the token on Cloudflare. If the installer set up the account, set `FARSTEP_DEPLOYS=off` in the `.env` file of your copy, run `npx farstep` again, and delete the token on Cloudflare.

@@ -9,7 +9,8 @@ use rune::TextEdit;
 use crate::app::{Route, State, Update, run_job};
 use crate::generated::contract::{
     DeleteMemory, DeleteMemoryPayload, ListMemory, ListMemoryPayload, MemoryFile, MemoryHistory, MemoryHistoryPayload,
-    MemoryVersion, ReadMemoryVersion, ReadMemoryVersionPayload, WriteMemory, WriteMemoryPayload,
+    MemoryVersion, ReadMemoryVersion, ReadMemoryVersionPayload, SetMemoryLearning, SetMemoryLearningPayload,
+    WriteMemory, WriteMemoryPayload,
 };
 use crate::rpc::Client;
 
@@ -198,6 +199,7 @@ pub fn change_of(version: &MemoryVersion) -> Change {
         "write" => "Saved",
         "edit" => "Edited",
         "append" => "Added to",
+        "learn" => "Learned",
         "delete" => "Deleted",
         _ => "Changed",
     };
@@ -334,6 +336,20 @@ fn save(s: &mut State, changes: Vec<(String, Option<String>)>) {
             if !done {
                 return Update::Memory(Err(()));
             }
+        }
+        Update::Memory(read(client, project_id.as_deref()))
+    });
+}
+
+/// Turns learning from threads on or off for the memory on show.
+pub fn flip_learning(s: &mut State) {
+    let on = !s.data.memory_learning.unwrap_or(true);
+    s.data.memory_learning = Some(on);
+    s.memory.notice = None;
+    let project_id = scope(s);
+    run_job(s, move |client| {
+        if client.call::<SetMemoryLearning>(&SetMemoryLearningPayload { project_id: project_id.clone(), on }).is_err() {
+            return Update::Memory(Err(()));
         }
         Update::Memory(read(client, project_id.as_deref()))
     });

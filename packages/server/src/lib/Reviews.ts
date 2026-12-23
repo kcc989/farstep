@@ -60,6 +60,8 @@ export interface Deps {
     thread: ThreadId,
     repository: string,
   ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
+  /** A review ended, with or without a result. */
+  readonly finished: (review: Review) => Effect.Effect<void, never, RuntimeContext>;
   readonly erase: (reviewer: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Run `advance` for this thread soon. */
   readonly later: (thread: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
@@ -529,7 +531,10 @@ export const make = (deps: Deps) => {
 
         if (!stored.submitted && previous?.state !== "Working") return;
 
-        yield* save(ReviewAgents.settle(stored, next.waitingReason, Date.now()));
+        const settled = ReviewAgents.settle(stored, next.waitingReason, Date.now());
+
+        yield* save(settled);
+        yield* deps.finished(publicOf(settled));
         yield* deps.later(stored.threadId);
       }),
 

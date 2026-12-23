@@ -103,12 +103,12 @@ newer one. A queued merge or an action started by hand is not cancelled by a pla
 When a pipeline ends, the `Pipeline` object tells its project (`pipelineEnded`), by alarm and
 again until the project took it. `lib/Lifecycle.ts` decides what happens then:
 
-| What ended                                          | Who hears it                                                                                                                                       |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Failed checks on the newest commit of a change      | The change's thread gets a turn with the failed step and the end of its output. After three fixes in a row that fail, it stops and asks the owner. |
-| Failed actions after a merge                        | The project chat's agent gets a turn: it tells the owner, and starts a thread when the fix is clear.                                               |
-| A deploy that worked                                | The project chat shows a line with the live address. No turn runs.                                                                                 |
-| Cancelled, or started by hand on the default branch | Nobody, except the line for a deploy.                                                                                                              |
+| What ended                                          | Who hears it                                                                                                                                                                      |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Failed checks on the newest commit of a change      | The change's thread gets a turn with the failed step and the end of its output. After three fixes in a row that fail, it stops and asks the owner.                                |
+| Failed actions after a merge                        | The project chat's agent gets a turn from an automation that every project has ([automations.md](automations.md)): it tells the owner, and starts a thread when the fix is clear. |
+| A deploy that worked                                | The project chat shows a line with the live address. No turn runs.                                                                                                                |
+| Cancelled, or started by hand on the default branch | Nobody, except the line for a deploy.                                                                                                                                             |
 
 **Auto-fix** on the thread's change card turns the first one off. It is on for changes stored
 in Farstep. For a pull request on GitHub it stays off until somebody turns it on, and there the
@@ -124,7 +124,8 @@ it once: in the welcome flow, step **Choose where projects deploy**, or later in
 Settings > Tools > Cloudflare. **Create a token on Cloudflare** opens
 Cloudflare's form for an account token with the permissions filled in
 (`CLOUDFLARE_TOKEN_URL`). Farstep checks that the token works for Workers in the
-account, and keeps it sealed in the first space's `Owner` Durable Object. When the
+account, and keeps it sealed in the `Vault` Worker, which also sends the deploy steps'
+requests to Cloudflare ([trust-boundaries.md](trust-boundaries.md)). When the
 person allows deploys in `bun run setup`, the installer makes the token instead
 (`scripts/cloudflare-tokens.ts`), for the account Farstep runs in.
 

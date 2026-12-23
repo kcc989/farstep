@@ -36,18 +36,14 @@ import {
   type CommitRef,
   DEPLOY_ACTION,
 } from "@farstep/contract/Checks";
-import {
-  type CloudflareCost,
-  type CloudflareStatus,
-  CloudflareConnected,
-} from "@farstep/contract/Cloudflare";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import {
   CredentialId,
   EnvironmentId,
   ProjectId,
-  type ScheduledTaskId,
+  AutomationId,
+  ScheduledTaskId,
   ThreadId,
 } from "@farstep/contract/Ids";
 import {
@@ -69,7 +65,16 @@ import {
 } from "@farstep/contract/Project";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { MAX_REVIEW_AGENTS, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
-import { scheduleProblem } from "@farstep/contract/Schedule";
+import {
+  type Automation,
+  type AutomationDraft,
+  automationProblem,
+  DEFAULT_MAX_PER_DAY,
+  EVENT_KINDS,
+  IDEAS,
+  Trigger,
+} from "@farstep/contract/Automation";
+import type { ScheduledTask } from "@farstep/contract/Schedule";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
   type Author,
@@ -105,8 +110,10 @@ import * as Stream from "effect/Stream";
 import Credential from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
+import { VaultWorker } from "./Vault.ts";
 import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
+import * as VaultClient from "./lib/VaultClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
@@ -142,17 +149,16 @@ import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
+import * as Events from "./lib/Events.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
-import * as CloudflareCosts from "./lib/CloudflareCost.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
-import { AdapterError } from "./adapter/Adapter.ts";
 import * as Aside from "./lib/Aside.ts";
-import { completeOnce } from "./adapter/Pi.ts";
+import * as SmallModel from "./lib/SmallModel.ts";
 import {
   GITHUB_PLACEHOLDER,
   GITHUB_SYSTEM_HEADER,
@@ -272,6 +278,12 @@ const MCP_CALLBACK = "/mcp/callback";
 /** This deployment's OAuth client metadata document: its address is the client ID. */
 const MCP_CLIENT = "/mcp/client.json";
 
+/** Where services POST errors from production: /hooks/{projectId}/{key}. */
+const ERROR_HOOKS = "/hooks/";
+
+/** The most characters of one error report. */
+const ERROR_LIMIT = 256 * 1024;
+
 /** Where MCP servers POST webhook events: /mcp/events/{projectId}/{subscriptionId}. */
 const MCP_EVENTS = "/mcp/events/";
 
@@ -331,12 +343,6 @@ const githubSilent = (error: GitHubApp.GitHubError) =>
 /** True inside the deployed Worker (Alchemy sets the flag); false while the stack is planned. */
 // oxlint-disable-next-line no-underscore-dangle -- Alchemy's own global, named by Alchemy.
 const isRuntime = () => globalThis.__ALCHEMY_RUNTIME__ === true;
-
-/** A Cloudflare cost report this old is read again when someone looks. */
-const COST_STALE_MS = 60 * 60_000;
-
-/** "Check now" reads again only after this long. */
-const COST_REFRESH_MS = 60_000;
 
 /** Sign-in email (magic links, invites), through Cloudflare Email Service. */
 const Mailer = Cloudflare.Email.SendEmail(
@@ -405,8 +411,64 @@ const validPath = (raw: string) => {
     : Effect.succeed(path);
 };
 
-const taskOrNotFound = <T>(task: T | null, id: ScheduledTaskId | string) =>
-  task === null ? Effect.fail(notFound("scheduled task", id)) : Effect.succeed(task);
+/** What a project answers for one automation: it, why it was not saved, or null for no such one. */
+const automationOr = (
+  answer: Automation | string | null,
+  id: string,
+): Effect.Effect<Automation, Invalid | NotFound> =>
+  answer === null
+    ? Effect.fail(notFound("automation", id))
+    : Schema.is(Schema.String)(answer)
+      ? Effect.fail(new Invalid({ message: answer }))
+      : Effect.succeed(answer);
+
+const tidyAutomation = (draft: AutomationDraft): AutomationDraft => ({
+  ...draft,
+  title: draft.title.trim(),
+  prompt: draft.prompt.trim(),
+  on: Trigger.match(draft.on, {
+    Schedule: ({ cron, timeZone }) =>
+      Trigger.cases.Schedule.make({
+        cron: cron.trim().replace(/\s+/g, " "),
+        timeZone: timeZone.trim() || "UTC",
+      }),
+    Event: ({ event, where }) =>
+      Trigger.cases.Event.make({
+        event,
+        where: where.map((filter) => ({ ...filter, like: filter.like.trim() })),
+      }),
+  }),
+});
+
+/** An automation with a schedule, as clients from before automations read it. */
+const asTask = (automation: Automation): ReadonlyArray<ScheduledTask> =>
+  Trigger.match(automation.on, {
+    Event: () => [],
+    Schedule: ({ cron, timeZone }) => [
+      {
+        id: ScheduledTaskId.make(automation.id),
+        title: automation.title,
+        prompt: automation.prompt,
+        cron,
+        timeZone,
+        paused: !automation.enabled,
+        createdAt: automation.createdAt,
+        runs: automation.runs,
+        lastRunAt: automation.lastRunAt,
+        lastThreadId: automation.lastThreadId,
+        lastError: automation.lastError,
+      },
+    ],
+  });
+
+const taskOr = (answer: Automation | string | null, id: string) =>
+  automationOr(answer, id).pipe(
+    Effect.flatMap((automation) =>
+      Effect.fromOption(Option.fromUndefinedOr(asTask(automation)[0])).pipe(
+        Effect.mapError(() => notFound("scheduled task", id)),
+      ),
+    ),
+  );
 
 const issueOrNotFound = <T>(issue: T | null, id: string) =>
   issue === null ? Effect.fail(notFound("issue", id)) : Effect.succeed(issue);
@@ -427,7 +489,7 @@ const withCors = (response: HttpServerResponse.HttpServerResponse) =>
  */
 export default class Api extends Cloudflare.Worker<Api>()(
   "Api",
-  Effect.map(Effect.all([ProgramWorker, CiWorker]), ([programs, ci]) => ({
+  Effect.map(Effect.all([ProgramWorker, CiWorker, VaultWorker]), ([programs, ci, vault]) => ({
     main: import.meta.url,
     // Optional custom domain (FARSTEP_API_DOMAIN). Unset: workers.dev only.
     domain: API_DOMAIN,
@@ -445,15 +507,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_CLAIM_CODE: Config.Redacted("FARSTEP_CLAIM_CODE").pipe(
         Config.withDefault(Redacted.make("")),
       ),
-      // Optional: tokens `bun run setup` makes in the deployment's own account, to read what it
-      // costs and for deploys of projects. Empty: an admin connects Cloudflare in the app.
-      FARSTEP_USAGE_TOKEN: Config.Redacted("FARSTEP_USAGE_TOKEN").pipe(
-        Config.withDefault(Redacted.make("")),
-      ),
-      FARSTEP_DEPLOY_TOKEN: Config.Redacted("FARSTEP_DEPLOY_TOKEN").pipe(
-        Config.withDefault(Redacted.make("")),
-      ),
-      FARSTEP_ACCOUNT_NAME: Config.String("FARSTEP_ACCOUNT_NAME").pipe(Config.withDefault("")),
       // Optional: the sender of magic links. Empty: no sign-in by email.
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
       // The web app's own domain, so sign-in works there from the first visit. Empty: workers.dev.
@@ -464,6 +517,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       }),
       // Runs the pipelines of repositories stored in Farstep.
       [CiClient.BINDING]: ci,
+      // Holds the Cloudflare tokens, so nothing in here can read them.
+      [VaultClient.BINDING]: vault,
     },
   })),
   Effect.gen(function* () {
@@ -483,6 +538,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const codeRepos = yield* CodeRepo.Binding;
     const codeAccess = CodeRepo.makeAccess(codeRepos);
     const env = yield* WorkerEnvironment;
+    const vault = yield* VaultClient.make;
 
     // Bound only when a sender is set at deploy time; at run time the client just reads the env.
     const mailer = EMAIL_FROM === "" && !isRuntime() ? null : yield* Cloudflare.Email.Send(Mailer);
@@ -743,85 +799,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /* ---------- Cloudflare: where projects deploy ---------- */
 
-    const envText = (name: string) =>
-      Schema.decodeUnknownOption(Schema.String)(env[name]).pipe(Option.getOrElse(() => ""));
+    /**
+     * The Vault, after it has the tokens that an older Farstep kept in the Owner. They are
+     * forgotten here only when the Vault has stored them.
+     */
+    const cloudflareVault = Effect.gen(function* () {
+      const deploys = yield* owner().cloudflare();
+      const cost = yield* owner().cloudflareCost();
 
-    /** Where projects deploy: the account an admin connected, else the installer's. */
-    const deployAccount = Effect.gen(function* () {
-      const record = yield* owner().cloudflare();
+      if (deploys === null && cost === null) return vault;
 
-      if (record !== null)
-        return {
-          account: record.account,
-          connectedAt: record.connectedAt,
-          token: unseal(record.token),
-        };
+      const deployToken = deploys === null ? null : yield* unseal(deploys.token);
+      const costToken = cost === null || cost.token === "" ? "" : yield* unseal(cost.token);
 
-      const token = envText("FARSTEP_DEPLOY_TOKEN");
-      const id = envText("ALCHEMY_CLOUDFLARE_ACCOUNT_ID");
-
-      if (token === "" || id === "") return null;
-
-      return {
-        account: { id, name: envText("FARSTEP_ACCOUNT_NAME") || id },
-        connectedAt: null,
-        token: Effect.succeed(token),
-      };
-    });
-
-    const cloudflareStatus = Effect.map(deployAccount, (place): CloudflareStatus => ({
-      account: place?.account ?? null,
-      connectedAt: place?.connectedAt ?? null,
-    }));
-
-    /* ---------- Cloudflare: what this Farstep costs ---------- */
-
-    /** Alchemy puts the account and the stage of a deploy into every Worker. */
-    const readCost = (token: string) =>
-      CloudflareCosts.read(
-        { token, accountId: envText("ALCHEMY_CLOUDFLARE_ACCOUNT_ID") },
-        { prefix: envText("FARSTEP_NAME"), stage: envText("ALCHEMY_STAGE") },
-        Date.now(),
-      );
-
-    /** The last report, read again when it is old. Cloudflare's own numbers lag by some minutes. */
-    const cloudflareCost = (refresh: boolean) =>
-      Effect.gen(function* () {
-        const record = yield* owner().cloudflareCost();
-        const pasted = record !== null && record.token !== "" ? record.token : null;
-        const own = pasted === null ? envText("FARSTEP_USAGE_TOKEN") : "";
-        const installed = own !== "";
-
-        if (pasted === null && !installed)
-          return {
-            connected: false,
-            installed,
-            report: null,
-            problem: null,
-          } satisfies CloudflareCost;
-
-        const report = record?.report ?? null;
-        const last: CloudflareCost = { connected: true, installed, report, problem: null };
-
-        if (
-          report !== null &&
-          Date.now() - report.checkedAt < (refresh ? COST_REFRESH_MS : COST_STALE_MS)
-        )
-          return last;
-
-        return yield* (pasted === null ? Effect.succeed(own) : unseal(pasted)).pipe(
-          Effect.flatMap((plain) =>
-            plain === null ? Effect.fail(CloudflareCosts.unreadable) : readCost(plain),
-          ),
-          Effect.tap((fresh) =>
-            owner().saveCloudflareCost({ ...record, token: pasted ?? "", report: fresh }),
-          ),
-          Effect.map((fresh): CloudflareCost => ({ ...last, report: fresh })),
-          Effect.catchTag("CloudflareError", (error) =>
-            Effect.succeed<CloudflareCost>({ ...last, problem: error.message }),
-          ),
-        );
+      // A token that no longer opens is of no use: the page then asks for a new one.
+      yield* vault.adopt({
+        deploys:
+          deploys === null || deployToken === null ? null : { ...deploys, token: deployToken },
+        cost: cost === null || costToken === null ? null : { ...cost, token: costToken },
       });
+
+      if (deploys !== null) yield* owner().forgetCloudflare();
+
+      if (cost !== null) yield* owner().forgetCloudflareCost();
+
+      return vault;
+    });
 
     /** The connected account, for a pipeline that may deploy to it. */
     const accountFor = (
@@ -830,15 +833,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
       branch: string,
       fork: string | null,
     ) =>
-      Effect.map(deployAccount, (place) =>
-        CloudflareAccounts.accountFor({
-          deploys: project.deploys,
-          accountId: place?.account.id ?? null,
-          repository,
-          branch,
-          fork,
-        }),
-      );
+      project.deploys !== true
+        ? Effect.succeed(null)
+        : Effect.map(
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.status),
+            (place) =>
+              CloudflareAccounts.accountFor({
+                deploys: project.deploys,
+                accountId: place.account?.id ?? null,
+                repository,
+                branch,
+                fork,
+              }),
+          );
 
     /** A merge on GitHub starts the actions of the repository in each project that has deploys on. */
     const deployMerged = (merge: GitHubApp.Merge) =>
@@ -1400,11 +1407,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
           url.hostname === Linear.API_HOST &&
           (yield* owner().linearAuth()) !== null;
 
-        // A deploy step of a project that deploys to the connected account. The token stays here.
+        // A deploy step of a project that deploys to the connected account.
+        const deploying =
+          props.ci === "deploy" && place?.deploys === true && url.hostname === Checks.DEPLOY_HOST;
+
+        const tokens = deploying ? yield* cloudflareVault : null;
+
         const cloudflare =
-          props.ci === "deploy" && place?.deploys === true && url.hostname === Checks.DEPLOY_HOST
-            ? yield* deployAccount
-            : null;
+          tokens !== null && (yield* tokens.status).account !== null ? tokens : null;
 
         const policy = environment ?? DEFAULT_POLICY;
 
@@ -1470,9 +1480,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
           }
 
           if (cloudflare !== null && CloudflareAccounts.wantsToken(headers.get("authorization"))) {
-            const token = yield* cloudflare.token;
-
-            if (token !== null) headers.set("authorization", `Bearer ${token}`);
+            // The Vault adds the token and sends the request, so the token is never in here.
+            return yield* cloudflare.forward(request, headers).pipe(
+              Effect.map((response) => HttpServerResponse.fromWeb(response)),
+              Effect.orElseSucceed(() =>
+                HttpServerResponse.text("farstep egress: upstream failed\n", { status: 502 }),
+              ),
+            );
           }
 
           if (GitHubApp.isTokenHost(url.hostname)) {
@@ -1565,14 +1579,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
           propose: (change) => owner().addPendingMemory(change),
           recall: (scope, query) =>
-            Effect.flatMap(Spaces.space, (name) =>
-              !deps.scopes.includes(scope)
-                ? Effect.succeed(null)
-                : agentMemory.recall(
-                    scope === "general" ? Spaces.generalMemory(name) : props.projectId,
-                    query,
-                  ),
-            ),
+            // General memory is its files alone: raw chats filled its profile with looked-up facts.
+            scope === "general" ? Effect.succeed(null) : agentMemory.recall(props.projectId, query),
         };
 
         const text = yield* Effect.tryPromise(() => request.text()).pipe(
@@ -1798,10 +1806,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
           now: () => Date.now(),
           remind: (minutes, note) => stub.remind(minutes, note),
           timeZone: project.timeZoneOf(threadId),
-          schedules: project.scheduledTasks(),
-          createSchedule: (draft) => project.saveScheduledTask(null, draft),
-          pauseSchedule: (task, paused) => project.pauseScheduledTask(task.id, paused),
-          deleteSchedule: (task) => project.deleteScheduledTask(task.id),
+          automations: project.automations(),
+          saveAutomation: (id, draft) => project.agentAutomation(threadId, id, draft),
+          setAutomation: (id, enabled) => project.agentSetAutomation(threadId, id, enabled),
+          deleteAutomation: (id) => project.agentDeleteAutomation(threadId, id),
+          automationRuns: (id) => project.automationRuns(id),
           project: Effect.succeed(info),
           environment:
             info.environmentId === null
@@ -1863,7 +1872,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             issues: project.issues(),
             createIssue: (draft) =>
               project
-                .saveIssue(null, draft)
+                .saveIssue(null, draft, threadId)
                 .pipe(
                   Effect.flatMap((issue) =>
                     issue === null
@@ -1881,7 +1890,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             setIssueState: (number, state) =>
               idOf(number).pipe(
                 Effect.flatMap((id) =>
-                  id === undefined ? Effect.succeed(null) : project.setIssueState(id, state),
+                  id === undefined
+                    ? Effect.succeed(null)
+                    : project.setIssueState(id, state, threadId),
                 ),
               ),
             startIssue: (number) => project.agentStartIssue(threadId, number),
@@ -2126,6 +2137,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
             });
       });
 
+    /**
+     * An error in production, from any service that can post one (Sentry, an alert, the app
+     * itself). Public: the key in the path is the only check, so all it can do is tell of an error.
+     */
+    const errorReport = (url: URL, request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const [projectId = "", key = ""] = url.pathname
+          .slice(ERROR_HOOKS.length)
+          .split("/")
+          .map((part) => part.trim());
+
+        const gone = HttpServerResponse.text("", { status: 404 });
+
+        if (!/^[a-f0-9]{64}$/.test(key) || !(yield* knownProject(projectId))) return gone;
+
+        if (Number(request.headers["content-length"] ?? 0) > ERROR_LIMIT)
+          return HttpServerResponse.text("too large\n", { status: 413 });
+
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+        const source = (url.searchParams.get("source") ?? "").slice(0, 60);
+
+        const taken = yield* projects
+          .getByName(projectId)
+          .productionError(key, body.slice(0, ERROR_LIMIT), source);
+
+        return taken ? HttpServerResponse.empty({ status: 202 }) : gone;
+      });
+
     /* ---------- GitHub App: manifest flow, install redirect, webhooks ---------- */
 
     /** GET /github/new: post the manifest to GitHub. Public: the state is the key. */
@@ -2241,6 +2280,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const merge = GitHubApp.mergeOf(event, body);
 
         if (merge !== null) yield* deployMerged(merge);
+
+        const told = Events.ofGithub(event, body);
+
+        if (told !== null)
+          yield* Effect.forEach(
+            yield* owner().githubProjects(told.slug),
+            (projectId) =>
+              projects
+                .getByName(projectId)
+                .githubEvent(told.draft)
+                .pipe(
+                  Effect.catchCause((cause) => Effect.logWarning("GitHub event: not told", cause)),
+                ),
+            { discard: true },
+          );
 
         return HttpServerResponse.empty({ status: 204 });
       });
@@ -2491,7 +2545,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Run: (value) => project.recordRun(value.run),
           Routed: (value) => project.shadowRoute(value.threadId, value.requestId, value.message),
           Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
-          Turn: (value) => project.ingestTurn(value.threadId, value.user, value.assistant),
+          Turn: (value) =>
+            project.learnTurn(value.threadId, {
+              asked: value.user,
+              person: value.person,
+              answer: value.assistant,
+            }),
           Artifact: (value) => project.saveArtifacts(value.threadId, value.blocks),
         });
 
@@ -2878,64 +2937,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
         };
       });
 
-    /**
-     * One short text from a small model on the owner's own Mode A credentials, each tried in
-     * turn. `accept` gives null for an answer that is of no use. Null when none could write it.
-     */
+    /** One short text from a small model on the owner's own credentials (lib/SmallModel.ts). */
     const askSmall = <A>(
       chosen: string | null,
-      prompt: { readonly system: string; readonly user: string; readonly maxTokens: number },
+      prompt: SmallModel.Prompt,
       accept: (raw: string) => A | null,
     ) =>
-      Effect.gen(function* () {
-        const ids = yield* owner().credentialIds();
-
-        const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
-          concurrency: 8,
-        });
-
-        const candidates = ChatTitle.titleCandidates(
-          chosen,
-          infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info])),
-        );
-
-        for (const credential of candidates) {
-          const provider = credential.provider;
-          const model = ChatTitle.TITLE_MODELS[provider];
-
-          if (
-            model === undefined ||
-            provider === "claude-subscription" ||
-            provider === "antigravity-subscription"
-          )
-            continue;
-
-          const grant = credentials
-            .getByName(credential.id)
-            .access()
-            .pipe(
-              Effect.mapError(
-                () =>
-                  new AdapterError({
-                    message: "The credential is not available.",
-                    retryable: false,
-                  }),
-              ),
-            );
-
-          const raw = yield* completeOnce(provider, model, grant, prompt).pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning(`small model: ${provider} failed`, cause).pipe(Effect.as(null)),
-            ),
-          );
-
-          const answer = raw === null ? null : accept(raw);
-
-          if (answer !== null) return answer;
-        }
-
-        return null;
-      });
+      Effect.flatMap(owner().credentialIds(), (ids) =>
+        SmallModel.ask(credentials, ids, chosen, prompt, accept),
+      );
 
     /**
      * A small model on the owner's own Mode A credential writes a chat's title
@@ -3518,6 +3528,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* owner().noteGithubDeploys(
                 project.id,
                 CloudflareAccounts.githubDeploysOf(project),
+                [],
+              );
+
+              yield* owner().noteGithubProjects(
+                project.id,
+                repositories.map((repo) => repo.slug),
                 [],
               );
 
@@ -4571,6 +4587,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
               Effect.flatMap((repo) => repo.history(payload.path, 50)),
             ),
 
+          GetMemoryLearning: (payload) =>
+            payload.projectId === null
+              ? owner().learning()
+              : projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.learning())),
+
+          SetMemoryLearning: (payload) =>
+            payload.projectId === null
+              ? owner().setLearning(payload.on)
+              : projectOf(payload.projectId).pipe(
+                  Effect.flatMap((stub) => stub.setLearning(payload.on)),
+                ),
+
           ReadMemoryVersion: (payload) =>
             memoryOf(payload.projectId).pipe(
               Effect.flatMap((repo) => repo.readAt(payload.commit, payload.path)),
@@ -4734,49 +4762,111 @@ export default class Api extends Cloudflare.Worker<Api>()(
               );
             }),
 
-          ListScheduledTasks: (payload) =>
-            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.scheduledTasks())),
+          ListAutomations: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.automations()),
+              Effect.map((automations) => ({ automations, events: EVENT_KINDS, ideas: IDEAS })),
+            ),
 
-          SaveScheduledTask: (payload) =>
+          SaveAutomation: (payload) =>
             Effect.gen(function* () {
               const stub = yield* projectOf(payload.projectId);
-              const title = payload.title.trim();
-              const prompt = payload.prompt.trim();
-              const cron = payload.cron.trim().replace(/\s+/g, " ");
-              const timeZone = payload.timeZone.trim() || "UTC";
-
-              const problem =
-                title === "" || prompt === ""
-                  ? "Give the task a title and a prompt."
-                  : scheduleProblem(cron, timeZone, Date.now());
+              const draft = tidyAutomation(payload.draft);
+              const problem = automationProblem(draft, Date.now());
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 
-              const task = yield* stub.saveScheduledTask(payload.taskId, {
+              return yield* automationOr(
+                yield* stub.saveAutomation(payload.automationId, draft),
+                payload.automationId ?? "",
+              );
+            }),
+
+          SetAutomationEnabled: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.setAutomation(payload.automationId, payload.enabled)),
+              Effect.flatMap((answer) => automationOr(answer, payload.automationId)),
+            ),
+
+          DeleteAutomation: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.deleteAutomation(payload.automationId)),
+            ),
+
+          RunAutomation: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.runAutomation(payload.automationId)),
+              Effect.flatMap((answer) => automationOr(answer, payload.automationId)),
+            ),
+
+          ListAutomationRuns: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.automationRuns(payload.automationId)),
+            ),
+
+          ListProjectEvents: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.events())),
+
+          GetErrorAddress: (payload, { headers }) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.hookKey(payload.reset)),
+              Effect.map((key) => ({
+                url: `${apiOrigin(headers)}${ERROR_HOOKS}${payload.projectId}/${key}`,
+              })),
+            ),
+
+          ListScheduledTasks: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.automations()),
+              Effect.map((automations) => automations.flatMap(asTask)),
+            ),
+
+          SaveScheduledTask: ({ projectId, taskId, title, prompt, cron, timeZone }) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(projectId);
+
+              const existing = (yield* stub.automations()).find(
+                (automation) => automation.id === (taskId ?? ""),
+              );
+
+              const draft = tidyAutomation({
                 title,
                 prompt,
-                cron,
-                timeZone,
+                on: Trigger.cases.Schedule.make({ cron, timeZone }),
+                target: existing?.target ?? "thread",
+                maxPerDay: existing?.maxPerDay ?? DEFAULT_MAX_PER_DAY,
               });
 
-              return yield* taskOrNotFound(task, payload.taskId ?? "");
+              const problem = automationProblem(draft, Date.now());
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              return yield* taskOr(
+                yield* stub.saveAutomation(
+                  taskId === null ? null : AutomationId.make(taskId),
+                  draft,
+                ),
+                taskId ?? "",
+              );
             }),
 
           PauseScheduledTask: (payload) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.pauseScheduledTask(payload.taskId, payload.paused)),
-              Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
+              Effect.flatMap((stub) =>
+                stub.setAutomation(AutomationId.make(payload.taskId), !payload.paused),
+              ),
+              Effect.flatMap((answer) => taskOr(answer, payload.taskId)),
             ),
 
           DeleteScheduledTask: (payload) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.deleteScheduledTask(payload.taskId)),
+              Effect.flatMap((stub) => stub.deleteAutomation(AutomationId.make(payload.taskId))),
             ),
 
           RunScheduledTask: (payload) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.runScheduledTask(payload.taskId)),
-              Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
+              Effect.flatMap((stub) => stub.runAutomation(AutomationId.make(payload.taskId))),
+              Effect.flatMap((answer) => taskOr(answer, payload.taskId)),
             ),
 
           ListIssues: (payload) =>
@@ -5389,52 +5479,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return yield* linearStatus(headers);
             }),
 
-          GetCloudflare: () => cloudflareStatus,
+          GetCloudflare: () => Effect.flatMap(cloudflareVault, (tokens) => tokens.status),
 
           ConnectCloudflare: (payload) =>
-            Effect.gen(function* () {
-              const token = payload.token.trim();
-
-              if (!/^[\w-]{20,200}$/.test(token))
-                return yield* new Invalid({ message: "That is not a Cloudflare API token." });
-
-              const accounts = yield* CloudflareAccounts.accountsOf(token);
-
-              const account =
-                payload.accountId === null
-                  ? accounts.length === 1
-                    ? accounts[0]
-                    : undefined
-                  : accounts.find((item) => item.id === payload.accountId);
-
-              if (account === undefined)
-                return CloudflareConnected.cases.PickAccount.make({ accounts });
-
-              yield* CloudflareAccounts.checkWorkers(token, account);
-
-              yield* owner().saveCloudflare({
-                account,
-                token: yield* seal(token),
-                connectedAt: Date.now(),
-              });
-
-              // The same token often reads usage too. One for another account, or without that
-              // permission, does not, and the cost stays as it was.
-              yield* readCost(token).pipe(
-                Effect.flatMap((report) =>
-                  seal(token).pipe(
-                    Effect.flatMap((sealed) =>
-                      owner().saveCloudflareCost({ token: sealed, report, shared: true }),
-                    ),
-                  ),
-                ),
-                Effect.catchTag("CloudflareError", () => Effect.void),
-              );
-
-              return CloudflareConnected.cases.Connected.make({
-                status: yield* cloudflareStatus,
-              });
-            }).pipe(
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.connect(payload)).pipe(
               Effect.catchTag("CloudflareError", (error) =>
                 Effect.fail(new Invalid({ message: error.message })),
               ),
@@ -5442,31 +5490,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           DisconnectCloudflare: () =>
-            Effect.gen(function* () {
-              const cost = yield* owner().cloudflareCost();
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.disconnect),
 
-              if (cost?.shared === true) yield* owner().forgetCloudflareCost();
-
-              yield* owner().forgetCloudflare();
-
-              return yield* cloudflareStatus;
-            }),
-
-          GetCloudflareCost: ({ refresh }) => cloudflareCost(refresh),
+          GetCloudflareCost: ({ refresh }) =>
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.cost(refresh)),
 
           ConnectCloudflareCost: (payload) =>
-            Effect.gen(function* () {
-              const token = payload.token.trim();
-
-              if (!/^[\w-]{20,200}$/.test(token))
-                return yield* new Invalid({ message: "That is not a Cloudflare API token." });
-
-              const report = yield* readCost(token);
-
-              yield* owner().saveCloudflareCost({ token: yield* seal(token), report });
-
-              return { connected: true, installed: false, report, problem: null };
-            }).pipe(
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.connectCost(payload.token)).pipe(
               Effect.catchTag("CloudflareError", (error) =>
                 Effect.fail(new Invalid({ message: error.message })),
               ),
@@ -5474,9 +5504,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
 
           DisconnectCloudflareCost: () =>
-            owner()
-              .forgetCloudflareCost()
-              .pipe(Effect.andThen(cloudflareCost(false))),
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.disconnectCost),
 
           ForgetLinear: () =>
             Effect.gen(function* () {
@@ -5800,6 +5828,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       if (url.pathname === Linear.PATHS.webhook && request.method === "POST")
         return yield* shared(linearWebhook(request));
+
+      if (url.pathname.startsWith(ERROR_HOOKS) && request.method === "POST")
+        return yield* errorReport(url, request);
 
       if (url.pathname.startsWith(MCP_EVENTS) && request.method === "POST") {
         return yield* mcpEventDelivery(url, request);

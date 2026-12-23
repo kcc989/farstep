@@ -3,6 +3,8 @@
 
 use rune::{El, col, el, row, text_input};
 
+use super::controls::switch;
+use super::flat::line;
 use super::parts::{button, elevate, icon, label, quiet_button, segmented, setting_head, window_head, window_page};
 use super::prose::prose_sized;
 use crate::app::{State, ago, resolve_pending};
@@ -403,7 +405,19 @@ fn browser(s: &State, p: &Palette) -> El {
     let empty = !files.iter().any(|file| file.path != INDEX);
     let composing = s.memory.mode == Mode::New;
 
-    let mut out = col().w_full().gap(14.0).child(toolbar(s, p));
+    let learning = s.data.memory_learning.unwrap_or(true);
+    let learn = line(
+        p,
+        None,
+        "Learn from threads",
+        if scoped {
+            "When a thread goes quiet, a small model saves decisions, corrections and hard-won facts here."
+        } else {
+            "When a chat goes quiet, a small model saves what you said about how you like work done."
+        },
+        [switch(p, learning).key("mem-learning").on_press(memory::flip_learning)],
+    );
+    let mut out = col().w_full().gap(14.0).child(learn).child(toolbar(s, p));
 
     if let Some(deleted) = &s.memory.deleted {
         out = out.child(
