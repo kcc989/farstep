@@ -152,8 +152,10 @@ const prettyJson = (json: string) => {
   }
 };
 
+const SENDS = "This page wants to send a message to the project chat, as you";
+
 /**
- * The page wants to call a tool. No number keys and no focus here, unlike an
+ * The page wants to call a tool, or to send a message. No number keys and no focus here, unlike an
  * agent's question: the page picks the moment, and the owner may be typing in it.
  */
 const questionCard = (h: H, question: ToolQuestion) =>
@@ -161,31 +163,39 @@ const questionCard = (h: H, question: ToolQuestion) =>
     .key(`question-${question.callId}`)
     .class("mcp-input approval artifact-question")
     .attr("role", "alertdialog")
-    .attr("aria-label", "This page wants to call a tool")
+    .attr("aria-label", question.message === null ? "This page wants to call a tool" : SENDS)
     .children(
       h.div
         .class("mcp-input-head")
         .children(
-          icon(h, "lock", 15),
-          h.span.children(`This page wants to call ${question.tool} on ${question.server}`),
+          icon(h, question.message === null ? "lock" : "chat", 15),
+          h.span.children(
+            question.message === null
+              ? `This page wants to call ${question.tool} on ${question.server}`
+              : SENDS,
+          ),
         ),
-      h.pre.class("approval-input").children(prettyJson(question.argsJson)),
+      h.pre
+        .class("approval-input", question.message !== null && "artifact-message")
+        .children(question.message ?? prettyJson(question.argsJson)),
       h.div.class("button-row end").children(
         h.button
           .class("button button-quiet")
           .attr("type", "button")
           .on("click", Message.Answered({ grant: "none" }))
-          .children("Deny"),
-        h.button
-          .class("button")
-          .attr("type", "button")
-          .on("click", Message.Answered({ grant: "always" }))
-          .children("Always for this page"),
+          .children(question.message === null ? "Deny" : "Cancel"),
+        question.message === null
+          ? h.button
+              .class("button")
+              .attr("type", "button")
+              .on("click", Message.Answered({ grant: "always" }))
+              .children("Always for this page")
+          : null,
         h.button
           .class("button button-primary")
           .attr("type", "button")
           .on("click", Message.Answered({ grant: "once" }))
-          .children("Allow once"),
+          .children(question.message === null ? "Allow once" : "Send"),
       ),
     );
 

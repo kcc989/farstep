@@ -736,6 +736,11 @@ button.side-row {
   padding-bottom: 220px;
 }
 
+/* The project's own buttons are one more line, or two. */
+.thread-main:has(.composer-buttons) .thread-scroll {
+  padding-bottom: 236px;
+}
+
 .transcript {
   position: relative;
   display: flex;
@@ -1530,6 +1535,39 @@ a.usage-line:hover {
   color: var(--ink-3);
   font-size: 13px;
   pointer-events: auto;
+}
+
+.composer-buttons {
+  display: flex;
+  max-width: var(--composer-width);
+  flex-wrap: wrap;
+  margin: 0 auto 8px;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.composer-button {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--pill);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.composer-button:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.artifact-question .artifact-message {
+  font-family: inherit;
+  font-size: 14px;
+  white-space: pre-wrap;
 }
 
 .stop-square {

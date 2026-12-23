@@ -33,6 +33,8 @@ const TAB_LIMIT: usize = 5;
 const ARGS_LIMIT: usize = 100_000;
 /// After this many denials of one tool, the page gets no more questions until it is opened again.
 const DENIAL_LIMIT: u32 = 3;
+/// The longest message a page may send: the person has to be able to read it.
+const MESSAGE_LIMIT: usize = 4000;
 /// Requests of one page that run at once, and the most that wait.
 const AT_ONCE: usize = 6;
 const WAITING_LIMIT: usize = 1000;
@@ -49,13 +51,15 @@ pub struct Panel {
     seen: Option<Option<String>>,
 }
 
-/// An MCP tool call of the page.
+/// An MCP tool call of the page, or a message it wants to send.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
     id: Value,
     pub server: String,
     pub tool: String,
     pub args_json: String,
+    /// Set when the page wants to send this to the project chat, not to call a tool.
+    pub message: Option<String>,
 }
 
 /// What the page asks for.
@@ -207,6 +211,9 @@ fn name(call: &Call) -> String {
 }
 
 fn denied(call: &Call) -> Failure {
+    if call.message.is_some() {
+        return Failure("denied", "The message was not sent.".into());
+    }
     Failure("denied", format!("The owner did not allow {}.", name(call)))
 }
 
@@ -242,6 +249,18 @@ fn job_of(message: &Value) -> Option<Result<Job, (Value, Failure)>> {
             limit: Num(params.get("limit").and_then(Value::as_f64).unwrap_or_default()),
         })),
         "project.get" => Some(ArtifactDataRequest::V4(ArtifactDataRequestV4 { op: ArtifactDataRequestV4Op::Project })),
+        "project.send" => {
+            let message = text("text").map(|text| text.trim().to_owned());
+            // JavaScript counts a text in UTF-16 units.
+            let fits = |text: &String| !text.is_empty() && text.encode_utf16().count() <= MESSAGE_LIMIT;
+            let Some(message) = message.filter(fits) else {
+                let why = format!("A message has 1 to {MESSAGE_LIMIT} characters.");
+                return Some(Err((id, Failure("invalid", why))));
+            };
+            let call =
+                Call { id, server: String::new(), tool: op.into(), args_json: String::new(), message: Some(message) };
+            return Some(Ok(Job::Call { call, grant: ArtifactToolGrant::None }));
+        }
         "tools.list" => return Some(Ok(Job::Tools { id })),
         "tools.call" => {
             let (Some(server), Some(tool), Some(args_json)) = (text("server"), text("tool"), text("argsJson")) else {
@@ -251,7 +270,7 @@ fn job_of(message: &Value) -> Option<Result<Job, (Value, Failure)>> {
                 let long = format!("The arguments are longer than {ARGS_LIMIT} characters.");
                 return Some(Err((id, Failure("invalid", long))));
             }
-            let call = Call { id, server, tool, args_json };
+            let call = Call { id, server, tool, args_json, message: None };
             return Some(Ok(Job::Call { call, grant: ArtifactToolGrant::None }));
         }
         _ => return Some(Err((id, Failure("invalid", format!("Farstep has no {op}."))))),
@@ -288,6 +307,15 @@ fn run(client: &Client, project_id: String, artifact_id: String, job: &Job) -> O
                 ),
                 Err(_) => unreachable(),
             }
+        }
+        Job::Call { call: Call { message: Some(text), .. }, grant } => {
+            if *grant == ArtifactToolGrant::None {
+                return Outcome::Ask;
+            }
+            let sent = client
+                .call::<GetProject>(&GetProjectPayload { project_id })
+                .is_ok_and(|project| crate::app::send_as_person(client, project.orchestrator_id, text.clone()));
+            if sent { Outcome::Value(json!({ "sent": true })) } else { unreachable() }
         }
         Job::Call { call, grant } => {
             let payload = CallArtifactToolPayload {
@@ -766,5 +794,19 @@ mod tests {
         }
         assert_eq!(work.done(call(6), Outcome::Ask).unwrap()["code"], "denied");
         assert_eq!(work.question, None);
+    }
+
+    #[test]
+    fn a_message_of_the_page_is_shown_before_it_is_sent() {
+        let Some(Ok(job)) = ask("project.send", &json!({ "text": " Start #12 " })) else { panic!() };
+        let client = client();
+        assert!(matches!(run(&client, "p".into(), "a".into(), &job), Outcome::Ask));
+        let mut work = Work::default();
+        assert_eq!(work.done(job, Outcome::Ask), None);
+        assert_eq!(work.question.as_ref().unwrap().message.as_deref(), Some("Start #12"));
+        assert_eq!(work.answer(ArtifactToolGrant::None).unwrap()["message"], "The message was not sent.");
+        for text in [json!(" "), json!("a".repeat(MESSAGE_LIMIT + 1)), json!(3)] {
+            assert!(matches!(ask("project.send", &json!({ "text": text })), Some(Err((_, Failure("invalid", _))))));
+        }
     }
 }
