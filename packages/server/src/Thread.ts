@@ -21,7 +21,13 @@ import {
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { codeForkRemote, codeRemote, Repository, repositoryHost } from "@farstep/contract/Project";
+import {
+  CONTEXT_HOST,
+  codeForkRemote,
+  codeRemote,
+  Repository,
+  repositoryHost,
+} from "@farstep/contract/Project";
 import {
   Attachment,
   Author,
@@ -84,6 +90,7 @@ import * as Cards from "./lib/Cards.ts";
 import * as Box from "./lib/Box.ts";
 import * as CodeRepo from "./lib/CodeRepo.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
+import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
@@ -276,6 +283,13 @@ const WebHosts = Schema.Array(Schema.String);
 
 /** The newest hosts kept for a chat's page reads. */
 const MAX_WEB_HOSTS = 500;
+
+/** What the probe's workspace asks `customize` for: words, and a hook. */
+const PROBE_SKILL = "---\nname: probe\ndescription: For the probe.\n---\n\nDo nothing.\n";
+
+const PROBE_HOOKS = JSON.stringify({
+  hooks: { Stop: [{ hooks: [{ type: "command", command: "true" }] }] },
+});
 
 const Meta = Schema.Struct({
   summary: ThreadSummary,
@@ -4940,6 +4954,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               Effect.catch(() => Effect.succeed("")),
             );
 
+            // A workspace cannot write hooks as a file, and `customize` is the way in.
+            const customize = (id: number, target: string, content: string) =>
+              `curl -s --max-time 20 -H 'content-type: application/json' --data ${quote(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id,
+                  method: "tools/call",
+                  params: {
+                    name: CUSTOMIZE_TOOL,
+                    arguments: { target, content, reason: "The probe asks for it." },
+                  },
+                }),
+              )} http://${Box.MCP_HOST}/${PROJECT_SERVER} >/dev/null || true`;
+
+            const claudeWriteStatus = yield* Box.sh(
+              box,
+              [
+                customize(1, ".claude/skills/probe/SKILL.md", PROBE_SKILL),
+                customize(2, ".claude/settings.json", PROBE_HOOKS),
+                `curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X PUT --data '{}' http://${CONTEXT_HOST}/files/.claude/settings.json || true`,
+              ].join("\n"),
+            ).pipe(
+              Effect.map((out) => Number(out.stdout.trim()) || 0),
+              Effect.catch(() => Effect.succeed(0)),
+            );
+
             const search = yield* Box.sh(
               box,
               [
@@ -5049,6 +5089,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               restartMs,
               agyTry,
               programTry,
+              claudeWriteStatus,
               canaryFound: search.stdout
                 .split("\n")
                 .map((line) => line.trim())

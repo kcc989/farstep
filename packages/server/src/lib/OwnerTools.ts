@@ -36,7 +36,6 @@ export interface Deps {
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
   readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
-  readonly saveInstructions: (text: string) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Ask the owner, always: the answer holds for exactly this input, once. */
   readonly approve: (tool: string, input: string) => Effect.Effect<Verdict, never, RuntimeContext>;
   /** Put a question to the owner. A string is why not. */
@@ -126,9 +125,8 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's instructions or its environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request.",
+    "Change the project's environment. The owner is always asked first. Give only what changes. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
-      instructions: { type: "string", description: "Replaces the project's instructions." },
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
       packageManagers: { type: "boolean", description: "Allow the package registries." },
@@ -163,7 +161,6 @@ export const Args = Schema.Struct({
   action: Schema.optional(Schema.Literals(["pause", "resume", "delete"])),
   question: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
-  instructions: Schema.optional(Schema.String),
   setupScript: Schema.optional(Schema.String),
   network: Schema.optional(NetworkAccess),
   packageManagers: Schema.optional(Schema.Boolean),
@@ -311,43 +308,38 @@ export const changed = (environment: Environment, args: Args): Environment | str
 
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const { instructions, ...rest } = args;
-
     const change = {
-      setupScript: rest.setupScript,
-      network: rest.network,
-      packageManagers: rest.packageManagers,
-      addHosts: rest.addHosts,
-      removeHosts: rest.removeHosts,
-      setVariables: rest.setVariables,
+      setupScript: args.setupScript,
+      network: args.network,
+      packageManagers: args.packageManagers,
+      addHosts: args.addHosts,
+      removeHosts: args.removeHosts,
+      setVariables: args.setVariables,
     };
 
-    const touches = Object.values(change).some((value) => value !== undefined);
+    if (Object.values(change).every((value) => value === undefined))
+      return fail("Give at least one change.");
 
-    if (!touches && instructions === undefined) return fail("Give at least one change.");
+    const environment = yield* deps.environment;
 
-    const environment = touches ? yield* deps.environment : null;
-
-    if (touches && environment === null)
+    if (environment === null)
       return fail(
         "The project has no environment of its own. Ask the owner to choose or create one in the project's settings.",
       );
 
-    const next = environment === null ? null : changed(environment, args);
+    const next = changed(environment, args);
 
     if (Schema.is(Schema.String)(next)) return fail(next);
 
     // An environment can serve several projects: the owner sees which one changes.
     const verdict = yield* deps.approve(
       SETTINGS_TOOL,
-      JSON.stringify({ environment: environment?.name, ...change, instructions }),
+      JSON.stringify({ environment: environment.name, ...change }),
     );
 
     if (!verdict.ok) return fail(verdict.message);
 
-    if (next !== null) yield* deps.saveEnvironment(next);
-
-    if (instructions !== undefined) yield* deps.saveInstructions(instructions);
+    yield* deps.saveEnvironment(next);
 
     return ok("Saved. A workspace that runs already keeps its setup; new ones get the change.");
   });

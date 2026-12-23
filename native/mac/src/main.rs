@@ -18,6 +18,7 @@ mod context;
 mod cron;
 mod customize;
 mod drafts;
+mod edits;
 mod export;
 mod files;
 mod generated;
@@ -66,6 +67,7 @@ const FONTS: &[&[u8]] = &[
 /// Opens `route` with its data, fetched from the Api before the first frame.
 fn open(s: &mut State, route: Route) {
     app::open_now(s, route);
+    edits::load_now(s, &app::client());
 }
 
 /// Opens a section of the project's settings over the project chat.
@@ -133,6 +135,10 @@ const SCENES: &[Scene] = &[
     ("plugins-hooks", |s| open(s, Route::Plugins(None, Part::Plugins))),
     ("project-plugins", |s| open(s, Route::Plugins(Some("proj_farstep".into()), Part::Connections))),
     ("project-skills", |s| open(s, Route::Plugins(Some("proj_farstep".into()), Part::Skills))),
+    ("project-changes", |s| {
+        open(s, Route::Plugins(Some("proj_farstep".into()), Part::Changes));
+        edits::toggle_lines(s, "edt_rule");
+    }),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),

@@ -1,3 +1,4 @@
+import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import { type Card, cardOf } from "@farstep/contract/Card";
 import {
   type Author,
@@ -48,7 +49,12 @@ export type ChatItem =
       readonly reactions: ReadonlyArray<Reaction>;
     }
   | { readonly kind: "threads"; readonly id: string; readonly threads: ReadonlyArray<ThreadLink> }
-  | { readonly kind: "notice"; readonly id: string; readonly text: string }
+  | {
+      readonly kind: "notice";
+      readonly id: string;
+      readonly text: string;
+      readonly edit: AgentEditRef | undefined;
+    }
   | {
       readonly kind: "card";
       readonly id: string;
@@ -181,7 +187,8 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           : hang({ id: item.id, threadId: item.threadId, title: item.title }),
       StateChanged: () => undefined,
       Artifact: (item) => items.push({ kind: "artifact", id: item.id, entry: item }),
-      Notice: (item) => items.push({ kind: "notice", id: item.id, text: item.text }),
+      Notice: (item) =>
+        items.push({ kind: "notice", id: item.id, text: item.text, edit: item.edit }),
       McpInput: (item) =>
         items.push({
           kind: "input",

@@ -175,11 +175,11 @@ const setup = (caller: Caller, off = false) => {
       project: Effect.succeed({ name: "App", instructions: "", repositories: [] }),
       environment: Effect.succeed(ENVIRONMENT),
       saveEnvironment: () => unused,
-      saveInstructions: () => unused,
       approve: () => unused,
       ask: () => unused,
       react: () => unused,
     },
+    edits: { customize: () => unused, read: () => unused, list: unused },
     threads,
     start: (title) =>
       Effect.sync(() => {

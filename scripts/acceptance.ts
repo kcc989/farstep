@@ -767,7 +767,33 @@ const program = Effect.gen(function* () {
         unlistedHost: PROBE_UNLISTED_HOST,
       });
 
+      // The probe's workspace asked for a skill, which takes effect, and a hook, which waits.
+      const at = { projectId: project.id };
+      const edits = yield* client.ListAgentEdits(at);
+      const skill = edits.find((edit) => edit.title === "Skill probe");
+      const hook = edits.find((edit) => edit.title === "Hooks and plugins");
+      const before = yield* client.ListCustomizations(at);
+
+      const decide = (edit: typeof skill, action: "apply" | "undo") =>
+        client.DecideAgentEdit({ ...at, editId: edit?.id ?? "", action }).pipe(
+          Effect.map(({ state }): string => state),
+          Effect.catch((error) => Effect.succeed(String(error))),
+        );
+
+      const applied = yield* decide(hook, "apply");
+      const during = yield* client.ListCustomizations(at);
+      const undone = [yield* decide(hook, "undo"), yield* decide(skill, "undo")];
+      const after = yield* client.ListCustomizations(at);
+
       const checks = {
+        claudeWriteRefused: result.claudeWriteStatus === 403,
+        skillAppliedAtOnce: skill?.state === "applied" && before.items.length === 1,
+        hookWaits: hook?.state === "proposed" && before.settings.hooks.length === 0,
+        hookApplies: applied === "applied" && during.settings.hooks.join() === "Stop",
+        changesUndone:
+          undone.join() === "undone,undone" &&
+          after.items.length === 0 &&
+          after.settings.hooks.length === 0,
         canaryHidden: result.canaryFound.length === 0,
         listedReached: result.listedStatus > 0 && result.listedStatus !== 403,
         unlistedDenied: result.unlistedStatus === 403 && result.unlistedDeniedByProxy,

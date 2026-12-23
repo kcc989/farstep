@@ -35,6 +35,7 @@ SCREENS=(
   "plugins-hooks /plugins/plugins"
   "project-plugins /p/proj_farstep/plugins/connections"
   "project-skills /p/proj_farstep/plugins/skills"
+  "project-changes /p/proj_farstep/plugins/changes"
   "controls /p/proj_farstep/controls"
   "approval /p/proj_farstep/t/thr_perm"
   "models /settings/models"

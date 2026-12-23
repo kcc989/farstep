@@ -1,3 +1,4 @@
+import { AgentEditRef } from "./AgentEdit.ts";
 import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
@@ -412,7 +413,13 @@ export const Entry = Schema.TaggedUnion({
     /** The thread also put the page in the side panel as a tab, or took its tab away. */
     tab: Schema.optionalKey(ArtifactTabChange),
   },
-  Notice: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  Notice: {
+    id: Schema.String,
+    at: Schema.Number,
+    text: Schema.String,
+    /** The change to how agents work that it tells of. */
+    edit: Schema.optionalKey(AgentEditRef),
+  },
   /** An MCP server asked the owner for input (elicitation) before a tool call can finish. */
   McpInput: {
     id: Schema.String,

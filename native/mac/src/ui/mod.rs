@@ -9,6 +9,7 @@ mod chat;
 mod composer;
 mod context;
 pub(crate) mod controls;
+mod edits;
 mod environment;
 mod flat;
 mod general;

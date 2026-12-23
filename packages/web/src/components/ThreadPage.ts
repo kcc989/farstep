@@ -1,3 +1,4 @@
+import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
@@ -106,6 +107,7 @@ import {
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
 import { IssuesPanel } from "./Issues.ts";
+import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { ReviewFindings } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
@@ -1011,6 +1013,18 @@ const workerCard = (
         .class("worker-card-state")
         .children(thread === undefined ? "" : stateLabel[thread.state]),
     );
+
+/** A line from Farstep, or the change to how agents work that it tells of. */
+const noticeLine = (
+  h: H,
+  entry: { readonly text: string; readonly edit?: AgentEditRef | undefined },
+) =>
+  entry.edit === undefined
+    ? h.div.class("notice").children(entry.text)
+    : AgentEditCard(h, {
+        key: `edit-${entry.edit.editId}`,
+        props: { ...entry.edit, text: entry.text },
+      });
 
 const ArtifactAppeared = Mount.make("ArtifactAppeared", {}, (_card: HTMLElement) => Effect.void);
 
@@ -2909,7 +2923,7 @@ const transcript = (
             now,
           );
         case "notice":
-          return h.div.class("notice").children(block.entry.text);
+          return noticeLine(h, block.entry);
         case "approval":
           return approvalCard(h, currentThreadId, block.entry, block.done);
         case "input":
@@ -3333,7 +3347,9 @@ const chatTranscript = (
             }),
           );
       case "notice":
-        return h.div.key(item.id).class("notice").children(item.text);
+        return item.edit === undefined
+          ? h.div.key(item.id).class("notice").children(item.text)
+          : h.div.key(item.id).class("msg").children(noticeLine(h, item));
       case "approval":
         return h.div
           .key(item.id)

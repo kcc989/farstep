@@ -5688,6 +5688,22 @@
                         },
                         "text": {
                           "type": "string"
+                        },
+                        "edit": {
+                          "type": "object",
+                          "properties": {
+                            "projectId": {
+                              "type": "string"
+                            },
+                            "editId": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "projectId",
+                            "editId"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -7464,6 +7480,22 @@
                             },
                             "text": {
                               "type": "string"
+                            },
+                            "edit": {
+                              "type": "object",
+                              "properties": {
+                                "projectId": {
+                                  "type": "string"
+                                },
+                                "editId": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "projectId",
+                                "editId"
+                              ],
+                              "additionalProperties": false
                             }
                           },
                           "required": [
@@ -9237,6 +9269,22 @@
                           },
                           "text": {
                             "type": "string"
+                          },
+                          "edit": {
+                            "type": "object",
+                            "properties": {
+                              "projectId": {
+                                "type": "string"
+                              },
+                              "editId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "projectId",
+                              "editId"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
@@ -14177,6 +14225,24 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "claudeWriteStatus": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
                 },
                 {
                   "type": "null"
@@ -22647,6 +22713,243 @@
         },
         "required": [
           "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "ListAgentEdits",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "at": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "threadTitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "asks": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "proposed",
+                  "applied",
+                  "dismissed",
+                  "undone"
+                ]
+              },
+              "patch": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "at",
+              "threadId",
+              "threadTitle",
+              "title",
+              "target",
+              "reason",
+              "asks",
+              "state",
+              "patch"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "DecideAgentEdit",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "editId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "action",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "apply",
+              "dismiss",
+              "undo"
+            ]
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "at": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "threadTitle": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "asks": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "proposed",
+                "applied",
+                "dismissed",
+                "undone"
+              ]
+            },
+            "patch": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "at",
+            "threadId",
+            "threadTitle",
+            "title",
+            "target",
+            "reason",
+            "asks",
+            "state",
+            "patch"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "editId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "apply",
+              "dismiss",
+              "undo"
+            ]
+          }
+        },
+        "required": [
+          "projectId",
+          "editId",
+          "action"
         ],
         "additionalProperties": false
       }

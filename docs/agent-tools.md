@@ -11,7 +11,8 @@ so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A cha
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`  | Pull requests on GitHub and change requests on stored repositories.                    |
 | `change_merge`                                                                | Merge, always with the owner's approval.                                               |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                  | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
-| `settings_read`, `settings_update`, `secret_request`                          | Instructions and environment. A change always needs the owner's approval.              |
+| `settings_read`, `settings_update`, `secret_request`                          | The environment. A change always needs the owner's approval.                           |
+| `customize_read`, `customize`                                                 | Skills, subagents, commands, hooks, plugins and instructions, with Undo.               |
 | `wake_me`, `schedule_list`, `schedule_create`, `schedule_update`, `ask_owner` | Reminders, tasks that repeat, and a question card.                                     |
 | `react`                                                                       | An emoji on the message that the agent answers.                                        |
 
@@ -33,6 +34,24 @@ use the caller's own change. The same tools work on both hosts.
   are read by the Api Worker, with the App's token.
 - No tool shows the value of a variable or a secret. `secret_request` asks the owner to add
   one in Settings.
+
+## How agents change the way agents work
+
+`customize` (`lib/AgentEdits.ts`) is the only way in. Each change is an `AgentEdit` with the
+agent's reason and the changed lines. The project (or the person's general storage) keeps it
+with the text from before, so Undo puts that back. Undo and Apply refuse when someone changed
+the text since. The thread and the project chat show a card, and Plugins > Changes by agents
+lists them all.
+
+| Group            | What                                                                                                                                                                                                      |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| At once          | Text of a skill, subagent or command that only says what to do.                                                                                                                                           |
+| Waits for a yes  | Instructions, hooks, plugins, everything for all projects, files that can run, and a header that sets more than a name and a description (`allowed-tools`, `hooks`, `model`) or text that runs a command. |
+| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                               |
+
+A proposal does not stop the agent: it goes on with its task. `customize_read` shows what the
+owner dismissed or undid, so that it is not proposed again. A chat's rule for
+`mcp__project__customize` (ask or off) holds as for any tool.
 
 ## Reports
 
@@ -73,6 +92,7 @@ A review agent's thread ([review-agents.md](review-agents.md)) gets only `review
 | Messages from one worker                     | 6 an hour, with the `farstep-message` blocks                |
 | Issues created by one thread                 | 20 an hour                                                  |
 | Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                      |
+| Changes with `customize`                     | 20 an hour in one project; the last 100 are kept            |
 | Scheduled tasks                              | 10 in a project, each at most once an hour                  |
 
 ## The project chat

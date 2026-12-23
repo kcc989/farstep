@@ -19,6 +19,8 @@ pub enum Part {
     Connections,
     Skills,
     Plugins,
+    /// What agents changed in how agents work.
+    Changes,
 }
 
 /// How a server lets Farstep in (`Access`).

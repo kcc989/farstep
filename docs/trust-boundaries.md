@@ -80,6 +80,9 @@ flowchart LR
     `.env` like the claim code, and items 10 and 11 hold for them too. A deploy token can change
     every Worker in the account, Farstep too, so the installer asks first and the default is no.
     An account that an admin connects in the app goes before the installer's.
+13. A container cannot write under `.claude/` in the project's files, because hooks, plugins and
+    settings there run in every thread. Agents change them only with `customize`
+    ([agent-tools.md](agent-tools.md)), which asks a person for all that runs by itself.
 
 ## Canary
 

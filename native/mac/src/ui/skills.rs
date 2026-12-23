@@ -376,7 +376,7 @@ pub fn view(s: &State, p: &Palette, general: bool, part: Part) -> Vec<El> {
     let about = if general {
         "For every project and chat. A project's own skill with the same name wins."
     } else {
-        "Only for this project. They live in its .claude folder, so agents can add skills too."
+        "Only for this project. They live in its .claude folder, and agents can change them too: see Changes by agents."
     };
     let mut children = vec![hint(p, about)];
     let Some(custom) = &s.data.customization else {
