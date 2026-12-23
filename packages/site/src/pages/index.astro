@@ -5,6 +5,12 @@ import Page from "../components/Page.astro";
 import Shot from "../components/Shot.astro";
 import { DOCS, PROMPT, REPOSITORY } from "../install";
 
+const parts = [
+  ["Containers", "Each task works in a container of its own, on its own branch."],
+  ["Workers and Durable Objects", "The app, the server, and the state of each chat and thread."],
+  ["R2 and Artifacts", "Project files, agent memory, and code that you keep on Cloudflare."],
+] as const;
+
 const yours = [
   [
     "Skills and commands",
@@ -22,15 +28,37 @@ const yours = [
     "Correct an agent twice, and it can save the rule. You see the change, with Undo.",
     "/agents/skills/#changes-by-agents",
   ],
+  [
+    "Machine",
+    "Choose the size of the containers, and write the script that sets them up.",
+    "/agents/environments/",
+  ],
 ] as const;
 ---
 
 <Page
-  title="Farstep: coding agents on any model, set up your way"
-  description="Open source coding agents in your own Cloudflare account. Use Claude, ChatGPT, Google Antigravity or any model on OpenRouter, and set them up your way."
+  title="Farstep: coding agents on Cloudflare, with any model"
+  description="Open source coding agents that run in your own Cloudflare account. Use Claude, ChatGPT, Google Antigravity or any model on OpenRouter, and set them up your way."
   over
 >
   <Hero />
+
+  <section class="wrap">
+    <h2>All of it runs on Cloudflare</h2>
+    <p class="intro">
+      Farstep has no servers. One command puts your copy in your own Cloudflare account. Your code
+      goes only there, to your Git host and to the model provider you choose.{" "}
+      <a href={`${DOCS}/deploy/security/`}>Security</a>
+    </p>
+    <ul class="list">
+      {parts.map(([name, text]) => (
+        <li>
+          <strong>{name}</strong>
+          <p>{text}</p>
+        </li>
+      ))}
+    </ul>
+  </section>
 
   <section class="wrap">
     <h2>Change the model any time</h2>
@@ -61,20 +89,13 @@ const yours = [
         <a href={REPOSITORY}>Source code</a>
         <p>All of it is Apache 2.0. Fork it and change anything.</p>
       </li>
-      <li>
-        <a href={`${DOCS}/deploy/security/`}>Hosting</a>
-        <p>
-          Farstep has no servers. Your code goes to your Cloudflare account, your Git host and the
-          model provider you choose.
-        </p>
-      </li>
     </ul>
   </section>
 
   <section class="forest install-now" id="install">
     <div class="wrap columns">
       <div>
-        <h2>Install your copy</h2>
+        <h2>Put it on your Cloudflare account</h2>
         <Install id="setup" />
         <p class="needs">
           On Windows, or without a terminal?{" "}

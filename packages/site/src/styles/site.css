@@ -256,7 +256,12 @@ main > section + section {
   list-style: none;
 }
 
-.list a {
+.list strong {
+  color: var(--ink);
+}
+
+.list a,
+.list strong {
   font-weight: 600;
 }
 
