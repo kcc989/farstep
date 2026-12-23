@@ -1225,7 +1225,12 @@ const program = Effect.gen(function* () {
       };
 
       console.log(
-        JSON.stringify({ ...result, ...checks, pass: Object.values(checks).every(Boolean) }),
+        JSON.stringify({
+          ...result,
+          hosts,
+          ...checks,
+          pass: Object.values(checks).every(Boolean),
+        }),
       );
 
       return;

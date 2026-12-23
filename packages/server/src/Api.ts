@@ -1852,11 +1852,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             props.reviewer !== true &&
             worthAsking(url.hostname, request.headers.get("sec-fetch-dest"));
 
-          // Beside the refusal: the agent does not wait for it.
-          if (asks)
-            yield* askForHost(projectId, threadId, url.hostname, environment?.name ?? null).pipe(
-              Effect.forkDetach,
-            );
+          // Before the answer: work that is left when a request ends is dropped.
+          if (asks) yield* askForHost(projectId, threadId, url.hostname, environment?.name ?? null);
 
           return denied(
             `${
@@ -3481,7 +3478,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           },
           host,
         );
-      }).pipe(Effect.catchCause((cause) => Effect.logWarning("host not asked for", cause)));
+      }).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.catchCause((cause) => Effect.logWarning("host not asked for", cause)),
+      );
 
     /**
      * Read a web page for an agent and answer its question. A small model reads it, with no
