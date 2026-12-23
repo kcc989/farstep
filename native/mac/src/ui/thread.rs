@@ -1044,7 +1044,10 @@ fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
     let from = label("Forwarded from project chat", sans(12.5, 18.75, 400.0), p.ink3.c());
     let note = (!forwarded.note.is_empty()).then(|| {
         label(format!("With a note: {}", forwarded.note), sans(12.5, 18.75, 400.0), p.ink2.c())
+            .wrap()
+            .align(rune::Align::End)
             .shrink()
+            .min_w(0.0)
             .selectable(true)
     });
     col()
