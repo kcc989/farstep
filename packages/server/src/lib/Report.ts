@@ -42,7 +42,7 @@ export const TOOL = {
       summary: {
         type: "string",
         description:
-          "What this thread did and the result so far, in a few sentences: it replaces your last report, and the project chat reads only this one. When a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner.",
+          "What this thread did and the result so far, in a few sentences: it replaces your last report, and the project chat reads only this one. When a turn adds little, such as checks that passed, keep what the last report said and add that. When blocked: the question for the owner. Put file paths, names in code and commands in single backticks.",
       },
       prUrl: { type: "string", description: "The address of the pull request, if there is one." },
       testsPassed: { type: "integer", description: "Omit when you ran no tests." },

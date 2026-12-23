@@ -147,3 +147,17 @@ export const steadyMarkdown = (text: string): string => {
 
   return kept.slice(0, start) + closeInline(kept.slice(start));
 };
+
+/**
+ * `text`, a whole Markdown answer, cut to about `max` characters for a preview, such as the
+ * summary on a report card: at the end of a word, with "…" and no marker left open.
+ */
+export const clipMarkdown = (text: string, max: number): string => {
+  if (text.length <= max) return text;
+
+  const space = text.slice(0, max + 1).search(/\s\S*$/);
+  const cut = steadyMarkdown(text.slice(0, space > 0 ? space : max).trimEnd());
+
+  // Behind a code fence, the "…" would be a part of the fence.
+  return FENCE.test(cut.split("\n").at(-1) ?? "") ? `${cut}\n\n…` : `${cut}…`;
+};

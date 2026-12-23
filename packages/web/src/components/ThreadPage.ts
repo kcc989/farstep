@@ -99,7 +99,7 @@ import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { tasksOf } from "../ui/Tasks.ts";
 import { taskList } from "./Tasks.ts";
-import { steadyMarkdown } from "../ui/LiveText.ts";
+import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
 import { messageAttachments, stagedFiles } from "./Attachments.ts";
 import {
   activityLine,
@@ -1016,7 +1016,9 @@ const reportCard = (
           h.span.class("fact-value").children(testsLabel(report)),
         ),
     ),
-    h.p.class("report-summary").children(report.failureCause ?? report.summary.slice(0, 600)),
+    Markdown.view(h, parse(clipMarkdown(report.failureCause ?? report.summary, 600)), {
+      views: codeViews(entry.id),
+    }).class("prose", "report-summary"),
   );
 };
 
