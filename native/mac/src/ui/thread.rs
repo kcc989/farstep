@@ -334,7 +334,7 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
             el().w(10.0),
         ]
     });
-    let mut head = row()
+    let head = row()
         .w_full()
         .h(56.0)
         .pl(title_at)
@@ -363,7 +363,11 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
                         .on_submit(move |s: &mut State, _| on_side(s, right, rename_thread))
                         .grow(1.0),
                 ),
-            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c()).shrink().min_w(0.0).truncate(),
+            None => label(&thread.title, sans(14.0, 21.0, 600.0), p.ink.c())
+                .shrink()
+                .min_w(0.0)
+                .truncate()
+                .help(&thread.title),
         })
         // Beside another chat the width goes to the title.
         .children((!right).then(|| row().pl(10.0).child(pill)))
@@ -373,35 +377,45 @@ fn header(s: &State, p: &Palette, project: &str, project_id: &str, thread: &Thre
     if thread.kind == ThreadKind::Reviewer {
         return head.child(share);
     }
+    let more = icon_button(p, &icons::MORE).key(s.at("thread-menu")).help("More thread actions").on_press(thread_menu);
+    // Beside another chat only the full-page button and the menu stay; the rest is in the menu.
+    if right {
+        let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
+        return head.child(expand.on_press(crate::beside::expand)).child(el().w(10.0)).child(more);
+    }
     let resolved = thread.state == ThreadState::Resolved;
-    head = head.child(
+    head.child(
         quiet_button(p, if resolved { "Reopen" } else { "Resolve" })
             .key("resolve-thread")
             .on_press(move |s: &mut State| resolve_thread(s, !resolved)),
-    );
-    head.child(el().w(10.0))
-        .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
-        .child(el().w(10.0))
-        .child(share)
-        .child(el().w(10.0))
-        .child(icon_button(p, &icons::MORE).key(s.at("thread-menu")).on_press(thread_menu))
-        .children(right.then(|| {
-            let expand = icon_button(p, &icons::EXPAND).key("beside-expand").help("Open as a full page");
-            row().pl(10.0).child(expand.on_press(crate::beside::expand))
-        }))
+    )
+    .child(el().w(10.0))
+    .child(share)
+    .child(el().w(10.0))
+    .child(more)
 }
 
-/// `.thread-menu`: Star or Unstar, Rename, and Delete, which asks again before it deletes.
+/// `.thread-menu`: Resolve and Share beside another chat, Fork, Star or Unstar, Rename, and
+/// Delete, which asks again before it deletes.
 fn thread_menu(s: &mut State, tx: &mut Tx) {
-    let starred = s.data.thread.as_ref().and_then(|thread| thread.starred).unwrap_or(false);
-    let menu = PopupMenu::new().items([
-        PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
-        PopupItem::new("rename", "Rename"),
-        PopupItem::new("delete", "Delete"),
-    ]);
+    let thread = s.data.thread.as_ref();
+    let starred = thread.and_then(|thread| thread.starred).unwrap_or(false);
+    let resolved = thread.is_some_and(|thread| thread.state == ThreadState::Resolved);
     let right = s.right;
+    let menu = PopupMenu::new()
+        .items(right.then(|| PopupItem::new("resolve", if resolved { "Reopen" } else { "Resolve" })))
+        .items([PopupItem::new("fork", "Fork thread")])
+        .items(right.then(|| PopupItem::new("share", "Share or export")))
+        .items([
+            PopupItem::new("star", if starred { "Unstar" } else { "Star" }),
+            PopupItem::new("rename", "Rename"),
+            PopupItem::new("delete", "Delete"),
+        ]);
     let anchor = s.at("thread-menu");
     tx.popup_menu(menu, anchor.clone(), move |s: &mut State, picked, tx| match picked {
+        Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
+        Some("fork") => on_side(s, right, |s| fork(s, None)),
+        Some("share") => on_side(s, right, open_share),
         Some("star") => on_side(s, right, |s| star_thread(s, !starred)),
         Some("rename") => {
             let s = s.side(right);
