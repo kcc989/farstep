@@ -269,6 +269,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
   "Project",
   Effect.gen(function* () {
     const threads = yield* Thread;
+
+    /** A resolved thread runs nothing: a message to it would wait there for ever. */
+    const openFor = (target: ThreadSummary) =>
+      target.state === "Resolved" ? threads.getByName(target.id).reopen() : Effect.void;
+
     const owners = yield* Owner;
     const credentials = yield* Credential;
     const ai = yield* SystemOne.AiBinding;
@@ -1698,9 +1703,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (target !== undefined) {
             yield* notePerson(target.id, asked.author);
-
-            // A resolved thread runs nothing, so the message would wait there for ever.
-            if (target.state === "Resolved") yield* threads.getByName(target.id).reopen();
+            yield* openFor(target);
 
             yield* threads
               .getByName(target.id)
@@ -2308,6 +2311,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const kind = target.kind === "orchestrator" ? "orchestrator" : "worker";
 
+            // The hourly limit of the sender also stops two threads that reopen each other.
+            yield* openFor(target);
             yield* threads.getByName(target.id).send(
               `Message from the thread "${sender.title}" (id ${sender.id}):\n\n${body}`,
               requestId,
