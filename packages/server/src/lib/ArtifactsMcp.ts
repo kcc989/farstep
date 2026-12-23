@@ -11,8 +11,9 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { LIST_LIMIT } from "./ArtifactData.ts";
-import { type ArtifactBlock, ARTIFACTS_SERVER, noPage, tabIconOf } from "./Artifacts.ts";
+import { type ArtifactBlock, ARTIFACTS_SERVER, noPage, pageGuide, tabIconOf } from "./Artifacts.ts";
 import * as PageCheck from "./PageCheck.ts";
+import * as RareTools from "./RareTools.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 
 /**
@@ -28,6 +29,7 @@ export const READ_TOOLS: ReadonlyArray<string> = [
   `mcp__${ARTIFACTS_SERVER}__data_get`,
   `mcp__${ARTIFACTS_SERVER}__page_read`,
   `mcp__${ARTIFACTS_SERVER}__page_open`,
+  `mcp__${ARTIFACTS_SERVER}__page_guide`,
 ];
 
 /** What page_edit changes. What is left out stays as it is. */
@@ -113,9 +115,16 @@ const CUT_CALL =
 
 export const TOOLS = [
   {
+    name: "page_guide",
+    description:
+      "How to build an artifact's page: its size, sandbox, saved data, stylesheet, design and tab. Read it once before you make or change a page.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "page_write",
     description:
-      "Make an artifact: save a whole HTML page under an id. An id that exists gets a new version. Farstep then opens the page in a browser and gives you the errors it found.",
+      "Make an artifact: save a whole HTML page under an id. An id that exists gets a new version. Farstep then opens the page in a browser and gives you the errors it found. Read page_guide first.",
     inputSchema: {
       type: "object",
       // The title comes first, so that the owner can read what is made while the page is written.
@@ -355,6 +364,8 @@ const requestOf = (
 /** Run one tool. Errors become tool results, so the agent can read and recover. */
 export const callTool = (deps: Deps, call: ToolCall) =>
   Effect.gen(function* () {
+    if (call.name === "page_guide") return ok(pageGuide);
+
     const decoded = Schema.decodeUnknownOption(Args)(call.arguments ?? {});
 
     if (Option.isNone(decoded)) return fail("The arguments do not match the tool's schema.");
@@ -504,7 +515,8 @@ const answer = (deps: Deps, request: Request) =>
 
     if (request.method === "ping") return { ...reply, result: {} };
 
-    if (request.method === "tools/list") return { ...reply, result: { tools: TOOLS } };
+    if (request.method === "tools/list")
+      return { ...reply, result: { tools: RareTools.marked(ARTIFACTS_SERVER, TOOLS) } };
 
     if (request.method === "tools/call") {
       const result = yield* callTool(deps, {

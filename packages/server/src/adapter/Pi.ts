@@ -901,19 +901,19 @@ const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
 const mcpTools = (
   host: PiHost,
   groups: ReadonlyArray<ToolSearch.ServerTools>,
-  deferred: ReadonlySet<string>,
+  deferred: ReadonlyArray<ToolSearch.ServerTools>,
   programs: boolean,
 ) =>
   defineExtension({
     name: "farstep.mcp",
     sections:
-      deferred.size === 0
+      deferred.length === 0
         ? []
         : [
             section(
               "searchable-tools",
               () =>
-                `These connected servers have tools that are not loaded yet. ${programs ? 'For one or two short calls, load the tool with tool_search, then call it. For the same call over many items, or to count, add up, compare or join results, do not load or call the tools one by one: write one codemode program, which calls them without loading (`await api("<server>")` in it shows them) and returns only the answer.' : "When one fits the task, load it with tool_search first, then call it."}\n${ToolSearch.deferredPrompt(groups, deferred)}`,
+                `These servers have tools that are not loaded yet. ${programs ? 'For one or two short calls, load the tool with tool_search, then call it. For the same call over many items, or to count, add up, compare or join results, do not load or call the tools one by one: write one codemode program, which calls them without loading (`await api("<server>")` in it shows them) and returns only the answer.' : "When one fits the task, load it with tool_search first, then call it."}\n${ToolSearch.deferredPrompt(deferred)}`,
             ),
           ],
     tools: [
@@ -951,7 +951,11 @@ const mcpTools = (
             callers: server === CARDS_SERVER ? (["model"] as const) : (["model", "tools"] as const),
           };
 
-          return deferred.has(server) ? { ...scripted, deferred: true as const } : scripted;
+          const waits = deferred.some(
+            (group) => group.server === server && group.tools.includes(tool),
+          );
+
+          return waits ? { ...scripted, deferred: true as const } : scripted;
         }),
       ),
       ...(host.mcp.servers.length === 0 ? [] : resourceTools(host)),
@@ -966,11 +970,12 @@ const codeMode = (
   host: PiHost,
   controls: EffectiveControls,
   groups: ReadonlyArray<ToolSearch.ServerTools>,
+  kind: SessionContext["kind"],
 ) => {
   const connected = groups.flatMap(({ server, tools }) => (tools.length === 0 ? [] : [server]));
   const verdict = decide(controls, CodeMode.CODE_KEY);
 
-  if (!CodeMode.usefulWith(connected) || verdict === "deny") return null;
+  if (!CodeMode.usefulWith(connected, kind) || verdict === "deny") return null;
 
   const extension = createCodemodeExtension({ sandbox: host.sandbox, models: false });
 
@@ -1339,10 +1344,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const workspace = codingTools(host, context.controls, sees);
       const window = model?.contextWindow ?? null;
       const groups = yield* mcpGroups(host, context.controls);
-      const deferred = ToolSearch.deferredServers(groups, window);
-      const code = codeMode(host, context.controls, groups);
+      const deferred = ToolSearch.deferredTools(groups, window);
+      const code = codeMode(host, context.controls, groups, context.kind);
       const mcp = mcpTools(host, groups, deferred, code !== null);
-      const search = deferred.size === 0 ? null : createToolSearchExtension();
+      const search = deferred.length === 0 ? null : createToolSearchExtension();
       const web = webTools(host, context.controls);
 
       // Hooks beyond tool events, and subagents, need the workspace: worker threads only.

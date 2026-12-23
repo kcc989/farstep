@@ -289,8 +289,9 @@ export const TurnContext = Schema.Struct({
   /** Settings and project layers of agent controls; the chat's own layer goes on top. */
   controls: Schema.optionalKey(Schema.Array(Controls)),
   /**
-   * Each turn starts in a new model context that holds only the prompt and the recent
-   * conversation (`recentOf`), so the chat never fills its window. The project chat.
+   * The project chat. Its context stays small: it compacts sooner than a thread's, and with a
+   * CLI that cannot compact, each turn starts in a new context with the recent conversation
+   * (`recentOf`).
    */
   freshTurns: Schema.optionalKey(Schema.Boolean),
   /** The space that keeps the System One trial's records. Null: the trial is off. */
@@ -600,6 +601,21 @@ const generationOf = (key: string) => Number(/\|g(\d+)$/.exec(key)?.[1] ?? 0);
  * Antigravity CLI has no system prompt: each of its messages carries the whole current one.
  */
 const keepsPrompt = (provider: Provider) => provider !== "antigravity-subscription";
+
+/** Whether two session keys are one Claude Code conversation: `--resume` takes another model. */
+const sameTalk = (provider: Provider | undefined, was: string, now: string) =>
+  provider === "claude-subscription" &&
+  was.split("|")[0] === now.split("|")[0] &&
+  generationOf(was) === generationOf(now);
+
+/**
+ * Whether a message starts in a new context: in the project chat, with a CLI that cannot compact.
+ * A command must open the message, so its turn goes on in the last context.
+ */
+const startsFresh = (current: Meta, provider: Provider | undefined, text: string) =>
+  current.context?.freshTurns === true &&
+  provider === "antigravity-subscription" &&
+  !text.startsWith("/");
 
 /** Below this share of the last context size, the provider summarized the conversation. */
 const COMPACTED_SHARE = 0.6;
@@ -1574,7 +1590,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               {
                 type: "http",
                 url: `http://${Box.MCP_HOST}/${encodeURIComponent(name)}`,
-                // Claude Code searches for MCP tools on demand; Farstep's own need no search.
+                // Claude Code searches for MCP tools on demand. Farstep's own need no search,
+                // except the rare ones: a server that has some marks the others itself.
                 // Left out, not false, for the others: false would also hide a tool that asks for it.
                 alwaysLoad: ToolSearch.alwaysLoaded(name) ? true : undefined,
               },
@@ -1989,14 +2006,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             current.sessionKey !== null &&
             (inThread(info.provider)
               ? generationOf(current.sessionKey) === generation
-              : current.sessionKey === key && current.sessionId !== null);
+              : current.sessionId !== null &&
+                (current.sessionKey === key || sameTalk(info.provider, current.sessionKey, key)));
 
-          const kept = goesOn || inThread(info.provider) ? yield* toldAt(promptKey) : null;
+          const sessionId = goesOn && !inThread(info.provider) ? current.sessionId : null;
+
+          // After a change of model, the record is still under the key of the model before.
+          const keptKey = sessionId === null ? promptKey : `prompt:${current.sessionKey}`;
+          const kept = goesOn || inThread(info.provider) ? yield* toldAt(keptKey) : null;
 
           // A conversation from before this record has an old prompt: it hears all of the new one.
           const told = kept ?? { first: now, now: goesOn ? [] : now };
 
-          if (kept === null) yield* kv.put(Prompt.Told, promptKey, told);
+          if (kept === null || keptKey !== promptKey) yield* kv.put(Prompt.Told, promptKey, told);
 
           const context: SessionContext = {
             threadId: current.summary.id,
@@ -2005,7 +2027,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             model: choice.model,
             credentialId: choice.credentialId,
             systemPrompt: Prompt.render(keepsPrompt(info.provider) ? told.first : now),
-            sessionId: current.sessionKey === key ? current.sessionId : null,
+            sessionId,
             generation,
             controls,
             servers: serversOf(current),
@@ -2024,8 +2046,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A rewind under this start: the session belongs to the conversation it dropped.
           if ((latest.generation ?? 0) !== generation) return opened;
 
-          if (latest.sessionKey !== key)
-            yield* saveMeta({ ...latest, sessionKey: key, sessionId: null });
+          if (latest.sessionKey !== key) yield* saveMeta({ ...latest, sessionKey: key, sessionId });
 
           live = opened;
 
@@ -2954,10 +2975,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A command must open the message, so its turn leaves the news for the next one.
           const tells = keepsPrompt(provider) && !turn.text.startsWith("/");
           const promptOfTurn = promptNow(current, provider, choiceOf(current)?.model ?? "unknown");
-          // A turn in a new context, which hears only the prompt the session started with.
-          const fresh = current.context?.freshTurns === true && !turn.text.startsWith("/");
-          const toldBefore = tells ? yield* toldAt(promptKey) : null;
-          const heard = fresh ? toldBefore?.first : toldBefore?.now;
+          const fresh = startsFresh(current, provider, turn.text);
+          const heard = tells ? (yield* toldAt(promptKey))?.now : undefined;
 
           const update = turn.update ?? (tells ? Prompt.changes(heard ?? [], promptOfTurn) : "");
 
@@ -3280,43 +3299,48 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           } else {
             if (current.carry !== undefined && current.carry !== "")
               turn = { ...turn, prefix: current.carry };
-            else if (current.context?.freshTurns === true && !next.text.startsWith("/")) {
-              // A new context each turn: the recent conversation before this message comes with it.
-              // A command must open the message, so its turn goes on in the last context.
-              const said = yield* entriesAfter(Math.max(0, current.seq - RECENT_ENTRIES));
-
-              turn = {
-                ...turn,
-                prefix: recentOf(next.waiting === true ? said : beforeMessage(said, next.text)),
-              };
-            } else {
-              // Another model or credential (the owner's pick, or the routing between the
-              // Anthropic key and the Claude subscription) opens a session that knows nothing.
+            else {
               const choice = choiceOf(current);
+
+              const infoOf = (credentialId: string) =>
+                credentials
+                  .getByName(credentialId)
+                  .info()
+                  .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+              // Another model or credential (the owner's pick, or the routing between the
+              // Anthropic key and the Claude subscription) can open a session that knows nothing.
+              const key = choice === null ? null : sessionKeyOf(choice, current.generation ?? 0);
+              const was = current.sessionKey;
 
               // A session id without its key is from a version that lost the key: same result.
               const switched =
-                choice !== null &&
-                (current.sessionKey !== null || current.sessionId !== null) &&
-                current.sessionKey !== sessionKeyOf(choice, current.generation ?? 0);
+                key !== null && (was !== null || current.sessionId !== null) && was !== key;
 
-              // Mode A keeps one conversation per thread for all its providers: nothing is lost there.
-              const lost = !switched
-                ? false
-                : yield* Effect.all(
-                    [
-                      credentials.getByName(current.sessionKey?.split("|")[0] ?? "").info(),
-                      credentials.getByName(choice.credentialId).info(),
-                    ],
-                    { concurrency: 2 },
-                  ).pipe(
-                    Effect.map(
-                      ([was, now]) => !(inThread(was?.provider) && inThread(now?.provider)),
-                    ),
-                    Effect.catchCause(() => Effect.succeed(true)),
-                  );
+              const now =
+                choice !== null && (switched || current.context?.freshTurns === true)
+                  ? yield* infoOf(choice.credentialId)
+                  : null;
 
-              if (lost) {
+              const lost =
+                switched &&
+                !(
+                  was !== null &&
+                  ((current.sessionId !== null && sameTalk(now?.provider, was, key)) ||
+                    // Mode A keeps one conversation per thread for all its providers.
+                    (inThread(now?.provider) &&
+                      inThread((yield* infoOf(was.split("|")[0] ?? ""))?.provider)))
+                );
+
+              if (startsFresh(current, now?.provider, next.text)) {
+                // The recent conversation before this message comes with it.
+                const said = yield* entriesAfter(Math.max(0, current.seq - RECENT_ENTRIES));
+
+                turn = {
+                  ...turn,
+                  prefix: recentOf(next.waiting === true ? said : beforeMessage(said, next.text)),
+                };
+              } else if (lost) {
                 const said = yield* entriesUpTo(current.seq);
 
                 // The message of this turn is in the transcript already; the model gets it as the prompt.
@@ -5290,7 +5314,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             Effect.map((current) => {
               const servers = serversOf(current);
 
-              return CodeMode.usefulWith(servers) &&
+              return CodeMode.usefulWith(servers, current.summary.kind) &&
                 decide(controlsOf(current), CodeMode.CODE_KEY) !== "deny"
                 ? servers
                 : [];
