@@ -5,7 +5,7 @@ FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6
 ARG CLAUDE_CODE_VERSION=2.1.356
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl git gh jq procps unzip python3 build-essential \
+  && apt-get install -y --no-install-recommends ca-certificates curl git gh jq procps unzip python3 ripgrep build-essential \
   && rm -rf /var/lib/apt/lists/*
 
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \

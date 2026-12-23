@@ -1,0 +1,152 @@
+import { IMAGE_INLINE_BYTES } from "@farstep/contract/Thread";
+import { quote } from "./Box.ts";
+
+/**
+ * The shell scripts behind the workspace tools of a Mode A agent (adapter/Pi.ts), and how their
+ * output reads for the model. Pure, so the tests run the scripts on a real shell.
+ */
+
+/** How long one command may run, in seconds. */
+export const COMMAND_SECONDS = { usual: 300, most: 1800 } as const;
+
+/** What the model gets of a long output: its start says what ran, its end how it went. */
+const OUTPUT = { first: 6000, last: 22_000 } as const;
+
+/** What `timeout` answers for a command that it ended. */
+const TIMED_OUT = 124;
+
+const seconds = (asked: number | undefined) =>
+  Math.min(Math.max(1, Math.round(asked ?? COMMAND_SECONDS.usual)), COMMAND_SECONDS.most);
+
+/**
+ * Run a command with bash and a time limit. Its output goes to a file: a server that it leaves
+ * in the background keeps the file open and not this call, which would wait for it for ever.
+ */
+export const commandScript = (command: string, asked?: number) =>
+  [
+    `F=$(mktemp /tmp/command-XXXXXX)`,
+    `timeout -k 5 ${seconds(asked)} bash -c ${quote(command)} > "$F" 2>&1 < /dev/null`,
+    `code=$?`,
+    `size=$(wc -c < "$F")`,
+    `if [ "$size" -le ${OUTPUT.first + OUTPUT.last} ]; then cat "$F"; else`,
+    `head -c ${OUTPUT.first} "$F"`,
+    `printf '\\n\\n[%s bytes left out here. The whole output is in %s]\\n\\n' "$((size - ${OUTPUT.first + OUTPUT.last}))" "$F"`,
+    `tail -c ${OUTPUT.last} "$F"`,
+    `fi`,
+    `exit $code`,
+  ].join("\n");
+
+export const commandText = (
+  out: { readonly exitCode: number; readonly output: string },
+  asked?: number,
+) =>
+  out.exitCode === TIMED_OUT
+    ? `exit ${TIMED_OUT}\n${out.output}\n[Stopped after ${seconds(asked)} seconds. Start a server in the background with "&", and give longer work a higher timeout_seconds.]`
+    : `exit ${out.exitCode}\n${out.output}`;
+
+/** How much of a file one read gives. */
+const READ = { lines: 2000, characters: 60_000, lineLength: 2000 } as const;
+
+const FAIL = `import sys
+def fail(text):
+    print(text)
+    sys.exit(1)
+`;
+
+const python = (body: string, args: ReadonlyArray<string>) =>
+  `python3 - ${args.map(quote).join(" ")} <<'PY'\n${FAIL}${body}\nPY`;
+
+/** A part of a text file with line numbers, and how to read on when there is more. */
+export const readScript = (path: string, offset = 1, limit: number = READ.lines) =>
+  python(
+    `import os
+path, start, count = sys.argv[1], max(1, int(sys.argv[2])), max(1, int(sys.argv[3]))
+if os.path.isdir(path):
+    fail(path + " is a folder. It holds: " + ", ".join(sorted(os.listdir(path))[:100]))
+if not os.path.exists(path):
+    fail("There is no file " + path + ".")
+data = open(path, "rb").read()
+if b"\\0" in data[:8000]:
+    fail(path + " is not a text file (" + str(len(data)) + " bytes).")
+lines = data.decode("utf-8", "replace").split("\\n")
+if lines[-1] == "":
+    lines.pop()
+shown, size, last = [], 0, start - 1
+for number, line in enumerate(lines[start - 1:start - 1 + count], start):
+    if len(line) > ${READ.lineLength}:
+        line = line[:${READ.lineLength}] + " [line cut]"
+    size += len(line) + 8
+    if size > ${READ.characters} and shown:
+        break
+    shown.append(str(number).rjust(6) + "\\t" + line)
+    last = number
+print("\\n".join(shown) if shown else "(no lines here)")
+if last < len(lines) or start > 1:
+    more = " Read on with offset " + str(last + 1) + "." if last < len(lines) else ""
+    print("\\n[Lines " + str(start) + " to " + str(last) + " of " + str(len(lines)) + "." + more + "]")`,
+    [path, String(Math.round(offset)), String(Math.round(limit))],
+  );
+
+/** Write a file from base64, so any character goes through the shell. */
+export const writeScript = (path: string, base64: string) =>
+  [
+    `F=${quote(path)}`,
+    `mkdir -p "$(dirname -- "$F")" && printf %s ${quote(base64)} | base64 -d > "$F"`,
+  ].join("\n");
+
+/**
+ * Put new text in the place of old text. When the old text is not there, the answer shows the
+ * lines that differ only in their spaces, which is the usual reason.
+ */
+export const editScript = (path: string, oldText: string, newText: string, all: boolean) =>
+  python(
+    `import json, os
+path, all_of_them = sys.argv[1], sys.argv[2] == "all"
+old, new = json.loads(${JSON.stringify(JSON.stringify([oldText, newText]))})
+if not os.path.isfile(path):
+    fail("There is no file " + path + ".")
+if old == "":
+    fail("old_text is empty. To make a file, use write.")
+text = open(path, newline="").read()
+found = text.count(old)
+if found == 0:
+    lines, wanted = text.split("\\n"), [" ".join(line.split()) for line in old.strip("\\n").split("\\n")]
+    plain = [" ".join(line.split()) for line in lines]
+    for at in range(len(lines) - len(wanted) + 1):
+        if plain[at:at + len(wanted)] == wanted:
+            fail("Not changed: old_text differs in its spaces from lines " + str(at + 1) + " to " + str(at + len(wanted)) + ", which are:\\n" + "\\n".join(lines[at:at + len(wanted)]))
+    fail("Not changed: old_text is not in " + path + ". Read the file again.")
+if found > 1 and not all_of_them:
+    places, at = [], text.find(old)
+    while at != -1 and len(places) < 20:
+        places.append(str(text.count("\\n", 0, at) + 1))
+        at = text.find(old, at + len(old))
+    fail("Not changed: old_text is there " + str(found) + " times, at lines " + ", ".join(places) + ". Give more of the text around it, or set replace_all.")
+open(path, "w", newline="").write(text.replace(old, new))
+print("Changed " + str(found) + (" place." if found == 1 else " places."))`,
+    [path, all ? "all" : "one"],
+  );
+
+const IMAGES: ReadonlyMap<string, string> = new Map([
+  ["png", "image/png"],
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["gif", "image/gif"],
+  ["webp", "image/webp"],
+]);
+
+/** The type of a picture that models can look at, from the name of the file; else null. */
+export const imageTypeOf = (path: string) =>
+  IMAGES.get(path.split(".").at(-1)?.toLowerCase() ?? "") ?? null;
+
+/** The bytes of a picture as base64. */
+export const imageScript = (path: string) =>
+  [
+    `F=${quote(path)}`,
+    `[ -f "$F" ] || { echo "There is no file $F."; exit 1; }`,
+    `[ "$(wc -c < "$F")" -le ${IMAGE_INLINE_BYTES} ] || { echo "$F is larger than ${IMAGE_INLINE_BYTES / 1_000_000} MB. Make a smaller picture first."; exit 1; }`,
+    `base64 -w0 -- "$F"`,
+  ].join("\n");
+
+export const BLIND =
+  "Your model cannot see pictures. Check the page with `browser snapshot`, and measure what matters (sizes, overflow, colors) with `browser eval`. Do not say that you looked at the picture.";

@@ -34,7 +34,16 @@ import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
-import { arr, obj, opt, str, unsafe, type Schema as PiSchema } from "@earendil-works/pi-schema";
+import {
+  arr,
+  bool,
+  num,
+  obj,
+  opt,
+  str,
+  unsafe,
+  type Schema as PiSchema,
+} from "@earendil-works/pi-schema";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { decide, mcpToolKey, type EffectiveControls } from "@farstep/contract/Controls";
 import { frontmatter } from "@farstep/contract/Customization";
@@ -61,6 +70,7 @@ import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
+import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
 import {
   AdapterError,
   AgentEvent,
@@ -374,8 +384,10 @@ type Settled =
 
 const text = (value: string): ToolText => ({ output: [{ type: "text" as const, text: value }] });
 
-/** A tool's result: text for the model, and its value for a program that called the tool. */
-type ToolText = Omit<ToolExecutionResult, "output"> & { readonly output: Array<TextContent> };
+/** A tool's result: text or a picture for the model, and its value for a program that called it. */
+type ToolText = Omit<ToolExecutionResult, "output"> & {
+  readonly output: Array<TextContent | ImageContent>;
+};
 
 /** Whether a program (code mode) makes this call: Pi names those `<call>/c<number>`. */
 const fromProgram = (api: { readonly callId: string }) => programOf(api) !== undefined;
@@ -494,7 +506,7 @@ const guarded = async (
   if (blocked !== null) return notRun(api, `a PreToolUse hook blocked it: ${blocked}`);
 
   const result = await run();
-  const output = result.output.map((part) => part.text).join("");
+  const output = result.output.map((part) => (part.type === "text" ? part.text : "")).join("");
 
   const feedback = await toolHook(host, "PostToolUse", key, {
     tool_input: toolInput,
@@ -503,7 +515,10 @@ const guarded = async (
 
   return feedback === null
     ? result
-    : { ...result, ...text(`${output}\n\nPostToolUse hook: ${feedback}`) };
+    : {
+        ...result,
+        output: [...result.output, { type: "text", text: `\n\nPostToolUse hook: ${feedback}` }],
+      };
 };
 
 /** The workspace tools' controls keys. */
@@ -560,71 +575,93 @@ const searchTools = (host: PiHost) =>
     ],
   });
 
-const codingTools = (host: PiHost, controls: EffectiveControls) => {
+/** Tells the model that a call failed, with the same text. */
+const failedWhen = (failed: boolean, result: ToolText): ToolText =>
+  failed ? { ...result, isError: true } : result;
+
+/** `sees`: the model takes pictures as input. */
+const codingTools = (host: PiHost, controls: EffectiveControls, sees: boolean) => {
   const shell = (script: string) => host.runPromise(host.sh(script));
+
+  const lookAt = async (path: string, mimeType: string): Promise<ToolText> => {
+    if (!sees) return text(WorkspaceTools.BLIND);
+
+    const { exitCode, output } = await shell(WorkspaceTools.imageScript(path));
+
+    return exitCode === 0
+      ? { output: [{ type: "image", data: output.trim(), mimeType }] }
+      : failedWhen(true, text(output));
+  };
 
   const tools = [
     defineTool({
       name: "bash",
-      description:
-        "Run a shell command in the workspace (/workspace). Returns combined output and exit code.",
-      parameters: obj({ command: str() }),
+      description: `Run a bash command in the workspace. Each call is a new shell that starts in /workspace, so begin with \`cd\` to the repository. Returns the exit code and the output. It stops after timeout_seconds (${WorkspaceTools.COMMAND_SECONDS.usual} when not given, ${WorkspaceTools.COMMAND_SECONDS.most} at most). Start a server or a watcher in the background with "&"; it keeps running for later calls. To search code use \`rg\`.`,
+      parameters: obj({ command: str(), timeout_seconds: opt(num()) }),
       execute: async (args, api) =>
-        guarded(host, api, "bash", JSON.stringify(args), async () => {
-          const result = await shell(args.command);
-
-          return text(`exit ${result.exitCode}\n${result.output.slice(-30_000)}`);
-        }),
+        guarded(host, api, "bash", JSON.stringify(args), async () =>
+          text(
+            WorkspaceTools.commandText(
+              await shell(WorkspaceTools.commandScript(args.command, args.timeout_seconds)),
+              args.timeout_seconds,
+            ),
+          ),
+        ),
     }),
     defineTool({
       name: "read",
-      description: "Read a text file from the workspace.",
-      parameters: obj({ path: str() }),
+      description:
+        "Read a file from the workspace. Text comes with line numbers, which are not part of the file; a long file comes in parts, so give offset (the first line) and limit to read on. A picture (png, jpg, gif, webp), such as a screenshot, is shown to you.",
+      parameters: obj({ path: str(), offset: opt(num()), limit: opt(num()) }),
       replay: "safe",
       execute: async (args, api) =>
         guarded(host, api, "read", JSON.stringify(args), async () => {
-          const result = await shell(`cat -- ${quoteSh(args.path)}`);
+          const picture = WorkspaceTools.imageTypeOf(args.path);
 
-          return text(result.output.slice(0, 60_000));
+          if (picture !== null) return lookAt(args.path, picture);
+
+          const result = await shell(WorkspaceTools.readScript(args.path, args.offset, args.limit));
+
+          return failedWhen(result.exitCode !== 0, text(result.output));
         }),
     }),
     defineTool({
       name: "write",
-      description: "Write a whole text file in the workspace, creating directories.",
+      description:
+        "Write a whole text file in the workspace, creating directories. To change part of a file, use edit.",
       parameters: obj({ path: str(), content: str() }),
       replay: "safe",
       execute: async (args, api) =>
         guarded(host, api, "edit", JSON.stringify(args), async () => {
-          const encoded = btoa(String.fromCodePoint(...new TextEncoder().encode(args.content)));
-
           const result = await shell(
-            `mkdir -p "$(dirname -- ${quoteSh(args.path)})" && printf %s ${quoteSh(encoded)} | base64 -d > ${quoteSh(args.path)}`,
+            WorkspaceTools.writeScript(args.path, Base64.encode(args.content)),
           );
 
-          return text(result.exitCode === 0 ? "written" : result.output);
+          return result.exitCode === 0 ? text("written") : failedWhen(true, text(result.output));
         }),
     }),
     defineTool({
       name: "edit",
-      description: "Replace one exact occurrence of old_text with new_text in a file.",
-      parameters: obj({ path: str(), old_text: str(), new_text: str(), note: opt(str()) }),
+      description:
+        "Replace old_text with new_text in a file. old_text must be the exact text of the file, without line numbers, and be there once; set replace_all to change every place.",
+      parameters: obj({
+        path: str(),
+        old_text: str(),
+        new_text: str(),
+        replace_all: opt(bool()),
+      }),
       execute: async (args, api) =>
         guarded(host, api, "edit", JSON.stringify(args), async () => {
-          const script = `python3 - ${quoteSh(args.path)} <<'PY'
-import sys, json
-p = sys.argv[1]
-old, new = json.loads(${JSON.stringify(JSON.stringify([args.old_text, args.new_text]))})
-s = open(p).read()
-n = s.count(old)
-if n != 1:
-    print(f"old_text found {n} times"); sys.exit(1)
-open(p, "w").write(s.replace(old, new))
-print("edited")
-PY`;
+          const result = await shell(
+            WorkspaceTools.editScript(
+              args.path,
+              args.old_text,
+              args.new_text,
+              args.replace_all === true,
+            ),
+          );
 
-          const result = await shell(script);
-
-          return text(result.output);
+          return failedWhen(result.exitCode !== 0, text(result.output));
         }),
     }),
   ];
@@ -1128,8 +1165,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const models = modelsFor(provider, host);
 
       const registry = createRegistry();
-      const workspace = codingTools(host, context.controls);
       const model = models.getModel(providerId, context.model);
+      const sees = model?.input.includes("image") === true;
+      const workspace = codingTools(host, context.controls, sees);
       const window = model?.contextWindow ?? null;
       const groups = yield* mcpGroups(host, context.controls);
       const deferred = ToolSearch.deferredServers(groups, window);
