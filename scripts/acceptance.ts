@@ -1385,10 +1385,21 @@ git push -q origin HEAD:endless`,
       const vaultSecrets = yield* Effect.promise(() => secretsOf(worker));
       const apiSecrets = yield* Effect.promise(() => secretsOf(nameOf("api")));
 
-      // The new version takes a moment to reach the address.
-      yield* Effect.sleep("15 seconds");
+      // The new version takes a moment to reach the address, and the Vault object can keep its old
+      // code for up to 5 minutes after a deploy.
+      const deployedAt = Date.now();
 
-      const status = yield* client.GetCloudflare({});
+      let status = yield* client.GetCloudflare({});
+
+      while (status.account?.name !== "Acceptance" && Date.now() - deployedAt < 5 * MINUTE) {
+        yield* Effect.sleep("5 seconds");
+
+        status = yield* client.GetCloudflare({});
+      }
+
+      console.log(
+        `the new version answered after ${Math.round((Date.now() - deployedAt) / 1000)} s`,
+      );
 
       // The argument is the stage here, not a repository: the project gets only the stored one.
       const project = yield* client.CreateProject({
