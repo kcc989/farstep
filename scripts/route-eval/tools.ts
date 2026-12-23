@@ -1,6 +1,6 @@
 import type * as Schema from "effect/Schema";
 import { toolsFor } from "../../packages/server/src/lib/ProjectMcp.ts";
-import { ROUTE_LIMIT } from "../../packages/server/src/lib/Routing.ts";
+import { noteProblem, ROUTE_LIMIT } from "../../packages/server/src/lib/Routing.ts";
 import { THREADS } from "./cases.ts";
 
 /**
@@ -16,7 +16,9 @@ export interface Handoff {
   readonly text: string;
 }
 
-export const TOOLS = toolsFor({ threadId: "thr_chat", kind: "orchestrator" });
+export type Kind = "orchestrator" | "worker";
+
+export const toolsOf = (kind: Kind) => toolsFor({ threadId: "thr_self", kind });
 
 export interface Answer {
   readonly text: string;
@@ -35,13 +37,30 @@ const failed = (text: string): Answer => ({ text, isError: true, handoff: null }
 const same = (left: Handoff, right: Handoff) =>
   left.to === right.to && left.title === right.title && left.text === right.text;
 
+/** What the eval's caller is: `words` is the owner's message, empty when a thread wrote it. */
+export interface Caller {
+  readonly kind: Kind;
+  readonly words: string;
+}
+
 /** Answer one call. `before` holds the handoffs of this turn so far. */
 export const answer = (
+  caller: Caller,
   name: string,
   args: Schema.JsonObject,
   before: ReadonlyArray<Handoff>,
 ): Answer => {
   const text = (key: string) => String(args[key] ?? "").trim();
+
+  /** What the other thread gets, or why the call fails. */
+  const handed = (older: string) => {
+    if (caller.kind === "worker")
+      return text(older) === "" ? failed(`Give ${older}.`) : text(older);
+
+    const problem = noteProblem(text("note"), caller.words !== "");
+
+    return problem === null ? `${caller.words}\n${text("note")}`.trim() : failed(problem);
+  };
 
   const take = (handoff: Handoff, reply: string) => {
     if (before.some((item) => same(item, handoff))) return said(reply);
@@ -54,10 +73,14 @@ export const answer = (
   if (name === "thread_start") {
     const title = text("title");
 
-    if (title === "" || text("task") === "") return failed("Give a title and a task.");
+    if (title === "") return failed("Give a title.");
+
+    const task = handed("task");
+
+    if (task instanceof Object) return task;
 
     return take(
-      { tool: name, to: null, title, text: text("task") },
+      { tool: name, to: null, title, text: task },
       `Started the thread "${title}" (id thr_new${before.length + 1}). It works on its own and reports to the project chat.`,
     );
   }
@@ -65,10 +88,15 @@ export const answer = (
   if (name === "thread_message") {
     const to = text("to");
 
-    if (to === "" || text("text") === "") return failed("Give to and text.");
+    if (to === "") return failed("Give to.");
 
-    return THREADS.some((thread) => thread.id === to)
-      ? take({ tool: name, to, title: "", text: text("text") }, "Sent.")
+    const message = handed("text");
+
+    if (message instanceof Object) return message;
+
+    return THREADS.some((thread) => thread.id === to) ||
+      (caller.kind === "worker" && to === "project")
+      ? take({ tool: name, to, title: "", text: message }, "Sent.")
       : failed(`Not sent: no worker thread has the id ${to}`);
   }
 
@@ -86,6 +114,10 @@ export const answer = (
           `${thread.id} "${thread.title}"\nState: ${thread.state}\n${thread.report ?? "No report yet."}`,
         );
   }
+
+  if (name === "work_report") return said("The report is saved.");
+
+  if (name === "thread_update") return said("Done.");
 
   return name === "issue_list" ? said("No issues.") : failed("This tool does not answer now.");
 };

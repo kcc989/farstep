@@ -1,6 +1,8 @@
-import { DEFAULT_MODELS, type Provider, type ProviderModel } from "@farstep/contract/Credential";
+import type { Provider, ProviderModel } from "@farstep/contract/Credential";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -14,7 +16,7 @@ import { AccessGrant } from "./Secrets.ts";
  * - OpenRouter: the public `GET /api/v1/models`.
  * - Antigravity: `agy models` in the workspace (see Credential.agyModels and parseAgyModels).
  *
- * Claude and ChatGPT fall back to pi-ai's bundled catalog when the provider refuses.
+ * All of them fall back to pi-ai's bundled catalog when the provider gives no list.
  */
 
 export class ModelListError extends Schema.TaggedError<ModelListError>()("ModelListError", {
@@ -127,26 +129,20 @@ const fetchOpenRouter = getJson(
   ),
 );
 
-const bundledModels: Partial<Record<Provider, () => ReadonlyArray<{ id: string; name: string }>>> =
-  {
-    "claude-subscription": () => anthropicProvider().getModels(),
-    "codex-subscription": () => openaiCodexProvider().getModels(),
-    "anthropic-key": () => anthropicProvider().getModels(),
-  };
+const bundledModels: Record<Provider, () => ReadonlyArray<{ id: string; name: string }>> = {
+  "claude-subscription": () => anthropicProvider().getModels(),
+  "codex-subscription": () => openaiCodexProvider().getModels(),
+  "antigravity-subscription": () => googleProvider().getModels(),
+  "openrouter-key": () => openrouterProvider().getModels(),
+  "anthropic-key": () => anthropicProvider().getModels(),
+};
 
 /** The bundled list, for when the provider gives none. */
-export const catalog = (provider: Provider): ReadonlyArray<ProviderModel> => {
-  const bundled = bundledModels[provider]?.() ?? [];
-
-  // Dated snapshots ("claude-haiku-4-5-20251001") repeat their alias.
-  const listed = bundled
+export const catalog = (provider: Provider): ReadonlyArray<ProviderModel> =>
+  bundledModels[provider]()
+    // Dated snapshots ("claude-haiku-4-5-20251001") repeat their alias.
     .filter((model) => !/-\d{8}$/.test(model.id))
     .map((model): ProviderModel => ({ id: model.id, name: model.name }));
-
-  return listed.length > 0
-    ? listed
-    : DEFAULT_MODELS[provider].map((id): ProviderModel => ({ id, name: null }));
-};
 
 /** Model ids in `agy models` output: JSON when the CLI gives it, else one model per line. */
 export const parseAgyModels = (output: string): ReadonlyArray<ProviderModel> => {

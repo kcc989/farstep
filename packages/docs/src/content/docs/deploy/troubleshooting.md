@@ -21,6 +21,7 @@ description: Fix a deploy that fails, a sign-in that does not work, or a thread 
 | "That claim code was not accepted"            | Use the code in `~/.farstep/copies/<name>/.env` (`FARSTEP_CLAIM_CODE`), or the repository secret in a fork.        |
 | A new deployment asks for a token, not a code | It was claimed before the claim code was set. [Remove it](/deploy/update/#remove) and deploy again with the setup. |
 | A passkey does not work after a domain change | Sign in another way, then add a new passkey on the new address.                                                    |
+| "This web address is new to Farstep"          | Set the address as [`FARSTEP_DOMAIN`](/deploy/domain/) and deploy, or sign in there once with a device token.      |
 | You lost all your devices                     | Ask an admin for a **New sign-in link** in **Settings > Team**.                                                    |
 
 ## Threads

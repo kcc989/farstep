@@ -3,6 +3,7 @@ import { Api as ApiGroup } from "@farstep/contract/Api";
 import {
   authStepKind,
   knownModels,
+  type ProviderModels as ProviderModelList,
   MODEL_SETTINGS_LIMIT,
   type ModelChoice,
   Provider,
@@ -73,6 +74,7 @@ import {
   Entry,
   type ThreadSummary,
   ATTACHMENTS_FOLDER,
+  type Attachment,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
   isEmoji,
@@ -100,13 +102,20 @@ import * as Stream from "effect/Stream";
 import Credential from "./Credential.ts";
 import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
+import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as AgentMemory from "./lib/AgentMemory.ts";
 import * as ClaimCode from "./lib/ClaimCode.ts";
-import { API_DOMAIN, EMAIL_FROM, RESOURCE_PREFIX, senderAddress } from "./lib/DeployConfig.ts";
+import {
+  API_DOMAIN,
+  EMAIL_FROM,
+  RESOURCE_PREFIX,
+  senderAddress,
+  WEB_DOMAIN,
+} from "./lib/DeployConfig.ts";
 import { ArtifactId, isArtifactId, type PageChecks } from "@farstep/contract/Artifact";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
@@ -123,6 +132,7 @@ import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
 import type * as ChangeTools from "./lib/ChangeTools.ts";
+import * as GitHubHost from "./lib/GitHubHost.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
@@ -134,6 +144,7 @@ import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as CloudflareCosts from "./lib/CloudflareCost.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
+import * as DefaultModels from "./lib/DefaultModels.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
 import * as Aside from "./lib/Aside.ts";
@@ -274,6 +285,9 @@ const signInPage = (title: string, body: string) =>
   );
 
 const notFound = (what: string, id: string) => new NotFound({ what, id });
+
+/** Where a sign-in goes: the origin of another address of this deployment. */
+const CarryBody = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
 
 /** A short name for a new device: the one the client sent, else the browser's. */
 const deviceNameOf = (body: string, request: HttpServerRequest.HttpServerRequest) => {
@@ -438,6 +452,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
       FARSTEP_ACCOUNT_NAME: Config.String("FARSTEP_ACCOUNT_NAME").pipe(Config.withDefault("")),
       // Optional: the sender of magic links. Empty: no sign-in by email.
       FARSTEP_EMAIL_FROM: EMAIL_FROM,
+      // The web app's own domain, so sign-in works there from the first visit. Empty: workers.dev.
+      FARSTEP_DOMAIN: Config.map(WEB_DOMAIN, (host) => host ?? ""),
       // Where the agents' programs run (code mode).
       [CodeMode.BINDING]: Cloudflare.DurableObject("ProgramSandbox", {
         scriptName: programs.workerName,
@@ -475,6 +491,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
       );
 
       return value === "" || mailer === null ? null : value;
+    };
+
+    /** The web address set at deploy time; null when there is none. */
+    const webAddress = () => {
+      const host = Schema.decodeUnknownOption(Schema.String)(env["FARSTEP_DOMAIN"]).pipe(
+        Option.getOrElse(() => ""),
+      );
+
+      return host === "" ? null : `https://${host}`;
     };
 
     const users = yield* Users;
@@ -1706,16 +1731,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
         /** A stored repository's pipelines. Its name comes from a change of this project. */
         const pipelinesOf = (name: string) => pipelineOf(info.id, name).pipe(Effect.orDie);
 
+        const askGithub: GitHubWork.Call = (method, path, content) =>
+          stub.githubRequest(method, path, content);
+
+        const github = GitHubHost.make(askGithub);
+
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
-          githubRepos: onGithub,
-          github: (method, path, content) => stub.githubRequest(method, path, content),
-          githubLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
+          remotes: onGithub.map((slug) => ({ slug, host: github })),
+          jobLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
           open: (title, content) => stub.openChange(title, content),
           storedDiff: (id) => threads.getByName(id).changeDiff(),
           approve,
-          land: (id, head) => threads.getByName(id).landApproved(head, id === threadId),
+          land: (id, head) =>
+            threads.getByName(id).landApproved(head, id === threadId, info.mergeMethod ?? "auto"),
+          mergeMethod: info.mergeMethod ?? "auto",
           reviews: (id) => project.reviews(ThreadId.make(id)),
           checks: (repository, sha) =>
             pipelinesOf(repository).pipe(
@@ -1768,6 +1799,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
           approve,
           ask: (question, options) => stub.askOwner(question, options),
           react: (emoji, on) => stub.agentReact(emoji, on),
+          share: (paths, note) =>
+            Effect.gen(function* () {
+              const files: Array<Attachment> = [];
+
+              for (const path of paths) {
+                // A path that names no project file is one in the thread's workspace.
+                const known = path.startsWith("/") ? null : yield* project.file(path);
+
+                if (known !== null) {
+                  files.push(Share.attachmentOf(known, known.path));
+                  continue;
+                }
+
+                const stored = yield* stub.storeShared(path);
+
+                if (!stored.ok) return stored.reason;
+
+                const file = yield* project.file(stored.path);
+
+                if (file === null) return `${path} was not stored.`;
+
+                files.push(Share.attachmentOf(file, path));
+              }
+
+              return yield* stub.agentShare(files, note);
+            }),
         };
 
         const reply = yield* ProjectMcp.handle(
@@ -1778,7 +1835,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
             report: (report) => stub.keepReport(report),
             refusal: (tool) => stub.refusalOf(tool),
             threads: project.threads(),
-            start: (title, task) => project.agentStart(threadId, title, task),
+            start: (title, task, wanted) => project.agentStart(threadId, title, task, wanted),
+            act: (id, action) => {
+              const target = threads.getByName(id);
+
+              if (action === "stop") return target.stop("the project chat");
+
+              return action === "resolve" ? target.resolve() : target.reopen();
+            },
+            rename: (id, title) => threads.getByName(id).relabel({ title }),
+            conversation: (id, before) => threads.getByName(id).conversation(before),
             message: (to, message) =>
               project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`),
             issues: project.issues(),
@@ -1807,7 +1873,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
             startIssue: (number) => project.agentStartIssue(threadId, number),
             githubRepos: onGithub,
-            github: change.github,
+            github: askGithub,
             startGithubIssue: (key, title, task) =>
               project.agentStartGithubIssue(threadId, key, title, task),
           },
@@ -2851,6 +2917,113 @@ export default class Api extends Cloudflare.Worker<Api>()(
         yield* stub.markTitleDone();
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title not written", cause)));
 
+    /** Reads a provider's own list with the owner's credential, else the bundled one. */
+    const readProviderModels = (provider: Provider) =>
+      Effect.gen(function* () {
+        const ids = yield* owner().credentialIds();
+
+        const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
+          concurrency: 8,
+        });
+
+        // A working credential first; a failed one may still read a list.
+        const credential = infos
+          .flatMap((info) => (info !== null && info.provider === provider ? [info] : []))
+          .toSorted((a, b) => Number(a.status === "failed") - Number(b.status === "failed"))[0];
+
+        const agy =
+          provider === "antigravity-subscription" && credential !== undefined
+            ? credentials.getByName(credential.id).agyModels()
+            : null;
+
+        const grant =
+          agy !== null || credential === undefined
+            ? null
+            : yield* credentials
+                .getByName(credential.id)
+                .access()
+                .pipe(Effect.orElseSucceed(() => null));
+
+        const read = yield* (agy ?? ProviderModels.fetchLive(provider, grant)).pipe(
+          Effect.map((models) => ({
+            models: models.toSorted((a, b) => a.id.localeCompare(b.id)),
+            source: "provider" as const,
+            note: null,
+            checkedAt: Date.now(),
+          })),
+          Effect.catch((error) =>
+            Effect.logWarning("provider model list failed", provider, error.message).pipe(
+              Effect.as({
+                models: ProviderModels.catalog(provider),
+                source: "catalog" as const,
+                note: error.message,
+                checkedAt: Date.now(),
+              }),
+            ),
+          ),
+        );
+
+        return read;
+      });
+
+    /** Keeps a list for the default models. The bundled one is known without that. */
+    const keepDefaultList = (provider: Provider, list: ProviderModelList) =>
+      list.source === "provider"
+        ? owner().saveDefaultList(
+            provider,
+            list.models.map((model) => model.id),
+          )
+        : Effect.void;
+
+    /** Reads a provider's list for Settings, and keeps it. */
+    const saveProviderModels = (provider: Provider) =>
+      readProviderModels(provider).pipe(
+        Effect.tap((list) => owner().saveProviderModels(provider, list)),
+        Effect.tap((list) => keepDefaultList(provider, list)),
+      );
+
+    /** Reads the lists that the default models come from again, when it is time. */
+    const refreshDefaultLists = Effect.gen(function* () {
+      const infos = yield* Effect.forEach(
+        yield* owner().credentialIds(),
+        (id) => credentials.getByName(id).info(),
+        { concurrency: 8 },
+      );
+
+      const connected = new Set(
+        infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info.provider])),
+      );
+
+      const due = yield* owner().takeDueLists([...connected]);
+
+      yield* Effect.forEach(
+        due,
+        (provider) =>
+          Effect.gen(function* () {
+            // The list in Settings waits for its Refresh button, so it stays as it is. Only
+            // Antigravity's is shared with it: reading that one starts a workspace.
+            if (provider !== "antigravity-subscription")
+              return yield* keepDefaultList(provider, yield* readProviderModels(provider));
+
+            const kept = yield* owner().providerModels(provider);
+
+            if (kept === null) yield* saveProviderModels(provider);
+            else yield* keepDefaultList(provider, kept);
+          }),
+        { concurrency: 5, discard: true },
+      );
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("default models not read", cause)));
+
+    /** The owner's changes to the model list, with the default list they change. */
+    const modelSettings = Effect.gen(function* () {
+      const [settings, lists] = yield* Effect.all(
+        [owner().modelSettings(), owner().defaultLists()],
+        { concurrency: 2 },
+      );
+
+      return { ...settings, defaults: DefaultModels.defaultsOf(lists) };
+    });
+
     /** Chats that missed a title (no credential could write one then) get one later. */
     const sweepChatTitles = (
       list: ReadonlyArray<{
@@ -3341,6 +3514,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.deploys !== undefined) patch.deploys = payload.deploys;
 
+              if (payload.mergeMethod !== undefined) patch.mergeMethod = payload.mergeMethod;
+
               yield* onlyTeamThings(
                 [payload.model, payload.orchestratorModel],
                 payload.environmentId,
@@ -3377,8 +3552,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const keys = infos.filter((info) => info !== null);
               const project = yield* stub.get();
-              const model = Team.teamModel(project.model, keys);
-              const orchestratorModel = Team.teamModel(modelOf(project, "orchestrator"), keys);
+              const settings = yield* modelSettings;
+              const model = Team.teamModel(project.model, keys, settings);
+
+              const orchestratorModel = Team.teamModel(
+                modelOf(project, "orchestrator"),
+                keys,
+                settings,
+              );
 
               if (model === null || orchestratorModel === null)
                 return yield* new Invalid({
@@ -3651,7 +3832,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           LandThread: (payload) =>
             threadOf(payload.threadId).pipe(
-              Effect.flatMap(({ stub }) => stub.land()),
+              Effect.flatMap(({ stub, summary }) =>
+                projectOf(summary.projectId).pipe(
+                  Effect.flatMap((project) => project.get()),
+                  Effect.flatMap((project) => stub.land(project.mergeMethod ?? "auto")),
+                ),
+              ),
               Effect.flatMap((ok) =>
                 ok
                   ? Effect.void
@@ -4348,22 +4534,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return usage.flatMap((item) => (item === null ? [] : [item]));
             }),
 
-          GetModelSettings: () => owner().modelSettings(),
+          GetModelSettings: () =>
+            // The default models follow the providers without a wait: the next read has the news.
+            exec.waitUntil(refreshDefaultLists).pipe(Effect.andThen(modelSettings)),
 
           ListModelEfforts: () =>
-            owner()
-              .modelSettings()
-              .pipe(
-                Effect.map((settings) =>
-                  Provider.literals.flatMap((provider) =>
-                    knownModels(settings, provider).map((model) => ({
-                      provider,
-                      model,
-                      efforts: ModelEfforts.effortsOf(provider, model),
-                    })),
-                  ),
+            modelSettings.pipe(
+              Effect.map((settings) =>
+                Provider.literals.flatMap((provider) =>
+                  knownModels(settings, provider).map((model) => ({
+                    provider,
+                    model,
+                    efforts: ModelEfforts.effortsOf(provider, model),
+                  })),
                 ),
               ),
+            ),
 
           RefreshCard: ({ tool, input, date }) =>
             Cards.refresh(tool, input, date).pipe(
@@ -4375,56 +4561,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const kept = refresh === true ? null : yield* owner().providerModels(provider);
 
-              if (kept !== null) return kept;
-
-              const ids = yield* owner().credentialIds();
-
-              const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
-                concurrency: 8,
-              });
-
-              // A working credential first; a failed one may still read a list.
-              const credential = infos
-                .flatMap((info) => (info !== null && info.provider === provider ? [info] : []))
-                .toSorted(
-                  (a, b) => Number(a.status === "failed") - Number(b.status === "failed"),
-                )[0];
-
-              const agy =
-                provider === "antigravity-subscription" && credential !== undefined
-                  ? credentials.getByName(credential.id).agyModels()
-                  : null;
-
-              const grant =
-                agy !== null || credential === undefined
-                  ? null
-                  : yield* credentials
-                      .getByName(credential.id)
-                      .access()
-                      .pipe(Effect.orElseSucceed(() => null));
-
-              const read = yield* (agy ?? ProviderModels.fetchLive(provider, grant)).pipe(
-                Effect.map((models) => ({
-                  models: models.toSorted((a, b) => a.id.localeCompare(b.id)),
-                  source: "provider" as const,
-                  note: null,
-                  checkedAt: Date.now(),
-                })),
-                Effect.catch((error) =>
-                  Effect.logWarning("provider model list failed", provider, error.message).pipe(
-                    Effect.as({
-                      models: ProviderModels.catalog(provider),
-                      source: "catalog" as const,
-                      note: error.message,
-                      checkedAt: Date.now(),
-                    }),
-                  ),
-                ),
-              );
-
-              yield* owner().saveProviderModels(provider, read);
-
-              return read;
+              return kept ?? (yield* saveProviderModels(provider));
             }),
 
           SaveModelSettings: ({ settings }) => {
@@ -5474,6 +5611,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ? { origin: forwarded.toLowerCase(), prefix: "/api" }
           : { origin: `${scheme}://${host}`, prefix: "" },
         forwarded: valid,
+        domain: webAddress(),
+        api: `${scheme}://${host}`,
         email: emailFrom() !== null,
       };
     };
@@ -5705,7 +5844,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // The old one-token claim stays in step, for code that still reads it.
         yield* owner().claim(hash);
 
-        const ok = yield* people().claim(hash, site.site.origin);
+        const ok = yield* people().claim(hash, site.forwarded ? site.site.origin : null);
 
         return withCors(
           HttpServerResponse.text(ok ? "ok" : "already claimed\n", { status: ok ? 200 : 403 }),
@@ -5728,6 +5867,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
       Effect.gen(function* () {
         if (url.pathname.replace(/\/$/, "") === "/rpc" && request.method === "POST")
           return withCors(yield* yield* rpc);
+
+        // Carry this sign-in to another address of the deployment (see SignInOn in the web app).
+        if (url.pathname === "/sign-in-code" && request.method === "POST") {
+          const to = yield* request.text.pipe(
+            Effect.map(Schema.decodeUnknownOption(CarryBody)),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+          );
+
+          const { userId } = yield* currentCaller;
+
+          const code =
+            to === null ? null : yield* people().carryCode(userId, to.origin, webAddress());
+
+          return withCors(
+            code === null
+              ? HttpServerResponse.text("Farstep does not know that address.\n", { status: 403 })
+              : (yield* HttpServerResponse.json({ code })).pipe(
+                  HttpServerResponse.setHeader("cache-control", "no-store"),
+                ),
+          );
+        }
 
         // The Mac app's updates: latest.json, then the zip it names.
         const release = /^\/mac\/(latest\.json|[a-z][a-z0-9-]*-mac-\d+\.zip)$/.exec(url.pathname);

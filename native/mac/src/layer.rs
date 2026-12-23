@@ -240,8 +240,8 @@ pub fn row_menu(tx: &mut Tx, anchor: &str, project: &Project) {
 }
 
 /// The menu of the person who uses the app, at the foot of the sidebar: everything that belongs to
-/// them and not to one project.
-pub fn user_menu(tx: &mut Tx, anchor: &str) {
+/// them and not to one project. With several deployments it starts with those.
+pub fn user_menu(s: &State, tx: &mut Tx, anchor: &str) {
     let keyed = |id: &str, title: &str, keys: &str| {
         let item = PopupItem::new(id, title);
         match keys.parse() {
@@ -249,24 +249,47 @@ pub fn user_menu(tx: &mut Tx, anchor: &str) {
             Err(_) => item,
         }
     };
+    let here = crate::config::here().id;
+    // The place in the list names a row; the callback gets the ids as they were when it opened.
+    let ids: Vec<_> = s.deployments.iter().map(|one| one.id.clone()).collect();
+    let many = ids.len() > 1;
+    let known = s.deployments.iter().enumerate().filter(|_| many);
+    let known = known.map(|(at, one)| PopupItem::new(format!("to-{at}"), one.label()).checked(one.id == here));
     let menu = PopupMenu::new()
+        .items(known)
+        .item(PopupItem::new("add-deployment", "Add a deployment…"))
+        .separator()
         .item(keyed("settings", "Settings", "mod+,"))
         .item(PopupItem::new("plugins", "Plugins"))
         .item(PopupItem::new("usage", "Usage"))
         .item(keyed("keys", "Keyboard shortcuts", "mod+/"))
         .separator()
         .item(PopupItem::new("sign-out", "Sign out"));
-    tx.popup_menu(menu, anchor, |s: &mut State, picked, _| match picked {
+    tx.popup_menu(menu, anchor, move |s: &mut State, picked, tx| match picked {
+        Some("add-deployment") => {
+            go(s, Route::Account);
+            if s.account.form != Some(crate::account::Form::Deployment) {
+                crate::account::toggle(s, crate::account::Form::Deployment);
+            }
+            tx.focus("deployment-address", false);
+        }
         Some("settings") => crate::window::open_settings(s),
         Some("plugins") => go(s, Route::Plugins(None, crate::plugins::Part::Connections)),
         Some("usage") => go(s, Route::Usage),
         Some("keys") => s.layer = Some(Layer::Keys),
         Some("sign-out") => {
-            // Account says that it is signed out, and how to sign in again.
-            go(s, Route::Account);
-            crate::app::sign_out(s);
+            // The last one: Account says that it is signed out, and how to sign in again.
+            if s.deployments.len() < 2 {
+                go(s, Route::Account);
+            }
+            crate::deployments::sign_out(s, crate::config::here().id);
         }
-        _ => {}
+        Some(row) => {
+            if let Some(id) = row.strip_prefix("to-").and_then(|at| ids.get(at.parse::<usize>().ok()?)) {
+                crate::deployments::switch(s, id.clone());
+            }
+        }
+        None => {}
     });
 }
 
@@ -285,6 +308,7 @@ pub fn pin(s: &mut State, id: String, pinned: bool) {
     project.pinned = Some(Some(pinned));
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id,
         name: None,
         instructions: None,
@@ -323,6 +347,7 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
     crate::window::tell_page(s);
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id.to_owned(),
         name: None,
         instructions: None,
@@ -349,6 +374,7 @@ pub fn rename_chat(s: &mut State) {
     chat.name.clone_from(&name);
     let payload = UpdateProjectPayload {
         deploys: None,
+        merge_method: None,
         project_id: id,
         name: Some(Some(name)),
         instructions: None,

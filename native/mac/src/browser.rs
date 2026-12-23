@@ -22,6 +22,8 @@ pub struct Handoff {
     pub web: String,
     pub access: String,
     pub token: String,
+    /// The address of the Api itself, when the web app names it.
+    pub direct: Option<String>,
 }
 
 /// 32 hex characters no other page can guess.
@@ -56,13 +58,27 @@ pub fn sign_in(web: &str, cancel: &AtomicBool) -> Result<Handoff, String> {
         match listener.accept() {
             Ok((stream, _)) => {
                 if let Some(handoff) = answer(stream, &state) {
-                    return Ok(handoff);
+                    let direct = direct_of(&handoff);
+                    return Ok(Handoff { direct, ..handoff });
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(200)),
             Err(e) => return Err(e.to_string()),
         }
     }
+}
+
+/// What the web app's `/config.json` says the Api's own address is.
+fn direct_of(handoff: &Handoff) -> Option<String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(10))).build().into();
+    let mut request = agent.get(format!("{}/config.json", handoff.web));
+    if !handoff.access.is_empty() {
+        request = request.header("cf-access-token", &handoff.access);
+    }
+    let text = request.call().ok()?.body_mut().read_to_string().ok()?;
+    let served: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let direct = served.get("sandboxUrl")?.as_str()?.trim_end_matches('/');
+    (!direct.is_empty()).then(|| direct.to_owned())
 }
 
 /// Reads one request; replies to the browser. `Some` only for the callback with our state.
@@ -105,7 +121,8 @@ fn parse(line: &str, state: &str) -> Option<Handoff> {
     if !(web.starts_with("https://") || web.starts_with("http://localhost")) {
         return None;
     }
-    Some(Handoff { web, access: value("access").unwrap_or_default(), token: value("token").unwrap_or_default() })
+    let (access, token) = (value("access").unwrap_or_default(), value("token").unwrap_or_default());
+    Some(Handoff { web, access, token, direct: None })
 }
 
 /// Percent-decoding of a query value (`+` is a space).
@@ -133,18 +150,6 @@ fn decode(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// Saves what the browser handed back: the server is the web app's `/api`.
-pub fn store(handoff: &Handoff) -> std::io::Result<()> {
-    let mut saved = crate::config::read();
-    saved.api_url = Some(format!("{}/api", handoff.web));
-    saved.web_url = Some(handoff.web.clone());
-    if !handoff.token.is_empty() {
-        saved.token = Some(handoff.token.clone());
-    }
-    saved.access_token = (!handoff.access.is_empty()).then(|| handoff.access.clone());
-    crate::config::write(&saved)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,7 +159,12 @@ mod tests {
         let line = "GET /callback?state=abc&access=a.b.c&web=https%3A%2F%2Fweb.example&token=t%2B1 HTTP/1.1\r\n";
         assert_eq!(
             parse(line, "abc"),
-            Some(Handoff { web: "https://web.example".into(), access: "a.b.c".into(), token: "t+1".into() })
+            Some(Handoff {
+                web: "https://web.example".into(),
+                access: "a.b.c".into(),
+                token: "t+1".into(),
+                direct: None
+            })
         );
         assert_eq!(parse(line, "other"), None);
         assert_eq!(parse("GET /favicon.ico HTTP/1.1", "abc"), None);

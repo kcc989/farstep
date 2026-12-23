@@ -2,10 +2,11 @@
  * Auto-fix for a worker thread's own pull request, as in Claude Code's "auto-fix":
  * while it is on, the thread looks at the PR every few minutes and runs a turn
  * when CI fails on the newest commit or a reviewer leaves a comment. This file
- * holds the GitHub shapes and the pure decision; Thread.ts does the requests.
+ * holds the pure decision; Thread.ts asks the Git host.
  */
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
+import type { Pull, Remark } from "./GitHost.ts";
 import type { Check } from "./GitHubCi.ts";
 
 /** How often the thread looks at its PR while auto-fix is on. */
@@ -19,35 +20,6 @@ export const MAX_CI_ROUNDS = 3;
  * token), so they never wake the thread.
  */
 export const MARKER = "<!-- farstep -->";
-
-const User = Schema.Struct({ login: Schema.String, type: Schema.String });
-
-export const Pull = Schema.Struct({
-  state: Schema.String,
-  merged: Schema.Boolean,
-  head: Schema.Struct({ sha: Schema.String }),
-});
-
-export const ReviewComment = Schema.Struct({
-  user: Schema.NullOr(User),
-  body: Schema.String,
-  path: Schema.String,
-  line: Schema.NullOr(Schema.Number),
-  created_at: Schema.String,
-});
-
-export const IssueComment = Schema.Struct({
-  user: Schema.NullOr(User),
-  body: Schema.String,
-  created_at: Schema.String,
-});
-
-export const Review = Schema.Struct({
-  user: Schema.NullOr(User),
-  body: Schema.NullOr(Schema.String),
-  state: Schema.String,
-  submitted_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
-});
 
 /** What the thread remembers between looks. */
 export const Seen = Schema.Struct({
@@ -68,11 +40,9 @@ export const fresh = (now: number): Seen => ({
 });
 
 export type Input = {
-  readonly pull: typeof Pull.Type;
+  readonly pull: Pick<Pull, "state" | "head">;
   readonly checks: ReadonlyArray<Check>;
-  readonly reviewComments: ReadonlyArray<typeof ReviewComment.Type>;
-  readonly issueComments: ReadonlyArray<typeof IssueComment.Type>;
-  readonly reviews: ReadonlyArray<typeof Review.Type>;
+  readonly remarks: ReadonlyArray<Remark>;
 };
 
 export type Decision = Data.TaggedEnum<{
@@ -96,15 +66,25 @@ export const Decision = Data.taggedEnum<Decision>();
 const clip = (text: string, max: number) =>
   text.length > max ? `${text.slice(0, max)}…` : text.trim();
 
-const own = (body: string | null) => body !== null && body.includes(MARKER);
+const describe = (remark: Remark) => {
+  const text = clip(remark.text, 2000);
+
+  switch (remark.kind) {
+    case "review":
+      return `${remark.who} (review, ${remark.result}): ${text}`;
+    case "line":
+      return `${remark.who} on ${remark.path}${remark.line === null ? "" : `:${remark.line}`}: ${text}`;
+    case "talk":
+      return `${remark.who}: ${text}`;
+  }
+};
 
 /** Decide what to do after one look at the PR. */
 export const decide = (input: Input, seen: Seen, url: string): Decision => {
-  if (input.pull.merged) return Decision.Stop({ reason: "merged" });
+  if (input.pull.state === "merged" || input.pull.state === "closed")
+    return Decision.Stop({ reason: input.pull.state });
 
-  if (input.pull.state !== "open") return Decision.Stop({ reason: "closed" });
-
-  const sha = input.pull.head.sha;
+  const sha = input.pull.head;
 
   const pending = input.checks.some((check) => check.state === "pending");
   const failed = input.checks.filter((check) => check.state === "failure");
@@ -113,38 +93,17 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
   let next: Seen = green ? { ...seen, rounds: 0, failedSha: null } : seen;
 
   const since = Date.parse(seen.since);
-  const after = (at: string | null | undefined) => at != null && Date.parse(at) > since;
 
-  const comments = [
-    ...input.reviewComments
-      .filter((comment) => after(comment.created_at) && !own(comment.body))
-      .map((comment) => ({
-        at: comment.created_at,
-        text: `${comment.user?.login ?? "someone"} on ${comment.path}${comment.line === null ? "" : `:${comment.line}`}: ${clip(comment.body, 2000)}`,
-      })),
-    ...input.reviews
-      .filter(
-        (review) =>
-          after(review.submitted_at) &&
-          review.body !== null &&
-          review.body.trim() !== "" &&
-          !own(review.body),
-      )
-      .map((review) => ({
-        at: review.submitted_at ?? "",
-        text: `${review.user?.login ?? "someone"} (review, ${review.state.toLowerCase()}): ${clip(review.body ?? "", 2000)}`,
-      })),
-    // Bots post deploy previews and the like in the conversation; only people count there.
-    ...input.issueComments
-      .filter(
-        (comment) =>
-          after(comment.created_at) && comment.user?.type !== "Bot" && !own(comment.body),
-      )
-      .map((comment) => ({
-        at: comment.created_at,
-        text: `${comment.user?.login ?? "someone"}: ${clip(comment.body, 2000)}`,
-      })),
-  ].toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const comments = input.remarks
+    .filter(
+      (remark) =>
+        Date.parse(remark.at) > since &&
+        remark.text.trim() !== "" &&
+        !remark.text.includes(MARKER) &&
+        // Bots post deploy previews and the like in the conversation; only people count there.
+        !(remark.kind === "talk" && remark.bot),
+    )
+    .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   const newCi = !pending && failed.length > 0 && seen.failedSha !== sha;
 
@@ -178,7 +137,7 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
   if (comments.length > 0) {
     parts.push(
       "New review comments:",
-      ...comments.map((comment) => `- ${comment.text}`),
+      ...comments.map((comment) => `- ${describe(comment)}`),
       "Make the changes the comments ask for when they are right. If one is unclear, wrong or larger than this pull request, do not change the code for it; reply on GitHub to say why.",
     );
   }

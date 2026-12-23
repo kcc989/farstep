@@ -6,7 +6,7 @@ import {
   patchControls,
   resolveControls,
 } from "@farstep/contract/Controls";
-import type { ModelChoice } from "@farstep/contract/Credential";
+import { type ModelChoice, offerFor, offersOf } from "@farstep/contract/Credential";
 import {
   IssueId,
   McpConnectionId,
@@ -61,6 +61,7 @@ import {
   Entry,
   ThreadSummary,
   type Attachment,
+  type Forwarded,
   type Notification,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -94,6 +95,7 @@ import * as Learn from "./lib/Learn.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
+import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
 import * as Reviews from "./lib/Reviews.ts";
@@ -105,6 +107,7 @@ import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
+import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
 /** Runs one MCP event subscription's tick; set once the events host exists. */
@@ -253,6 +256,7 @@ export type ProjectPatch = {
       | "icon"
       | "hue"
       | "deploys"
+      | "mergeMethod"
   ]?: ProjectInfo[K];
 };
 
@@ -1163,11 +1167,21 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const project = yield* info;
 
-          yield* threads
-            .getByName(project.orchestratorId)
-            .note(
-              Entry.cases.Report.make({ id: "", at: 0, threadId: next.id, report: next.report }),
-            );
+          // A report without its pictures is better than none.
+          const shown = yield* threads
+            .getByName(next.id)
+            .sharedLately()
+            .pipe(Effect.catchCause(() => Effect.succeed([])));
+
+          yield* threads.getByName(project.orchestratorId).note(
+            Entry.cases.Report.make({
+              id: "",
+              at: 0,
+              threadId: next.id,
+              report: next.report,
+              attachments: shown,
+            }),
+          );
         });
 
       /* ---------- Linear agent sessions ---------- */
@@ -1221,6 +1235,8 @@ This project is shared, so it has no general memory: use only the project scope,
         source: MessageSource,
         attachments: ReadonlyArray<Attachment> = [],
         author?: Author,
+        forwarded?: Forwarded,
+        setup?: ThreadSetup.Setup,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -1236,6 +1252,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
           yield* kv.put(ThreadSummary, `thread:${id}`, summary);
           yield* notePerson(id, author);
+
+          // Before the first message, so its turn runs on them.
+          if (setup !== undefined && setup.model !== null)
+            yield* worker.setModel(yield* runsOn(setup.model, "code"));
+
+          if (setup !== undefined && setup.effort !== null)
+            yield* worker.setControls({ effort: setup.effort });
+
           yield* worker.send(
             task,
             requestId,
@@ -1244,6 +1268,7 @@ This project is shared, so it has no general memory: use only the project scope,
             attachments,
             author,
             source,
+            forwarded,
           );
 
           return summary;
@@ -1707,17 +1732,58 @@ This project is shared, so it has no general memory: use only the project scope,
           return { ok: true as const, sender };
         });
 
+      /** The model and effort that the project chat names, from the owner's list of models. */
+      const setupOf = (wanted: ThreadSetup.Wanted) =>
+        Effect.gen(function* () {
+          if (wanted.model === undefined && wanted.effort === undefined)
+            return { ok: true as const, setup: { model: null, effort: null } };
+
+          const [working, settings, lists] = yield* Effect.all(
+            [workingCredentials, owner.modelSettings(), owner.defaultLists()],
+            { concurrency: 3 },
+          );
+
+          const offers = offersOf(
+            { ...settings, defaults: DefaultModels.defaultsOf(lists) },
+            working,
+          );
+
+          return ThreadSetup.choose(
+            wanted,
+            offers,
+            offerFor(offers, modelOf(yield* info, "worker")),
+          );
+        });
+
       /**
-       * The project chat hands work to a thread, for the message that it answers now: the
-       * thread gets that message's files and author. The same call twice is one call.
+       * The project chat hands work to a thread, for the message that it answers now. The
+       * thread gets a person's message word for word, with its files and author, and `note`
+       * as what the chat adds. When no person wrote it, `note` is the whole task. The same
+       * call twice is one call.
        */
-      const routeFromChat = (decision: Routing.RouteDecision, task: string) =>
+      const routeFromChat = (
+        decision: Routing.RouteDecision,
+        note: string,
+        wanted: ThreadSetup.Wanted = {},
+      ) =>
         Effect.gen(function* () {
           const project = yield* info;
           const chat = threads.getByName(project.orchestratorId);
           const asked = yield* chat.asked();
 
           if (asked === null) return refused("no message is being answered now");
+
+          const passesOn = asked.words.trim() !== "" || asked.attachments.length > 0;
+          const problem = Routing.noteProblem(note, passesOn);
+
+          if (problem !== null) return refused(problem);
+
+          const chosen = yield* setupOf(wanted);
+
+          if (!chosen.ok) return refused(chosen.reason);
+
+          const task = passesOn ? asked.words : note;
+          const forwarded = passesOn ? { note } : undefined;
 
           const target =
             decision.threadId === null
@@ -1729,7 +1795,7 @@ This project is shared, so it has no general memory: use only the project scope,
           if (decision.threadId !== null && target === undefined)
             return refused(`no worker thread has the id ${decision.threadId}`);
 
-          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${task}`)}`;
+          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${note}`)}`;
           const key = `routes:${asked.requestId}`;
           const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
 
@@ -1745,6 +1811,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (target !== undefined) {
             yield* notePerson(target.id, asked.author);
+
+            // A resolved thread runs nothing, so the message would wait there for ever.
+            if (target.state === "Resolved") yield* threads.getByName(target.id).reopen();
+
             yield* threads
               .getByName(target.id)
               .send(
@@ -1755,6 +1825,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 asked.attachments,
                 asked.author,
                 "route",
+                forwarded,
               );
           }
 
@@ -1767,6 +1838,8 @@ This project is shared, so it has no general memory: use only the project scope,
               "route",
               asked.attachments,
               asked.author,
+              forwarded,
+              chosen.setup,
             ));
 
           yield* chat.note(
@@ -2366,7 +2439,7 @@ This project is shared, so it has no general memory: use only the project scope,
          * task from one thread is the same thread. Starts by workers are limited by thread
          * and by project, so agents that start each other stop.
          */
-        agentStart: (from: string, title: string, task: string) =>
+        agentStart: (from: string, title: string, task: string, wanted: ThreadSetup.Wanted) =>
           Effect.gen(function* () {
             const caller = yield* starterOf(from);
 
@@ -2375,7 +2448,11 @@ This project is shared, so it has no general memory: use only the project scope,
             const { sender } = caller;
 
             if (sender.kind === "orchestrator")
-              return yield* routeFromChat({ ...Routing.ANSWER, action: "new", title, task }, task);
+              return yield* routeFromChat(
+                { ...Routing.ANSWER, action: "new", title, task },
+                task,
+                wanted,
+              );
 
             const requestId = `agent:${sender.id}:${textKey(`${title}|${task}`)}`;
             const before = yield* kv.get(ThreadId, `starting:${requestId}`);

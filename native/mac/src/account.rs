@@ -31,6 +31,10 @@ pub enum Form {
     Invite,
     Limit,
     Key(KeyFor),
+    /// The address of one more deployment.
+    Deployment,
+    /// The name of the deployment with this id.
+    Rename(Option<String>),
 }
 
 #[derive(Debug, Default)]
