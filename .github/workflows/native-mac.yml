@@ -15,6 +15,7 @@ on:
       - packages/web/src/ui/Icons.ts
       - packages/web/public/logos/**
       - scripts/native-gen.ts
+      - scripts/mac-flows.ts
       - .github/workflows/native-mac.yml
   push:
     branches: [main]
@@ -70,6 +71,18 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --locked
+      # Clicks through the app with no window, on the sample data of scripts/dev-api.ts.
+      - name: Scripted flows
+        run: |
+          cargo build --locked
+          cd ../.. && bun scripts/mac-flows.ts
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: mac-flows
+          path: |
+            test-results/mac/*.png
+          if-no-files-found: ignore
 
   macos:
     # Never for a pull request: this job holds the Apple secrets. In a private copy of the

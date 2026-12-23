@@ -5670,6 +5670,9 @@
                             "additionalProperties": false
                           }
                         },
+                        "shell": {
+                          "type": "boolean"
+                        },
                         "reactions": {
                           "type": "array",
                           "items": {
@@ -7675,6 +7678,9 @@
                                 "additionalProperties": false
                               }
                             },
+                            "shell": {
+                              "type": "boolean"
+                            },
                             "reactions": {
                               "type": "array",
                               "items": {
@@ -9676,6 +9682,9 @@
                               ],
                               "additionalProperties": false
                             }
+                          },
+                          "shell": {
+                            "type": "boolean"
                           },
                           "reactions": {
                             "type": "array",

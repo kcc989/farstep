@@ -16,19 +16,22 @@ bun scripts/test-deploy.ts sweep                    # remove those whose hours a
 In GitHub: put the label `diag` on a pull request, or Actions > **Test deployment** > Run
 workflow, with the settings as JSON. Runs do not wait for each other.
 
+The checks `scenarios` and `search` play the web app in a browser. They run each night, and only
+when you ask for them: [scenarios.md](scenarios.md).
+
 ## Settings
 
 `--config` takes a file or JSON. Everything has a default.
 
-| Setting    | What                                                                                                  | Default                              |
-| ---------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `hours`    | How long it may live, 1 to 72                                                                         | 2                                    |
-| `keep`     | `run` leaves it for its hours, so that you can look at it                                             | `false`                              |
-| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key   | `OPENROUTER_API_KEY`, when it is set |
-| `models`   | The only OpenRouter models it offers, first choice first                                              | `deepseek/deepseek-v4.1-flash-1214`  |
-| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`) | none                                 |
-| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, and `optional` when a failure is only shown      | all but `artifacts`                  |
-| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                    | none                                 |
+| Setting    | What                                                                                                  | Default                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| `hours`    | How long it may live, 1 to 72                                                                         | 2                                           |
+| `keep`     | `run` leaves it for its hours, so that you can look at it                                             | `false`                                     |
+| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key   | `OPENROUTER_API_KEY`, when it is set        |
+| `models`   | The only OpenRouter models it offers, first choice first                                              | `deepseek/deepseek-v4.1-flash-1214`         |
+| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`) | none                                        |
+| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, and `optional` when a failure is only shown      | all that talk to the server but `artifacts` |
+| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                    | none                                        |
 
 ```json
 {
@@ -44,6 +47,13 @@ workflow, with the settings as JSON. Runs do not wait for each other.
 
 The name, the domains and Cloudflare Access cannot be set, and a `.env` in the folder does not
 set them either: they would reach what belongs to production.
+
+## The first run
+
+The check `first-run` (`scripts/first-run.ts`) is the person who just installed Farstep. In a browser
+it opens the claim link, connects a model, adds a passkey, gets an answer, signs out and signs in
+again. It needs a deployment with no owner, so it runs alone: `{"checks":[{"name":"first-run"}]}`.
+The pictures of each screen are in the artifact `test-results` of the run.
 
 ## Removal
 

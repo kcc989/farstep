@@ -431,3 +431,99 @@ export const AccountPage = Html.component({
       AddPasskey.layer,
     ]),
   );
+
+/* ---------- The welcome flow's step ---------- */
+
+const SignInMessage = UiSchema.TaggedEnum({
+  ChangedName: { value: Schema.String },
+  ClickedAdd: {},
+  Added: { error: Schema.NullOr(Schema.String) },
+  Saved: {},
+});
+
+/** The name of a person who has not given one (server: Auth.addMember). */
+const NO_NAME = "Owner";
+
+/**
+ * A name and a passkey for the person who just claimed the deployment. Until there is a
+ * passkey, only the token in this browser's storage gets them in.
+ */
+export const SignInStep = Html.component({
+  name: "SignInStep",
+  model: Schema.Struct({
+    /** Null until it is edited. */
+    name: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String),
+  }),
+  message: SignInMessage,
+  queries: { me: { query: GetMe, args: () => ({}) } },
+})
+  .make({
+    init: () => ({ name: null, error: null }),
+    update: {
+      ChangedName: ($, { value }) => $.evolve({ name: value }),
+      // Both at once: Safari lets a page ask for a passkey only right after the click.
+      ClickedAdd: ($) => {
+        const me = AsyncResult.getOrElse($.queries.me, () => null)?.member;
+        const typed = ($.model.name ?? "").trim();
+
+        const add = AddPasskey.make({ name: typed }).pipe(
+          Command.map((error) => SignInMessage.Added({ error })),
+        );
+
+        const next = $.evolve({ error: null });
+
+        return me === undefined || typed === "" || typed === me.name
+          ? next.run(add)
+          : next.run(
+              add,
+              UpdateMe.make({ name: typed, email: me.email }).pipe(
+                Command.match({
+                  onSuccess: () => SignInMessage.Saved(),
+                  onFailure: () => SignInMessage.Saved(),
+                }),
+              ),
+            );
+      },
+      Added: ($, { error }) => $.evolve({ error }),
+      Saved: ($) => $.model,
+    },
+    view: (h, model) => {
+      const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
+
+      if (me === null) return h.p.class("muted").children("Loading…");
+
+      if (me.passkeys + me.providers.length > 0)
+        return h.p
+          .class("welcome-done")
+          .attr("role", "status")
+          .children(icon(h, "check", 16, 2.2), `You can sign in again as ${me.name}.`);
+
+      return h.form
+        .class("welcome-account")
+        .on("submit", SignInMessage.ClickedAdd(), { preventDefault: true })
+        .children(
+          h.label.class("field").children(
+            h.span.class("field-label small").children("Your name"),
+            h.input
+              .attr("autocomplete", "name")
+              .value(model.name ?? (me.name === NO_NAME ? "" : me.name))
+              .on("input", ({ value }) => SignInMessage.ChangedName({ value })),
+          ),
+          h.button
+            .class("button button-primary")
+            .attr("type", "submit")
+            .disabled(h.isRunning(AddPasskey))
+            .children(icon(h, "key", 16), "Add a passkey"),
+          model.error === null
+            ? null
+            : h.p
+                .class("bad")
+                .attr("role", "alert")
+                .children(
+                  `The passkey was not added (${model.error.replace(/\.$/, "")}). Try again, or do it later in Settings > Account.`,
+                ),
+        );
+    },
+  })
+  .pipe(Component.provide([GetMe.layer, UpdateMe.layer, AddPasskey.layer]));

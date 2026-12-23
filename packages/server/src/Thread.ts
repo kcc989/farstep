@@ -52,6 +52,7 @@ import {
   type McpInputAnswer,
   type WorkerReport,
   compactCommand,
+  shellCommand,
   isEmoji,
   type Reaction,
   autoFixes,
@@ -152,6 +153,7 @@ import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
 import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
+import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -362,6 +364,8 @@ const Meta = Schema.Struct({
   controls: Schema.optionalKey(Controls),
   /** What people wrote to each other since the last turn, for the next one. */
   heard: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Commands that people ran with `!` since the last turn, with their output, for the next one. */
+  ran: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Emoji that people put on the agent's messages since the last turn, for the next one. */
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
   /** The forwarded part of the message that a rewind removed, for the one that replaces it. */
@@ -494,7 +498,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
           : Team.withAuthor(value.text, value.author),
       ],
       Assistant: (value) => [
-        `You: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
+        `${value.shell === true ? "Output of the owner's command" : "You"}: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
         ...(value.reactions ?? []).map(
           (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
         ),
@@ -640,6 +644,21 @@ const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | 
 
   return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
 };
+
+/** The command of a message with `!`. Only a person runs one, and only where a workspace is. */
+const shellIn = (
+  current: Meta,
+  item: Pick<Queued, "requestId" | "source" | "text" | "forwarded">,
+) =>
+  current.summary.kind === "worker" && sourceOf(item) === "person" && item.forwarded === undefined
+    ? shellCommand(item.text)
+    : null;
+
+/** Says that the marks of this entry are from before a command with `!`, not an agent's turn. */
+const shellMarkKey = (seq: number) => `shell-mark:${seq}`;
+
+/** The commands with `!` that a thread keeps for its next turn. */
+const RAN_LIMIT = 10;
 
 /** The messages between people that a thread keeps for its next turn. */
 const HEARD_LIMIT = 100;
@@ -892,7 +911,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       } | null = null;
 
       /** The agent at work on the turn. `live` can go before the turn ends, as for a new model. */
-      let active: AgentSession | null = null;
+      let active: Pick<AgentSession, "stop"> | null = null;
 
       /** Held while the agent is asked to take a waiting message, so nobody takes it back then. */
       const offering = yield* Semaphore.make(1);
@@ -2472,12 +2491,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        */
       const joinWaiting = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
-          const next = (yield* meta).queue[0];
+          const waits = yield* meta;
+          const next = waits.queue[0];
 
           if (session.join === undefined || next?.waiting !== true) return;
 
           // A command is a turn of its own.
-          if (next.text.startsWith("/")) return;
+          if (next.text.startsWith("/") || shellIn(waits, next) !== null) return;
 
           const taken = yield* session.join({
             text: spoken(next),
@@ -2685,10 +2705,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             : marks;
         });
 
-      /** The marks of the last turn that started. */
-      const lastMarks = kv
-        .list(Marks, MARKS, { reverse: true, limit: 1 })
-        .pipe(Effect.map((rows) => rows[0]?.[1] ?? null));
+      /** The marks of the agent's last turn that started. A command with `!` is not one. */
+      const lastMarks = Effect.gen(function* () {
+        for (const [key, marks] of yield* kv.list(Marks, MARKS, { reverse: true, limit: 50 })) {
+          const command = yield* state.storage
+            .get<boolean>(shellMarkKey(Number(key.slice(MARKS.length))))
+            .pipe(Effect.orDie);
+
+          if (command !== true) return marks;
+        }
+
+        return null;
+      });
 
       /** Keep what the turn changed: the workspace stops when nobody uses it. */
       const keepTurnDiffs = (current: Meta) =>
@@ -2756,10 +2784,84 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Semaphore.withPermit(filesLock),
         );
 
+      /** The state that a turn found, for one that did no work. */
+      const settleBack = (report: WorkerReport | null, changes: ReadonlyArray<ThreadChange>) =>
+        report === null
+          ? setState("Idle")
+          : setState(stateOfReport(report, changes), Report.waitingReasonOf(report));
+
+      /** Run a person's command in the workspace. The agent reads the output with the next message. */
+      const runShell = (turn: Turn, command: string) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const choice = choiceOf(current);
+
+          const info =
+            choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+          // It can have done its work before the crash, so it does not run twice.
+          if (turn.attempt > 0) {
+            yield* append(
+              Entry.cases.Notice.make({
+                id: "",
+                at: 0,
+                text: "The connection to the workspace broke while the command ran. It may have finished. Run it again if you need the output.",
+              }),
+            );
+
+            yield* settleBack(current.summary.report, changesOf(current.summary));
+
+            return;
+          }
+
+          active = { stop: shIn(ShellCommand.STOP).pipe(Effect.ignore) };
+
+          yield* ensureContainer(info?.provider ?? "openrouter-key");
+
+          if (!(yield* stands(turn))) return;
+
+          yield* state.storage.put(shellMarkKey(current.seq), true).pipe(Effect.orDie);
+          yield* markFiles(current, current.seq);
+
+          const now = yield* meta;
+
+          if (now.turn?.requestId !== turn.requestId) return;
+
+          yield* saveMeta({ ...now, turn: { ...now.turn, attempt: 1 } });
+
+          const { exitCode, output } = yield* shIn(ShellCommand.run(command));
+
+          // A stopped command says so with the stop.
+          if (!(yield* stands(turn))) return;
+
+          const ran = { command, exitCode, output };
+
+          yield* append(
+            Entry.cases.Assistant.make({
+              id: "",
+              at: 0,
+              text: ShellCommand.shown(ran),
+              shell: true,
+            }),
+          );
+
+          const after = yield* meta;
+
+          yield* saveMeta({
+            ...after,
+            ran: [...(after.ran ?? []), ShellCommand.told(ran)].slice(-RAN_LIMIT),
+          });
+          yield* settleBack(after.summary.report, changesOf(after.summary));
+        });
+
       /** Run the current turn to its end, or resume it after a crash. */
       const runTurn = (turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
+          const shell = shellIn(current, turn);
+
+          if (shell !== null) return yield* runShell(turn, shell);
+
           const { session, provider, promptKey } = yield* sessionFor(current);
 
           active = session;
@@ -2913,16 +3015,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // `/compact` changes only the context: no report, push or memory, and the state goes back.
           // The same for an emoji as the whole answer; a delivery before this one may have worked.
           if (compacting || (silent && reacted && !worked && turn.attempt === 0)) {
-            const report = current.summary.report;
-
-            yield* report === null
-              ? setState("Idle")
-              : setState(
-                  stateOfReport(report, changesOf(current.summary)),
-                  Report.waitingReasonOf(report),
-                );
-
-            return;
+            return yield* settleBack(current.summary.report, changesOf(current.summary));
           }
 
           const done = (yield* meta).turn ?? turn;
@@ -3088,8 +3181,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             failures: 0,
           };
 
-          // `/compact` leaves the carry for the next real message.
-          if (compactCommand(next.text) !== null) {
+          // `/compact` and `!` leave the carry for the next real message.
+          if (compactCommand(next.text) !== null || shellIn(current, next) !== null) {
             yield* saveMeta({ ...current, turn, queue: rest });
 
             if (next.waiting === true) yield* showWaited(next);
@@ -3155,6 +3248,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (hears && (now.heard ?? []).length > 0)
               turn = { ...turn, prefix: `${turn.prefix ?? ""}${Team.heardBlock(now.heard ?? [])}` };
 
+            if (hears)
+              turn = {
+                ...turn,
+                prefix: `${turn.prefix ?? ""}${ShellCommand.block(now.ran ?? [])}`,
+              };
+
             const news = hears ? (now.reacted ?? []) : [];
 
             if (news.length > 0) {
@@ -3174,6 +3273,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               turn,
               queue: now.queue.slice(1),
               heard: hears ? [] : (now.heard ?? []),
+              ran: hears ? [] : (now.ran ?? []),
               reacted: hears ? [] : (now.reacted ?? []),
             });
 
@@ -5364,6 +5464,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
               carry: carryOf(kept, "rewound"),
+              ran: [],
               reacted: (current.reacted ?? []).filter((item) => Number(item.entryId) < from),
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
             };

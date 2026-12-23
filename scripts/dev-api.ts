@@ -131,6 +131,7 @@ import {
   Entry,
   type Notification,
   sharedEntriesOf,
+  shellCommand,
   ThreadEvent,
   type ThreadShare,
   type ThreadSummary,
@@ -2333,6 +2334,22 @@ const reply = (threadId: string, text: string) =>
     yield* Effect.sleep("1200 millis");
 
     const thread = threads.get(threadId);
+    const command = thread?.summary.kind === "worker" ? shellCommand(text) : null;
+
+    // No workspace here: the output is made up.
+    if (command !== null) {
+      yield* append(
+        threadId,
+        Entry.cases.Assistant.make({
+          id: id("e"),
+          at: Date.now(),
+          text: `\`\`\`text\n(${command})\n 12 pass\n 1 fail\n\`\`\`\n\nExit code 1.`,
+          shell: true,
+        }),
+      );
+
+      return yield* setState(threadId, "Idle");
+    }
 
     const conversation = projects.some(
       (project) => project.orchestratorId === threadId && project.kind === "conversation",
@@ -2769,6 +2786,22 @@ let devices: Array<Device> = [
 let passkeys: Array<Passkey> = [
   { id: "pk1", name: "iCloud Keychain", createdAt: Date.now() - 86_400_000 },
 ];
+
+// The person who just claimed a deployment has no name and no passkey.
+if (process.env["FARSTEP_DEV_FRESH"] === "1") {
+  passkeys = [];
+  members = members.map((item) =>
+    item.id === "u1"
+      ? {
+          ...item,
+          name: "Owner",
+          email: "u1@users.farstep.invalid",
+          passkeys: 0,
+          providers: [],
+        }
+      : item,
+  );
+}
 
 const providers = new Map<OAuthProvider, string>([["github", "Iv1.0123456789abcdef"]]);
 
