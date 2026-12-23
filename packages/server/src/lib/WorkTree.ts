@@ -340,3 +340,9 @@ export const workOf = (repo: Repository, branch: string, output: string): Work |
     problem: line("push"),
   };
 };
+
+/** The workflow file that GitHub did not take in a push, or null when it said something else. */
+export const refusedWorkflow = (problem: string | null) =>
+  /refusing to allow .* to create or update workflow [`'"]?([^\s`'"]+)[`'"]? without [`'"]?workflows?/.exec(
+    problem ?? "",
+  )?.[1] ?? null;

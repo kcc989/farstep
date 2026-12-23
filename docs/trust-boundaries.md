@@ -114,8 +114,9 @@ flowchart LR
     as "app", and never reads it as a command. A tool call from an App's page follows the
     chat's controls, and "ask" puts the question in the chat. `change_merge` still follows the merge rule, whatever a
     message says.
-19. An agent does not change the default branch of a project repository by itself. `Egress` refuses
-    its merges, ref changes and pushes there on every Git host, and a stored repository refuses the push.
+19. An agent does not change the default branch of a repository by itself. `Egress` lets it write on
+    a Git host only what a list allows, and only in the project's repositories, and a stored
+    repository refuses the push. The key of a git step in the workspace cannot merge.
     A merge needs a person, the project's merge rule or a grant, and only a person changes the
     rule or gives a grant (see [merging](merging.md)).
 

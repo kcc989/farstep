@@ -4,6 +4,7 @@ import {
   PLAN_KEY,
   PROXY_KEYS,
   mcpToolKey,
+  WORKFLOW_PUSH,
   ruleFor,
   serverOn,
   type EffectiveControls,
@@ -284,9 +285,10 @@ export const make = (deps: Deps) => {
 
   /**
    * Ask the owner about a tool in ALWAYS_ASKED, for every provider. One
-   * yes is good for one call with exactly this input.
+   * yes is good for one call with exactly this input. With `mayAsk` false only a yes that
+   * is there counts: the owner had the question already.
    */
-  const approve = (tool: string, input: string) =>
+  const approve = (tool: string, input: string, mayAsk = true) =>
     Effect.gen(function* () {
       const off = refusal(yield* deps.controls, tool);
 
@@ -311,6 +313,8 @@ export const make = (deps: Deps) => {
         return refuse(
           "The owner has this question already. End your turn; the answer arrives as your next message.",
         );
+
+      if (!mayAsk) return refuse("The owner did not approve it. Ask them in words what to do.");
 
       if (waits.length >= OPEN_LIMIT)
         return refuse(
@@ -411,9 +415,11 @@ export const make = (deps: Deps) => {
       }
 
       const text =
-        decision === "deny"
-          ? `The owner denied the ${pending.tool} call. Do not call it again with that input; ${reason.trim() === "" ? "go on another way, or ask the owner." : `the owner says: ${reason.trim()}`}`
-          : `The owner approved the ${pending.tool} call${decision === "always" ? ", and every later call of it in this chat" : ""}. Run it again now with the same input and go on with the task.`;
+        pending.tool === WORKFLOW_PUSH
+          ? workflowAnswer(decision, reason)
+          : decision === "deny"
+            ? `The owner denied the ${pending.tool} call. Do not call it again with that input; ${reason.trim() === "" ? "go on another way, or ask the owner." : `the owner says: ${reason.trim()}`}`
+            : `The owner approved the ${pending.tool} call${decision === "always" ? ", and every later call of it in this chat" : ""}. Run it again now with the same input and go on with the task.`;
 
       yield* deps.enqueue(
         `appr-${approvalId}`,
@@ -443,6 +449,12 @@ const planAnswer = (decision: Decision, reason: string) => {
     ? "The owner wants a different plan. Ask what to change, or read more and present a new plan."
     : `The owner wants changes to the plan: ${reason.trim()}\n\nChange the plan and present it again.`;
 };
+
+/** What the agent hears about its push of workflow files. */
+const workflowAnswer = (decision: Decision, reason: string) =>
+  decision === "deny"
+    ? `The owner does not want this push of changed workflow files. ${reason.trim() === "" ? "Take the change to those files out of your commits, or ask the owner." : `They say: ${reason.trim()}`}`
+    : "The owner approved the push of the changed workflow files, for exactly that commit. Call change_open now, and commit nothing before it.";
 
 /** Why the controls turn a tool off, or null. Asking is not turning off. */
 export const refusal = (controls: EffectiveControls, tool: string) =>

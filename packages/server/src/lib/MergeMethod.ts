@@ -90,7 +90,8 @@ export const gitSteps = (
   message: string,
 ): ReadonlyArray<string> => {
   const squash = [
-    "git merge -q --squash FETCH_HEAD >/dev/null 2>&1 || exit 4",
+    // Git wants an author here too, though it makes no commit.
+    `${as} merge -q --squash FETCH_HEAD >/dev/null 2>&1 || exit 4`,
     `git diff --cached --quiet || ${as} commit -q -m ${message} 2>&1 || exit 3`,
   ];
 

@@ -20,8 +20,11 @@ export const InterceptProps = Schema.TaggedUnion({
     snapshotWrite: Schema.optional(Schema.Boolean),
     /** The thread's credential, so the proxy can note Claude's rate-limit headers for it. */
     credentialId: Schema.optional(Schema.NullOr(Schema.String)),
-    /** The thread's key for its own GitHub steps, which pass the chat's GitHub controls. */
-    systemKey: Schema.optional(Schema.String),
+    /**
+     * The request is Farstep's own: a Durable Object makes it, or a container that no agent
+     * uses. It passes the chat's Git controls and may merge. Never set for an agent's workspace.
+     */
+    system: Schema.optional(Schema.Boolean),
     /**
      * Set for a pipeline's step. Any branch can hold any code, so a step only reads code
      * hosts, and the secrets of Cloudflare's API go to a deploy step alone.
@@ -69,8 +72,12 @@ export type InterceptProps = typeof InterceptProps.Type;
 /** What gh in a container sends as its token; Egress puts the real one in its place. */
 export const GITHUB_PLACEHOLDER = "farstep-egress";
 
-/** The header git sends the system key in (gh sends it as its token). Egress drops it. */
-export const GITHUB_SYSTEM_HEADER = "x-farstep-system";
+/**
+ * The header with the key of a git step that Farstep runs in the agent's workspace. An agent
+ * could read the key there, so it works only while the step runs and allows only what the step
+ * does: read the project's repositories and push the thread's own branch. Egress drops it.
+ */
+export const STEP_HEADER = "x-farstep-step";
 
 /** Hosts each vendor CLI needs to reach its own service. */
 export const vendorHosts = {
@@ -156,3 +163,16 @@ export const UpcallBody = Schema.TaggedUnion({
 });
 
 export type UpcallBody = typeof UpcallBody.Type;
+
+/** What a request from a thread may do on a Git host. */
+export interface GitCaller {
+  readonly read: boolean;
+  readonly write: "allow" | "ask" | "deny";
+  /** Set when the request has the key of a git step that runs now. */
+  readonly step: {
+    /** The branch it may push, whatever the chat's controls say. */
+    readonly branch: string | null;
+    /** The one push with changed workflow files that the owner approved. */
+    readonly workflows: { readonly repository: string; readonly head: string } | null;
+  } | null;
+}

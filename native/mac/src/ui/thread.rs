@@ -1059,8 +1059,12 @@ fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
 const PLAN_KEY: &str = "plan";
 
 /// `ALWAYS_ASKED`: tools the owner is asked about each time.
-const ALWAYS_ASKED: [&str; 3] =
-    ["mcp__project__change_merge", "mcp__project__settings_update", "mcp__project__merge_grant"];
+const ALWAYS_ASKED: [&str; 4] = [
+    "mcp__project__workflow_push",
+    "mcp__project__change_merge",
+    "mcp__project__settings_update",
+    "mcp__project__merge_grant",
+];
 
 /// Whether a question about `tool` offers "Allow in this chat".
 pub fn has_always(tool: &str) -> bool {
@@ -1068,7 +1072,8 @@ pub fn has_always(tool: &str) -> bool {
 }
 
 /// `TOOL_KEYS`, for the approval card's question.
-const TOOL_LABELS: [(&str, &str); 13] = [
+const TOOL_LABELS: [(&str, &str); 14] = [
+    ("mcp__project__workflow_push", "Push a change to GitHub workflow files"),
     ("mcp__project__change_merge", "Merge this change"),
     ("mcp__project__merge_grant", "Merge finished changes without asking"),
     ("mcp__project__settings_update", "Change the project's settings"),
