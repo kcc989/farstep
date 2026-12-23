@@ -34,6 +34,7 @@ import {
   outcomeLabel,
   type WorkerReport,
   type Author,
+  type Forwarded,
   QUICK_REACTIONS,
   type Reaction,
   WaitingMessage,
@@ -1525,6 +1526,19 @@ const unansweredLine = (h: H) =>
     .class("msg-unanswered")
     .children("Farstep read this and did not reply. Write @Farstep for an answer.");
 
+/** Below a message that the project chat passed on: where it is from, and what the chat adds. */
+const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
+  forwarded === null || forwarded === undefined
+    ? null
+    : h.div
+        .class("msg-forwarded")
+        .children(
+          "Forwarded from project chat",
+          forwarded.note === ""
+            ? null
+            : h.span.class("msg-forwarded-note").children(`With a note: ${forwarded.note}`),
+        );
+
 /** Below a message: copy it, edit it (the person's own), try again (the last reply) or fork. */
 const turnTools = (
   h: H,
@@ -2879,14 +2893,23 @@ const transcript = (
               block.entry.text.trim() === ""
                 ? null
                 : h.div.class("bubble").children(block.entry.text),
+              forwardedLine(h, block.entry.forwarded),
               block.entry.unanswered === true && index === shown.length - 1
                 ? unansweredLine(h)
                 : null,
             );
         case "agent":
-          return view.live?.entryId === block.entry.id
-            ? liveProse(h, block.entry.id, block.entry.text)
-            : prose(h, block.entry.id, block.entry.text);
+          if (view.live?.entryId === block.entry.id)
+            return liveProse(h, block.entry.id, block.entry.text);
+
+          return block.entry.attachments === undefined
+            ? prose(h, block.entry.id, block.entry.text)
+            : h.div
+                .class("msg-shared")
+                .children(
+                  block.entry.text === "" ? null : prose(h, block.entry.id, block.entry.text),
+                  messageAttachments(h, projectId, block.entry.attachments),
+                );
         case "steps":
           return stepsView(h, block, results, ui.detail);
         case "started":
@@ -3296,6 +3319,7 @@ const chatTranscript = (
           .children(
             messageActions(h, ui, item, false, null, now),
             live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
+            messageAttachments(h, projectId, item.attachments),
             reactionChips(h, item.id, item.reactions, ui.me),
             item.threads.length === 0
               ? null
@@ -3321,6 +3345,7 @@ const chatTranscript = (
               byId.get(item.threadId)?.title ?? (item.title || "A thread"),
             ),
             prose(h, item.id, item.text),
+            messageAttachments(h, projectId, item.attachments),
             item.report === null ? null : reportMeta(h, item.report),
             reactionChips(h, item.id, item.reactions, ui.me),
           );

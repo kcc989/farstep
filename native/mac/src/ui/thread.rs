@@ -8,8 +8,8 @@ use super::composer::{almost_full, composer};
 use super::look::project_icon;
 use super::mcp_input;
 use super::parts::{
-    activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button, tool_button,
-    user_message, waiting_messages,
+    activity_line, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
+    shared_files, tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose};
 use super::reactions;
@@ -22,6 +22,7 @@ use crate::app::{entry_at, open_share, resolve_thread, retry, submit_deny, submi
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
+use crate::generated::contract::Forwarded;
 use crate::generated::contract::{
     AgentEditRef, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState,
     ThreadKind, ThreadState, ThreadSummary,
@@ -37,8 +38,8 @@ use crate::web::steps_live;
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
-    User(&'a str, &'a [Attachment]),
-    Agent(&'a str),
+    User(&'a str, &'a [Attachment], Option<&'a Forwarded>),
+    Agent(&'a str, &'a [Attachment]),
     /// Tool calls and thoughts in a row, folded into one summary line.
     Steps(Vec<Call<'a>>),
     /// A card a `cards` tool returned, in place of that tool's step.
@@ -135,10 +136,12 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             continue;
         }
         match entry {
-            Entry::User { text, attachments, .. } => {
-                blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]))))
+            Entry::User { text, attachments, forwarded, .. } => {
+                blocks.push((id, Block::User(text, attachments.as_deref().unwrap_or(&[]), forwarded.as_ref())))
             }
-            Entry::Assistant { text, .. } => blocks.push((id, Block::Agent(text))),
+            Entry::Assistant { text, attachments, .. } => {
+                blocks.push((id, Block::Agent(text, attachments.as_deref().unwrap_or(&[]))))
+            }
             Entry::Thinking { .. } | Entry::ToolCall { .. } => {
                 let call = match entry {
                     Entry::ToolCall { id, call_id, name, input, .. } => Some(Call { id, call_id, name, input }),
@@ -491,7 +494,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let mut blocks = blocks_of(&entries);
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
-    let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(_)));
+    let last_reply = blocks.iter().rposition(|(_, block)| matches!(block, Block::Agent(..)));
     let times: std::collections::HashMap<&str, f64> =
         entries.iter().map(|entry| (steady_id(entry), entry_at(entry))).collect();
     let at_of = |id: &str| times.get(id).copied().unwrap_or_default();
@@ -512,7 +515,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::User(..) => Turn::User,
             Block::Steps(_) => Turn::Steps,
             // Text between two steps of one turn: its tools float, so they take no room in the turn.
-            Block::Agent(_) => match blocks.get(index + 1) {
+            Block::Agent(..) => match blocks.get(index + 1) {
                 Some((_, Block::User(..))) => Turn::Answer,
                 _ if last_reply == Some(index) && !working => Turn::Answer,
                 _ => Turn::Text,
@@ -522,7 +525,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .collect();
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
-            Block::User(text, attachments) => {
+            Block::User(text, attachments, forwarded) => {
                 match s.editing.as_ref().filter(|(edited, _)| edited == id) {
                     Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
                     None => {
@@ -538,6 +541,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             .items_end()
                             .hover_group()
                             .child(user_message(s, p, text, attachments))
+                            .children(forwarded.map(|forwarded| forwarded_line(p, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
                             .child(
                                 // In the space below the bubble, out of the flow.
@@ -556,7 +560,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     }
                 }
             }
-            Block::Agent(text) => {
+            Block::Agent(text, attachments) => {
                 let newest = last_reply == Some(index) && !working;
                 let again = newest.then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
                 let own = s.data.thread.as_ref().is_none_or(|thread| thread.kind != ThreadKind::Reviewer);
@@ -583,6 +587,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .w_full()
                     .hover_group()
                     .child(if writing { live_prose(text, p) } else { message_prose(s, text, p) })
+                    .children(shared_files(s, p, attachments))
                     .children(reactions::chips(s, p, id, reactions_of(id)))
                     .child(tools)
             }
@@ -980,6 +985,22 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
     s.editing = last;
     tx.focus(s.at("turn-edit"), false);
     s.editing.is_some()
+}
+
+/// `.msg-forwarded`: under a message that the project chat passed on, with what the chat adds.
+fn forwarded_line(p: &Palette, forwarded: &Forwarded) -> El {
+    let from = label("Forwarded from project chat", sans(12.5, 18.75, 400.0), p.ink3.c());
+    let note = (!forwarded.note.is_empty()).then(|| {
+        label(format!("With a note: {}", forwarded.note), sans(12.5, 18.75, 400.0), p.ink2.c())
+            .shrink()
+            .selectable(true)
+    });
+    col()
+        .mt(6.0)
+        .gap(4.0)
+        .items_end()
+        .child(from)
+        .children(note.map(|note| row().max_w(480.0).justify_end().child(note)))
 }
 
 /// The tool name of a plan in chats from before plan mode was removed (`PLAN_KEY`).

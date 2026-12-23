@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { PullRequestCheck, WorkspaceSize } from "@farstep/contract/Api";
+import type { PullRequestCheck } from "@farstep/contract/Api";
 import {
   Controls,
   type ControlsPatch,
@@ -20,9 +20,12 @@ import {
   type BrowserInput,
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
+import { DEFAULT_SIZE, WorkspaceSize } from "@farstep/contract/Environment";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { CommitAuthor, DEFAULT_COMMIT } from "@farstep/contract/Preferences";
 import {
   CONTEXT_HOST,
+  MergeMethod as MergeMethodSetting,
   codeForkRemote,
   codeRemote,
   Repository,
@@ -30,6 +33,9 @@ import {
 } from "@farstep/contract/Project";
 import {
   Attachment,
+  attachmentPath,
+  Forwarded,
+  MAX_ATTACHMENTS,
   Author,
   type ChangeRequest,
   Entry,
@@ -51,9 +57,7 @@ import {
 import * as Alchemy from "alchemy";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
-import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -98,7 +102,8 @@ import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
-import * as GitHubCi from "./lib/GitHubCi.ts";
+import { type Host, type PullAt, pullAt } from "./lib/GitHost.ts";
+import * as GitHubHost from "./lib/GitHubHost.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -123,8 +128,12 @@ import {
   vendorHosts,
 } from "./lib/Props.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import * as MergeMethod from "./lib/MergeMethod.ts";
 import * as Prompt from "./lib/Prompt.ts";
+import * as Conversation from "./lib/Conversation.ts";
 import * as Draft from "./lib/Draft.ts";
+import * as Routing from "./lib/Routing.ts";
+import * as Share from "./lib/Share.ts";
 import * as Runs from "./lib/Runs.ts";
 import { MessageSource } from "@farstep/contract/Run";
 import * as Report from "./lib/Report.ts";
@@ -182,6 +191,9 @@ const LAND_AFTER = "land-after";
 /** The commit that the running merge may take; none when the owner pressed Merge. */
 const LAND_HEAD = "land-head";
 
+/** How the project wants the merge done (`MergeMethod`), as it was when it was asked for. */
+const LAND_METHOD = "land-method";
+
 /** A merge is on, until this time. It outlives the state "Landing", which a turn replaces. */
 const LAND_UNTIL = "land-until";
 
@@ -207,6 +219,11 @@ export const TurnContext = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
+  /** The size of the project's workspaces. */
+  size: Schema.optionalKey(WorkspaceSize),
+  /** The zone of the person the thread works for, and who its commits are by. */
+  timeZone: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  commit: Schema.optionalKey(CommitAuthor),
   /** Environment variables, exported in every command the agent runs. */
   envVars: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed([])),
@@ -249,6 +266,8 @@ const Queued = Schema.Struct({
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   /** In a shared project: who wrote it, or whose work it carries on. */
   author: Schema.optionalKey(Author),
+  /** `text` is a person's message to the project chat. */
+  forwarded: Schema.optionalKey(Forwarded),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
 });
@@ -261,6 +280,7 @@ const Turn = Schema.Struct({
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   author: Schema.optionalKey(Author),
+  forwarded: Schema.optionalKey(Forwarded),
   /** Deliveries of this turn so far; above zero means resume. */
   attempt: Schema.Number,
   /** Retryable adapter failures in a row. */
@@ -317,6 +337,8 @@ const Meta = Schema.Struct({
   heard: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Emoji that people put on the agent's messages since the last turn, for the next one. */
   reacted: Schema.optionalKey(Schema.Array(Reactions.News)),
+  /** The forwarded part of the message that a rewind removed, for the one that replaces it. */
+  rewoundForward: Schema.optionalKey(Forwarded),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -388,6 +410,10 @@ const forkable = (entry: Entry) =>
 
 const CARRY_LIMIT = 60_000;
 
+/** Entries in one storage read, and the most reads, when another agent reads this thread. */
+const READ_PAGE = 200;
+const READ_PAGES = 10;
+
 /** The conversation as text, one item for each entry that says something. */
 const conversationLines = (entries: ReadonlyArray<Entry>) =>
   entries.flatMap((entry): ReadonlyArray<string> =>
@@ -398,7 +424,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
           : Team.withAuthor(value.text, value.author),
       ],
       Assistant: (value) => [
-        `You: ${value.text}`,
+        `You: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
         ...(value.reactions ?? []).map(
           (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
         ),
@@ -525,9 +551,17 @@ const askedIn = (turn: Turn) => ({
   attachments: [turn, ...(turn.joined ?? [])].flatMap((item) => item.attachments ?? []),
 });
 
+/** The forwarded part of a message, for a copy of it. */
+const passedOn = (forwarded: Forwarded | undefined) =>
+  forwarded === undefined ? {} : { forwarded };
+
 /** A message as the agent reads it. Only a person's own words carry their name. */
-const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author">) =>
-  sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
+const spoken = (item: Pick<Queued, "requestId" | "source" | "text" | "author" | "forwarded">) => {
+  if (item.forwarded !== undefined)
+    return Routing.forwardedText(Team.withAuthor(item.text, item.author), item.forwarded.note);
+
+  return sourceOf(item) === "person" ? Team.withAuthor(item.text, item.author) : item.text;
+};
 
 /** The messages between people that a thread keeps for its next turn. */
 const HEARD_LIMIT = 100;
@@ -639,11 +673,6 @@ const linearPrompt = (
     .filter((line) => line !== "")
     .join("\n");
 };
-
-/** owner/repo and number from a GitHub pull request URL. */
-const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
-
-const GithubPull = Schema.Struct({ head: Schema.Struct({ sha: Schema.String }) });
 
 const repoDir = (repo: Repository) => repo.slug.split("/").at(-1) ?? "repo";
 
@@ -1225,8 +1254,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               clones,
               `cd /workspace/${quote(repoDir(primary))}`,
               `echo "$PWD" > /var/farstep/cwd`,
-              'git config --global user.name "Farstep"',
-              'git config --global user.email "farstep@users.noreply.github.com"',
               "git fetch -q origin",
               storedCheckout !== ""
                 ? storedCheckout
@@ -1373,7 +1400,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ]),
           );
 
-          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(JSON.stringify({ mcpServers: agyServers }))} > ${AGY_MCP_FILE} && printf %s ${quote(exports)} > ${ENV_FILE}`;
+          const commit = current.context?.commit ?? DEFAULT_COMMIT;
+
+          const files = `mkdir -p /var/farstep && printf %s ${quote(JSON.stringify({ mcpServers: servers }))} > /var/farstep/mcp.json && printf %s ${quote(JSON.stringify({ mcpServers: agyServers }))} > ${AGY_MCP_FILE} && printf %s ${quote(exports)} > ${ENV_FILE} && git config --global user.name ${quote(commit.name)} && git config --global user.email ${quote(commit.email)}`;
 
           // The project's .claude folder: skills, agents, commands, hooks and plugins.
           const sync =
@@ -1434,7 +1463,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 InterceptProps.cases.Context.make({ projectId: current.summary.projectId }),
               ),
             },
-            probeSize,
+            probeSize ?? Box.sizeFor(current.context?.size ?? DEFAULT_SIZE, saved?.bytes ?? 0),
             saved !== null && saved.image === image ? saved.id : undefined,
           );
 
@@ -1655,7 +1684,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { key: "controls", text: controlsPrompt(controls) },
         ];
 
-        return Prompt.sections({ kind, model, workspace, now: new Date() }, own);
+        return Prompt.sections(
+          { kind, model, workspace, now: new Date(), timeZone: current.context?.timeZone ?? null },
+          own,
+        );
       };
 
       const toldAt = (key: string) => kv.get(Prompt.Told, key).pipe(Effect.map(Option.getOrNull));
@@ -2177,6 +2209,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             text: item.text,
             attachments: [...(item.attachments ?? [])],
             ...Runs.authored(item.author),
+            ...passedOn(item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
@@ -2640,6 +2673,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             text: next.text,
             attachments: next.attachments ?? [],
             ...Runs.authored(next.author),
+            ...passedOn(next.forwarded),
             attempt: 0,
             failures: 0,
           };
@@ -3084,12 +3118,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         autoFixes: (change) =>
           meta.pipe(
             Effect.map(({ summary }) => {
-              const [, repo = "", number = ""] = PR_URL.exec(summary.prUrl ?? "") ?? [];
+              const pull = pullAt(agentHosts, summary.prUrl);
 
               // A change stored in Farstep goes by its thread's id.
               return (
                 autoFixes(summary) &&
-                change === (summary.prUrl === null ? summary.id : `${repo}#${number}`)
+                change === (pull === null ? summary.id : `${pull.slug}#${pull.number}`)
               );
             }),
           ),
@@ -3175,13 +3209,64 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       polling.run = mcp.pollTasks.pipe(Effect.ignore);
 
       /**
-       * Land the thread's pull request: merge it when GitHub allows, else turn on
-       * auto-merge and check again each minute. Merged → Resolved; refused →
-       * Waiting on you with GitHub's reason.
+       * One GitHub API request through this chat's Egress, which adds the token. The answer
+       * comes back whatever its status. As the agent, the chat's controls apply; as the
+       * system (a step the owner asked for), they do not.
        */
+      const callAs =
+        (who: "agent" | "system"): GitHubWork.Call =>
+        (method, path, body) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            const props = {
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            };
+
+            const plain = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
+              headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
+            });
+
+            const key = who === "system" ? yield* systemKey : null;
+
+            const proxy = yield* loopback(
+              InterceptProps.cases.Egress.make(key === null ? props : { ...props, systemKey: key }),
+            );
+
+            const request =
+              key === null ? plain : HttpClientRequest.setHeader(plain, GITHUB_SYSTEM_HEADER, key);
+
+            const response = yield* proxy.fetch(
+              body === null
+                ? request
+                : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
+            );
+
+            return { status: response.status, text: yield* response.text };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
+            ),
+          );
+
+      const githubCall = callAs("agent");
+
+      /** The Git hosts, as the agent and as the system. */
+      const agentHosts: ReadonlyArray<Host> = [GitHubHost.make(githubCall)];
+      const systemHosts: ReadonlyArray<Host> = [GitHubHost.make(callAs("system"))];
+
+      /** The host of a repository that is not stored in Farstep, as the agent. */
+      const hostOf = (_repo: Repository) => GitHubHost.make(githubCall);
+
+      const landMethod = kv
+        .get(MergeMethodSetting, LAND_METHOD)
+        .pipe(Effect.map(Option.getOrElse(() => "auto" as const)));
+
       /**
        * Merge the thread's change into the default branch of a repository stored
-       * in Farstep: one squashed commit from a fresh clone of the repository, pushed
+       * in Farstep, the way the project prefers, from a fresh clone of the repository, pushed
        * with the thread's own key. The branch comes from the thread's own copy (or
        * from the repository itself, for a thread from before the copies), and the
        * copy is removed after the merge. A change that does not merge cleanly goes
@@ -3237,6 +3322,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         head: string | null,
       ) =>
         Effect.gen(function* () {
+          const by = current.context?.commit ?? DEFAULT_COMMIT;
           const message = `${current.summary.title}\n\n${current.summary.report?.summary.slice(0, 4000) ?? ""}`;
           const copy = codeForkRemote(change.repository, current.summary.id);
 
@@ -3251,8 +3337,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               head === null
                 ? "true"
                 : `[ "$(git rev-parse FETCH_HEAD)" = ${quote(head)} ] || exit 6`,
-              "git merge -q --squash FETCH_HEAD >/dev/null 2>&1 || exit 4",
-              `git diff --cached --quiet || git -c user.name=Farstep -c user.email=farstep@farstep.internal commit -q -m ${quote(message)} 2>&1 || exit 3`,
+              ...MergeMethod.gitSteps(
+                MergeMethod.localWay(yield* landMethod),
+                `git -c user.name=${quote(by.name)} -c user.email=${quote(by.email)}`,
+                quote(change.base),
+                quote(message),
+              ),
               `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
               `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
               `curl -s -o /dev/null -X DELETE -H "$GIT_CONFIG_VALUE_0" ${quote(copy)} || true`,
@@ -3314,6 +3404,36 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
+      /** One try to merge a pull request on its host. "again": the host still waits for something. */
+      const landPull = (found: PullAt, head: string | null) =>
+        Effect.gen(function* () {
+          const { host } = found;
+          const pull = yield* host.pull(found.slug, found.number);
+
+          if (pull.state === "closed") {
+            yield* landFailed(`The ${host.noun} was closed without merging.`);
+
+            return "done" as const;
+          }
+
+          const outcome =
+            pull.state === "merged"
+              ? ("merged" as const)
+              : yield* host.merge(pull, yield* landMethod, head);
+
+          if (outcome === "waiting") return "again" as const;
+
+          yield* landed;
+
+          return "done" as const;
+        }).pipe(
+          Effect.catchTag("HostRefused", (refused) =>
+            landFailed(`${found.host.name} refused the merge: ${refused.message}`).pipe(
+              Effect.as("done" as const),
+            ),
+          ),
+        );
+
       const landOnce = Effect.gen(function* () {
         const current = yield* meta;
         const url = current.summary.prUrl;
@@ -3333,73 +3453,45 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         if (current.summary.state !== "Landing" && current.summary.state !== "WaitingOnYou")
           yield* setState("Landing");
 
+        const head = (yield* state.storage.get<string>(LAND_HEAD).pipe(Effect.orDie)) ?? null;
+        const pull = pullAt(systemHosts, url);
+
+        if (pull !== null) return yield* landPull(pull, head);
+
+        if (open === null) {
+          yield* landFailed(`Farstep cannot merge ${url ?? "this change"}.`);
+
+          return "done" as const;
+        }
+
         // Landing arms its own egress, so the next turn arms the agent's again.
         prepared = null;
 
         yield* touch;
-        yield* Box.start(box, {
-          egress: yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-              systemKey: yield* systemKey,
-            }),
-          ),
-          mcp: yield* loopback(
-            InterceptProps.cases.Mcp.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-            }),
-          ),
-        });
-
-        const github = yield* systemEnv;
-        const head = (yield* state.storage.get<string>(LAND_HEAD).pipe(Effect.orDie)) ?? null;
-
-        if (url === null) {
-          if (open !== null) yield* landChange(current, open, github, head);
-
-          return "done" as const;
-        }
-
-        const status = yield* Box.sh(
+        yield* Box.start(
           box,
-          `gh pr view ${quote(url)} --json state -q .state`,
-          github,
+          {
+            egress: yield* loopback(
+              InterceptProps.cases.Egress.make({
+                projectId: current.summary.projectId,
+                threadId: current.summary.id,
+                extraHosts: [],
+                systemKey: yield* systemKey,
+              }),
+            ),
+            mcp: yield* loopback(
+              InterceptProps.cases.Mcp.make({
+                projectId: current.summary.projectId,
+                threadId: current.summary.id,
+              }),
+            ),
+          },
+          current.context?.size,
         );
 
-        const prState = status.stdout.trim();
+        yield* landChange(current, open, yield* systemEnv, head);
 
-        if (prState === "MERGED") {
-          yield* landed;
-
-          return "done" as const;
-        }
-
-        if (prState === "CLOSED") {
-          yield* landFailed("The pull request was closed without merging.");
-
-          return "done" as const;
-        }
-
-        const only = head === null ? "" : ` --match-head-commit ${quote(head)}`;
-
-        const merged = yield* Box.sh(
-          box,
-          `gh pr merge ${quote(url)} --squash --delete-branch${only} 2>&1 || gh pr merge ${quote(url)} --squash --auto${only} 2>&1`,
-          github,
-        );
-
-        if (merged.exitCode !== 0) {
-          const reason = `${merged.stdout}${merged.stderr}`.trim().slice(0, 400);
-
-          yield* landFailed(`GitHub refused the merge: ${reason}`);
-
-          return "done" as const;
-        }
-
-        return "again" as const;
+        return "done" as const;
       });
 
       const landing = yield* Alchemy.makeCallback(
@@ -3426,101 +3518,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       );
 
       /**
-       * One GitHub API request for the agent, through this chat's Egress: its controls,
-       * network access and token apply. The answer comes back whatever its status.
-       */
-      const githubCall = (
-        method: "GET" | "POST" | "PATCH" | "PUT",
-        path: string,
-        body: Schema.JsonObject | null,
-      ) =>
-        Effect.gen(function* () {
-          const current = yield* meta;
-
-          const proxy = yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-            }),
-          );
-
-          const request = HttpClientRequest.make(method)(`https://api.github.com${path}`, {
-            headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
-          });
-
-          const response = yield* proxy.fetch(
-            body === null
-              ? request
-              : HttpClientRequest.bodyText(request, JSON.stringify(body), "application/json"),
-          );
-
-          return { status: response.status, text: yield* response.text };
-        }).pipe(
-          Effect.catch((error) =>
-            Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
-          ),
-        );
-
-      /** A GitHub API reader for one repository, through Egress so the token stays there. */
-      const githubRepo = (current: Meta, repo: string) =>
-        Effect.gen(function* () {
-          const proxy = yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-            }),
-          );
-
-          const client = HttpClient.make((request) => proxy.fetch(request)).pipe(
-            HttpClient.filterStatusOk,
-          );
-
-          return <S extends Schema.Top>(schema: S, path: string) =>
-            client
-              .get(`https://api.github.com/repos/${repo}/${path}`, {
-                headers: { accept: "application/vnd.github+json", "user-agent": "farstep" },
-              })
-              .pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)));
-        });
-
-      /** A GitHub API reader for the thread's pull request. */
-      const githubOf = (current: Meta) =>
-        Effect.gen(function* () {
-          const match = PR_URL.exec(current.summary.prUrl ?? "");
-
-          if (match === null) return null;
-
-          const [, repo = "", number = ""] = match;
-
-          return { repo, number, get: yield* githubRepo(current, repo) };
-        });
-
-      /**
        * The branch's diff for review. With a pull request, its files (they stay
        * after a merge deletes the branch); without one, the branch against the
        * repository's default branch.
        */
       const readDiff = (current: Meta) =>
         Effect.gen(function* () {
-          const github = yield* githubOf(current);
+          const pull = pullAt(agentHosts, current.summary.prUrl);
 
-          if (github !== null) {
-            const pull = yield* github.get(Diff.GitHubPull, `pulls/${github.number}`);
-
-            const pages = yield* Effect.forEach(
-              Array.from({ length: Diff.MAX_PAGES }, (_, index) => index + 1),
-              (page) =>
-                github.get(
-                  Schema.Array(Diff.GitHubFile),
-                  `pulls/${github.number}/files?per_page=${Diff.PAGE}&page=${page}`,
-                ),
-              { concurrency: "unbounded" },
-            );
-
-            return { diff: Diff.ofPull(github.repo, pull, pages.flat()), problem: null };
-          }
+          if (pull !== null)
+            return { diff: yield* pull.host.pullDiff(pull.slug, pull.number), problem: null };
 
           // A repository stored in Farstep: the diff the thread kept at its last push.
           const change = current.summary.change;
@@ -3544,18 +3551,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (branch === null) return { diff: null, problem: "This thread has no branch yet." };
 
-          const base = primary.defaultBranch;
-          const get = yield* githubRepo(current, primary.slug);
-
-          const compare = yield* get(
-            Diff.GitHubCompare,
-            `compare/${Diff.refPath(base)}...${Diff.refPath(branch)}`,
-          ).pipe(
-            // The repository may not have the saved branch; HEAD is its default.
-            Effect.catch(() => get(Diff.GitHubCompare, `compare/HEAD...${Diff.refPath(branch)}`)),
+          const diff = yield* hostOf(primary).branchDiff(
+            primary.slug,
+            primary.defaultBranch,
+            branch,
           );
 
-          return { diff: Diff.ofCompare(primary.slug, base, branch, compare), problem: null };
+          return { diff, problem: null };
         });
 
       /** One look at the pull request for auto-fix; queues a turn when CI failed or a review came in. */
@@ -3581,37 +3583,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return "again" as const;
         }
 
-        const github = yield* githubOf(current);
+        const found = pullAt(agentHosts, current.summary.prUrl);
 
-        if (github === null) return "stop" as const;
+        if (found === null) return "stop" as const;
 
+        const { host } = found;
         const seen = current.autoFix ?? AutoFix.fresh(Date.now());
-        const since = encodeURIComponent(seen.since);
-        const pull = yield* github.get(AutoFix.Pull, `pulls/${github.number}`);
+        const pull = yield* host.pull(found.slug, found.number);
 
-        const [ci, reviewComments, issueComments, reviews] = yield* Effect.all(
-          [
-            GitHubCi.read(githubCall, github.repo, pull.head.sha),
-            github.get(
-              Schema.Array(AutoFix.ReviewComment),
-              `pulls/${github.number}/comments?since=${since}&per_page=100`,
-            ),
-            github.get(
-              Schema.Array(AutoFix.IssueComment),
-              `issues/${github.number}/comments?since=${since}&per_page=100`,
-            ),
-            github.get(Schema.Array(AutoFix.Review), `pulls/${github.number}/reviews?per_page=100`),
-          ],
-          { concurrency: "unbounded" },
+        const [ci, remarks] = yield* Effect.all(
+          [host.ci(found.slug, pull.head), host.remarks(found.slug, found.number, seen.since)],
+          { concurrency: 2 },
         );
 
         const decision = AutoFix.decide(
-          { pull, checks: ci.checks, reviewComments, issueComments, reviews },
+          { pull, checks: ci.checks, remarks },
           seen,
           current.summary.prUrl,
         );
 
-        // GitHub took its time: the owner may have turned this off, resolved the thread or written.
+        // The host took its time: the owner may have turned this off, resolved the thread or written.
         const now = yield* meta;
 
         if (now.summary.autoFix !== true || now.summary.state === "Resolved")
@@ -3773,6 +3764,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           attachments: ReadonlyArray<Attachment>,
           author: Author | undefined,
           source: MessageSource,
+          forwarded?: Forwarded,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -3785,6 +3777,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (source === "person") yield* selfWake.ownerWrote;
 
             const before = yield* meta;
+
+            // An edited or repeated message keeps what the project chat added to it.
+            const passed = passedOn(
+              forwarded ?? (source === "person" ? before.rewoundForward : undefined),
+            );
 
             // An owner message waits for the turn before it, and can be taken back until then.
             const waiting =
@@ -3799,6 +3796,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     text,
                     attachments: [...attachments],
                     ...Runs.authored(author),
+                    ...passed,
                   }),
               );
             }
@@ -3806,8 +3804,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const model = current.override ?? context.model;
 
+            const { rewoundForward: _used, ...rest } = current;
+
             yield* saveMeta({
-              ...current,
+              ...rest,
               context,
               queue: [
                 ...current.queue,
@@ -3818,6 +3818,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   attachments: [...attachments],
                   waiting,
                   ...Runs.authored(author),
+                  ...passed,
                 },
               ],
             });
@@ -4122,11 +4123,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         linearAccess: () => meta.pipe(Effect.map((current) => linearAccess(controlsOf(current)))),
 
         /** What this chat's agent may do on GitHub, for the egress proxy. */
-        githubRequest: (
-          method: "GET" | "POST" | "PATCH" | "PUT",
-          path: string,
-          body: Schema.JsonObject | null,
-        ) => githubCall(method, path, body),
+        githubRequest: (method: GitHubWork.Method, path: string, body: Schema.JsonObject | null) =>
+          githubCall(method, path, body),
 
         githubAccess: () => meta.pipe(Effect.map((current) => githubAccess(controlsOf(current)))),
 
@@ -4543,16 +4541,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* dropEntriesFrom(from);
 
-            const current = yield* meta;
+            const { rewoundForward: _older, ...current } = yield* meta;
+            const { forwarded } = target.value;
 
-            yield* saveMeta({
+            const rewound: Meta = {
               ...current,
               sessionId: null,
               generation: (current.generation ?? 0) + 1,
               carry: carryOf(kept, "rewound"),
               reacted: (current.reacted ?? []).filter((item) => Number(item.entryId) < from),
               rewoundFrom: Math.min(current.rewoundFrom ?? from, from),
-            });
+            };
+
+            yield* saveMeta(
+              forwarded === undefined ? rewound : { ...rewound, rewoundForward: forwarded },
+            );
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
             yield* append(
               Entry.cases.Notice.make({
@@ -4664,14 +4667,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Merge the thread's pull request (the owner's Land action). */
-        land: () => landNow(null),
+        land: (method: MergeMethodSetting) =>
+          kv.put(MergeMethodSetting, LAND_METHOD, method).pipe(Effect.andThen(landNow(null))),
 
         /**
          * A merge that an agent asked for and the owner approved, of exactly the commit
          * `head`. This thread's own merge waits for the end of its turn. A string is why not.
          */
-        landApproved: (head: string, own: boolean) =>
+        landApproved: (head: string, own: boolean, method: MergeMethodSetting) =>
           Effect.gen(function* () {
+            yield* kv.put(MergeMethodSetting, LAND_METHOD, method);
+
             const current = yield* meta;
 
             if (own) {
@@ -4733,17 +4739,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (current.summary.prUrl !== null)
               return { text: `Pushed to ${current.summary.prUrl}.`, isError: false };
 
-            const answer = yield* githubCall("POST", `${GitHubWork.repoPath(primary.slug)}/pulls`, {
+            const { url } = yield* hostOf(primary).openPull(primary.slug, {
               title,
               body,
-              head: branch,
+              branch,
               base: primary.defaultBranch,
             });
-
-            const url = /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(answer.text)?.[0];
-
-            if (answer.status !== 201 || url === undefined)
-              return notOpened(`GitHub answered ${answer.status}: ${answer.text.slice(0, 600)}`);
 
             yield* setSummary({ prUrl: url });
 
@@ -4757,7 +4758,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           ),
 
-        /** What the running turn was asked, for the work it hands to a thread. Null between turns. */
+        /**
+         * What the running turn was asked, for the work it hands to a thread. `words` is what
+         * people wrote, empty when Farstep or a thread started the turn. Null between turns.
+         */
         asked: () =>
           meta.pipe(
             Effect.map(({ turn }) =>
@@ -4765,11 +4769,107 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ? null
                 : {
                     requestId: turn.requestId,
+                    words: [turn, ...(turn.joined ?? [])]
+                      .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
+                      .join("\n\n"),
                     attachments: askedIn(turn).attachments,
                     author: turn.author,
                   },
             ),
           ),
+
+        /** The newest messages before entry `before`, for an agent of another thread. */
+        conversation: (before: number | null) =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            let end = Math.min(before ?? seq + 1, seq + 1);
+            const lines: Array<Conversation.Line> = [];
+
+            for (let page = 0; page < READ_PAGES && end > 1; page += 1) {
+              const start = Math.max(0, end - 1 - READ_PAGE);
+              const last = end;
+              const entries = yield* entriesAfter(start, READ_PAGE);
+
+              lines.unshift(
+                ...Conversation.linesOf(entries.filter((entry) => Number(entry.id) < last)),
+              );
+              end = start + 1;
+
+              if (Conversation.newest(lines).full) break;
+            }
+
+            const { kept, full } = Conversation.newest(lines);
+
+            return {
+              text: kept.map((line) => line.text).join("\n\n"),
+              /** Where the next read goes on, or null at the start of the thread. */
+              before: full ? (kept[0]?.id ?? null) : end > 1 ? end : null,
+            };
+          }),
+
+        /** Copy a file from the workspace to project storage, to show it. */
+        storeShared: (path: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const choice = choiceOf(current);
+
+            const info =
+              choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
+
+            if (current.summary.kind !== "worker" && inThread(info?.provider))
+              return {
+                ok: false as const,
+                reason: "This chat has no workspace: give the path of a project file.",
+              };
+
+            const name = path.split("/").at(-1) ?? "file";
+            const id = crypto.randomUUID().slice(0, 8);
+            const stored = attachmentPath(current.summary.id, id, name);
+            const out = yield* shIn(Share.uploadScript(path, stored));
+
+            return out.exitCode === 0
+              ? { ok: true as const, path: stored }
+              : { ok: false as const, reason: Share.problemOf(path, out) };
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed({ ok: false as const, reason: `${path}: ${String(error)}` }),
+            ),
+          ),
+
+        /** The agent shows files in the chat. A string is why not. */
+        agentShare: (files: ReadonlyArray<Attachment>, note: string) =>
+          Effect.gen(function* () {
+            if ((yield* meta).turn === null) return "No turn runs.";
+
+            yield* append(
+              Entry.cases.Assistant.make({
+                id: "",
+                at: 0,
+                text: note,
+                attachments: [...files],
+              }),
+            );
+
+            return null;
+          }),
+
+        /** The files that the agent showed since the newest message to it. */
+        sharedLately: () =>
+          Effect.gen(function* () {
+            const { seq } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+
+            const asked = recent.findLastIndex(
+              (entry) =>
+                Entry.guards.User(entry) ||
+                (Entry.guards.Message(entry) && entry.direction === "in"),
+            );
+
+            return recent
+              .slice(asked + 1)
+              .flatMap((entry) => (Entry.guards.Assistant(entry) ? (entry.attachments ?? []) : []))
+              .slice(-MAX_ATTACHMENTS);
+          }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
         approveCall: (tool: string, input: string) => approvals.approve(tool, input),
@@ -5115,13 +5215,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** CI checks on the pull request, read through Egress so the GitHub token stays there. */
         checks: () =>
           Effect.gen(function* () {
-            const github = yield* githubOf(yield* meta);
+            const found = pullAt(agentHosts, (yield* meta).summary.prUrl);
 
-            if (github === null) return [];
+            if (found === null) return [];
 
-            const pull = yield* github.get(GithubPull, `pulls/${github.number}`);
-
-            const ci = yield* GitHubCi.read(githubCall, github.repo, pull.head.sha);
+            const pull = yield* found.host.pull(found.slug, found.number);
+            const ci = yield* found.host.ci(found.slug, pull.head);
 
             return ci.checks.map((check): PullRequestCheck => ({
               name: check.name,
@@ -5162,20 +5261,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (primary === undefined || repositoryHost(primary) !== "github") return [];
 
-            const get = yield* githubRepo(current, primary.slug);
-
-            const read = (ref: string) =>
-              get(Diff.GitHubTree, `git/trees/${Diff.refPath(ref)}?recursive=1`);
+            const read = (ref: string) => hostOf(primary).files(primary.slug, ref);
 
             // The branch exists only once the agent has pushed it.
             const main = read(primary.defaultBranch);
             const branch = current.summary.branch;
 
-            const tree = yield* branch === null
-              ? main
-              : read(branch).pipe(Effect.catch(() => main));
-
-            return Diff.filesOfTree(tree);
+            return yield* branch === null ? main : read(branch).pipe(Effect.catch(() => main));
           }).pipe(Effect.catch(() => Effect.succeed([]))),
 
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */

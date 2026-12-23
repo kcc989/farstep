@@ -182,6 +182,18 @@ pub enum ProjectHue {
     Gray,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MergeMethod {
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "squash")]
+    Squash,
+    #[serde(rename = "merge")]
+    Merge,
+    #[serde(rename = "rebase")]
+    Rebase,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectTab {
     #[serde(rename = "artifactId")]
@@ -274,6 +286,8 @@ pub struct Project {
     pub hue: Option<Option<ProjectHue>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub deploys: Option<Option<bool>>,
+    #[serde(rename = "mergeMethod", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub merge_method: Option<Option<MergeMethod>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub tabs: Option<Option<Vec<ProjectTab>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -339,6 +353,8 @@ pub struct UpdateProjectPayload {
     pub hue: Option<Option<ProjectHue>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub deploys: Option<Option<bool>>,
+    #[serde(rename = "mergeMethod", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub merge_method: Option<Option<MergeMethod>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -526,6 +542,11 @@ pub struct WatchThreadPayload {
     pub thread_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Forwarded {
+    pub note: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReactionBy {
     #[serde(rename = "person")]
@@ -637,6 +658,8 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unanswered: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        forwarded: Option<Forwarded>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
     },
     #[serde(rename = "Assistant")]
@@ -644,6 +667,8 @@ pub enum Entry {
         id: String,
         at: Num,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachments: Option<Vec<Attachment>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
     },
@@ -684,6 +709,8 @@ pub enum Entry {
         #[serde(rename = "threadId")]
         thread_id: String,
         report: WorkerReport,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachments: Option<Vec<Attachment>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
     },
@@ -1786,11 +1813,23 @@ pub enum ResponseStyle {
 pub struct Preferences {
     pub instructions: String,
     pub style: ResponseStyle,
+    #[serde(rename = "timeZone", default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    #[serde(rename = "commitName", default, skip_serializing_if = "Option::is_none")]
+    pub commit_name: Option<String>,
+    #[serde(rename = "commitEmail", default, skip_serializing_if = "Option::is_none")]
+    pub commit_email: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SavePreferencesPayload {
     pub preferences: Preferences,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoteTimeZonePayload {
+    #[serde(rename = "timeZone")]
+    pub time_zone: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1829,6 +1868,8 @@ pub struct ModelSettings {
     pub favorites: Option<Option<Vec<ModelEntry>>>,
     #[serde(rename = "claudeChats", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub claude_chats: Option<Option<ClaudeChats>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub defaults: Option<Option<Vec<ModelEntry>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2692,6 +2733,8 @@ pub struct Environment {
     pub id: String,
     pub name: String,
     pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<WorkspaceSize>,
     #[serde(rename = "setupScript")]
     pub setup_script: String,
     #[serde(rename = "envVars", default, skip_serializing_if = "Option::is_none")]
@@ -2712,7 +2755,8 @@ pub struct SaveEnvironmentPayload {
     #[serde(rename = "projectId", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub project_id: Option<Option<String>>,
     pub name: String,
-    pub image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub size: Option<Option<WorkspaceSize>>,
     #[serde(rename = "setupScript")]
     pub setup_script: String,
     #[serde(rename = "envVars")]
@@ -3331,7 +3375,7 @@ pub struct Me {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UpdateMePayload {
+pub struct CommitAuthor {
     pub name: String,
     pub email: String,
 }
@@ -4176,6 +4220,15 @@ impl Rpc for SavePreferences {
     type Success = ();
 }
 
+/// The `NoteTimeZone` RPC.
+pub struct NoteTimeZone;
+
+impl Rpc for NoteTimeZone {
+    const TAG: &'static str = "NoteTimeZone";
+    type Payload = NoteTimeZonePayload;
+    type Success = ();
+}
+
 pub type GetModelSettingsPayload = EmptyPayload;
 
 /// The `GetModelSettings` RPC.
@@ -5008,6 +5061,8 @@ impl Rpc for GetMe {
     type Payload = ();
     type Success = Me;
 }
+
+pub type UpdateMePayload = CommitAuthor;
 
 /// The `UpdateMe` RPC.
 pub struct UpdateMe;

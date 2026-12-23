@@ -17,6 +17,9 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.drafts, &mut other.drafts);
     std::mem::swap(&mut s.new_chat_model, &mut other.new_chat_model);
     std::mem::swap(&mut s.connect, &mut other.connect);
+    std::mem::swap(&mut s.browser_sign_in, &mut other.browser_sign_in);
+    std::mem::swap(&mut s.deployments, &mut other.deployments);
+    std::mem::swap(&mut s.parked, &mut other.parked);
     std::mem::swap(&mut s.update, &mut other.update);
     std::mem::swap(&mut s.layer, &mut other.layer);
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);

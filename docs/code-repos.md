@@ -48,7 +48,8 @@ lifecycle). The project's repository changes only when you merge.
   default branch of the repository. It takes the place of a pull request.
 - The thread shows a change card. **View changes** opens the diff. **Merge**
   (or `/land`) makes a fresh clone of the repository, fetches the branch from
-  the copy, squashes it into the default branch, pushes, removes the copy and
+  the copy, puts it into the default branch (as one commit, or the way that the project's
+  **Merge method** says), pushes, removes the copy and
   resolves the thread. A change that does not merge cleanly goes back to the
   agent, once, to fix the conflicts; you look at the result and merge again.
   Nothing reaches the repository before that.

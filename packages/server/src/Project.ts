@@ -1,12 +1,11 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { WorkspaceSize } from "@farstep/contract/Api";
 import {
   Controls,
   type ControlsPatch,
   patchControls,
   resolveControls,
 } from "@farstep/contract/Controls";
-import type { ModelChoice } from "@farstep/contract/Credential";
+import { type ModelChoice, offerFor, offersOf } from "@farstep/contract/Credential";
 import {
   IssueId,
   McpConnectionId,
@@ -49,8 +48,8 @@ import {
   parseSettings,
   type ProjectCustomization,
 } from "@farstep/contract/Customization";
-import { parseEnv } from "@farstep/contract/Environment";
-import { preferencesPrompt } from "@farstep/contract/Preferences";
+import { DEFAULT_SIZE, parseEnv, type WorkspaceSize } from "@farstep/contract/Environment";
+import { DEFAULT_COMMIT, preferencesPrompt } from "@farstep/contract/Preferences";
 import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
@@ -62,6 +61,7 @@ import {
   Entry,
   ThreadSummary,
   type Attachment,
+  type Forwarded,
   type Notification,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -93,6 +93,7 @@ import * as Gateway from "./lib/McpGateway.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
+import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
 import * as Reviews from "./lib/Reviews.ts";
@@ -104,6 +105,7 @@ import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
+import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
 /** Runs one MCP event subscription's tick; set once the events host exists. */
@@ -256,6 +258,7 @@ export type ProjectPatch = {
       | "icon"
       | "hue"
       | "deploys"
+      | "mergeMethod"
   ]?: ProjectInfo[K];
 };
 
@@ -287,10 +290,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         Effect.sync(() => spaceName),
       );
 
-      /** Linear is the first space's: its agent acts in the deployment's Linear workspace. */
-      const linearAuth = Effect.suspend(() =>
-        spaceName === Auth.FIRST_SPACE ? owner.linearAuth() : Effect.succeed(null),
-      );
+      /** The deployment's Linear workspace, which every project's agents may use. */
+      const linearAuth = Effect.suspend(() => owner.linearAuth());
 
       const info = kv.get(ProjectInfo, "info").pipe(
         Effect.flatMap(
@@ -363,6 +364,21 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /** The space whose connections an entry of the gateway names. */
       const spaceOfEntry = (userId: string | undefined) =>
         userId === undefined ? Effect.succeed(spaceName) : spaceOfPerson(userId);
+
+      /**
+       * The time zone and commit author of the person whose work a thread does: in a shared
+       * project the author, or the sharer when there is none or their space is not known.
+       */
+      const personOf = (author: Author | undefined) =>
+        Effect.gen(function* () {
+          if (!inTeam()) return yield* owner.person();
+
+          const { sharing } = yield* info;
+          const known = author === undefined ? null : yield* spaceOfPerson(author.userId);
+          const space = known ?? (yield* spaceOfEntry(sharing?.sharedBy));
+
+          return space === null ? null : yield* owners.getByName(space).person();
+        });
 
       const handing = yield* Semaphore.make(1);
       /** One pass at a time: a second would take a turn that began after the first. */
@@ -866,7 +882,7 @@ This project is shared, so it has no general memory: use only the project scope,
               ),
             );
 
-      const contextNow = (kind: "orchestrator" | "worker") =>
+      const contextNow = (kind: "orchestrator" | "worker", author?: Author) =>
         Effect.gen(function* () {
           const project = yield* info;
           const team = inTeam() ? [{ key: "team", text: Team.TEAM_GUIDE }] : [];
@@ -886,6 +902,7 @@ This project is shared, so it has no general memory: use only the project scope,
             custom,
             layers,
             model,
+            person,
           ] = yield* Effect.all(
             [
               project.environmentId === null
@@ -905,6 +922,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 chosen,
                 project.kind === "conversation" || kind === "orchestrator" ? "chat" : "code",
               ),
+              personOf(author),
             ],
             { concurrency: "unbounded" },
           );
@@ -912,6 +930,9 @@ This project is shared, so it has no general memory: use only the project scope,
           const prefs = preferencesPrompt(preferences);
 
           const environmentContext = {
+            timeZone: person?.timeZone ?? null,
+            commit: person?.commit ?? DEFAULT_COMMIT,
+            size: environment?.size ?? DEFAULT_SIZE,
             trial: trial ? spaceName : null,
             environmentId: environment?.id ?? null,
             envVars: parseEnv(environment?.envVars ?? "").vars,
@@ -1130,8 +1151,8 @@ This project is shared, so it has no general memory: use only the project scope,
         yield* kv.remove("moving");
       }).pipe(settling.withPermits(1));
 
-      const contextFor = (kind: "orchestrator" | "worker") =>
-        Effect.andThen(settleMove, contextNow(kind));
+      const contextFor = (kind: "orchestrator" | "worker", author?: Author) =>
+        Effect.andThen(settleMove, contextNow(kind, author));
 
       const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
@@ -1173,11 +1194,21 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const project = yield* info;
 
-          yield* threads
-            .getByName(project.orchestratorId)
-            .note(
-              Entry.cases.Report.make({ id: "", at: 0, threadId: next.id, report: next.report }),
-            );
+          // A report without its pictures is better than none.
+          const shown = yield* threads
+            .getByName(next.id)
+            .sharedLately()
+            .pipe(Effect.catchCause(() => Effect.succeed([])));
+
+          yield* threads.getByName(project.orchestratorId).note(
+            Entry.cases.Report.make({
+              id: "",
+              at: 0,
+              threadId: next.id,
+              report: next.report,
+              attachments: shown,
+            }),
+          );
         });
 
       /* ---------- Linear agent sessions ---------- */
@@ -1231,6 +1262,8 @@ This project is shared, so it has no general memory: use only the project scope,
         source: MessageSource,
         attachments: ReadonlyArray<Attachment> = [],
         author?: Author,
+        forwarded?: Forwarded,
+        setup?: ThreadSetup.Setup,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -1246,14 +1279,23 @@ This project is shared, so it has no general memory: use only the project scope,
 
           yield* kv.put(ThreadSummary, `thread:${id}`, summary);
           yield* notePerson(id, author);
+
+          // Before the first message, so its turn runs on them.
+          if (setup !== undefined && setup.model !== null)
+            yield* worker.setModel(yield* runsOn(setup.model, "code"));
+
+          if (setup !== undefined && setup.effort !== null)
+            yield* worker.setControls({ effort: setup.effort });
+
           yield* worker.send(
             task,
             requestId,
-            yield* contextFor("worker"),
+            yield* contextFor("worker", author),
             undefined,
             attachments,
             author,
             source,
+            forwarded,
           );
 
           return summary;
@@ -1586,17 +1628,58 @@ This project is shared, so it has no general memory: use only the project scope,
           return { ok: true as const, sender };
         });
 
+      /** The model and effort that the project chat names, from the owner's list of models. */
+      const setupOf = (wanted: ThreadSetup.Wanted) =>
+        Effect.gen(function* () {
+          if (wanted.model === undefined && wanted.effort === undefined)
+            return { ok: true as const, setup: { model: null, effort: null } };
+
+          const [working, settings, lists] = yield* Effect.all(
+            [workingCredentials, owner.modelSettings(), owner.defaultLists()],
+            { concurrency: 3 },
+          );
+
+          const offers = offersOf(
+            { ...settings, defaults: DefaultModels.defaultsOf(lists) },
+            working,
+          );
+
+          return ThreadSetup.choose(
+            wanted,
+            offers,
+            offerFor(offers, modelOf(yield* info, "worker")),
+          );
+        });
+
       /**
-       * The project chat hands work to a thread, for the message that it answers now: the
-       * thread gets that message's files and author. The same call twice is one call.
+       * The project chat hands work to a thread, for the message that it answers now. The
+       * thread gets a person's message word for word, with its files and author, and `note`
+       * as what the chat adds. When no person wrote it, `note` is the whole task. The same
+       * call twice is one call.
        */
-      const routeFromChat = (decision: Routing.RouteDecision, task: string) =>
+      const routeFromChat = (
+        decision: Routing.RouteDecision,
+        note: string,
+        wanted: ThreadSetup.Wanted = {},
+      ) =>
         Effect.gen(function* () {
           const project = yield* info;
           const chat = threads.getByName(project.orchestratorId);
           const asked = yield* chat.asked();
 
           if (asked === null) return refused("no message is being answered now");
+
+          const passesOn = asked.words.trim() !== "" || asked.attachments.length > 0;
+          const problem = Routing.noteProblem(note, passesOn);
+
+          if (problem !== null) return refused(problem);
+
+          const chosen = yield* setupOf(wanted);
+
+          if (!chosen.ok) return refused(chosen.reason);
+
+          const task = passesOn ? asked.words : note;
+          const forwarded = passesOn ? { note } : undefined;
 
           const target =
             decision.threadId === null
@@ -1608,7 +1691,7 @@ This project is shared, so it has no general memory: use only the project scope,
           if (decision.threadId !== null && target === undefined)
             return refused(`no worker thread has the id ${decision.threadId}`);
 
-          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${task}`)}`;
+          const requestId = `route:${asked.requestId}:${textKey(`${decision.threadId ?? decision.title}|${note}`)}`;
           const key = `routes:${asked.requestId}`;
           const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
 
@@ -1624,6 +1707,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (target !== undefined) {
             yield* notePerson(target.id, asked.author);
+
+            // A resolved thread runs nothing, so the message would wait there for ever.
+            if (target.state === "Resolved") yield* threads.getByName(target.id).reopen();
+
             yield* threads
               .getByName(target.id)
               .send(
@@ -1634,6 +1721,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 asked.attachments,
                 asked.author,
                 "route",
+                forwarded,
               );
           }
 
@@ -1646,6 +1734,8 @@ This project is shared, so it has no general memory: use only the project scope,
               "route",
               asked.attachments,
               asked.author,
+              forwarded,
+              chosen.setup,
             ));
 
           yield* chat.note(
@@ -1908,6 +1998,13 @@ This project is shared, so it has no general memory: use only the project scope,
             return yield* toClient;
           }),
 
+        /** The zone of the person whose work a thread does; null when no app told it yet. */
+        timeZoneOf: (threadId: string) =>
+          authorOf(threadId).pipe(
+            Effect.flatMap(personOf),
+            Effect.map((person) => person?.timeZone ?? null),
+          ),
+
         /** Start a new thread's workspace before its first message, with what that message would get. */
         warmThread: (threadId: ThreadId, kind: "orchestrator" | "worker") =>
           contextFor(kind).pipe(
@@ -2080,7 +2177,7 @@ This project is shared, so it has no general memory: use only the project scope,
               .send(
                 text,
                 requestId,
-                yield* contextFor(kind),
+                yield* contextFor(kind, sender?.author),
                 undefined,
                 attachments,
                 sender?.author,
@@ -2223,7 +2320,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* threads.getByName(target.id).send(
               `Message from the thread "${sender.title}" (id ${sender.id}):\n\n${body}`,
               requestId,
-              yield* contextFor(kind),
+              yield* contextFor(kind, yield* authorOf(sender.id)),
               Entry.cases.Message.make({
                 id: "",
                 at: 0,
@@ -2245,7 +2342,7 @@ This project is shared, so it has no general memory: use only the project scope,
          * task from one thread is the same thread. Starts by workers are limited by thread
          * and by project, so agents that start each other stop.
          */
-        agentStart: (from: string, title: string, task: string) =>
+        agentStart: (from: string, title: string, task: string, wanted: ThreadSetup.Wanted) =>
           Effect.gen(function* () {
             const caller = yield* starterOf(from);
 
@@ -2254,7 +2351,11 @@ This project is shared, so it has no general memory: use only the project scope,
             const { sender } = caller;
 
             if (sender.kind === "orchestrator")
-              return yield* routeFromChat({ ...Routing.ANSWER, action: "new", title, task }, task);
+              return yield* routeFromChat(
+                { ...Routing.ANSWER, action: "new", title, task },
+                task,
+                wanted,
+              );
 
             const requestId = `agent:${sender.id}:${textKey(`${title}|${task}`)}`;
             const before = yield* kv.get(ThreadId, `starting:${requestId}`);

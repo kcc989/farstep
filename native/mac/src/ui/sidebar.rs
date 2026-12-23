@@ -243,6 +243,9 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
             .key("update")
             .on_press(crate::update::restart_now)
     });
+    // Which deployment this is, when there are more.
+    let here = (app.deployments.len() > 1).then(crate::config::here);
+    let place = here.as_ref().map(crate::config::Deployment::label);
     let menu = row()
         .key("user-menu")
         .grow(1.0)
@@ -254,8 +257,14 @@ fn account(app: &State, s: &State, p: &Palette) -> El {
         .radius(tokens::RADIUS_BUTTON)
         .hover_fill(p.side_hover.c())
         .child(avatar)
-        .child(label(name, UI, p.ink.c()).grow(1.0).shrink().truncate())
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(label(name, UI, p.ink.c()).truncate())
+                .children(place.map(|place| label(place, sans(12.0, 16.0, 400.0), p.side_ink3.c()).truncate())),
+        )
         .child(mark)
-        .on_press(|_: &mut State, tx: &mut Tx| user_menu(tx, "user-menu"));
+        .on_press(|s: &mut State, tx: &mut Tx| user_menu(s, tx, "user-menu"));
     row().pt(8.0).px(12.0).pb(12.0).gap(8.0).items_center().child(menu).children(update)
 }

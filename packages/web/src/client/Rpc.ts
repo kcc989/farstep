@@ -685,6 +685,12 @@ export class SavePreferences extends UiRpc.CommandService<SavePreferences>()(
   { group: Api, client: ApiClient, tag: "SavePreferences", invalidates: () => [PreferencesTag] },
 ) {}
 
+export class NoteTimeZone extends UiRpc.CommandService<NoteTimeZone>()("farstep/NoteTimeZone", {
+  group: Api,
+  client: ApiClient,
+  tag: "NoteTimeZone",
+}) {}
+
 export const PlanUsageTag = Query.Tag("plan-usage");
 
 export class ListPlanUsage extends UiRpc.QueryService<ListPlanUsage>()("farstep/ListPlanUsage", {

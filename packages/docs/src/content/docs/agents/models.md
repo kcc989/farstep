@@ -47,6 +47,8 @@ If a sign-in stops working, threads that use it wait for you. Sign in again and 
 
 **Settings > Models** is one list of models for all your sign-ins. Every model menu shows it in your order. The first 8 models show at once, and the rest are under **More models**.
 
+The list starts with the newest models that your sign-ins offer, such as the newest Claude Opus. Farstep reads what they offer once a day (Antigravity: once), so a newer version joins the list on its own if your version of Farstep can run it. Models that you sorted or added stay, and models that you removed stay out.
+
 - **Add**: press **Add model** and search all your providers. You can also type a model id.
 - **Sort**: drag a model, or use its arrows.
 - **Remove**: press the cross. Threads that use the model keep it.

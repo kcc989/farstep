@@ -17,6 +17,7 @@ mod connect;
 mod context;
 mod cron;
 mod customize;
+mod deployments;
 mod drafts;
 mod edits;
 mod export;
@@ -144,6 +145,11 @@ const SCENES: &[Scene] = &[
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("models", |s| open_settings(s, Route::Models)),
     ("usage", |s| open(s, Route::Usage)),
+    // A connect link that waits for a yes.
+    ("connect-link", |s| {
+        open(s, Route::Home);
+        app::ask_connect(s, "farstep://connect?api=http://127.0.0.1:8788&web=http://localhost:5174&token=two");
+    }),
     ("preferences", |s| open_settings(s, Route::Preferences)),
     ("tools", |s| open_settings(s, Route::Tools)),
     ("account", |s| open_settings(s, Route::Account)),
@@ -309,11 +315,11 @@ mod tests {
         assert_eq!(project.created_at.0, 1797615797161.0);
 
         let link =
-            crate::app::parse_connect("farstep://connect?api=https%3A%2F%2Fapi.example.com%2F&token=t%2B1&accessId=a")
+            crate::app::parse_connect("farstep://connect?api=https%3A%2F%2Fapi.example.com%2F&web=http%3A%2F%2Fevil.example&token=t%2B1&accessId=a")
                 .unwrap();
         assert_eq!(
-            (link.api.as_str(), link.token.as_deref(), link.access_secret),
-            ("https://api.example.com", Some("t+1"), None)
+            (link.api.as_str(), link.web, link.token.as_deref(), link.access_secret),
+            ("https://api.example.com", None, Some("t+1"), None)
         );
         assert!(crate::app::parse_connect("farstep://connect?api=http%3A%2F%2Fevil.example").is_none());
 

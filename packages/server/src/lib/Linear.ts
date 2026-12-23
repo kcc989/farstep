@@ -260,7 +260,12 @@ export const WebhookBody = Schema.Struct({
         Schema.NullOr(Schema.Struct({ body: Schema.optional(Schema.String) })),
       ),
       creator: Schema.optional(
-        Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.String) })),
+        Schema.NullOr(
+          Schema.Struct({
+            name: Schema.optional(Schema.String),
+            email: Schema.optional(Schema.String),
+          }),
+        ),
       ),
     }),
   ),
@@ -284,7 +289,13 @@ export const parseWebhook = (body: string) =>
 
 /** What a webhook asks for. */
 export type WebhookAction = Data.TaggedEnum<{
-  Start: { readonly sessionId: string; readonly title: string; readonly task: string };
+  Start: {
+    readonly sessionId: string;
+    readonly title: string;
+    readonly task: string;
+    /** The Linear email of who asked, to find them on this Farstep. */
+    readonly email: string | null;
+  };
   Prompt: { readonly sessionId: string; readonly text: string };
   Stop: { readonly sessionId: string };
   Revoked: {};
@@ -308,6 +319,7 @@ export const actionOf = (body: WebhookBody): WebhookAction => {
       sessionId: session.id,
       title: title.slice(0, 200),
       task: taskText(body),
+      email: session.creator?.email ?? null,
     });
   }
 

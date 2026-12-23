@@ -6709,6 +6709,53 @@ input.search-input:focus {
   margin-bottom: 6px;
 }
 
+/* What an agent shows: on its side of the chat, larger, and never cropped. */
+.msg-shared > .attach-list,
+.msg-agent > .attach-list {
+  max-width: 100%;
+  justify-content: flex-start;
+  margin-top: 10px;
+}
+
+.msg-shared .attach-thumb,
+.msg-agent .attach-thumb {
+  width: auto;
+  max-width: 100%;
+  height: auto;
+}
+
+.msg-shared .attach-thumb-wait,
+.msg-agent .attach-thumb-wait {
+  width: 360px;
+  height: 240px;
+}
+
+.msg-shared .attach-thumb img,
+.msg-agent .attach-thumb img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: 240px;
+}
+
+.msg-forwarded {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  gap: 4px;
+}
+
+.msg-forwarded-note {
+  max-width: min(480px, 85%);
+  color: var(--ink-2);
+  text-align: right;
+  white-space: pre-wrap;
+}
+
 .attach-thumb {
   display: grid;
   overflow: hidden;

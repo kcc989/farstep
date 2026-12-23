@@ -9,6 +9,7 @@ import {
 import { Invalid } from "@farstep/contract/Errors";
 import { CredentialId, ProjectId } from "@farstep/contract/Ids";
 import {
+  MergeMethod,
   hueOf,
   iconOf,
   isCodeRepoName,
@@ -75,6 +76,7 @@ const Message = UiSchema.TaggedEnum({
   /** `value` is "credentialId|model". */
   PickedModel: { role: Role, value: Schema.String },
   PickedEffort: { role: Role, value: Schema.String },
+  PickedMergeMethod: { value: Schema.String },
   ClickedDiscard: {},
   ClickedSave: {},
   Saved: { ok: Schema.Boolean },
@@ -106,6 +108,7 @@ const Draft = Schema.Struct({
   cloneCopied: Schema.Boolean,
   orchestrator: Runs,
   thread: Runs,
+  mergeMethod: MergeMethod,
   notice: Schema.NullOr(Schema.String),
 });
 
@@ -127,6 +130,7 @@ const draftOf = (project: Project): Draft => ({
     effort: project.orchestratorEffort ?? null,
   },
   thread: { model: project.model, effort: project.threadEffort ?? null },
+  mergeMethod: project.mergeMethod ?? "auto",
   notice: null,
 });
 
@@ -172,6 +176,13 @@ const settingHead = (
         ? null
         : h.button.class("button").on("click", action.message).children(action.label),
     );
+
+const MERGE_LABELS: Record<MergeMethod, string> = {
+  auto: "Follow the repository",
+  squash: "Squash into one commit",
+  merge: "Merge commit",
+  rebase: "Rebase",
+};
 
 const ROLES: Record<Role, { readonly title: string; readonly sub: string }> = {
   orchestrator: {
@@ -411,6 +422,13 @@ const ProjectEditor = Html.component({
           ? $.evolve({ orchestrator: next })
           : $.evolve({ thread: next });
       },
+      PickedMergeMethod: ($, { value }) =>
+        $.evolve({
+          mergeMethod: Option.getOrElse(
+            Schema.decodeUnknownOption(MergeMethod)(value),
+            () => "auto" as const,
+          ),
+        }),
       ClickedDiscard: ($) => $.set(draftOf($.props.project)),
       ClickedSave: ($) =>
         $.evolve({ notice: null }).run(
@@ -423,6 +441,7 @@ const ProjectEditor = Html.component({
             threadEffort: $.model.thread.effort,
             orchestratorModel: $.model.orchestrator.model,
             orchestratorEffort: $.model.orchestrator.effort,
+            mergeMethod: $.model.mergeMethod,
           }).pipe(
             Command.match({
               onSuccess: () => Message.Saved({ ok: true }),
@@ -658,6 +677,26 @@ const ProjectEditor = Html.component({
               ),
               h.pre.class("clone-command").children(model.clone.command),
             ),
+
+        h.div.class("setting").children(
+          settingHead(
+            h,
+            "Merge method",
+            "How a thread's change goes into the default branch. If a GitHub repository does not allow your choice, Farstep uses a method that it allows.",
+          ),
+          h.select
+            .attr("aria-label", "Merge method")
+            .on("change", ({ value }) => Message.PickedMergeMethod({ value }))
+            .children(
+              MergeMethod.literals.map((method) =>
+                h.option
+                  .key(method)
+                  .attr("value", method)
+                  .selected(method === model.mergeMethod)
+                  .children(MERGE_LABELS[method]),
+              ),
+            ),
+        ),
 
         Role.literals.map((role) => roleSetting(h, role, model[role], h.props)),
       );

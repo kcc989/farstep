@@ -26,7 +26,13 @@ import { ControlsPatch, ControlsScope, ControlsView, Effort } from "./Controls.t
 import { Preferences } from "./Preferences.ts";
 import { Run } from "./Run.ts";
 import { PlanUsage, TeamSpend, UsageRow } from "./Usage.ts";
-import { Environment, NetworkAccess, NetworkSecret, SetupCache } from "./Environment.ts";
+import {
+  Environment,
+  NetworkAccess,
+  NetworkSecret,
+  SetupCache,
+  WorkspaceSize,
+} from "./Environment.ts";
 import { ApiError } from "./Errors.ts";
 import { BrowserController, BrowserFrame, BrowserInput, BrowserState } from "./Browser.ts";
 import { GitHubLookup, GitHubRepositories, GitHubStatus } from "./GitHub.ts";
@@ -43,6 +49,7 @@ import {
   ThreadId,
 } from "./Ids.ts";
 import {
+  MergeMethod,
   CodeRepoAccess,
   McpConnection,
   McpEventSubscription,
@@ -137,6 +144,7 @@ const UpdateProject = Rpc.make("UpdateProject", {
     icon: Schema.optional(ProjectIcon),
     hue: Schema.optional(ProjectHue),
     deploys: Schema.optional(Schema.Boolean),
+    mergeMethod: Schema.optional(MergeMethod),
   },
   success: Project,
   error: ApiError,
@@ -599,17 +607,6 @@ const SetAutoFix = Rpc.make("SetAutoFix", {
   error: ApiError,
 });
 
-/** The sizes a workspace can have; the probe can start one of each to compare them. */
-export const WorkspaceSize = Schema.Literals([
-  "basic",
-  "standard-1",
-  "standard-2",
-  "standard-3",
-  "standard-4",
-]);
-
-export type WorkspaceSize = typeof WorkspaceSize.Type;
-
 const ProbeContainer = Rpc.make("ProbeContainer", {
   payload: {
     projectId: ProjectId,
@@ -831,6 +828,12 @@ const GetPreferences = Rpc.make("GetPreferences", {
 const SavePreferences = Rpc.make("SavePreferences", {
   payload: { preferences: Preferences },
   success: Schema.Void,
+  error: ApiError,
+});
+
+/** An app opened on a device in this time zone. Agents use it while the person set none. */
+const NoteTimeZone = Rpc.make("NoteTimeZone", {
+  payload: { timeZone: Schema.String },
   error: ApiError,
 });
 
@@ -1207,7 +1210,8 @@ const SaveEnvironment = Rpc.make("SaveEnvironment", {
     /** The project it is for. A shared project's environment belongs to the organization. */
     projectId: Schema.optional(ProjectId),
     name: Schema.String,
-    image: Schema.String,
+    /** Left out by older apps: a saved environment keeps its size. */
+    size: Schema.optional(WorkspaceSize),
     setupScript: Schema.String,
     envVars: Schema.String,
     network: NetworkAccess,
@@ -1736,6 +1740,7 @@ export class Api extends RpcGroup.make(
   ListPendingMemory,
   GetPreferences,
   SavePreferences,
+  NoteTimeZone,
   GetModelSettings,
   SaveModelSettings,
   ListModelEfforts,

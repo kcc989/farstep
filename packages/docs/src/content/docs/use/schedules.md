@@ -10,6 +10,8 @@ A scheduled task starts a new thread with the same prompt each time. Use one for
 3. Choose how often: every hour, day, weekday or week, or your own cron expression. Runs must be at least 15 minutes apart.
 4. Check the time zone and the next runs, then press **Create task**.
 
+An agent that makes a task for you uses your time zone. It is the zone of the device you used last, unless you set one in **Settings > Preferences**.
+
 **Run now** tests the task at once. **Pause** keeps it without running it. If a run fails to start, the task shows why.
 
 A cron expression has five fields: minute, hour, day, month and weekday. For example, `30 8 * * 1-5` runs at 8:30 on weekdays.
