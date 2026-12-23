@@ -7,8 +7,8 @@ import type {
   Message,
   OAuthCredential,
   TextContent,
-  type Api,
-  type Model,
+  Api,
+  Model,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
