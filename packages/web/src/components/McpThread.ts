@@ -1,9 +1,15 @@
 import { ThreadId } from "@farstep/contract/Ids";
-import { McpInputRequest, type McpInputAnswer } from "@farstep/contract/Thread";
+import {
+  MCP_APP_MESSAGE_LIMIT,
+  McpInputRequest,
+  type McpInputAnswer,
+} from "@farstep/contract/Thread";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
@@ -491,6 +497,17 @@ const parseJson = (text: string) =>
 
 const MAX_APP_HEIGHT = 720;
 
+/** After this many cancels, the App gets no more questions until it is opened again. */
+const DENIAL_LIMIT = 3;
+
+/** A message that the App wants to send. The person reads it first. */
+const AppMessage = Schema.Struct({ id: Schema.String, text: Schema.String });
+
+const AppEvent = UiSchema.TaggedEnum({
+  Asked: { message: AppMessage },
+  Answered: { send: Schema.Boolean },
+});
+
 /** What an App may ask of its host: calls to its own server, and a message to the thread. */
 class AppHost extends Context.Service<
   AppHost,
@@ -501,7 +518,8 @@ class AppHost extends Context.Service<
       method: "tools/call" | "resources/read",
       params: Schema.JsonObject,
     ) => Effect.Effect<Schema.JsonObject | null>;
-    readonly say: (threadId: string, text: string) => Effect.Effect<void>;
+    /** Sends a message of the App that the person agreed to. False: it was not sent. */
+    readonly say: (threadId: string, appId: string, text: string) => Effect.Effect<boolean>;
   }
 >()("farstep/McpAppHost") {
   static readonly layer = Layer.effect(
@@ -522,14 +540,18 @@ class AppHost extends Context.Service<
               Effect.map(({ resultJson }) => parseJson(resultJson)),
               Effect.orElseSucceed(() => null),
             ),
-        say: (threadId, text) =>
+        say: (threadId, appId, text) =>
           api
-            .SendMessage({
+            .SendMcpAppMessage({
               threadId: ThreadId.make(threadId),
+              appId,
               text,
               requestId: crypto.randomUUID(),
             })
-            .pipe(Effect.ignore),
+            .pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
       };
     }),
   );
@@ -539,9 +561,10 @@ class AppHost extends Context.Service<
  * The host side of the MCP Apps bridge, on the frame that loads the sandbox
  * proxy. Hands the proxy the App's HTML, answers `ui/initialize`, sends the
  * tool input and result, resizes, and forwards the App's tools/call and
- * resources/read to its own server through the thread.
+ * resources/read to its own server through the thread. A message that the App
+ * wants to send comes out as a question for the person, and waits for `answer`.
  */
-const AppBridge = Mount.make(
+const AppBridge = Mount.makeStream(
   "McpAppBridge",
   {
     args: {
@@ -552,166 +575,234 @@ const AppBridge = Mount.make(
       toolJson: Schema.String,
       inputJson: Schema.String,
       resultJson: Schema.String,
+      /** The person's answer to the last question. */
+      answer: Schema.NullOr(Schema.Struct({ id: Schema.String, send: Schema.Boolean })),
     },
   },
-  (frame: HTMLIFrameElement, args) =>
-    Effect.gen(function* () {
-      const host = yield* AppHost;
-      const sandboxOrigin = new URL(Session.sandboxUrl()).origin;
+  (frame: HTMLIFrameElement, args, changes) =>
+    Stream.callback<typeof AppEvent.Type, never, AppHost>((queue) =>
+      Effect.gen(function* () {
+        const host = yield* AppHost;
+        const sandboxOrigin = new URL(Session.sandboxUrl()).origin;
 
-      const post = (message: Schema.JsonObject) =>
-        Effect.sync(() =>
-          frame.contentWindow?.postMessage({ jsonrpc: "2.0", ...message }, sandboxOrigin),
+        const post = (message: Schema.JsonObject) =>
+          Effect.sync(() =>
+            frame.contentWindow?.postMessage({ jsonrpc: "2.0", ...message }, sandboxOrigin),
+          );
+
+        const reply = (id: number | string, result: Schema.Json) => post({ id, result });
+
+        const replyError = (id: number | string, code: number, message: string) =>
+          post({ id, error: { code, message } });
+
+        const dark =
+          document.documentElement.dataset["theme"] === "dark" ||
+          (document.documentElement.dataset["theme"] === undefined &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+        let open: { readonly id: string; readonly answer: Deferred.Deferred<boolean> } | null =
+          null;
+
+        let denials = 0;
+
+        /** Send a message of the App, if the person agrees to its text. One question at a time. */
+        const say = (text: string) =>
+          Effect.gen(function* () {
+            if (text === "" || text.length > MCP_APP_MESSAGE_LIMIT) return false;
+
+            if (open !== null || denials >= DENIAL_LIMIT) return false;
+
+            const question = { id: crypto.randomUUID(), answer: Deferred.makeUnsafe<boolean>() };
+
+            open = question;
+            Queue.offerUnsafe(queue, AppEvent.Asked({ message: { id: question.id, text } }));
+
+            const agreed = yield* Deferred.await(question.answer);
+
+            open = null;
+
+            if (agreed) return yield* host.say(args.threadId, args.appId, text);
+
+            denials += 1;
+
+            return false;
+          });
+
+        yield* changes.pipe(
+          Stream.runForEach(({ answer }) =>
+            answer === null || open?.id !== answer.id
+              ? Effect.void
+              : Deferred.succeed(open.answer, answer.send),
+          ),
+          Effect.forkScoped,
         );
 
-      const reply = (id: number | string, result: Schema.Json) => post({ id, result });
+        const handle = (message: typeof RpcMessage.Type) =>
+          Effect.gen(function* () {
+            if (message.method === undefined) return;
 
-      const replyError = (id: number | string, code: number, message: string) =>
-        post({ id, error: { code, message } });
+            const { id, method, params = {} } = message;
 
-      const dark =
-        document.documentElement.dataset["theme"] === "dark" ||
-        (document.documentElement.dataset["theme"] === undefined &&
-          window.matchMedia("(prefers-color-scheme: dark)").matches);
-
-      const handle = (message: typeof RpcMessage.Type) =>
-        Effect.gen(function* () {
-          if (message.method === undefined) return;
-
-          const { id, method, params = {} } = message;
-
-          if (method === "ui/notifications/sandbox-proxy-ready") {
-            yield* post({
-              method: "ui/notifications/sandbox-resource-ready",
-              params: { html: args.html, csp: args.csp },
-            });
-
-            return;
-          }
-
-          if (method === "ui/notifications/initialized") {
-            yield* post({
-              method: "ui/notifications/tool-input",
-              params: { arguments: parseJson(args.inputJson) },
-            });
-            yield* post({
-              method: "ui/notifications/tool-result",
-              params: parseJson(args.resultJson),
-            });
-
-            return;
-          }
-
-          if (method === "ui/notifications/size-changed") {
-            const height = Number(params["height"]);
-
-            if (Number.isFinite(height) && height > 0)
-              yield* Effect.sync(() => {
-                frame.style.height = `${Math.min(MAX_APP_HEIGHT, Math.ceil(height))}px`;
+            if (method === "ui/notifications/sandbox-proxy-ready") {
+              yield* post({
+                method: "ui/notifications/sandbox-resource-ready",
+                params: { html: args.html, csp: args.csp },
               });
 
-            return;
-          }
+              return;
+            }
 
-          if (id === undefined) return;
+            if (method === "ui/notifications/initialized") {
+              yield* post({
+                method: "ui/notifications/tool-input",
+                params: { arguments: parseJson(args.inputJson) },
+              });
+              yield* post({
+                method: "ui/notifications/tool-result",
+                params: parseJson(args.resultJson),
+              });
 
-          if (method === "ui/initialize") {
-            yield* reply(id, {
-              protocolVersion: "2026-01-26",
-              hostInfo: { name: "Farstep", version: "0.1.0" },
-              hostCapabilities: {
-                openLinks: {},
-                serverTools: {},
-                serverResources: {},
-                logging: {},
-              },
-              hostContext: {
-                toolInfo: { tool: parseJson(args.toolJson) },
-                theme: dark ? "dark" : "light",
-                displayMode: "inline",
-                availableDisplayModes: ["inline"],
-                containerDimensions: { maxHeight: MAX_APP_HEIGHT },
-                platform: "web",
-                locale: navigator.language,
-                timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-              },
-            });
+              return;
+            }
 
-            return;
-          }
+            if (method === "ui/notifications/size-changed") {
+              const height = Number(params["height"]);
 
-          if (method === "tools/call" || method === "resources/read") {
-            const result = yield* host.request(args.threadId, args.appId, method, params);
+              if (Number.isFinite(height) && height > 0)
+                yield* Effect.sync(() => {
+                  frame.style.height = `${Math.min(MAX_APP_HEIGHT, Math.ceil(height))}px`;
+                });
 
-            yield* result === null
-              ? replyError(id, -32603, "The request failed.")
-              : reply(id, result);
+              return;
+            }
 
-            return;
-          }
+            if (id === undefined) return;
 
-          if (method === "ui/open-link") {
-            const url = String(params["url"] ?? "");
+            if (method === "ui/initialize") {
+              yield* reply(id, {
+                protocolVersion: "2026-01-26",
+                hostInfo: { name: "Farstep", version: "0.1.0" },
+                hostCapabilities: {
+                  openLinks: {},
+                  serverTools: {},
+                  serverResources: {},
+                  logging: {},
+                },
+                hostContext: {
+                  toolInfo: { tool: parseJson(args.toolJson) },
+                  theme: dark ? "dark" : "light",
+                  displayMode: "inline",
+                  availableDisplayModes: ["inline"],
+                  containerDimensions: { maxHeight: MAX_APP_HEIGHT },
+                  platform: "web",
+                  locale: navigator.language,
+                  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                },
+              });
 
-            if (url.startsWith("https://"))
-              yield* Effect.sync(() => window.open(url, "_blank", "noopener,noreferrer"));
+              return;
+            }
 
-            yield* reply(id, {});
+            if (method === "tools/call" || method === "resources/read") {
+              const result = yield* host.request(args.threadId, args.appId, method, params);
 
-            return;
-          }
+              yield* result === null
+                ? replyError(id, -32603, "The request failed.")
+                : reply(id, result);
 
-          if (method === "ui/message") {
-            const content = Array.isArray(params["content"]) ? params["content"] : [];
+              return;
+            }
 
-            const text = content
-              .map(
-                (part) =>
-                  Option.getOrElse(
-                    Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))(part),
-                    () => ({ text: "" }),
-                  ).text,
-              )
-              .join("\n")
-              .trim();
+            if (method === "ui/open-link") {
+              const url = String(params["url"] ?? "");
 
-            if (text !== "") yield* host.say(args.threadId, text);
+              if (url.startsWith("https://"))
+                yield* Effect.sync(() => window.open(url, "_blank", "noopener,noreferrer"));
 
-            yield* reply(id, {});
+              yield* reply(id, {});
 
-            return;
-          }
+              return;
+            }
 
-          if (method === "ui/request-display-mode") {
-            yield* reply(id, { mode: "inline" });
+            if (method === "ui/message") {
+              const content = Array.isArray(params["content"]) ? params["content"] : [];
 
-            return;
-          }
+              const text = content
+                .map(
+                  (part) =>
+                    Option.getOrElse(
+                      Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }))(part),
+                      () => ({ text: "" }),
+                    ).text,
+                )
+                .join("\n")
+                .trim();
 
-          if (method === "ui/update-model-context" || method === "ping") {
-            yield* reply(id, {});
+              // The answer can take a while, and the App's other requests do not wait for it.
+              yield* say(text).pipe(
+                Effect.flatMap((sent) => reply(id, sent ? {} : { isError: true })),
+                Effect.forkScoped,
+              );
 
-            return;
-          }
+              return;
+            }
 
-          yield* replyError(id, -32601, `${method} is not supported`);
-        });
+            if (method === "ui/request-display-mode") {
+              yield* reply(id, { mode: "inline" });
 
-      yield* Stream.fromEventListener<MessageEvent>(window, "message").pipe(
-        Stream.filter(
-          (event) => event.source === frame.contentWindow && event.origin === sandboxOrigin,
-        ),
-        Stream.runForEach((event) =>
-          Option.match(Schema.decodeUnknownOption(RpcMessage)(event.data), {
-            onNone: () => Effect.void,
-            onSome: (message) => handle(message).pipe(Effect.ignore),
-          }),
-        ),
-      );
+              return;
+            }
 
-      return Component.noop;
-    }),
+            if (method === "ui/update-model-context" || method === "ping") {
+              yield* reply(id, {});
+
+              return;
+            }
+
+            yield* replyError(id, -32601, `${method} is not supported`);
+          });
+
+        yield* Stream.fromEventListener<MessageEvent>(window, "message").pipe(
+          Stream.filter(
+            (event) => event.source === frame.contentWindow && event.origin === sandboxOrigin,
+          ),
+          Stream.runForEach((event) =>
+            Option.match(Schema.decodeUnknownOption(RpcMessage)(event.data), {
+              onNone: () => Effect.void,
+              onSome: (message) => handle(message).pipe(Effect.ignore),
+            }),
+          ),
+        );
+      }),
+    ),
 );
+
+/** The App wants to send a message. It takes no focus and no keys: the App picks the moment. */
+const appQuestion = (h: Html.H<typeof AppEvent.Type>, server: string, text: string) => {
+  const says = `${server} wants to send this message to the agent`;
+
+  return h.div
+    .key("question")
+    .class("mcp-input approval artifact-question")
+    .attr("role", "alertdialog")
+    .attr("aria-label", says)
+    .children(
+      h.div.class("mcp-input-head").children(icon(h, "chat", 15), h.span.children(says)),
+      h.pre.class("approval-input artifact-message").children(text),
+      h.div.class("button-row end").children(
+        h.button
+          .class("button button-quiet")
+          .attr("type", "button")
+          .on("click", AppEvent.Answered({ send: false }))
+          .children("Cancel"),
+        h.button
+          .class("button button-primary")
+          .attr("type", "button")
+          .on("click", AppEvent.Answered({ send: true }))
+          .children("Send"),
+      ),
+    );
+};
 
 /** One MCP App in a thread, rendered through the sandbox proxy. */
 export const McpAppFrame = Html.component({
@@ -722,8 +813,11 @@ export const McpAppFrame = Html.component({
     server: Schema.String,
     tool: Schema.String,
   }),
-  model: Schema.Struct({}),
-  message: UiSchema.TaggedEnum({}),
+  model: Schema.Struct({
+    question: Schema.NullOr(AppMessage),
+    answer: Schema.NullOr(Schema.Struct({ id: Schema.String, send: Schema.Boolean })),
+  }),
+  message: AppEvent,
   queries: {
     app: {
       query: GetMcpApp,
@@ -732,9 +826,15 @@ export const McpAppFrame = Html.component({
   },
 })
   .make({
-    init: () => ({}),
-    update: {},
-    view: (h) =>
+    init: () => ({ question: null, answer: null }),
+    update: {
+      Asked: ($, { message }) => $.evolve({ question: message }),
+      Answered: ($, { send }) =>
+        $.model.question === null
+          ? $.model
+          : $.evolve({ question: null, answer: { id: $.model.question.id, send } }),
+    },
+    view: (h, model) =>
       h.div.class("mcp-app").children(
         h.div.class("mcp-app-head").children(`${h.props.server} · ${h.props.tool}`),
         AsyncResult.match(h.queries.app, {
@@ -758,9 +858,11 @@ export const McpAppFrame = Html.component({
                   toolJson: value.toolJson,
                   inputJson: value.inputJson,
                   resultJson: value.resultJson,
+                  answer: model.answer,
                 }),
               ),
         }),
+        model.question === null ? null : appQuestion(h, h.props.server, model.question.text),
       ),
   })
   .pipe(Component.provide([GetMcpApp.layer, AppHost.layer]));

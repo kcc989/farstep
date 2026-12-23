@@ -131,18 +131,7 @@ fn question(p: &Palette, call: &Call) -> El {
                 .child(icon(if sends { &icons::CHAT } else { &icons::LOCK }, 15.0, p.ink.c()))
                 .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0)),
         )
-        .child(
-            col()
-                .key("page-question-args")
-                .w_full()
-                .max_h(180.0)
-                .py(10.0)
-                .px(12.0)
-                .radius(tokens::RADIUS_CONTROL)
-                .fill(p.sunken.c())
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(label(args, words, p.ink.c()).wrap().selectable(true).w_full()),
-        )
+        .child(asked_text(p, args, words).key("page-question-args"))
         .child(
             row()
                 .w_full()
@@ -161,6 +150,19 @@ fn question(p: &Palette, call: &Call) -> El {
                         .key("page-once"),
                 ),
         )
+}
+
+/// The text that a question is about. A long one scrolls.
+pub fn asked_text(p: &Palette, text: String, font: rune::TextStyle) -> El {
+    col()
+        .w_full()
+        .max_h(180.0)
+        .py(10.0)
+        .px(12.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.sunken.c())
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(label(text, font, p.ink.c()).wrap().selectable(true).w_full())
 }
 
 /// A thread put a page in the side panel, or took it out. The button turns that around, whoever

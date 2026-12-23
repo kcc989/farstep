@@ -248,6 +248,11 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_mcp".into()));
         mcp_app::load_now(s);
     }),
+    // The same App wants to send a message to the agent.
+    ("mcp-app-message", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_mcp".into()));
+        mcp_app::ask_now(s, "Plan the week for WEB-12, WEB-13 and WEB-14.");
+    }),
     // The thread with its steps block open, and one row of each kind open in it.
     ("steps", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));

@@ -25883,7 +25883,8 @@
                   "approval",
                   "answer",
                   "reaction",
-                  "tool-result"
+                  "tool-result",
+                  "app"
                 ]
               },
               "author": {
@@ -39960,6 +39961,70 @@
           "appId",
           "method",
           "paramsJson"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SendMcpAppMessage",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "appId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "text",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "requestId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId",
+          "appId",
+          "text",
+          "requestId"
         ],
         "additionalProperties": false
       }

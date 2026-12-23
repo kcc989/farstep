@@ -128,6 +128,7 @@ import {
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
+  type Attachment,
   Entry,
   type Notification,
   sharedEntriesOf,
@@ -137,6 +138,7 @@ import {
   type ThreadSummary,
   type WaitingMessage,
   withChanges,
+  mcpAppMessage,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -2054,7 +2056,7 @@ addThread(
 
 const DEMO_APP = `<!doctype html><html><body style="font-family:system-ui,sans-serif;margin:0;padding:16px">
 <h3 style="margin:0 0 8px">WEB board</h3><ul id="list"></ul>
-<button id="more">Load more</button><p id="status"></p>
+<button id="more">Load more</button> <button id="ask">Plan the week</button><p id="status"></p>
 <script>
 let next = 1;
 const pending = new Map();
@@ -2077,6 +2079,10 @@ window.addEventListener("message", (event) => {
 document.getElementById("more").addEventListener("click", async () => {
   const result = await send("tools/call", { name: "show_board", arguments: { team: "WEB", page: 2 } });
   document.getElementById("status").textContent = JSON.stringify(result).slice(0, 120);
+});
+document.getElementById("ask").addEventListener("click", async () => {
+  const result = await send("ui/message", { role: "user", content: [{ type: "text", text: "Plan the week for WEB-12, WEB-13 and WEB-14." }] });
+  document.getElementById("status").textContent = JSON.stringify(result);
 });
 send("ui/initialize", { appCapabilities: {}, clientInfo: { name: "demo", version: "1" }, protocolVersion: "2026-01-26" })
   .then(() => window.parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*"));
@@ -3216,6 +3222,33 @@ let devReviews: ReadonlyArray<Review> = [
   }),
 ];
 
+/** Give the sample agent a message, or let it wait for the running turn. */
+const sendMessage = (
+  {
+    threadId,
+    text,
+    requestId,
+    attachments,
+  }: Omit<WaitingMessage, "attachments" | "author"> & {
+    readonly threadId: ThreadId;
+    readonly attachments?: ReadonlyArray<Attachment> | undefined;
+  },
+  headers: Readonly<Record<string, string | undefined>>,
+) =>
+  Effect.gen(function* () {
+    const thread = yield* threadOf(threadId);
+    const { sharing } = yield* projectOf(thread.summary.projectId);
+    const by = me(callerId(headers));
+    const base = { requestId, text, attachments: attachments ?? [] };
+
+    const message: WaitingMessage =
+      sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
+
+    if (answering.has(threadId) || thread.summary.state === "Working")
+      yield* setWaiting(threadId, [...waitingOf(threadId), message]);
+    else yield* take(threadId, message);
+  });
+
 const handlers = Api.toLayer({
   ListProjects: (_, { headers }) =>
     Effect.sync(() =>
@@ -3356,20 +3389,12 @@ const handlers = Api.toLayer({
     Effect.sleep("600 millis").pipe(
       Effect.as({ text: "Find out why the lamp log stops on the ninth of March." }),
     ),
-  SendMessage: ({ threadId, text, requestId, attachments }, { headers }) =>
-    Effect.gen(function* () {
-      const thread = yield* threadOf(threadId);
-      const { sharing } = yield* projectOf(thread.summary.projectId);
-      const by = me(callerId(headers));
-      const base = { requestId, text, attachments: attachments ?? [] };
-
-      const message: WaitingMessage =
-        sharing === undefined ? base : { ...base, author: { userId: by.id, name: by.name } };
-
-      if (answering.has(threadId) || thread.summary.state === "Working")
-        yield* setWaiting(threadId, [...waitingOf(threadId), message]);
-      else yield* take(threadId, message);
-    }),
+  SendMessage: (payload, { headers }) => sendMessage(payload, headers),
+  SendMcpAppMessage: ({ threadId, text, requestId }, { headers }) =>
+    sendMessage(
+      { threadId, text: mcpAppMessage("linear", text), requestId, attachments: [] },
+      headers,
+    ),
   StopThread: ({ threadId }) => interrupt(threadId),
   // The dev server has no workspaces to start.
   WarmThread: () => Effect.void,

@@ -7030,6 +7030,14 @@ input.search-input:focus {
   border-top: 1px solid var(--line);
 }
 
+/* A part of the App's card, not a card of its own. */
+.mcp-app .artifact-question {
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  margin: 0;
+  box-shadow: none;
+}
+
 /* ---------- MCP event subscriptions ---------- */
 
 .mcp-events {

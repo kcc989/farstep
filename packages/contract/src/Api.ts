@@ -1731,6 +1731,22 @@ const McpAppRequest = Rpc.make("McpAppRequest", {
   error: ApiError,
 });
 
+/**
+ * Send a message that the page of an MCP App wrote, after the person read it and agreed. The
+ * chat shows which app it is from, and it is never a command. A client must not send an App's
+ * text with SendMessage, which is for the person's own words.
+ */
+const SendMcpAppMessage = Rpc.make("SendMcpAppMessage", {
+  payload: {
+    threadId: ThreadId,
+    appId: Schema.String,
+    text: Schema.String,
+    requestId: Schema.String,
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** Prompts, resources and templates of a thread's MCP servers, for the composer's / and @ menus. */
 const ListMcpCatalog = Rpc.make("ListMcpCatalog", {
   payload: { threadId: ThreadId },
@@ -2100,6 +2116,7 @@ export class Api extends RpcGroup.make(
   AnswerMcpInput,
   GetMcpApp,
   McpAppRequest,
+  SendMcpAppMessage,
   ListMcpCatalog,
   GetMcpPrompt,
   CompleteMcpArgument,
