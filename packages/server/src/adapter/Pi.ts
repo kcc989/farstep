@@ -7,6 +7,8 @@ import type {
   Message,
   OAuthCredential,
   TextContent,
+  type Api,
+  type Model,
 } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
@@ -45,7 +47,12 @@ import {
   type Schema as PiSchema,
 } from "@earendil-works/pi-schema";
 import { CARDS_SERVER } from "@farstep/contract/Card";
-import { decide, mcpToolKey, type EffectiveControls } from "@farstep/contract/Controls";
+import {
+  decide,
+  mcpToolKey,
+  type Effort,
+  type EffectiveControls,
+} from "@farstep/contract/Controls";
 import { frontmatter } from "@farstep/contract/Customization";
 import { CONTEXT_HOST, isTextFile, PINNED_TEXT_LIMIT } from "@farstep/contract/Project";
 import {
@@ -1218,6 +1225,14 @@ export const completeOnce = (
 
 const quoteSh = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
+/**
+ * How long the model thinks. Pi reads no level as "off" and asks the provider for no thinking
+ * at all, so a chat with no effort of its own names one: agents that did not think answered
+ * from memory where they had to look something up.
+ */
+export const thinkingOf = (model: Model<Api> | undefined, effort: Effort | null) =>
+  model === undefined ? effort : clampThinkingLevel(model, effort ?? "medium");
+
 /** Mode A: the loop, transcript and queue live in the Thread DO, in Pi Durable. */
 export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
   provider,
@@ -1317,9 +1332,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       if (context.generation > 0 && known !== conversation.id)
         yield* host.conversations.put(context.generation, conversation.id);
 
-      const effort = context.controls.effort;
-
-      // The chat's effort, as the model's nearest thinking level; unset follows the model default.
+      // The chat's effort, as the model's nearest thinking level.
       // The extensions too: a conversation keeps the list it was made with, and tool search
       // comes and goes with the connected servers.
       yield* Effect.tryPromise({
@@ -1327,8 +1340,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           conversation.configure(
             {
               extensions,
-              thinkingLevel:
-                effort === null || model === undefined ? effort : clampThinkingLevel(model, effort),
+              thinkingLevel: thinkingOf(model, context.controls.effort),
             },
             ctx,
           ),

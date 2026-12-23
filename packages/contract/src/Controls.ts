@@ -61,7 +61,7 @@ export const ControlsView = Schema.Struct({
 export type ControlsView = typeof ControlsView.Type;
 
 export interface EffectiveControls {
-  /** Null: the model's default effort. */
+  /** Null: the default, which is medium, or the vendor's own in its CLI. */
   readonly effort: Effort | null;
   readonly webSearch: boolean;
   readonly skills: boolean;
