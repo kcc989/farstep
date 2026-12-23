@@ -32,6 +32,7 @@ import { type Entry, entriesIn, filesMatching, type FileSort, formatBytes } from
 import { ago } from "../ui/View.ts";
 import { FileThumb, fileView, hasThumb } from "./FileView.ts";
 import { RepoPicker } from "./Repositories.ts";
+import { FocusField } from "./Focus.ts";
 
 /** Drag type for a file row dragged onto the Pinned zone. */
 const PATH_TYPE = "application/x-farstep-path";
@@ -278,7 +279,7 @@ const reposCard = (
                   h.input
                     .attr("aria-label", "Repository name")
                     .attr("placeholder", "name, such as field-notes")
-                    .attr("autofocus", "autofocus")
+                    .onMount(FocusField())
                     .value(draft)
                     .on("input", ({ value }) => Message.ChangedRepoDraft({ value })),
                   h.input
@@ -953,7 +954,7 @@ const ContextPanelNoDeps = Html.component({
             .attr("type", "search")
             .attr("aria-label", "Search files")
             .attr("placeholder", model.folder === "" ? "Search files" : `Search in ${model.folder}`)
-            .attr("autofocus", "autofocus")
+            .onMount(FocusField())
             .value(model.query)
             .on("input", ({ value }) => Message.ChangedQuery({ value }))
             .on("keydown", ({ key }) => (key === "Escape" ? Message.ToggledSearch() : undefined)),
