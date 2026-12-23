@@ -86,7 +86,11 @@ jobs:
           # The owner token of a deployment that is kept: the log is public, so none is printed.
           FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
         run: bun scripts/test-deploy.ts run --config "$CONFIG"
-      # A stopped run does not get to its own removal.
+      # GitHub gives a stopped run no time for its own removal, and lets its deploy go on. So the
+      # deploy is ended first: else it makes new things while the old ones are removed.
       - name: Remove after a stop
         if: cancelled() && env.FARSTEP_TEST_STAGE != ''
-        run: bun scripts/test-deploy.ts down "$FARSTEP_TEST_STAGE"
+        run: |
+          pkill -KILL -x bun || true
+          sleep 2
+          bun scripts/test-deploy.ts down "$FARSTEP_TEST_STAGE"

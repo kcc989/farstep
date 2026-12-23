@@ -32,6 +32,13 @@ export const stagesIn = (prefix: string, names: ReadonlyArray<string>) => {
   return [...new Set(stages)].toSorted();
 };
 
+/**
+ * Whether a resource belongs to this test deployment. The whole stage name must be there: what
+ * matches is deleted, and another test deployment differs in a letter or two.
+ */
+export const isPartOf = (prefix: string, stage: string, name: string) =>
+  stagesIn(prefix, [name]).includes(stage);
+
 const Check = Schema.Struct({
   name: Schema.Literals([
     "smoke",

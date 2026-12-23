@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import { TestConfig, expiryOf, isTestStage, newStage, stagesIn } from "./test-stage.ts";
+import { TestConfig, expiryOf, isPartOf, isTestStage, newStage, stagesIn } from "./test-stage.ts";
 
 const NOW = Date.UTC(2026, 11, 23, 15);
 
@@ -34,6 +34,19 @@ describe("test stages", () => {
 });
 
 const decode = Schema.decodeUnknownSync(TestConfig, { onExcessProperty: "error" });
+
+const named = (id: string, stage: string) => `farstep-${id}-${stage}-b2cuwqw2myndkg7n`;
+
+describe("isPartOf", () => {
+  it("matches only the whole name of the stage", () => {
+    for (const id of ["api", "programs", "pipelineworkspaces"]) {
+      expect(isPartOf("farstep", "test-hub0u-007e", named(id, "test-hub0u-007e"))).toBe(true);
+
+      for (const other of ["test-hub0y-f5d1", "test-hub0u-007f", "prod"])
+        expect(isPartOf("farstep", "test-hub0u-007e", named(id, other))).toBe(false);
+    }
+  });
+});
 
 describe("TestConfig", () => {
   it("has a default for everything", () => {

@@ -14,14 +14,13 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import * as Schema from "effect/Schema";
-import { isResource } from "../packages/server/src/lib/CloudflareCost.ts";
 import {
   RESOURCE_PREFIX,
   STACK_NAME,
   artifactsNamespace,
 } from "../packages/server/src/lib/DeployConfig.ts";
 import { buildImages } from "./cloud-build.ts";
-import { TestConfig, expiryOf, isTestStage, newStage, stagesIn } from "./test-stage.ts";
+import { TestConfig, expiryOf, isPartOf, isTestStage, newStage, stagesIn } from "./test-stage.ts";
 
 const CF = "https://api.cloudflare.com/client/v4";
 const token = process.env["CLOUDFLARE_API_TOKEN"] ?? "";
@@ -30,9 +29,6 @@ const inCi = process.env["GITHUB_ENV"] !== undefined;
 
 const say = (text: string) => console.log(text);
 
-/** Everything of a deployment that Cloudflare lists by name. */
-const WORKERS = ["api", "web", "programs", "ci", "vault"];
-const BUCKETS = ["projectfiles", "snapshots", "macreleases", "pipelineworkspaces"];
 const KINDS = ["code", "memory"] as const;
 
 interface Page<T> {
@@ -41,12 +37,20 @@ interface Page<T> {
   readonly result: T;
 }
 
-const send = (path: string, method = "GET") =>
-  fetch(`${CF}/accounts/${accountId}${path}`, {
-    method,
-    headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(30_000),
-  });
+/** Each call here can be sent twice, so one that Cloudflare throttles or drops is sent again. */
+const send = async (path: string, method = "GET") => {
+  for (let attempt = 1; ; attempt += 1) {
+    const response = await fetch(`${CF}/accounts/${accountId}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+
+    if (attempt === 6 || (response.status !== 429 && response.status < 500)) return response;
+
+    await Bun.sleep(attempt * 3000);
+  }
+};
 
 const read = async <T>(path: string): Promise<T> => {
   const response = await send(path);
@@ -78,14 +82,13 @@ const namesInAccount = async () => {
 };
 
 const ownedBy = async (stage: string) => {
-  const at = { prefix: RESOURCE_PREFIX, stage };
-  const names = await namesInAccount();
-  const own = KINDS.map((kind) => artifactsNamespace(RESOURCE_PREFIX, kind, stage));
+  const { workers, buckets, namespaces } = await namesInAccount();
+  const mine = (name: string) => isPartOf(RESOURCE_PREFIX, stage, name);
 
   return {
-    workers: names.workers.filter((name) => WORKERS.some((id) => isResource(at, id, name))),
-    buckets: names.buckets.filter((name) => BUCKETS.some((id) => isResource(at, id, name))),
-    namespaces: names.namespaces.filter((name) => own.includes(name)),
+    workers: workers.filter(mine),
+    buckets: buckets.filter(mine),
+    namespaces: namespaces.filter(mine),
   };
 };
 
@@ -106,10 +109,23 @@ const environment = (more: Record<string, string> = {}) => ({
   ...more,
 });
 
+/** The command that runs now, so that a stop also ends it: a deploy that goes on makes new things. */
+let running: Bun.Subprocess | undefined;
+
+let stopping = false;
+
 const bun = async (args: ReadonlyArray<string>, env: Record<string, string | undefined>) => {
+  const before = stopping;
   const child = Bun.spawn(["bun", ...args], { stdio: ["ignore", "inherit", "inherit"], env });
 
-  return (await child.exited) === 0;
+  running = child;
+
+  const code = await child.exited;
+
+  // A stop ended it. What waited for it must not go on: the stop does the removal.
+  if (stopping && !before) await new Promise(() => {});
+
+  return code === 0;
 };
 
 /* ---------- down ---------- */
@@ -141,6 +157,13 @@ const down = async (stage: string) => {
   const destroyed = await bun(["alchemy", "destroy", "--stage", stage, "--yes"], environment());
 
   for (const kind of KINDS) await removeNamespace(artifactsNamespace(RESOURCE_PREFIX, kind, stage));
+
+  // A deploy that was killed can have made things that Alchemy had not yet written down.
+  const unknown = await ownedBy(stage);
+
+  for (const name of unknown.workers) await send(`/workers/scripts/${name}?force=true`, "DELETE");
+
+  for (const name of unknown.buckets) await send(`/r2/buckets/${name}`, "DELETE");
 
   const { workers, buckets, namespaces } = await ownedBy(stage);
   const left = [...workers, ...buckets, ...namespaces];
@@ -232,9 +255,7 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
   const { subdomain } = await read<{ readonly subdomain: string }>("/workers/subdomain");
 
   const addressOf = (id: string) => {
-    const name = workers.find((worker) =>
-      isResource({ prefix: RESOURCE_PREFIX, stage }, id, worker),
-    );
+    const name = workers.find((worker) => worker.startsWith(`${RESOURCE_PREFIX}-${id}-${stage}-`));
 
     if (name === undefined) throw new Error(`The deploy made no ${id} Worker.`);
 
@@ -287,6 +308,26 @@ const up = async (config: TestConfig, stage: string): Promise<Running> => {
   }
 };
 
+/** After Ctrl+C: end the command that runs, then remove what is there. */
+const removeOnStop = (stage: string) => {
+  const stop = async () => {
+    if (stopping) return;
+
+    stopping = true;
+    say("Stopping.");
+    running?.kill("SIGKILL");
+    await running?.exited;
+
+    await down(stage).catch((error: Error) => {
+      console.error(error.message);
+    });
+
+    process.exit(130);
+  };
+
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void stop());
+};
+
 /* ---------- run ---------- */
 
 const check = async (config: TestConfig, { stage, env }: Running) => {
@@ -314,11 +355,11 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
 };
 
 const run = async (config: TestConfig, stage: string) => {
-  const running = await up(config, stage);
+  const deployment = await up(config, stage);
   let failed: ReadonlyArray<string> = [];
 
   try {
-    failed = await check(config, running);
+    failed = await check(config, deployment);
   } finally {
     if (config.keep) say(`Kept. Remove it with: bun scripts/test-deploy.ts down ${stage}`);
     else await down(stage);
@@ -384,17 +425,28 @@ const main = async () => {
   if (command !== "help" && (token === "" || accountId === ""))
     throw new Error("Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.");
 
+  // Cloudflare's names have 63 characters. A longer one is cut, and then does not say its stage.
+  if (RESOURCE_PREFIX.length > 11)
+    throw new Error(`FARSTEP_NAME can have 11 characters for a test, not "${STACK_NAME}".`);
+
   switch (command) {
     case "run": {
       const config = configOf();
 
-      return run(config, newStage(config.hours));
+      const stage = newStage(config.hours);
+
+      removeOnStop(stage);
+
+      return run(config, stage);
     }
 
     case "up": {
       const config = { ...configOf(), keep: true };
 
-      await up(config, newStage(config.hours));
+      const stage = newStage(config.hours);
+
+      removeOnStop(stage);
+      await up(config, stage);
 
       return;
     }
