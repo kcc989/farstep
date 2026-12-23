@@ -2408,6 +2408,168 @@ pub struct DeleteFilePayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Filter {
+    pub fact: String,
+    pub like: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+pub enum Trigger {
+    #[serde(rename = "Schedule")]
+    Schedule {
+        cron: String,
+        #[serde(rename = "timeZone")]
+        time_zone: String,
+    },
+    #[serde(rename = "Event")]
+    Event { event: String, r#where: Vec<Filter> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Target {
+    #[serde(rename = "thread")]
+    Thread,
+    #[serde(rename = "chat")]
+    Chat,
+    #[serde(rename = "same")]
+    Same,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AutomationBy {
+    #[serde(rename = "person")]
+    Person,
+    #[serde(rename = "agent")]
+    Agent,
+    #[serde(rename = "farstep")]
+    Farstep,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Automation {
+    pub id: String,
+    pub title: String,
+    pub prompt: String,
+    pub on: Trigger,
+    pub target: Target,
+    #[serde(rename = "maxPerDay")]
+    pub max_per_day: Num,
+    pub enabled: bool,
+    pub by: AutomationBy,
+    #[serde(rename = "createdAt")]
+    pub created_at: Num,
+    pub runs: Num,
+    #[serde(rename = "lastRunAt", default)]
+    pub last_run_at: Option<Num>,
+    #[serde(rename = "lastThreadId", default)]
+    pub last_thread_id: Option<String>,
+    #[serde(rename = "lastError", default)]
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EventKind {
+    pub name: String,
+    pub label: String,
+    pub facts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomationDraft {
+    pub title: String,
+    pub prompt: String,
+    pub on: Trigger,
+    pub target: Target,
+    #[serde(rename = "maxPerDay")]
+    pub max_per_day: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomationList {
+    pub automations: Vec<Automation>,
+    pub events: Vec<EventKind>,
+    pub ideas: Vec<AutomationDraft>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveAutomationPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "automationId", default)]
+    pub automation_id: Option<String>,
+    pub draft: AutomationDraft,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetAutomationEnabledPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "automationId")]
+    pub automation_id: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeleteAutomationPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "automationId")]
+    pub automation_id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AutomationRunOutcome {
+    #[serde(rename = "started")]
+    Started,
+    #[serde(rename = "skipped")]
+    Skipped,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutomationRun {
+    pub id: String,
+    #[serde(rename = "automationId")]
+    pub automation_id: String,
+    pub at: Num,
+    pub cause: String,
+    pub outcome: AutomationRunOutcome,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectEvent {
+    pub id: String,
+    pub name: String,
+    pub title: String,
+    pub text: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    pub facts: std::collections::BTreeMap<String, String>,
+    pub at: Num,
+    pub chain: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetErrorAddressPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub reset: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetErrorAddressSuccess {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScheduledTask {
     pub id: String,
     pub title: String,
@@ -2700,11 +2862,6 @@ pub struct AddMcpConnectionPayload {
 pub struct RemoveMcpConnectionPayload {
     #[serde(rename = "connectionId")]
     pub connection_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StartMcpSignInSuccess {
-    pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4319,6 +4476,86 @@ impl Rpc for DeleteFile {
     type Success = ();
 }
 
+pub type ListAutomationsPayload = GetProjectPayload;
+
+/// The `ListAutomations` RPC.
+pub struct ListAutomations;
+
+impl Rpc for ListAutomations {
+    const TAG: &'static str = "ListAutomations";
+    type Payload = ListAutomationsPayload;
+    type Success = AutomationList;
+}
+
+/// The `SaveAutomation` RPC.
+pub struct SaveAutomation;
+
+impl Rpc for SaveAutomation {
+    const TAG: &'static str = "SaveAutomation";
+    type Payload = SaveAutomationPayload;
+    type Success = Automation;
+}
+
+/// The `SetAutomationEnabled` RPC.
+pub struct SetAutomationEnabled;
+
+impl Rpc for SetAutomationEnabled {
+    const TAG: &'static str = "SetAutomationEnabled";
+    type Payload = SetAutomationEnabledPayload;
+    type Success = Automation;
+}
+
+/// The `DeleteAutomation` RPC.
+pub struct DeleteAutomation;
+
+impl Rpc for DeleteAutomation {
+    const TAG: &'static str = "DeleteAutomation";
+    type Payload = DeleteAutomationPayload;
+    type Success = ();
+}
+
+pub type RunAutomationPayload = DeleteAutomationPayload;
+
+/// The `RunAutomation` RPC.
+pub struct RunAutomation;
+
+impl Rpc for RunAutomation {
+    const TAG: &'static str = "RunAutomation";
+    type Payload = RunAutomationPayload;
+    type Success = Automation;
+}
+
+pub type ListAutomationRunsPayload = DeleteAutomationPayload;
+
+/// The `ListAutomationRuns` RPC.
+pub struct ListAutomationRuns;
+
+impl Rpc for ListAutomationRuns {
+    const TAG: &'static str = "ListAutomationRuns";
+    type Payload = ListAutomationRunsPayload;
+    type Success = Vec<AutomationRun>;
+}
+
+pub type ListProjectEventsPayload = GetProjectPayload;
+
+/// The `ListProjectEvents` RPC.
+pub struct ListProjectEvents;
+
+impl Rpc for ListProjectEvents {
+    const TAG: &'static str = "ListProjectEvents";
+    type Payload = ListProjectEventsPayload;
+    type Success = Vec<ProjectEvent>;
+}
+
+/// The `GetErrorAddress` RPC.
+pub struct GetErrorAddress;
+
+impl Rpc for GetErrorAddress {
+    const TAG: &'static str = "GetErrorAddress";
+    type Payload = GetErrorAddressPayload;
+    type Success = GetErrorAddressSuccess;
+}
+
 pub type ListScheduledTasksPayload = GetProjectPayload;
 
 /// The `ListScheduledTasks` RPC.
@@ -4559,7 +4796,7 @@ pub struct StartMcpSignIn;
 impl Rpc for StartMcpSignIn {
     const TAG: &'static str = "StartMcpSignIn";
     type Payload = StartMcpSignInPayload;
-    type Success = StartMcpSignInSuccess;
+    type Success = GetErrorAddressSuccess;
 }
 
 /// The `SetMcpGateway` RPC.
@@ -4588,7 +4825,7 @@ pub struct StartGitHubApp;
 impl Rpc for StartGitHubApp {
     const TAG: &'static str = "StartGitHubApp";
     type Payload = StartGitHubAppPayload;
-    type Success = StartMcpSignInSuccess;
+    type Success = GetErrorAddressSuccess;
 }
 
 pub type RefreshGitHubPayload = EmptyPayload;
@@ -4661,7 +4898,7 @@ pub struct StartLinearSignIn;
 impl Rpc for StartLinearSignIn {
     const TAG: &'static str = "StartLinearSignIn";
     type Payload = StartLinearSignInPayload;
-    type Success = StartMcpSignInSuccess;
+    type Success = GetErrorAddressSuccess;
 }
 
 pub type SetLinearProjectPayload = ListMemoryPayload;

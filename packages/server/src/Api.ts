@@ -44,7 +44,8 @@ import {
   CredentialId,
   EnvironmentId,
   ProjectId,
-  type ScheduledTaskId,
+  AutomationId,
+  ScheduledTaskId,
   ThreadId,
 } from "@farstep/contract/Ids";
 import {
@@ -66,7 +67,16 @@ import {
 } from "@farstep/contract/Project";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
 import { MAX_REVIEW_AGENTS, reviewAgentProblem } from "@farstep/contract/ReviewAgent";
-import { scheduleProblem } from "@farstep/contract/Schedule";
+import {
+  type Automation,
+  type AutomationDraft,
+  automationProblem,
+  DEFAULT_MAX_PER_DAY,
+  EVENT_KINDS,
+  IDEAS,
+  Trigger,
+} from "@farstep/contract/Automation";
+import type { ScheduledTask } from "@farstep/contract/Schedule";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
   type Author,
@@ -129,6 +139,7 @@ import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as MemoryMcp from "./lib/MemoryMcp.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as PlanUsage from "./lib/PlanUsage.ts";
+import * as Events from "./lib/Events.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as CloudflareCosts from "./lib/CloudflareCost.ts";
@@ -257,6 +268,12 @@ const MCP_CALLBACK = "/mcp/callback";
 
 /** This deployment's OAuth client metadata document: its address is the client ID. */
 const MCP_CLIENT = "/mcp/client.json";
+
+/** Where services POST errors from production: /hooks/{projectId}/{key}. */
+const ERROR_HOOKS = "/hooks/";
+
+/** The most characters of one error report. */
+const ERROR_LIMIT = 256 * 1024;
 
 /** Where MCP servers POST webhook events: /mcp/events/{projectId}/{subscriptionId}. */
 const MCP_EVENTS = "/mcp/events/";
@@ -388,8 +405,64 @@ const validPath = (raw: string) => {
     : Effect.succeed(path);
 };
 
-const taskOrNotFound = <T>(task: T | null, id: ScheduledTaskId | string) =>
-  task === null ? Effect.fail(notFound("scheduled task", id)) : Effect.succeed(task);
+/** What a project answers for one automation: it, why it was not saved, or null for no such one. */
+const automationOr = (
+  answer: Automation | string | null,
+  id: string,
+): Effect.Effect<Automation, Invalid | NotFound> =>
+  answer === null
+    ? Effect.fail(notFound("automation", id))
+    : Schema.is(Schema.String)(answer)
+      ? Effect.fail(new Invalid({ message: answer }))
+      : Effect.succeed(answer);
+
+const tidyAutomation = (draft: AutomationDraft): AutomationDraft => ({
+  ...draft,
+  title: draft.title.trim(),
+  prompt: draft.prompt.trim(),
+  on: Trigger.match(draft.on, {
+    Schedule: ({ cron, timeZone }) =>
+      Trigger.cases.Schedule.make({
+        cron: cron.trim().replace(/\s+/g, " "),
+        timeZone: timeZone.trim() || "UTC",
+      }),
+    Event: ({ event, where }) =>
+      Trigger.cases.Event.make({
+        event,
+        where: where.map((filter) => ({ ...filter, like: filter.like.trim() })),
+      }),
+  }),
+});
+
+/** An automation with a schedule, as clients from before automations read it. */
+const asTask = (automation: Automation): ReadonlyArray<ScheduledTask> =>
+  Trigger.match(automation.on, {
+    Event: () => [],
+    Schedule: ({ cron, timeZone }) => [
+      {
+        id: ScheduledTaskId.make(automation.id),
+        title: automation.title,
+        prompt: automation.prompt,
+        cron,
+        timeZone,
+        paused: !automation.enabled,
+        createdAt: automation.createdAt,
+        runs: automation.runs,
+        lastRunAt: automation.lastRunAt,
+        lastThreadId: automation.lastThreadId,
+        lastError: automation.lastError,
+      },
+    ],
+  });
+
+const taskOr = (answer: Automation | string | null, id: string) =>
+  automationOr(answer, id).pipe(
+    Effect.flatMap((automation) =>
+      Effect.fromOption(Option.fromUndefinedOr(asTask(automation)[0])).pipe(
+        Effect.mapError(() => notFound("scheduled task", id)),
+      ),
+    ),
+  );
 
 const issueOrNotFound = <T>(issue: T | null, id: string) =>
   issue === null ? Effect.fail(notFound("issue", id)) : Effect.succeed(issue);
@@ -1761,10 +1834,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const ownerTools: OwnerTools.Deps = {
           now: () => Date.now(),
           remind: (minutes, note) => stub.remind(minutes, note),
-          schedules: project.scheduledTasks(),
-          createSchedule: (draft) => project.saveScheduledTask(null, draft),
-          pauseSchedule: (task, paused) => project.pauseScheduledTask(task.id, paused),
-          deleteSchedule: (task) => project.deleteScheduledTask(task.id),
+          automations: project.automations(),
+          saveAutomation: (id, draft) => project.agentAutomation(threadId, id, draft),
+          setAutomation: (id, enabled) => project.agentSetAutomation(threadId, id, enabled),
+          deleteAutomation: (id) => project.agentDeleteAutomation(threadId, id),
+          automationRuns: (id) => project.automationRuns(id),
           project: Effect.succeed(info),
           environment:
             info.environmentId === null
@@ -1791,7 +1865,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             issues: project.issues(),
             createIssue: (draft) =>
               project
-                .saveIssue(null, draft)
+                .saveIssue(null, draft, threadId)
                 .pipe(
                   Effect.flatMap((issue) =>
                     issue === null
@@ -1809,7 +1883,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             setIssueState: (number, state) =>
               idOf(number).pipe(
                 Effect.flatMap((id) =>
-                  id === undefined ? Effect.succeed(null) : project.setIssueState(id, state),
+                  id === undefined
+                    ? Effect.succeed(null)
+                    : project.setIssueState(id, state, threadId),
                 ),
               ),
             startIssue: (number) => project.agentStartIssue(threadId, number),
@@ -2054,6 +2130,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
             });
       });
 
+    /**
+     * An error in production, from any service that can post one (Sentry, an alert, the app
+     * itself). Public: the key in the path is the only check, so all it can do is tell of an error.
+     */
+    const errorReport = (url: URL, request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const [projectId = "", key = ""] = url.pathname
+          .slice(ERROR_HOOKS.length)
+          .split("/")
+          .map((part) => part.trim());
+
+        const gone = HttpServerResponse.text("", { status: 404 });
+
+        if (!/^[a-f0-9]{64}$/.test(key) || !(yield* knownProject(projectId))) return gone;
+
+        if (Number(request.headers["content-length"] ?? 0) > ERROR_LIMIT)
+          return HttpServerResponse.text("too large\n", { status: 413 });
+
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+        const source = (url.searchParams.get("source") ?? "").slice(0, 60);
+
+        const taken = yield* projects
+          .getByName(projectId)
+          .productionError(key, body.slice(0, ERROR_LIMIT), source);
+
+        return taken ? HttpServerResponse.empty({ status: 202 }) : gone;
+      });
+
     /* ---------- GitHub App: manifest flow, install redirect, webhooks ---------- */
 
     /** GET /github/new: post the manifest to GitHub. Public: the state is the key. */
@@ -2169,6 +2273,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const merge = GitHubApp.mergeOf(event, body);
 
         if (merge !== null) yield* deployMerged(merge);
+
+        const told = Events.ofGithub(event, body);
+
+        if (told !== null)
+          yield* Effect.forEach(
+            yield* owner().githubProjects(told.slug),
+            (projectId) =>
+              projects
+                .getByName(projectId)
+                .githubEvent(told.draft)
+                .pipe(
+                  Effect.catchCause((cause) => Effect.logWarning("GitHub event: not told", cause)),
+                ),
+            { discard: true },
+          );
 
         return HttpServerResponse.empty({ status: 204 });
       });
@@ -3334,6 +3453,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* owner().noteGithubDeploys(
                 project.id,
                 CloudflareAccounts.githubDeploysOf(project),
+                [],
+              );
+
+              yield* owner().noteGithubProjects(
+                project.id,
+                repositories.map((repo) => repo.slug),
                 [],
               );
 
@@ -4574,49 +4699,111 @@ export default class Api extends Cloudflare.Worker<Api>()(
               );
             }),
 
-          ListScheduledTasks: (payload) =>
-            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.scheduledTasks())),
+          ListAutomations: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.automations()),
+              Effect.map((automations) => ({ automations, events: EVENT_KINDS, ideas: IDEAS })),
+            ),
 
-          SaveScheduledTask: (payload) =>
+          SaveAutomation: (payload) =>
             Effect.gen(function* () {
               const stub = yield* projectOf(payload.projectId);
-              const title = payload.title.trim();
-              const prompt = payload.prompt.trim();
-              const cron = payload.cron.trim().replace(/\s+/g, " ");
-              const timeZone = payload.timeZone.trim() || "UTC";
-
-              const problem =
-                title === "" || prompt === ""
-                  ? "Give the task a title and a prompt."
-                  : scheduleProblem(cron, timeZone, Date.now());
+              const draft = tidyAutomation(payload.draft);
+              const problem = automationProblem(draft, Date.now());
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 
-              const task = yield* stub.saveScheduledTask(payload.taskId, {
+              return yield* automationOr(
+                yield* stub.saveAutomation(payload.automationId, draft),
+                payload.automationId ?? "",
+              );
+            }),
+
+          SetAutomationEnabled: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.setAutomation(payload.automationId, payload.enabled)),
+              Effect.flatMap((answer) => automationOr(answer, payload.automationId)),
+            ),
+
+          DeleteAutomation: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.deleteAutomation(payload.automationId)),
+            ),
+
+          RunAutomation: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.runAutomation(payload.automationId)),
+              Effect.flatMap((answer) => automationOr(answer, payload.automationId)),
+            ),
+
+          ListAutomationRuns: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.automationRuns(payload.automationId)),
+            ),
+
+          ListProjectEvents: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.events())),
+
+          GetErrorAddress: (payload, { headers }) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.hookKey(payload.reset)),
+              Effect.map((key) => ({
+                url: `${apiOrigin(headers)}${ERROR_HOOKS}${payload.projectId}/${key}`,
+              })),
+            ),
+
+          ListScheduledTasks: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.automations()),
+              Effect.map((automations) => automations.flatMap(asTask)),
+            ),
+
+          SaveScheduledTask: ({ projectId, taskId, title, prompt, cron, timeZone }) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(projectId);
+
+              const existing = (yield* stub.automations()).find(
+                (automation) => automation.id === (taskId ?? ""),
+              );
+
+              const draft = tidyAutomation({
                 title,
                 prompt,
-                cron,
-                timeZone,
+                on: Trigger.cases.Schedule.make({ cron, timeZone }),
+                target: existing?.target ?? "thread",
+                maxPerDay: existing?.maxPerDay ?? DEFAULT_MAX_PER_DAY,
               });
 
-              return yield* taskOrNotFound(task, payload.taskId ?? "");
+              const problem = automationProblem(draft, Date.now());
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              return yield* taskOr(
+                yield* stub.saveAutomation(
+                  taskId === null ? null : AutomationId.make(taskId),
+                  draft,
+                ),
+                taskId ?? "",
+              );
             }),
 
           PauseScheduledTask: (payload) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.pauseScheduledTask(payload.taskId, payload.paused)),
-              Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
+              Effect.flatMap((stub) =>
+                stub.setAutomation(AutomationId.make(payload.taskId), !payload.paused),
+              ),
+              Effect.flatMap((answer) => taskOr(answer, payload.taskId)),
             ),
 
           DeleteScheduledTask: (payload) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.deleteScheduledTask(payload.taskId)),
+              Effect.flatMap((stub) => stub.deleteAutomation(AutomationId.make(payload.taskId))),
             ),
 
           RunScheduledTask: (payload) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.runScheduledTask(payload.taskId)),
-              Effect.flatMap((task) => taskOrNotFound(task, payload.taskId)),
+              Effect.flatMap((stub) => stub.runAutomation(AutomationId.make(payload.taskId))),
+              Effect.flatMap((answer) => taskOr(answer, payload.taskId)),
             ),
 
           ListIssues: (payload) =>
@@ -5636,6 +5823,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       if (url.pathname === Linear.PATHS.webhook && request.method === "POST")
         return yield* shared(linearWebhook(request));
+
+      if (url.pathname.startsWith(ERROR_HOOKS) && request.method === "POST")
+        return yield* errorReport(url, request);
 
       if (url.pathname.startsWith(MCP_EVENTS) && request.method === "POST") {
         return yield* mcpEventDelivery(url, request);

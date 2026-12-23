@@ -489,6 +489,7 @@ export const App = Html.component({
         ProjectPluginsTab: plugins,
         ReviewAgents: () => null,
         Deploys: () => null,
+        Automations: () => null,
         Schedules: () => null,
         Welcome: () => WelcomePage(h, { key: "welcome" }),
         Settings: () => null,

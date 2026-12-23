@@ -464,6 +464,22 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               yield* addId(`github:deploys:${slug.toLowerCase()}`, projectId);
           }),
 
+        /** The projects that use a GitHub repository: they hear of its issues and changes. */
+        githubProjects: (slug: string) => ids(`github:projects:${slug.toLowerCase()}`),
+
+        noteGithubProjects: (
+          projectId: string,
+          before: ReadonlyArray<string>,
+          after: ReadonlyArray<string>,
+        ) =>
+          Effect.gen(function* () {
+            for (const slug of before)
+              yield* removeId(`github:projects:${slug.toLowerCase()}`, projectId);
+
+            for (const slug of after)
+              yield* addId(`github:projects:${slug.toLowerCase()}`, projectId);
+          }),
+
         /* ---------- Linear ---------- */
 
         linearApp: () => kv.get(LinearAppRecord, "linear:app").pipe(Effect.map(Option.getOrNull)),

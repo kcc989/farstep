@@ -4,16 +4,17 @@ Every thread has a built-in MCP server, `project`, with Farstep's own actions. P
 Claude Code and Antigravity threads get the same tools. Antigravity asks no one before a call,
 so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A chat that belongs to no project gets the last group only.
 
-| Tools                                                                         | What they do                                                                           |
-| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `thread_list`, `thread_read`, `thread_start`, `thread_message`                | Other threads. The result says at once whether a thread started or a message was sent. |
-| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`     | The project's issues, or with `repository` the issues of a GitHub repository.          |
-| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`  | Pull requests on GitHub and change requests on stored repositories.                    |
-| `change_merge`                                                                | Merge, always with the owner's approval.                                               |
-| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                  | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
-| `settings_read`, `settings_update`, `secret_request`                          | Instructions and environment. A change always needs the owner's approval.              |
-| `wake_me`, `schedule_list`, `schedule_create`, `schedule_update`, `ask_owner` | Reminders, tasks that repeat, and a question card.                                     |
-| `react`                                                                       | An emoji on the message that the agent answers.                                        |
+| Tools                                                                          | What they do                                                                           |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `thread_list`, `thread_read`, `thread_start`, `thread_message`                 | Other threads. The result says at once whether a thread started or a message was sent. |
+| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`      | The project's issues, or with `repository` the issues of a GitHub repository.          |
+| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                    |
+| `change_merge`                                                                 | Merge, always with the owner's approval.                                               |
+| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.         |
+| `settings_read`, `settings_update`, `secret_request`                           | Instructions and environment. A change always needs the owner's approval.              |
+| `wake_me`, `ask_owner`                                                         | Reminders and a question card.                                                         |
+| `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).          |
+| `react`                                                                        | An emoji on the message that the agent answers.                                        |
 
 ## One name for a change
 
@@ -73,7 +74,7 @@ A review agent's thread ([review-agents.md](review-agents.md)) gets only `review
 | Messages from one worker                     | 6 an hour, with the `farstep-message` blocks                |
 | Issues created by one thread                 | 20 an hour                                                  |
 | Times a thread wakes itself (reminder or CI) | 20, until the owner writes in it again                      |
-| Scheduled tasks                              | 10 in a project, each at most once an hour                  |
+| Automations made by agents                   | 10 in a project; a schedule at most once an hour            |
 
 ## The project chat
 
