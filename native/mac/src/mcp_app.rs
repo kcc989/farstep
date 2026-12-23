@@ -18,12 +18,18 @@ use serde_json::{Map, Value, json};
 use crate::app::State;
 use crate::generated::contract::{
     GetMcpApp, GetMcpAppPayload, McpAppRequest, McpAppRequestPayload, McpAppRequestPayloadMethod, McpAppView,
+    SendMcpAppMessage, SendMcpAppMessagePayload,
 };
 
 /// The tallest an App can make itself (`MAX_APP_HEIGHT`).
 const MAX_HEIGHT: f64 = 720.0;
 /// The height of an App that has not said its own (`.mcp-app-frame`).
 const FIRST_HEIGHT: f32 = 240.0;
+
+/// The longest message an App may send: the person has to be able to read it (`MCP_APP_MESSAGE_LIMIT`).
+const MESSAGE_LIMIT: usize = 4000;
+/// After this many cancels, the App gets no more questions until it is opened again.
+const DENIAL_LIMIT: u32 = 3;
 
 /// What our page says around each message of the App.
 #[derive(Debug, Deserialize)]
@@ -49,10 +55,25 @@ enum News {
 #[derive(Debug, PartialEq)]
 enum Act {
     Post(Value),
-    Call { id: Value, method: McpAppRequestPayloadMethod, params: Value },
+    Call {
+        id: Value,
+        method: McpAppRequestPayloadMethod,
+        params: Value,
+    },
     Open(String),
-    Say(String),
+    /// The App wants to send this message. The person reads it first.
+    Ask {
+        id: Value,
+        text: String,
+    },
     Height(f32),
+}
+
+/// A message that the App wants to send.
+#[derive(Debug, PartialEq)]
+pub struct Question {
+    id: Value,
+    pub text: String,
 }
 
 /// One App on show.
@@ -63,6 +84,9 @@ pub struct Frame {
     /// The App as the Api has it. The inner `None`: it could not load.
     pub view: Option<Option<Box<McpAppView>>>,
     pub height: f32,
+    /// The message that the person is asked about.
+    pub question: Option<Question>,
+    denials: u32,
     /// The theme the card was drawn in last.
     pub dark: Cell<bool>,
     #[cfg(target_os = "macos")]
@@ -81,6 +105,8 @@ impl Frame {
             slot: NativeView::new(),
             view: None,
             height: FIRST_HEIGHT,
+            question: None,
+            denials: 0,
             dark: Cell::new(false),
             #[cfg(target_os = "macos")]
             page: None,
@@ -126,6 +152,7 @@ impl Frame {
                         self.page = None;
                     }
                     self.view = Some(None);
+                    self.question = None;
                     changed = true;
                 }
                 News::Answer(id, Some(result)) => self.post(&reply(&id, &result)),
@@ -139,6 +166,10 @@ impl Frame {
                                 changed |= self.height != height;
                                 self.height = height;
                             }
+                            Act::Ask { id, text } => {
+                                self.ask(id, text);
+                                changed = true;
+                            }
                             act => rest.push(act),
                         }
                     }
@@ -146,6 +177,26 @@ impl Frame {
             }
         }
         (rest, changed)
+    }
+
+    /// Asks the person about a message of the App, one at a time.
+    fn ask(&mut self, id: Value, text: String) {
+        if self.question.is_some() || self.denials >= DENIAL_LIMIT {
+            self.post(&not_sent(&id));
+        } else {
+            self.question = Some(Question { id, text });
+        }
+    }
+
+    /// Takes the person's answer to the question on show. The message to send, if they agreed.
+    fn answered(&mut self, send: bool) -> Option<Question> {
+        let question = self.question.take()?;
+        if send {
+            return Some(question);
+        }
+        self.denials += 1;
+        self.post(&not_sent(&question.id));
+        None
     }
 
     /// Makes the web view once the App has loaded and its place is in a window.
@@ -225,6 +276,30 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     changed
 }
 
+/// The person's answer to an App that wants to send a message.
+pub fn answer_question(s: &mut State, app_id: &str, send: bool) {
+    let Some(frame) = s.apps.get_mut(app_id) else { return };
+    let Some(Question { id, text }) = frame.answered(send) else { return };
+    let payload = SendMcpAppMessagePayload {
+        thread_id: frame.thread_id.clone(),
+        app_id: frame.app_id.clone(),
+        text,
+        request_id: crate::app::request_id(),
+    };
+    frame.spawn(move || {
+        let sent = crate::app::client().call::<SendMcpAppMessage>(&payload).is_ok();
+        News::Answer(id, Some(if sent { json!({}) } else { json!({ "isError": true }) }))
+    });
+}
+
+/// Shows an App with a message that it wants to send, for headless scenes.
+pub fn ask_now(s: &mut State, text: &str) {
+    load_now(s);
+    for frame in s.apps.values_mut() {
+        frame.ask(json!(1), text.to_owned());
+    }
+}
+
 /// Reads the Apps on show before it returns, for headless scenes.
 pub fn load_now(s: &mut State) {
     let Some(thread_id) = crate::app::thread_on_show(s) else { return };
@@ -255,8 +330,7 @@ fn carry_out(frame: &Frame, act: Act, tx: &mut Tx) {
                 eprintln!("Farstep: a link of an MCP App did not open");
             }
         }
-        Act::Say(text) => crate::app::say(frame.thread_id.clone(), text),
-        Act::Post(_) | Act::Height(_) => {}
+        Act::Post(_) | Act::Height(_) | Act::Ask { .. } => {}
     }
 }
 
@@ -271,6 +345,11 @@ fn reply(id: &Value, result: &Value) -> Value {
 
 fn refusal(id: &Value, code: i32, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// The answer to `ui/message` when the message did not go to the agent.
+fn not_sent(id: &Value) -> Value {
+    reply(id, &json!({ "isError": true }))
 }
 
 fn notice(method: &str, params: &Value) -> Act {
@@ -344,8 +423,11 @@ fn answer(view: &McpAppView, dark: bool, Envelope { active, locale, message }: &
             let lines: Vec<&str> =
                 parts.iter().map(|part| part.get("text").and_then(Value::as_str).unwrap_or_default()).collect();
             let text = lines.join("\n").trim().to_owned();
-            let said = (!text.is_empty()).then_some(Act::Say(text));
-            said.into_iter().chain([done(json!({}))]).collect()
+            // JavaScript counts a text in UTF-16 units.
+            if text.is_empty() || text.encode_utf16().count() > MESSAGE_LIMIT {
+                return vec![Act::Post(not_sent(id))];
+            }
+            vec![Act::Ask { id: id.clone(), text }]
         }
         "ui/request-display-mode" => vec![done(json!({ "mode": "inline" }))],
         "ui/update-model-context" | "ping" => vec![done(json!({}))],
@@ -504,10 +586,34 @@ mod tests {
         let call = Act::Call { id: json!(7), method: McpAppRequestPayloadMethod::ToolsCall, params: params.clone() };
         assert_eq!(ask(false, request("tools/call", params)), [call]);
 
-        let said = ask(false, request("ui/message", json!({ "content": [{ "type": "text", "text": " Hi " }] })));
-        assert_eq!(said[0], Act::Say("Hi".into()));
         assert_eq!(ask(false, json!({ "jsonrpc": "2.0", "id": {}, "method": "ping" })), []);
         assert_eq!(ask(false, json!("ping")), []);
+    }
+
+    #[test]
+    fn a_message_of_an_app_waits_for_the_person() {
+        let message = |text: &str| request("ui/message", json!({ "content": [{ "type": "text", "text": text }] }));
+        assert_eq!(ask(true, message(" Hi ")), [Act::Ask { id: json!(7), text: "Hi".into() }]);
+        for text in [" ", &"a".repeat(MESSAGE_LIMIT + 1)] {
+            assert_eq!(ask(true, message(text)), [Act::Post(not_sent(&json!(7)))]);
+        }
+
+        let mut frame = Frame::new("thread".into(), "app".into(), None);
+        frame.view = Some(Some(Box::new(probe())));
+        let hear = |frame: &mut Frame, text: &str| {
+            let news = News::Page(Envelope { active: true, locale: "en-US".into(), message: message(text) });
+            assert!(frame.sender.send(news).is_ok());
+            assert_eq!(frame.read().0, []);
+            frame.question.as_ref().map(|question| question.text.clone())
+        };
+        assert_eq!(hear(&mut frame, "One").as_deref(), Some("One"));
+        assert_eq!(hear(&mut frame, "Two").as_deref(), Some("One"));
+        assert_eq!(frame.answered(true).map(|question| question.text).as_deref(), Some("One"));
+        for _ in 0..DENIAL_LIMIT {
+            assert!(hear(&mut frame, "Again").is_some());
+            assert_eq!(frame.answered(false), None);
+        }
+        assert_eq!(hear(&mut frame, "Again"), None);
     }
 
     #[test]

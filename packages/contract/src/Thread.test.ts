@@ -6,6 +6,7 @@ import {
   Entry,
   SharedEntry,
   sharedEntriesOf,
+  mcpAppMessage,
   shellCommand,
   type ThreadChange,
   type ThreadSummary,
@@ -47,6 +48,16 @@ describe("!", () => {
     expect(shellCommand("!")).toBeNull();
     expect(shellCommand("Stop! Now")).toBeNull();
     expect(shellCommand("![shot](a.png)")).toBeNull();
+  });
+
+  it("reads no command in a message of an MCP App", () => {
+    for (const text of ["!ls", "/compact"]) {
+      const message = mcpAppMessage("My\nserver", text);
+
+      expect(message).toBe(`From the My server app:\n\n${text}`);
+      expect(shellCommand(message)).toBeNull();
+      expect(compactCommand(message)).toBeNull();
+    }
   });
 });
 
