@@ -31,6 +31,8 @@ const FLOWS = {
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   merging: { scene: "general", shows: "Merge finished changes" },
+  "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
+  "page-list": { scene: "chat", shows: "All pages" },
   "page-tab": { scene: "home", shows: "Farstep" },
   plugins: { scene: "chat", shows: "Plugins" },
   reply: { scene: "home", shows: "Hello from the Mac app" },

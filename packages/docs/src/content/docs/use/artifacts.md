@@ -29,7 +29,7 @@ The **Context** tab of a project lists all its pages.
 
 > I want to see what is left for the release. Put it in the side panel.
 
-The page becomes a tab beside Threads, Issues and Context, on the web and in the Mac app. It can show the project's own threads, issues and checks, and it reads them again while it is open. The chat shows a card with **Undo**. On the web, the pin above a page also adds or removes its tab.
+The page becomes a tab beside Threads, Issues and Context, on the web and in the Mac app. It can show the project's own threads, issues and checks, and it reads them again while it is open. The chat shows a card with **Undo**. The pin above a page also adds or removes its tab. **Context** lists all pages of the project.
 
 A page can also start work, for example with a **Start** button on each issue. Farstep shows you the message first, and sends it to the project chat when you press **Send**.
 
