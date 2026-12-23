@@ -44,6 +44,7 @@ mod team;
 pub(crate) mod thread;
 mod tools;
 mod usage;
+mod user_menu;
 mod window;
 
 use rune::{Cx, El, col, row};

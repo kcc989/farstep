@@ -34,6 +34,19 @@ fn host(url: &str) -> &str {
     rest.split('/').next().unwrap_or(rest)
 }
 
+/// A Worker's name without the code that a deploy tool put at its end, as in `web-prod-a2dj546ngio5qwcf`.
+fn without_code(name: &str) -> &str {
+    let is_code = |end: &str| {
+        end.len() >= 10
+            && end.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && end.chars().any(|c| c.is_ascii_digit())
+    };
+    match name.rsplit_once('-') {
+        Some((start, end)) if !start.is_empty() && is_code(end) => start,
+        _ => name,
+    }
+}
+
 impl Deployment {
     fn api(&self) -> &str {
         self.api_url.as_deref().unwrap_or(DEFAULT_API).trim_end_matches('/')
@@ -51,7 +64,7 @@ impl Deployment {
         }
         let address = self.address();
         match address.strip_suffix(".workers.dev") {
-            Some(worker) => worker.split('.').next().unwrap_or(address),
+            Some(worker) => without_code(worker.split('.').next().unwrap_or(address)),
             None => address,
         }
     }
@@ -391,6 +404,8 @@ mod tests {
     fn goes_by_its_name_or_its_address() {
         let mut one = link("https://api.example", Some("https://farstep-web.casey.workers.dev"), "t");
         assert_eq!((one.label(), one.address()), ("farstep-web", "farstep-web.casey.workers.dev"));
+        let coded = link("https://api.example", Some("https://web-prod-a2dj546ngio5qwcf.casey.workers.dev"), "t");
+        assert_eq!(coded.label(), "web-prod");
         one.name = Some("Work".into());
         assert_eq!(one.label(), "Work");
         assert_eq!(link("https://one.example/api", None, "t").label(), "one.example");

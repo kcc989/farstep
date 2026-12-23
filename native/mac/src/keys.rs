@@ -91,7 +91,13 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
             _ => open_search(s, tx),
         },
         Key::Command('/') => s.layer = if s.layer == Some(Layer::Keys) { None } else { Some(Layer::Keys) },
-        Key::Command(',') if s.layer.is_none() => crate::window::open_settings(s),
+        // The menu of the person names this key.
+        Key::Command(',') if matches!(s.layer, None | Some(Layer::User { .. })) => {
+            s.layer = None;
+            crate::window::open_settings(s);
+        }
+        Key::Down if matches!(s.layer, Some(Layer::User { .. })) => tx.focus_next_in("layer", true),
+        Key::Up if matches!(s.layer, Some(Layer::User { .. })) => tx.focus_previous_in("layer", true),
         Key::Command('n') if s.layer.is_none() => new_chat(s, tx),
         Key::Command('o') if ev.mods.shift && s.layer.is_none() => new_chat(s, tx),
         Key::Command(';') => match s.layer {
