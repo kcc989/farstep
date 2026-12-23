@@ -58,6 +58,7 @@ export interface Deps {
   /** The files that a thread's change touches; null when they cannot be read. */
   readonly filesOf: (
     thread: ThreadId,
+    repository: string,
   ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
   readonly erase: (reviewer: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
   /** Run `advance` for this thread soon. */
@@ -68,7 +69,8 @@ const Agents = Schema.Array(ReviewAgent);
 
 const AGENTS = "review-agents";
 
-const reviewKey = (thread: string, agent: string) => `review:${thread}:${agent}`;
+/** Ids are `thread:agent:repository`; before a thread had several changes, `thread:agent`. */
+const reviewKey = (id: string) => `review:${id}`;
 
 const reviewerKey = (id: string) => `reviewer:${id}`;
 
@@ -98,12 +100,25 @@ export const make = (deps: Deps) => {
     kv.get(ReviewAgents.Stored, key).pipe(Effect.map(Option.getOrNull));
 
   const save = (stored: ReviewAgents.Stored) =>
-    kv.put(ReviewAgents.Stored, reviewKey(stored.threadId, stored.agentId), stored);
+    kv.put(ReviewAgents.Stored, reviewKey(stored.id), stored);
 
   const storedOf = (thread: string | null) =>
     kv
       .list(ReviewAgents.Stored, thread === null ? "review:" : `review:${thread}:`)
       .pipe(Effect.map((rows) => rows.map(([, stored]) => stored)));
+
+  /** One agent's review of the change to one repository. */
+  const reviewOf = (thread: string, agent: string, repository: string) =>
+    storedOf(thread).pipe(
+      Effect.map(
+        (all) =>
+          all.find(
+            (stored) =>
+              stored.agentId === agent &&
+              stored.repository.toLowerCase() === repository.toLowerCase(),
+          ) ?? null,
+      ),
+    );
 
   const ofReviewer = (id: string) =>
     kv
@@ -133,7 +148,7 @@ export const make = (deps: Deps) => {
       const reviewerId = before?.reviewerId ?? deps.newThreadId();
 
       const stored: ReviewAgents.Stored = {
-        id: before?.id ?? `${author.id}:${agent.id}`,
+        id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
         agentId: agent.id,
         agentName: agent.name,
         threadId: author.id,
@@ -156,11 +171,7 @@ export const make = (deps: Deps) => {
       };
 
       yield* save(stored);
-      yield* kv.put(
-        Schema.String,
-        reviewOfKey(reviewerId),
-        reviewKey(stored.threadId, stored.agentId),
-      );
+      yield* kv.put(Schema.String, reviewOfKey(reviewerId), reviewKey(stored.id));
 
       // A review with no result leaves nothing that a later round could go on from.
       const previous = before !== null && before.state === "done" ? before.head : null;
@@ -169,9 +180,7 @@ export const make = (deps: Deps) => {
         const summary = yield* deps.open(reviewerId, `${agent.name}: ${author.title}`);
 
         // The thread can be deleted meanwhile, and its reviews with it: then nothing starts.
-        const gone = storedAt(reviewKey(stored.threadId, stored.agentId)).pipe(
-          Effect.map((now) => now === null),
-        );
+        const gone = storedAt(reviewKey(stored.id)).pipe(Effect.map((now) => now === null));
 
         if (yield* gone) return yield* deps.erase(reviewerId);
 
@@ -206,7 +215,7 @@ export const make = (deps: Deps) => {
       yield* begin.pipe(
         Effect.catchCause((cause) =>
           Effect.logError("review not started", cause).pipe(
-            Effect.andThen(storedAt(reviewKey(stored.threadId, stored.agentId))),
+            Effect.andThen(storedAt(reviewKey(stored.id))),
             Effect.flatMap((now) =>
               now === null
                 ? Effect.void
@@ -225,11 +234,11 @@ export const make = (deps: Deps) => {
   /** A change that an agent's path filters leave out: said on the change, with no reviewer. */
   const skip = (agent: ReviewAgent, author: ThreadSummary, change: ReviewAgents.Change) =>
     Effect.gen(function* () {
-      const before = yield* storedAt(reviewKey(author.id, agent.id));
+      const before = yield* reviewOf(author.id, agent.id, change.repository);
       const now = Date.now();
 
       yield* save({
-        id: `${author.id}:${agent.id}`,
+        id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
         agentId: agent.id,
         agentName: agent.name,
         threadId: author.id,
@@ -252,33 +261,32 @@ export const make = (deps: Deps) => {
       });
     });
 
-  /** Take the next step of every agent on one thread's change. */
-  const advance = (threadId: ThreadId) =>
+  /** Start the reviews that one change needs now. False: the thread is gone. */
+  const startDue = (
+    list: ReadonlyArray<ReviewAgent>,
+    threadId: ThreadId,
+    { repository: slug }: ReviewAgents.Change,
+  ) =>
     Effect.gen(function* () {
-      const list = yield* agents;
-      const first = yield* deps.thread(threadId);
-
-      if (first === null || ReviewAgents.changeOf(first) === null) return;
-
       const files = list.some((agent) => agent.enabled && agent.paths.length > 0)
-        ? yield* deps.filesOf(threadId)
+        ? yield* deps.filesOf(threadId, slug)
         : null;
 
       // The files took a call to the thread: read again what may have changed meanwhile.
       const author = yield* deps.thread(threadId);
-      const change = author === null ? null : ReviewAgents.changeOf(author);
 
-      if (author === null || change === null) return;
+      if (author === null) return;
 
-      const repository = yield* repositoryOf(change);
+      const change = ReviewAgents.changesToReview(author).find((item) => item.repository === slug);
+      const repository = change === undefined ? null : yield* repositoryOf(change);
 
-      if (repository === null) return;
+      if (change === undefined || repository === null) return;
 
       for (const agent of list) {
         // The start of the reviewer before this one took calls: the thread can be gone.
         if ((yield* deps.thread(threadId)) === null) return;
 
-        const stored = yield* storedAt(reviewKey(threadId, agent.id));
+        const stored = yield* reviewOf(threadId, agent.id, slug);
         const step = ReviewAgents.next(agent, stored, change, author.state, Date.now());
 
         if (step === "keep" && stored !== null) yield* save({ ...stored, head: change.head });
@@ -290,8 +298,26 @@ export const make = (deps: Deps) => {
           else yield* skip(agent, author, change);
         }
       }
+    });
 
-      if ((yield* deps.thread(threadId)) === null) return;
+  /** Take the next step of every agent on each of one thread's changes. */
+  const advance = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const list = yield* agents;
+      const first = yield* deps.thread(threadId);
+
+      if (first === null) return;
+
+      yield* Effect.forEach(
+        ReviewAgents.changesToReview(first),
+        (change) => startDue(list, threadId, change),
+        { discard: true },
+      );
+
+      const author = yield* deps.thread(threadId);
+      const changes = author === null ? [] : ReviewAgents.changesToReview(author);
+
+      if (author === null || changes.length === 0) return;
 
       // The thread gets the findings of all agents at once, so it waits for the slowest one.
       const now = Date.now();
@@ -301,8 +327,9 @@ export const make = (deps: Deps) => {
 
       const steps = all.flatMap((stored) => {
         const agent = list.find((item) => item.id === stored.agentId);
+        const change = changes.find((item) => item.repository === stored.repository);
 
-        return agent === undefined
+        return agent === undefined || change === undefined
           ? []
           : [{ stored, step: ReviewAgents.next(agent, stored, change, author.state, now) }];
       });
@@ -314,7 +341,7 @@ export const make = (deps: Deps) => {
         yield* Effect.forEach(
           asks,
           (stored) =>
-            save({ ...stored, asked: change.head, answered: false, rounds: stored.rounds + 1 }),
+            save({ ...stored, asked: stored.head, answered: false, rounds: stored.rounds + 1 }),
           { discard: true },
         );
 
@@ -322,8 +349,8 @@ export const make = (deps: Deps) => {
 
         yield* deps.ask(
           threadId,
-          `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}`).join(":")}`,
-          ReviewAgents.askText(asks, change.branch),
+          `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}${changes.length > 1 ? `.${stored.repository}` : ""}`).join(":")}`,
+          ReviewAgents.askText(asks, changes[0]?.branch ?? ""),
           `${asks.map((stored) => stored.agentName).join(" and ")} found ${count} ${count === 1 ? "problem" : "problems"} of high severity. Your agent looks at ${count === 1 ? "it" : "them"} now.`,
         );
 
@@ -381,14 +408,10 @@ export const make = (deps: Deps) => {
     startNow: (threadId: ThreadId, agentId: string | null) =>
       Effect.gen(function* () {
         const author = yield* deps.thread(threadId);
-        const change = author === null ? null : ReviewAgents.changeOf(author);
+        const changes = author === null ? [] : ReviewAgents.changesToReview(author);
 
-        if (author === null || change === null)
+        if (author === null || changes.length === 0)
           return "This thread has no open change to review yet.";
-
-        const repository = yield* repositoryOf(change);
-
-        if (repository === null) return `${change.repository} is not in this project any more.`;
 
         const list = yield* agents;
         const on = list.filter((agent) => agent.enabled);
@@ -402,11 +425,17 @@ export const make = (deps: Deps) => {
 
         if (wanted.length === 0) return "This project has no such review agent.";
 
-        for (const agent of wanted) {
-          const stored = yield* storedAt(reviewKey(threadId, agent.id));
+        for (const change of changes) {
+          const repository = yield* repositoryOf(change);
 
-          if (stored === null || !isRunning(stored, Date.now()))
-            yield* start(agent, author, change, repository, stored, true);
+          if (repository === null) return `${change.repository} is not in this project any more.`;
+
+          for (const agent of wanted) {
+            const stored = yield* reviewOf(threadId, agent.id, change.repository);
+
+            if (stored === null || !isRunning(stored, Date.now()))
+              yield* start(agent, author, change, repository, stored, true);
+          }
         }
 
         return null;
@@ -462,9 +491,9 @@ export const make = (deps: Deps) => {
       Effect.gen(function* () {
         if (next.kind !== "worker") return;
 
-        const change = ReviewAgents.changeOf(next);
+        const changes = ReviewAgents.changesToReview(next);
 
-        if (change === null) return;
+        if (changes.length === 0) return;
 
         const stopped = previous?.state === "Working" && next.state !== "Working";
 
@@ -473,10 +502,10 @@ export const make = (deps: Deps) => {
             if (stored.asked !== null && !stored.answered)
               yield* save({ ...stored, answered: true });
 
-        const was = previous === null ? null : ReviewAgents.changeOf(previous);
+        const was = previous === null ? [] : ReviewAgents.changesToReview(previous);
+        const moved = changes.some((change) => !was.some((item) => item.head === change.head));
 
-        if (stopped || previous?.state !== next.state || was?.head !== change.head)
-          yield* deps.later(next.id);
+        if (stopped || previous?.state !== next.state || moved) yield* deps.later(next.id);
       }),
 
     /** The thread of a reviewer, which is in no thread list. */
@@ -513,10 +542,17 @@ export const make = (deps: Deps) => {
 
         const agent = (yield* agents).find((item) => item.id === stored.agentId);
         const author = yield* deps.thread(stored.threadId);
-        const change = author === null ? null : ReviewAgents.changeOf(author);
-        const repository = change === null ? null : yield* repositoryOf(change);
 
-        if (agent === undefined || change === null || repository === null) return null;
+        const change =
+          author === null
+            ? undefined
+            : ReviewAgents.changesToReview(author).find(
+                (item) => item.repository === stored.repository,
+              );
+
+        const repository = change === undefined ? null : yield* repositoryOf(change);
+
+        if (agent === undefined || change === undefined || repository === null) return null;
 
         const target: ReviewAgents.Target = {
           repository,
@@ -538,7 +574,7 @@ export const make = (deps: Deps) => {
             all,
             (stored) =>
               Effect.gen(function* () {
-                yield* kv.remove(reviewKey(stored.threadId, stored.agentId));
+                yield* kv.remove(reviewKey(stored.id));
                 yield* kv.remove(reviewOfKey(stored.reviewerId));
                 yield* kv.remove(reviewerKey(stored.reviewerId));
                 yield* deps

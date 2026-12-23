@@ -161,7 +161,8 @@ pub fn set_finding(s: &mut State, review_id: String, finding_id: String, status:
 }
 
 /// Sends one finding to the thread's agent, as a comment on its line.
-pub fn ask_for_fix(s: &mut State, finding: &Finding) {
+pub fn ask_for_fix(s: &mut State, repository: &str, finding: &Finding) {
+    let repository = repository.to_owned();
     let text: String = format!("{}\n{}", finding.title, finding.explanation).chars().take(4000).collect();
     let comment = ReviewComment {
         path: finding.path.clone(),
@@ -178,6 +179,7 @@ pub fn ask_for_fix(s: &mut State, finding: &Finding) {
             request_id,
             comments: vec![comment],
             note: String::new(),
+            repository: Some(Some(repository)),
         };
         client.call::<SendReview>(&payload).map(drop).map_err(|e| error_text(e, "The finding was not sent. Try again."))
     });

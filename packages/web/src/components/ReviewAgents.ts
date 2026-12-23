@@ -205,6 +205,8 @@ export const ReviewFindings = Html.component({
   props: Schema.Struct({
     projectId: Schema.String,
     threadId: Schema.String,
+    /** The change of a thread with several; null: all of the thread's reviews. */
+    repository: Schema.NullOr(Schema.String),
     /** The change is open: it can be reviewed, and the owner can merge it. */
     open: Schema.Boolean,
   }),
@@ -263,13 +265,14 @@ export const ReviewFindings = Html.component({
 
         const finding = review?.findings.find((item) => item.id === at.findingId);
 
-        return finding === undefined
+        return review === undefined || finding === undefined
           ? $.model
           : $.evolve({ expanded: null, notice: null }).run(
               SendReview.make({
                 threadId: ThreadId.make($.props.threadId),
                 requestId: crypto.randomUUID(),
                 comments: findingComments([finding]),
+                repository: review.repository,
                 note: "",
               }).pipe(finished("The finding was not sent. Try again.")),
             );
@@ -278,7 +281,12 @@ export const ReviewFindings = Html.component({
     },
     view: (h, model) => {
       const now = Date.now();
-      const reviews = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []);
+      const { repository } = h.props;
+
+      const reviews = AsyncResult.getOrElse(
+        h.queries.reviews,
+        (): ReadonlyArray<Review> => [],
+      ).filter((review) => repository === null || review.repository === repository);
 
       if (reviews.length === 0 && !h.props.open) return h.div.class("review-agents-none");
 

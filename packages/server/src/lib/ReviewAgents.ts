@@ -14,7 +14,7 @@ import {
 } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
 import type { Controls } from "@farstep/contract/Controls";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { changeAt, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { quote } from "./Box.ts";
 
@@ -57,37 +57,30 @@ export const Target = Schema.Struct({
 
 export type Target = typeof Target.Type;
 
-const PR_URL = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/;
+/** The part of an open change that a review needs. */
+export interface Change {
+  readonly repository: string;
+  readonly branch: string;
+  readonly pull: number | null;
+  readonly head: string;
+  readonly patch: string | null;
+}
 
-/** The part of a thread that a review needs, or null when it has no open change. */
-export const changeOf = (thread: ThreadSummary) => {
-  const { change, prHead, prUrl, branch } = thread;
-
-  if (change !== undefined)
-    return change.state === "open" && change.head !== undefined
-      ? {
-          repository: change.repository,
-          branch: change.branch,
-          pull: null,
-          head: change.head,
-          patch: change.patch ?? null,
-        }
-      : null;
-
-  const match = PR_URL.exec(prUrl ?? "");
-
-  return match === null || prHead === undefined || branch === null
-    ? null
-    : {
-        repository: match[1] ?? "",
-        branch,
-        pull: Number(match[2]),
-        head: prHead,
-        patch: null,
-      };
-};
-
-export type Change = NonNullable<ReturnType<typeof changeOf>>;
+/** The thread's open changes whose newest commit is known, one for each repository. */
+export const changesToReview = (thread: ThreadSummary): ReadonlyArray<Change> =>
+  changesOf(thread).flatMap((change) =>
+    change.state !== "open" || change.head === undefined
+      ? []
+      : [
+          {
+            repository: change.repository,
+            branch: change.branch,
+            pull: change.url === null ? null : (changeAt(change.url)?.number ?? null),
+            head: change.head,
+            patch: change.patch ?? null,
+          },
+        ],
+  );
 
 /**
  * keep: the commit is new but the change is the same, so the result stands.
@@ -413,16 +406,26 @@ export const request = (
     .join("\n\n");
 };
 
-/** The message that sends the open high findings to the thread that made the change. */
-export const askText = (reviews: ReadonlyArray<Stored>, branch: string) =>
-  [
-    reviewMessage(
-      findingComments(reviews.flatMap(openHigh)),
-      `From the review agents of this project: ${reviews.map((stored) => stored.agentName).join(", ")}.`,
-      { head: branch, headSha: reviews[0]?.head ?? null },
-    ),
+/** The message that sends the open high findings to the thread that made the changes. */
+export const askText = (reviews: ReadonlyArray<Stored>, branch: string) => {
+  const repositories = [...new Set(reviews.map((stored) => stored.repository))];
+
+  return [
+    ...repositories.map((repository) => {
+      const own = reviews.filter((stored) => stored.repository === repository);
+
+      return reviewMessage(
+        findingComments(own.flatMap(openHigh)),
+        `From the review agents of this project: ${own.map((stored) => stored.agentName).join(", ")}.`,
+        {
+          head: repositories.length === 1 ? branch : `${branch} of ${repository}`,
+          headSha: own[0]?.head ?? null,
+        },
+      );
+    }),
     "Check each one against the code first. Fix it when it is right. When it is wrong, do not change the code for it: say why in your last message, and name the finding. The reviewer reads your answer and looks again. Commit your work; do not merge.",
   ].join("\n\n");
+};
 
 /** The reviews of a change as an agent reads them. */
 export const describe = (reviews: ReadonlyArray<Review>, now: number) =>

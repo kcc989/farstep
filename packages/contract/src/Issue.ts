@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { IssueId, ThreadId } from "./Ids.ts";
-import type { ThreadSummary } from "./Thread.ts";
+import { type Changed, changesOf, type ThreadSummary } from "./Thread.ts";
 
 /**
  * A note of work to do in a project: a bug, an idea, a task. It is kept by the
@@ -75,10 +75,6 @@ export const sortIssues = (issues: ReadonlyArray<Issue>) =>
         : b.updatedAt - a.updatedAt,
   );
 
-/**
- * Whether a thread has a change that is not merged yet: a change request on a
- * repository stored in Farstep, or a pull request.
- */
-export const hasOpenChange = (thread: Pick<ThreadSummary, "state" | "change" | "prUrl">) =>
-  thread.state !== "Resolved" &&
-  (thread.change === undefined ? thread.prUrl !== null : thread.change.state === "open");
+/** Whether a thread has a change that is not merged yet, in any repository. */
+export const hasOpenChange = (thread: Changed & Pick<ThreadSummary, "state">) =>
+  thread.state !== "Resolved" && changesOf(thread).some((change) => change.state === "open");

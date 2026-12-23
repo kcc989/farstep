@@ -43,11 +43,11 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
     });
     let actions = match finding.status {
         FindingStatus::Open => {
-            let sent = finding.clone();
+            let (sent, repository) = (finding.clone(), review.repository.clone());
             let ask = waits(button(p, "Ask for a fix", false, 32.0))
                 .key(format!("finding-fix-{}", finding.id))
                 .help("Ask the thread's agent to fix this")
-                .on_press(move |s: &mut State| reviews::ask_for_fix(s, &sent));
+                .on_press(move |s: &mut State| reviews::ask_for_fix(s, &repository, &sent));
             Some(row().gap(6.0).child(ask).child(set("Dismiss", "dismiss", SetFindingPayloadStatus::Dismissed)))
         }
         FindingStatus::Dismissed => {

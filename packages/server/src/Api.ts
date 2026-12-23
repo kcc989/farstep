@@ -80,6 +80,7 @@ import {
   sharedEntriesOf,
   type SharedThread,
   THREAD_TITLE_LIMIT,
+  changesOf,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import * as Config from "effect/Config";
@@ -1744,11 +1745,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
           threads: project.threads(),
           remotes: onGithub.map((slug) => ({ slug, host: github })),
           jobLog: (slug, job) => githubJobLog(stub.githubAccess(), slug, job),
-          open: (title, content) => stub.openChange(title, content),
-          storedDiff: (id) => threads.getByName(id).changeDiff(),
+          open: (title, content, repository) => stub.openChange(title, content, repository),
+          storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
-          land: (id, head) =>
-            threads.getByName(id).landApproved(head, id === threadId, info.mergeMethod ?? "auto"),
+          land: (id, repository, head) =>
+            threads
+              .getByName(id)
+              .landApproved(repository, head, id === threadId, info.mergeMethod ?? "auto"),
           mergeMethod: info.mergeMethod ?? "auto",
           reviews: (id) => project.reviews(ThreadId.make(id)),
           checks: (repository, sha) =>
@@ -3828,7 +3831,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }).pipe(asApiError),
 
           GetChangeDiff: (payload) =>
-            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.changeDiff())),
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.changeDiff(payload.repository)),
+            ),
 
           GetChecks: (payload) =>
             pipelineOf(payload.projectId, payload.repository).pipe(
@@ -4032,7 +4037,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.repoFiles())),
 
           GetThreadDiff: (payload) =>
-            threadOf(payload.threadId).pipe(Effect.flatMap(({ stub }) => stub.diff())),
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.diff(payload.repository)),
+            ),
 
           SendReview: (payload) =>
             Effect.gen(function* () {
@@ -4047,13 +4054,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A comment is too long." });
 
               // The branch and commit the owner looked at, when the code host still has them.
-              const { diff } = yield* stub.diff();
+              const { diff } = yield* stub.diff(payload.repository);
+
+              const place =
+                diff === null || changesOf(summary).length < 2
+                  ? diff
+                  : { ...diff, head: `${diff.head} of ${diff.repository}` };
 
               yield* projects
                 .getByName(summary.projectId)
                 .send(
                   payload.threadId,
-                  reviewMessage(comments, payload.note, diff),
+                  reviewMessage(comments, payload.note, place),
                   payload.requestId,
                   [],
                 );

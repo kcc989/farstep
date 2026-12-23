@@ -1,4 +1,4 @@
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { type Changed, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -45,9 +45,13 @@ export const CONVERSATION_ROLE = `You are a general assistant in a chat of its o
 
 /** One line of the thread list the orchestrator and workers read. */
 export const threadLine = (
-  summary: Pick<ThreadSummary, "id" | "title" | "state" | "prUrl" | "report">,
+  summary: Changed & Pick<ThreadSummary, "id" | "report" | "state" | "title">,
 ) =>
-  `- ${summary.id} "${summary.title}" [${summary.state}]${summary.prUrl === null ? "" : ` PR ${summary.prUrl}`}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
+  `- ${summary.id} "${summary.title}" [${summary.state}]${changesOf(summary)
+    .flatMap(({ url }) => (url === null ? [] : [` PR ${url}`]))
+    .join(
+      "",
+    )}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
 
 export const RouteAction = Schema.Literals(["new", "followup", "answer"]);
 

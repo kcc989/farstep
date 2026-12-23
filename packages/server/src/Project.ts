@@ -62,6 +62,7 @@ import {
   ThreadSummary,
   type Attachment,
   type Notification,
+  changesOf,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Alchemy from "alchemy";
@@ -205,11 +206,11 @@ const linearReplyFor = (
 
   if (report === null) return { type: "response", body: "Done." };
 
-  const pr = report.prUrl ?? next.prUrl;
+  const pulls = changesOf(next).flatMap((change) => (change.url === null ? [] : [change.url]));
 
   return {
     type: report.outcome === "failed" ? "error" : "response",
-    body: [report.summary, pr === null ? "" : `Pull request: ${pr}`]
+    body: [report.summary, ...pulls.map((url) => `Pull request: ${url}`)]
       .filter((part) => part !== "")
       .join("\n\n"),
   };
@@ -256,6 +257,19 @@ export type ProjectPatch = {
       | "deploys"
       | "mergeMethod"
   ]?: ProjectInfo[K];
+};
+
+/** The repositories stored in Farstep that the thread's changes went into. */
+const mergedHere = (summary: ThreadSummary) =>
+  changesOf(summary).flatMap((change) =>
+    change.url === null && change.state === "merged" ? [change.repository] : [],
+  );
+
+/** Whether the thread changed something and all of it is merged. */
+const allMerged = (summary: ThreadSummary) => {
+  const changes = changesOf(summary);
+
+  return changes.length > 0 && changes.every((change) => change.state === "merged");
 };
 
 /**
@@ -1131,6 +1145,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
 
+          const openPulls = changesOf(next).flatMap((change) =>
+            change.state === "open" && change.url !== null ? [change.url] : [],
+          );
+
           const notification: Notification = {
             id: newId("ntf"),
             kind: next.state,
@@ -1140,9 +1158,7 @@ This project is shared, so it has no general memory: use only the project scope,
             body:
               next.state === "WaitingOnYou"
                 ? (next.waitingReason ?? "Waiting on you")
-                : next.prUrl === null
-                  ? "Ready for review"
-                  : `Ready for review: ${next.prUrl}`,
+                : ["Ready for review", ...openPulls].join(openPulls.length === 1 ? ": " : "\n"),
             at: Date.now(),
           };
 
@@ -1318,10 +1334,10 @@ This project is shared, so it has no general memory: use only the project scope,
         ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason),
         taskOf: (id) => threads.getByName(id).firstUserText(),
-        filesOf: (id) =>
+        filesOf: (id, repository) =>
           threads
             .getByName(id)
-            .diff()
+            .diff(repository)
             .pipe(
               Effect.map(({ diff }) =>
                 diff === null || diff.truncated
@@ -1422,10 +1438,10 @@ This project is shared, so it has no general memory: use only the project scope,
       const saveIssue = (issue: Issue) =>
         kv.put(Issue, `issue:${issue.id}`, issue).pipe(Effect.as(issue));
 
-      /** A thread's change merged: the issue it worked on is done. */
+      /** All of a thread's changes merged: the issue it worked on is done. */
       const closeIssueOf = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
-          if (next.change?.state !== "merged" || previous?.change?.state === "merged") return;
+          if (!allMerged(next) || (previous !== null && allMerged(previous))) return;
 
           const issue = (yield* issues).find(
             (item) => item.threadId === next.id && item.state === "open",
@@ -1438,17 +1454,17 @@ This project is shared, so it has no general memory: use only the project scope,
       /** A merged change moves its repository on: the other open changes are now behind. */
       const tellBehind = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
-          const repository = next.change?.repository;
+          const before = previous === null ? [] : mergedHere(previous);
+          const moved = mergedHere(next).filter((repository) => !before.includes(repository));
 
-          if (repository === undefined || next.change?.state !== "merged") return;
+          if (moved.length === 0) return;
 
-          if (previous?.change?.state === "merged") return;
-
-          const open = (yield* summaries).filter(
-            (item) =>
-              item.id !== next.id &&
-              item.change?.state === "open" &&
-              item.change.repository === repository,
+          const open = (yield* summaries).flatMap((item) =>
+            item.id === next.id
+              ? []
+              : changesOf(item)
+                  .filter((change) => change.state === "open" && moved.includes(change.repository))
+                  .map((change) => ({ id: item.id, repository: change.repository })),
           );
 
           yield* Effect.forEach(
@@ -1456,7 +1472,7 @@ This project is shared, so it has no general memory: use only the project scope,
             (item) =>
               threads
                 .getByName(item.id)
-                .baseMoved(repository)
+                .baseMoved(item.repository)
                 .pipe(Effect.catchCause((cause) => Effect.logWarning("thread not told", cause))),
             { concurrency: 4, discard: true },
           );
@@ -1921,8 +1937,11 @@ This project is shared, so it has no general memory: use only the project scope,
             if (fork !== null || pipeline.branch !== defaultBranch) {
               const owns = (yield* summaries).find(
                 (item) =>
-                  item.change?.repository === pipeline.repository &&
-                  item.change.branch === pipeline.branch &&
+                  changesOf(item).some(
+                    (change) =>
+                      change.repository === pipeline.repository &&
+                      change.branch === pipeline.branch,
+                  ) &&
                   (fork === null || item.id === fork),
               );
 

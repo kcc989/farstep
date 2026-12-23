@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Diff from "./Diff.ts";
-import { type Host, HostRefused, type Pull, type Remark } from "./GitHost.ts";
+import { type Host, HostRefused, type Pull, type PullRow, type Remark } from "./GitHost.ts";
 import * as GitHubCi from "./GitHubCi.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import * as MergeMethod from "./MergeMethod.ts";
@@ -105,6 +105,18 @@ export const make = (call: GitHubWork.Call): Host => {
   const answerOf = (slug: string, number: number) =>
     GitHubWork.ask(call, PullAnswer, "GET", `${root(slug)}/pulls/${number}`);
 
+  const rows = (slug: string, query: string) =>
+    GitHubWork.ask(call, Schema.Array(Row), "GET", `${root(slug)}/pulls?state=open&${query}`).pipe(
+      Effect.map((found) =>
+        found.map((row): PullRow => ({
+          number: row.number,
+          title: row.title,
+          state: row.draft === true ? "draft" : "open",
+          url: row.html_url,
+        })),
+      ),
+    );
+
   /** GitHub merges it when its checks and reviews allow. A string is why it does not. */
   const mergeLater = (id: string, way: string, head: string | null) =>
     Effect.gen(function* () {
@@ -150,22 +162,13 @@ export const make = (call: GitHubWork.Call): Host => {
         })),
       ),
 
-    openPulls: (slug) =>
-      GitHubWork.ask(
-        call,
-        Schema.Array(Row),
-        "GET",
-        `${root(slug)}/pulls?state=open&per_page=100`,
-      ).pipe(
-        Effect.map((rows) =>
-          rows.map((row) => ({
-            number: row.number,
-            title: row.title,
-            state: row.draft === true ? "draft" : "open",
-            url: row.html_url,
-          })),
-        ),
-      ),
+    openPulls: (slug) => rows(slug, "per_page=100"),
+
+    find: (slug, branch) =>
+      rows(
+        slug,
+        `head=${encodeURIComponent(`${slug.split("/")[0] ?? ""}:${branch}`)}&per_page=1`,
+      ).pipe(Effect.map(([row]) => row ?? null)),
 
     openPull: (slug, { title, body, branch, base }) =>
       GitHubWork.ask(call, Page, "POST", `${root(slug)}/pulls`, {

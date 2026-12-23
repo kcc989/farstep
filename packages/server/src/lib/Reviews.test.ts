@@ -78,7 +78,7 @@ const project = async () => {
   const reviews = make({
     kv,
     thread: () => Effect.sync(() => thread),
-    repositories: Effect.succeed([REPO]),
+    repositories: Effect.succeed([REPO, { ...REPO, slug: "site" }]),
     newThreadId: () => ThreadId.make(`thr_reviewer${(made += 1)}`),
     open: (id) => Effect.succeed(summaryOf(id, "reviewer")),
     send: (_id, _agent, _target, text) => Effect.sync(() => void sent.push(text)),
@@ -91,11 +91,12 @@ const project = async () => {
   });
 
   /** The author ends a turn with this commit at its tip. */
-  const push = async (head: string, patch: string) => {
+  const push = async (head: string, patch: string, also: ReadonlyArray<string> = []) => {
     const next: ThreadSummary = {
       ...thread,
-      change: {
-        repository: "notes",
+      changes: ["notes", ...also].map((repository) => ({
+        repository,
+        url: null,
         branch: "farstep/add-import",
         base: "main",
         head,
@@ -104,8 +105,8 @@ const project = async () => {
         files: 1,
         insertions: 1,
         deletions: 0,
-        state: "open",
-      },
+        state: "open" as const,
+      })),
     };
 
     await run(reviews.authorChanged({ ...thread, state: "Working" }, next));
@@ -114,10 +115,12 @@ const project = async () => {
   };
 
   /** The reviewer gives its result and ends its turn. */
-  const answer = async (result: Submission) => {
-    const problem = await run(reviews.submit("thr_reviewer1", result));
+  const answer = async (result: Submission, from = 1) => {
+    const reviewer = `thr_reviewer${from}`;
 
-    await run(reviews.reviewerChanged(summaryOf(ThreadId.make("thr_reviewer1"), "reviewer")));
+    const problem = await run(reviews.submit(reviewer, result));
+
+    await run(reviews.reviewerChanged(summaryOf(ThreadId.make(reviewer), "reviewer")));
     await run(reviews.advance(author));
 
     return problem;
@@ -169,6 +172,21 @@ it("sends high findings back and closes them when the fix holds", async () => {
   await flow.push("c".repeat(40), "p2");
   expect(flow.sent).toHaveLength(2);
   expect(await flow.list()).toMatchObject([{ state: "done", head: "c".repeat(40) }]);
+});
+
+it("reviews each repository's change, and sends all findings at once", async () => {
+  const flow = await project();
+
+  await flow.push("a".repeat(40), "p1", ["site"]);
+  expect(flow.sent).toHaveLength(2);
+
+  await flow.answer({ summary: "", findings: [HIGH] }, 1);
+  expect(flow.asked).toHaveLength(0);
+
+  await flow.answer({ summary: "", findings: [HIGH] }, 2);
+  expect(flow.asked).toHaveLength(1);
+  expect(flow.asked[0]).toMatch(/of notes at a{7}[\s\S]*of site at a{7}/);
+  expect((await flow.list()).map((review) => review.repository)).toEqual(["notes", "site"]);
 });
 
 it("stops after three rounds and tells the owner once", async () => {

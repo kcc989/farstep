@@ -23,8 +23,8 @@ use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
-    ArtifactTabChange, Attachment, Entry, EntryMessageDirection, PullRequestCheck, PullRequestCheckState, ThreadKind,
-    ThreadState, ThreadSummary,
+    ArtifactTabChange, Attachment, CheckState, Entry, EntryMessageDirection, PullRequestCheck, ThreadKind, ThreadState,
+    ThreadSummary,
 };
 use crate::generated::contract::{EntryApprovalDoneDecision, EntryMcpInputDoneAction};
 use crate::generated::icons;
@@ -1010,8 +1010,8 @@ const TOOL_LABELS: [(&str, &str); 12] = [
 
 fn check_note(check: &PullRequestCheck) -> String {
     match check.state {
-        PullRequestCheckState::Pending => "Running".into(),
-        PullRequestCheckState::Failure => "Failed".into(),
+        CheckState::Pending => "Running".into(),
+        CheckState::Failure => "Failed".into(),
         _ => match check.seconds.map(|n| n.0) {
             None => String::new(),
             Some(seconds) if seconds < 60.0 => format!("{seconds}s"),
@@ -1087,9 +1087,9 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
     if !s.data.checks.is_empty() {
         card = card.child(col().mt(2.0).gap(6.0).children(s.data.checks.iter().map(|check| {
             let (glyph, color) = match check.state {
-                PullRequestCheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
-                PullRequestCheckState::Failure => (&icons::CLOSE_W2, p.danger.c()),
-                PullRequestCheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
+                CheckState::Success => (&icons::CHECK_W2, p.ink2.c()),
+                CheckState::Failure => (&icons::CLOSE_W2, p.danger.c()),
+                CheckState::Pending => (&icons::CLOCK_W2, p.ink2.c()),
                 _ => (&icons::FORWARD_W2, p.ink2.c()),
             };
             row()

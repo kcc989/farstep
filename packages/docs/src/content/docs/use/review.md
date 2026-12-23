@@ -5,6 +5,8 @@ description: Read an agent's diff, comment on lines, let it fix CI, and merge.
 
 A thread that changes code ends with a pull request on GitHub, or a change request if the code is [stored in Farstep](#code-stored-in-farstep).
 
+A thread can change more than one repository of its project. It then has one change for each, on a branch with the same name. You read and review each one by itself. **Merge all** merges them in the order of the project's repositories, and stops at the first one that does not merge.
+
 ## Read the diff
 
 Press **Review changes** in the thread, or ⌘\\. The diff opens beside the conversation.
@@ -27,7 +29,7 @@ Reviews use your model, so they add to your usage. They cover changes made by th
 
 ## Let it fix the pull request
 
-Turn on **Auto-fix** on the pull request card. The thread then looks at its pull request every 2 minutes. It starts a turn when CI fails on the newest commit, or when someone leaves a review comment.
+Turn on **Auto-fix** on the pull request card. The thread then looks at its pull requests every 2 minutes. It starts a turn when CI fails on the newest commit, or when someone leaves a review comment.
 
 After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is off by default, and works only for pull requests on GitHub.
 
