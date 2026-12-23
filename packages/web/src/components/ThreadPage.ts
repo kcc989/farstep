@@ -1201,6 +1201,7 @@ const header = (
   panel: ReadonlyArray<Content | null> | null,
   edit: ThreadEdit,
   beside: boolean,
+  browser: boolean,
 ) => {
   const worker = summary.kind !== "orchestrator";
   // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
@@ -1233,7 +1234,8 @@ const header = (
       )
       .attr("aria-label", worker ? "Back to the project" : "Projects")
       .children(icon(h, "back", 18)),
-    project === null
+    // Beside the chat the width goes to the title.
+    project === null || beside
       ? null
       : h.span.class("project-icon", `hue-${hueOf(project)}`).children(icon(h, iconOf(project))),
     worker
@@ -1260,15 +1262,18 @@ const header = (
                   key === "Escape" ? ThreadPageMessage.CancelledRename() : undefined,
                 ),
             )
-        : h.h1.class("thread-title").children(
-            worker ? summary.title : projectName,
-            summary.starred === true
-              ? h.span
-                  .class("thread-star-mark")
-                  .attr("aria-label", "Starred")
-                  .children(icon(h, "star", 14))
-              : null,
-          ),
+        : h.h1
+            .class("thread-title")
+            .attr("title", worker ? summary.title : projectName)
+            .children(
+              worker ? summary.title : projectName,
+              summary.starred === true
+                ? h.span
+                    .class("thread-star-mark")
+                    .attr("aria-label", "Starred")
+                    .children(icon(h, "star", 14))
+                : null,
+            ),
       worker ? statePill(h, summary.state) : null,
       h.span
         .class("thread-mobile-sub")
@@ -1277,23 +1282,14 @@ const header = (
     sharedMark(h, project),
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
-    own
+    // Beside the chat only the full-page button and the menu stay; the rest is in the menu.
+    own && !beside
       ? h.button
           .class("button-quiet")
           .on("click", ThreadPageMessage.ClickedResolve({ resolved: summary.state !== "Resolved" }))
           .children(summary.state === "Resolved" ? "Reopen" : "Resolve")
       : null,
-    worker ? threadTools(h, own) : null,
-    own
-      ? threadMenu(h, summary, edit)
-      : worker
-        ? null
-        : h.a
-            .class("icon-button")
-            .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
-            .attr("aria-label", "Project settings")
-            .attr("title", "Project settings")
-            .children(icon(h, "gear", 17)),
+    own ? (beside ? null : shareButton(h)) : worker ? threadTools(h, false) : null,
     beside
       ? h.a
           .class("icon-button")
@@ -1302,6 +1298,16 @@ const header = (
           .attr("title", "Open as a full page")
           .children(icon(h, "expand", 16))
       : null,
+    own
+      ? threadMenu(h, summary, edit, { beside, browser })
+      : worker
+        ? null
+        : h.a
+            .class("icon-button")
+            .attr("href", AppRoute.ProjectSettings.href({ params: { projectId } }))
+            .attr("aria-label", "Project settings")
+            .attr("title", "Project settings")
+            .children(icon(h, "gear", 17)),
     panel,
   );
 };
@@ -1313,9 +1319,15 @@ type ThreadEdit = {
   readonly confirmDelete: boolean;
 };
 
-/** The header's "more" menu on a worker thread: star, rename, delete. */
-const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
+/** The header's "more" menu on a worker thread: the actions without their own button, then star, rename, delete. */
+const threadMenu = (
+  h: H,
+  summary: ThreadSummary,
+  edit: ThreadEdit,
+  shown: { readonly beside: boolean; readonly browser: boolean },
+) => {
   const starred = summary.starred === true;
+  const resolved = summary.state === "Resolved";
 
   return h.div.class("thread-menu-anchor").children(
     h.button
@@ -1344,6 +1356,39 @@ const threadMenu = (h: H, summary: ThreadSummary, edit: ThreadEdit) => {
                     .children(icon(h, "trash", 15), "Delete thread"),
                 ]
               : [
+                  shown.beside
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .on("click", ThreadPageMessage.ClickedResolve({ resolved: !resolved }))
+                        .children(icon(h, "check", 15), resolved ? "Reopen" : "Resolve")
+                    : null,
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .attr("title", "Watch the agent's browser, or take it over")
+                    .on("click", ThreadPageMessage.ToggledBrowser())
+                    .children(
+                      icon(h, "globe", 15),
+                      shown.browser ? "Close browser" : "Open browser",
+                    ),
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .attr("title", "A new thread with a copy of this one")
+                    .on("click", ThreadPageMessage.ClickedFork({ upTo: null }))
+                    .children(icon(h, "fork", 15), "Fork thread"),
+                  shown.beside
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .on("click", ThreadPageMessage.ClickedShare())
+                        .children(icon(h, "share", 15), "Share or export")
+                    : null,
                   h.button
                     .class("msg-menu-item")
                     .attr("type", "button")
@@ -1405,7 +1450,7 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
   );
 };
 
-/** Fork and Share in the header of a thread or a chat. */
+/** Browser, Fork and Share in the header of a chat; a reviewer's thread has only Share. */
 const threadTools = (h: H, forkable: boolean) => [
   // Threads with a workspace (the forkable ones) have a browser.
   forkable
@@ -1426,14 +1471,17 @@ const threadTools = (h: H, forkable: boolean) => [
         .on("click", ThreadPageMessage.ClickedFork({ upTo: null }))
         .children(icon(h, "fork", 17))
     : null,
+  shareButton(h),
+];
+
+const shareButton = (h: H) =>
   h.button
     .class("icon-button")
     .attr("type", "button")
     .attr("aria-label", "Share or export thread")
     .attr("title", "Share a read-only link or export")
     .on("click", ThreadPageMessage.ClickedShare())
-    .children(icon(h, "share", 17)),
-];
+    .children(icon(h, "share", 17));
 
 /** An icon button under a message. */
 const turnTool = (h: H, glyph: IconName, label: string, onClick: Msg) =>
@@ -4160,7 +4208,7 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     ClickedResolve: ($, { resolved }) =>
-      $.run(
+      $.evolve({ menu: null }).run(
         ResolveThread.make({ threadId: $.props.threadId, resolved }).pipe(
           Command.match({
             onSuccess: () => ThreadPageMessage.FinishedAction(),
@@ -4243,7 +4291,7 @@ export const ThreadPageNoDeps = Html.component({
     ClickedExport: ($, file) => $.run(DownloadText.make(file).pipe(Command.asNoop)),
     ClickedCopyShare: ($, { url }) => $.evolve({ copied: "share" }).run(copied("share", url)),
     ClickedFork: ($, { upTo }) =>
-      $.evolve({ notice: null }).run(
+      $.evolve({ notice: null, menu: null }).run(
         ForkThread.make({ threadId: $.props.threadId, upTo }).pipe(
           Command.match({
             onSuccess: (fork) =>
@@ -4317,7 +4365,8 @@ export const ThreadPageNoDeps = Html.component({
     OpenedReview: ($, { repository }) =>
       $.evolve({ review: true, reviewOf: repository, artifact: null, browser: false }),
     ClosedReview: ($) => $.evolve({ review: false }),
-    ToggledBrowser: ($) => $.evolve({ browser: !$.model.browser, artifact: null, review: false }),
+    ToggledBrowser: ($) =>
+      $.evolve({ browser: !$.model.browser, artifact: null, review: false, menu: null }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
     SignedIn: ($) =>
       $.evolve({ signIn: null }).run(
@@ -4500,6 +4549,7 @@ export const ThreadPageNoDeps = Html.component({
                     confirmDelete: model.confirmDelete,
                   },
                   h.props.beside === true,
+                  model.browser,
                 ),
             h.div
               .class(
