@@ -12,6 +12,8 @@ import type * as Stream from "effect/Stream";
  */
 export const AgentEvent = Schema.TaggedUnion({
   TextDelta: { text: Schema.String },
+  /** The agent writes a page now, in a tool call that is not whole yet. Null: no longer. */
+  Making: { title: Schema.NullOr(Schema.String) },
   Text: { text: Schema.String },
   Thinking: { text: Schema.String },
   ToolCall: { callId: Schema.String, name: Schema.String, input: Schema.String },

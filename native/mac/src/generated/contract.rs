@@ -850,6 +850,8 @@ pub enum ThreadEvent {
         entry_id: String,
         text: String,
         offset: Num,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        making: Option<String>,
     },
     #[serde(rename = "Summary")]
     Summary { thread: ThreadSummary },

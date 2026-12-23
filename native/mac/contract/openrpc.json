@@ -6738,6 +6738,9 @@
                       ]
                     }
                   ]
+                },
+                "making": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -8740,6 +8743,9 @@
                           ]
                         }
                       ]
+                    },
+                    "making": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -10739,6 +10745,9 @@
                         ]
                       }
                     ]
+                  },
+                  "making": {
+                    "type": "string"
                   }
                 },
                 "required": [

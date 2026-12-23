@@ -60,6 +60,7 @@ import { WORK_RULES } from "../lib/Prompt.ts";
 import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
+import { A_PAGE, PAGE_WRITE } from "../lib/Artifacts.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
 import {
   AdapterError,
@@ -258,6 +259,8 @@ const LivePartial = EffectSchema.Struct({
             EffectSchema.Struct({
               type: EffectSchema.String,
               text: EffectSchema.optional(EffectSchema.String),
+              name: EffectSchema.optional(EffectSchema.String),
+              arguments: EffectSchema.optional(EffectSchema.Json),
             }),
           ),
         }),
@@ -277,6 +280,20 @@ export const partialText = (live: ConversationView["docs"][string] | undefined):
         .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
         .join(""),
   });
+
+const Titled = EffectSchema.Struct({ title: EffectSchema.String });
+
+/** The title of the page that the model writes now, in a call of `page_write`, or null. */
+export const partialPage = (live: ConversationView["docs"][string] | undefined): string | null => {
+  const part = Option.getOrNull(decodeLivePartial(live))?.generation?.message?.content.at(-1);
+
+  if (part?.type !== "toolCall" || part.name?.endsWith(PAGE_WRITE) !== true) return null;
+
+  return Option.match(EffectSchema.decodeUnknownOption(Titled)(part.arguments), {
+    onNone: () => A_PAGE,
+    onSome: ({ title }) => title || A_PAGE,
+  });
+};
 
 const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<AgentEvent> =>
   (record.model ?? []).flatMap((message): ReadonlyArray<AgentEvent> => {
@@ -1290,6 +1307,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       // keeps the newest copy here, and each poll sends on what is new.
       let partial = "";
       let partialSent = "";
+      /** The page in progress, and what the thread was told of it. */
+      let page: string | null = null;
+      let pageSent: string | null = null;
       /** Partial text went out and was then taken back: wait for the entry before more. */
       let partialHeld = false;
       let watching: ConversationWatch | undefined;
@@ -1300,7 +1320,10 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         const handle = await conversation.watch(ctx, { min: 1 });
 
         handle.start((call) => {
-          if (call.kind === "value") partial = partialText(call.value.docs["pi.live"]);
+          if (call.kind === "value") {
+            partial = partialText(call.value.docs["pi.live"]);
+            page = partialPage(call.value.docs["pi.live"]);
+          }
 
           return Promise.resolve();
         });
@@ -1314,10 +1337,20 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         partial = "";
         partialSent = "";
         partialHeld = false;
+        page = null;
+        pageSent = null;
         await handle?.stop().catch(() => undefined);
       });
 
       /** The new part of the answer in progress, after the entries of this poll went out. */
+      const pageEvents = (): ReadonlyArray<AgentEvent> => {
+        if (page === pageSent) return [];
+
+        pageSent = page;
+
+        return [AgentEvent.cases.Making.make({ title: page })];
+      };
+
       const partialEvents = (wroteText: boolean): ReadonlyArray<AgentEvent> => {
         const now = partial;
 
@@ -1547,7 +1580,12 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         ),
         Stream.flatMap(([entries, done]) => {
           const written = entries.flatMap((entry) => eventsOf(entry, window));
-          const events = [...written, ...partialEvents(written.some(AgentEvent.guards.Text))];
+
+          const events = [
+            ...written,
+            ...partialEvents(written.some(AgentEvent.guards.Text)),
+            ...pageEvents(),
+          ];
 
           const end = Option.match(done, {
             onNone: (): ReadonlyArray<AgentEvent> => [],

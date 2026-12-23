@@ -96,6 +96,7 @@ export const note = (draft: Draft, event: AgentEvent): Draft | null =>
     ToolResult: (value) => (value.isError ? { ...draft, toolErrors: draft.toolErrors + 1 } : null),
     TurnEnded: (value) => ({ ...draft, stop: value.stopReason, error: value.error }),
     TextDelta: () => null,
+    Making: () => null,
     Text: () => null,
     Thinking: () => null,
     Session: () => null,

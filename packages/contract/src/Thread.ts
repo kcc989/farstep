@@ -577,7 +577,13 @@ export const ThreadEvent = Schema.TaggedUnion({
    * likely get; `offset` is where `text` starts in the answer so far, so a repeat does no harm.
    * The `Appended` entry that follows replaces it.
    */
-  Delta: { entryId: Schema.String, text: Schema.String, offset: Schema.Number },
+  Delta: {
+    entryId: Schema.String,
+    text: Schema.String,
+    offset: Schema.Number,
+    /** The title of the page that the agent writes now. The answer shows none of its HTML. */
+    making: Schema.optionalKey(Schema.String),
+  },
   Summary: { thread: ThreadSummary },
   /** The thread was rewound: drop every entry whose id is `from` or later. */
   Rewound: { from: Schema.String },

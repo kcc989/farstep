@@ -49,11 +49,13 @@ const Check = Schema.Struct({
     "speed",
     "signin",
     "signin-agy",
+    "artifacts",
   ]),
   /** A failure is shown and does not fail the run. */
   optional: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),
 });
 
+/** Those that run when none is named. `artifacts` is not here: a model writes pages for minutes. */
 const CHECKS: ReadonlyArray<typeof Check.Encoded> = [
   { name: "smoke" },
   { name: "probe", optional: true },

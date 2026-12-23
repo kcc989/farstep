@@ -35,11 +35,22 @@ const start = async () => {
   }
 
   window.addEventListener("message", (event) => {
-    if (event.source === frame.contentWindow && event.data?.farstep === 1)
+    // A message with no id asks nothing: the page tells of a fault, which this app does not show.
+    if (
+      event.source === frame.contentWindow &&
+      event.data?.farstep === 1 &&
+      event.data.id !== undefined
+    )
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- the app, not a window
       window.ipc.postMessage(JSON.stringify(event.data));
   });
   document.body.appendChild(frame);
+
+  // The data can have changed while this window was out of sight.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible")
+      frame.contentWindow?.postMessage({ farstep: 1, event: "data" }, "*");
+  });
 
   for (;;) {
     try {

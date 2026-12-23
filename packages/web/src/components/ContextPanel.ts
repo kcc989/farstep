@@ -1,4 +1,5 @@
 import { Invalid } from "@farstep/contract/Errors";
+import type { ArtifactSummary } from "@farstep/contract/Artifact";
 import { ProjectId } from "@farstep/contract/Ids";
 import {
   isCodeRepoName,
@@ -19,11 +20,13 @@ import {
   CreateCodeRepo,
   DeleteFile,
   GetProject,
+  ListArtifacts,
   ListFiles,
   PinFile,
   UpdateProject,
   WriteTextFile,
 } from "../client/Rpc.ts";
+import { AppRoute } from "../routes.ts";
 import { icon, type IconName, spinner } from "../ui/Icons.ts";
 import { type Entry, entriesIn, filesMatching, type FileSort, formatBytes } from "../ui/Files.ts";
 import { ago } from "../ui/View.ts";
@@ -561,6 +564,43 @@ const pinnedZone = (h: H, pinned: ReadonlyArray<ProjectFile>, over: boolean) =>
       ),
   );
 
+/** The pages the agents made. The chat has a card for each, but a card scrolls away. */
+const pagesSection = (
+  h: H,
+  projectId: string,
+  pages: ReadonlyArray<ArtifactSummary>,
+  now: number,
+) =>
+  pages.length === 0
+    ? null
+    : h.section.class("ctx-section").children(
+        h.h3.class("ctx-label").children("Pages"),
+        h.ul.class("ctx-list ctx-pages").children(
+          pages
+            .toSorted((a, b) => b.updatedAt - a.updatedAt)
+            .map((page) =>
+              h.li
+                .key(page.id)
+                .class("ctx-row")
+                .children(
+                  h.a
+                    .class("ctx-row-open")
+                    .attr(
+                      "href",
+                      AppRoute.Artifact.href({ params: { projectId, artifactId: page.id } }),
+                    )
+                    .children(
+                      h.span.class("ctx-row-icon").children(icon(h, "artifact", 16)),
+                      h.span
+                        .class("ctx-row-text")
+                        .children(h.span.class("ctx-row-name").children(page.title)),
+                      h.span.class("ctx-row-time").children(agoText(page.updatedAt, now)),
+                    ),
+                ),
+            ),
+        ),
+      );
+
 /** Where a new note is saved: Markdown, unless the name says something else. */
 const notePath = (name: string) =>
   name.slice(name.lastIndexOf("/") + 1).includes(".") ? name : `${name}.md`;
@@ -660,6 +700,10 @@ const ContextPanelNoDeps = Html.component({
   queries: {
     project: {
       query: GetProject,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
+    pages: {
+      query: ListArtifacts,
       args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
     },
     storage: {
@@ -940,6 +984,14 @@ const ContextPanelNoDeps = Html.component({
             model.over === "pin",
           )
         : null,
+      top
+        ? pagesSection(
+            h,
+            h.props.projectId,
+            AsyncResult.getOrElse(h.queries.pages, () => []),
+            h.props.now,
+          )
+        : null,
       h.section
         .class("ctx-section ctx-files", model.over === "all" && "ctx-over")
         .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
@@ -991,6 +1043,7 @@ export const ContextPanel = ContextPanelNoDeps.pipe(
   Component.provide([
     GetProject.layer,
     ListFiles.layer,
+    ListArtifacts.layer,
     UpdateProject.layer,
     CreateCodeRepo.layer,
     WriteTextFile.layer,

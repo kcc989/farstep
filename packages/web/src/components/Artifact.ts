@@ -6,7 +6,7 @@ import {
   sandboxDocument,
   usesArtifactBridge,
 } from "@farstep/contract/Artifact";
-import { ProjectId } from "@farstep/contract/Ids";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { type Project, PROJECT_TAB_LIMIT, tabNameOf, tabOf } from "@farstep/contract/Project";
 import { withArtifactStyle } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
@@ -14,7 +14,13 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { ForgetArtifactTool, GetArtifact, GetProject, SetArtifactTab } from "../client/Rpc.ts";
+import {
+  ForgetArtifactTool,
+  GetArtifact,
+  GetProject,
+  SetArtifactTab,
+  AskForFix,
+} from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
@@ -44,6 +50,11 @@ const Message = UiSchema.TaggedEnum({
   Answered: { grant: Schema.Literals(["none", "once", "always"]) },
   ClickedForget: { server: Schema.String, tool: Schema.String },
   Forgot: { name: Schema.String },
+  /** The page's own code failed while the owner looked at it. */
+  Failed: { text: Schema.String },
+  ClickedFix: { threadId: Schema.String, version: Schema.Number },
+  SentFix: { sent: Schema.Boolean },
+  ClickedIgnore: {},
 });
 
 const Events = UiSchema.TaggedEnum({ Closed: {} });
@@ -203,7 +214,48 @@ const eventMessage = (event: BridgeEvent) =>
   BridgeEvent.match(event, {
     Question: ({ question }) => Message.Asked({ question }),
     Allowed: ({ server, tool }) => Message.Allowed({ name: nameOf({ server, tool }) }),
+    Failed: ({ text }) => Message.Failed({ text }),
   });
+
+const FAULT_TEXT = {
+  no: "Something on this page does not work.",
+  sent: "The agent corrects this page.",
+  failed: "The message could not be sent. Try again.",
+} as const;
+
+/** The page's code failed: the thread that made it can correct it. Only for the latest version. */
+const faultBar = (h: H, view: ArtifactView, fault: string, asked: "no" | "sent" | "failed") =>
+  h.div
+    .key("fault")
+    .class("artifact-fault")
+    .attr("role", "status")
+    .children(
+      h.div
+        .class("artifact-fault-text")
+        .children(
+          h.span.children(FAULT_TEXT[asked]),
+          h.span.class("artifact-sub").attr("title", fault).children(fault),
+        ),
+      asked === "sent"
+        ? null
+        : h.button
+            .class("button")
+            .attr("type", "button")
+            .on(
+              "click",
+              Message.ClickedFix({
+                threadId: view.current.threadId,
+                version: view.current.version,
+              }),
+            )
+            .children("Ask for a fix"),
+      h.button
+        .class("icon-button")
+        .attr("type", "button")
+        .attr("aria-label", "Close")
+        .on("click", Message.ClickedIgnore())
+        .children(icon(h, "close", 14)),
+    );
 
 /** Puts the page in the project's side panel as a tab, or takes it out. A plain chat has no panel. */
 const tabButton = (h: H, project: Project | null, view: ArtifactView, failed: boolean) => {
@@ -242,26 +294,25 @@ const pickedTheme = () => {
 const frame = (
   h: H,
   view: ArtifactView,
+  dataRevision: number,
   answer: { readonly callId: string; readonly grant: "none" | "once" | "always" } | null,
-) => {
-  const page = h.iframe
+) =>
+  h.iframe
     .key(`${view.summary.id}-${view.current.version}`)
     .class("artifact-frame")
     .attr("title", view.current.title)
     .attr("sandbox", ARTIFACT_SANDBOX)
     .attr("referrerpolicy", "no-referrer")
-    .attr("srcdoc", sandboxDocument(view.current.html, pickedTheme()));
-
-  return usesArtifactBridge(view.current.html)
-    ? page.onMount(
-        ArtifactBridge({
-          projectId: view.summary.projectId,
-          artifactId: view.summary.id,
-          answer,
-        }).pipe(Mount.map(eventMessage)),
-      )
-    : page;
-};
+    .attr("srcdoc", sandboxDocument(view.current.html, pickedTheme()))
+    .onMount(
+      ArtifactBridge({
+        projectId: view.summary.projectId,
+        artifactId: view.summary.id,
+        bridge: usesArtifactBridge(view.current.html),
+        dataRevision,
+        answer,
+      }).pipe(Mount.map(eventMessage)),
+    );
 
 export const ArtifactPanel = Html.component({
   name: "ArtifactPanel",
@@ -274,6 +325,8 @@ export const ArtifactPanel = Html.component({
     standalone: Schema.Boolean,
     /** In the side panel as a tab: the tab names it, so its own bar is short. */
     tab: Schema.optional(Schema.Boolean),
+    /** Goes up when an agent of the chat beside it changed the page's data. */
+    dataRevision: Schema.optional(Schema.Number),
   }),
   model: Schema.Struct({
     tabFailed: Schema.Boolean,
@@ -292,6 +345,9 @@ export const ArtifactPanel = Html.component({
     ),
     /** Tools allowed "always" since the artifact loaded. */
     allowed: Schema.Array(Schema.String),
+    /** What failed in the page, and whether the agent was asked to correct it. */
+    fault: Schema.NullOr(Schema.String),
+    asked: Schema.Literals(["no", "sent", "failed"]),
   }),
   message: Message,
   events: Events,
@@ -320,9 +376,12 @@ export const ArtifactPanel = Html.component({
       answer: null,
       allowed: [],
       tabFailed: false,
+      fault: null,
+      asked: "no" as const,
     }),
     update: {
-      PickedVersion: ($, { version }) => $.evolve({ version, question: null, answer: null }),
+      PickedVersion: ($, { version }) =>
+        $.evolve({ version, question: null, answer: null, fault: null, asked: "no" }),
       PickedMode: ($, { mode }) => $.evolve({ mode, question: null, answer: null }),
       ClickedCopy: ($) =>
         $.run(
@@ -331,6 +390,22 @@ export const ArtifactPanel = Html.component({
           ),
         ),
       Copied: ($) => $.evolve({ copied: true }),
+      Failed: ($, { text }) => ($.model.fault === null ? $.evolve({ fault: text }) : $.model),
+      ClickedIgnore: ($) => $.evolve({ fault: null, asked: "no" }),
+      ClickedFix: ($, { threadId, version }) =>
+        $.evolve({ asked: "sent" }).run(
+          AskForFix.make({
+            threadId: ThreadId.make(threadId),
+            text: `The page "${$.props.artifactId}" (version ${version}) shows this error when I use it. Please correct it.\n\n    ${($.model.fault ?? "").replaceAll("\n", " ")}`,
+            requestId: globalThis.crypto.randomUUID(),
+          }).pipe(
+            Command.match({
+              onSuccess: () => Message.SentFix({ sent: true }),
+              onFailure: () => Message.SentFix({ sent: false }),
+            }),
+          ),
+        ),
+      SentFix: ($, { sent }) => $.evolve({ asked: sent ? "sent" : "failed" }),
       ClickedClose: ($) => $.emit(Events.Closed()),
       ClickedTab: ($, { on, title }) =>
         $.evolve({ tabFailed: false }).run(
@@ -466,8 +541,11 @@ export const ArtifactPanel = Html.component({
                       .children(icon(h, "close", 16)),
               ),
               model.tools && view.tools.length > 0 ? toolList(h, view, model.allowed) : null,
+              model.fault !== null && view.current.version === view.summary.version
+                ? faultBar(h, view, model.fault, model.asked)
+                : null,
               model.mode === "preview"
-                ? frame(h, view, model.answer)
+                ? frame(h, view, h.props.dataRevision ?? 0, model.answer)
                 : h.pre.class("code artifact-code").children(view.current.html),
               model.question === null ? null : questionCard(h, model.question),
             ],
@@ -480,6 +558,7 @@ export const ArtifactPanel = Html.component({
       GetProject.layer,
       SetArtifactTab.layer,
       ForgetArtifactTool.layer,
+      AskForFix.layer,
       ArtifactHost.layer,
     ]),
   );

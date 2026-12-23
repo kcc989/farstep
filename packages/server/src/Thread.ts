@@ -905,6 +905,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // The answer the model is writing now. In memory only: a restart loses the partial
       // text, and the finished entry still arrives.
       let writing: Draft.Draft | null = null;
+      // The title of the page in it that is not whole yet, as the watchers know it.
+      let makingPage: string | null = null;
       // The turn the owner stopped, resolved or rewound last: what its agent still says is not shown.
       let dropped: string | null = null;
 
@@ -2089,11 +2091,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const recordEvent = (event: AgentEvent) =>
         AgentEvent.match(event, {
           TextDelta: () => Effect.void,
+          Making: () => Effect.void,
           Usage: (value) => recordUsage(value),
           Text: (value) => {
             const text = Draft.shown(value.text);
 
             writing = null;
+            makingPage = null;
 
             return Effect.andThen(
               text === ""
@@ -2105,6 +2109,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Thinking: (value) =>
             append(Entry.cases.Thinking.make({ id: "", at: 0, text: value.text })),
           ToolCall: (value) => {
+            makingPage = null;
+
+            // Its draft had no text yet: the next text belongs to an entry after this call.
+            if (writing?.sent === "") writing = null;
+
             // The emoji on the message shows it: a step would say it twice.
             if (value.name === REACT_CALL) {
               reactCalls.add(value.callId);
@@ -2170,14 +2179,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }).pipe(Effect.asVoid);
 
       /** Show partial text to the watchers. Nothing is stored. */
-      const recordDelta = (text: string) =>
+      const recordDelta = (text: string, inTool?: string | null) =>
         Effect.gen(function* () {
           const before = writing ?? { entryId: String((yield* meta).seq + 1), raw: "", sent: "" };
           const [next, send] = Draft.grow(before, text);
 
           writing = next;
 
-          if (send === "") return;
+          const page = inTool ?? Draft.making(next.raw);
+
+          if (send === "" && page === makingPage) return;
+
+          makingPage = page;
 
           yield* PubSub.publish(
             events,
@@ -2185,17 +2198,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               entryId: next.entryId,
               text: send,
               offset: next.sent.length - send.length,
+              ...(page === null ? undefined : { making: page }),
             }),
           );
         });
 
-      const record = (event: AgentEvent) =>
-        AgentEvent.guards.TextDelta(event)
-          ? recordDelta(event.text)
+      const record = (event: AgentEvent) => {
+        if (AgentEvent.guards.TextDelta(event)) return recordDelta(event.text);
+
+        return AgentEvent.guards.Making(event)
+          ? recordDelta("", event.title)
           : Effect.andThen(
               changeRun((draft) => Runs.note(draft, event)),
               recordEvent(event),
             );
+      };
 
       // Auto-fix queues turns, so the turn code reaches its job through this holder.
       const autoFixArm: AutoFixHooks = { run: Effect.void, stop: Effect.void };
@@ -5182,13 +5199,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ? []
                   : [ThreadEvent.cases.Rewound.make({ from: String(current.rewoundFrom) })]),
                 ...replay.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
-                ...(writing === null || writing.sent === ""
+                ...(writing === null || (writing.sent === "" && makingPage === null)
                   ? []
                   : [
                       ThreadEvent.cases.Delta.make({
                         entryId: writing.entryId,
                         text: writing.sent,
                         offset: 0,
+                        ...(makingPage === null ? undefined : { making: makingPage }),
                       }),
                     ]),
               ];
