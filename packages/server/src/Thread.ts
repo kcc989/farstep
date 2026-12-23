@@ -117,6 +117,8 @@ import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { type Host, type PullAt, pullAt } from "./lib/GitHost.ts";
+import * as CodeFiles from "./lib/CodeFiles.ts";
+import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
@@ -462,9 +464,12 @@ const UPCALL_TRIES = 3;
 export const NO_REPLY_NOTICE =
   "The model ended the turn without a reply. Send the message again, or choose another model.";
 
-/** The project chat reads the project's code, in a workspace that starts when it first does. */
+/** The project chat reads the project's code: in its own storage, or in a workspace (`codeAt`). */
 const readsCode = (current: Meta) =>
   current.summary.kind === "orchestrator" && (current.context?.repositories ?? []).length > 0;
+
+/** How long the first look at a repository may take before the workspace is the better way. */
+const CODE_WAIT = "60 seconds";
 
 const WORKSPACE_CWD = `"$(cat /var/farstep/cwd 2>/dev/null || echo /workspace)"`;
 
@@ -1797,6 +1802,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
+          code: codeAt,
           sh: (script) => ensureContainer(provider).pipe(Effect.andThen(shIn(script))),
           gate: (tool, input, program) => approvals.gate(tool, input, program),
           mcp: {
@@ -3856,6 +3862,131 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         return GitServers.hostOf(server, callAs(who, server));
       };
+
+      /** One request with this chat's access, for files. */
+      const openFiles: CodeSource.Open = (url, body) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          const proxy = yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: current.summary.projectId,
+              threadId: current.summary.id,
+              extraHosts: [],
+            }),
+          );
+
+          const {
+            ok,
+            status,
+            headers,
+            body: files,
+          } = yield* Effect.promise(() =>
+            proxy.raw.fetch(url, {
+              method: body === null ? "GET" : "POST",
+              headers: { host: new URL(url).host, "user-agent": "farstep" },
+              body,
+              redirect: "manual",
+            }),
+          );
+
+          return {
+            ok,
+            status,
+            location: headers.get("location"),
+            // SAFETY: the body of a response from the network is a stream of bytes.
+            body: files as ReadableStream<Uint8Array<ArrayBuffer>> | null,
+          };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning("code: request failed", cause), {
+              ok: false,
+              status: 502,
+              location: null,
+              body: null,
+            }),
+          ),
+        );
+
+      /** Null for a host whose files are read in a workspace. */
+      const codeSourceOf = (repo: Repository) => {
+        if (isStored(repo)) return CodeSource.stored(openFiles, repo.slug);
+
+        const server = serverOf(repo) ?? GITHUB;
+
+        return server.kind === "gitlab"
+          ? null
+          : CodeSource.github(
+              callAs("agent", server),
+              openFiles,
+              (path) => GitServers.apiUrl(server, path),
+              repo.slug,
+            );
+      };
+
+      /** Made at the first look: most threads read their code in a workspace. */
+      let codeFiles: CodeFiles.CodeFiles | null = null;
+
+      /** The repositories looked at in the turn, and whether their files are here. */
+      let lookedAt: { readonly turn: string | null; readonly fits: Map<string, boolean> } | null =
+        null;
+
+      const codeLock = yield* Semaphore.make(1);
+
+      /** The project's code for the project chat, as it is when the turn first looks at it. */
+      const codeAt: PiHost["code"] = (path) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          if (!readsCode(current)) return null;
+
+          const places = placesIn(current);
+          const needed = CodeFiles.rootsFor(places, path);
+
+          if (needed === null) return null;
+
+          codeFiles ??= CodeFiles.make(state.raw.storage.sql);
+
+          const turn = current.turn?.requestId ?? null;
+
+          if (lookedAt === null || lookedAt.turn !== turn) {
+            lookedAt = { turn, fits: new Map() };
+            codeFiles.tidy(places.map(({ repo }) => repo.slug));
+          }
+
+          const roots: Array<CodeFiles.Root<RuntimeContext>> = [];
+
+          for (const { repo, dir } of needed) {
+            const source = codeSourceOf(repo);
+
+            if (source === null) return null;
+
+            const root = { slug: repo.slug, dir, source };
+
+            const fits =
+              lookedAt.fits.get(repo.slug) ??
+              (yield* codeFiles.sync(root).pipe(
+                Effect.timeout(CODE_WAIT),
+                Effect.as(true),
+                Effect.catch((error) =>
+                  Effect.as(
+                    Effect.logInfo(
+                      `thread ${current.summary.id}: code read in the workspace: ${error.message}`,
+                    ),
+                    false,
+                  ),
+                ),
+              ));
+
+            lookedAt.fits.set(repo.slug, fits);
+
+            if (!fits) return null;
+
+            roots.push(root);
+          }
+
+          return codeFiles.reader(roots);
+        }).pipe(Semaphore.withPermit(codeLock));
 
       const landMethod = kv
         .get(MergeMethodSetting, LAND_METHOD)
