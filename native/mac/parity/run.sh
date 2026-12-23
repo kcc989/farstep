@@ -25,7 +25,7 @@ SCREENS=(
   "account /settings/account"
   "team /settings/team"
   "tools /settings/tools"
-  "schedules /p/proj_farstep/schedules"
+  "automations /p/proj_farstep/automations"
   "review-agents /p/proj_farstep/review-agents"
   "general /p/proj_farstep/settings"
   "project-memory /p/proj_farstep/memory"

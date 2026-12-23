@@ -7,6 +7,7 @@
 mod account;
 mod app;
 mod audio;
+mod automations;
 mod beside;
 mod browser;
 mod cache;
@@ -116,7 +117,7 @@ const SCENES: &[Scene] = &[
     }),
     ("memory", |s| open_settings(s, Route::Memory)),
     ("app-general", |s| open_settings(s, Route::General)),
-    ("schedules", |s| open_window(s, Route::Schedules("proj_farstep".into()))),
+    ("automations", |s| open_window(s, Route::Automations("proj_farstep".into()))),
     ("review-agents", |s| open_window(s, Route::ReviewAgents("proj_farstep".into()))),
     // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
     ("change", |s| open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()))),
@@ -125,6 +126,15 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
         s.reviews.expanded =
             s.data.reviews.first().and_then(|review| Some((review.id.clone(), review.findings.first()?.id.clone())));
+    }),
+    // A change that failed a scenario, with that scenario open.
+    ("proof-open", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        s.reviews.expanded = s
+            .data
+            .reviews
+            .iter()
+            .find_map(|review| Some((review.id.clone(), reviews::proof_of(review).first()?.id.clone())));
     }),
     ("general", |s| open_window(s, Route::ProjectSettings("proj_farstep".into()))),
     ("project-memory", |s| open_window(s, Route::ProjectMemory("proj_farstep".into()))),

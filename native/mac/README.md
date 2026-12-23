@@ -187,7 +187,7 @@ of the last 200 chats and threads that were open are in `transcripts` beside it
 (`src/transcripts.rs`). Sign out deletes both.
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
-Dismiss, and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
+Dismiss, and the scenarios that the verifier played (`--scene proof-open`), and Project settings lists the agents (`src/reviews.rs`, `src/ui/reviews.rs`).
 `parity/flows/reviews.json` (on `--scene finding-open`) and `parity/flows/review-agents.json`
 (on `--scene review-agents`) are its scripted checks; `--scene finding-open`, `--scene change`,
 `--scene reviewer` and `--scene review-agents` render it.
@@ -219,7 +219,6 @@ differ by more than 16):
 | Home                 | 0.4%  | 0.4% |
 | Project chat         | 3.2%  | 2.7% |
 | Thread               | 2.8%  | 2.7% |
-| Scheduled tasks      | 0.9%  | 0.9% |
 | Project settings     | 2.1%  | 1.8% |
 | Environment          | 1.8%  | 1.6% |
 | Agent controls       | 1.3%  | 1.1% |
@@ -261,7 +260,7 @@ What still differs:
 - "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
 - Settings: the Mac app does not send notifications yet, so General has no switch for them.
   A new passkey, the sign-in methods and the web addresses open or stay in the web app.
-- Scheduled tasks: New task and Edit work; Repeat and Day open the system pop-up menu, and
+- Automations: Starts when, Then, Repeat and Day open the system pop-up menu, and
   the Time field takes 24-hour `HH:MM` where the browser shows a time picker. Project settings: the default model and
   credential pick from the system pop-up menu and save with Save; New file, Add repository and
   Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add

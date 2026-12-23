@@ -5,8 +5,8 @@ use rune::{El, Icon, col, el, row, text_input};
 
 use super::parts::{elevate, icon, icon_button, label, link};
 use super::{
-    account, app_general, controls, environment, general, integrations, memory, models, preferences, reviews,
-    schedules, sidebar, team, tools,
+    account, app_general, automations, controls, environment, general, integrations, memory, models, preferences,
+    reviews, sidebar, team, tools,
 };
 use crate::app::{Route, State};
 use crate::generated::contract::{McpConnectionStatus, Role};
@@ -27,7 +27,7 @@ const SECTIONS: [Section; 7] = [
     ("Plugins", &icons::PLUG, |id| Route::Plugins(Some(id), Part::Connections)),
     ("Agent controls", &icons::SLIDERS, Route::ProjectControls),
     ("Review agents", &icons::SEARCH, Route::ReviewAgents),
-    ("Scheduled tasks", &icons::CLOCK, Route::Schedules),
+    ("Automations", &icons::BOLT, Route::Automations),
 ];
 
 /// `.ps-tab`.
@@ -301,7 +301,7 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
         Route::Environment(_) => environment::view(s, p),
         Route::ProjectControls(_) => controls::view(s, p),
         Route::ReviewAgents(_) => reviews::view(s, p),
-        Route::Schedules(id) => schedules::view(s, p, id),
+        Route::Automations(id) => automations::view(s, p, id),
         _ => general::view(s, p),
     };
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default();

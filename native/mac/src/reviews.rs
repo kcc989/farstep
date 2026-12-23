@@ -6,9 +6,9 @@ use rune::TextEdit;
 use crate::app::{Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
     DeleteReviewAgent, DeleteReviewAgentPayload, Finding, FindingStatus, GetProjectPayload, ListReviewAgents,
-    ListReviews, ListReviewsPayload, ModelChoice, Review, ReviewAgent, ReviewComment, ReviewState, SaveReviewAgent,
-    SaveReviewAgentPayload, SendReview, SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus,
-    Severity, StartReview, StartReviewPayload,
+    ListReviews, ListReviewsPayload, ModelChoice, Proof, ProofResult, Review, ReviewAgent, ReviewAgentKind,
+    ReviewComment, ReviewState, SaveReviewAgent, SaveReviewAgentPayload, SendMessage, SendReview, SendReviewPayload,
+    SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview, StartReviewPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -19,12 +19,17 @@ const LOST_MS: f64 = 3_600_000.0;
 /// Times the findings may go back to the thread (`MAX_REVIEW_ROUNDS`).
 pub const MAX_ROUNDS: u32 = 3;
 
+/// The agent that runs the change (`VERIFIER.id`).
+pub const VERIFIER: &str = "verify";
+
 /// What the change's card has open.
 #[derive(Default)]
 pub struct Card {
     /// The open finding: its review and its own id.
     pub expanded: Option<(String, String)>,
     pub show_closed: bool,
+    /// Scenarios that the thread was asked to keep, by id.
+    pub kept: Vec<String>,
     pub notice: Option<String>,
     /// A change runs: the buttons wait.
     pub busy: bool,
@@ -33,6 +38,7 @@ pub struct Card {
 /// The form of a review agent.
 pub struct Form {
     pub id: String,
+    pub kind: Option<ReviewAgentKind>,
     pub is_new: bool,
     pub name: TextEdit,
     pub instructions: TextEdit,
@@ -76,14 +82,33 @@ pub fn open_findings(review: &Review) -> Vec<&Finding> {
     open
 }
 
+/// The scenarios that the verifier played; empty for an agent that reads.
+pub fn proof_of(review: &Review) -> &[Proof] {
+    review.proof.as_deref().unwrap_or_default()
+}
+
+/// How the scenarios of one run ended, worst first (`proofCount`).
+fn proof_text(proof: &[Proof]) -> String {
+    let count = |result: ProofResult| proof.iter().filter(|item| item.result == result).count();
+    match (count(ProofResult::Failed), count(ProofResult::Blocked)) {
+        (0, 0) => format!("{} passed", proof.len()),
+        (0, blocked) => format!("{blocked} of {} not run", proof.len()),
+        (failed, _) => format!("{failed} of {} failed", proof.len()),
+    }
+}
+
 /// How a review stands (`reviewLabel`).
 pub fn state_text(review: &Review, now: f64) -> String {
     if is_running(review, now) {
+        if review.agent_id == VERIFIER {
+            return "Running the app".into();
+        }
         return if review.rounds.0 == 0.0 { "Reviewing" } else { "Checking the fix" }.into();
     }
     match (review.state, open_findings(review).len()) {
         (ReviewState::Running | ReviewState::Failed, _) => "Did not finish".into(),
         (ReviewState::Skipped, _) => "Skipped: no matching files".into(),
+        (ReviewState::Done, _) if review.proof.is_some() => proof_text(proof_of(review)),
         (ReviewState::Done, 0) => "Passed".into(),
         (ReviewState::Done, 1) => "1 open finding".into(),
         (ReviewState::Done, count) => format!("{count} open findings"),
@@ -139,14 +164,34 @@ fn change(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<(), String> +
     });
 }
 
-/// Reviews the newest commit now, with each agent that is on.
-pub fn start(s: &mut State) {
-    change(s, |client, thread_id| {
-        let payload = StartReviewPayload { thread_id: thread_id.to_owned(), agent_id: None };
+/// Checks the newest commit now: with one agent, or with each one that reads and is on.
+pub fn start(s: &mut State, agent_id: Option<&'static str>) {
+    change(s, move |client, thread_id| {
+        let payload = StartReviewPayload { thread_id: thread_id.to_owned(), agent_id: agent_id.map(str::to_owned) };
         client
             .call::<StartReview>(&payload)
             .map(drop)
             .map_err(|e| error_text(e, "The review did not start. Try again."))
+    });
+}
+
+/// Asks the thread to put a scenario of the verifier into the repository (`keepText`).
+pub fn keep(s: &mut State, item: &Proof) {
+    if s.reviews.busy {
+        return;
+    }
+    let text = format!(
+        "Add this scenario to the acceptance checks of this repository, in a Markdown file under .farstep/acceptance, \
+         as a \"## \" heading with the text below it. Put it in the file that fits, or in a new one. Change nothing \
+         else.\n\n## {}\n{}",
+        item.title, item.text
+    );
+    s.reviews.kept.push(item.id.clone());
+    change(s, move |client, thread_id| {
+        client
+            .call::<SendMessage>(&crate::app::message(thread_id.to_owned(), text, None))
+            .map(drop)
+            .map_err(|e| error_text(e, "The message was not sent. Try again."))
     });
 }
 
@@ -195,6 +240,7 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
     s.review_agents.form = Some(match agent {
         Some(agent) => Form {
             id: agent.id.clone(),
+            kind: agent.kind,
             is_new: false,
             name: TextEdit::new(agent.name.clone()),
             instructions: TextEdit::new(agent.instructions.clone()),
@@ -205,6 +251,7 @@ pub fn edit(s: &mut State, agent: Option<&ReviewAgent>) {
         },
         None => Form {
             id: format!("agent-{:x}", now_ms() as u64),
+            kind: None,
             is_new: true,
             name: TextEdit::default(),
             instructions: TextEdit::default(),
@@ -241,6 +288,7 @@ pub fn save(s: &mut State) {
     // The server says what is wrong with a name or with the instructions.
     let agent = ReviewAgent {
         id: form.id.clone(),
+        kind: form.kind,
         name: form.name.text.trim().to_owned(),
         instructions: form.instructions.text.clone(),
         enabled: form.enabled,

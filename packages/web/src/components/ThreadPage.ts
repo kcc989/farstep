@@ -1997,6 +1997,7 @@ const changeCard = (
           projectId: summary.projectId,
           threadId: summary.id,
           repository: alone ? null : change.repository,
+          head: change.head ?? null,
           open: open && change.head !== undefined && summary.state !== "Resolved",
         },
       }),

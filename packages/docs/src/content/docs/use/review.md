@@ -27,6 +27,26 @@ Put rules for all review agents, such as what to ignore, in a file named `REVIEW
 
 Reviews use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
 
+## Check that a change works
+
+The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, and shows what passed, what failed and what it could not run, with screenshots or output.
+
+Press **Check that it works** on a change's card to run it once. To run it on every change, turn on **Verifier** in **Project settings > Review agents**. Say there how to start your app.
+
+A failed scenario goes back to the thread by itself, for up to 3 rounds. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
+
+**To say what must always work**, add Markdown files to `.farstep/acceptance/` on the default branch. Each `##` heading is one scenario:
+
+```md
+## Export a list
+
+Open a list with 12 rows and press Export. A CSV file downloads, with one line for each row.
+```
+
+The verifier plays all of them for each change. A change cannot weaken them, because they are read from the default branch. With no files there, the verifier writes scenarios from the task. When one is worth keeping, press **Keep as an acceptance check** and the thread adds it to your repository.
+
+The verifier gets your setup script and environment variables, but no secrets. It cannot push or merge. If your app needs a key to start, the result is **Not run**.
+
 ## Let it fix the pull request
 
 Turn on **Auto-fix** on the pull request card. The thread then looks at its pull requests every 2 minutes. It starts a turn when CI fails on the newest commit, or when someone leaves a review comment.

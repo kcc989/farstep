@@ -6,18 +6,18 @@ use rune::{El, TextEdit, Tx, col, el, row, text_input};
 use super::controls::switch;
 use super::general::{field_box, select_box};
 use super::parts::{
-    button, elevate, icon, label, link, list_box, quiet_button, setting_head, settings_model_menu, spinner,
-    window_head, window_page,
+    button, elevate, icon, label, link, list_box, quiet_button, setting_head, settings_model_menu, shared_files,
+    spinner, window_head, window_page,
 };
 use crate::app::{Route, State, model_name};
 use crate::generated::contract::{
-    ChangeRequestState, Finding, FindingStatus, ModelChoice, Review, ReviewAgent, ReviewState, SetFindingPayloadStatus,
-    Severity, ThreadSummary,
+    ChangeRequestState, Finding, FindingStatus, ModelChoice, Proof, ProofResult, ProofSource, Review, ReviewAgent,
+    ReviewAgentKind, ReviewState, SetFindingPayloadStatus, Severity, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::issues::has_open_change;
-use crate::reviews::{self, Form, MAX_ROUNDS};
+use crate::reviews::{self, Form, MAX_ROUNDS, VERIFIER};
 use crate::theme::{mono, sans};
 
 /* ---------- What they found, on a change's card ---------- */
@@ -103,12 +103,93 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
     col().w_full().child(head).children(expanded.then(|| detail(s, p, review, finding)))
 }
 
+/// The newest commit of the thread's change to this repository, when it is known.
+fn head_of<'a>(thread: &'a ThreadSummary, repository: &str) -> Option<&'a str> {
+    if let Some(changes) = &thread.changes {
+        return changes.iter().find(|change| change.repository == repository)?.head.as_deref();
+    }
+    thread.change.as_ref().map_or(thread.pr_head.as_deref(), |change| change.head.as_deref())
+}
+
+/// What the verifier did and saw for one scenario.
+fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
+    let small = sans(12.5, 18.75, 400.0);
+    let output = (!item.output.is_empty()).then(|| {
+        el().w_full()
+            .py(10.0)
+            .px(12.0)
+            .radius(8.0)
+            .fill(p.sunken.c())
+            .child(label(&item.output, mono(11.5, 17.25, 400.0), p.ink.c()).wrap_anywhere().selectable(true))
+    });
+    let source = match item.source {
+        ProofSource::Project => "Acceptance check",
+        ProofSource::Change => "Acceptance check, new in this change",
+        ProofSource::Task => "Written from the task",
+    };
+    let keep = (open && item.source == ProofSource::Task && item.result == ProofResult::Passed).then(|| {
+        let asked = s.reviews.kept.contains(&item.id);
+        let keep = button(p, if asked { "Asked" } else { "Keep as an acceptance check" }, false, 32.0)
+            .key(format!("proof-keep-{}", item.id))
+            .help("Your agent adds it to the repository, so later changes get it too");
+        let kept = item.clone();
+        row().child(if asked || s.reviews.busy {
+            keep.opacity(0.45)
+        } else {
+            keep.on_press(move |s: &mut State| reviews::keep(s, &kept))
+        })
+    });
+    col()
+        .w_full()
+        .pt(2.0)
+        .pb(8.0)
+        .pl(56.0)
+        .gap(8.0)
+        .child(label(&item.text, small, p.ink3.c()).wrap())
+        .child(label(&item.notes, small, p.ink.c()).wrap())
+        .children(shared_files(s, p, &item.shots))
+        .children(output)
+        .child(label(source, small, p.ink3.c()).wrap())
+        .children(keep)
+}
+
+/// One scenario that the verifier played, and its result.
+fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) -> El {
+    let key = (review.id.clone(), item.id.clone());
+    let expanded = s.reviews.expanded.as_ref() == Some(&key);
+    let (word, ink) = match item.result {
+        ProofResult::Passed => ("Passed", p.ink3.c()),
+        ProofResult::Failed => ("Failed", p.danger.c()),
+        ProofResult::Blocked => ("Not run", p.ink.c()),
+    };
+    let head = row()
+        .key(format!("proof-{}", item.id))
+        .w_full()
+        .py(6.0)
+        .gap(8.0)
+        .radius(8.0)
+        .hover_fill(p.sunken.c())
+        .child(el().w(48.0).child(label(word, sans(11.5, 18.2, 600.0), ink)))
+        .child(label(&item.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        .on_press(move |s: &mut State| {
+            s.reviews.notice = None;
+            s.reviews.expanded = if s.reviews.expanded.as_ref() == Some(&key) { None } else { Some(key.clone()) };
+        });
+    col().w_full().child(head).children(expanded.then(|| proof_detail(s, p, open, item)))
+}
+
 /// `.review-agent`: one agent, how its review stands and what it found.
 fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review) -> El {
     let open = reviews::open_findings(review);
+    let proof = reviews::proof_of(review);
+    let old = !proof.is_empty() && head_of(thread, &review.repository).is_some_and(|head| review.proof_head.as_deref() != Some(head));
+    let good = review.state == ReviewState::Done
+        && !old
+        && open.is_empty()
+        && proof.iter().all(|item| item.result == ProofResult::Passed);
     let glyph = if reviews::is_running(review, s.now) {
         spinner(13.0, p, p.ink2.c())
-    } else if review.state == ReviewState::Done && open.is_empty() {
+    } else if good {
         icon(&icons::CHECK_W2, 13.0, p.ink2.c())
     } else {
         icon(&icons::FORWARD_W2, 13.0, p.ink2.c())
@@ -135,12 +216,23 @@ fn review_block(s: &State, p: &Palette, thread: &ThreadSummary, review: &Review)
     let closed =
         review.findings.iter().filter(|finding| s.reviews.show_closed && finding.status != FindingStatus::Open);
     let rows: Vec<El> = open.into_iter().chain(closed).map(|finding| finding_row(s, p, review, finding)).collect();
+    let stale = old.then(|| {
+        let commit: String = review.proof_head.as_deref().unwrap_or_default().chars().take(7).collect();
+        note(&format!("This is for the older commit {commit}. It says nothing about the newest one."), false, p)
+    });
+    let played = (!proof.is_empty()).then(|| {
+        let can_keep = has_open_change(thread);
+        let list = col().w_full().gap(2.0).children(proof.iter().map(|item| proof_row(s, p, can_keep, review, item)));
+        if old { list.opacity(0.6) } else { list }
+    });
     col()
         .w_full()
         .gap(6.0)
         .child(head)
+        .children(stale)
         .children(words.map(|text| note(text, false, p)))
         .children((!rows.is_empty()).then(|| col().w_full().gap(2.0).children(rows)))
+        .children(played)
 }
 
 /// `.review-agents`: the part of a change's card with what its review agents found.
@@ -154,19 +246,39 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let high = all.iter().flat_map(reviews::open_findings).any(|finding| finding.severity == Severity::High);
     let closed =
         all.iter().flat_map(|review| &review.findings).filter(|item| item.status != FindingStatus::Open).count();
-    let start = (open && !running).then(|| {
-        let start = quiet_button(p, if all.is_empty() { "Run a review" } else { "Review again" })
-            .key("review-start")
-            .help("Review the newest commit now");
-        if s.reviews.busy { start.opacity(0.45) } else { start.on_press(reviews::start) }
-    });
+    let failed = all.iter().flat_map(reviews::proof_of).any(|item| item.result == ProofResult::Failed);
+    let read = all.iter().any(|review| review.agent_id != VERIFIER);
+    let ran = all.iter().any(|review| review.agent_id == VERIFIER);
+    let starts = |text: &str, key: &'static str, help: &str, agent: Option<&'static str>| {
+        (open && !running).then(|| {
+            let start = quiet_button(p, text).key(key).help(help);
+            if s.reviews.busy {
+                start.opacity(0.45)
+            } else {
+                start.on_press(move |s: &mut State| reviews::start(s, agent))
+            }
+        })
+    };
+    let start = starts(
+        if read { "Review again" } else { "Run a review" },
+        "review-start",
+        "Review the newest commit now",
+        None,
+    );
+    let verify = starts(
+        if ran { "Check again that it works" } else { "Check that it works" },
+        "verify-start",
+        "A separate agent runs the newest commit and uses it like a person",
+        Some(VERIFIER),
+    );
     let show = (closed > 0).then(|| {
         let text = if s.reviews.show_closed { "Hide closed".to_owned() } else { format!("Show {closed} closed") };
         quiet_button(p, &text)
             .key("review-closed")
             .on_press(|s: &mut State| s.reviews.show_closed = !s.reviews.show_closed)
     });
-    let foot = (start.is_some() || show.is_some()).then(|| row().ml(-12.0).flex_wrap().children(start).children(show));
+    let foot = (start.is_some() || show.is_some())
+        .then(|| row().ml(-12.0).flex_wrap().children(start).children(verify).children(show));
     Some(
         col()
             .w_full()
@@ -175,10 +287,10 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
             .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
             .border_layout()
             .children(all.iter().map(|review| review_block(s, p, thread, review)))
-            .children(
-                (open && high)
-                    .then(|| note("Your agent cannot merge while a high finding is open. You still can.", false, p)),
-            )
+            .children((open && (high || failed)).then(|| {
+                let why = if high { "a high finding is open" } else { "a scenario fails" };
+                note(&format!("Your agent cannot merge while {why}. You still can."), false, p)
+            }))
             .children(s.reviews.notice.as_ref().map(|text| note(text, true, p)))
             .children(foot),
     )
@@ -238,8 +350,9 @@ pub fn view(s: &State, p: &Palette) -> El {
     let head = window_head(
         p,
         "Review agents",
-        "Agents that read each new commit of a thread's change and report what is wrong. They cannot change code. \
-         Put rules for all of them in REVIEW.md on the default branch.",
+        "Agents that check each new commit of a thread's change. The verifier runs it and plays the acceptance checks \
+         in .farstep/acceptance. The others read it and follow REVIEW.md. Both come from the default branch, and no \
+         agent here can change code.",
         add,
     );
     let body = match &open.form {
@@ -252,12 +365,14 @@ pub fn view(s: &State, p: &Palette) -> El {
 
 /// `.review-agent-row`.
 fn agent_row(p: &Palette, agent: &ReviewAgent) -> El {
+    let runs = agent.kind == Some(ReviewAgentKind::Verify);
+    let verb = if runs { "Runs" } else { "Reviews" };
     let sub = if !agent.enabled {
         "Off".to_owned()
     } else if agent.paths.is_empty() {
-        "Reviews every change".to_owned()
+        format!("{verb} every change")
     } else {
-        format!("Reviews changes in {}", agent.paths.join(", "))
+        format!("{verb} changes in {}", agent.paths.join(", "))
     };
     let (edited, toggled) = (agent.clone(), agent.clone());
     row()
@@ -267,7 +382,7 @@ fn agent_row(p: &Palette, agent: &ReviewAgent) -> El {
         .px(16.0)
         .gap(14.0)
         .items_center()
-        .child(icon(&icons::SEARCH, 16.0, p.ink3.c()))
+        .child(icon(if runs { &icons::TERMINAL } else { &icons::SEARCH }, 16.0, p.ink3.c()))
         .child(
             col()
                 .grow(1.0)
@@ -321,25 +436,25 @@ fn agent_form(p: &Palette, form: &Form, notice: Option<&str>, busy: bool) -> El 
         .model
         .as_ref()
         .map_or_else(|| "The model of the project's threads".to_owned(), |choice| model_name(&choice.model));
+    let runs = form.kind == Some(ReviewAgentKind::Verify);
+    let (fix_title, sends) = if runs {
+        ("Fix failed scenarios", "Sends failed scenarios to the thread's agent, then runs the fix.")
+    } else {
+        ("Fix high findings", "Sends open high findings to the thread's agent, then reviews the fix.")
+    };
     let waits = |element: El| if busy { element.opacity(0.45) } else { element };
     let fix = row()
         .w_full()
         .gap(12.0)
         .items_center()
-        .child(setting_head(
-            p,
-            "Fix high findings",
-            &format!(
-                "Sends open high findings to the thread's agent, then reviews the fix. At most {MAX_ROUNDS} rounds."
-            ),
-        ))
+        .child(setting_head(p, fix_title, &format!("{sends} At most {MAX_ROUNDS} rounds.")))
         .child(switch(p, form.fix).key("review-agent-fix").on_press(|s: &mut State| {
             if let Some(form) = &mut s.review_agents.form {
                 form.fix = !form.fix;
             }
         }));
-    let delete =
-        (!form.is_new).then(|| waits(quiet_button(p, "Delete")).key("review-agent-delete").on_press(reviews::delete));
+    let delete = (!form.is_new && !runs)
+        .then(|| waits(quiet_button(p, "Delete")).key("review-agent-delete").on_press(reviews::delete));
     let buttons = row()
         .w_full()
         .gap(8.0)
@@ -362,10 +477,14 @@ fn agent_form(p: &Palette, form: &Form, notice: Option<&str>, busy: bool) -> El 
         .child(field(p, "Name", &form.name, "review-agent-name", "Such as Accessibility", 38.0, |form| &mut form.name))
         .child(field(
             p,
-            "What to look for",
+            if runs { "How to run and check it" } else { "What to look for" },
             &form.instructions,
             "review-agent-instructions",
-            "The faults it must find, and what it must leave alone.",
+            if runs {
+                "How to start the app, and which sign-in or data to use."
+            } else {
+                "The faults it must find, and what it must leave alone."
+            },
             143.0,
             |form| &mut form.instructions,
         ))

@@ -88,6 +88,8 @@ export interface Agent {
   readonly kind: "orchestrator" | "worker" | "reviewer";
   readonly model: string;
   readonly workspace: boolean;
+  /** A reviewer that runs the change: it has a shell. */
+  readonly runs?: boolean;
   readonly now: Date;
   /** The IANA zone of the person it works for; unset while no app of theirs told it. */
   readonly timeZone?: string | null;
@@ -112,7 +114,12 @@ export const sections = (agent: Agent, own: ReadonlyArray<Section>): ReadonlyArr
   { key: "writing", text: WRITING },
   {
     key: "tools",
-    text: agent.kind === "reviewer" ? READ_ONLY : agent.workspace ? WORKSPACE : NO_WORKSPACE,
+    text:
+      agent.kind === "reviewer" && agent.runs !== true
+        ? READ_ONLY
+        : agent.workspace
+          ? WORKSPACE
+          : NO_WORKSPACE,
   },
   ...(agent.kind === "reviewer" ? [] : [{ key: "reactions", text: REACTIONS }]),
   ...(agent.kind === "worker" ? [{ key: "code", text: CODE }] : []),

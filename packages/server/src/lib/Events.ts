@@ -1,6 +1,6 @@
 import { type EventDraft, OUTSIDE } from "@farstep/contract/Automation";
 import type { Issue } from "@farstep/contract/Issue";
-import { openHigh, type Review } from "@farstep/contract/ReviewAgent";
+import { openProblems, type Review } from "@farstep/contract/ReviewAgent";
 import { changesOf, type ThreadChange, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -209,14 +209,26 @@ export const ofPipeline = (
 };
 
 export const ofReview = (review: Review, author: ThreadSummary): EventDraft => {
-  const open = openHigh(review).length;
-  const outcome = review.state !== "done" ? "no result" : open === 0 ? "clear" : "findings";
+  const open = openProblems(review);
+  // A scenario that could not run proves nothing, so the change is not clear.
+  const unproved = (review.proof ?? []).some((item) => item.result === "blocked");
+
+  const outcome =
+    review.state !== "done" || (open === 0 && unproved)
+      ? "no result"
+      : open === 0
+        ? "clear"
+        : "findings";
 
   return {
     name: "review.finished",
     key: `${review.id}:${review.head}:${review.startedAt}`,
     title: `${review.agentName} on "${author.title}": ${
-      outcome === "findings" ? `${open} open of high severity` : outcome
+      outcome === "findings"
+        ? review.proof === undefined
+          ? `${open} open of high severity`
+          : `${open} failed`
+        : outcome
     }`,
     text: cut(
       [
@@ -225,9 +237,10 @@ export const ofReview = (review: Review, author: ThreadSummary): EventDraft => {
           (finding) =>
             `- [${finding.severity}, ${finding.status}] ${finding.path}:${finding.line} ${finding.title}`,
         ),
+        ...(review.proof ?? []).map((item) => `- [${item.result}] ${item.title}`),
       ].join("\n"),
     ),
-    url: author.prUrl,
+    url: changesOf(author).find((change) => change.repository === review.repository)?.url ?? null,
     threadId: author.id,
     facts: {
       title: author.title,

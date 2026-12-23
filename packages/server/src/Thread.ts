@@ -102,6 +102,7 @@ import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as Customize from "./lib/Customize.ts";
+import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import { type Host, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as GitHubHost from "./lib/GitHubHost.ts";
@@ -383,6 +384,9 @@ const refsOf = (summary: ThreadSummary) =>
 const namesOf = (changes: ReadonlyArray<{ readonly repository: string }>) =>
   changes.map((change) => change.repository).join(" and ");
 
+/** The verifier: the reviewer that has a shell and runs the change. */
+const runsChange = (current: Meta) => current.context?.review?.runs === true;
+
 export const ThreadInit = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -543,6 +547,12 @@ const RESTED_KEY = "box:rested";
 
 /** Marks a workspace whose clones and setup are done. A restored one has it. */
 const READY_FILE = "/var/farstep/ready";
+
+/** Why the verifier's result cannot be taken now. */
+const proofRefused = (problem: string) => ({ ok: false as const, problem });
+
+/** What the verifier's result must cover, read from git at the start of its turn. */
+const SCENARIOS_KEY = "scenarios";
 
 /** The key of a thread's provider session: a new key is a new session with no earlier turns. */
 const sessionKeyOf = (choice: ModelChoice, generation: number) =>
@@ -1176,7 +1186,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ...(current.context?.controls ?? []),
           current.controls ?? null,
           // Last, so that no setting of the project or the chat gives a reviewer more.
-          current.summary.kind === "reviewer" ? ReviewAgents.REVIEW_CONTROLS : null,
+          current.summary.kind !== "reviewer"
+            ? null
+            : runsChange(current)
+              ? ReviewAgents.VERIFY_CONTROLS
+              : ReviewAgents.REVIEW_CONTROLS,
         );
 
       /** The project's MCP servers this chat may use. The memory server is always on. */
@@ -1266,6 +1280,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   // Above the checkout, so a CLI takes no settings from the reviewed code.
                   `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
                   ...places.map(WorkTree.clone),
+                  // The setup runs on the default branch, before the change is on the disk.
+                  ...(runsChange(current) && first !== undefined
+                    ? [
+                        "set -e",
+                        `cd /workspace/${quote(first.dir)}`,
+                        ...SetupCache.setupLines({
+                          environmentId: current.context?.environmentId ?? null,
+                          script: current.context?.setupScript ?? "",
+                          inputs: current.context?.cacheInputs ?? "",
+                        }),
+                      ]
+                    : []),
                   `touch ${READY_FILE}`,
                 ].join("\n"),
                 env,
@@ -1373,6 +1399,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               message: `The change could not be checked out: ${`${out.stdout}${out.stderr}`.trim().slice(0, 400)}`,
               retryable: true,
             });
+
+          if (target.runs === true) {
+            // Kept here, not in the workspace: the code that runs there must not edit the list.
+            const scenarios = Acceptance.scenariosOf(out.stdout);
+
+            yield* kv.put(Schema.Array(Acceptance.Scenario), SCENARIOS_KEY, scenarios);
+            yield* Box.sh(
+              box,
+              `printf %s ${quote(Acceptance.listText(scenarios))} > ${ReviewAgents.REVIEW_DIR}/scenarios.md`,
+            );
+          }
 
           followed = turn;
         });
@@ -1500,7 +1537,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               ),
               context: yield* loopback(
-                InterceptProps.cases.Context.make({ projectId: current.summary.projectId }),
+                InterceptProps.cases.Context.make({
+                  projectId: current.summary.projectId,
+                  reviewer: current.summary.kind === "reviewer" ? current.summary.id : undefined,
+                }),
               ),
             },
             probeSize ?? Box.sizeFor(current.context?.size ?? DEFAULT_SIZE, saved?.bytes ?? 0),
@@ -1719,7 +1759,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           {
             key: "browser",
             // The browser lives in the workspace, and the agent drives it with a shell command.
-            text: kind === "worker" && decide(controls, "bash") !== "deny" ? BROWSER_PROMPT : "",
+            text:
+              (kind === "worker" || runsChange(current)) && decide(controls, "bash") !== "deny"
+                ? BROWSER_PROMPT
+                : "",
           },
           { key: "github", workspace: true, text: githubPrompt(controls) },
           {
@@ -1740,7 +1783,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ];
 
         return Prompt.sections(
-          { kind, model, workspace, now: new Date(), timeZone: current.context?.timeZone ?? null },
+          {
+            kind,
+            model,
+            workspace,
+            runs: runsChange(current),
+            now: new Date(),
+            timeZone: current.context?.timeZone ?? null,
+          },
           own,
         );
       };
@@ -1805,6 +1855,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const context: SessionContext = {
             threadId: current.summary.id,
             kind: current.summary.kind,
+            runs: runsChange(current),
             model: choice.model,
             credentialId: choice.credentialId,
             systemPrompt: Prompt.render(keepsPrompt(info.provider) ? told.first : now),
@@ -5040,7 +5091,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const info =
               choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
 
-            if (current.summary.kind !== "worker" && inThread(info?.provider))
+            if (
+              current.summary.kind !== "worker" &&
+              !runsChange(current) &&
+              inThread(info?.provider)
+            )
               return {
                 ok: false as const,
                 reason: "This chat has no workspace: give the path of a project file.",
@@ -5057,6 +5112,39 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }).pipe(
             Effect.catch((error) =>
               Effect.succeed({ ok: false as const, reason: `${path}: ${String(error)}` }),
+            ),
+          ),
+
+        /** What the verifier must play, or why its result cannot be taken now. */
+        proofFor: (given: Acceptance.Submission) =>
+          Effect.gen(function* () {
+            const target = (yield* meta).context?.review;
+
+            if (target === undefined) return proofRefused("This thread has no change to check.");
+
+            const saved = yield* kv.get(Schema.Array(Acceptance.Scenario), SCENARIOS_KEY);
+
+            if (Option.isNone(saved))
+              return proofRefused("The acceptance checks were not read yet.");
+
+            const problem = Acceptance.submissionProblem(saved.value, given);
+
+            if (problem !== null) return proofRefused(problem);
+
+            // Proof is about one commit, so that commit must be what is on the disk.
+            const at = yield* Box.sh(
+              box,
+              `git -C /workspace/${quote(WorkTree.placesOf([target.repository])[0]?.dir ?? "repo")} rev-parse HEAD`,
+            );
+
+            return at.stdout.trim() === target.head
+              ? { ok: true as const, scenarios: saved.value }
+              : proofRefused(
+                  `The checkout is not at ${target.head}. Go back to that commit and play the scenarios there.`,
+                );
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.succeed(proofRefused(`The workspace did not answer: ${String(error)}`)),
             ),
           ),
 

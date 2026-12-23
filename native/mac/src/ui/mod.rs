@@ -4,6 +4,7 @@
 mod account;
 mod accounts;
 mod app_general;
+mod automations;
 mod cards;
 mod chat;
 mod composer;
@@ -30,7 +31,6 @@ mod prose;
 mod reactions;
 mod repos;
 mod reviews;
-mod schedules;
 mod share;
 pub(crate) mod sidebar;
 mod skills;
@@ -157,7 +157,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
         | Route::Environment(_)
         | Route::ProjectControls(_)
         | Route::ReviewAgents(_)
-        | Route::Schedules(_) => col(),
+        | Route::Automations(_) => col(),
     };
 
     col()

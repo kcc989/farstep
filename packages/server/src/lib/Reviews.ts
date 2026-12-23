@@ -3,12 +3,14 @@ import { type Repository } from "@farstep/contract/Project";
 import {
   type Finding,
   isRunning,
+  isVerifier,
   MAX_REVIEW_AGENTS,
   MAX_REVIEW_ROUNDS,
-  openHigh,
+  openProblems,
   REVIEW_PRESETS,
   type Review,
   ReviewAgent,
+  VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -94,9 +96,11 @@ const folderOf = (repository: Repository) => repository.slug.split("/").at(-1) ?
 export const make = (deps: Deps) => {
   const { kv } = deps;
 
-  const agents = kv
-    .get(Agents, AGENTS)
-    .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<ReviewAgent> => REVIEW_PRESETS)));
+  const agents = kv.get(Agents, AGENTS).pipe(
+    Effect.map(Option.getOrElse((): ReadonlyArray<ReviewAgent> => REVIEW_PRESETS)),
+    // A list that was saved before there was a verifier has none.
+    Effect.map((list) => (list.some(isVerifier) ? list : [VERIFIER, ...list])),
+  );
 
   const storedAt = (key: string) =>
     kv.get(ReviewAgents.Stored, key).pipe(Effect.map(Option.getOrNull));
@@ -149,7 +153,7 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const reviewerId = before?.reviewerId ?? deps.newThreadId();
 
-      const stored: ReviewAgents.Stored = {
+      const fresh: ReviewAgents.Stored = {
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
         agentId: agent.id,
         agentName: agent.name,
@@ -172,6 +176,12 @@ export const make = (deps: Deps) => {
         starts: (before?.starts ?? 0) + 1,
       };
 
+      // The last proof stays on show until this run gives its own.
+      const stored =
+        before?.proof === undefined
+          ? fresh
+          : { ...fresh, proof: before.proof, proofHead: before.proofHead ?? before.head };
+
       yield* save(stored);
       yield* kv.put(Schema.String, reviewOfKey(reviewerId), reviewKey(stored.id));
 
@@ -188,7 +198,7 @@ export const make = (deps: Deps) => {
 
         yield* kv.put(ThreadSummary, reviewerKey(reviewerId), summary);
 
-        const text = ReviewAgents.request(stored, {
+        const text = (isVerifier(agent) ? ReviewAgents.runRequest : ReviewAgents.request)(stored, {
           dir: folderOf(repository),
           title: author.title,
           task: previous === null ? yield* deps.taskOf(author.id) : null,
@@ -208,6 +218,7 @@ export const make = (deps: Deps) => {
             pull: change.pull,
             head: change.head,
             previous,
+            runs: isVerifier(agent),
           },
           text,
           `review:${stored.id}:${stored.starts}`,
@@ -347,13 +358,13 @@ export const make = (deps: Deps) => {
           { discard: true },
         );
 
-        const count = asks.flatMap(openHigh).length;
+        const count = asks.reduce((sum, stored) => sum + openProblems(stored), 0);
 
         yield* deps.ask(
           threadId,
           `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}${changes.length > 1 ? `.${stored.repository}` : ""}`).join(":")}`,
-          ReviewAgents.askText(asks, changes[0]?.branch ?? ""),
-          `${asks.map((stored) => stored.agentName).join(" and ")} found ${count} ${count === 1 ? "problem" : "problems"} of high severity. Your agent looks at ${count === 1 ? "it" : "them"} now.`,
+          ReviewAgents.askText(asks, changes[0]?.branch ?? "", changes.length === 1),
+          `${asks.map((stored) => stored.agentName).join(" and ")} found ${count} ${count === 1 ? "problem" : "problems"}. Your agent looks at ${count === 1 ? "it" : "them"} now.`,
         );
 
         return;
@@ -365,7 +376,7 @@ export const make = (deps: Deps) => {
         });
         yield* deps.waitForOwner(
           threadId,
-          `${over.map((stored) => stored.agentName).join(" and ")}: findings of high severity are still open after ${MAX_REVIEW_ROUNDS} rounds. Look at them, then dismiss them or tell your agent what to do.`,
+          `${over.map((stored) => stored.agentName).join(" and ")}: problems are still open after ${MAX_REVIEW_ROUNDS} rounds. Look at them on the change, then merge it as it is or tell your agent what to do.`,
         );
       }
     });
@@ -377,13 +388,22 @@ export const make = (deps: Deps) => {
     saveAgent: (agent: ReviewAgent) =>
       Effect.gen(function* () {
         const before = yield* agents;
-        const known = before.some((item) => item.id === agent.id);
+        const { kind: _kind, ...given } = agent;
+        const old = before.find((item) => item.id === agent.id);
 
-        if (!known && before.length >= MAX_REVIEW_AGENTS) return null;
+        if (
+          old === undefined &&
+          before.filter((item) => !isVerifier(item)).length >= MAX_REVIEW_AGENTS
+        )
+          return null;
 
-        const after = known
-          ? before.map((item) => (item.id === agent.id ? agent : item))
-          : [...before, agent];
+        // What an agent may do comes with its kind, so no save changes it.
+        const next: ReviewAgent = old?.kind === undefined ? given : { ...given, kind: old.kind };
+
+        const after =
+          old === undefined
+            ? [...before, next]
+            : before.map((item) => (item.id === agent.id ? next : item));
 
         yield* kv.put(Agents, AGENTS, after);
 
@@ -392,7 +412,7 @@ export const make = (deps: Deps) => {
 
     deleteAgent: (id: string) =>
       Effect.gen(function* () {
-        const after = (yield* agents).filter((agent) => agent.id !== id);
+        const after = (yield* agents).filter((agent) => agent.id !== id || isVerifier(agent));
 
         yield* kv.put(Agents, AGENTS, after);
 
@@ -406,7 +426,10 @@ export const make = (deps: Deps) => {
 
     advance,
 
-    /** The owner asks for a review now. A string is why there is none. */
+    /**
+     * The owner asks for a review now, with one agent or with those that read the change.
+     * A string is why there is none.
+     */
     startNow: (threadId: ThreadId, agentId: string | null) =>
       Effect.gen(function* () {
         const author = yield* deps.thread(threadId);
@@ -416,13 +439,14 @@ export const make = (deps: Deps) => {
           return "This thread has no open change to review yet.";
 
         const list = yield* agents;
-        const on = list.filter((agent) => agent.enabled);
+        const readers = list.filter((agent) => !isVerifier(agent));
+        const on = readers.filter((agent) => agent.enabled);
 
         const wanted =
           agentId === null
             ? on.length > 0
               ? on
-              : list.slice(0, 1)
+              : readers.slice(0, 1)
             : list.filter((agent) => agent.id === agentId);
 
         if (wanted.length === 0) return "This project has no such review agent.";
@@ -470,7 +494,7 @@ export const make = (deps: Deps) => {
       }),
 
     /** A reviewer's result. A string is why it was not taken. */
-    submit: (reviewer: string, result: ReviewAgents.Submission) =>
+    submit: (reviewer: string, result: ReviewAgents.Result) =>
       Effect.gen(function* () {
         const stored = yield* ofReviewer(reviewer);
 
@@ -513,6 +537,10 @@ export const make = (deps: Deps) => {
     /** The thread of a reviewer, which is in no thread list. */
     reviewer: (id: string) =>
       kv.get(ThreadSummary, reviewerKey(id)).pipe(Effect.map(Option.getOrNull)),
+
+    /** Whether this thread is the one that runs a change. */
+    runs: (id: string) =>
+      ofReviewer(id).pipe(Effect.map((stored) => stored?.agentId === VERIFIER.id)),
 
     /** A reviewer's thread changed: with the end of its turn, the review ends. */
     reviewerChanged: (next: ThreadSummary) =>
@@ -566,6 +594,7 @@ export const make = (deps: Deps) => {
           pull: change.pull,
           head: stored.head,
           previous: null,
+          runs: isVerifier(agent),
         };
 
         return { agent, target };

@@ -155,6 +155,7 @@ const setup = (caller: Caller, off = false) => {
 
   const deps: Deps = {
     submitReview: () => Effect.succeed(null),
+    submitProof: () => Effect.succeed(null),
     report: () => Effect.succeed(null),
     refusal: (tool) =>
       Effect.succeed(tool === "mcp__project__issue_start" && off ? "Turned off." : null),
