@@ -50,6 +50,8 @@ const Check = Schema.Struct({
     "speed",
     "signin",
     "signin-agy",
+    "scenarios",
+    "search",
   ]),
   /** A failure is shown and does not fail the run. */
   optional: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(false))),

@@ -148,13 +148,39 @@ const removeNamespace = async (namespace: string) => {
   }
 };
 
+/** Cloudflare deletes only a bucket with nothing in it, and a test can leave files. */
+const emptyBuckets = async (stage: string) => {
+  const { buckets } = await ownedBy(stage);
+
+  for (const bucket of buckets) {
+    const path = `/r2/buckets/${bucket}/objects`;
+
+    for (;;) {
+      const objects = await read<ReadonlyArray<{ readonly key: string }>>(`${path}?per_page=500`);
+
+      if (objects.length === 0) break;
+
+      await Promise.all(
+        objects.map(({ key }) => send(`${path}/${encodeURIComponent(key)}`, "DELETE")),
+      );
+    }
+  }
+};
+
 const down = async (stage: string) => {
   // The one guard between this command and production: only names that `newStage` makes.
   if (!isTestStage(stage)) throw new Error(`"${stage}" is not a test deployment.`);
 
   say(`Removing ${stage}`);
 
-  const destroyed = await bun(["alchemy", "destroy", "--stage", stage, "--yes"], environment());
+  const destroy = async () => {
+    await emptyBuckets(stage);
+
+    return bun(["alchemy", "destroy", "--stage", stage, "--yes"], environment());
+  };
+
+  // The Workers run until they are gone, and one can write a file after the first look.
+  const destroyed = (await destroy()) || (await destroy());
 
   for (const kind of KINDS) await removeNamespace(artifactsNamespace(RESOURCE_PREFIX, kind, stage));
 
@@ -330,6 +356,9 @@ const removeOnStop = (stage: string) => {
 
 /* ---------- run ---------- */
 
+/** These use the web app in a browser. The others talk to the server. */
+const PLAYS = new Set(["scenarios", "search"]);
+
 const check = async (config: TestConfig, { stage, env }: Running) => {
   const failed: Array<string> = [];
 
@@ -337,7 +366,11 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
     if (inCi) say(`::group::${name}`);
 
     const passed = await bun(
-      ["scripts/acceptance.ts", name, ...(name === "vault" ? [stage] : [])],
+      [
+        PLAYS.has(name) ? "scripts/play.ts" : "scripts/acceptance.ts",
+        name,
+        ...(name === "vault" ? [stage] : []),
+      ],
       {
         ...env,
         FARSTEP_DEBUG: name === "smoke" ? "1" : "",
