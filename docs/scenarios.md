@@ -19,6 +19,11 @@ faults, and writes what it finds to the issues of the repository.
    issue closes. When the fault comes back, the issue opens again. An issue that a person closes
    **as not planned** is not played and not reported again.
 
+**What may be a security weakness is not written down in public.** The log, the results and the
+issues of this repository are open to everyone. A report that did not pass is first read by a model
+that asks if it shows a way to attack a Farstep. If so, or if it gives no clear answer, the run says
+only `withheld`, opens no issue and fails. Then play it at your desk, where only you see the words.
+
 So a fault that was found once cannot come back without a word, and nobody has to write a test.
 A person can teach it too: write an issue with a part `## Scenario` and give it the label
 `scenario`. Only issues of the bot and of people with access to the repository count.
@@ -28,7 +33,8 @@ The plays change no code. The fix is a workflow of its own.
 ## The fix
 
 `fix.yml` takes the oldest open issue and lets Farstep fix itself. Start it by hand, or set the
-repository variable `FARSTEP_FIX` to `on`, and it runs each night, an hour after the plays:
+repository variable `FARSTEP_FIX` to `on`, and it runs each night, an hour after the plays. The
+nights also need `FARSTEP_TEST_GUARD` ([test deployments](test-deployments.md)):
 
 1. **Work.** A new test deployment gets a copy of this repository and the issue. Farstep's own
    agent works on it in a thread, as it would for any person.
@@ -36,6 +42,10 @@ repository variable `FARSTEP_FIX` to `on`, and it runs each night, an hour after
    all scenarios are played there. The one of the issue must pass, and no other may break.
 3. **Propose.** A fix that holds becomes a pull request with the proof. **A person merges it.** One
    that does not hold becomes a comment on the issue, and the next try reads why.
+
+An issue for a fault that no player can see names a check of `scripts/acceptance.ts` in place of a
+scenario, under the heading `## Check`: `smoke`, `pipeline`, `copies`, `flow` or `artifacts`. The
+check must pass then, and all scenarios too.
 
 After three tries, or when a person closes the pull request without a merge, no agent tries the
 issue again.
@@ -79,6 +89,7 @@ bun scripts/play.ts issues --dry                             # what it would cha
 | `OPENROUTER_API_KEY` | Pays the player. Without it, the same model on Workers AI, with the deploy's token |
 | `FARSTEP_PLAY_MODEL` | Another model for the player. The default is DeepSeek V4.1 Flash 1214              |
 | `FARSTEP_PLAY_USD`   | No new play starts after this much, in US dollars. The default is 2                |
+| `FARSTEP_FIX_USD`    | The agent of a fix is stopped after this much, in US dollars. The default is 2     |
 | `FARSTEP_CHROME`     | The path of a Chrome or Chromium, when Chrome is not installed                     |
 | `FARSTEP_PLAY_WATCH` | `1` prints each action                                                             |
 
