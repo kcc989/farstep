@@ -32,9 +32,7 @@ use crate::generated::contract::{
     SaveScheduledTask, SaveScheduledTaskPayload, SetThreadModel, SetThreadModelPayload, ToolRule,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
-use crate::generated::contract::{
-    EmptyPayload, GetModelSettings, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels,
-};
+use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
     Environment, GetSetupCache, GetSetupCachePayload, ListCustomizations, ListEnvironments, ListMcpConnections,
     ListMcpEventSubscriptions, ListScheduledTasks, McpConnection, McpEventSubscription, NetworkAccess,
@@ -1834,7 +1832,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Models(credentials, settings) => {
                 s.data.credentials = credentials;
-                s.data.model_settings = settings;
+                s.data.model_settings = settings.or(s.data.model_settings.take());
             }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
@@ -2306,7 +2304,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     }
     if matches!(route, Route::Models | Route::Home | Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_))
     {
-        data_out.model_settings = client.call::<GetModelSettings>(&EmptyPayload {}).ok();
+        data_out.model_settings = crate::models::load(client);
     }
     if matches!(route, Route::ProjectSettings(_)) {
         data_out.model_efforts = client.call::<ListModelEfforts>(&EmptyPayload {}).unwrap_or_default();
@@ -2369,19 +2367,6 @@ pub fn provider_name(provider: Provider) -> &'static str {
         Provider::AntigravitySubscription => "Google Antigravity",
         Provider::OpenrouterKey => "OpenRouter",
         Provider::AnthropicKey => "Anthropic API key",
-    }
-}
-
-/// The models offered for each kind of credential (`suggestedModels`).
-pub fn suggested_models(provider: Provider) -> &'static [&'static str] {
-    match provider {
-        Provider::ClaudeSubscription => {
-            &["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"]
-        }
-        Provider::CodexSubscription => &["gpt-5-codex"],
-        Provider::AntigravitySubscription => &["gemini-3-pro"],
-        Provider::OpenrouterKey => &["anthropic/claude-sonnet-5.5", "openai/gpt-5", "google/gemini-3-pro"],
-        Provider::AnthropicKey => &["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
     }
 }
 

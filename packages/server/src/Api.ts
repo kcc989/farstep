@@ -3,6 +3,7 @@ import { Api as ApiGroup } from "@farstep/contract/Api";
 import {
   authStepKind,
   knownModels,
+  type ProviderModels as ProviderModelList,
   MODEL_SETTINGS_LIMIT,
   type ModelChoice,
   Provider,
@@ -143,6 +144,7 @@ import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as CloudflareCosts from "./lib/CloudflareCost.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
+import * as DefaultModels from "./lib/DefaultModels.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
 import { AdapterError } from "./adapter/Adapter.ts";
@@ -2958,6 +2960,113 @@ export default class Api extends Cloudflare.Worker<Api>()(
         yield* stub.markTitleDone();
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title not written", cause)));
 
+    /** Reads a provider's own list with the owner's credential, else the bundled one. */
+    const readProviderModels = (provider: Provider) =>
+      Effect.gen(function* () {
+        const ids = yield* owner().credentialIds();
+
+        const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
+          concurrency: 8,
+        });
+
+        // A working credential first; a failed one may still read a list.
+        const credential = infos
+          .flatMap((info) => (info !== null && info.provider === provider ? [info] : []))
+          .toSorted((a, b) => Number(a.status === "failed") - Number(b.status === "failed"))[0];
+
+        const agy =
+          provider === "antigravity-subscription" && credential !== undefined
+            ? credentials.getByName(credential.id).agyModels()
+            : null;
+
+        const grant =
+          agy !== null || credential === undefined
+            ? null
+            : yield* credentials
+                .getByName(credential.id)
+                .access()
+                .pipe(Effect.orElseSucceed(() => null));
+
+        const read = yield* (agy ?? ProviderModels.fetchLive(provider, grant)).pipe(
+          Effect.map((models) => ({
+            models: models.toSorted((a, b) => a.id.localeCompare(b.id)),
+            source: "provider" as const,
+            note: null,
+            checkedAt: Date.now(),
+          })),
+          Effect.catch((error) =>
+            Effect.logWarning("provider model list failed", provider, error.message).pipe(
+              Effect.as({
+                models: ProviderModels.catalog(provider),
+                source: "catalog" as const,
+                note: error.message,
+                checkedAt: Date.now(),
+              }),
+            ),
+          ),
+        );
+
+        return read;
+      });
+
+    /** Keeps a list for the default models. The bundled one is known without that. */
+    const keepDefaultList = (provider: Provider, list: ProviderModelList) =>
+      list.source === "provider"
+        ? owner().saveDefaultList(
+            provider,
+            list.models.map((model) => model.id),
+          )
+        : Effect.void;
+
+    /** Reads a provider's list for Settings, and keeps it. */
+    const saveProviderModels = (provider: Provider) =>
+      readProviderModels(provider).pipe(
+        Effect.tap((list) => owner().saveProviderModels(provider, list)),
+        Effect.tap((list) => keepDefaultList(provider, list)),
+      );
+
+    /** Reads the lists that the default models come from again, when it is time. */
+    const refreshDefaultLists = Effect.gen(function* () {
+      const infos = yield* Effect.forEach(
+        yield* owner().credentialIds(),
+        (id) => credentials.getByName(id).info(),
+        { concurrency: 8 },
+      );
+
+      const connected = new Set(
+        infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info.provider])),
+      );
+
+      const due = yield* owner().takeDueLists([...connected]);
+
+      yield* Effect.forEach(
+        due,
+        (provider) =>
+          Effect.gen(function* () {
+            // The list in Settings waits for its Refresh button, so it stays as it is. Only
+            // Antigravity's is shared with it: reading that one starts a workspace.
+            if (provider !== "antigravity-subscription")
+              return yield* keepDefaultList(provider, yield* readProviderModels(provider));
+
+            const kept = yield* owner().providerModels(provider);
+
+            if (kept === null) yield* saveProviderModels(provider);
+            else yield* keepDefaultList(provider, kept);
+          }),
+        { concurrency: 5, discard: true },
+      );
+    }).pipe(Effect.catchCause((cause) => Effect.logWarning("default models not read", cause)));
+
+    /** The owner's changes to the model list, with the default list they change. */
+    const modelSettings = Effect.gen(function* () {
+      const [settings, lists] = yield* Effect.all(
+        [owner().modelSettings(), owner().defaultLists()],
+        { concurrency: 2 },
+      );
+
+      return { ...settings, defaults: DefaultModels.defaultsOf(lists) };
+    });
+
     /** Chats that missed a title (no credential could write one then) get one later. */
     const sweepChatTitles = (
       list: ReadonlyArray<{
@@ -3486,8 +3595,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const keys = infos.filter((info) => info !== null);
               const project = yield* stub.get();
-              const model = Team.teamModel(project.model, keys);
-              const orchestratorModel = Team.teamModel(modelOf(project, "orchestrator"), keys);
+              const settings = yield* modelSettings;
+              const model = Team.teamModel(project.model, keys, settings);
+
+              const orchestratorModel = Team.teamModel(
+                modelOf(project, "orchestrator"),
+                keys,
+                settings,
+              );
 
               if (model === null || orchestratorModel === null)
                 return yield* new Invalid({
@@ -4450,22 +4565,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return usage.flatMap((item) => (item === null ? [] : [item]));
             }),
 
-          GetModelSettings: () => owner().modelSettings(),
+          GetModelSettings: () =>
+            // The default models follow the providers without a wait: the next read has the news.
+            exec.waitUntil(refreshDefaultLists).pipe(Effect.andThen(modelSettings)),
 
           ListModelEfforts: () =>
-            owner()
-              .modelSettings()
-              .pipe(
-                Effect.map((settings) =>
-                  Provider.literals.flatMap((provider) =>
-                    knownModels(settings, provider).map((model) => ({
-                      provider,
-                      model,
-                      efforts: ModelEfforts.effortsOf(provider, model),
-                    })),
-                  ),
+            modelSettings.pipe(
+              Effect.map((settings) =>
+                Provider.literals.flatMap((provider) =>
+                  knownModels(settings, provider).map((model) => ({
+                    provider,
+                    model,
+                    efforts: ModelEfforts.effortsOf(provider, model),
+                  })),
                 ),
               ),
+            ),
 
           RefreshCard: ({ tool, input, date }) =>
             Cards.refresh(tool, input, date).pipe(
@@ -4477,56 +4592,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const kept = refresh === true ? null : yield* owner().providerModels(provider);
 
-              if (kept !== null) return kept;
-
-              const ids = yield* owner().credentialIds();
-
-              const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
-                concurrency: 8,
-              });
-
-              // A working credential first; a failed one may still read a list.
-              const credential = infos
-                .flatMap((info) => (info !== null && info.provider === provider ? [info] : []))
-                .toSorted(
-                  (a, b) => Number(a.status === "failed") - Number(b.status === "failed"),
-                )[0];
-
-              const agy =
-                provider === "antigravity-subscription" && credential !== undefined
-                  ? credentials.getByName(credential.id).agyModels()
-                  : null;
-
-              const grant =
-                agy !== null || credential === undefined
-                  ? null
-                  : yield* credentials
-                      .getByName(credential.id)
-                      .access()
-                      .pipe(Effect.orElseSucceed(() => null));
-
-              const read = yield* (agy ?? ProviderModels.fetchLive(provider, grant)).pipe(
-                Effect.map((models) => ({
-                  models: models.toSorted((a, b) => a.id.localeCompare(b.id)),
-                  source: "provider" as const,
-                  note: null,
-                  checkedAt: Date.now(),
-                })),
-                Effect.catch((error) =>
-                  Effect.logWarning("provider model list failed", provider, error.message).pipe(
-                    Effect.as({
-                      models: ProviderModels.catalog(provider),
-                      source: "catalog" as const,
-                      note: error.message,
-                      checkedAt: Date.now(),
-                    }),
-                  ),
-                ),
-              );
-
-              yield* owner().saveProviderModels(provider, read);
-
-              return read;
+              return kept ?? (yield* saveProviderModels(provider));
             }),
 
           SaveModelSettings: ({ settings }) => {
