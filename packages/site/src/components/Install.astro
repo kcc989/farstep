@@ -1,7 +1,7 @@
 ---
 import { COMMAND, PROMPT } from "../install";
 
-/** Both ways to install, each one press away. `id` keeps the two boxes on the page apart. */
+/** Both ways to install, each one press away, on a dark section. `id` keeps the two boxes on the page apart. */
 interface Props {
   id: string;
 }
@@ -43,6 +43,9 @@ const { id } = Astro.props;
       Copy
     </button>
   </div>
+  <button type="button" class="send" data-send>
+    Send this page to my laptop
+  </button>
   <p class="status" role="status"></p>
 </div>
 
@@ -62,19 +65,19 @@ const { id } = Astro.props;
     border: 0;
     border-bottom: 2px solid transparent;
     background: none;
-    color: var(--ink-2);
+    color: var(--on-forest-2);
     font: inherit;
     font-size: 0.9375rem;
     cursor: pointer;
   }
 
   .tabs button:hover {
-    color: var(--ink);
+    color: var(--on-primary);
   }
 
   .tabs button[aria-selected="true"] {
-    border-color: var(--ink);
-    color: var(--ink);
+    border-color: var(--on-primary);
+    color: var(--on-primary);
     font-weight: 500;
   }
 
@@ -122,6 +125,46 @@ const { id } = Astro.props;
     background: var(--action-hover);
   }
 
+  .send {
+    display: none;
+    width: 100%;
+    margin-top: 0.75rem;
+    padding: 0.875rem 1rem;
+    border: 1px solid currentColor;
+    border-radius: var(--radius-composer);
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+  }
+
+  /* Nobody installs from a phone, so there the page itself goes first. */
+  @media (max-width: 36rem) {
+    .install {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .send {
+      order: -1;
+      display: block;
+      margin: 0 0 1rem;
+      border: 0;
+      background: var(--action);
+      color: var(--on-primary);
+    }
+
+    .copy {
+      min-width: 0;
+      background: none;
+      color: var(--primary);
+    }
+
+    .copy:hover {
+      background: none;
+    }
+  }
+
   .status {
     position: absolute;
     width: 1px;
@@ -160,6 +203,27 @@ const { id } = Astro.props;
         other.focus();
       });
     }
+
+    box
+      .querySelector<HTMLButtonElement>("[data-send]")
+      ?.addEventListener("click", async (event) => {
+        const button = event.currentTarget;
+        const url = `${location.origin}/`;
+
+        if (!(button instanceof HTMLButtonElement)) return;
+
+        if ("share" in navigator) {
+          // Closing the share sheet rejects. There is nothing to say then.
+          await navigator.share({ title: "Farstep: npx farstep", url }).catch(() => undefined);
+
+          return;
+        }
+
+        await navigator.clipboard.writeText(url).then(
+          () => (button.textContent = "Link copied"),
+          () => (button.textContent = url),
+        );
+      });
 
     const status = box.querySelector(".status");
 

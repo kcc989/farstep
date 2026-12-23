@@ -1,0 +1,261 @@
+---
+import Install from "./Install.astro";
+import { REPOSITORY } from "../install";
+
+const providers = [
+  ["claude", "Claude"],
+  ["chatgpt", "ChatGPT"],
+  ["antigravity", "Antigravity"],
+  ["openrouter", "OpenRouter"],
+] as const;
+---
+
+<section class="hero forest">
+  <div class="wrap columns">
+    <div>
+      <h1>Close your laptop. Your coding agents keep working.</h1>
+      <p class="lead">
+        Each task gets its own agent and branch, in your own Cloudflare account, on the Claude or
+        ChatGPT plan you already pay for. You review the pull requests.
+      </p>
+      <Install id="hero" />
+      <ul class="needs">
+        <li>
+          Free and <a href={REPOSITORY}>open source</a>. Set up in about 10 minutes.
+        </li>
+        <li>
+          Needs macOS or Linux, and Cloudflare's $5 a month plan.{" "}
+          <a class="whole" href="#cloudflare">
+            New to Cloudflare?
+          </a>
+        </li>
+        <li>
+          Undo it with <code>npx farstep remove</code>.
+        </li>
+      </ul>
+      <ul class="logos" aria-label="Works with">
+        {providers.map(([file, name]) => (
+          <li>
+            <img src={`/logos/${file}.svg`} alt="" width="22" height="22" />
+            {name}
+          </li>
+        ))}
+      </ul>
+    </div>
+    <figure aria-label="One message in Farstep becomes three threads, each with its own result">
+      <div class="bar">
+        <i></i>Storefront <small>Laptop closed</small>
+      </div>
+      <p class="message">
+        Three things today. Search takes four seconds to load. Some people can't sign in on Safari.
+        And our dependencies are a year old.
+      </p>
+      <ul class="threads">
+        <li class="ready">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.25"></circle>
+            <path d="m6.8 10.2 2.2 2.2 4.2-4.6"></path>
+          </svg>
+          <div>
+            <strong>Make search faster</strong>
+            <p>Down from 4.1 seconds to 0.3. All 126 tests pass.</p>
+            <p class="state">Pull request #48 is ready to merge</p>
+          </div>
+        </li>
+        <li class="working">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="4" cy="10" r="1.6"></circle>
+            <circle cx="10" cy="10" r="1.6"></circle>
+            <circle cx="16" cy="10" r="1.6"></circle>
+          </svg>
+          <div>
+            <strong>Update dependencies</strong>
+            <p>Running the tests after each update.</p>
+            <p class="state">Working</p>
+          </div>
+        </li>
+        <li class="waiting">
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="4"></circle>
+          </svg>
+          <div>
+            <strong>Fix sign-in on Safari</strong>
+            <p>The cookie has no expiry. How long should people stay signed in?</p>
+            <p class="state">Waiting for your answer</p>
+            <p class="answers">
+              <span>7 days</span>
+              <span>30 days</span>
+              <span>Until they sign out</span>
+            </p>
+          </div>
+        </li>
+      </ul>
+    </figure>
+  </div>
+</section>
+
+<style>
+  .hero {
+    --steps: polygon(46% 76%, 64% 76%, 64% 50%, 82% 50%, 82% 24%, 100% 24%, 100% 100%, 46% 100%);
+    padding-block: 8rem clamp(4rem, 7vw, 6rem);
+  }
+
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .needs {
+    margin-top: 1rem;
+  }
+
+  .needs li + li {
+    margin-top: 0.25rem;
+  }
+
+  .needs code {
+    font-size: 0.9em;
+  }
+
+  .needs code,
+  .whole {
+    white-space: nowrap;
+  }
+
+  .logos {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.625rem 1.5rem;
+    margin-top: 1.5rem;
+    color: var(--on-forest-2);
+    font-size: 0.9375rem;
+  }
+
+  .logos li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .logos img {
+    padding: 3px;
+    border-radius: 6px;
+    background: var(--on-primary);
+  }
+
+  figure {
+    margin: 0;
+    padding: 0 1.25rem 1.25rem;
+    border-radius: var(--radius-sheet);
+    background: var(--sheet);
+    box-shadow: var(--e2);
+    color: var(--prose);
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 -1.25rem 1.25rem;
+    padding: 0.875rem 1.25rem;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .bar i {
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: 4px;
+    background: var(--hue-teal);
+  }
+
+  .bar small {
+    margin-left: auto;
+    color: var(--ink-2);
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+
+  .message {
+    width: fit-content;
+    max-width: 88%;
+    margin: 0 0 1.25rem auto;
+    padding: 0.75rem 1rem;
+    border-radius: 1.125rem;
+    background: color-mix(in srgb, var(--hue-teal) 16%, var(--sheet));
+    color: var(--ink);
+  }
+
+  .threads li {
+    display: grid;
+    grid-template-columns: 1.25rem 1fr;
+    gap: 0.75rem;
+    padding-block: 0.875rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .threads li:last-child {
+    padding-bottom: 0;
+  }
+
+  .threads strong {
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 600;
+  }
+
+  .threads svg {
+    width: 1.25rem;
+    margin-top: 0.1rem;
+    fill: var(--ink-3);
+  }
+
+  .ready svg {
+    fill: none;
+    stroke: var(--primary);
+    stroke-width: 1.6;
+  }
+
+  .waiting svg {
+    fill: var(--signal);
+  }
+
+  .state {
+    margin-top: 0.125rem;
+    color: var(--ink-2);
+    font-weight: 500;
+  }
+
+  .ready .state {
+    color: var(--primary);
+  }
+
+  .waiting .state {
+    color: var(--signal);
+  }
+
+  .answers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.625rem;
+  }
+
+  .answers span {
+    padding: 0.25rem 0.75rem;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    color: var(--ink);
+    font-size: 0.875rem;
+  }
+
+  @media (max-width: 60rem) {
+    .hero {
+      --steps: polygon(0 72%, 34% 72%, 34% 66%, 67% 66%, 67% 60%, 100% 60%, 100% 100%, 0 100%);
+    }
+  }
+</style>
