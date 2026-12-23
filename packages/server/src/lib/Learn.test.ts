@@ -55,8 +55,10 @@ describe("learning from threads", () => {
 
   it("puts a new fact in place of the old one, once", () => {
     const stamp = Learn.stampOf(Date.UTC(2026, 11, 22), "thr_b");
+
     const old =
       "# Testing\n\n- Run `npm test`. (2026-12-01, thr_a)\n- Use Node 22. (2026-12-01, thr_a)\n";
+
     const change = { path: "testing.md", add: ["Run `bun test`."], remove: ["Run `npm test`."] };
     const next = Learn.applyTo(old, change, stamp);
 
