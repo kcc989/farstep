@@ -97,7 +97,9 @@ or effort that does not fit fails, and the result lists those that do. Without t
 follows the project. They are the thread's own settings, as if a person chose them in the thread.
 
 `thread_update` does what the buttons in a thread do. "Stopped by the project chat." stands in
-the transcript of a thread that it stopped. `thread_message` to a resolved thread reopens it first.
+the transcript of a thread that it stopped. `thread_message` to a resolved
+thread reopens it first, also when a worker sends it; the hourly limit stops two threads that
+reopen each other.
 
 ## Reading other threads
 
