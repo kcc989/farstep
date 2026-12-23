@@ -1,5 +1,6 @@
+import { Effort } from "@farstep/contract/Controls";
 import { type Issue, issueProblem, issueStatus } from "@farstep/contract/Issue";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { THREAD_TITLE_LIMIT, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -11,6 +12,7 @@ import * as OwnerTools from "./OwnerTools.ts";
 import * as Report from "./Report.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 import { threadLine } from "./Routing.ts";
+import type { Wanted } from "./ThreadSetup.ts";
 
 /**
  * The built-in `project` MCP server: Farstep's own actions for the agent of any thread of
@@ -45,6 +47,16 @@ const FOR_PROJECT_CHAT = new Map([
         properties: {
           title: { type: "string", description: "Sentence case, 3 to 6 words." },
           note: NOTE,
+          model: {
+            type: "string",
+            description:
+              'The model\'s name, such as "opus" or "sonnet 5.6". Omit it for the project\'s thread model.',
+          },
+          effort: {
+            type: "string",
+            enum: Effort.literals,
+            description: "How hard the model thinks. Omit it for the project's effort.",
+          },
         },
         required: ["title"],
         additionalProperties: false,
@@ -65,6 +77,37 @@ const FOR_PROJECT_CHAT = new Map([
     },
   ],
 ]);
+
+const UPDATE_TOOL = "thread_update";
+
+/** Tools that only the project chat has: it keeps the project's threads in order. */
+const CHAT_ONLY_TOOLS = [
+  {
+    name: UPDATE_TOOL,
+    description:
+      "Stop, resolve, reopen or rename a worker thread. The result says what changed. To give a thread work, use thread_message.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        threadId: { type: "string", description: "A worker thread's id." },
+        action: {
+          type: "string",
+          enum: ["stop", "resolve", "reopen"],
+          description:
+            "stop: end the running turn; the thread stays open, and a message that waits there runs next. resolve: the thread is finished; it also ends a running turn. reopen: a resolved thread is open again, with no new work.",
+        },
+        title: { type: "string", description: "A new title. Sentence case, 3 to 6 words." },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+];
+
+export const ThreadAction = Schema.Literals(["stop", "resolve", "reopen"]);
+
+export type ThreadAction = typeof ThreadAction.Type;
 
 /** Who calls: the thread, and whether it is the project chat. */
 export interface Caller {
@@ -92,7 +135,18 @@ export interface Deps {
   /** Why the chat's controls turn a tool off, or null. It also holds a CLI that asks no one. */
   readonly refusal: (tool: string) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
-  readonly start: (title: string, task: string) => Effect.Effect<Started, never, RuntimeContext>;
+  /** `wanted`: the model and effort that the project chat names for the thread. */
+  readonly start: (
+    title: string,
+    task: string,
+    wanted: Wanted,
+  ) => Effect.Effect<Started, never, RuntimeContext>;
+  /** Stop, resolve or reopen a worker thread. */
+  readonly act: (
+    threadId: string,
+    action: ThreadAction,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+  readonly rename: (threadId: string, title: string) => Effect.Effect<void, never, RuntimeContext>;
   /** What was written in a thread before entry `before`, the newest part of it. */
   readonly conversation: (
     threadId: string,
@@ -292,7 +346,7 @@ export const toolsFor = (caller: Caller) => {
 
   return caller.kind === "worker"
     ? [Report.TOOL, ...TOOLS]
-    : TOOLS.flatMap((tool) =>
+    : [...TOOLS, ...CHAT_ONLY_TOOLS].flatMap((tool) =>
         NOT_FOR_PROJECT_CHAT.includes(tool.name)
           ? []
           : [{ ...tool, ...FOR_PROJECT_CHAT.get(tool.name) }],
@@ -310,6 +364,9 @@ const Args = Schema.Struct({
   text: Schema.optional(Schema.String),
   note: Schema.optional(Schema.String),
   before: Schema.optional(Schema.Int),
+  action: Schema.optional(ThreadAction),
+  model: Schema.optional(Schema.String),
+  effort: Schema.optional(Effort),
   number: Schema.optional(Schema.Int),
   repository: Schema.optional(Schema.String),
   body: Schema.optional(Schema.String),
@@ -322,7 +379,6 @@ const { fail, ok } = ChangeTools;
 
 const WRONG_ARGS = "The arguments do not match the tool's schema.";
 
-const TITLE_LIMIT = 200;
 const TASK_LIMIT = 20_000;
 
 /** One issue as the agent reads it in a list. */
@@ -364,9 +420,12 @@ const readThread = (deps: Deps, caller: Caller, threadId: string, before: number
 /** What the project chat adds to the owner's message. `older` is the name it had before. */
 const noteOf = (args: Args, older: string | undefined) => (args.note ?? older ?? "").trim();
 
+/** A name that is only spaces names nothing. */
+const named = (name: string | undefined) => (name?.trim() === "" ? undefined : name);
+
 const startThread = (deps: Deps, caller: Caller, args: Args) =>
   Effect.gen(function* () {
-    const title = (args.title ?? "").trim().slice(0, TITLE_LIMIT);
+    const title = (args.title ?? "").trim().slice(0, THREAD_TITLE_LIMIT);
     const fromChat = caller.kind === "orchestrator";
     const task = fromChat ? noteOf(args, args.task) : (args.task ?? "").trim();
 
@@ -376,13 +435,68 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     if (task.length > TASK_LIMIT) return fail(`Keep the task under ${TASK_LIMIT} characters.`);
 
-    const started = yield* deps.start(title, task);
+    const wanted: Wanted = fromChat ? { model: named(args.model), effort: args.effort } : {};
+    const started = yield* deps.start(title, task, wanted);
 
     return started.ok
       ? ok(
           `Started the thread "${started.title}" (id ${started.id}). It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn.`,
         )
       : fail(`No thread was started: ${started.reason}`);
+  });
+
+/** What an action does not change, or null when it has work to do. */
+const alreadySo = (thread: ThreadSummary, action: ThreadAction) => {
+  const resolved = thread.state === "Resolved";
+
+  if (action === "resolve") return resolved ? "it is resolved already" : null;
+
+  if (action === "reopen") return resolved ? null : "it is open already";
+
+  return thread.state === "Working" || thread.state === "WaitingOnYou"
+    ? null
+    : "it does no work now";
+};
+
+const DONE: Record<ThreadAction, string> = {
+  stop: "stopped",
+  resolve: "resolved",
+  reopen: "open again",
+};
+
+const updateThread = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const id = (args.threadId ?? "").trim();
+    const title = args.title?.trim();
+    const { action } = args;
+
+    const thread = (yield* deps.threads).find((item) => item.id === id && item.kind === "worker");
+
+    if (thread === undefined) return fail(`This project has no worker thread with the id ${id}.`);
+
+    if (action === undefined && title === undefined) return fail("Give an action or a title.");
+
+    if (title !== undefined && (title === "" || title.length > THREAD_TITLE_LIMIT))
+      return fail(`A title needs 1 to ${THREAD_TITLE_LIMIT} characters.`);
+
+    const same = action === undefined ? null : alreadySo(thread, action);
+
+    if (title !== undefined) yield* deps.rename(thread.id, title);
+
+    if (action !== undefined && same === null) yield* deps.act(thread.id, action);
+
+    return ok(
+      [
+        ...(title === undefined ? [] : [`The thread "${thread.title}" is now "${title}".`]),
+        ...(action === undefined
+          ? []
+          : [
+              same === null
+                ? `The thread "${title ?? thread.title}" is ${DONE[action]}.`
+                : `Nothing to ${action}: ${same}.`,
+            ]),
+      ].join(" "),
+    );
   });
 
 const listProjectIssues = (deps: Deps, state: "open" | "closed" | "all") =>
@@ -493,7 +607,7 @@ const githubIssue = (deps: Deps, slug: string, call: string, args: Args) =>
 
     const started = yield* deps.startGithubIssue(
       `${slug.toLowerCase()}#${issue.number}`,
-      `#${issue.number} ${issue.title}`.slice(0, TITLE_LIMIT),
+      `#${issue.number} ${issue.title}`.slice(0, THREAD_TITLE_LIMIT),
       GitHubWork.issueTask(slug, issue),
     );
 
@@ -603,6 +717,8 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       return yield* readThread(deps, caller, args.threadId ?? "", args.before ?? null);
 
     if (call.name === "thread_start") return yield* startThread(deps, caller, args);
+
+    if (call.name === UPDATE_TOOL) return yield* updateThread(deps, args);
 
     if (call.name === "thread_message") {
       const fromChat = caller.kind === "orchestrator";
