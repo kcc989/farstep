@@ -196,11 +196,27 @@ export const AutomationList = Schema.Struct({
   automations: Schema.Array(Automation),
   /** What the server can emit, so that a client offers it without an update. */
   events: Schema.Array(EventKind),
-  /** Automations to start from. */
+  /** Automations to start from, for apps from before routines. */
   ideas: Schema.Array(AutomationDraft),
 });
 
 export type AutomationList = typeof AutomationList.Type;
+
+/**
+ * A ready-made automation that fits the project and that it does not have yet. Turned on, it is
+ * an automation like any other: a person can change its prompt and its times, before and after.
+ */
+export const Routine = Schema.Struct({
+  id: Schema.String,
+  /** What it does, in one line for people. */
+  about: Schema.String,
+  /** Its schedule is for the person's own time zone: a client puts that in. */
+  draft: AutomationDraft,
+  /** It does nothing until a person sets something up, so a client opens the form first. */
+  needsSetup: Schema.Boolean,
+});
+
+export type Routine = typeof Routine.Type;
 
 /* ---------- limits ---------- */
 
@@ -209,42 +225,6 @@ export const MAX_PER_DAY = 100;
 
 /** Runs that events may start in one project in an hour, all automations together. */
 export const PROJECT_RUNS_PER_HOUR = 20;
-
-/** What people often want to happen by itself. Each one works as it is. */
-export const IDEAS: ReadonlyArray<AutomationDraft> = [
-  {
-    title: "Reproduce new bugs",
-    prompt:
-      "If this issue is a bug, write a test that fails because of it and find the cause. Fix it when the fix is clear. If you cannot reproduce it, say what is missing. If it is not a bug, change nothing and say so.",
-    on: Trigger.cases.Event.make({ event: "issue.opened", where: [] }),
-    target: "thread",
-    maxPerDay: DEFAULT_MAX_PER_DAY,
-  },
-  {
-    title: "Fix errors from production",
-    prompt:
-      "Find the cause of this error in the code and fix it, with a test that fails before the fix. If the cause is not in this project's code, open an issue that says what you found.",
-    on: Trigger.cases.Event.make({ event: "production.error", where: [] }),
-    target: "thread",
-    maxPerDay: DEFAULT_MAX_PER_DAY,
-  },
-  {
-    title: "Keep the docs current",
-    prompt:
-      "Read the change that was merged. If it makes the documentation or the README wrong or incomplete, correct them. If not, change nothing and say so.",
-    on: Trigger.cases.Event.make({ event: "change.merged", where: [] }),
-    target: "thread",
-    maxPerDay: DEFAULT_MAX_PER_DAY,
-  },
-  {
-    title: "Update dependencies",
-    prompt:
-      "Update the dependencies to their newest compatible versions, run the checks and open one change.",
-    on: Trigger.cases.Schedule.make({ cron: "0 9 * * 1", timeZone: "UTC" }),
-    target: "thread",
-    maxPerDay: DEFAULT_MAX_PER_DAY,
-  },
-];
 
 /** Automations in a project. */
 export const MAX_AUTOMATIONS = 50;

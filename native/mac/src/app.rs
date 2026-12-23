@@ -189,6 +189,10 @@ pub struct Data {
     pub mcp_subscriptions: Vec<McpEventSubscription>,
     /// The project's automations, on that section of its settings.
     pub automations: Option<crate::generated::contract::AutomationList>,
+    /// The ready-made automations that fit the project.
+    pub routines: Vec<crate::generated::contract::Routine>,
+    /// Whether Farstep offers to draft the principles, and the thread that did.
+    pub principles: Option<crate::generated::contract::Principles>,
     /// What the review agents found in the change of the thread on show.
     pub reviews: Vec<crate::generated::contract::Review>,
     /// The pages that explain the change of the thread on show.
@@ -461,6 +465,7 @@ pub struct State {
     pub context: crate::context::Panel,
     /// The card of the project's goal, over the message box of its chat.
     pub goal: crate::goals::Card,
+    pub principles: crate::principles::Panel,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
     pub merging: crate::merging::Panel,
@@ -688,6 +693,7 @@ impl Default for State {
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
             goal: crate::goals::Card::default(),
+            principles: crate::principles::Panel::default(),
             issues: crate::issues::Panel::default(),
             merging: crate::merging::Panel::default(),
             page: crate::page::Panel::default(),
@@ -766,6 +772,7 @@ pub enum Update {
     Context(String, crate::context::News),
     /// What a job of the card of this project's goal brought back.
     Goal(String, crate::goals::News),
+    Principles(String, crate::principles::News),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
     Merges(String, crate::merging::News),
@@ -954,6 +961,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
         s.goal = crate::goals::Card::default();
+        s.principles = crate::principles::Panel::default();
         s.issues = crate::issues::Panel::default();
         s.merging = crate::merging::Panel::default();
         s.page = crate::page::Panel::default();
@@ -1712,6 +1720,11 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::goals::take(s, &id, news);
             continue;
         }
+        if let Update::Principles(id, news) = update {
+            changed = true;
+            crate::principles::take(s, id, news);
+            continue;
+        }
         if let Update::Issues(id, news) = update {
             changed = true;
             crate::issues::take(s, &id, news);
@@ -1836,6 +1849,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::InputFailed(..)
             | Update::Context(..)
             | Update::Goal(..)
+            | Update::Principles(..)
             | Update::Issues(..)
             | Update::Merges(..) => {}
             Update::GitHubStarted(started) => {
@@ -2174,6 +2188,9 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             data_out.change_checks = crate::issues::change_checks(client, &project_id, &data_out.threads);
             data_out.goal = crate::goals::read(client, &project_id).ok().flatten();
         }
+        if let Route::Project(_) | Route::ProjectSettings(_) = route {
+            data_out.principles = crate::principles::read(client, &project_id);
+        }
         data_out.project_memory =
             client.call::<ListMemory>(&ListMemoryPayload { project_id: Some(project_id.clone()) }).unwrap_or_default();
         data_out.memory_files = data_out.project_memory.len();
@@ -2270,6 +2287,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 
     if let Route::Automations(project_id) = route {
         data_out.automations = crate::automations::load(client, project_id);
+        data_out.routines = crate::automations::routines(client, project_id);
     }
 
     if let Route::Memory | Route::Preferences = route {

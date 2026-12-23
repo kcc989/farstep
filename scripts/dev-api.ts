@@ -124,6 +124,7 @@ import {
   withTab,
 } from "@farstep/contract/Project";
 import * as Goals from "../packages/server/src/lib/Goals.ts";
+import * as Routines from "../packages/server/src/lib/Routines.ts";
 import { cleanGoal, DEFAULT_LIMITS, type GoalAction, goalProblem } from "@farstep/contract/Goal";
 import { tabRefusal } from "../packages/server/src/lib/Artifacts.ts";
 import { inherit, reach, withOwn } from "../packages/server/src/lib/McpGateway.ts";
@@ -134,10 +135,10 @@ import {
   automationProblem,
   type AutomationRun,
   EVENT_KINDS,
-  IDEAS,
   type ProjectEvent,
   Trigger,
 } from "@farstep/contract/Automation";
+import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
 import type { ShadowEntry } from "@farstep/contract/SystemOne";
 import {
@@ -864,6 +865,11 @@ const projectEvents: ReadonlyArray<ProjectEvent> = [
   at: now - Number(ago) * MINUTE,
   chain: [],
 }));
+
+let principles: Principles = {
+  offer: process.env["FARSTEP_DEV_PRINCIPLES"] === "offer",
+  threadId: null,
+};
 
 const automationOf = (automationId: string) =>
   Effect.suspend(() => {
@@ -4407,8 +4413,14 @@ const handlers = Api.toLayer({
       for (const item of store.keys())
         if (item === path || item.startsWith(`${path}/`)) store.delete(item);
     }),
-  ListAutomations: () => Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: IDEAS })),
-  SaveAutomation: ({ automationId, draft }) =>
+  ListAutomations: () =>
+    Effect.sync(() => ({ automations, events: EVENT_KINDS, ideas: Routines.IDEAS })),
+  // The sample project is a web app with tests and docs, and no CI file.
+  ListRoutines: () =>
+    Effect.sync(() =>
+      Routines.offered(["code", "tests", "web", "docs", "dependencies"], automations),
+    ),
+  SaveAutomation: ({ automationId, draft, routine }) =>
     Effect.gen(function* () {
       const problem = automationProblem(draft, Date.now());
 
@@ -4418,7 +4430,8 @@ const handlers = Api.toLayer({
 
       return replaceAutomation({
         ...madeBefore,
-        id: AutomationId.make(id("auto")),
+        id:
+          routine === undefined ? AutomationId.make(id("auto")) : Routines.automationIdOf(routine),
         enabled: true,
         by: "person",
         createdAt: Date.now(),
@@ -4510,6 +4523,17 @@ const handlers = Api.toLayer({
       ]);
 
       return replaceIssue({ ...issue, threadId: started.id, updatedAt: Date.now() });
+    }),
+  // `FARSTEP_DEV_PRINCIPLES=offer` shows the card in the project chat.
+  GetPrinciples: () => Effect.sync(() => principles),
+  AnswerPrinciples: ({ answer }) =>
+    Effect.sync(() => {
+      principles = {
+        offer: false,
+        threadId: answer === "draft" ? ThreadId.make("thr_retry") : null,
+      };
+
+      return principles;
     }),
   GetGoal: (payload) => Effect.sync(() => (payload.projectId === projectId ? goalView() : null)),
   SaveGoal: ({ goalId: given, start, ...draft }) =>

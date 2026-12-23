@@ -90,10 +90,12 @@ import {
   AutomationDraft,
   AutomationList,
   AutomationRun,
+  Routine,
   ProjectEvent,
 } from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
+import { Principles, PrinciplesAnswer } from "./Principles.ts";
 import { Issue } from "./Issue.ts";
 import { MergeRule, Merges } from "./Merge.ts";
 import {
@@ -1142,12 +1144,21 @@ const ListAutomations = Rpc.make("ListAutomations", {
   error: ApiError,
 });
 
+/** The ready-made automations that fit the project's code and that it does not have yet. */
+const ListRoutines = Rpc.make("ListRoutines", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(Routine),
+  error: ApiError,
+});
+
 /** Create (`automationId` null) or change an automation. Fails Invalid with the reason. */
 const SaveAutomation = Rpc.make("SaveAutomation", {
   payload: {
     projectId: ProjectId,
     automationId: Schema.NullOr(AutomationId),
     draft: AutomationDraft,
+    /** With `automationId` null: the routine that it was made from. */
+    routine: Schema.optional(Schema.String),
   },
   success: Automation,
   error: ApiError,
@@ -1302,6 +1313,21 @@ const SaveGoal = Rpc.make("SaveGoal", {
 const ActOnGoal = Rpc.make("ActOnGoal", {
   payload: { projectId: ProjectId, goalId: GoalId, action: GoalAction },
   success: Schema.NullOr(Goal),
+  error: ApiError,
+});
+
+// Principles: PRODUCT.md, DESIGN.md and SECURITY.md, drafted when a person wants them.
+
+const GetPrinciples = Rpc.make("GetPrinciples", {
+  payload: { projectId: ProjectId },
+  success: Principles,
+  error: ApiError,
+});
+
+/** "draft": a thread writes them and opens a change. "no": Farstep does not offer it again. */
+const AnswerPrinciples = Rpc.make("AnswerPrinciples", {
+  payload: { projectId: ProjectId, answer: PrinciplesAnswer },
+  success: Principles,
   error: ApiError,
 });
 
@@ -2093,6 +2119,7 @@ export class Api extends RpcGroup.make(
   PinFile,
   DeleteFile,
   ListAutomations,
+  ListRoutines,
   SaveAutomation,
   SetAutomationEnabled,
   DeleteAutomation,
@@ -2113,6 +2140,8 @@ export class Api extends RpcGroup.make(
   GetGoal,
   SaveGoal,
   ActOnGoal,
+  GetPrinciples,
+  AnswerPrinciples,
   ListCredentials,
   ListTeamCredentials,
   StartAuth,

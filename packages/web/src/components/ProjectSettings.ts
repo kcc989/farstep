@@ -45,6 +45,7 @@ import { lookPicker } from "../ui/Look.ts";
 import { AppRoute } from "../routes.ts";
 import { MergeSettings } from "./Merging.ts";
 import { modelOptions, optionName } from "./ModelMenu.ts";
+import { PrinciplesSetting } from "./Principles.ts";
 import { RepoPicker } from "./Repositories.ts";
 
 /** Who a model is for: the orchestrator (the project chat), or the threads it starts. */
@@ -682,6 +683,13 @@ const ProjectEditor = Html.component({
               ),
               h.pre.class("clone-command").children(model.clone.command),
             ),
+
+        h.props.project.repositories.length === 0
+          ? null
+          : PrinciplesSetting(h, {
+              key: "principles",
+              props: { projectId: h.props.project.id },
+            }),
 
         h.div.class("setting").children(
           settingHead(

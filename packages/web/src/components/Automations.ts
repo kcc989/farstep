@@ -8,6 +8,7 @@ import {
   describeTrigger,
   type EventKind,
   type ProjectEvent,
+  type Routine,
   Target,
   TARGET_LABEL,
   Trigger,
@@ -26,6 +27,7 @@ import {
   ListAutomationRuns,
   ListAutomations,
   ListProjectEvents,
+  ListRoutines,
   RunAutomation,
   SaveAutomation,
   SetAutomationEnabled,
@@ -50,7 +52,8 @@ const FormField = Schema.Literals([
 
 const Message = UiSchema.TaggedEnum({
   ClickedNew: {},
-  ClickedIdea: { index: Schema.Number },
+  TurnedOn: { routine: Schema.String },
+  ClickedCustomize: { routine: Schema.String },
   ClickedEdit: { id: Schema.String },
   ClosedForm: {},
   ChangedField: { field: FormField, value: Schema.String },
@@ -78,6 +81,8 @@ type H = Html.H<Msg>;
 const Form = Schema.Struct({
   /** null: a new automation. */
   id: Schema.NullOr(Schema.String),
+  /** The routine that a new one starts from. */
+  routine: Schema.optional(Schema.String),
   title: Schema.String,
   prompt: Schema.String,
   /** SCHEDULE, or the name of an event. */
@@ -133,7 +138,7 @@ const formOf = (id: string | null, draft: AutomationDraft): Form => {
         time,
         weekday,
         custom: cron,
-        // An idea runs in the reader's own time.
+        // A routine runs in the reader's own time.
         timeZone: id === null ? localZone() : timeZone,
       };
     },
@@ -144,6 +149,15 @@ const formOf = (id: string | null, draft: AutomationDraft): Form => {
     }),
   });
 };
+
+/** A routine as it is turned on in one press: in the reader's own time. */
+const ownTime = (draft: AutomationDraft): AutomationDraft => ({
+  ...draft,
+  on: Trigger.match(draft.on, {
+    Schedule: ({ cron }) => Trigger.cases.Schedule.make({ cron, timeZone: localZone() }),
+    Event: () => draft.on,
+  }),
+});
 
 const cronOfForm = (form: Form) => cronFor(form.repeat, form.time, form.weekday, form.custom);
 
@@ -481,7 +495,7 @@ const scheduleFields = (h: H, draft: Form) => [
 const form = (
   h: H,
   draft: Form,
-  { events, ideas }: AutomationList,
+  { events }: AutomationList,
   notice: string | null,
   address: string | null,
   now: number,
@@ -499,19 +513,6 @@ const form = (
     .class("schedule-form")
     .on("submit", Message.Submitted(), { preventDefault: true })
     .children(
-      draft.id !== null
-        ? null
-        : h.div.class("auto-ideas").children(
-            h.span.children("Start from"),
-            ideas.map((idea, index) =>
-              h.button
-                .key(idea.title)
-                .class("auto-idea")
-                .attr("type", "button")
-                .on("click", Message.ClickedIdea({ index }))
-                .children(idea.title),
-            ),
-          ),
       field(
         h,
         "Title",
@@ -614,6 +615,61 @@ const form = (
     );
 };
 
+const routineRow = (h: H, { id, about, draft, needsSetup }: Routine) => {
+  const set = Message.ClickedCustomize({ routine: id });
+  const saving = h.isRunning(SaveAutomation);
+
+  return h.div
+    .key(id)
+    .class("auto-routine")
+    .children(
+      h.span
+        .class("schedule-tile")
+        .attr("aria-hidden", "true")
+        .children(icon(h, Trigger.guards.Schedule(draft.on) ? "clock" : "bolt", 16)),
+      h.span
+        .class("auto-name")
+        .children(
+          h.span.class("auto-title").children(draft.title),
+          h.span.class("auto-about").children(about),
+          h.span.class("auto-when").children(describeTrigger(ownTime(draft).on)),
+        ),
+      h.span.class("auto-routine-buttons").children(
+        needsSetup
+          ? null
+          : h.button
+              .class("button button-small button-quiet")
+              .attr("type", "button")
+              .attr("aria-label", `Customize ${draft.title}`)
+              .on("click", set)
+              .children("Customize"),
+        h.button
+          .class("button button-small")
+          .attr("type", "button")
+          .attr("aria-label", `${needsSetup ? "Set up" : "Turn on"} ${draft.title}`)
+          .disabled(saving)
+          .on("click", needsSetup ? set : Message.TurnedOn({ routine: id }))
+          .children(needsSetup ? "Set up" : "Turn on"),
+      ),
+    );
+};
+
+/** Ready-made automations that fit the project's code. */
+const routineList = (h: H, routines: ReadonlyArray<Routine>) =>
+  routines.length === 0
+    ? null
+    : h.div
+        .class("auto-routines")
+        .children(
+          h.h2.class("setting-title").children("Ready-made routines"),
+          h.p
+            .class("setting-sub")
+            .children(
+              "Upkeep that fits this project's code. Nothing runs until you turn it on. What an agent changes follows this project's merge rule.",
+            ),
+          h.div.class("schedule-list").children(routines.map((routine) => routineRow(h, routine))),
+        );
+
 const eventLog = (
   h: H,
   projectId: string,
@@ -656,6 +712,11 @@ const eventLog = (
           ),
   );
 
+const routineIn = (
+  routines: AsyncResult.AsyncResult<ReadonlyArray<Routine>, unknown>,
+  id: string,
+) => AsyncResult.getOrElse(routines, () => []).find((item) => item.id === id);
+
 export const AutomationsPage = Html.component({
   name: "AutomationsPage",
   props: Schema.Struct({ projectId: Schema.String }),
@@ -684,6 +745,10 @@ export const AutomationsPage = Html.component({
               automationId: AutomationId.make(model.shown),
             },
     },
+    routines: {
+      query: ListRoutines,
+      args: ({ props }) => ({ projectId: ProjectId.make(props.projectId) }),
+    },
     events: {
       query: ListProjectEvents,
       args: ({ props, model }) =>
@@ -695,10 +760,26 @@ export const AutomationsPage = Html.component({
     init: () => ({ form: null, notice: null, shown: null, events: false, address: null }),
     update: {
       ClickedNew: ($) => $.evolve({ form: emptyForm(), notice: null }),
-      ClickedIdea: ($, { index }) => {
-        const idea = AsyncResult.getOrElse($.queries.list, () => EMPTY).ideas[index];
+      ClickedCustomize: ($, { routine }) => {
+        const found = routineIn($.queries.routines, routine);
 
-        return idea === undefined ? $ : $.evolve({ form: formOf(null, idea), notice: null });
+        return found === undefined
+          ? $
+          : $.evolve({ form: { ...formOf(null, found.draft), routine }, notice: null });
+      },
+      TurnedOn: ($, { routine }) => {
+        const found = routineIn($.queries.routines, routine);
+
+        return found === undefined
+          ? $
+          : $.evolve({ notice: null }).run(
+              SaveAutomation.make({
+                projectId: ProjectId.make($.props.projectId),
+                automationId: null,
+                draft: ownTime(found.draft),
+                routine,
+              }).pipe(saved(false)),
+            );
       },
       ClickedEdit: ($, { id }) => {
         const found = AsyncResult.getOrElse($.queries.list, () => EMPTY).automations.find(
@@ -768,6 +849,7 @@ export const AutomationsPage = Html.component({
             projectId: ProjectId.make($.props.projectId),
             automationId: current.id === null ? null : AutomationId.make(current.id),
             draft,
+            routine: current.id === null ? current.routine : undefined,
           }).pipe(saved(true)),
         );
       },
@@ -825,58 +907,63 @@ export const AutomationsPage = Html.component({
       const runs = AsyncResult.getOrElse(h.queries.runs, () => null);
       const events = AsyncResult.getOrElse(h.queries.events, () => []);
 
-      return h.section
-        .class("page settings-page")
-        .children(
-          h.div
-            .class("page-head")
-            .children(
-              h.div
-                .class("page-head-text")
-                .children(
-                  h.h1.class("page-title").children("Automations"),
-                  h.p
-                    .class("page-sub")
-                    .children(
-                      "Work that agents start by themselves, at a time or when something happens in this project.",
-                    ),
-                ),
-              model.form !== null
-                ? null
-                : h.button
-                    .class("button button-primary")
-                    .on("click", Message.ClickedNew())
-                    .children("New automation"),
-            ),
-          model.form === null ? null : form(h, model.form, list, model.notice, model.address, now),
-          model.form === null && model.notice !== null
-            ? h.p.class("save-notice").children(model.notice)
-            : null,
-          list.automations.length === 0
-            ? model.form !== null
-              ? null
-              : h.div
-                  .class("empty")
+      return h.section.class("page settings-page").children(
+        h.div
+          .class("page-head")
+          .children(
+            h.div
+              .class("page-head-text")
+              .children(
+                h.h1.class("page-title").children("Automations"),
+                h.p
+                  .class("page-sub")
                   .children(
-                    h.h2.children("No automations yet"),
-                    h.p.children(
-                      "Let an agent reproduce each new bug, look into errors from production, or update the dependencies every week.",
-                    ),
-                  )
-            : h.div
-                .class("schedule-list")
-                .children(
-                  list.automations.map((automation) =>
-                    row(h, projectId, automation, automation.id === model.shown, runs, now),
+                    "Work that agents start by themselves, at a time or when something happens in this project.",
                   ),
+              ),
+            model.form !== null
+              ? null
+              : h.button
+                  .class("button button-primary")
+                  .on("click", Message.ClickedNew())
+                  .children("New automation"),
+          ),
+        model.form === null ? null : form(h, model.form, list, model.notice, model.address, now),
+        model.form === null && model.notice !== null
+          ? h.p.class("save-notice").children(model.notice)
+          : null,
+        list.automations.length === 0
+          ? model.form !== null
+            ? null
+            : h.div
+                .class("empty")
+                .children(
+                  h.h2.children("No automations yet"),
+                  h.p.children(
+                    "Let an agent reproduce each new bug, look into errors from production, or update the dependencies every week.",
+                  ),
+                )
+          : h.div
+              .class("schedule-list")
+              .children(
+                list.automations.map((automation) =>
+                  row(h, projectId, automation, automation.id === model.shown, runs, now),
                 ),
-          eventLog(h, projectId, events, model.events, now),
-        );
+              ),
+        model.form === null
+          ? routineList(
+              h,
+              AsyncResult.getOrElse(h.queries.routines, () => []),
+            )
+          : null,
+        eventLog(h, projectId, events, model.events, now),
+      );
     },
   })
   .pipe(
     Component.provide([
       ListAutomations.layer,
+      ListRoutines.layer,
       ListAutomationRuns.layer,
       ListProjectEvents.layer,
       SaveAutomation.layer,

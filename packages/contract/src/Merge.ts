@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import { ThreadId } from "./Ids.ts";
+import { PRINCIPLES_FILES } from "./Principles.ts";
 import { Author } from "./Thread.ts";
 
 /**
@@ -33,6 +34,7 @@ export const DEFAULT_ASK_PATHS: ReadonlyArray<string> = [
   ".gitlab-ci.yml",
   ".farstep/**",
   "REVIEW.md",
+  ...PRINCIPLES_FILES,
 ];
 
 export const DEFAULT_MERGE_RULE: MergeRule = {

@@ -3484,27 +3484,35 @@ input.chip-input {
   font-size: 12px;
 }
 
-.auto-ideas {
+.auto-routines .schedule-list {
+  margin-top: 12px;
+}
+
+.auto-routine {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  color: var(--ink-3);
+  padding: 14px 16px;
+  border-top: 1px solid var(--line);
+  gap: 14px;
+}
+
+.auto-routine:first-child {
+  border-top: 0;
+}
+
+.auto-routine .auto-name {
+  flex: 1;
+}
+
+.auto-about {
+  color: var(--ink-2);
   font-size: 13px;
-  gap: 8px;
 }
 
-.auto-idea {
-  padding: 5px 11px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: none;
-  color: var(--ink);
-  cursor: pointer;
-  font: inherit;
-}
-
-.auto-idea:hover {
-  background: var(--sunken);
+.auto-routine-buttons {
+  display: flex;
+  flex: none;
+  gap: 6px;
 }
 
 .auto-filters {
@@ -6356,6 +6364,28 @@ input.search-input:focus {
 
   .plug-uses .button-row {
     grid-column: 2 / -1;
+  }
+
+  .offer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .offer .button-row {
+    align-self: flex-end;
+  }
+
+  .auto-routine {
+    flex-wrap: wrap;
+  }
+
+  .auto-routine .auto-name {
+    flex-basis: calc(100% - 48px);
+  }
+
+  .auto-routine-buttons {
+    margin-left: 48px;
   }
 
   .auto-open {
@@ -10143,6 +10173,43 @@ a.game:hover .game-logo-image img {
   display: grid;
   gap: 12px;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* ---------- One question by Farstep, over the message box ---------- */
+
+.offer {
+  display: flex;
+  max-width: var(--composer-width);
+  align-items: center;
+  margin: 0 auto 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-control);
+  font-size: 13.5px;
+  gap: 16px;
+  pointer-events: auto;
+}
+
+.offer-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.offer-title {
+  font-weight: 600;
+}
+
+.offer-about {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.offer .button-row {
+  flex: none;
 }
 
 /* ---------- The agent's tasks, over the message box ---------- */

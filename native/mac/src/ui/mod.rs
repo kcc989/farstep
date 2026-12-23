@@ -30,6 +30,7 @@ mod page;
 pub mod parts;
 mod plugins;
 mod preferences;
+mod principles;
 mod projects;
 mod prose;
 mod reactions;

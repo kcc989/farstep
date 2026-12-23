@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { FOLLOW } from "./Principles.ts";
 
 /**
  * The system prompt every model gets, whatever its provider, and how a running
@@ -83,6 +84,7 @@ You can read the project's code here with \`read\`, \`grep\` and \`glob\`, under
 /** Code work, for worker threads. */
 const CODE = `# Code
 - Read the code around a change first, and follow the repository's own instructions (AGENTS.md, CLAUDE.md, README). Write code that looks like its neighbors: same naming, idiom and amount of comments.
+- ${FOLLOW}
 - Make the smallest change that solves the whole task. Leave unrelated code alone; name a problem you notice instead of fixing it unasked.
 - Before you report done, run a real check that exercises the change: the tests, the type check, the build or the command itself. If none can run, say which one did not run and why.
 - Fix causes, not symptoms. Never weaken, skip or special-case a test to make it pass. If a test is wrong, say so.`;
