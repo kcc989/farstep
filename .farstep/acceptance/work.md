@@ -1,0 +1,29 @@
+# Issues, memory and context
+
+## An issue is written, changed and closed
+
+In a new project, make an issue "Fix the login" with the description "The button does nothing." Change its title to "Fix the login page". Close it. It is no longer among the open issues, and you can still find it among the closed ones.
+
+## An issue keeps its Markdown
+
+In a new project, make an issue with a description that has a heading, a list of three items and a line of code in backticks. When you open the issue, they show as a heading, a list and code, not as raw characters.
+
+## Memory is added and found
+
+In a new project, open the project's memory in its settings. Add a memory "Deploy day" with the text "We deploy on Tuesdays." Search for "Tuesdays". The memory is found. Reload the page. It is still there.
+
+## A memory can be changed and brought back
+
+In a new project's memory, add "Colors" with the text "Use blue." Change the text to "Use green." Open the file's history and bring back the older version. The memory says "Use blue." again.
+
+## A file is added to the project's context
+
+In a new project, open the Context tab. Add a note or text file with some words of your own. It is in the list, and you can open it and read your words.
+
+## An automation is made, turned off and removed
+
+In a new project, open the project settings, Automations. Make one that runs every Monday at 9:00 with the prompt "Say hello." It is in the list with its schedule in words. Turn it off. Reload: it is still off. Remove it. The list no longer has it.
+
+## A rule for a tool is kept
+
+In a new project, open the project settings, Agent controls. Set "Run shell commands" to Ask. Reload. It is still Ask. The other tools did not change.

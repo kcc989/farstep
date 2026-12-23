@@ -330,6 +330,9 @@ const removeOnStop = (stage: string) => {
 
 /* ---------- run ---------- */
 
+/** These use the web app in a browser. The others talk to the server. */
+const PLAYS = new Set(["scenarios", "search"]);
+
 const check = async (config: TestConfig, { stage, env }: Running) => {
   const failed: Array<string> = [];
 
@@ -337,7 +340,11 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
     if (inCi) say(`::group::${name}`);
 
     const passed = await bun(
-      ["scripts/acceptance.ts", name, ...(name === "vault" ? [stage] : [])],
+      [
+        PLAYS.has(name) ? "scripts/play.ts" : "scripts/acceptance.ts",
+        name,
+        ...(name === "vault" ? [stage] : []),
+      ],
       {
         ...env,
         FARSTEP_DEBUG: name === "smoke" ? "1" : "",
