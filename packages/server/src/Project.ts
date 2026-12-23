@@ -7,7 +7,14 @@ import {
 } from "@farstep/contract/Controls";
 import { type ModelChoice, offerFor, offersOf } from "@farstep/contract/Credential";
 import { type AutomationDraft, type EventDraft, OUTSIDE } from "@farstep/contract/Automation";
-import { AutomationId, IssueId, McpConnectionId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import {
+  AutomationId,
+  type GoalId,
+  IssueId,
+  McpConnectionId,
+  ProjectId,
+  ThreadId,
+} from "@farstep/contract/Ids";
 import {
   CONTEXT_HOST,
   activityOf,
@@ -49,7 +56,8 @@ import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Runs from "./lib/Runs.ts";
 import type { Finding, ReviewAgent } from "@farstep/contract/ReviewAgent";
-import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
+import type { GoalAction, GoalDraft } from "@farstep/contract/Goal";
+import { Issue, issueTask, sortIssues, withIds } from "@farstep/contract/Issue";
 import {
   Author,
   Entry,
@@ -70,6 +78,8 @@ import type * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
+import * as GoalRuns from "./lib/GoalRuns.ts";
+import * as Goals from "./lib/Goals.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
 import * as Keys from "./lib/Keys.ts";
@@ -116,6 +126,16 @@ interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
 }
 
+/** Takes the next steps of the project's goal; set once the goals exist. */
+interface GoalRunner {
+  run: Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** What makes an issue: people give a title and a description, the planner of a goal the rest. */
+export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
+  readonly criteria?: ReadonlyArray<string> | undefined;
+};
+
 /** Runs what an automation or its timer starts; set once the automations exist. */
 interface AutomationRunner {
   tick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
@@ -143,6 +163,9 @@ const TurnRoutes = Schema.Array(
 
 /** Issues that one thread's agent may create in an hour. */
 const AGENT_ISSUE_LIMIT = 20;
+
+/** Marks a thread that checks a goal. */
+const checkerKey = (threadId: string) => `goal-checker:${threadId}`;
 
 /** An agent's request that this project does not take, and why. */
 const refused = (reason: string) => ({ ok: false as const, reason });
@@ -1066,6 +1089,7 @@ This project is shared, so it has no general memory: use only the project scope,
           // What changes from message to message comes last: a provider's cache keeps the rest.
           const sections: ReadonlyArray<Prompt.Section> = [
             { key: "role", text: `# Your role\n${role}` },
+            ...(kind === "orchestrator" ? [{ key: "goals", text: Goals.GOAL_GUIDE }] : []),
             ...team,
             { key: "preferences", text: prefs },
             {
@@ -1159,6 +1183,28 @@ This project is shared, so it has no general memory: use only the project scope,
 
       const contextFor = (kind: "orchestrator" | "worker", author?: Author) =>
         Effect.andThen(settleMove, contextNow(kind, author));
+
+      /** A worker's context, or that of the thread that checks a goal. */
+      const contextOfThread = (threadId: string, author?: Author) =>
+        Effect.gen(function* () {
+          const context = yield* contextFor("worker", author);
+
+          if (!(yield* isChecker(threadId))) return context;
+
+          return {
+            ...context,
+            sections: context.sections.map((section) =>
+              section.key === "role"
+                ? { ...section, text: `# Your role\n${Goals.CHECKER_ROLE}` }
+                : section,
+            ),
+          };
+        });
+
+      const isChecker = (threadId: string) =>
+        kv
+          .get(Schema.Boolean, checkerKey(threadId))
+          .pipe(Effect.map(Option.getOrElse(() => false)));
 
       const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
@@ -1299,7 +1345,7 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* worker.send(
             task,
             requestId,
-            yield* contextFor("worker", author),
+            yield* contextOfThread(id, author),
             undefined,
             attachments,
             author,
@@ -1475,7 +1521,7 @@ This project is shared, so it has no general memory: use only the project scope,
             return project.orchestratorId;
           }),
         tellThread: (id, work) =>
-          contextFor("worker").pipe(
+          contextOfThread(id).pipe(
             Effect.flatMap((context) =>
               threads
                 .getByName(id)
@@ -1523,7 +1569,7 @@ This project is shared, so it has no general memory: use only the project scope,
           if (!(yield* automations.emit(draft, chain))) return;
 
           if (draft.name === "change.merged" && draft.threadId !== null)
-            yield* closeIssueOf(draft.threadId);
+            yield* Effect.andThen(closeIssueOf(draft.threadId), goals.nudge);
         });
 
       /** The automations that led to what a thread's agent does now. */
@@ -1547,6 +1593,15 @@ This project is shared, so it has no general memory: use only the project scope,
 
       const saveIssue = (issue: Issue) =>
         kv.put(Issue, `issue:${issue.id}`, issue).pipe(Effect.as(issue));
+
+      const changeIssue = (id: IssueId, change: Partial<Issue>) =>
+        Effect.gen(function* () {
+          const issue = yield* issueOf(id);
+
+          return issue === null
+            ? null
+            : yield* saveIssue({ ...issue, ...change, updatedAt: Date.now() });
+        });
 
       /** A thread's change merged: the issue it worked on is done. */
       const closeIssueOf = (threadId: ThreadId) =>
@@ -1902,7 +1957,7 @@ This project is shared, so it has no general memory: use only the project scope,
               .send(
                 task,
                 requestId,
-                yield* contextFor("worker"),
+                yield* contextOfThread(target.id),
                 undefined,
                 asked.attachments,
                 asked.author,
@@ -2000,6 +2055,106 @@ This project is shared, so it has no general memory: use only the project scope,
 
           return { summary, issue: saved };
         });
+
+      /* ---------- goals ---------- */
+
+      // The callback is made before the goals that it runs, so it reads them here.
+      const goalRunner: GoalRunner = { run: Effect.void };
+
+      const goalTick = yield* Alchemy.makeCallback(
+        "goal",
+        Effect.fn(function* () {
+          yield* goalRunner.run;
+        }),
+      );
+
+      const goals = GoalRuns.make({
+        kv,
+        now: () => Date.now(),
+        newId: () => newId("goal"),
+        projectId: info.pipe(Effect.map((project) => project.id)),
+        issues,
+        closeIssue: (id) =>
+          changeIssue(id, { state: "closed" }).pipe(
+            Effect.flatMap((issue) => (issue === null ? Effect.void : emit(Events.ofIssue(issue)))),
+          ),
+        emit: (event) => emit(event),
+        threads: summaries,
+        startIssue: (id, author) =>
+          Effect.gen(function* () {
+            const issue = yield* issueOf(id);
+
+            return issue === null ? null : (yield* startIssueThread(issue, author)).summary.id;
+          }),
+        startCheck: (task, requestId, author) =>
+          Effect.gen(function* () {
+            const started = `starting:${requestId}`;
+            const before = yield* kv.get(ThreadId, started);
+            const id = Option.getOrElse(before, () => ThreadId.make(newId("thr")));
+
+            // Known as the checker before its first message, which carries its role.
+            yield* kv.put(ThreadId, started, id);
+            yield* kv.put(Schema.Boolean, checkerKey(id), true);
+
+            const thread = yield* startWorker(
+              "Check the goal",
+              task,
+              requestId,
+              "issue",
+              [],
+              author,
+            );
+
+            return thread.id;
+          }),
+        plan: (requestId, task, notice) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* threads
+              .getByName(project.orchestratorId)
+              .wake("issue", requestId, task, notice, yield* contextFor("orchestrator"));
+          }),
+        say: (text, id) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* threads
+              .getByName(project.orchestratorId)
+              .note(Entry.cases.Notice.make({ id: "", at: 0, text }), id);
+          }),
+        notify: (kind, title, body) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* tell({
+              id: newId("ntf"),
+              kind,
+              projectId: project.id,
+              threadId: project.orchestratorId,
+              title: `${project.name}: ${title}`,
+              body,
+              at: Date.now(),
+            });
+          }),
+        stopThread: (id) => threads.getByName(id).stop(null).pipe(Effect.asVoid),
+        reviewedBy: (reviewer) => reviews.reviewed(reviewer),
+        later: (name, afterMs) =>
+          goalTick
+            // `progress`: a look that plans the next one is not a failed try, so no backoff.
+            .schedule(name, { after: afterMs, payload: null, progress: Date.now() })
+            .pipe(Effect.orDie),
+      });
+
+      goalRunner.run = goals.advance;
+
+      /** Whether this thread is the project chat, which plans the goal. */
+      const isChat = (threadId: string) =>
+        info.pipe(
+          Effect.map(
+            (project) => project.orchestratorId === threadId && project.kind !== "conversation",
+          ),
+        );
 
       return {
         init: (args: ProjectInit) =>
@@ -2320,7 +2475,14 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /** Drop a deleted thread from the list. */
-        forgetThread: (threadId: ThreadId) => kv.remove(`thread:${threadId}`),
+        forgetThread: (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            const gone = (yield* summaries).find((thread) => thread.id === threadId);
+
+            yield* kv.remove(`thread:${threadId}`);
+
+            if (gone !== undefined) yield* goals.threadGone(gone);
+          }),
 
         /** Wipe this project's storage and pending jobs. The project no longer exists after. */
         erase: () =>
@@ -2352,6 +2514,10 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* kv.put(ThreadId, `landed:${next.change.repository.toLowerCase()}`, next.id);
 
             yield* Effect.forEach(Events.ofThread(previous, next), (event) => emit(event));
+
+            // Each model call sends the summary: only a new state or change moves a goal on.
+            if (previous?.state !== next.state || previous.change?.state !== next.change?.state)
+              yield* goals.nudge;
           }),
 
         reviews: (threadId: ThreadId | null) => reviews.list(threadId),
@@ -2456,7 +2622,9 @@ This project is shared, so it has no general memory: use only the project scope,
               .send(
                 text,
                 requestId,
-                yield* contextFor(kind, sender?.author),
+                yield* kind === "worker"
+                  ? contextOfThread(threadId, sender?.author)
+                  : contextFor(kind, sender?.author),
                 undefined,
                 attachments,
                 sender?.author,
@@ -2602,7 +2770,9 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* threads.getByName(target.id).send(
               `Message from the thread "${sender.title}" (id ${sender.id}):\n\n${body}`,
               requestId,
-              yield* contextFor(kind, yield* authorOf(sender.id)),
+              yield* kind === "worker"
+                ? contextOfThread(target.id, yield* authorOf(sender.id))
+                : contextFor(kind, yield* authorOf(sender.id)),
               Entry.cases.Message.make({
                 id: "",
                 at: 0,
@@ -2885,25 +3055,95 @@ This project is shared, so it has no general memory: use only the project scope,
 
         events: () => automations.events,
 
+        /** The project's goal, or null. */
+        goal: () => goals.get,
+
+        saveGoal: (id: GoalId | null, draft: GoalDraft, start: boolean, author?: Author) =>
+          goals.save(id, draft, start, author),
+
+        actOnGoal: (id: GoalId, action: GoalAction, author?: Author) =>
+          goals.act(id, action, author),
+
+        /** The project chat's agent proposes a goal, or says that it needs the owner. */
+        proposeGoal: (from: string, draft: GoalDraft) =>
+          Effect.flatMap(isChat(from), (chat) =>
+            chat ? goals.propose(draft) : Effect.succeed("only the project chat plans goals"),
+          ),
+
+        pauseGoal: (from: string, reason: string) =>
+          Effect.flatMap(isChat(from), (chat) =>
+            chat ? goals.askOwner(reason) : Effect.succeed("only the project chat plans goals"),
+          ),
+
+        /** Whether an issue that this thread's agent writes may be a step of the goal. */
+        joinGoal: (from: string) =>
+          Effect.gen(function* () {
+            return (yield* isChat(from))
+              ? yield* goals.joining
+              : refused("only the project chat plans the goal");
+          }),
+
+        /**
+         * Start an issue of the goal again when there is room; its old thread is put away.
+         * False: the issue is no step of the goal, or another thread than the chat asks.
+         */
+        startGoalIssue: (from: string, number: number) =>
+          Effect.gen(function* () {
+            const issue = (yield* issues).find((item) => item.number === number);
+
+            if (issue === undefined || !(yield* isChat(from))) return false;
+
+            if (!(yield* goals.again(issue))) return false;
+
+            const old = (yield* summaries).find((thread) => thread.id === issue.threadId);
+
+            if (old !== undefined && old.state !== "Resolved")
+              yield* threads.getByName(old.id).resolve();
+
+            return true;
+          }),
+
+        checksGoal: (threadId: string) => isChecker(threadId),
+
+        submitCheck: (threadId: string, verdicts: ReadonlyArray<Goals.Verdict>) =>
+          goals.submit(threadId, verdicts),
+
         issues: () => issues.pipe(Effect.map(sortIssues)),
 
         /** Create (id null) or change an issue. Null when the id names no issue. */
         saveIssue: (
           id: IssueId | null,
-          draft: Pick<Issue, "title" | "body">,
+          draft: IssueDraft,
           /** The thread whose agent does it. */
           from?: string,
+          goalId?: GoalId,
         ) =>
           Effect.gen(function* () {
             const now = Date.now();
+            const existing = id === null ? null : yield* issueOf(id);
 
-            if (id !== null) {
-              const existing = yield* issueOf(id);
+            // What a draft leaves out stays as it is: people edit only the words.
+            const plan = {
+              goalId: goalId ?? existing?.goalId,
+              blockedBy: draft.blockedBy ?? existing?.blockedBy,
+              criteria:
+                draft.criteria === undefined
+                  ? existing?.criteria
+                  : withIds(draft.criteria, existing?.criteria),
+            };
 
+            yield* goals.nudge;
+
+            if (id !== null)
               return existing === null
                 ? null
-                : yield* saveIssue({ ...existing, ...draft, updatedAt: now });
-            }
+                : yield* saveIssue({
+                    ...existing,
+                    title: draft.title,
+                    body: draft.body,
+                    ...plan,
+                    updatedAt: now,
+                  });
 
             // Numbers are never used again, also after a delete.
             const number =
@@ -2914,17 +3154,21 @@ This project is shared, so it has no general memory: use only the project scope,
             const issue = yield* saveIssue({
               id: IssueId.make(newId("iss")),
               number,
-              ...draft,
+              title: draft.title,
+              body: draft.body,
+              ...plan,
               state: "open",
               threadId: null,
               createdAt: now,
               updatedAt: now,
             });
 
-            yield* emit(
-              Events.ofIssue(issue),
-              from === undefined ? undefined : yield* chainNow(from),
-            );
+            // A step of the goal has its own start: an automation would do the same work twice.
+            if (goalId === undefined)
+              yield* emit(
+                Events.ofIssue(issue),
+                from === undefined ? undefined : yield* chainNow(from),
+              );
 
             return issue;
           }),
@@ -2934,6 +3178,8 @@ This project is shared, so it has no general memory: use only the project scope,
             const existing = yield* issueOf(id);
 
             if (existing === null || existing.state === state) return existing;
+
+            yield* goals.nudge;
 
             const issue = yield* saveIssue({ ...existing, state, updatedAt: Date.now() });
 
@@ -2945,7 +3191,7 @@ This project is shared, so it has no general memory: use only the project scope,
             return issue;
           }),
 
-        deleteIssue: (id: IssueId) => kv.remove(`issue:${id}`),
+        deleteIssue: (id: IssueId) => kv.remove(`issue:${id}`).pipe(Effect.andThen(goals.nudge)),
 
         /**
          * A worker thread for the issue. The thread it has already is kept while that
@@ -3021,6 +3267,7 @@ This project is shared, so it has no general memory: use only the project scope,
               return;
 
             yield* kv.put(Run, Runs.runKey(run), run);
+            yield* goals.runEnded(run);
 
             const count = Option.getOrElse(yield* kv.get(Schema.Number, "runs:count"), () => 0) + 1;
             const over = count - MAX_RUNS;

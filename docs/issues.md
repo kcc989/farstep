@@ -10,10 +10,14 @@ not copied here. Agents can read and write both kinds with their tools
   used again.
 - **Start work** starts a thread with the issue as its task. The issue then
   shows that thread's state: In progress, Ready for review.
-- When the thread's change request merges, the issue closes by itself. You can
+- When the thread's change merges, in Farstep or on GitHub, the issue closes by itself. You can
   also close, reopen, edit or delete an issue at any time.
 - An issue whose thread was resolved without a merge is open again and offers
   **Start again**.
+- An issue can have criteria (what must be true when it is done) and issues that
+  must close first. The project chat's agent sets both when it plans a goal
+  (docs/goals.md), and the open row shows them. **Start work** does not wait for
+  other issues: only a goal does.
 
 ## Changes
 
@@ -26,7 +30,6 @@ listed first, after those that need you.
 
 ## Limits
 
-- A pull request merged on GitHub does not close the issue; close it yourself.
 - No labels, comments or people on issues.
 - The Threads tab does not show the checks of a pull request on GitHub. The
   thread itself shows them.

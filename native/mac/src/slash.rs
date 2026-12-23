@@ -173,11 +173,13 @@ fn mention_rows(s: &State, query: &str) -> Vec<Row> {
 
 fn command_rows(s: &State, query: &str) -> Vec<Row> {
     let worker = matches!(s.route, Route::Thread(..));
+    let chat = matches!(s.route, Route::Project(_)) && conversation_on_show(s).is_none();
     let builtins = [
         ("stop", "/stop", "Stop the current turn", Pick::Stop),
         ("resolve", "/resolve", "Mark this thread resolved", Pick::Resolve),
         ("land", "/land", "Merge this thread's pull request or change", Pick::Land),
         ("context", "/context", "Open the project's context", Pick::Context),
+        ("goal", "/goal [outcome]", "Work toward an outcome until it is met", Pick::Insert("Goal: ".into())),
         (
             "compact",
             "/compact [instructions]",
@@ -186,7 +188,8 @@ fn command_rows(s: &State, query: &str) -> Vec<Row> {
         ),
     ];
     let builtins = (builtins.into_iter())
-        .filter(|(name, _, _, pick)| (worker || *pick != Pick::Land) && matches(query, &[name]))
+        .filter(|(name, ..)| if *name == "goal" { chat } else { worker || *name != "land" })
+        .filter(|(name, ..)| matches(query, &[name]))
         .map(|(_, label, detail, pick)| Row {
             group: "Farstep".into(),
             label: label.into(),

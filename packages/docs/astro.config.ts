@@ -63,6 +63,7 @@ export default defineConfig({
             "use/threads",
             "use/review",
             "use/issues",
+            "use/goals",
             "use/context",
             "use/memory",
             "use/artifacts",

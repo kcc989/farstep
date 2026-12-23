@@ -46,6 +46,7 @@ import {
   ProjectId,
   AutomationId,
   ScheduledTaskId,
+  GoalId,
   IssueId,
   ThreadId,
 } from "./Ids.ts";
@@ -77,6 +78,7 @@ import {
   ProjectEvent,
 } from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
+import { Goal, GoalAction, GoalLimits } from "./Goal.ts";
 import { Issue } from "./Issue.ts";
 import {
   AuthSettings,
@@ -1129,6 +1131,38 @@ const StartIssue = Rpc.make("StartIssue", {
   error: ApiError,
 });
 
+// Goals: an outcome that a project works toward until its criteria are met.
+
+/** The goal that the project works on now or worked on last; null when there is none to show. */
+const GetGoal = Rpc.make("GetGoal", {
+  payload: { projectId: ProjectId },
+  success: Schema.NullOr(Goal),
+  error: ApiError,
+});
+
+/**
+ * A person writes a goal (`goalId` null) or changes one: its outcome, criteria and limits.
+ * With `start`, a proposed or paused goal also starts.
+ */
+const SaveGoal = Rpc.make("SaveGoal", {
+  payload: {
+    projectId: ProjectId,
+    goalId: Schema.NullOr(GoalId),
+    outcome: Schema.String,
+    criteria: Schema.Array(Schema.String),
+    limits: GoalLimits,
+    start: Schema.Boolean,
+  },
+  success: Goal,
+  error: ApiError,
+});
+
+const ActOnGoal = Rpc.make("ActOnGoal", {
+  payload: { projectId: ProjectId, goalId: GoalId, action: GoalAction },
+  success: Schema.NullOr(Goal),
+  error: ApiError,
+});
+
 /** A pinned file is in every prompt of the project; other files are read on demand. */
 const PinFile = Rpc.make("PinFile", {
   payload: { projectId: ProjectId, path: Schema.String, pinned: Schema.Boolean },
@@ -1868,6 +1902,9 @@ export class Api extends RpcGroup.make(
   SetIssueState,
   DeleteIssue,
   StartIssue,
+  GetGoal,
+  SaveGoal,
+  ActOnGoal,
   ListCredentials,
   ListTeamCredentials,
   StartAuth,
