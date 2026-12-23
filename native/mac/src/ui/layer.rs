@@ -34,6 +34,7 @@ const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
             ("!", "Run a command in the thread's workspace"),
             ("@", "Files, threads and connections"),
             ("⌘.", "Model"),
+            ("⌘\\", "Review changes"),
             ("⌘;", "Side question, which adds nothing to the chat"),
             ("⌘'", "More or less detail of the agent's work"),
             ("Tab", "Use the suggested message, in an empty box"),

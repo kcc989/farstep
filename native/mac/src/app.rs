@@ -463,6 +463,8 @@ pub struct State {
     pub page: crate::page::Panel,
     /// What is open on the card of the thread's change.
     pub reviews: crate::reviews::Card,
+    /// The diff of the thread's change, open beside the chat.
+    pub review: Option<Box<crate::review::Pane>>,
     /// Review agents in the project's settings.
     pub review_agents: crate::reviews::Agents,
 }
@@ -683,6 +685,7 @@ impl Default for State {
             page: crate::page::Panel::default(),
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
+            review: None,
             review_agents: crate::reviews::Agents::default(),
             automations: crate::automations::Page::default(),
             repo_picker: None,
@@ -765,6 +768,8 @@ pub enum Update {
     Edits(crate::edits::News),
     /// What a job on reviews or review agents brought back.
     Reviews(crate::reviews::News),
+    /// What a job of the review pane brought back.
+    Review(crate::review::News),
     /// The section Automations of the project's settings.
     Automations(crate::automations::News),
     /// A site's icon arrived, for this host.
@@ -942,6 +947,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.merging = crate::merging::Panel::default();
         s.page = crate::page::Panel::default();
         s.reviews = crate::reviews::Card::default();
+        crate::review::close(s);
         s.review_agents = crate::reviews::Agents::default();
         s.automations = crate::automations::Page::default();
         s.renaming = None;
@@ -973,6 +979,9 @@ pub fn navigate(s: &mut State, route: Route) {
     // screen again does not start a workspace that stopped unused.
     if opened && !s.data.entries.is_empty() {
         warm_thread(s);
+    }
+    if !opened {
+        crate::review::read_again(s);
     }
     let (sender, current) = (s.live.sender.clone(), s.live.generation.clone());
     let waker = s.live.waker.clone();
@@ -1790,6 +1799,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),
+            Update::Review(news) => crate::review::take(s, news),
             Update::Automations(news) => crate::automations::take(s, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {

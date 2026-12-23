@@ -39,6 +39,7 @@ mod plugins;
 mod projects;
 mod repos;
 mod reveal;
+mod review;
 mod reviews;
 mod rpc;
 mod sizes;
@@ -53,6 +54,7 @@ mod web_view;
 mod window;
 
 use app::{Route, State};
+use generated::contract::DiffScope;
 use generated::tokens;
 use plugins::Part;
 use rune::{AppSpec, MenuItem};
@@ -125,6 +127,15 @@ const SCENES: &[Scene] = &[
     ("review-agents", |s| open_window(s, Route::ReviewAgents("proj_farstep".into()))),
     // A change that Farstep stores, a reviewer's own thread, and a finding that is open.
     ("change", |s| open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()))),
+    // The diff of that change, and what changed since the last message.
+    ("review", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        review::show_now(s, &app::client(), DiffScope::All);
+    }),
+    ("review-turn", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
+        review::show_now(s, &app::client(), DiffScope::Turn);
+    }),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
     ("finding-open", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));

@@ -1,0 +1,506 @@
+//! The review pane (`Review.ts`): the diff of a thread's change, with comments on its lines.
+
+use rune::{El, Key, ScrollSpec, Span, TextEdit, Tx, col, el, memo, rich, row, text_input};
+
+use super::parts::{button, elevate, icon, label, quiet_button, segmented, spinner};
+use super::prose::color_of;
+use super::reviews::severity_word;
+use crate::app::State;
+use crate::beside::on_side;
+use crate::code::{language_of_path, pieces};
+use crate::generated::contract::{BranchDiff, DiffFile, DiffFileStatus, DiffScope, Finding, ReviewComment};
+use crate::generated::icons;
+use crate::generated::tokens::{self, Palette};
+use crate::review::{self, MAX_TEXT, Pane, Row, RowKind, Shown};
+use crate::theme::{mono, sans};
+
+/// `--text-meta` in the pane.
+const META: rune::tok::TextStyle = sans(tokens::TYPE_META, 18.75, 400.0);
+const CODE: rune::tok::TextStyle = mono(tokens::TYPE_CODE, 21.0, 400.0);
+const LINE: f32 = 21.0;
+
+/// The pane's width in the `room` that it shares with the chat; all of it where there is no
+/// space for both.
+pub fn width(room: f32, narrow: bool) -> f32 {
+    if narrow { room } else { (room * 0.58).min(900.0).round() }
+}
+
+fn hint(text: &str, p: &Palette) -> El {
+    label(text, META, p.ink3.c())
+}
+
+/// `.review-counts`.
+fn counts(p: &Palette, additions: f64, deletions: f64) -> El {
+    let style = mono(tokens::TYPE_META, 16.0, 400.0);
+    row().gap(6.0).child(label(format!("+{additions}"), style, p.ink2.c())).child(label(
+        format!("−{deletions}"),
+        style,
+        p.diff_del_ink.c(),
+    ))
+}
+
+/// The bar at the left of a line or a comment.
+fn bar(color: rune::Color) -> El {
+    el().w(2.0).fill(color).pin(Some(0.0), Some(0.0), None, Some(0.0))
+}
+
+/// `.review-comment`: a raised card with a bar in the signal color.
+fn card(p: &Palette) -> El {
+    let look = col().w_full().py(10.0).px(12.0).gap(8.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
+    elevate(look, p.control)
+}
+
+fn noted_card(p: &Palette) -> El {
+    // The bar follows the round corners, as an inset shadow does.
+    card(p).border_sides([0.0, 0.0, 0.0, 2.0], p.signal.c())
+}
+
+/// `.review-thread`: what stands under a line. It stays in view when the code goes sideways.
+fn under(at: f32, content: impl IntoIterator<Item = El>) -> El {
+    col().w(at).pt(8.0).pr(12.0).pb(10.0).pl(52.0).sticky_left(0.0).children(content)
+}
+
+fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
+    let (word, ink) = severity_word(finding.severity, p);
+    noted_card(p)
+        .mb(8.0)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(el().min_w(48.0).child(label(word, sans(11.5, 17.25, 600.0), ink)))
+                .child(label(&finding.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap().shrink().min_w(0.0))
+                .child(el().grow(1.0))
+                .child(hint(agent, p)),
+        )
+        .child(label(&finding.explanation, crate::theme::UI, p.ink.c()).wrap())
+}
+
+fn saved_card(p: &Palette, id: &str, comment: &ReviewComment) -> El {
+    let (edited, removed) = (comment.clone(), comment.clone());
+    let edit = quiet_button(p, "Edit")
+        .key(format!("review-edit-{id}"))
+        .on_press(move |s: &mut State, tx: &mut Tx| review::edit(s, tx, edited.clone()));
+    let remove = quiet_button(p, "Remove")
+        .key(format!("review-remove-{id}"))
+        .on_press(move |s: &mut State| review::remove_comment(s, &removed));
+    noted_card(p)
+        .child(label(&comment.text, crate::theme::UI, p.ink.c()).wrap_anywhere())
+        .child(row().gap(8.0).items_center().child(edit).child(remove))
+}
+
+/// `.review-compose`: the box for a comment on one line.
+fn comment_box(s: &State, p: &Palette, text: &TextEdit) -> El {
+    let right = s.right;
+    let input = text_input(text, crate::theme::UI)
+        .key(s.at("review-comment"))
+        .label("Comment")
+        .w_full()
+        .min_h(63.0)
+        .max_len(MAX_TEXT)
+        .placeholder("Tell the agent what to change on this line", p.ink3.c())
+        .color(p.ink.c())
+        .on_edit(move |s: &mut State| {
+            let s = s.side(right);
+            let open = s.review.as_mut().and_then(|pane| pane.editing.as_mut());
+            open.map_or(&mut s.unused_edit, |(_, text)| text)
+        })
+        .on_key_preview(move |s: &mut State, ev, tx: &mut Tx| {
+            let adds = ev.key == Key::Enter && ev.mods.cmd;
+            if adds {
+                on_side(s, right, review::add_comment);
+                tx.blur();
+            }
+            adds
+        });
+    let cancel = button(p, "Cancel", false, 32.0).key(s.at("review-cancel")).on_press(|s: &mut State| {
+        if let Some(pane) = &mut s.review {
+            pane.editing = None;
+        }
+    });
+    let add = button(p, "Add comment", true, 32.0).key(s.at("review-add"));
+    let add = if text.text.trim().is_empty() { add.opacity(0.45) } else { add.on_press(review::add_comment) };
+    let foot = row().w_full().gap(8.0).items_center().child(hint("⌘ Enter to add", p));
+    card(p).child(input).child(foot.child(el().grow(1.0)).child(cancel).child(add))
+}
+
+/// The code of one line, in the colors of its language.
+fn code(p: &Palette, text: &str, language: &str, ink: rune::Color) -> El {
+    if text.is_empty() {
+        return el().h(LINE);
+    }
+    let spans = pieces(text, language)
+        .into_iter()
+        .map(|(range, kind)| Span::new(range.start, range.end).color(color_of(kind, p)))
+        .collect();
+    rich(text.to_owned(), spans).font(CODE).color(ink)
+}
+
+/// What the lines of one file draw with.
+struct FileLook<'a> {
+    file: &'a DiffFile,
+    /// The name of the file in the keys of its controls.
+    id: String,
+    language: String,
+    comments: Vec<&'a ReviewComment>,
+    found: Vec<(&'a str, &'a Finding)>,
+    editing: Option<&'a (ReviewComment, TextEdit)>,
+    /// The width of what stands under a line.
+    under: f32,
+}
+
+fn line(s: &State, p: &Palette, look: &FileLook<'_>, index: usize, item: &Row) -> Vec<El> {
+    let number = |line: Option<u32>| {
+        let text = line.map(|line| line.to_string()).unwrap_or_default();
+        row().w(44.0).pr(8.0).justify_end().child(label(text, CODE, p.ink3.c()))
+    };
+    let Some(anchor) = item.anchor() else {
+        let head = row().w_full().mt(4.0).h(LINE).pl(88.0).pr(28.0).child(label(&item.text, CODE, p.ink3.c()));
+        return vec![head];
+    };
+    let path = &look.file.path;
+    let (sign, fill, ink) = match item.kind {
+        RowKind::Add => ("+", Some(p.diff_add.c()), p.ink.c()),
+        RowKind::Del => ("−", Some(p.diff_del.c()), p.diff_del_ink.c()),
+        RowKind::Context | RowKind::Hunk => ("", None, p.ink.c()),
+    };
+    let saved = look.comments.iter().find(|comment| review::is_at(comment, path, anchor));
+    let editing = look.editing.filter(|(comment, _)| review::is_at(comment, path, anchor));
+    let found: Vec<El> = (look.found.iter())
+        .filter(|(_, finding)| {
+            finding.path == *path && finding.side == anchor.0 && finding.line.0 == f64::from(anchor.1)
+        })
+        .map(|(agent, finding)| found_card(p, agent, finding))
+        .collect();
+    let noted = saved.is_some() || editing.is_some() || !found.is_empty();
+    let comment = review::comment_on(path, anchor, &item.text);
+    let mark =
+        row().size(18.0, 18.0).center().radius(6.0).fill(p.ink.c()).child(icon(&icons::PLUS_W24, 12.0, p.on_ink.c()));
+    let line = row()
+        .key(format!("review-line-{}-{index}", look.id))
+        .label("Comment on this line")
+        .w_full()
+        .h(LINE)
+        .pr(6.0)
+        .items_center()
+        .hover_group()
+        .child(number(item.old))
+        .child(number(item.new))
+        .child(row().w(22.0).justify_center().child(label(sign, CODE, p.ink3.c())))
+        .child(code(p, &item.text, &look.language, ink))
+        .child(el().grow(1.0).min_w(8.0))
+        .child(mark.group_opacity(0.0, 1.0).sticky_right(6.0))
+        .child(if noted { bar(p.signal.c()) } else { bar(p.ink3.c()).group_opacity(0.0, 1.0) })
+        .on_press(move |s: &mut State, tx: &mut Tx| review::edit(s, tx, comment.clone()));
+    let mut lines = vec![match fill {
+        Some(fill) => line.fill(fill),
+        None => line,
+    }];
+    if !found.is_empty() {
+        lines.push(under(look.under, found));
+    }
+    if let Some((_, text)) = editing {
+        lines.push(under(look.under, [comment_box(s, p, text)]));
+    } else if let Some(comment) = saved {
+        lines.push(under(look.under, [saved_card(p, &format!("{}-{index}", look.id), comment)]));
+    }
+    lines
+}
+
+/// `.review-file`: the head of a file, and its lines unless it is closed.
+fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) -> El {
+    let file = look.file;
+    let closed = pane.is_closed(&file.path, rows.len());
+    let name = match &file.previous_path {
+        Some(before) => format!("{before} → {}", file.path),
+        None => file.path.clone(),
+    };
+    let status = match file.status {
+        DiffFileStatus::Added => Some("Added"),
+        DiffFileStatus::Modified => None,
+        DiffFileStatus::Removed => Some("Deleted"),
+        DiffFileStatus::Renamed => Some("Renamed"),
+    };
+    let noted = match look.comments.len() {
+        0 => None,
+        1 => Some("1 comment".to_owned()),
+        count => Some(format!("{count} comments")),
+    };
+    let path = file.path.clone();
+    let head = row()
+        .key(format!("review-file-{}", look.id))
+        .w_full()
+        .h(38.0)
+        .pr(12.0)
+        .pl(10.0)
+        .gap(8.0)
+        .items_center()
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .sticky_top(0.0)
+        .child(icon(if closed { &icons::CHEVRON_RIGHT_W22 } else { &icons::CHEVRON_DOWN_W22 }, 14.0, p.ink3.c()))
+        .child(label(name, mono(12.5, 16.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate().elide_head())
+        .children(status.map(|text| hint(text, p)))
+        .children(noted.map(|text| label(text, META, p.signal.c())))
+        .child(el().grow(1.0))
+        .child(counts(p, file.additions.0, file.deletions.0))
+        .on_press(move |s: &mut State| review::toggle_file(s, &path));
+    let empty = |text: &str| row().w_full().pt(10.0).px(14.0).pb(12.0).child(hint(text, p).wrap());
+    let body = if closed {
+        None
+    } else if file.patch.is_none() {
+        Some(empty("No text diff: a binary file, a rename with no edits, or a file too large to show."))
+    } else if rows.is_empty() {
+        Some(empty("No changed lines."))
+    } else {
+        let lines = || {
+            let lines = rows.iter().enumerate().flat_map(|(index, item)| line(s, p, look, index, item));
+            row().w_full().pt(4.0).pb(8.0).scroll_x().child(col().grow(1.0).children(lines))
+        };
+        // Only the file with the open comment box is built again while the person types.
+        Some(if look.editing.is_some() {
+            lines()
+        } else {
+            let comments: Vec<_> =
+                look.comments.iter().map(|item| (item.line.0.to_bits(), item.side, &item.text)).collect();
+            let found: Vec<_> = look.found.iter().map(|(_, finding)| (&finding.id, &finding.title)).collect();
+            let version = (&file.path, &file.patch, p.sheet.rgb, look.under.to_bits(), comments, found);
+            memo(format!("review-rows-{}", look.id), version, lines)
+        })
+    };
+    col().w_full().radius(tokens::RADIUS_CARD).fill(p.sunken.c()).border(1.0, p.line.c()).child(head).children(body)
+}
+
+fn files(s: &State, p: &Palette, pane: &Pane, diff: &BranchDiff, rows: &[Vec<Row>], width: f32) -> El {
+    let found = review::found(s, pane);
+    let note = diff.truncated.then(|| {
+        hint("This diff is large. Only the first files are shown here; the code host has the rest.", p).wrap()
+    });
+    let files = diff.files.iter().zip(rows).enumerate().map(|(index, (item, rows))| {
+        let look = FileLook {
+            file: item,
+            id: s.at(&index.to_string()),
+            language: language_of_path(&item.path),
+            comments: pane.comments.iter().filter(|comment| comment.path == item.path).collect(),
+            found: found.iter().filter(|(_, finding)| finding.path == item.path).copied().collect(),
+            editing: pane.editing.as_ref().filter(|(comment, _)| comment.path == item.path),
+            under: (width - 27.0).min(680.0),
+        };
+        file(s, p, pane, &look, rows)
+    });
+    col()
+        .key(s.at("review-files"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec { stick_bottom: false })
+        .child(col().w_full().padding(12.0).gap(10.0).children(note).children(files))
+}
+
+/// A button of the pane's head: 32px, with a quiet icon.
+fn head_button(p: &Palette, glyph: El) -> El {
+    row().size(32.0, 32.0).center().radius(tokens::RADIUS_CONTROL).hover_fill(p.sunken.c()).child(glyph)
+}
+
+fn head(s: &State, p: &Palette, pane: &Pane) -> El {
+    let title = match &pane.repository {
+        Some(repository) => format!("Review changes to {repository}"),
+        None => "Review changes".to_owned(),
+    };
+    let diff = if let Shown::Diff(diff, _) = &pane.shown { Some(diff) } else { None };
+    let sub = diff.map(|diff| {
+        let files = match diff.files.len() {
+            1 => "1 file".to_owned(),
+            count => format!("{count} files"),
+        };
+        let text = match pane.scope {
+            DiffScope::Turn => format!("Since your last message · {files}"),
+            DiffScope::All => format!("{} → {} · {files}", diff.head, diff.base),
+        };
+        let sum = |count: fn(&DiffFile) -> f64| diff.files.iter().map(count).sum::<f64>();
+        row().w_full().gap(8.0).items_center().child(hint(&text, p).shrink().min_w(0.0).truncate()).child(counts(
+            p,
+            sum(|file| file.additions.0),
+            sum(|file| file.deletions.0),
+        ))
+    });
+    let refresh = if pane.reading {
+        head_button(p, spinner(14.0, p, p.ink2.c()))
+    } else {
+        head_button(p, icon(&icons::REWIND, 15.0, p.ink3.c())).on_press(review::read)
+    };
+    let host = diff.and_then(|diff| diff.url.clone()).map(|url| {
+        head_button(p, icon(&icons::EXTERNAL, 16.0, p.ink3.c())).help("Open on the code host").on_press(
+            move |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url_redacted(&url);
+            },
+        )
+    });
+    row()
+        .w_full()
+        .min_h(56.0)
+        .py(8.0)
+        .pr(10.0)
+        .pl(16.0)
+        .gap(6.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(icon(&icons::PULL_REQUEST, 16.0, p.ink2.c()))
+        .child(
+            col()
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(0.0)
+                .pl(4.0)
+                .child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()).truncate())
+                .children(sub),
+        )
+        .child(refresh.key(s.at("review-refresh")).help("Read the diff again"))
+        .children(host)
+        .child(
+            head_button(p, icon(&icons::CLOSE, 16.0, p.ink3.c()))
+                .key(s.at("review-close"))
+                .help("Close")
+                .on_press(review::close),
+        )
+}
+
+/// `.review-foot`: comments that lost their line, the note, and Send review.
+fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
+    let right = s.right;
+    let orphans = pane.orphans();
+    let lost = match orphans.len() {
+        0 => None,
+        1 => Some("1 comment is on a line the diff no longer shows. It is still sent.".to_owned()),
+        count => Some(format!("{count} comments are on lines the diff no longer shows. They are still sent.")),
+    };
+    let lost = lost.map(|text| {
+        let lines = orphans.into_iter().enumerate().map(|(index, comment)| {
+            let removed = comment.clone();
+            let at = format!("{}:{}", comment.path, comment.line.0);
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(label(at, mono(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+                .child(label(&comment.text, META, p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
+                .child(
+                    quiet_button(p, "Remove")
+                        .key(s.at(&format!("review-orphan-{index}")))
+                        .on_press(move |s: &mut State| review::remove_comment(s, &removed)),
+                )
+        });
+        col()
+            .key(s.at("review-orphans"))
+            .w_full()
+            .max_h(120.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(col().w_full().gap(4.0).child(hint(&text, p).wrap()).children(lines))
+    });
+    let note = text_input(&pane.note, crate::theme::UI)
+        .key(s.at("review-note"))
+        .label("Note for the whole review")
+        .w_full()
+        .min_h(38.0)
+        .max_h(120.0)
+        .py(8.0)
+        .px(10.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .max_len(MAX_TEXT)
+        .placeholder("Add a note for the whole review (optional)", p.ink3.c())
+        .color(p.ink.c())
+        .on_edit(move |s: &mut State| {
+            let s = s.side(right);
+            s.review.as_mut().map_or(&mut s.unused_edit, |pane| &mut pane.note)
+        });
+    let waits = match (&pane.notice, pane.comments.len()) {
+        (Some(notice), _) => label(notice, META, p.danger.c()),
+        (None, 0) => hint("Click a line to comment on it.", p),
+        (None, 1) => hint("1 comment waits to be sent.", p),
+        (None, count) => hint(&format!("{count} comments wait to be sent."), p),
+    };
+    let send = button(p, if pane.sending { "Sending" } else { "Send review" }, true, 36.0).key(s.at("review-send"));
+    let send = if pane.is_ready() { send.on_press(review::send) } else { send.opacity(0.45) };
+    col()
+        .w_full()
+        .pt(10.0)
+        .pr(12.0)
+        .pb(12.0)
+        .pl(16.0)
+        .gap(8.0)
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+        .border_layout()
+        .children(lost)
+        .child(note)
+        .child(
+            row().w_full().gap(8.0).items_center().child(waits.wrap().grow(1.0).flex_basis(0.0).min_w(0.0)).child(send),
+        )
+}
+
+/// `.review`.
+pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
+    let empty = |text: &str| {
+        row()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .padding(24.0)
+            .center()
+            .child(label(text, crate::theme::UI, p.ink3.c()).wrap())
+    };
+    let body = match &pane.shown {
+        Shown::Reading => empty("Reading the diff"),
+        Shown::Failed => empty("The diff could not be read."),
+        Shown::Nothing(problem) => empty(problem.as_deref().unwrap_or("There is no diff yet.")),
+        Shown::Diff(diff, _) if diff.files.is_empty() => empty(&match pane.scope {
+            DiffScope::Turn => "No changes since your last message.".to_owned(),
+            DiffScope::All => format!("No changes on {} against {} yet.", diff.head, diff.base),
+        }),
+        Shown::Diff(diff, rows) => files(s, p, pane, diff, rows, width),
+    };
+    let scopes = [(DiffScope::All, "All changes"), (DiffScope::Turn, "Last turn")];
+    let scope = row()
+        .w_full()
+        .py(10.0)
+        .px(16.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(segmented(p, &scopes, pane.scope, review::pick_scope));
+    col()
+        .key(s.at("review"))
+        .w(width)
+        .h_full()
+        .fill(p.sheet.c())
+        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+        .border_layout()
+        .child(head(s, p, pane))
+        .child(scope)
+        .child(body)
+        .child(foot(s, p, pane))
+}
+
+/// The buttons on a change's card, and in the rail before there is a change: one for each
+/// repository that the thread changed.
+pub fn openers(p: &Palette, thread: &crate::generated::contract::ThreadSummary) -> Vec<El> {
+    if !review::can_open(thread) {
+        return Vec::new();
+    }
+    let opener = |text: &str, key: String, repository: Option<String>| {
+        button(p, text, false, 36.0)
+            .key(key)
+            .grow(1.0)
+            .help("Read the diff and comment on lines")
+            .on_press(move |s: &mut State| review::open(s, repository.clone()))
+    };
+    let many = review::repositories(thread);
+    if many.is_empty() {
+        return vec![opener("Review changes", "review-open".into(), None)];
+    }
+    let many = many.into_iter();
+    many.map(|name| opener(&format!("Review {name}"), format!("review-open-{name}"), Some(name.to_owned()))).collect()
+}

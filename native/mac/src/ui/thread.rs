@@ -274,18 +274,23 @@ pub fn state_label(state: ThreadState) -> &'static str {
 }
 
 /// With `split` another chat stands beside this one, and there is no room for the rail.
-pub fn view(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
+pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El {
     let project = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
     let Some(thread) = &s.data.thread else {
         return col().w_full().h_full();
     };
+    // The pane of a review takes the place of the rail, and of the chat where both do not fit.
+    let alone = s.review.is_some() && (split || room <= 660.0);
     col().w_full().h_full().child(header(s, p, project, &thread.project_id, thread, title_at)).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(main(s, p, "Reply to this thread", split))
-            .children((!split).then(|| rail(s, p, project, thread))),
+            .children((!alone).then(|| main(s, p, "Reply to this thread", split)))
+            .children(match &s.review {
+                Some(pane) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
+                None => (!split).then(|| rail(s, p, project, thread)),
+            }),
     )
 }
 
@@ -1137,15 +1142,16 @@ fn pr_card(s: &State, p: &Palette, thread: &ThreadSummary, url: &str) -> El {
         })));
     }
     card = card.child(auto_fix_row(p, thread.auto_fix == Some(true))).children(reviews::findings(s, p, thread));
-    let button = |text: &str, primary: bool| {
-        // `flex: 1` from a zero basis: equal widths unless a label needs more.
-        let base = row().grow(1.0).flex_basis(0.0).px(14.0).h(36.0).center().radius(tokens::RADIUS_BUTTON);
-        let text_ink = if primary { p.on_ink.c() } else { p.ink.c() };
-        let body = if primary { base.fill(p.ink.c()) } else { elevate(base.fill(p.raised.c()), p.control) };
-        body.child(label(text, sans(13.0, 16.0, 500.0), text_ink))
-    };
-    let actions = row().pt(4.0).gap(8.0).child(button("View on GitHub", false));
-    card = card.children(super::merging::when_ready(s, p, thread)).child(actions);
+    let actions = row().w_full().pt(4.0).gap(8.0).flex_wrap().children(super::review::openers(p, thread));
+    let host = url.to_owned();
+    let view = row().w_full().justify_center().child(
+        label("View on GitHub", sans(12.5, 18.75, 400.0), p.ink3.c()).key("pr-link").on_press(
+            move |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url_redacted(&host);
+            },
+        ),
+    );
+    card = card.children(super::merging::when_ready(s, p, thread)).child(actions).child(view);
     elevate(card, p.e1)
 }
 
@@ -1198,7 +1204,9 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c());
     panel = panel.children(match &thread.pr_url {
         Some(url) => Some(pr_card(s, p, thread, url)),
-        None => reviews::change_card(s, p, thread),
+        // Before there is a pull request, the pushed branch can be reviewed.
+        None => reviews::change_card(s, p, thread)
+            .or_else(|| super::review::openers(p, thread).pop().map(|open| row().w_full().child(open))),
     });
     // Findings can be longer than the window.
     panel.key("rail").scroll(ScrollSpec { stick_bottom: false }).child(facts)

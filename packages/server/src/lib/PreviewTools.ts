@@ -174,7 +174,7 @@ const found = (deps: Deps, name: string) =>
 /** Why the newest commit has no preview that runs. */
 const reasonOf = (preview: Preview | null) => {
   if (preview === null)
-    return "No pipeline ran for it. Previews need a connected Cloudflare account, deploys turned on in the project's settings, and a Wrangler file or a step with deploy: true.";
+    return "No pipeline ran for it. Previews need a connected Cloudflare account, deploys turned on in the project's settings, and a Wrangler file, cloudflare.config.ts or a step with deploy: true.";
 
   switch (preview.state) {
     case "building":

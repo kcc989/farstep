@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { errorsIn } from "./AppErrors.ts";
+import { settled } from "./PreviewAddress.ts";
 import { isPreviewHost, ownName, pass, type Send } from "./PreviewGate.ts";
 import { describeErrors } from "./PreviewTools.ts";
 
@@ -85,6 +86,56 @@ describe("the gate of a preview", () => {
     expect(account.metadata()).toContain("kv-of-preview");
     expect(account.metadata()).toContain("test-key");
     expect(account.metadata()).not.toMatch(/kv-production|production-database|from the change/);
+  });
+
+  it("asks again when Cloudflare fails, and does not make a second database", async () => {
+    const made: Array<{ readonly uuid: string; readonly name: string }> = [];
+
+    const send: Send = async (path, init) => {
+      if (init.method === "POST" && path.endsWith("/d1/database")) {
+        made.push({ ...JSON.parse(String(init.body)), uuid: "own" });
+
+        // The answer is lost, but the database is there.
+        return new Response("internal error", { status: 500 });
+      }
+
+      return path.includes("/d1/database?name=")
+        ? Response.json({ result: made })
+        : path.endsWith("/query")
+          ? Response.json({ result: path })
+          : new Response("no", { status: 404 });
+    };
+
+    const { response } = await pass(asked("POST", "/d1/database/production/query"), preview, send);
+
+    expect(await response.json()).toEqual({
+      result: `/accounts/${ACCOUNT}/d1/database/own/query`,
+    });
+    expect(made).toHaveLength(1);
+  });
+
+  it("is ready when its new address answers every time, also with the app's own error", async () => {
+    const said = [
+      "error code: 1042",
+      "app",
+      "error code: 1104",
+      ...Array(5).fill("error code: 1101"),
+    ];
+
+    let asks = 0;
+
+    const get = Object.assign(
+      async () => {
+        const text = said[asks++] ?? "";
+
+        return new Response(text, { status: text === "app" ? 200 : 500 });
+      },
+      { preconnect: () => undefined },
+    );
+
+    expect(await settled(["https://a.workers.dev"], 60_000, get, async () => undefined)).toBe(true);
+    expect(asks).toBe(said.length);
+    expect(await settled(["https://a.workers.dev"], 0, get)).toBe(false);
   });
 
   it("never changes what is not the preview's", async () => {

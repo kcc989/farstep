@@ -384,7 +384,7 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
             ? "scripts/play.ts"
             : "scripts/acceptance.ts",
         name,
-        ...(name === "vault" ? [stage] : []),
+        ...(name === "vault" || name === "preview" ? [stage] : []),
       ],
       {
         ...env,
