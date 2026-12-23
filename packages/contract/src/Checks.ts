@@ -18,6 +18,24 @@ export const Check = Schema.Struct({
 export type Check = typeof Check.Type;
 
 /**
+ * The running copy of a change, at an address of its own on Cloudflare. `state` is of the
+ * change's newest commit; the addresses serve `sha`, which can still be an older one.
+ * `none`: nothing of the change deploys, and `note` can say why.
+ */
+export const Preview = Schema.Struct({
+  state: Schema.Literals(["building", "ready", "failed", "none"]),
+  /** The commit that runs at the addresses; empty: none does yet. */
+  sha: Schema.String,
+  /** Its https addresses: one for each Worker, in the order they were deployed. */
+  addresses: Schema.Array(Schema.String),
+  /** Bindings it does not have, because they cannot be kept apart from production. */
+  left: Schema.Array(Schema.String),
+  note: Schema.NullOr(Schema.String),
+});
+
+export type Preview = typeof Preview.Type;
+
+/**
  * The checks of one commit. `none`: no pipeline ran on it, or the repository
  * has no checks set up. `pipelineId` opens the logs.
  */
@@ -37,7 +55,8 @@ export const CommitRef = Schema.Struct({ repository: Schema.String, sha: Schema.
 
 export type CommitRef = typeof CommitRef.Type;
 
-export const StepKind = Schema.Literals(["setup", "check", "deploy"]);
+/** `preview`: a deploy step that ran for a change, and so deployed the change's preview. */
+export const StepKind = Schema.Literals(["setup", "check", "deploy", "preview"]);
 
 export type StepKind = typeof StepKind.Type;
 
@@ -102,6 +121,9 @@ export type Action = typeof Action.Type;
 export const CHECKS_ACTION: Action = { name: "checks", on: ["push"] };
 
 export const DEPLOY_ACTION: Action = { name: "deploy", on: ["merge"] };
+
+/** Asks a pipeline of a change for the preview alone: another CI runs the checks. */
+export const PREVIEW_ONLY = "preview";
 
 export const Pipeline = Schema.Struct({
   id: Schema.String,

@@ -26,7 +26,16 @@ export const InterceptProps = Schema.TaggedUnion({
      * Set for a pipeline's step. Any branch can hold any code, so a step only reads code
      * hosts, and the secrets of Cloudflare's API go to a deploy step alone.
      */
-    ci: Schema.optional(Schema.Literals(["check", "deploy"])),
+    ci: Schema.optional(Schema.Literals(["check", "deploy", "preview"])),
+    /** The pipeline of that step, and for a change the start of its preview's names. */
+    pipeline: Schema.optional(
+      Schema.Struct({
+        store: Schema.String,
+        id: Schema.String,
+        key: Schema.String,
+        preview: Schema.NullOr(Schema.String),
+      }),
+    ),
     /** Set for a review agent: it reads code hosts, and gets no secret of the project. */
     reviewer: Schema.optional(Schema.Boolean),
   },

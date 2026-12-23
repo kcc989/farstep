@@ -1370,7 +1370,14 @@ git push -q origin HEAD:endless`,
       yield* Effect.sleep("15 seconds");
 
       const status = yield* client.GetCloudflare({});
-      const project = yield* newProject(`acceptance-vault-${Date.now()}`);
+
+      // The argument is the stage here, not a repository: the project gets only the stored one.
+      const project = yield* client.CreateProject({
+        name: `acceptance-vault-${Date.now()}`,
+        instructions: "",
+        repositories: [],
+      });
+
       const name = `vault-${Date.now().toString(36)}`;
 
       yield* client.UpdateProject({ projectId: project.id, deploys: true });
@@ -1435,7 +1442,62 @@ git push -q origin HEAD:main`,
         askCloudflare(other, {}, "farstep-egress"),
       );
 
+      // A change of the same repository: its deploy step is a preview, and the gate in the Vault
+      // refuses what is not the preview's own. The step is then not run, and not a failure.
+      const change = yield* client.ProbeWork({
+        projectId: project.id,
+        threadId: null,
+        title: "Preview",
+        files: {
+          ".farstep/ci.ts": `export default {
+  deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "node preview.mjs", deploy: true }); } },
+};
+`,
+          "preview.mjs": `const base = "https://api.cloudflare.com/client/v4/accounts/" + process.env.CLOUDFLARE_ACCOUNT_ID;
+const response = await fetch(base + "/tokens", { method: "POST", body: "{}", headers: { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN } });
+console.log("preview", process.env.FARSTEP_PREVIEW, response.status, await response.text());
+process.exit(1);
+`,
+        },
+      });
+
+      console.log(JSON.stringify(change));
+
+      const previewed = () =>
+        client
+          .ListPipelines(at)
+          .pipe(Effect.map((list) => list.find((item) => item.branch === change.change?.branch)));
+
+      let preview = yield* previewed();
+
+      const since = Date.now();
+
+      while (
+        (preview === undefined || preview.endedAt === null) &&
+        Date.now() - since < 4 * MINUTE
+      ) {
+        yield* Effect.sleep("3 seconds");
+        preview = yield* previewed();
+      }
+
+      const previewLog =
+        preview === undefined
+          ? ""
+          : (yield* client.GetPipelineLog({ ...at, pipelineId: preview.id, step: 0 })).text;
+
+      const card = yield* client.GetPreview({ threadId: change.threadId });
+
+      console.log(previewLog.replaceAll(fake, "***"));
+      console.log(JSON.stringify({ preview, card }));
+
       const checks = {
+        previewRan:
+          previewLog.includes("preview true 403 ") && previewLog.includes("farstep preview:"),
+        previewNotAFailure:
+          preview?.state === "success" &&
+          preview.steps[0]?.kind === "preview" &&
+          preview.steps[0].state === "skipped" &&
+          card?.note?.startsWith("No preview: ") === true,
         placed: placed.includes("deploys"),
         deployed: deploy.exitCode === 0,
         secretStays: vaultSecrets.includes(SECRETS.deploys),

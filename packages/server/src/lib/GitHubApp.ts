@@ -505,6 +505,46 @@ const MergeEvent = Schema.Struct({
   repository: Schema.Struct({ full_name: Schema.String }),
 });
 
+/** What happened to a pull request that has, or gets, a preview. */
+export interface PullEvent {
+  readonly slug: string;
+  readonly branch: string;
+  readonly sha: string;
+  readonly open: boolean;
+}
+
+const PullEventBody = Schema.Struct({
+  action: Schema.Literals(["opened", "reopened", "synchronize", "closed"]),
+  pull_request: Schema.Struct({
+    head: Schema.Struct({
+      ref: Schema.String,
+      sha: Schema.String,
+      repo: Schema.NullOr(Schema.Struct({ full_name: Schema.String })),
+    }),
+  }),
+  repository: Schema.Struct({ full_name: Schema.String }),
+});
+
+/**
+ * New commits of a pull request, or its end. Null for anything else, and for one from
+ * another repository: anyone can open that, and its code must not run with the project's keys.
+ */
+export const pullEventOf = (event: string, body: string): PullEvent | null => {
+  if (event !== "pull_request") return null;
+
+  const found = Option.getOrNull(
+    Schema.decodeUnknownOption(Schema.fromJsonString(PullEventBody))(body),
+  );
+
+  const slug = found?.repository.full_name ?? "";
+
+  if (found === null || found.pull_request.head.repo?.full_name !== slug) return null;
+
+  const { ref, sha } = found.pull_request.head;
+
+  return { slug, branch: ref, sha, open: found.action !== "closed" };
+};
+
 /** The merge a webhook delivery tells of, or null. */
 export const mergeOf = (event: string, body: string): Merge | null =>
   event === "pull_request"

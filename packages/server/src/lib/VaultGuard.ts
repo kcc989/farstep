@@ -39,7 +39,8 @@ export interface Asked {
 
 const escaped = (text: string) => text.replace(/[^a-z0-9]/g, "\\$&");
 
-const namesOf = (own: Own) => {
+/** Tells the names of Farstep's own resources. */
+export const namesOf = (own: Pick<Own, "prefix" | "stage">) => {
   const pattern = new RegExp(
     `^${escaped(own.prefix.toLowerCase())}-[a-z0-9-]+-${escaped(own.stage.toLowerCase())}-[a-z0-9]+$`,
   );

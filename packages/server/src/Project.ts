@@ -74,6 +74,7 @@ import {
   type Forwarded,
   type Notification,
   changesOf,
+  sameRepo,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Alchemy from "alchemy";
@@ -97,6 +98,7 @@ import * as Crypto from "./lib/Crypto.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Linear from "./lib/Linear.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
+import type { PreviewKey } from "@farstep/contract/Cloudflare";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { PROJECT_SERVER } from "./lib/ProjectMcp.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
@@ -114,6 +116,7 @@ import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as Prompt from "./lib/Prompt.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as Routing from "./lib/Routing.ts";
@@ -468,6 +471,8 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const handing = yield* Semaphore.make(1);
       /** One pass at a time: a second would take a turn that began after the first. */
       const settling = yield* Semaphore.make(1);
+      // Two requests of one deploy must not make a test key each.
+      const makingKeys = yield* Semaphore.make(1);
 
       /**
        * A project from before connections belonged to a person hands them over with their
@@ -1339,6 +1344,19 @@ This project is shared, so it has no general memory: use only the project scope,
             }),
           );
         });
+
+      /* ---------- test keys for previews ---------- */
+
+      const previewKeyList = kv.list(PreviewKeys.StoredKey, "preview-key:").pipe(
+        Effect.map((rows) =>
+          rows.map(([, { name, kind, limitUsd, updatedAt }]): PreviewKey => ({
+            name,
+            kind,
+            limitUsd,
+            updatedAt,
+          })),
+        ),
+      );
 
       /* ---------- Linear agent sessions ---------- */
 
@@ -2646,7 +2664,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 (item) =>
                   changesOf(item).some(
                     (change) =>
-                      change.repository === pipeline.repository &&
+                      sameRepo(change.repository, pipeline.repository) &&
                       change.branch === pipeline.branch,
                   ) &&
                   (fork === null || item.id === fork),
@@ -2727,6 +2745,99 @@ This project is shared, so it has no general memory: use only the project scope,
               threadId: thread.id,
               facts: { ...draft.facts, from: "team" },
             });
+          }),
+
+        previewKeys: () => previewKeyList,
+
+        /** A string is why the key was not saved. */
+        savePreviewKey: (key: Omit<PreviewKeys.StoredKey, "updatedAt">) =>
+          Effect.gen(function* () {
+            const problem = PreviewKeys.problemOf(key);
+
+            if (problem !== null) return problem;
+
+            yield* kv.put(PreviewKeys.StoredKey, `preview-key:${key.name}`, {
+              ...key,
+              value: yield* Crypto.encrypt(dataKey(), key.value.trim()).pipe(Effect.orDie),
+              limitUsd: key.kind === "openrouter" ? key.limitUsd : null,
+              updatedAt: Date.now(),
+            });
+
+            return null;
+          }),
+
+        deletePreviewKey: (name: string) => kv.remove(`preview-key:${name}`),
+
+        /** The test keys of one preview, in plain text: only for the Vault's upload. */
+        previewKeysFor: (prefix: string) =>
+          Effect.gen(function* () {
+            const keys: Record<string, string> = {};
+            const now = Date.now();
+
+            for (const [, key] of yield* kv.list(PreviewKeys.StoredKey, "preview-key:")) {
+              const value = yield* Crypto.opened(dataKey(), key.value);
+
+              if (value === null) continue;
+
+              if (key.kind === "value") {
+                keys[key.name] = value;
+                continue;
+              }
+
+              const at = `preview-made:${prefix}:${key.name}`;
+              const known = Option.getOrNull(yield* kv.get(PreviewKeys.MadeKey, at));
+
+              const kept =
+                known !== null && known.expiresAt - now > 0 && known.madeBy === key.updatedAt
+                  ? yield* Crypto.opened(dataKey(), known.value)
+                  : null;
+
+              if (known !== null && kept !== null && PreviewKeys.fresh(known, now)) {
+                keys[key.name] = kept;
+                continue;
+              }
+
+              if (known !== null) yield* PreviewKeys.endMade(dataKey(), known);
+
+              const expiresAt = PreviewKeys.expiryOf(now);
+
+              // Without the key the preview still deploys: only what needs the key fails there.
+              const made = yield* PreviewKeys.make(
+                value,
+                `Preview ${prefix}`,
+                key.limitUsd ?? 1,
+                expiresAt,
+              ).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("preview: no test key", error).pipe(Effect.as(null)),
+                ),
+              );
+
+              if (made === null) continue;
+
+              yield* kv.put(PreviewKeys.MadeKey, at, {
+                hash: made.hash,
+                value: yield* Crypto.encrypt(dataKey(), made.key).pipe(Effect.orDie),
+                maker: key.value,
+                madeBy: key.updatedAt,
+                expiresAt,
+              });
+
+              keys[key.name] = made.key;
+            }
+
+            return keys;
+          }).pipe(makingKeys.withPermits(1)),
+
+        /** A preview ended, or with null all of them: the keys that were made for it end too. */
+        endPreviewKeys: (prefix: string | null) =>
+          Effect.gen(function* () {
+            const under = prefix === null ? "preview-made:" : `preview-made:${prefix}:`;
+
+            for (const [at, made] of yield* kv.list(PreviewKeys.MadeKey, under)) {
+              yield* PreviewKeys.endMade(dataKey(), made);
+              yield* kv.remove(at);
+            }
           }),
 
         /** An error report from production. False: the address is not this project's. */

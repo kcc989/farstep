@@ -152,6 +152,9 @@ const outcome = (pipeline: Pipeline) => {
 
   if (deploy?.state === "failure") return "Deploy failed";
 
+  if (pipeline.steps.some((step) => step.kind === "preview" && step.state === "success"))
+    return "Preview deployed";
+
   return checks.length === 0
     ? null
     : `${passed} of ${checks.length} ${checks.length === 1 ? "check" : "checks"} passed`;
@@ -237,8 +240,8 @@ const stepRow = (h: H, pipeline: Pipeline, step: PipelineStep, index: number, sh
       .children(
         icon(h, STEP_GLYPH[step.state], 13, 2),
         h.span.class("pr-check-name").children(step.name),
-        step.kind === "deploy" && step.name !== "deploy"
-          ? h.span.class("repo-host").children("deploy")
+        step.kind === "preview" || (step.kind === "deploy" && step.name !== "deploy")
+          ? h.span.class("repo-host").children(step.kind)
           : null,
         h.span
           .class("pr-check-note")
@@ -314,7 +317,9 @@ const pipelineRow = (
             pipeline.addresses === undefined
               ? null
               : h.p.class("deploy-live").children(
-                  "Live at ",
+                  pipeline.steps.some((item) => item.kind === "preview")
+                    ? "Preview at "
+                    : "Live at ",
                   pipeline.addresses.map((address) =>
                     h.a
                       .key(address)

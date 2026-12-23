@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AgentEdits from "./AgentEdits.ts";
 import * as ChangeTools from "./ChangeTools.ts";
+import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import type { Body, Request, ToolCall } from "./MemoryMcp.ts";
 import * as GoalTools from "./GoalTools.ts";
@@ -136,6 +137,7 @@ export type IssueDraft = Pick<Issue, "title" | "body" | "blockedBy"> & {
 
 export interface Deps {
   readonly change: ChangeTools.Deps;
+  readonly preview: PreviewTools.Deps;
   readonly owner: OwnerTools.Deps;
   readonly edits: AgentEdits.Deps;
   readonly goals: GoalTools.Deps;
@@ -360,7 +362,12 @@ const WORK_TOOLS = [
   },
 ];
 
-const PROJECT_TOOLS = [...WORK_TOOLS, ...ChangeTools.TOOLS, ...OwnerTools.PROJECT_TOOLS];
+const PROJECT_TOOLS = [
+  ...WORK_TOOLS,
+  ...ChangeTools.TOOLS,
+  ...PreviewTools.TOOLS,
+  ...OwnerTools.PROJECT_TOOLS,
+];
 
 /** For every chat, also one that belongs to no project. */
 const CHAT_TOOLS = [...OwnerTools.CHAT_TOOLS, ...AgentEdits.TOOLS];
@@ -825,6 +832,14 @@ export const callTool = (deps: Deps, caller: Caller, call: ToolCall) =>
       return problem === null
         ? ok("The report is saved. End your turn with your final message.")
         : fail(problem);
+    }
+
+    if (isOneOf(PreviewTools.TOOLS, call.name)) {
+      const given = Schema.decodeUnknownOption(PreviewTools.Args)(call.arguments ?? {});
+
+      return Option.isNone(given)
+        ? fail(WRONG_ARGS)
+        : yield* PreviewTools.call(deps.preview, call.name, given.value);
     }
 
     if (isOneOf(ChangeTools.TOOLS, call.name)) {

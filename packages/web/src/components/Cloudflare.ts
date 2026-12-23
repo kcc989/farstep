@@ -25,6 +25,7 @@ import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { serviceButton, serviceDialog, serviceLogo, settingsRow } from "../ui/Settings.ts";
 import { whenOf } from "./Checks.ts";
+import { PreviewKeys } from "./Preview.ts";
 import { ago } from "../ui/View.ts";
 
 /**
@@ -567,6 +568,7 @@ export const DeploysPage = Html.component({
                   `A deploy is an action. ${CI_FILE} says what it does and which events start it. Without that file, each merge runs the deploy script of package.json, or Wrangler when the repository has a Wrangler file.`,
                 ),
             ),
+        on ? PreviewKeys(h, { key: "previews", props: { projectId: h.props.projectId } }) : null,
       );
     },
   })

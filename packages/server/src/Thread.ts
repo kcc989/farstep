@@ -58,6 +58,7 @@ import {
   changeAt,
   changesOf,
   mainChangeOf,
+  sameRepo,
   withChanges,
   type ThreadChange,
 } from "@farstep/contract/Thread";
@@ -372,8 +373,6 @@ const Meta = Schema.Struct({
 });
 
 type Meta = typeof Meta.Type;
-
-const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 const isStored = (repo: Repository) => repositoryHost(repo) === "farstep";
 
@@ -4862,6 +4861,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (
               change?.state !== "open" ||
+              // A pull request's checks run on its Git host. Only its preview is built here.
+              (change.url !== null && ended.pipeline.state !== "failure") ||
               summary.state === "Resolved" ||
               summary.state === "Landing" ||
               !autoFixes(summary)

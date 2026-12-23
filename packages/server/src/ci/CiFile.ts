@@ -1,3 +1,4 @@
+import { DEPLOY_ACTION, PREVIEW_ONLY } from "@farstep/contract/Checks";
 import { transform } from "sucrase";
 
 /**
@@ -38,10 +39,15 @@ export default class extends WorkerEntrypoint {
     await pipeline.listed(all.map(({ name, on }) => ({ name, on })));
 
     const events = facts.event === "merge" ? ["push", "merge"] : ["push"];
-    const picked = all.filter(({ name, on }) =>
-      asked === null ? on.some((event) => events.includes(event)) : name === asked);
+    // The deploy of a change is its preview, so it does not wait for the merge.
+    const previews = (name) => facts.preview && name === "${DEPLOY_ACTION.name}";
 
-    if (asked !== null && picked.length === 0)
+    const picked = all.filter(({ name, on }) =>
+      asked === null ? on.some((event) => events.includes(event)) || previews(name)
+      : asked === "${PREVIEW_ONLY}" && facts.preview ? previews(name)
+      : name === asked);
+
+    if (asked !== null && picked.length === 0 && !facts.preview)
       throw new Error(\`there is no action "\${asked}". It has: \${all.map(({ name }) => name).join(", ")}\`);
 
     for (const { name, run } of picked) await call(run, name);

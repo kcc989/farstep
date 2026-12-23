@@ -173,6 +173,7 @@ export const ofPipeline = (
 
   const short = `${pipeline.repository} at ${pipeline.sha.slice(0, 7)}`;
   const deploy = pipeline.steps.findLast((step) => step.kind === "deploy");
+  const preview = pipeline.steps.findLast((step) => step.kind === "preview");
   const live = pipeline.addresses?.join(", ") ?? "";
 
   const event = (name: EventDraft["name"], title: string, text: string): EventDraft => ({
@@ -193,6 +194,9 @@ export const ofPipeline = (
   if (pipeline.state === "failure") {
     const step = nameOf(pipeline);
 
+    if (preview?.state === "failure")
+      return [event("preview.failed", `Preview of ${short} failed (${step})`, failureText(ended))];
+
     return deploy?.state === "failure"
       ? [event("deploy.failed", `Deploy of ${short} failed (${step})`, failureText(ended))]
       : [event("checks.failed", `Checks of ${short} failed (${step})`, failureText(ended))];
@@ -204,6 +208,14 @@ export const ofPipeline = (
       : []),
     ...(deploy?.state === "success"
       ? [event("deploy.finished", `Deployed ${short}`, live === "" ? "" : `Live at ${live}`)]
+      : []),
+    ...(preview?.state === "success" && live !== ""
+      ? [
+          {
+            ...event("preview.ready", `Preview of ${short} is ready`, `It runs at ${live}`),
+            url: pipeline.addresses?.[0] ?? null,
+          },
+        ]
       : []),
   ];
 };

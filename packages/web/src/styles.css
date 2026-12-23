@@ -11592,6 +11592,13 @@ a.game:hover .game-logo-image img {
   overflow-wrap: anywhere;
 }
 
+.preview-open {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .deploy-live {
   display: flex;
   flex-wrap: wrap;

@@ -48,11 +48,13 @@ import {
   CloudflareConnected,
   type CloudflareCost,
   type CloudflareStatus,
+  type PreviewKey,
 } from "@farstep/contract/Cloudflare";
 import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
 import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
 import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
+import * as PreviewKeys from "../packages/server/src/lib/PreviewKeys.ts";
 import { type Controls, patchControls } from "@farstep/contract/Controls";
 import {
   ArtifactId,
@@ -3010,6 +3012,10 @@ const devChecks = (repository: string, sha: string) => {
   return found === undefined ? noChecks(repository, sha) : summaryOf(found);
 };
 
+let devPreviewKeys: ReadonlyArray<PreviewKey> = [
+  { name: "OPENROUTER_KEY", kind: "openrouter", limitUsd: 2, updatedAt: DEV_T0 },
+];
+
 let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS];
 
 addThread(
@@ -3492,6 +3498,34 @@ const handlers = Api.toLayer({
   GetChecks: ({ repository, sha }) => Effect.succeed(devChecks(repository, sha)),
   ListChecks: ({ commits }) =>
     Effect.succeed(commits.map((commit) => devChecks(commit.repository, commit.sha))),
+  GetPreview: ({ threadId }) =>
+    Effect.succeed(
+      threadId === "thr_csv" || threadId === "thr_safari"
+        ? {
+            state: threadId === "thr_csv" ? ("ready" as const) : ("building" as const),
+            sha: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+            addresses: ["https://fsp-3f9a1c7b20de-field-notes.example.workers.dev"],
+            left: [],
+            note: null,
+          }
+        : null,
+    ),
+  ListPreviewKeys: () => Effect.sync(() => devPreviewKeys),
+  SavePreviewKey: ({ name, kind, value, limitUsd }) =>
+    Effect.suspend(() => {
+      const problem = PreviewKeys.problemOf({ name, kind, value, limitUsd });
+
+      if (problem !== null) return Effect.fail(new Invalid({ message: problem }));
+
+      devPreviewKeys = [
+        ...devPreviewKeys.filter((key) => key.name !== name),
+        { name, kind, limitUsd, updatedAt: Date.now() },
+      ];
+
+      return Effect.succeed(devPreviewKeys);
+    }),
+  DeletePreviewKey: ({ name }) =>
+    Effect.sync(() => (devPreviewKeys = devPreviewKeys.filter((key) => key.name !== name))),
   ListActions: (payload) =>
     Effect.map(projectOf(payload.projectId), (project): ReadonlyArray<Action> =>
       payload.repository === "field-notes"

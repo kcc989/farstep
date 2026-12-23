@@ -263,6 +263,48 @@ export class ListChecks extends UiRpc.QueryService<ListChecks>()("farstep/ListCh
   refetchInterval: "10 seconds",
 }) {}
 
+export class GetPreview extends UiRpc.QueryService<GetPreview>()("farstep/GetPreview", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetPreview",
+  tags: [PipelinesTag],
+  staleTime: "5 seconds",
+  refetchInterval: "10 seconds",
+}) {}
+
+export const PreviewKeysTag = Query.Tag("preview-keys");
+
+export class ListPreviewKeys extends UiRpc.QueryService<ListPreviewKeys>()(
+  "farstep/ListPreviewKeys",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListPreviewKeys",
+    tags: [PreviewKeysTag],
+    staleTime: "30 seconds",
+  },
+) {}
+
+export class SavePreviewKey extends UiRpc.CommandService<SavePreviewKey>()(
+  "farstep/SavePreviewKey",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SavePreviewKey",
+    invalidates: () => [PreviewKeysTag],
+  },
+) {}
+
+export class DeletePreviewKey extends UiRpc.CommandService<DeletePreviewKey>()(
+  "farstep/DeletePreviewKey",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DeletePreviewKey",
+    invalidates: () => [PreviewKeysTag],
+  },
+) {}
+
 export class ListActions extends UiRpc.QueryService<ListActions>()("farstep/ListActions", {
   group: Api,
   client: ApiClient,
