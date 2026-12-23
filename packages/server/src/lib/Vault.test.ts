@@ -71,6 +71,22 @@ describe("the vault", () => {
     expect(await Effect.runPromise(vault.cost(false))).toMatchObject({ connected: false });
   });
 
+  it("reads errors with the installer's token, also when an admin pasted one", async () => {
+    const asked: Array<string | null> = [];
+
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      asked.push(new Headers(init.headers).get("authorization"));
+
+      return new Response("{}", { status: 403 });
+    });
+
+    const { vault } = open({ usageToken: "", deployToken: "installer" });
+
+    await Effect.runPromise(vault.adopt(old));
+    await Effect.runPromise(Effect.ignore(vault.errors({ workers: ["shop"], since: 0 })));
+    expect(asked).toEqual(["Bearer installer"]);
+  });
+
   it("connects a pasted token, and answers without it", async () => {
     const asked: Array<string> = [];
 

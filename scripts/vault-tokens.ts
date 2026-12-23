@@ -1,9 +1,11 @@
-import { type TokenUse, tokenRequest } from "./cloudflare-tokens.ts";
+import { grantOf, type TokenUse, tokenRequest } from "./cloudflare-tokens.ts";
 
 /**
  * Puts Farstep's own Cloudflare tokens on its Vault Worker, straight from here to Cloudflare as
  * secrets. They are not written to a file, and Alchemy never sees them, so its state has no copy.
- * A later deploy leaves them in place.
+ * A later deploy leaves them in place, until the code wants other permissions: then it makes a
+ * new token. Cloudflare shows only the names of secrets, so what a token may do is in the name of
+ * a second secret, with the token's id: FARSTEP_DEPLOY_TOKEN_MADE_<permissions>_<id>.
  */
 
 /** The secret of each token on the Vault Worker. Older copies have the same names in .env. */
@@ -11,6 +13,8 @@ export const SECRETS: Readonly<Record<TokenUse, string>> = {
   usage: "FARSTEP_USAGE_TOKEN",
   deploys: "FARSTEP_DEPLOY_TOKEN",
 };
+
+const MARK = "_MADE_";
 
 const USES: ReadonlyArray<TokenUse> = ["usage", "deploys"];
 
@@ -32,7 +36,10 @@ export interface Place {
   /** The name of the Vault Worker. */
   readonly worker: string;
   readonly prefix: string;
-  readonly wanted: Readonly<Record<TokenUse, boolean>>;
+  /** Null leaves the token as it is. */
+  readonly wanted: Readonly<Record<TokenUse, boolean | null>>;
+  /** Make new tokens, also when the permissions are right. */
+  readonly renew?: boolean;
   /** Tokens that an older setup saved in .env, or empty. */
   readonly old: Readonly<Record<TokenUse, string>>;
   readonly say: (text: string) => void;
@@ -55,18 +62,32 @@ export const placeTokens = async (place: Place): Promise<ReadonlyArray<TokenUse>
 
   const settled: Array<TokenUse> = [];
 
+  const names = list.result.map((secret) => secret.name);
+
+  const putSecret = (name: string, text: string) =>
+    call(secrets, {
+      method: "PUT",
+      body: JSON.stringify({ name, text, type: "secret_text" }),
+    });
+
   for (const use of USES) {
     const name = SECRETS[use];
-    const has = list.result.some((secret) => secret.name === name);
+    const has = names.includes(name);
+    const marks = names.filter((item) => item.startsWith(`${name}${MARK}`));
     const old = place.old[use];
+    const wanted = place.wanted[use];
 
-    if (!place.wanted[use]) {
+    if (wanted === null) continue;
+
+    if (!wanted) {
       const gone = has ? await call(`${secrets}/${name}`, { method: "DELETE" }) : null;
 
       if (gone !== null && !gone.success) {
         say(`Could not remove the token for ${use}: ${problem(gone)}`);
         continue;
       }
+
+      for (const mark of marks) await call(`${secrets}/${mark}`, { method: "DELETE" });
 
       if (gone !== null || old !== "")
         say(`Removed the token for ${use}. Delete "${prefix} ${use}" on Cloudflare too.`);
@@ -75,42 +96,82 @@ export const placeTokens = async (place: Place): Promise<ReadonlyArray<TokenUse>
       continue;
     }
 
-    if (has) {
+    const grant = `${name}${MARK}${grantOf(use)}_`;
+
+    if (has && place.renew !== true && marks.some((mark) => mark.startsWith(grant))) {
       settled.push(use);
       continue;
     }
 
-    let value = old;
+    if (!has && old !== "") {
+      const moved = await putSecret(name, old);
+
+      if (moved.success) {
+        say(`Moved the token for ${use}.`);
+        settled.push(use);
+      } else say(`Could not store the token for ${use}: ${problem(moved)}`);
+
+      continue;
+    }
+
+    const made = await call<{ readonly id?: string; readonly value?: string } | null>(
+      `/accounts/${place.accountId}/tokens`,
+      { method: "POST", body: JSON.stringify(tokenRequest(use, prefix, place.accountId)) },
+    );
+
+    const { id = "", value = "" } = (made.success ? made.result : null) ?? {};
 
     if (value === "") {
-      const made = await call<{ readonly value?: string }>(`/accounts/${place.accountId}/tokens`, {
-        method: "POST",
-        body: JSON.stringify(tokenRequest(use, prefix, place.accountId)),
-      });
+      say(`Could not make a token for ${use}: ${problem(made)}`);
+      say(
+        has
+          ? "The token from before stays, but it may lack a permission that this version uses."
+          : WITHOUT[use],
+      );
 
-      value = made.success ? (made.result.value ?? "") : "";
+      if (has) settled.push(use);
 
-      if (value === "") {
-        say(`Could not make a token for ${use}: ${problem(made)}`);
-        say(WITHOUT[use]);
-        continue;
-      }
-    }
-
-    const put = await call(secrets, {
-      method: "PUT",
-      body: JSON.stringify({ name, text: value, type: "secret_text" }),
-    });
-
-    if (put.success) {
-      say(old === "" ? `Made the token "${prefix} ${use}".` : `Moved the token for ${use}.`);
-      settled.push(use);
       continue;
     }
 
-    say(`Could not store the token for ${use}: ${problem(put)}`);
+    const put = await putSecret(name, value);
 
-    if (old === "") say(`Delete "${prefix} ${use}" on Cloudflare. ${WITHOUT[use]}`);
+    if (!put.success) {
+      const gone = await call(`/accounts/${place.accountId}/tokens/${id}`, { method: "DELETE" });
+
+      say(`Could not store the token for ${use}: ${problem(put)}`);
+
+      if (!gone.success) say(`Delete the newest "${prefix} ${use}" on Cloudflare.`);
+
+      if (!has) say(WITHOUT[use]);
+
+      continue;
+    }
+
+    say(`Made ${has ? "a new" : "the"} token "${prefix} ${use}".`);
+    settled.push(use);
+
+    const marked = await putSecret(`${grant}${id}`, "made");
+
+    if (!marked.success)
+      say(`Could not note its permissions, so the next deploy makes one more: ${problem(marked)}`);
+
+    // The token before this one is known by its id, so no other token can go by mistake.
+    let left = has && marks.length === 0;
+
+    for (const mark of marks) {
+      const before = mark.slice(mark.lastIndexOf("_") + 1);
+
+      const gone = await call(`/accounts/${place.accountId}/tokens/${before}`, {
+        method: "DELETE",
+      });
+
+      if (!gone.success) left = true;
+
+      await call(`${secrets}/${mark}`, { method: "DELETE" });
+    }
+
+    if (left) say(`Delete the older "${prefix} ${use}" on Cloudflare.`);
   }
 
   return settled;

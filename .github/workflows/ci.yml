@@ -8,6 +8,11 @@ on:
   pull_request:
   # A fork deploys by hand too: Actions > CI > Run workflow (docs/self-host.md).
   workflow_dispatch:
+    inputs:
+      new_tokens:
+        description: Make new Cloudflare tokens for Farstep, also when the old ones are good
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -86,6 +91,19 @@ jobs:
           FARSTEP_DOMAIN: ${{ vars.FARSTEP_DOMAIN }}
           FARSTEP_API_DOMAIN: ${{ vars.FARSTEP_API_DOMAIN }}
         run: bun alchemy deploy --stage prod --yes
+
+      # Farstep's own Cloudflare tokens (docs/self-host.md): made when one is missing or lacks a
+      # permission that this version uses. It never fails the deploy.
+      - name: Farstep's own tokens
+        if: steps.deploy.outcome == 'success' && (vars.FARSTEP_DEPLOYS != '' || vars.FARSTEP_COST != '' || github.repository_owner == 'kcc989')
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FARSTEP_NAME: ${{ vars.FARSTEP_NAME }}
+          # Upstream defaults on, forks leave the token as it is.
+          FARSTEP_DEPLOYS: ${{ vars.FARSTEP_DEPLOYS || (github.repository_owner == 'kcc989' && 'on' || '') }}
+          FARSTEP_COST: ${{ vars.FARSTEP_COST }}
+          FARSTEP_NEW_TOKENS: ${{ inputs.new_tokens }}
+        run: bun scripts/deploy-tokens.ts --stage prod
 
       # After the deploy: one real message per signed-in provider, watched live, in a chat
       # that is deleted after (docs/deploy-check.md). A chat that does not answer fails the

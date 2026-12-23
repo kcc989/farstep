@@ -199,6 +199,21 @@ a token and puts it on the `Vault` Worker, not in `.env`. Tokens that an older s
 `FARSTEP_DEPLOYS` to `on` or `off` in `.env` and run the setup again. This works with the browser sign-in, or with
 an API token that has Account API Tokens: Edit. If Cloudflare refuses, the setup goes on.
 
+When a new version of Farstep needs a permission that the tokens lack, the next deploy makes new
+ones and deletes the old ones. The browser sign-in may only make tokens, so there the setup tells
+you which one to delete. With GitHub Actions (path B), do this once:
+
+1. Add **Account API Tokens: Edit** to the token in the secret `CLOUDFLARE_API_TOKEN`. An edit on
+   Cloudflare does not change its value, so the secret stays the same.
+2. Set the repository variables `FARSTEP_DEPLOYS` and `FARSTEP_COST` to `on` or `off`. Without
+   them, the deploy leaves the tokens alone.
+
+To get new tokens at any time, run Actions > CI > Run workflow with **Make new Cloudflare tokens**.
+A token with Account API Tokens: Edit can make other tokens, so who can change the workflows of
+the repository can get all that your account allows. A refusal is a warning in the run, and the
+old token stays. A token that you pasted in the app stays the one for deploys until you press
+**Disconnect**. Errors of deployed apps are read with the new one.
+
 You can also connect an account in the app, this one or another. In the welcome flow, or in Settings > Tools >
 Cloudflare, press **Create a token on Cloudflare**, pick the account, create the
 token and paste it back. This token is not the one that deploys Farstep itself.

@@ -52,7 +52,7 @@ To add test data, look for the variable `FARSTEP_PREVIEW`. It is `true` in the d
 
 ## Errors of the deployed app
 
-Agents can read the errors of a preview and of production, with the commit that had them. Production keeps them only if its Wrangler file turns on `observability`. A Cloudflare token from before this feature cannot read logs: make a new one in **Settings > Tools > Cloudflare**.
+Agents can read the errors of a preview and of production, with the commit that had them. Production keeps them only if its Wrangler file turns on `observability`. A Cloudflare token from before this feature cannot read logs: make a new one in **Settings > Tools > Cloudflare**. If the installer made the token, the next `npx farstep update` makes the new one.
 
 ## Who can use the token
 

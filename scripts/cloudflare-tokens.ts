@@ -1,5 +1,6 @@
 import type { PermissionGroupName } from "@alchemy.run/cloudflare/ApiToken";
 import { PERMISSION_GROUPS } from "@alchemy.run/cloudflare/ApiToken";
+import { createHash } from "node:crypto";
 
 /**
  * The Cloudflare tokens that the installer makes for a Farstep, so that nobody has to paste one:
@@ -39,6 +40,10 @@ const groups = (names: ReadonlyArray<PermissionGroupName>) =>
 
     return group === undefined ? [] : [{ id: group.id }];
   });
+
+/** Changes when the permissions of a token change. */
+export const grantOf = (use: TokenUse) =>
+  createHash("sha256").update(JSON.stringify(GRANTS[use])).digest("hex").slice(0, 8).toUpperCase();
 
 /** The body of `POST /accounts/{id}/tokens`. */
 export const tokenRequest = (use: TokenUse, prefix: string, accountId: string) => {
