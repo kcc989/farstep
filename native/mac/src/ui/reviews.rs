@@ -146,7 +146,7 @@ fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
         .child(label(&item.notes, small, p.ink.c()).wrap())
         .children(shared_files(s, p, &item.shots))
         .children(output)
-        .child(label(source, small, p.ink3.c()))
+        .child(label(source, small, p.ink3.c()).wrap())
         .children(keep)
 }
 
