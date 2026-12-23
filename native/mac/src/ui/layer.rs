@@ -31,6 +31,7 @@ const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
             ("⇧Return", "New line"),
             ("↑", "Edit the last message, in an empty box"),
             ("/", "Skills and commands"),
+            ("!", "Run a command in the thread's workspace"),
             ("@", "Files, threads and connections"),
             ("⌘.", "Model"),
             ("⌘;", "Side question, which adds nothing to the chat"),

@@ -303,7 +303,7 @@ export const NewChatPage = Html.component({
                 h.div.class("composer-row").children(
                   PlusMenu(h, {
                     key: "plus",
-                    props: { projectId: null, threadId: null },
+                    props: { projectId: null, threadId: null, shell: false },
                     onEmit: {
                       Files: ({ files }) => NewChatMessage.AddedFiles({ files }),
                       Started: () => NewChatMessage.AddedFiles({ files: [] }),
