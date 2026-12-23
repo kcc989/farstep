@@ -465,6 +465,8 @@ export const Entry = Schema.TaggedUnion({
     text: Schema.String,
     /** Files that the agent shows, such as a screenshot (`share_files`). */
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    /** The output of a person's own command (`!`), which is not the agent's words. */
+    shell: Schema.optionalKey(Schema.Boolean),
     reactions,
   },
   Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },
@@ -640,9 +642,11 @@ export const sharedEntriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Sh
       User: (value) => [
         SharedEntry.cases.User.make({ id: value.id, at: value.at, text: value.text }),
       ],
-      Assistant: (value) => [
-        SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text }),
-      ],
+      // The output of a command can hold secrets, as a tool's can.
+      Assistant: (value) =>
+        value.shell === true
+          ? []
+          : [SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text })],
       ToolCall: (value) => [
         SharedEntry.cases.Tool.make({ id: value.id, at: value.at, name: value.name }),
       ],

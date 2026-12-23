@@ -2344,6 +2344,7 @@ const reply = (threadId: string, text: string) =>
           id: id("e"),
           at: Date.now(),
           text: `\`\`\`text\n(${command})\n 12 pass\n 1 fail\n\`\`\`\n\nExit code 1.`,
+          shell: true,
         }),
       );
 

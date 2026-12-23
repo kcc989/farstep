@@ -498,7 +498,7 @@ const conversationLines = (entries: ReadonlyArray<Entry>) =>
           : Team.withAuthor(value.text, value.author),
       ],
       Assistant: (value) => [
-        `You: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
+        `${value.shell === true ? "Output of the owner's command" : "You"}: ${value.text}${(value.attachments ?? []).map((file) => `\n(you shared ${file.path})`).join("")}`,
         ...(value.reactions ?? []).map(
           (item) => `${item.author?.name ?? "Owner"} reacted to that with ${item.emoji}.`,
         ),
@@ -2819,7 +2819,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const ran = { command, exitCode, output };
 
           yield* append(
-            Entry.cases.Assistant.make({ id: "", at: 0, text: ShellCommand.shown(ran) }),
+            Entry.cases.Assistant.make({
+              id: "",
+              at: 0,
+              text: ShellCommand.shown(ran),
+              shell: true,
+            }),
           );
 
           const after = yield* meta;

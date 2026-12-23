@@ -21,6 +21,7 @@ describe("shared links", () => {
       Entry.cases.ToolCall.make({ id: "3", at: 0, callId: "c", name: "bash", input: "cat .env" }),
       Entry.cases.ToolResult.make({ id: "4", at: 0, callId: "c", output: "KEY=x", isError: false }),
       Entry.cases.Assistant.make({ id: "5", at: 0, text: "Done" }),
+      Entry.cases.Assistant.make({ id: "6", at: 0, text: "KEY=x", shell: true }),
     ]);
 
     expect(shared.map((entry) => SharedEntry.guards.Tool(entry))).toEqual([false, true, false]);

@@ -2314,6 +2314,7 @@ fn write_draft(entries: &mut Vec<Entry>, id: &str, delta: &str, offset: Num) {
         text: delta.to_string(),
         attachments: None,
         reactions: None,
+        shell: None,
     });
 }
 
