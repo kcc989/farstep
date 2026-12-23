@@ -15,7 +15,8 @@ on:
         type: string
         default: "deepseek/deepseek-v4.1-flash-1214"
   # After the plays of the night (diag.yml) wrote their issues. Off until the owner sets the
-  # variable FARSTEP_FIX to "on": it deploys code that no person has read, with the deploy token.
+  # variable FARSTEP_FIX to "on": it deploys code that no person has read, with a deploy token. The
+  # job that runs this code waits until a person approves it (the environment "test").
   schedule:
     - cron: "17 8 * * *"
 
@@ -33,6 +34,7 @@ jobs:
   # Three jobs, so that no job has both the agent's code and the right to write here.
   work:
     if: github.event_name == 'workflow_dispatch' || vars.FARSTEP_FIX == 'on'
+    environment: ${{ github.ref == 'refs/heads/main' && 'production' || 'test' }}
     runs-on: ubuntu-latest
     timeout-minutes: 65
     permissions:
@@ -89,6 +91,8 @@ jobs:
   judge:
     needs: work
     if: ${{ !cancelled() && needs.work.outputs.issue != '' }}
+    # The changed code can reach what this job is given, so a person approves each run.
+    environment: test
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

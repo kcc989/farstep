@@ -13,7 +13,12 @@ bun scripts/test-deploy.ts down test-hv2k9-3fa1
 bun scripts/test-deploy.ts sweep                    # remove those whose hours are over
 ```
 
-In GitHub: put the label `diag` on a pull request, or Actions > **Test deployment** > Run
+In GitHub, a run on `main` uses the secrets of the environment `production`. A run on a branch uses
+those of the environment `test`, and waits until a person approves it: the code of the branch gets
+the Cloudflare token. Look at the change before you approve. Set up both in Settings > Environments:
+`production` allows only the branch `main`, and `test` has you as a required reviewer.
+
+To start one: put the label `diag` on a pull request, or Actions > **Test deployment** > Run
 workflow, with the settings as JSON. Runs do not wait for each other.
 
 The checks `scenarios` and `search` play the web app in a browser. They run each night, and only
@@ -85,7 +90,7 @@ production.
 The time at which a deployment may be removed is part of its name, `test-<time>-<random>`. Every
 run in GitHub first removes the ones whose time is over, and so does a schedule every six hours.
 
-To keep a deployment from GitHub, add the repository secret `FARSTEP_TEST_TOKEN`: it becomes the
+To keep a deployment from GitHub, add the secret `FARSTEP_TEST_TOKEN` to the environment: it becomes the
 owner token. The log of a run is public, so a token made there is never shown.
 
 Not removed: the previews of projects that deployed from the test deployment, and the logs that

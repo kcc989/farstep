@@ -127,16 +127,22 @@ To update later: `npx farstep update`, or in your own checkout
 ## Path B: fork and let GitHub Actions deploy
 
 1. Fork [kcc989/farstep](https://github.com/kcc989/farstep/fork). In the fork, open Actions and turn workflows on.
-2. Settings > Secrets and variables > Actions:
+2. Settings > Environments > New environment, with the name `production`. Under **Deployment
+   branches and tags**, choose **Selected branches and tags** and add `main`. Put the secrets
+   there and not in the repository's own secrets: a workflow on any branch can read those, so an
+   agent or a person who can push a branch could take the token. Add:
    - Secret `CLOUDFLARE_API_TOKEN`: the token from above.
    - Secret `FARSTEP_CLAIM_CODE`: any long random string, for example the
      output of `openssl rand -hex 12`. Keep it: you claim with it.
+
+   Then Settings > Secrets and variables > Actions > Variables:
    - Variable `CLOUDFLARE_ACCOUNT_ID`, only if the token reaches several
      accounts: the ID of the one to use (dashboard > Workers & Pages, right
      column). Without it the deploy uses the token's one account.
    - Optional variable `FARSTEP_ACCESS=on` (see Cloudflare Access below).
    - Optional variables `FARSTEP_DOMAIN` and `FARSTEP_API_DOMAIN` (see Your own
      domain below).
+
 3. Actions > CI > Run workflow on `main`. The run checks the code and deploys
    stage `prod`. Every later push to `main` deploys again, so "Sync fork"
    updates your copy.
@@ -206,14 +212,14 @@ ones and deletes the old ones. If your browser sign-in lacks the permission too,
 the browser for a new approval. The browser sign-in may only make tokens, so there the setup tells
 you which one to delete. With GitHub Actions (path B), do this once:
 
-1. Add **Account API Tokens: Edit** to the token in the secret `CLOUDFLARE_API_TOKEN`. An edit on
+1. Add **Account API Tokens: Edit** to the token in the secret `CLOUDFLARE_API_TOKEN` of the environment `production`. An edit on
    Cloudflare does not change its value, so the secret stays the same.
 2. Set the repository variables `FARSTEP_DEPLOYS` and `FARSTEP_COST` to `on` or `off`. Without
    them, the deploy leaves the tokens alone.
 
 To get new tokens at any time, run Actions > CI > Run workflow with **Make new Cloudflare tokens**.
-A token with Account API Tokens: Edit can make other tokens, so who can change the workflows of
-the repository can get all that your account allows. A refusal is a warning in the run, and the
+A token with Account API Tokens: Edit can make other tokens, so who can change the workflows on
+`main` can get all that your account allows. A refusal is a warning in the run, and the
 old token stays. A token that you pasted in the app stays the one for deploys until you press
 **Disconnect**. Errors of deployed apps are read with the new one.
 

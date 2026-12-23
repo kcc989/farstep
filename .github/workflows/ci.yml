@@ -1,7 +1,7 @@
 name: CI
 
-# One runner per run: a GitHub job bills at least a whole minute, so format,
-# lint, types, stack check, tests and (on main) the deploy share one job.
+# A GitHub job bills at least a whole minute, so format, lint, types, stack check and tests share
+# one job. The deploy is a job of its own: only it has secrets, and it runs only on main.
 on:
   push:
     branches: [main]
@@ -27,10 +27,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The addresses that the two sites are built with.
     env:
-      # Only whether the secret is set, never its value.
-      HAS_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
-      HAS_CHECK_TOKEN: ${{ secrets.FARSTEP_TOKEN != '' }}
       FARSTEP_DOCS_DOMAIN: ${{ vars.FARSTEP_DOCS_DOMAIN || (github.repository_owner == 'kcc989' && 'docs.farstep.dev' || '') }}
       FARSTEP_SITE_DOMAIN: ${{ vars.FARSTEP_SITE_DOMAIN || (github.repository_owner == 'kcc989' && 'farstep.dev' || '') }}
     steps:
@@ -59,7 +57,40 @@ jobs:
       - name: Public site
         run: bun run --cwd packages/site build
 
-      # Also on a pull request, so that a token that no longer finds it fails before the merge.
+  # The environment holds the secrets, and GitHub gives them only to main (docs/self-host.md). A
+  # secret of the repository itself goes to every branch, before anyone looks at its code.
+  deploy:
+    needs: check
+    # The upstream repo deploys only once FARSTEP_NAME is set, so a fresh copy never makes a second stack.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.repository_owner != 'kcc989' || vars.FARSTEP_NAME != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      FARSTEP_DOCS_DOMAIN: ${{ vars.FARSTEP_DOCS_DOMAIN || (github.repository_owner == 'kcc989' && 'docs.farstep.dev' || '') }}
+      FARSTEP_SITE_DOMAIN: ${{ vars.FARSTEP_SITE_DOMAIN || (github.repository_owner == 'kcc989' && 'farstep.dev' || '') }}
+    steps:
+      # Only whether each secret is set, never its value.
+      - name: Look for the secrets
+        env:
+          DEPLOY: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CHECK: ${{ secrets.FARSTEP_TOKEN }}
+        run: |
+          echo "HAS_DEPLOY_TOKEN=$([ -n "$DEPLOY" ] && echo true || echo false)" >> "$GITHUB_ENV"
+          echo "HAS_CHECK_TOKEN=$([ -n "$CHECK" ] && echo true || echo false)" >> "$GITHUB_ENV"
+          [ -n "$DEPLOY" ] || echo "::notice::Nothing was deployed. Add the secret CLOUDFLARE_API_TOKEN to the environment production (docs/self-host.md)."
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - run: bun install --frozen-lockfile
       - name: Find the Cloudflare account
         if: env.HAS_DEPLOY_TOKEN == 'true'
         env:
@@ -67,12 +98,10 @@ jobs:
           GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
         run: bash "$GITHUB_WORKSPACE/.github/cloudflare-account.sh"
 
-      # Deploy stage prod on a push to main, in the same job. Alchemy builds the
-      # workspace image during the deploy, so a broken image fails it here too.
+      # Alchemy builds the workspace image during the deploy, so a broken image fails it here too.
       - name: Deploy (stage prod)
         id: deploy
-        # The upstream repo deploys only once FARSTEP_NAME is set, so a fresh copy never makes a second stack.
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && env.HAS_DEPLOY_TOKEN == 'true' && (github.repository_owner != 'kcc989' || vars.FARSTEP_NAME != '')
+        if: env.HAS_DEPLOY_TOKEN == 'true'
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

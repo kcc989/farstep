@@ -78,7 +78,7 @@ You need only a browser. GitHub Actions builds and deploys for you.
 
 2. Create an [API token](#api-token-permissions) in the Cloudflare dashboard.
 
-3. In the fork, open **Settings > Secrets and variables > Actions** and add these:
+3. In the fork, open **Settings > Environments** and make an environment named `production`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `main`, so no other branch can read its secrets. Add these secrets and variables to it:
 
    | Name                    | Kind     | Value                                                                                                                      |
    | ----------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |

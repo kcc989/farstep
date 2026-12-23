@@ -257,7 +257,9 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
   const given = process.env["FARSTEP_TEST_TOKEN"] ?? "";
 
   if (inCi && config.keep && given === "")
-    throw new Error("To keep a deployment, add the repository secret FARSTEP_TEST_TOKEN first.");
+    throw new Error(
+      "To keep a deployment, add the secret FARSTEP_TEST_TOKEN to the environment first.",
+    );
 
   for (const [provider, name] of Object.entries(config.keys))
     if ((process.env[name] ?? "") === "")
