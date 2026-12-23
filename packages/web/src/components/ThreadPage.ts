@@ -4084,7 +4084,12 @@ export const ThreadPageNoDeps = Html.component({
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
     StartedToken: ($, { text }) =>
       $.evolve({
-        draft: (draft) => (draft.trim() === "" ? text : `${draft.trimEnd()} ${text}`),
+        draft: (draft) => {
+          if (draft.trim() === "") return text;
+
+          // A command with `!` stands at the start of a message.
+          return text === "!" ? `!${draft.trimStart()}` : `${draft.trimEnd()} ${text}`;
+        },
         slashIndex: 0,
         slashClosed: false,
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
@@ -4657,7 +4662,11 @@ export const ThreadPageNoDeps = Html.component({
                           h.div.class("composer-row").children(
                             PlusMenu(h, {
                               key: `plus-${h.props.threadId}`,
-                              props: { projectId: h.props.projectId, threadId: h.props.threadId },
+                              props: {
+                                projectId: h.props.projectId,
+                                threadId: h.props.threadId,
+                                shell: summary?.kind === "worker",
+                              },
                               onEmit: {
                                 Files: ({ files }) => ThreadPageMessage.AddedFiles({ files }),
                                 Started: ({ text }) => ThreadPageMessage.StartedToken({ text }),
@@ -4781,6 +4790,13 @@ export const ThreadPageNoDeps = Html.component({
                               .class("composer-notice")
                               .attr("role", "alert")
                               .children(model.notice),
+                        model.notice === null &&
+                          summary?.kind === "worker" &&
+                          /^\s*!(?!\[)/.test(model.draft)
+                          ? h.span
+                              .class("composer-hint")
+                              .children("Runs in the workspace. The agent sees the output.")
+                          : null,
                         h.span.class("spacer"),
                         summary === null
                           ? null

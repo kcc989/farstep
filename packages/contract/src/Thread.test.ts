@@ -6,6 +6,7 @@ import {
   Entry,
   SharedEntry,
   sharedEntriesOf,
+  shellCommand,
   type ThreadChange,
   type ThreadSummary,
   withChanges,
@@ -20,6 +21,7 @@ describe("shared links", () => {
       Entry.cases.ToolCall.make({ id: "3", at: 0, callId: "c", name: "bash", input: "cat .env" }),
       Entry.cases.ToolResult.make({ id: "4", at: 0, callId: "c", output: "KEY=x", isError: false }),
       Entry.cases.Assistant.make({ id: "5", at: 0, text: "Done" }),
+      Entry.cases.Assistant.make({ id: "6", at: 0, text: "KEY=x", shell: true }),
     ]);
 
     expect(shared.map((entry) => SharedEntry.guards.Tool(entry))).toEqual([false, true, false]);
@@ -35,6 +37,16 @@ describe("/compact", () => {
     });
     expect(compactCommand("/compacted")).toBeNull();
     expect(compactCommand("please /compact")).toBeNull();
+  });
+});
+
+describe("!", () => {
+  it("is a command at the start of a message only", () => {
+    expect(shellCommand("!bun test")).toBe("bun test");
+    expect(shellCommand(" ! ls -la\npwd ")).toBe("ls -la\npwd");
+    expect(shellCommand("!")).toBeNull();
+    expect(shellCommand("Stop! Now")).toBeNull();
+    expect(shellCommand("![shot](a.png)")).toBeNull();
   });
 });
 

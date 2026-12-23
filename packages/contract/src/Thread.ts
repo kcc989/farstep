@@ -79,6 +79,13 @@ export const compactCommand = (text: string): { readonly instructions: string | 
 };
 
 /**
+ * `!command`: a person runs a command in the thread's workspace, with no model. Null when the
+ * text is not one. A Markdown image (`![…`) is a message.
+ */
+export const shellCommand = (text: string): string | null =>
+  /^!(?!\[)\s*(\S[\s\S]*)$/.exec(text.trim())?.[1] ?? null;
+
+/**
  * A worker's change to a repository stored in Farstep: its branch against the
  * default branch. It takes the place of a pull request; the owner merges it here.
  */
@@ -458,6 +465,8 @@ export const Entry = Schema.TaggedUnion({
     text: Schema.String,
     /** Files that the agent shows, such as a screenshot (`share_files`). */
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    /** The output of a person's own command (`!`), which is not the agent's words. */
+    shell: Schema.optionalKey(Schema.Boolean),
     reactions,
   },
   Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },
@@ -633,9 +642,11 @@ export const sharedEntriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Sh
       User: (value) => [
         SharedEntry.cases.User.make({ id: value.id, at: value.at, text: value.text }),
       ],
-      Assistant: (value) => [
-        SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text }),
-      ],
+      // The output of a command can hold secrets, as a tool's can.
+      Assistant: (value) =>
+        value.shell === true
+          ? []
+          : [SharedEntry.cases.Assistant.make({ id: value.id, at: value.at, text: value.text })],
       ToolCall: (value) => [
         SharedEntry.cases.Tool.make({ id: value.id, at: value.at, name: value.name }),
       ],

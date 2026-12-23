@@ -1454,12 +1454,17 @@ button.side-row {
   pointer-events: auto;
 }
 
-.composer-notice {
+.composer-notice,
+.composer-hint {
   overflow: hidden;
   padding-left: 8px;
-  color: var(--danger);
+  color: var(--ink-3);
   font-size: 12.5px;
   text-overflow: ellipsis;
+}
+
+.composer-notice {
+  color: var(--danger);
 }
 
 .foot-button,
