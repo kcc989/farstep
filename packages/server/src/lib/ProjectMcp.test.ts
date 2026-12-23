@@ -1,6 +1,6 @@
-import type { Issue } from "@farstep/contract/Issue";
+import { type Issue, withIds } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
-import { EnvironmentId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { EnvironmentId, GoalId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -118,6 +118,7 @@ const setup = (caller: Caller, off = false) => {
 
   const approvals: Array<string> = [];
   const landed: Array<string> = [];
+  const proposed: Array<string> = [];
   const acts: Array<string> = [];
   const unused = Effect.die("not used in this test");
 
@@ -179,6 +180,19 @@ const setup = (caller: Caller, off = false) => {
       deployed: unused,
       errors: () => unused,
     },
+    goals: {
+      goal: Effect.succeed(null),
+      propose: (draft) =>
+        Effect.sync(() => {
+          proposed.push(draft.outcome);
+
+          return null;
+        }),
+      pause: () => Effect.succeed(null),
+      submit: () => Effect.succeed(null),
+      join: Effect.succeed({ ok: true, id: GoalId.make("goal_1") }),
+      again: (number) => Effect.succeed(number === 99),
+    },
     owner: {
       now: () => 0,
       remind: () => unused,
@@ -213,12 +227,16 @@ const setup = (caller: Caller, off = false) => {
       Effect.succeed({ text: `Owner: hello from ${id}`, before: before === null ? 7 : null }),
     message: (to) => Effect.succeed(to === "thr_a" ? null : "no such thread"),
     issues: Effect.sync(() => issues),
-    createIssue: (draft) =>
+    createIssue: (draft, goalId) =>
       Effect.sync(() => {
         const issue: Issue = {
           id: IssueId.make(`iss_${issues.length + 1}`),
           number: issues.length + 1,
-          ...draft,
+          title: draft.title,
+          body: draft.body,
+          goalId,
+          criteria: withIds(draft.criteria ?? []),
+          blockedBy: draft.blockedBy ?? [],
           state: "open",
           threadId: null,
           createdAt: 0,
@@ -233,14 +251,15 @@ const setup = (caller: Caller, off = false) => {
     githubRepos: ["acme/app"],
     github,
     startGithubIssue: (key, title) => Effect.succeed({ ok: true, id: key, title }),
-    saveIssue: patch,
+    saveIssue: (number, { criteria, ...draft }) =>
+      patch(number, criteria === undefined ? draft : { ...draft, criteria: withIds(criteria) }),
     setIssueState: (number, state) => patch(number, { state }),
     startIssue: () => Effect.succeed({ ok: true, id: "thr_new", title: "New" }),
   };
 
   const call = (
     name: string,
-    args: Readonly<Record<string, string | number | ReadonlyArray<string>>> = {},
+    args: Readonly<Record<string, string | number | boolean | ReadonlyArray<string | number>>> = {},
   ) =>
     Effect.runPromise(
       callTool(deps, caller, { name, arguments: args }).pipe(
@@ -248,7 +267,7 @@ const setup = (caller: Caller, off = false) => {
       ),
     );
 
-  return { acts, approvals, call, issues, landed, requests, started };
+  return { acts, approvals, call, issues, landed, proposed, requests, started };
 };
 
 it("tells the agent at once when a thread did not start", async () => {
@@ -343,6 +362,33 @@ it("says that nothing was shown when a file is not there", async () => {
   expect((await call("share_files", { paths: ["/tmp/page.png"] })).isError).toBe(false);
   expect((await call("share_files", { paths: ["/tmp/none.png"] })).text).toContain("Nothing");
   expect((await call("share_files", {})).isError).toBe(true);
+});
+
+it("lets the project chat plan a goal, and a checker only judge", async () => {
+  const chat: Caller = { threadId: "thr_chat", kind: "orchestrator" };
+  const { call, issues, proposed } = setup(chat);
+
+  expect((await call("goal_propose", { outcome: "Ship it", criteria: [" "] })).isError).toBe(true);
+  expect((await call("goal_propose", { outcome: "Ship it", criteria: ["It runs"] })).isError).toBe(
+    false,
+  );
+  expect(proposed).toEqual(["Ship it"]);
+
+  await call("issue_create", { title: "First", goal: true, criteria: ["It runs"] });
+  await call("issue_create", { title: "Second", goal: true, blockedBy: [1] });
+
+  expect(issues[0]).toMatchObject({ goalId: "goal_1", criteria: [{ id: "c1", text: "It runs" }] });
+  expect(issues[1]?.blockedBy).toEqual([1]);
+
+  const worker = setup({ threadId: "thr_a", kind: "worker" });
+
+  expect((await worker.call("goal_propose", { outcome: "A", criteria: ["B"] })).isError).toBe(true);
+  expect((await worker.call("goal_check", {})).isError).toBe(true);
+
+  const names = toolsFor({ threadId: "thr_a", kind: "worker", checks: true }).map((t) => t.name);
+
+  expect(names).toContain("goal_check");
+  expect(names).not.toContain("goal_propose");
 });
 
 it("changes only the parts of an issue that the call gives", async () => {

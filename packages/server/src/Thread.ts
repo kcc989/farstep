@@ -580,17 +580,6 @@ const stateOfReport = (report: WorkerReport): ThreadState => {
   return "WaitingOnYou";
 };
 
-const waitingReasonOf = (report: WorkerReport) => {
-  if (report.missing === true)
-    return `The agent ended its turn with no report, so check if the work is done.${report.summary === "" ? "" : ` Its last message:\n\n${report.summary}`}`;
-
-  if (report.outcome === "blocked") return report.summary;
-
-  if (report.outcome === "failed") return `Failed: ${report.failureCause ?? report.summary}`;
-
-  return null;
-};
-
 const quote = Box.quote;
 
 /** Prints the saved branch, or GitHub's default when the repository has no such branch. */
@@ -2391,7 +2380,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
-          yield* setState(stateOfReport(report), waitingReasonOf(report));
+          yield* setState(stateOfReport(report), Report.waitingReasonOf(report));
 
           if (!(yield* stands(turn))) return;
 
@@ -2555,7 +2544,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* report === null
               ? setState("Idle")
-              : setState(stateOfReport(report), waitingReasonOf(report));
+              : setState(stateOfReport(report), Report.waitingReasonOf(report));
 
             return;
           }
