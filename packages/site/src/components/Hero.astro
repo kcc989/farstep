@@ -13,26 +13,18 @@ const providers = [
 <section class="hero forest">
   <div class="wrap columns">
     <div>
-      <h1>Close your laptop. Your coding agents keep working.</h1>
+      <h1>Coding agents on any model, set up your way</h1>
       <p class="lead">
-        Each task gets its own agent and branch, in your own Cloudflare account, on the Claude or
-        ChatGPT plan you already pay for. You review the pull requests.
+        Farstep is open source and runs in your own Cloudflare account. Use the plans and keys you
+        have, give each task its own agent, and review the pull requests.
       </p>
       <Install id="hero" />
-      <ul class="needs">
-        <li>
-          Free and <a href={REPOSITORY}>open source</a>. Set up in about 10 minutes.
-        </li>
-        <li>
-          Needs macOS or Linux, and Cloudflare's $5 a month plan.{" "}
-          <a class="whole" href="#cloudflare">
-            New to Cloudflare?
-          </a>
-        </li>
-        <li>
-          Undo it with <code>npx farstep remove</code>.
-        </li>
-      </ul>
+      <p class="needs">
+        Free. Needs macOS or Linux, and Cloudflare's $5 a month plan.{" "}
+        <a class="whole" href="#install">
+          How it installs
+        </a>
+      </p>
       <ul class="logos" aria-label="Works with">
         {providers.map(([file, name]) => (
           <li>
@@ -42,9 +34,9 @@ const providers = [
         ))}
       </ul>
     </div>
-    <figure aria-label="One message in Farstep becomes three threads, each with its own result">
+    <figure aria-label="One message in Farstep becomes three threads, each on its own model">
       <div class="bar">
-        <i></i>Storefront <small>Laptop closed</small>
+        <i></i>Storefront
       </div>
       <p class="message">
         Three things today. Search takes four seconds to load. Some people can't sign in on Safari.
@@ -57,7 +49,13 @@ const providers = [
             <path d="m6.8 10.2 2.2 2.2 4.2-4.6"></path>
           </svg>
           <div>
-            <strong>Make search faster</strong>
+            <div class="title">
+              <strong>Make search faster</strong>
+              <span class="model">
+                <img src="/logos/claude.svg" alt="" width="16" height="16" />
+                Opus 5.6
+              </span>
+            </div>
             <p>Down from 4.1 seconds to 0.3. All 126 tests pass.</p>
             <p class="state">Pull request #48 is ready to merge</p>
           </div>
@@ -69,7 +67,13 @@ const providers = [
             <circle cx="16" cy="10" r="1.6"></circle>
           </svg>
           <div>
-            <strong>Update dependencies</strong>
+            <div class="title">
+              <strong>Update dependencies</strong>
+              <span class="model">
+                <img src="/logos/chatgpt.svg" alt="" width="16" height="16" />
+                GPT-6.3 Astra
+              </span>
+            </div>
             <p>Running the tests after each update.</p>
             <p class="state">Working</p>
           </div>
@@ -79,14 +83,15 @@ const providers = [
             <circle cx="10" cy="10" r="4"></circle>
           </svg>
           <div>
-            <strong>Fix sign-in on Safari</strong>
+            <div class="title">
+              <strong>Fix sign-in on Safari</strong>
+              <span class="model">
+                <img src="/logos/openrouter.svg" alt="" width="16" height="16" />
+                Gemini 4 Argon
+              </span>
+            </div>
             <p>The cookie has no expiry. How long should people stay signed in?</p>
             <p class="state">Waiting for your answer</p>
-            <p class="answers">
-              <span>7 days</span>
-              <span>30 days</span>
-              <span>Until they sign out</span>
-            </p>
           </div>
         </li>
       </ul>
@@ -106,19 +111,6 @@ const providers = [
     list-style: none;
   }
 
-  .needs {
-    margin-top: 1rem;
-  }
-
-  .needs li + li {
-    margin-top: 0.25rem;
-  }
-
-  .needs code {
-    font-size: 0.9em;
-  }
-
-  .needs code,
   .whole {
     white-space: nowrap;
   }
@@ -173,13 +165,6 @@ const providers = [
     background: var(--hue-teal);
   }
 
-  .bar small {
-    margin-left: auto;
-    color: var(--ink-2);
-    font-size: 0.875rem;
-    font-weight: 400;
-  }
-
   .message {
     width: fit-content;
     max-width: 88%;
@@ -206,6 +191,27 @@ const providers = [
     color: var(--ink);
     font-size: 1rem;
     font-weight: 600;
+  }
+
+  .title {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 1rem;
+  }
+
+  .model {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    color: var(--ink-2);
+    font-size: 0.875rem;
+  }
+
+  .model img {
+    padding: 1px;
+    border-radius: 4px;
+    background: var(--on-primary);
   }
 
   .threads svg {
@@ -236,21 +242,6 @@ const providers = [
 
   .waiting .state {
     color: var(--signal);
-  }
-
-  .answers {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem;
-    margin-top: 0.625rem;
-  }
-
-  .answers span {
-    padding: 0.25rem 0.75rem;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    color: var(--ink);
-    font-size: 0.875rem;
   }
 
   @media (max-width: 60rem) {

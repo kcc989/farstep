@@ -1,142 +1,80 @@
 ---
-import Compare from "../components/Compare.astro";
 import Hero from "../components/Hero.astro";
 import Install from "../components/Install.astro";
 import Page from "../components/Page.astro";
 import Shot from "../components/Shot.astro";
 import { DOCS, PROMPT, REPOSITORY } from "../install";
+
+const yours = [
+  [
+    "Skills and commands",
+    "Farstep reads the .claude files you have, for every provider.",
+    "/agents/skills/",
+  ],
+  ["Tools", "Connect GitHub, GitLab, Linear and your MCP servers.", "/connect/mcp/"],
+  [
+    "Rules",
+    "Choose what agents may do, what asks you first, and which hosts they reach.",
+    "/agents/controls/",
+  ],
+  [
+    "Habits",
+    "Correct an agent twice, and it can save the rule. You see the change, with Undo.",
+    "/agents/skills/#changes-by-agents",
+  ],
+] as const;
 ---
 
 <Page
-  title="Farstep: coding agents that keep working when your laptop is closed"
-  description="Open source. Each task gets its own agent and branch, in your own Cloudflare account, on the Claude or ChatGPT plan you already pay for."
+  title="Farstep: coding agents on any model, set up your way"
+  description="Open source coding agents in your own Cloudflare account. Use Claude, ChatGPT, Google Antigravity or any model on OpenRouter, and set them up your way."
   over
 >
   <Hero />
 
-  <section class="wrap wide">
-    <h2>One message, a thread for each task</h2>
+  <section class="wrap">
+    <h2>Change the model any time</h2>
     <p class="intro">
-      Start with two or three. You step in only when one has a question or a pull request.
+      Use one model for the chat and another for the code, or pick one for each thread. Add any
+      model on OpenRouter. <a href={`${DOCS}/agents/models/`}>Plans and keys that work</a>
     </p>
-    <div class="frame">
+    <div class="frame wide">
       <Shot
-        name="threads"
+        name="models"
         width={1015}
-        height={555}
-        alt="The Farstep app. One message asks for three things, a thread works on each, and a panel lists what is ready to merge."
-      />
-    </div>
-  </section>
-
-  <section class="forest answer">
-    <div class="wrap pair">
-      <div>
-        <h2>Answer from your phone</h2>
-        <p>
-          When an agent needs a decision, your phone tells you. Tap an answer and it goes on. Agents
-          work in the cloud, so your laptop can stay closed.
-        </p>
-      </div>
-      <div class="phone">
-        <Shot
-          name="question"
-          width={390}
-          height={458}
-          alt="An agent on a phone asks how long people should stay signed in, with three answers to pick from."
-        />
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap pair flip">
-    <div>
-      <h2>Merge only what you like</h2>
-      <p>
-        Read the diff, comment on a line, and the agent fixes it. Agents cannot merge into your main
-        branch unless you allow it.
-      </p>
-    </div>
-    <div class="frame">
-      <Shot
-        name="review"
-        width={587}
-        height={528}
-        alt="A diff with a comment from a review agent on one line."
+        height={760}
+        alt="The Farstep app with the model menu open. It lists Claude, Gemini and GPT models."
       />
     </div>
   </section>
 
   <section class="wrap">
-    <h2>What it costs</h2>
-    <div class="sums">
-      <p>
-        <strong>$0</strong> to Farstep. No seats, no credits, no markup on models.
-      </p>
-      <p>
-        <strong>$5</strong> a month to Cloudflare, plus use above the plan's allowance. That is
-        mostly container time while agents work. With light use by one person, the bill stays near
-        $5.
-      </p>
-      <p>
-        <strong>Your plan</strong> pays for the model. Agents share its normal limits, so start with
-        two or three tasks at a time. An API key works too.
-      </p>
-    </div>
-    <a href={`${DOCS}/deploy/usage/#what-cloudflare-bills`}>How Cloudflare bills it</a>
-  </section>
-
-  <section class="band">
-    <div class="wrap">
-      <h2>In your account, not ours</h2>
-      <Compare />
-      <h3 class="none">Farstep's servers: there are none.</h3>
-      <p class="after">
-        Your code goes to your own Cloudflare account, your Git host and the model provider you
-        choose. None of it comes to us. You decide what agents may run and which hosts they reach.{" "}
-        <a href={`${DOCS}/deploy/security/`}>Read the security page</a>
-      </p>
-    </div>
-  </section>
-
-  <section class="wrap questions">
-    <h2>Before you install</h2>
-    <div>
-      <h3 id="cloudflare">I have never used Cloudflare. What do I need?</h3>
-      <p>
-        Cloudflare is the company whose machines your agents run on. Make an account, choose the
-        Workers Paid plan ($5 a month), and turn on R2, its file storage. The installer does the
-        rest.
-      </p>
-      <h3>Can I really use my Claude or ChatGPT plan?</h3>
-      <p>
-        Yes. A Claude plan runs Claude Code itself. ChatGPT Plus and Pro work through their Codex
-        access. Your plan's limits and terms apply.{" "}
-        <a href={`${DOCS}/agents/models/`}>Compare the options</a>.
-      </p>
-      <h3>What does it do to my Cloudflare account?</h3>
-      <p>
-        It adds its own Workers, containers, storage and repositories, all with the name you choose.{" "}
-        <code>npx farstep remove</code> shows what it will delete, and asks first.
-      </p>
-      <h3>Can my team use it?</h3>
-      <p>
-        Yes. Invite people to your copy and share projects. Shared projects run on your
-        organization's API keys, not on a person's plan.{" "}
-        <a href={`${DOCS}/use/sharing/`}>How sharing works</a>.
-      </p>
-      <h3>How finished is it?</h3>
-      <p>
-        It is new and changes often. Read each change before you merge it. If something breaks,{" "}
-        <a href={`${REPOSITORY}/issues`}>open an issue</a>.
-      </p>
-    </div>
+    <h2>Make it yours</h2>
+    <ul class="list">
+      {yours.map(([name, text, path]) => (
+        <li>
+          <a href={`${DOCS}${path}`}>{name}</a>
+          <p>{text}</p>
+        </li>
+      ))}
+      <li>
+        <a href={REPOSITORY}>Source code</a>
+        <p>All of it is Apache 2.0. Fork it and change anything.</p>
+      </li>
+      <li>
+        <a href={`${DOCS}/deploy/security/`}>Hosting</a>
+        <p>
+          Farstep has no servers. Your code goes to your Cloudflare account, your Git host and the
+          model provider you choose.
+        </p>
+      </li>
+    </ul>
   </section>
 
   <section class="forest install-now" id="install">
     <div class="wrap columns">
       <div>
-        <h2>Give it your first list tonight</h2>
+        <h2>Install your copy</h2>
         <Install id="setup" />
         <p class="needs">
           On Windows, or without a terminal?{" "}
@@ -147,13 +85,21 @@ import { DOCS, PROMPT, REPOSITORY } from "../install";
           <pre tabindex="0">{PROMPT}</pre>
         </details>
       </div>
-      <ol>
-        <li>In your Cloudflare account, choose Workers Paid and turn on R2.</li>
-        <li>Run the command. You need git and Node 20 or newer.</li>
-        <li>Approve the sign-in on Cloudflare's own page.</li>
-        <li>Open the link it prints. That makes you the owner.</li>
-        <li>Connect your Claude or ChatGPT plan, and write your list.</li>
-      </ol>
+      <div>
+        <ol>
+          <li>In your Cloudflare account, choose Workers Paid and turn on R2.</li>
+          <li>
+            Run the command, and approve the sign-in on Cloudflare's own page. You need git and Node
+            20 or newer.
+          </li>
+          <li>Open the link it prints, and connect a model.</li>
+        </ol>
+        <p class="needs">
+          It takes about 10 minutes. Cloudflare costs $5 a month, plus{" "}
+          <a href={`${DOCS}/deploy/usage/#what-cloudflare-bills`}>use above the plan's allowance</a>
+          . <code>npx farstep remove</code> takes it out again.
+        </p>
+      </div>
     </div>
   </section>
 </Page>

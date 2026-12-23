@@ -238,26 +238,6 @@ main > section + section {
   margin-top: var(--gap);
 }
 
-.pair {
-  display: grid;
-  grid-template-columns: 5fr 7fr;
-  align-items: center;
-  gap: 3rem clamp(3rem, 8vw, 6.5rem);
-}
-
-.pair.flip > :first-child {
-  order: 1;
-}
-
-.pair.flip {
-  grid-template-columns: 7fr 5fr;
-}
-
-.pair p {
-  max-width: 32rem;
-  margin-top: 1.25rem;
-}
-
 .intro {
   max-width: 38rem;
   margin-top: 1rem;
@@ -267,76 +247,21 @@ main > section + section {
   margin-top: 2.5rem;
 }
 
-.answer {
-  --steps: polygon(46% 78%, 64% 78%, 64% 56%, 82% 56%, 82% 34%, 100% 34%, 100% 100%, 46% 100%);
-  padding-top: clamp(3.5rem, 7vw, 6rem);
-}
-
-.answer .pair > :first-child {
-  padding-bottom: clamp(3.5rem, 7vw, 6rem);
-}
-
-.phone {
-  align-self: end;
-  width: min(100%, 23rem);
-  margin-inline: auto;
-  overflow: hidden;
-  border: 0.5rem solid color-mix(in srgb, var(--forest) 60%, black);
-  border-bottom: 0;
-  border-radius: 2rem 2rem 0 0;
-}
-
-.band {
-  padding-block: clamp(4rem, 8vw, 6.5rem);
-  background: var(--canvas);
-}
-
-.sums {
+.list {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 2rem clamp(2rem, 5vw, 4rem);
-  margin-block: 2.5rem 2rem;
+  gap: 2rem clamp(2rem, 4vw, 3.5rem);
+  margin: 2.5rem 0 0;
+  padding: 0;
+  list-style: none;
 }
 
-.sums strong {
-  display: block;
-  margin-bottom: 0.5rem;
-  color: var(--ink);
-  font-size: 2.25rem;
+.list a {
   font-weight: 600;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
 }
 
-.none {
-  margin-top: 3rem;
-  font-size: clamp(1.5rem, 2.6vw, 2rem);
-  letter-spacing: -0.02em;
-}
-
-.after {
-  max-width: 44rem;
-  margin-top: 0.75rem;
-}
-
-.questions {
-  display: grid;
-  grid-template-columns: 5fr 7fr;
-  gap: 2rem clamp(3rem, 8vw, 6.5rem);
-}
-
-.questions h3 {
-  scroll-margin-top: 2rem;
-}
-
-.questions h3 + p {
-  margin-top: 0.5rem;
-}
-
-.questions p + h3 {
-  margin-top: 1.25rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--line);
+.list p {
+  margin-top: 0.375rem;
 }
 
 .install-now {
@@ -418,19 +343,9 @@ summary {
     font-size: 1.0625rem;
   }
 
-  .pair,
-  .pair.flip,
-  .questions,
-  .sums {
+  .list {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .pair.flip > :first-child {
-    order: 0;
-  }
-
-  .answer .pair > :first-child {
-    padding-bottom: 0;
+    gap: 1.5rem;
   }
 }
 
