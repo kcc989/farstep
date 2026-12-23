@@ -21,6 +21,7 @@ import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
   type Review,
   REVIEW_PRESETS,
+  type RunNotes,
   type ReviewAgent,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
@@ -3088,6 +3089,15 @@ let devPreviewKeys: ReadonlyArray<PreviewKey> = [
 
 let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS];
 
+let devRunNotes: ReadonlyArray<RunNotes> = [
+  {
+    repository: "kcc989/farstep",
+    text: "- `bun install`, then `bun scripts/dev-api.ts` (port 1338) and `bunx vite packages/web` (port 5173).\n- Open http://localhost:5173. You are signed in, with sample projects.\n- The sample data starts again with each start of the API.",
+    byOwner: false,
+    updatedAt: DEV_T0,
+  },
+];
+
 addThread(
   {
     ...summary("thr_reviewer", "Code review: Fix Safari export button", "Idle", 4, {}),
@@ -3910,6 +3920,17 @@ const handlers = Api.toLayer({
         : Effect.succeed(found);
     }),
   ListReviewAgents: () => Effect.succeed(devReviewAgents),
+  ListRunNotes: () => Effect.sync(() => devRunNotes),
+  SaveRunNotes: ({ repository, text }) =>
+    Effect.sync(() => {
+      devRunNotes = devRunNotes.map((item) =>
+        item.repository === repository
+          ? { repository, text, byOwner: text !== "", updatedAt: Date.now() }
+          : item,
+      );
+
+      return devRunNotes;
+    }),
   SaveReviewAgent: ({ agent }) =>
     Effect.sync(() => {
       devReviewAgents = devReviewAgents.some((item) => item.id === agent.id)

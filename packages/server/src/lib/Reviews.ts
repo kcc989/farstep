@@ -13,6 +13,8 @@ import {
   REVIEW_PRESETS,
   type Review,
   ReviewAgent,
+  RUN_NOTES_LIMIT,
+  RunNotes,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { ThreadSummary } from "@farstep/contract/Thread";
@@ -20,6 +22,7 @@ import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Acceptance from "./Acceptance.ts";
 import type * as Kv from "./Kv.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 
@@ -84,6 +87,26 @@ const reviewerKey = (id: string) => `reviewer:${id}`;
 /** Which review a reviewer's thread works on. */
 const reviewOfKey = (id: string) => `review-of:${id}`;
 
+/** What is known about running one repository. */
+const notesKey = (repository: string) => `run-notes:${repository.toLowerCase()}`;
+
+const StoredNotes = Schema.Struct({
+  ...RunNotes.fields,
+  /** Checks in a row that could run nothing. */
+  stuck: Schema.Number,
+});
+
+/**
+ * The verifier's instructions from when it was off at first. A list that was saved then has it
+ * with these words and off, which nobody chose. No save brings the words back.
+ */
+const OLD_VERIFIER = "Start the app the way the README says,";
+
+const turnedOn = (agent: ReviewAgent) =>
+  isVerifier(agent) && !agent.enabled && agent.instructions.startsWith(OLD_VERIFIER)
+    ? { ...agent, enabled: true, instructions: VERIFIER.instructions }
+    : agent;
+
 const publicOf = ({
   patch: _patch,
   asked: _asked,
@@ -102,8 +125,28 @@ export const make = (deps: Deps) => {
   const agents = kv.get(Agents, AGENTS).pipe(
     Effect.map(Option.getOrElse((): ReadonlyArray<ReviewAgent> => REVIEW_PRESETS)),
     // A list that was saved before there was a verifier has none.
-    Effect.map((list) => (list.some(isVerifier) ? list : [VERIFIER, ...list])),
+    Effect.map((list) => (list.some(isVerifier) ? list.map(turnedOn) : [VERIFIER, ...list])),
   );
+
+  const notesOf = (repository: string) =>
+    kv.get(StoredNotes, notesKey(repository)).pipe(Effect.map(Option.getOrNull));
+
+  /** After a run: keep what it found out, and count the runs that could run nothing. */
+  const learn = (repository: string, { proof = [], howToRun = "" }: ReviewAgents.Result) =>
+    Effect.gen(function* () {
+      const before = yield* notesOf(repository);
+      const text = howToRun.trim().slice(0, RUN_NOTES_LIMIT);
+      const ran = proof.some((item) => item.result !== "blocked");
+      const keep = !ran || text === "" || before?.byOwner === true;
+
+      yield* kv.put(StoredNotes, notesKey(repository), {
+        repository,
+        text: keep ? (before?.text ?? "") : text,
+        byOwner: before?.byOwner ?? false,
+        updatedAt: keep ? (before?.updatedAt ?? Date.now()) : Date.now(),
+        stuck: ran ? 0 : (before?.stuck ?? 0) + 1,
+      });
+    });
 
   const storedAt = (key: string) =>
     kv.get(ReviewAgents.Stored, key).pipe(Effect.map(Option.getOrNull));
@@ -201,13 +244,17 @@ export const make = (deps: Deps) => {
 
         yield* kv.put(ThreadSummary, reviewerKey(reviewerId), summary);
 
-        const text = (isVerifier(agent) ? ReviewAgents.runRequest : ReviewAgents.request)(stored, {
+        const round = {
           dir: folderOf(repository),
           title: author.title,
           task: previous === null ? yield* deps.taskOf(author.id) : null,
           answer: author.report?.summary ?? null,
           previous,
-        });
+        };
+
+        const text = isVerifier(agent)
+          ? ReviewAgents.runRequest(stored, round, yield* notesOf(change.repository))
+          : ReviewAgents.request(stored, round);
 
         if (yield* gone) return;
 
@@ -247,8 +294,13 @@ export const make = (deps: Deps) => {
       );
     });
 
-  /** A change that an agent's path filters leave out: said on the change, with no reviewer. */
-  const skip = (agent: ReviewAgent, author: ThreadSummary, change: ReviewAgents.Change) =>
+  /** A change that an agent leaves out: said on the change, with no reviewer. */
+  const skip = (
+    agent: ReviewAgent,
+    author: ThreadSummary,
+    change: ReviewAgents.Change,
+    why: { readonly label: string; readonly help?: string },
+  ) =>
     Effect.gen(function* () {
       const before = yield* reviewOf(author.id, agent.id, change.repository);
       const now = Date.now();
@@ -262,8 +314,8 @@ export const make = (deps: Deps) => {
         repository: change.repository,
         head: change.head,
         state: "skipped",
-        summary: "",
-        problem: null,
+        summary: why.help ?? "",
+        problem: why.label,
         findings: before?.findings ?? [],
         rounds: 0,
         startedAt: now,
@@ -277,6 +329,44 @@ export const make = (deps: Deps) => {
       });
     });
 
+  /** Whether an agent that starts now looks at which files the change touches: that takes a call. */
+  const needsFiles = (list: ReadonlyArray<ReviewAgent>, threadId: ThreadId, slug: string) =>
+    Effect.gen(function* () {
+      const author = yield* deps.thread(threadId);
+
+      const change =
+        author === null
+          ? undefined
+          : ReviewAgents.changesToReview(author).find((item) => item.repository === slug);
+
+      if (author === null || change === undefined) return false;
+
+      for (const agent of list)
+        if (isVerifier(agent) || agent.paths.length > 0) {
+          const stored = yield* reviewOf(threadId, agent.id, slug);
+
+          if (ReviewAgents.next(agent, stored, change, author.state, Date.now()) === "start")
+            return true;
+        }
+
+      return false;
+    });
+
+  /** Why an agent does not start by itself, or null. */
+  const leftOut = (agent: ReviewAgent, slug: string, files: ReadonlyArray<string> | null) =>
+    Effect.gen(function* () {
+      // Files that could not be read are no reason to leave a review out.
+      if (files !== null && !ReviewAgents.fits(agent.paths, files))
+        return { label: "Skipped: no matching files" };
+
+      if (!isVerifier(agent)) return null;
+
+      if (files !== null && Acceptance.nothingToRun(files))
+        return { label: "Skipped: nothing to run" };
+
+      return ((yield* notesOf(slug))?.stuck ?? 0) >= Acceptance.MAX_STUCK ? Acceptance.STUCK : null;
+    });
+
   /** Start the reviews that one change needs now. False: the thread is gone. */
   const startDue = (
     list: ReadonlyArray<ReviewAgent>,
@@ -284,7 +374,7 @@ export const make = (deps: Deps) => {
     { repository: slug }: ReviewAgents.Change,
   ) =>
     Effect.gen(function* () {
-      const files = list.some((agent) => agent.enabled && agent.paths.length > 0)
+      const files = (yield* needsFiles(list, threadId, slug))
         ? yield* deps.filesOf(threadId, slug)
         : null;
 
@@ -308,10 +398,10 @@ export const make = (deps: Deps) => {
         if (step === "keep" && stored !== null) yield* save({ ...stored, head: change.head });
 
         if (step === "start") {
-          // Files that could not be read are no reason to leave a review out.
-          if (files === null || ReviewAgents.fits(agent.paths, files))
-            yield* start(agent, author, change, repository, stored, false);
-          else yield* skip(agent, author, change);
+          const reason = yield* leftOut(agent, slug, files);
+
+          if (reason === null) yield* start(agent, author, change, repository, stored, false);
+          else yield* skip(agent, author, change, reason);
         }
       }
     });
@@ -420,6 +510,32 @@ export const make = (deps: Deps) => {
         yield* kv.put(Agents, AGENTS, after);
 
         return after;
+      }),
+
+    /** What is known about running each repository of the project. */
+    runNotes: deps.repositories.pipe(
+      Effect.flatMap(
+        Effect.forEach(({ slug }) =>
+          notesOf(slug).pipe(
+            Effect.map((notes): RunNotes => ({
+              repository: slug,
+              text: notes?.text ?? "",
+              byOwner: notes?.byOwner ?? false,
+              updatedAt: notes?.updatedAt ?? 0,
+            })),
+          ),
+        ),
+      ),
+    ),
+
+    /** The owner says how to run a repository; an empty text lets the verifier find out again. */
+    saveRunNotes: (repository: string, text: string) =>
+      kv.put(StoredNotes, notesKey(repository), {
+        repository,
+        text: text.trim().slice(0, RUN_NOTES_LIMIT),
+        byOwner: text.trim() !== "",
+        updatedAt: Date.now(),
+        stuck: 0,
       }),
 
     list: (thread: ThreadId | null) =>
@@ -569,6 +685,8 @@ export const make = (deps: Deps) => {
 
         // A review that failed first (a sign-in, for example) runs again when its turn does.
         yield* save({ ...ReviewAgents.submit(stored, result), state: "running" });
+
+        if (result.proof !== undefined) yield* learn(stored.repository, result);
 
         return null;
       }),

@@ -5,10 +5,10 @@ idea is from entire.io: agents that review and agents that fix are apart, and wo
 change is good.
 
 One of them, the **Verifier**, does not read the change but runs it: see
-[Proof that a change works](#proof-that-a-change-works).
+[Proof that a change works](#proof-that-a-change-works). It is on at first.
 
-A project starts with three that read, all off: **Code review**, **Slop** and **Security**. The
-owner turns them on, edits them and adds more in Project settings, up to 8 in all. With none on,
+A project also starts with three that read, all off: **Code review**, **Slop** and **Security**. The
+owner turns them on, edits them and adds more in Project settings, up to 8 in all. With none of them on,
 **Run a review** on a change's card runs the first one once. Each has instructions, optional
 path patterns, a model, and a switch that says whether open high findings go back for a fix.
 
@@ -49,9 +49,34 @@ can hold text that tries to steer the reviewer. So:
 ## Proof that a change works
 
 A report is the author's own word. The verifier is a second agent that starts the software at
-the exact commit, uses it like a person, and keeps what it saw. Every project has this one
-agent, off at first. **Check that it works** on a change's card runs it once. It uses the same
-loop as the reviewers: a failed scenario goes back to the author, at most 3 rounds.
+the exact commit, uses it like a person, tries to break what changed, and keeps what it saw. Every
+project has this one agent, on at first. It uses the same loop as the reviewers: a failed
+scenario goes back to the author, at most 3 rounds.
+
+**When it does not run.** The card says so, and **Check that it works** runs it anyway:
+
+- The change touches only documents, tests or settings of tools (`nothingToRun`). A new
+  acceptance check is played once.
+- The last 3 checks of the repository could run nothing. It then waits for the owner's help
+  (`MAX_STUCK`), so that a project that cannot run in a container does not pay for each change.
+
+**Projects from before.** The verifier was off at first until December 2026. A project whose
+owner never saved its settings has it on now. One that has the old instructions and is off is
+turned on too (`turnedOn` in `lib/Reviews.ts`), because saving another agent also saved that. An
+owner who turns it off after that keeps it off.
+
+**How it knows to run the project.** Nobody has to set it up. In this order it uses:
+
+1. Skills with the name `verify` (or `verify-<repository>`, when the project has more than one):
+   those of the project, then `.claude/skills/verify/SKILL.md` on the default branch.
+2. Its notes from earlier checks. With each result it can give `how_to_run`: what to install, how
+   to start, the address, traps. The next check starts from there. The owner reads and changes the
+   notes in Project settings > Review agents > Verifier, and what the owner writes is not changed.
+3. The README and the scripts.
+
+A repository with no such skill gets one offer: after a check that found out how to run it, a card
+in the thread asks if the notes may become the skill `verify`. With a yes, every agent has them. A
+change cannot write to any of the three for its own check.
 
 **What it plays.** Three lists, and each result says which one it comes from:
 
@@ -64,13 +89,19 @@ loop as the reviewers: a failed scenario goes back to the author, at most 3 roun
   come back in every round. **Keep as an acceptance check** asks the thread to add one to the
   repository.
 
+It writes them from the task and the diff: what is asked for, then where this change is most
+likely wrong. It does things twice, with odd input, after a reload, and uses what stands next to
+the change. Before it calls something failed it does it again, and does the same on the code before
+the change. A fault that was there before goes in the summary and does not fail the change.
+
 **What it gives.** `proof_submit` takes one result for each scenario: passed, failed, or
 blocked (it could not run, which is never a pass). The server refuses a result that
 
 - leaves out a scenario of the list, which the thread reads from git at the start of the turn
   and keeps outside the workspace,
 - leaves out a scenario that the verifier wrote in an earlier round,
-- says passed or failed with no output and no screenshot, or
+- says passed or failed with no output and no screenshot,
+- has no screenshot when the change touches files of a page, and does not say why, or
 - comes from a checkout that is at another commit.
 
 **With a preview.** When the project deploys previews ([checks.md](checks.md)), the verifier
@@ -88,10 +119,15 @@ and its setup script when the change is to the project's first repository. It ha
 only its own screenshots into the project's files. Software that needs a secret to start
 gives `blocked`.
 
-The verifier is a model: it can misread a page. Its thread shows each command that it ran. The
-model matters. In a trial on a small web app with a planted fault, GLM 5.3 used the browser and
-found it in its one run, and gpt-oss-120b called the change good in both of its runs. Give the
-verifier a strong model.
+The verifier is a model: it can misread a page. Its thread shows each command that it ran.
+
+**How good it is.** `scripts/verify-eval.ts` gives it changes with one planted fault, and right
+changes that it must not refuse. It uses the same prompt, rules and browser. The apps are a small
+web app, a command, a library, and this repository.
+
+@@RESULTS@@
+
+It runs on the model of the project's threads. Pick another one in its settings.
 
 ## Merge
 

@@ -602,6 +602,9 @@ const proofRefused = (problem: string) => ({ ok: false as const, problem });
 /** What the verifier's result must cover, read from git at the start of its turn. */
 const SCENARIOS_KEY = "scenarios";
 
+/** What the verifier's change touches, read at the same time. */
+const FACTS_KEY = "change-facts";
+
 /** The key of a thread's provider session: a new key is a new session with no earlier turns. */
 const sessionKeyOf = (choice: ModelChoice, generation: number) =>
   // Generation 0 keeps the old key, so threads from before rewinds keep their sessions.
@@ -1529,6 +1532,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const scenarios = Acceptance.scenariosOf(out.stdout);
 
             yield* kv.put(Schema.Array(Acceptance.Scenario), SCENARIOS_KEY, scenarios);
+            yield* kv.put(Acceptance.Facts, FACTS_KEY, Acceptance.factsOf(out.stdout));
             yield* Box.sh(
               box,
               `printf %s ${quote(Acceptance.listText(scenarios))} > ${ReviewAgents.REVIEW_DIR}/scenarios.md`,
@@ -5905,7 +5909,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (Option.isNone(saved))
               return proofRefused("The acceptance checks were not read yet.");
 
-            const problem = Acceptance.submissionProblem(saved.value, given);
+            const facts = Option.getOrElse(
+              yield* kv.get(Acceptance.Facts, FACTS_KEY),
+              (): Acceptance.Facts => ({ skill: true, files: [] }),
+            );
+
+            const problem = Acceptance.submissionProblem(saved.value, given, facts.files);
 
             if (problem !== null) return proofRefused(problem);
 
@@ -5916,7 +5925,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
 
             return at.stdout.trim() === target.head
-              ? { ok: true as const, scenarios: saved.value }
+              ? {
+                  ok: true as const,
+                  scenarios: saved.value,
+                  repository: target.repository.slug,
+                  /** The project does not say yet how to run it. */
+                  newSkill: !facts.skill,
+                }
               : proofRefused(
                   `The checkout is not at ${target.head}. Go back to that commit and play the scenarios there.`,
                 );

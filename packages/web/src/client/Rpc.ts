@@ -1421,6 +1421,21 @@ export class SaveReviewAgent extends UiRpc.CommandService<SaveReviewAgent>()(
   },
 ) {}
 
+export class ListRunNotes extends UiRpc.QueryService<ListRunNotes>()("farstep/ListRunNotes", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListRunNotes",
+  tags: [ReviewsTag],
+  staleTime: "10 seconds",
+}) {}
+
+export class SaveRunNotes extends UiRpc.CommandService<SaveRunNotes>()("farstep/SaveRunNotes", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveRunNotes",
+  invalidates: () => [ReviewsTag],
+}) {}
+
 export class DeleteReviewAgent extends UiRpc.CommandService<DeleteReviewAgent>()(
   "farstep/DeleteReviewAgent",
   {

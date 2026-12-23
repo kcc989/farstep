@@ -17,7 +17,7 @@ Click a line to comment on it. Comments wait in the pane until you press **Send 
 
 ## Review agents
 
-A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. All are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. To try one review, press **Run a review** on a change's card.
+A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. In **Project settings > Review agents**, turn on **Code review**, **Slop** (code that does not need to be there) or **Security**, or add your own. To try one review, press **Run a review** on a change's card.
 
 The findings are on the change's card and on their lines in the diff. Press one to read it, then **Ask for a fix** or **Dismiss**.
 
@@ -27,13 +27,17 @@ An agent cannot merge a change with an open high finding. You still can.
 
 Put rules for all review agents, such as what to ignore, in a file named `REVIEW.md` on the default branch.
 
-Reviews use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
+Reviews and checks use your model, so they add to your usage. They cover changes made by threads, not pull requests that other people open. Findings are not posted to GitHub.
 
 ## Check that a change works
 
-The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, and shows what passed, what failed and what it could not run, with screenshots or output.
+The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, tries to break what changed, and shows what passed, what failed and what it could not run, with screenshots or output.
 
-Press **Check that it works** on a change's card to run it once. To run it on every change, turn on **Verifier** in **Project settings > Review agents**. Say there how to start your app.
+It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, open **Project settings > Review agents > Verifier**.
+
+**You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, open **How to run it** in the verifier's settings. What you write there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
+
+If three checks in a row can run nothing, the verifier stops and asks for your help. Say in **How to run it** what it needs.
 
 A failed scenario goes back to the thread by itself, for up to 3 rounds. An agent cannot merge while a scenario fails. You still can. A new commit makes the result old.
 
