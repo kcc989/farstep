@@ -86,6 +86,25 @@ from its start (same page, same code). A run that already took a code is joined 
 has a result. The web page also takes a copied sign-in code from the clipboard when the owner
 comes back to the tab, where the browser lets it.
 
+### Code in the project chat
+
+A project chat on a Mode A model reads code with `read`, `grep` and `glob`. It needs no container
+for this (`lib/CodeFiles.ts`):
+
+- The `Thread` DO keeps the text files of the project's repositories in its SQLite, each by its git
+  hash. At the first look in a turn it asks for the file list of the default branch and gets only
+  the files that changed. A new repository comes as one archive.
+- The files come through `Egress`, with the same access and controls as a clone: from GitHub's API,
+  or for a stored repository from `code.farstep.internal`.
+- Search uses RE2, so no pattern can hold the object for long. It has no look-around and no
+  back-references.
+- Files over 640 KB are not searched, and the answer names them. `read` opens them.
+- The container does the work when the files cannot be here: a repository with more than 20,000
+  files or 100 MB of text, a GitLab repository, a path outside `/workspace`, or a failed request.
+  The log then says "code read in the workspace" and why.
+
+A project chat on a Mode B model runs its CLI in the container and reads the checkout there.
+
 ## Durability
 
 - Mode A: the Pi Durable harness stores loop, transcript and queue in the `Thread` DO
